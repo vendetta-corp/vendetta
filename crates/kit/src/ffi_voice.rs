@@ -68,6 +68,18 @@ impl VoiceModeEngine {
         self.own(|m| m.mic_started(attempt, ok, recognizes))
     }
 
+    pub fn mic_lost(&self, chat: &ChatEngine) -> Vec<VoiceModeAction> {
+        self.read(chat, |m, r| m.mic_lost(r))
+    }
+
+    pub fn voice_lost(&self, chat: &ChatEngine) -> Vec<VoiceModeAction> {
+        self.read(chat, |m, r| m.voice_lost(r))
+    }
+
+    pub fn interrupted(&self, chat: &ChatEngine, on: bool) -> Vec<VoiceModeAction> {
+        self.read(chat, |m, r| m.interrupted(r, on))
+    }
+
     pub fn heard(&self) -> Vec<VoiceModeAction> {
         self.own(|m| m.heard())
     }
@@ -237,6 +249,11 @@ impl LevelGate {
     pub fn heard_at(&self) -> Option<f64> {
         lock(&self.0).heard_at
     }
+
+    /// It ended, and nothing was said since.
+    pub fn paused(&self) -> bool {
+        lock(&self.0).paused
+    }
 }
 
 /// A turn judged by the level alone.
@@ -256,6 +273,11 @@ impl LevelTurn {
 
     pub fn elapsed(&self, time: f64) -> f64 {
         lock(&self.0).elapsed(time)
+    }
+
+    /// It ended, and nothing was said since.
+    pub fn ended(&self) -> bool {
+        lock(&self.0).ended()
     }
 }
 

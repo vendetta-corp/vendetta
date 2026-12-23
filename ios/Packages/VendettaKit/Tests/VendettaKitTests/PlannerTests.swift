@@ -114,6 +114,15 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(list.count(in: "dot"), 0)
     }
 
+    /// The calendar's weeks start on Monday, in the hub's zone and whatever the phone's region.
+    func testTheHubsWeekStartsOnMonday() {
+        let calendar = TaskList(available: true, timezone: athens).calendar
+        // Sunday 25 October 2026 ends the week of the 19th, the day the clocks go back.
+        for (day, monday) in [("2026-10-25T09:00:00Z", "2026-10-18T21:00:00Z"), ("2026-10-25T22:30:00Z", "2026-10-25T22:00:00Z")] {
+            XCTAssertEqual(calendar.dateInterval(of: .weekOfYear, for: date(day))?.start, date(monday), day)
+        }
+    }
+
     /// Today ends with the day in the hub's zone, and the sections are read again then.
     func testTasksDueTodayLeadUntilTheHubsDayEnds() {
         let list = TaskList(available: true, tasks: [

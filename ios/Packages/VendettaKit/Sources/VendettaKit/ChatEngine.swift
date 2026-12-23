@@ -123,6 +123,7 @@ extension ChatState {
         }
         for chat in report.chats {
             changes.chats.insert(chat.key)
+            active[chat.key] = chat.active
             if chat.gone {
                 messages[chat.key] = nil
                 continue

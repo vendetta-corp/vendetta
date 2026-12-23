@@ -217,15 +217,6 @@ impl State {
         })
     }
 
-    /// Whether the owner put a chat away: snoozed until later, or settled.
-    fn put_away(&self, topic: Option<&str>, now_ms: i64) -> bool {
-        topic
-            .and_then(|topic| self.persisted.topics.get(topic))
-            .is_some_and(|meta| {
-                meta.settled.is_some() || meta.snoozed_until_ms.is_some_and(|until| until > now_ms)
-            })
-    }
-
     /// The status activity, counted as the Overview's lanes count, but for the
     /// chats the owner put away: the fleet's counts, and the longest waits, an
     /// approval always among them, each with the answers a press sends (its
@@ -237,7 +228,10 @@ impl State {
         let now_ms = crate::app_devices::now_ms();
         let kept = |lane: &'_ [LaneAgent]| -> Vec<LaneAgent> {
             lane.iter()
-                .filter(|agent| !self.put_away(agent.topic.as_deref(), now_ms))
+                .filter(|agent| {
+                    let topic = agent.topic.as_deref();
+                    topic.is_none_or(|topic| self.put_away(topic, now_ms).is_none())
+                })
                 .cloned()
                 .collect()
         };

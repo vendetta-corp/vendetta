@@ -4,7 +4,7 @@
 // or route this client does not know is skipped with its subtree.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type OverviewAgent } from "../../kit/overview";
-import { type UiFilter, type UiOn, type PageLayout, NO_LAYOUT, filterKey, keptTrees, keptUiFilter, layoutOf, narrows, pathNode, teamOf, treesKey, withTrees } from "../../kit/ui";
+import { type UiFilter, type UiOn, type PageLayout, NO_LAYOUT, filterKey, keptTrees, keptUiFilter, layoutOf, narrows, pathNode, teamOf, treesKey, withLines, withTrees } from "../../kit/ui";
 import { outOfReach } from "../../kit/rowLook";
 import { readLocal, writeLocal } from "../../model/storage";
 import { pageKey } from "../../model/slices/ui";
@@ -27,7 +27,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
     return () => store.closeUiPage(plugin, pageId);
   }, [plugin, pageId]);
   const held = useApp((s) => s.uiPages.get(pageKey(plugin, pageId)));
-  const page = held?.data;
+  const data = held?.data;
   label = openingName(plugin, pageId) ?? label;
   // Each device keeps its own filter for each page.
   const storage = filterKey(plugin, pageId);
@@ -66,7 +66,8 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
     return () => observer.disconnect();
   }, []);
 
-  const vis = useMemo<PageLayout>(() => (page ? layoutOf(page, filter, narrow) : NO_LAYOUT), [page, filter, narrow]);
+  const vis = useMemo<PageLayout>(() => (data ? layoutOf(data, filter, narrow) : NO_LAYOUT), [data, filter, narrow]);
+  const page = useMemo(() => data && withLines(data, vis.lines), [data, vis]);
 
   // An answered card stays collapsed while the page still asks for its answers, at most RESTORE_MS; then it comes back.
   useEffect(() => {

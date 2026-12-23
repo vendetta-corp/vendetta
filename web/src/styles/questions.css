@@ -15,21 +15,26 @@
 .chat-card.is-asking {
   border-color: color-mix(in oklab, var(--tone) 45%, transparent);
 }
+/* What is of note stands at the line's end, or beneath the words where both don't fit. */
 .ask-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 4px 7px;
   min-width: 0;
   color: var(--tone-ink);
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.4;
 }
+.ask-head__words {
+  margin-right: auto;
+}
 .ask-head__end {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: auto;
+  min-width: 0;
   color: var(--ink-2);
   font-weight: 400;
 }

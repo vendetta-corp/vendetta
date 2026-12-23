@@ -23,6 +23,8 @@ export interface SharingDeps {
   later(fn: () => void, ms: number): void;
   blob(mime: string, data: string, extra?: J): J;
   svg(hue: number, label: string, w?: number, h?: number): string;
+  /** A voice note's sound. */
+  voice: J;
   groups: J[];
   topics: Record<string, J>;
   features: J;
@@ -109,7 +111,7 @@ export function createSharing(d: SharingDeps) {
       ts: now - 108 * minute,
       text: "Here's the week. Monday is a lentil curry; the rest are on the page.",
       blobs: [
-        d.blob("image/svg+xml", Buffer.from(d.svg(120, "Lentil curry")).toString("base64"), { width: 1200, height: 800 }),
+        d.blob("image/svg+xml", d.svg(120, "Lentil curry"), { width: 1200, height: 800 }),
         d.blob("text/html", Buffer.from(mealPlanPage).toString("base64"), { file_name: "ana--recipes--2026-11-08-meal-plan.html" }),
       ],
       history: true,
@@ -121,6 +123,22 @@ export function createSharing(d: SharingDeps) {
     d.add({ topic: "ts1", from: "agent", ts: now - 59 * minute, text: "Thursday is now a tofu stir-fry.", history: true });
     // Ana's agent prompted this one: a person card with what of hers sent it.
     d.add({ topic: "ts2", from: "owner", ts: now - 25 * minute, text: "Turn the meal plan into a shopping list.", format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "agent", name: "Planner" } }, history: true });
+    // What she sends with her words: a photo she marked, a photo and a voice note.
+    const ana = { kind: "person", name: "Ana", via: { kind: "app" } };
+    const fridge = d.blob("image/svg+xml", d.svg(90, "Fridge"), { width: 1200, height: 800 });
+    d.add({
+      topic: "ts2",
+      from: "owner",
+      ts: now - 24 * minute - 30_000,
+      text: "Leave out what we have already. The jars on the door are nearly empty, so count those as gone, and put the mustard on the list only if the shop has the coarse one. Everything for the curry comes first; the rest can wait until we go again on Saturday, when I take the car and we can carry more.",
+      format: "plain",
+      marks: [{ number: 1, blob: fridge.id, rect: { x: 0.2, y: 0.25, w: 0.4, h: 0.4 }, note: "Is this still good?" }],
+      marked: [fridge],
+      origin: ana,
+      history: true,
+    });
+    d.add({ topic: "ts2", from: "owner", ts: now - 24 * minute, kind: "image", text: "This is what the fridge still has.", format: "plain", blob: fridge, origin: ana, history: true });
+    d.add({ topic: "ts2", from: "owner", ts: now - 23 * minute, kind: "voice", text: "", format: "plain", blob: d.voice, transcript: "We're out of olive oil, and I need six lemons for Saturday.", origin: ana, history: true });
     d.add({ topic: "ts3", from: "owner", ts: now - 290 * minute, text: "Collect the train times for Saturday.", format: "plain", origin: { kind: "person", name: "Boris", via: { kind: "terminal" } }, history: true });
     d.add({ topic: "ts3", from: "agent", ts: now - 288 * minute, text: "The 08:12 and the 09:40 both reach Leipzig before noon.", history: true });
     // Ana prompted groceries, which this person shares with her.

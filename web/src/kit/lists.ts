@@ -153,6 +153,8 @@ export interface PlaceFacts {
   /** The computer or cluster the sandbox is on, where that is not the host. */
   sandboxHost?: string;
   project?: string;
+  /** Whose project it is, in one shared with this person. */
+  sharedBy?: string;
   branch?: string;
   manager?: string;
 }

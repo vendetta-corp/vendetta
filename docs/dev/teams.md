@@ -52,5 +52,5 @@ Integration tests here run at Deploy, not in the gate; run one by hand when you 
 ### Managing
 
 - Briefs: scope, worktree, checks; team model/effort defaults. One heavy job at a time; never `commit -a` while members edit.
-- Merge: review risky areas; `merge-tree`, `merge` (abort/rebase on conflict), `run.py --changed HEAD^1 --run`.
+- Merge: review risky areas; the pull request green on GitHub (`gate.md`), then merge it.
 - Cleanup: delete member, then remove worktree/`target/` (never with live cwd). Security findings private.

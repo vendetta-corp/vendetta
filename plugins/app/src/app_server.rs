@@ -369,6 +369,7 @@ mod notes;
 mod page_state;
 mod people;
 mod projections;
+mod put_away;
 mod schedule;
 mod serve;
 mod session;

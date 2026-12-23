@@ -67,6 +67,8 @@ pub struct Facts {
     pub sandbox_host: Option<String>,
     /// Left out where a heading already names it.
     pub project: Option<String>,
+    /// Whose project it is, in one shared with this person.
+    pub shared_by: Option<String>,
     pub branch: Option<String>,
     /// Its manager's name, where the line has room to say it.
     pub manager: Option<String>,
@@ -156,7 +158,8 @@ const DEFAULT_BRANCHES: [&str; 4] = ["main", "master", "trunk", "HEAD"];
 
 /// Where an agent runs and on what, as one line: "arch · vendetta · fix-login",
 /// "arch offline · vendetta", "mini · home stopped · shop · under Docs lead",
-/// "arch · home on lab". A project named as its sandbox is said once.
+/// "arch · home on lab". A project named as its sandbox is said once, and one of
+/// someone else's says whose it is where the host doesn't: "groceries · Ana".
 pub fn line(facts: &Facts) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut add = |kind, name: Option<String>, word: Option<String>, on: Option<String>| {
@@ -172,6 +175,7 @@ pub fn line(facts: &Facts) -> Vec<Part> {
         }
     };
     let host = named(facts.host.clone());
+    let sharer = named(facts.shared_by.clone()).filter(|name| host.as_ref() != Some(name));
     add(
         PartOf::Host,
         host,
@@ -180,7 +184,11 @@ pub fn line(facts: &Facts) -> Vec<Part> {
     );
     let state = named(facts.sandbox_down.clone());
     let sandbox = named(facts.sandbox.clone());
-    let project = named(facts.project.clone()).filter(|name| sandbox.as_ref() != Some(name));
+    let project = named(facts.project.clone()).and_then(|name| {
+        let own = (sandbox.as_ref() != Some(&name)).then_some(name);
+        let said: Vec<String> = own.into_iter().chain(sharer).collect();
+        named(Some(said.join(" · ")))
+    });
     add(
         PartOf::Sandbox,
         sandbox,
@@ -317,5 +325,35 @@ mod tests {
         assert_eq!(cut_middle("rack-2-east-node-a", 11), "rack-…ode-a");
         assert_eq!(shares(&[28, 4, 27], 40), [18, 4, 18]);
         assert_eq!(shares(&[4, 9, 3], 40), [4, 9, 3]);
+    }
+
+    #[test]
+    fn a_shared_project_says_once_what_it_is_called_and_whose_it_is() {
+        let shared = Facts {
+            sandbox: s("groceries"),
+            project: s("groceries"),
+            shared_by: s("Ana"),
+            branch: s("list"),
+            ..Facts::default()
+        };
+        assert_eq!(read(shared.clone()), "groceries · Ana · list");
+        // Out of reach its host is named by who shares it.
+        let away = Facts {
+            host: s("Ana"),
+            away: true,
+            ..shared.clone()
+        };
+        assert_eq!(read(away), "!Ana offline · groceries · list");
+        let elsewhere = Facts {
+            sandbox: s("home"),
+            ..shared.clone()
+        };
+        assert_eq!(read(elsewhere), "home · groceries · Ana · list");
+        // Under its own heading, which says whose it is, neither is said again.
+        let headed = Facts {
+            project: None,
+            ..shared
+        };
+        assert_eq!(read(headed), "groceries · list");
     }
 }

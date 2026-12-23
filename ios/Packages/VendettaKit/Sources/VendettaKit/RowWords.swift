@@ -44,6 +44,8 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         /// The computer or cluster the sandbox is on, where that is not the host.
         public var sandboxHost: String?
         public var project: String?
+        /// Who shares the project with the owner.
+        public var sharedBy: String?
         public var branch: String?
         /// Its manager's name.
         public var manager: String?
@@ -62,7 +64,8 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         facts.sandbox = sandbox?.name
         facts.sandboxDown = sandbox?.stateLabel
         facts.sandboxHost = sandbox?.host
-        facts.project = ProjectGroup.title(project, sharedBy: shared?.by)
+        facts.project = project
+        facts.sharedBy = shared?.by
         if let worded = worded[facts] { return worded }
         let parts = line(facts)
         worded[facts] = parts

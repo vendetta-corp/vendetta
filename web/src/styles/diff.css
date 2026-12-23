@@ -350,9 +350,8 @@
 .ui-hunk {
   --numbers: calc(var(--digits, 3) * 1ch + var(--side) + 10px);
   color: var(--ink);
-  font: 400 0.75rem / 21px var(--font-mono);
-  font-feature-settings: "calt" 0, "liga" 0;
-  font-variant-ligatures: none;
+  font-size: 0.75rem;
+  line-height: 21px;
 }
 .ui-hunk + .ui-hunk:not(.is-continued) {
   margin-top: 4px;
@@ -423,28 +422,11 @@ button.ui-line__nums:focus-visible {
 .ui-line.is-marked {
   box-shadow: inset 2px 0 0 var(--mine);
 }
-/* What a long line wraps onto lines up beneath its own first word. */
 .ui-line__code {
-  --hang: calc(var(--in, 0) * 1ch + 4ch);
+  --before: calc(var(--from, 0px) + 2ch);
+  --deeper: 4ch;
   min-width: 0;
-  padding: 0 var(--side) 0 var(--hang);
-  overflow-wrap: anywhere;
-  tab-size: 4;
-  text-indent: calc(-1 * var(--hang));
-  white-space: pre-wrap;
-}
-.ui-line__sign {
-  display: inline-block;
-  width: 2ch;
-  color: var(--ink-3);
-  text-indent: 0;
-  user-select: none;
-}
-.is-add > .ui-line__code > .ui-line__sign {
-  color: var(--add);
-}
-.is-del > .ui-line__code > .ui-line__sign {
-  color: var(--del);
+  padding-inline-end: var(--side);
 }
 
 /* Unwrapped, a file's lines go past the edge together, the numbers staying. */
@@ -462,8 +444,8 @@ button.ui-line__nums:focus-visible {
   grid-template-columns: var(--numbers) max-content;
 }
 .ui-file.is-unwrapped .ui-line__code {
-  padding-left: 0;
-  text-indent: 0;
+  padding-inline-start: var(--before);
+  text-indent: calc(var(--in, 0) * 1ch);
   white-space: pre;
 }
 .ui-file.is-unwrapped .ui-line__nums {

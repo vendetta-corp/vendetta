@@ -153,6 +153,12 @@ describe("a page's document", () => {
     const bare = pageDocument("<body><header>Top</header></body>", "tok-2");
     expect(bare.indexOf("vendettaPage")).toBeGreaterThan(-1);
     expect(bare.indexOf("vendettaPage")).toBeLessThan(bare.indexOf("<header>"));
+    // What the host adds runs before any page's own, with a <head> or without.
+    for (const page of ["<head><script>page()</script></head>", "<html><body><script>page()</script></body></html>", "<script>page()</script>"]) {
+      const held = pageDocument(page, "tok-4", "<style>held</style>");
+      expect(held.indexOf("<style>held</style>")).toBeGreaterThan(held.indexOf("vendettaPage"));
+      expect(held.indexOf("<style>held</style>")).toBeLessThan(held.indexOf("page()"));
+    }
     expect(pageDocument("<p>Hi</p>", "tok-3")).toMatch(/^<!doctype html><html><head><meta http-equiv="Content-Security-Policy"[^]*<body><p>Hi<\/p><\/body><\/html>$/);
   });
 

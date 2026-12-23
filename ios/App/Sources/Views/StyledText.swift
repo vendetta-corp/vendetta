@@ -341,6 +341,9 @@ extension PastingTextView {
         finishEdit(NSRange(location: lines[0].location, length: max(0, textStorage.length - lines[0].location)))
     }
 
+    /// The address being typed; a link that closes the question leaves it for the next one.
+    static var typedAddress: String?
+
     /// Asks for an address and links the selection to it, or adds it as a link;
     /// on a linked selection, takes the link off.
     func askLink() {
@@ -349,6 +352,7 @@ extension PastingTextView {
             edit(range) { self.textStorage.removeAttribute(.richLink, range: range) }
             return
         }
+        let typed = UIAction { action in Self.typedAddress = (action.sender as? UITextField)?.text }
         let alert = UIAlertController(title: "Link", message: nil, preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = "https://"
@@ -356,10 +360,13 @@ extension PastingTextView {
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
             if UIPasteboard.general.hasURLs, let url = UIPasteboard.general.url { field.text = url.absoluteString }
+            if let typed = Self.typedAddress { field.text = typed }
+            field.addAction(typed, for: .editingChanged)
             field.accessibilityIdentifier = "link-address"
         }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in Self.typedAddress = nil })
         alert.addAction(UIAlertAction(title: "Add", style: .default) { [weak self, weak alert] _ in
+            Self.typedAddress = nil
             guard let self, let address = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespaces),
                   !address.isEmpty, !address.contains(" ")
             else { return }

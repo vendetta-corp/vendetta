@@ -11,7 +11,8 @@ struct ChatMenu: View {
     let stopNow: Date
     @Binding var photos: Bool
     @Binding var refreshes: Int
-    @Binding var finding: String?
+    /// How many times Search in chat was chosen.
+    @Binding var finds: Int
     @Binding var inspecting: AgentInfoPage?
     /// How much of the chat shows (`ChatViewMode`).
     @Binding var mode: String
@@ -30,7 +31,7 @@ struct ChatMenu: View {
     var body: some View {
         Menu {
             ChatBarMenuItems(
-                topic: topic, stopNow: stopNow, photos: $photos, refreshes: $refreshes, finding: $finding,
+                topic: topic, stopNow: stopNow, photos: $photos, refreshes: $refreshes, finds: $finds,
                 inspecting: $inspecting, mode: $mode, changes: $changes, renaming: $renaming, choosingManagers: $choosingManagers,
                 choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
                 confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
@@ -472,6 +473,10 @@ struct FindBar: View {
     let count: Int
     let index: Int
     var move: (Int) -> Void
+    /// Changes as the search is chosen again while open: it is typed in again.
+    var asked: Int
+    /// It is typed in, or no longer.
+    var typing: (Bool) -> Void
     var done: () -> Void
     @FocusState private var focused: Bool
 
@@ -509,5 +514,8 @@ struct FindBar: View {
         .background(Quiet.paper)
         .overlay(alignment: .bottom) { Hairline() }
         .onAppear { focused = true }
+        .onChange(of: asked) { focused = true }
+        .onChange(of: focused) { typing(focused) }
+        .onDisappear { typing(false) }
     }
 }

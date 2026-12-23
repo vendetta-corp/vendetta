@@ -16,6 +16,9 @@ use vendetta_plugin_ui::{self as ui, Page, Patch, TONES, VERSION};
 use vendetta_protocol::rpc::ui::{ContributionList, PagePatches, PageRead};
 
 const MAX_CONTRIBUTIONS: usize = 16;
+/// The chats a contribution's `badge` names.
+const MAX_BADGE_CHATS: usize = 1000;
+const MAX_BADGE_BYTES: usize = 128 * 1024;
 const MAX_PAGES: usize = 8;
 /// Pages a plugin builds on request, besides its others.
 const MAX_ON_DEMAND: usize = 32;
@@ -411,6 +414,17 @@ fn contribution(value: &Value) -> Result<Value> {
     if !value["badge"].is_null() {
         let badge = value["badge"].as_u64().context("badge is a count")?;
         out.insert("badge".into(), json!(badge.min(9999)));
+    }
+    if !value["badge_chats"].is_null() {
+        let chats: Vec<&str> = value["badge_chats"]
+            .as_array()
+            .and_then(|chats| chats.iter().map(Value::as_str).collect())
+            .context("badge_chats is a list of conversation keys")?;
+        // A longer list is left out, and the badge counts them all.
+        let bytes: usize = chats.iter().map(|chat| chat.len()).sum();
+        if chats.len() <= MAX_BADGE_CHATS && bytes <= MAX_BADGE_BYTES {
+            out.insert("badge_chats".into(), json!(chats));
+        }
     }
     if !value["status"].is_null() {
         ensure!(slot == "nav", "Only a nav contribution has a status");
@@ -1173,6 +1187,25 @@ mod tests {
             assert!(contribution(&entry).is_err(), "{bad}");
         }
         assert!(contribution(&json!({"id": "r", "slot": "chat_menu", "label": "R", "key": "r", "on": {"page": "r"}})).is_err());
+        // The chats a badge counts: texts, and none of them rather than some of a long list.
+        let chats = |chats: Value| {
+            contribution(&json!({"id": "r", "slot": "nav", "label": "R", "badge": 2,
+                "badge_chats": chats, "on": {"page": "r"}}))
+        };
+        let kept = |list: Value| chats(list).unwrap()["badge_chats"].clone();
+        assert_eq!(kept(json!(["a", "b"])), json!(["a", "b"]));
+        assert_eq!(
+            kept(json!(vec!["a"; MAX_BADGE_CHATS]))
+                .as_array()
+                .unwrap()
+                .len(),
+            MAX_BADGE_CHATS
+        );
+        assert!(kept(json!(vec!["a"; MAX_BADGE_CHATS + 1])).is_null());
+        assert!(kept(json!(["a".repeat(MAX_BADGE_BYTES + 1)])).is_null());
+        for bad in [json!("a"), json!([1]), json!({})] {
+            assert!(chats(bad).is_err());
+        }
     }
 
     #[test]

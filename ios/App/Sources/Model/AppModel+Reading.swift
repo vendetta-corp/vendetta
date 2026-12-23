@@ -143,9 +143,9 @@ extension AppModel {
     /// Whether Mark as read for these would mark anything.
     func hasUnread(chats: [String] = [], projects: [String] = []) -> Bool {
         // A chat with no team covers itself: no need to ask the kit.
-        // Read from the chats' feeds and the listing, not the state: a row asking this
+        // Read from the chats' feeds, not the state: a row asking this
         // redraws for its own chat's messages, not for every chat's.
-        if projects.isEmpty && chats.allSatisfy({ listing.topics[$0]?.manager != true }) {
+        if projects.isEmpty && chats.allSatisfy({ feed($0).topic?.manager != true }) {
             return chats.contains { feed($0).homeMarkable }
         }
         let key = chats.joined(separator: "\u{1}") + "\u{2}" + projects.joined(separator: "\u{1}")
@@ -162,11 +162,8 @@ extension AppModel {
         markRead(covering: state.readCovers(chats: chats, projects: projects))
     }
 
-    /// How many chats have anything unread: what Mark all as read would mark.
-    /// Chats with anything to mark read, as the home list shows them: from the chats'
+    /// Whether any chat has anything to mark read, as the home list shows them: from the chats'
     /// feeds, not the state, so the home screen redraws only as one of them changes.
-    var unreadChats: Int { listing.topics.keys.reduce(0) { $0 + (feed($1).homeMarkable ? 1 : 0) } }
-    var homeUnreadChats: Int { homeListing.topics.keys.reduce(0) { $0 + (feed($1).homeMarkable ? 1 : 0) } }
     var hasHomeUnreadChats: Bool { homeListing.topics.keys.contains { feed($0).homeMarkable } }
 
     /// Mark all as read: every chat with anything unread, teams and shared
@@ -342,7 +339,7 @@ extension AppModel {
     func ensureLiveStatus() {
         guard foreground, liveSupported, !VendettaApp.testing else { return }
         liveActivities.ensureStatus(
-            LiveActivities.status(Array(chat.topics.values)) { feed($0.id).lines.sinceMs ?? $0.createdMs })
+            LiveActivities.status(Array(chat.topics.values)) { chat.activity($0) })
     }
 
     func open(topic: String?) {
@@ -365,12 +362,12 @@ extension AppModel {
             show(.topic(topic))
             return
         }
-        let from = place
+        let from = here()
         let expiry = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
             guard !Task.isCancelled, let self, self.pendingPush?.target == target else { return }
             self.pendingPush = nil
-            guard self.place == from else { return }
+            guard self.stayed(from) else { return }
             self.toast = Toast(
                 text: self.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat",
                 isError: true)
@@ -386,7 +383,7 @@ extension AppModel {
 
     /// A voice link: talks to an agent in its chat, to the Master from wherever you are.
     func openVoice(topic: String?) {
-        if let topic { openLink(.topic(topic)) }
+        if let topic { openLink(.topic(topic)) } else { closeCovers() }
         whenReady { [weak self] in
             // Its chat did not open, or the owner left it meanwhile.
             guard let self, topic.map({ (self.wide || self.tab == .inbox) && self.current == .topic($0) }) ?? true else { return }
@@ -397,12 +394,13 @@ extension AppModel {
     /// Command mode, asked for from outside the app.
     func openCommand(input: (any VoiceInput)? = nil) {
         guard command == nil else { return }
+        closeCovers()
         whenReady { [weak self] in self?.enterCommand(input: input) }
     }
 
     /// Starts what a link or Siri asked for. What listens now ends at once: what is said next is meant for another.
     /// The new one starts once the server has said what it offers and the app's own screen is in sight: not at launch
-    /// or while reconnecting, nor beneath a sheet or a picture, where nobody would see the microphone start. Within as
+    /// or while reconnecting, nor beneath a sheet or a picture opened since, where nobody would see the microphone start. Within as
     /// long as a tapped push waits, or not at all.
     private func whenReady(_ run: @escaping () -> Void) {
         leaveCommand()
@@ -449,20 +447,31 @@ extension AppModel {
         guard let pending = pendingPush, case .open(let topic) = pending.target.resolve(in: state) else { return }
         pending.expiry.cancel()
         pendingPush = nil
-        if place == pending.from { show(.topic(topic)) }
+        if stayed(pending.from) { show(.topic(topic)) }
     }
+
+    /// Where the owner is now, for what opens a screen only later (`stayed`).
+    func here() -> PushFrom {
+        let from = PushFrom(place: place)
+        tapped.add(from)
+        return from
+    }
+
+    /// The owner opened no other screen, sheet or dialog since a push was tapped.
+    func stayed(_ from: PushFrom) -> Bool { place == from.place && from.uncovered }
 
     /// Moves what is open for the app's own reasons, as another layout or another endpoint's names for the same chats:
-    /// the owner went nowhere, and a push that waits still opens its chat.
+    /// the owner went nowhere, and what waits to open a screen still does.
     func movingScreens(_ move: () -> Void) {
-        let stayed = pendingPush?.from == place
+        let stayed = tapped.allObjects.filter { $0.place == place }
         move()
-        if stayed { pendingPush?.from = place }
+        for from in stayed { from.place = place }
     }
 
-    /// Opens a route in whichever layout is active; unknown topics are ignored.
+    /// Opens a route in whichever layout is active, closing what stands over it; unknown topics are ignored.
     func show(_ route: Route) {
         if case .topic(let id?) = route, state.topics[id] == nil { return }
+        closeCovers()
         if wide { selection = route } else if opensInMore(route) {
             morePath = [route]
         } else {
@@ -472,9 +481,10 @@ extension AppModel {
     }
 
     /// Opens a route over the screen shown, so going back returns to it; wide
-    /// layouts show it beside the list.
+    /// layouts show it beside the list. What stands over the screen closes.
     func push(_ route: Route) {
         if case .topic(let id?) = route, state.topics[id] == nil { return }
+        closeCovers()
         if wide { selection = route } else if opensInMore(route) {
             morePath.append(route)
         } else {

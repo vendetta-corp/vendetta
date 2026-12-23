@@ -34,14 +34,6 @@
       ]
     },
     {
-      "id": "sharing",
-      "label": "Sharing",
-      "group": "Go to",
-      "keys": [
-        "E"
-      ]
-    },
-    {
       "id": "settings",
       "label": "Settings",
       "group": "Go to",

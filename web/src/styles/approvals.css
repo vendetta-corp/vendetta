@@ -24,7 +24,8 @@
   align-items: flex-start;
   gap: 6px;
   min-width: 0;
-  font: 400 var(--text-xs) / 1.4 var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.4;
   color: var(--ink-2);
 }
 .approval-card__path svg {
@@ -46,34 +47,30 @@
 }
 .approval-card__code pre {
   margin: 0;
-  font: 400 var(--text-code) / 1.55 var(--font-mono);
+  font-size: var(--text-code);
+  line-height: 1.55;
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.code-lines__line {
-  display: block;
-  min-height: 1lh;
-  padding-left: 4ch;
-  text-indent: -4ch;
+.code-lines.is-named {
+  --deeper: 4ch;
 }
 .code-lines.is-numbered {
+  --before: calc((var(--digits) + 1.5) * 1ch);
   counter-reset: line;
 }
-.is-numbered > .code-lines__line {
-  position: relative;
+.is-numbered > .code-line {
   counter-increment: line;
-  padding-left: calc((var(--digits) + 1.5) * 1ch);
-  text-indent: 0;
 }
-.is-numbered > .code-lines__line::before {
+.is-numbered > .code-line::before {
   content: counter(line);
   content: counter(line) / "";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   width: calc(var(--digits) * 1ch);
   color: var(--ink-3);
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
 }
 .approval-card__diff {
@@ -83,9 +80,9 @@
   display: grid;
 }
 .approval-card__diff-line {
-  display: block;
-  padding: 0 10px 0 calc(10px + 1.5ch);
-  text-indent: -1.5ch;
+  --from: 10px;
+  --before: calc(10px + 1.5ch);
+  padding-inline-end: 10px;
 }
 .approval-card__diff-line.is-added {
   background: var(--add-ground);
@@ -95,19 +92,6 @@
 }
 .approval-card__diff-line.is-kept {
   color: var(--ink-2);
-}
-.approval-card__sign {
-  display: inline-block;
-  width: 1.5ch;
-  text-indent: 0;
-  color: var(--ink-3);
-  user-select: none;
-}
-.is-added > .approval-card__sign {
-  color: var(--add);
-}
-.is-removed > .approval-card__sign {
-  color: var(--del);
 }
 .approval-card__diff .approval-card__fold {
   margin-inline: 10px;
@@ -139,6 +123,11 @@
 }
 /* MARK: Secret requests: who asks for what, the agent's words set apart, a save's vault, and the ways to allow */
 
+.secret-card__left {
+  margin-left: 3px;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
 .secret-card__headline {
   margin: 0;
   font-size: var(--text-body);

@@ -4,7 +4,7 @@
 //! first lane that holds it. Messaging's status Live Activity counts them,
 //! and the dashboard plugin draws them, muted ones only when asked ([`quiet`]).
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// The live lanes: agents as the overview lists them.
@@ -111,9 +111,97 @@ pub fn json_order_key(agent: &Value) -> (std::cmp::Reverse<i64>, std::cmp::Rever
 /// Whether the dashboard leaves an agent out until muted ones are asked for: a
 /// muted one, unless an approval waits, which alerts the owner anyway. The
 /// apps' list by state leaves the same ones out. Snoozed and settled are the
-/// app's own: the worker doesn't know them.
+/// app's own: messaging leaves those out (`plugins/app/src/app_server/put_away.rs`).
 pub fn quiet(agent: &Value) -> bool {
     agent["muted"] == true && agent["state"] != "approval"
+}
+
+/// The top bar's verdict: how many need the owner and how many work, in the
+/// words the apps' own screens use.
+pub fn verdict(needs: usize, working: usize) -> String {
+    let parts: Vec<String> = [
+        (needs > 0).then(|| format!("{needs} {} you", if needs == 1 { "needs" } else { "need" })),
+        (working > 0).then(|| format!("{working} working")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if parts.is_empty() {
+        "All quiet".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// What a project's row says of its agents: how many need the owner, work, and are ready, else
+/// how many `ended` today. `counts` are in the lanes' order.
+pub fn project_spans([needs, working, ready, ended]: [usize; 4]) -> Vec<Value> {
+    let mut spans = Vec::new();
+    if needs > 0 {
+        let words = if needs == 1 { "needs you" } else { "need you" };
+        spans.push(json!({"text": format!("{needs} {words}"), "tone": "ask"}));
+    }
+    if working > 0 {
+        spans.push(json!({"text": format!("{working} working"), "tone": "ok"}));
+    }
+    if ready > 0 {
+        spans.push(json!({"text": format!("{ready} ready")}));
+    }
+    if spans.is_empty() {
+        let words = if ended > 0 {
+            format!("{ended} ended today")
+        } else {
+            "No live agents".into()
+        };
+        spans.push(json!({"text": words, "faint": true}));
+    }
+    spans
+}
+
+/// How many projects there are, and how many have agents live, on the Overview.
+pub fn projects_text(total: usize, active: usize) -> String {
+    match (total, active) {
+        (0, _) => "None yet".into(),
+        (_, 0) => total.to_string(),
+        _ => format!("{total} · {active} active"),
+    }
+}
+
+/// The same, under the Projects page's title.
+pub fn projects_subtitle(total: usize, active: usize) -> String {
+    let projects = match total {
+        0 => return "No projects yet".into(),
+        1 => "1 project".to_owned(),
+        _ => format!("{total} projects"),
+    };
+    if active > 0 {
+        format!("{projects} · {active} active")
+    } else {
+        projects
+    }
+}
+
+/// A conversation's key cut to 16 characters, always the same: FNV-1a.
+pub fn short_key(key: &str) -> String {
+    let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// Where a project stands in the Overview's Project menu: Chats first, then those with an agent
+/// that needs the owner, then by name.
+pub fn project_option_key(name: &str, asks: bool) -> (bool, bool, String) {
+    (name != crate::CHATS, !asks, name.to_owned())
+}
+
+/// The lane a narrow Overview opens on: Needs you while `needs` agents wait there.
+pub fn open_lane(needs: usize) -> &'static str {
+    if needs > 0 {
+        "lane:needs"
+    } else {
+        "lane:working"
+    }
 }
 
 /// The lanes. One out of usage waits on the owner, after those that ask.
@@ -145,7 +233,6 @@ pub fn lanes(overview: &Value) -> Lanes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn each_conversation_counts_once_in_its_first_lane() {
