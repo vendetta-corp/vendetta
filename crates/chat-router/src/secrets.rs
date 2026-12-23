@@ -46,6 +46,8 @@ pub(super) struct Secrets {
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
     retry_at: Option<Instant>,
+    /// When a card not known to have arrived is shown again: only that one waits.
+    again_at: Option<Instant>,
 }
 
 impl Secrets {
@@ -67,7 +69,9 @@ impl Secrets {
 pub(super) struct SecretMenu {
     request: String,
     destination: Destination,
-    message: String,
+    /// None while its send is unconfirmed: its buttons count all the same, and
+    /// it is shown again.
+    message: Option<String>,
     /// Binds the buttons to this card.
     token: String,
     expires_ms: u64,
@@ -116,7 +120,8 @@ impl Router {
             .secret_cards
             .iter()
             .any(|card| card.expires_ms > read_ms && card.expires_ms <= now);
-        if self.secrets.read && !self.secrets.due && !expiring
+        let again = self.secrets.again_at.is_some_and(|at| Instant::now() >= at);
+        if self.secrets.read && !self.secrets.due && !expiring && !again
             || self.secrets.retry_at.is_some_and(|at| Instant::now() < at)
         {
             return;
@@ -132,17 +137,16 @@ impl Router {
             }
         };
         self.secrets.retry_at = None;
+        self.secrets.again_at = None;
         self.secrets.read = true;
         self.secrets.read_ms = now;
         let mut grants = None;
         for card in self.state.secret_cards.clone() {
             if requests.iter().any(|request| request.id == card.request) {
                 // A card the transport lost, as the app's after a restart, comes again.
-                if self
-                    .transport
-                    .shows_message(&card.destination, &card.message)
-                    == Some(false)
-                {
+                if card.message.as_ref().is_some_and(|message| {
+                    self.transport.shows_message(&card.destination, message) == Some(false)
+                }) {
                     self.state
                         .secret_cards
                         .retain(|kept| kept.token != card.token);
@@ -162,16 +166,18 @@ impl Router {
                 .state
                 .secret_cards
                 .iter()
-                .any(|card| card.request == request.id)
+                .any(|card| card.request == request.id && card.message.is_some())
             {
                 continue;
             }
-            if self.show_secret(request).is_err() {
-                // Tried again at the next change; an uncertain send stays pending.
-                self.secrets.due = true;
-                self.secrets.retry_at = Some(Instant::now() + RETRY);
-                break;
-            }
+            let ask = notices::Ask::Secret;
+            let failed = !self.just_asked(ask, &request.id) && self.show_secret(request).is_err();
+            let again = if failed {
+                Some(Instant::now() + RETRY)
+            } else {
+                self.again_at(ask, &request.id)
+            };
+            self.secrets.again_at = self.secrets.again_at.into_iter().chain(again).min();
         }
     }
 
@@ -226,54 +232,45 @@ impl Router {
         let Some(destination) = destination else {
             return Ok(());
         };
-        ensure!(
-            !self.notice_pending(&destination),
-            "An earlier notice for this destination has an uncertain outcome"
-        );
-        let token: String = crate::random_bytes::<16>()?
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        // Shown again, its buttons stay good wherever a first copy did arrive.
+        let cards = &mut self.state.secret_cards;
+        let before = cards.iter().position(|card| card.request == request.id);
+        let token = match before.map(|at| cards.remove(at).token) {
+            Some(token) => token,
+            None => crate::random_bytes::<16>()?
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        };
         let parts = self.secret_parts(request, &token, None)?;
-        let count = parts.len();
+        self.state.secret_cards.push(SecretMenu {
+            request: request.id.clone(),
+            destination: destination.clone(),
+            message: None,
+            token,
+            expires_ms: request.expires_ms,
+        });
+        self.save()?;
         // Only the owner answers it: it sounds even in a muted chat.
         self.transport.unrecorded().set_alerting(true);
-        let sent = (|| -> Result<()> {
+        let sent = (|| -> Result<Option<String>> {
+            let mut message = None;
             for (chunk, part) in parts.iter().enumerate() {
-                self.active()?;
-                self.state.notices.push(NoticeIntent {
-                    destination: destination.clone(),
-                    chunk,
-                });
-                self.save()?;
-                self.active()?;
-                if chunk + 1 == count {
-                    let message = self
-                        .delivery()?
-                        .send_tracked(&destination, part)
-                        .map_err(|_| anyhow::anyhow!("Secret card send outcome is uncertain"))?;
-                    ensure!(bounded(&message, 256), "Invalid secret card receipt");
-                    self.state.secret_cards.push(SecretMenu {
-                        request: request.id.clone(),
-                        destination: destination.clone(),
-                        message,
-                        token: token.clone(),
-                        expires_ms: request.expires_ms,
-                    });
-                } else {
-                    self.delivery()?.send(&destination, part).map_err(|_| {
-                        anyhow::anyhow!(
-                            "Messaging notice outcome is uncertain; it will not be replayed"
-                        )
-                    })?;
+                message = self.say_tracked(&destination, chunk, part)?;
+                if message.is_none() {
+                    break;
                 }
-                self.state.notices.pop();
-                self.save()?;
             }
-            Ok(())
+            Ok(message)
         })();
         self.transport.unrecorded().set_alerting(false);
-        sent
+        let message = sent?;
+        self.asked(notices::Ask::Secret, &request.id, message.is_some());
+        let mut cards = self.state.secret_cards.iter_mut();
+        if let Some(card) = cards.find(|card| card.request == request.id) {
+            card.message = message;
+        }
+        self.save()
     }
 
     /// The card as this transport shows it: open with its buttons, or
@@ -310,12 +307,12 @@ impl Router {
         self.state
             .secret_cards
             .retain(|kept| kept.token != card.token);
+        self.asked(notices::Ask::Secret, &card.request, true);
         let _ = self.save();
-        if self
-            .transport
-            .shows_message(&card.destination, &card.message)
-            == Some(false)
-        {
+        let Some(message) = &card.message else {
+            return;
+        };
+        if self.transport.shows_message(&card.destination, message) == Some(false) {
             return;
         }
         let edited = self
@@ -329,14 +326,11 @@ impl Router {
             .filter(|parts| parts.len() == 1)
             .and_then(|mut parts| parts.pop());
         let shown = edited.is_some_and(|part| {
-            self.effect_or_skip().is_some_and(|transport| {
-                transport
-                    .edit(&card.destination, &card.message, &part)
-                    .is_ok()
-            })
+            self.effect_or_skip()
+                .is_some_and(|transport| transport.edit(&card.destination, message, &part).is_ok())
         });
         if !shown && let Some(transport) = self.effect_or_skip() {
-            let _ = transport.clear_keyboard(&card.destination, &card.message);
+            let _ = transport.clear_keyboard(&card.destination, message);
         }
     }
 
@@ -364,11 +358,7 @@ impl Router {
             .state
             .secret_cards
             .iter()
-            .find(|card| {
-                card.token == token
-                    && card.destination == update.destination
-                    && card.message == callback.message_id
-            })
+            .find(|card| card.token == token && card.destination == update.destination)
             .cloned()
         else {
             self.callback_refusal(update, GONE);
@@ -855,4 +845,4 @@ fn wire_card(
 
 #[cfg(test)]
 #[path = "secrets/tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -352,6 +352,7 @@ impl State {
             );
         }
         self.drop_orphan_idle_records();
+        self.drop_unbound_notices(transport);
         // Each topic the checks fail on goes, with what names its chat, until
         // the checks pass or fail on no topic.
         let error = loop {
@@ -368,6 +369,7 @@ impl State {
                     .retain(|cursor| cursor.destination != *destination);
             }
             self.drop_orphan_idle_records();
+            self.drop_unbound_notices(transport);
             let hash = vendetta_protocol::reference::key_hash(&topic.conversation_key);
             eprintln!(
                 "{platform} messaging: dropped conversation {hash}'s topic, which kept the state from loading: {error:#}"
@@ -385,6 +387,7 @@ impl State {
                 continue;
             };
             rest.drop_orphan_idle_records();
+            rest.drop_unbound_notices(transport);
             if rest.validate(transport).is_ok() {
                 let hash = vendetta_protocol::reference::key_hash(&topic.conversation_key);
                 eprintln!(
@@ -394,6 +397,20 @@ impl State {
             }
         }
         Err(error)
+    }
+
+    /// The mark of a notice to a chat that is gone keeps nothing from loading.
+    fn drop_unbound_notices(&mut self, transport: &dyn Transport) {
+        if !transport.capabilities().groups_projects {
+            return;
+        }
+        let topics = &self.topics;
+        self.notices.retain(|notice| {
+            notice.destination.thread.is_none()
+                || topics
+                    .iter()
+                    .any(|topic| topic.destination.as_ref() == Some(&notice.destination))
+        });
     }
 
     /// A retired second topic of a conversation (deleted, superseded, settled)

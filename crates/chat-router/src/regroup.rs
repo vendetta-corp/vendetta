@@ -201,6 +201,17 @@ impl Router {
         let mut value = serde_json::to_value(&self.state)?;
         regroup(&mut value, from, into, threads);
         self.state = serde_json::from_value(value).context("Regrouped messaging state")?;
+        // What waits in memory follows its chat too.
+        let moved = |destination: &mut Destination| {
+            let chosen = threads.is_none_or(|threads| {
+                let thread = destination.thread.as_ref();
+                thread.is_some_and(|thread| threads.contains(thread))
+            });
+            if chosen && destination.group.as_deref() == Some(from) {
+                destination.group = Some(into.to_owned());
+            }
+        };
+        self.each_waiting(&moved);
         if threads.is_none() {
             self.state
                 .projects
@@ -208,6 +219,41 @@ impl Router {
             self.arranged.remove(from);
         }
         self.save()
+    }
+}
+
+impl Router {
+    /// Gives `moved` the chat of everything only memory holds for one.
+    fn each_waiting(&mut self, moved: &dyn Fn(&mut Destination)) {
+        fn input(update: &mut Incoming, moved: &dyn Fn(&mut Destination)) {
+            moved(&mut update.destination);
+            if let Some(history) = &mut update.history {
+                moved(&mut history.destination);
+            }
+            for member in &mut update.album {
+                input(member, moved);
+            }
+        }
+        let held = self.held_prompts.values_mut();
+        let spoken = self.spoken.iter_mut();
+        let sending = self.sending.iter_mut();
+        held.flat_map(|held| &mut held.updates)
+            .chain(spoken.flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held)))
+            .chain(sending.flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held)))
+            .for_each(|update| input(update, moved));
+        self.album_inputs().for_each(|update| input(update, moved));
+        for retry in &mut self.voice_retries {
+            moved(&mut retry.destination);
+            input(&mut retry.update, moved);
+        }
+        for asked in self.delete_confirmations.values_mut() {
+            moved(&mut asked.destination);
+        }
+        for owed in &mut self.owed {
+            moved(&mut owed.destination);
+        }
+        self.receipts.chats().for_each(moved);
+        self.session_chats().for_each(moved);
     }
 }
 

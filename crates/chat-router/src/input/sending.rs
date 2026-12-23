@@ -308,7 +308,7 @@ impl Router {
                 if deleted {
                     return Ok(());
                 }
-                return self.notice(
+                return self.insist(
                     &update.destination,
                     &format!("Nothing was submitted. {error}"),
                 );
@@ -373,7 +373,7 @@ impl Router {
                 }
                 _ => reason.message().to_owned(),
             };
-            return self.notice(
+            return self.insist(
                 &update.destination,
                 &format!("Nothing was submitted. {message}"),
             );
@@ -463,7 +463,7 @@ impl Router {
                 Some(ran) => format!("ran {}", crate::spoken::clock(ran)),
                 None => format!("ran past {}", crate::spoken::clock(heard)),
             };
-            self.notice(
+            self.insist(
                 &update.destination,
                 &format!(
                     "{what} {ran}; the first {} was transcribed and sent. The rest was not.",

@@ -41,6 +41,31 @@ fn messages_wait_for_an_approval_and_go_once_in_order() {
     }
 }
 
+/// Refused before it was sent, a message that waited says so, and none is
+/// called uncertain.
+#[test]
+fn a_held_message_whose_agent_cannot_be_checked_says_nothing_was_sent() {
+    let (_directory, harness, mut router) = fixture("approval");
+    harness.lock().fail_messages = true;
+    let _ = router.tick();
+    update(&mut router, &harness, 1, "held", false);
+    let _ = router.tick();
+    set_state(&harness, "idle");
+    for _ in 0..3 {
+        let _ = router.tick();
+    }
+    assert!(mutations(&harness).is_empty());
+    let said = sent_texts(&harness);
+    let told = said
+        .iter()
+        .filter(|text| text.starts_with("Nothing was sent: "));
+    assert_eq!(told.count(), 1, "{said:?}");
+    assert!(
+        !said.iter().any(|text| text.contains("uncertain")),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn a_chat_that_marks_no_message_says_it_is_held() {
     let (_directory, harness, mut router) = fixture("approval");

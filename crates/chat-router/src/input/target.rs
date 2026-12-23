@@ -68,7 +68,6 @@ impl Router {
         let key = if let Some(expected) = initial {
             ensure!(
                 update.authorized
-                    && !self.notice_pending(&update.destination)
                     && self
                         .state
                         .topics
@@ -356,15 +355,14 @@ impl Router {
                 }
             };
             let dropped = self.drop_waiting(&key)?;
-            // Archived before anything is said: a notice left uncertain holds
-            // the topic back. What it could not do now keeps no notice from the
-            // chat: every tick archives it again, and says what is in its way.
+            // What this could not do now keeps no notice from the chat: every
+            // tick archives it again, and says what is in its way.
             let said = stopping.unwrap_or_else(|| {
                 let _ = self.archive(index);
                 format!("Agent exit confirmed. {}", self.preserved(index))
             });
             if let Some(dropped) = dropped {
-                self.notice(&update.destination, &dropped)?;
+                self.insist(&update.destination, &dropped)?;
             }
             let why = continues.map_or(String::new(), |why| format!(" {why}"));
             return done(self.notice(&update.destination, &format!("{said}{why}")));

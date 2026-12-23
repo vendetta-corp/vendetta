@@ -575,10 +575,12 @@ impl Transport for FakeTransport {
             }
         }
         harness.send_attempts += 1;
-        ensure!(
-            harness.fail_send_at != Some(harness.send_attempts),
-            "lost delivery receipt"
-        );
+        if harness.fail_send_at == Some(harness.send_attempts)
+            || harness.fail_sends.contains(&harness.send_attempts)
+        {
+            harness.lost.push(message.payload.clone());
+            bail!("lost delivery receipt");
+        }
         if let Some((attempt, retry_after)) = harness.refuse_send_at
             && attempt == harness.send_attempts
         {

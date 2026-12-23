@@ -918,6 +918,7 @@ impl Router {
         let key = self.state.topics[newer].conversation_key.clone();
         // What its deleted chat held goes with it; a root binding names its new key.
         if let Some(destination) = self.state.topics[newer].destination.clone() {
+            self.forget_notices(&destination);
             self.state.drop_idle_records(&destination, &key);
             self.state.rekey_launch(&destination, &key, &keep);
         }
@@ -1360,7 +1361,9 @@ impl Router {
         // Unresolved topics keep reading so their failures stay visible.
         let due = self.read_due(&agent.process_key)
             || self.state.topics[index].pending.is_some()
-            || self.unannounced.contains(&agent.conversation_key)
+            || (self.unannounced.contains(&agent.conversation_key)
+                && !self.just_asked(notices::Ask::Question, &agent.conversation_key))
+            || self.ask_due(&agent.conversation_key)
             || self.young_dialogs.contains_key(&agent.conversation_key)
             || self.terminal_due(&agent.conversation_key);
         if due {
@@ -1440,7 +1443,10 @@ impl Router {
                 )
             {
                 if shown == AgentState::Approval {
-                    self.approval_send(agent, |router| router.notice(&destination, status(shown)))?;
+                    let stands = notices::Stands::Approval(agent.conversation_key.clone());
+                    self.approval_send(agent, |router| {
+                        router.insist_while(&destination, status(shown), stands)
+                    })?;
                 } else {
                     self.notice(&destination, status(shown))?;
                 }

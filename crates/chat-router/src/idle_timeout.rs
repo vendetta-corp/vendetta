@@ -287,12 +287,10 @@ impl Router {
                 .iter()
                 .any(|send| send.key == agent.conversation_key)
             || topic.destination.as_ref().is_some_and(|destination| {
-                self.notice_pending(destination)
-                    || self
-                        .state
-                        .albums
-                        .iter()
-                        .any(|album| album.collecting && album.destination == *destination)
+                self.state
+                    .albums
+                    .iter()
+                    .any(|album| album.collecting && album.destination == *destination)
             })
         {
             return Some("excluded: pending input, delivery, question, or mutation");
@@ -604,6 +602,7 @@ impl Router {
             // prompt_target has verified the exact resume launch receipt.
             process.clone_from(&process_key);
         }
+        let stands = notices::Stands::Waiting(key.to_owned());
         self.held_prompts.insert(
             key.into(),
             HeldPrompt {
@@ -614,7 +613,7 @@ impl Router {
                 behind_last_answer: false,
             },
         );
-        self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
+        self.insist_while(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.", stands)
     }
 
     /// Holds input the agent cannot take yet, in sequence order, so a restart
@@ -840,6 +839,10 @@ impl Router {
         if self.screen_held.remove(old) {
             self.screen_held.insert(key.to_owned());
         }
+        if self.unannounced.remove(old) {
+            self.unannounced.insert(key.to_owned());
+        }
+        self.rekey_notices(old, key);
         if self.last_master.as_deref() == Some(old) {
             self.last_master = Some(key.to_owned());
         }
@@ -848,17 +851,14 @@ impl Router {
     pub(super) fn recover_held_inputs(&mut self) -> Result<()> {
         for index in 0..self.state.held_inputs.len() {
             let receipt = &self.state.held_inputs[index];
-            if receipt.recovery_notified
-                || self.held_in_memory(&receipt.conversation_key)
-                || self.notice_pending(&receipt.destination)
-            {
+            if receipt.recovery_notified || self.held_in_memory(&receipt.conversation_key) {
                 continue;
             }
             let destination = receipt.destination.clone();
             let count = receipt.sequences.len();
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
-            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+            self.insist(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
         }
         Ok(())
     }
@@ -987,11 +987,11 @@ impl Router {
                     delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
                 }
             }
-            // Sent but unconfirmed: marked on its message, never resent, and
-            // the held prompts after it still go.
+            // Refused before it was sent, or sent but unconfirmed: marked on its
+            // message, never resent, and the held prompts after it still go.
             if let Err(error) = &result {
                 self.active()?;
-                if self.release_unconfirmed(&update, error)? {
+                if self.release_known(&update, error)? {
                     result = Ok(());
                 }
             }
@@ -1007,7 +1007,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
             if result.is_err() {
-                self.notice(&update.destination, "The held prompt could not be completed and will not be replayed. Inspect the terminal before retrying: any attempted submission may be uncertain.")?;
+                self.insist(&update.destination, "The held prompt could not be completed and will not be replayed. Inspect the terminal before retrying: any attempted submission may be uncertain.")?;
             }
         }
         Ok(())

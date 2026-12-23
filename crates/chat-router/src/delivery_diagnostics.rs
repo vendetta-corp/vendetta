@@ -11,8 +11,6 @@ use std::{fmt, io::Write, panic::Location};
 pub enum Refusal {
     /// The chat was deleted.
     Deleted,
-    /// An earlier notice to this chat is still uncertain.
-    NoticePending,
     /// Voice with text, photos, or a question answer.
     MixedVoice,
     /// A slash command with media or a reply.
@@ -130,6 +128,9 @@ pub(super) enum Event {
     Unconfirmed,
     HandlerFailed,
     ReactionFailed,
+    /// A message of Vendetta's own to this chat could not be confirmed: not
+    /// repeated, unless it asks something of you.
+    NoticeUnconfirmed,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -265,7 +266,7 @@ pub(crate) fn unknown_agent(error: &anyhow::Error) -> bool {
 #[derive(Serialize)]
 struct Record<'a> {
     event: Event,
-    sequence: i64,
+    sequence: Option<i64>,
     message_id: Option<&'a str>,
     channel: Option<&'a str>,
     thread: Option<&'a str>,
@@ -293,7 +294,7 @@ impl<'a> Record<'a> {
         let control = error.and_then(|error| error.downcast_ref::<ControlFailure>());
         Self {
             event,
-            sequence: update.sequence,
+            sequence: Some(update.sequence),
             message_id: update.message_id.as_deref().and_then(numeric_id),
             channel: numeric_id(&update.destination.channel),
             thread: update.destination.thread.as_deref().and_then(numeric_id),
@@ -341,6 +342,29 @@ pub(super) fn refused(update: &Incoming, reason: Refusal, error: Option<&anyhow:
     if update.authorized {
         record(&Record::refused(update, reason, error));
     }
+}
+
+/// The record of a message of Vendetta's own to `destination`, sent from
+/// `location`, that could not be confirmed.
+pub(super) fn notice_unconfirmed(
+    destination: &super::Destination,
+    error: Option<&anyhow::Error>,
+    location: &'static Location<'static>,
+) {
+    record(&Record {
+        event: Event::NoticeUnconfirmed,
+        sequence: None,
+        message_id: None,
+        channel: numeric_id(&destination.channel),
+        thread: destination.thread.as_deref().and_then(numeric_id),
+        callback: false,
+        source_file: location.file(),
+        source_line: location.line(),
+        cause: error.map(Cause::from_error),
+        reason: None,
+        control_file: None,
+        control_line: None,
+    });
 }
 
 /// Writes one record to stderr, or to a test's [`capture`].

@@ -10,7 +10,7 @@ const MENU_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     destination: Destination,
-    id: String,
+    pub(super) id: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -53,6 +53,8 @@ enum Step {
 pub struct Wizard {
     destination: Destination,
     token: String,
+    /// The menu on screen; none while its send is unconfirmed: its buttons
+    /// count all the same, and it is shown again.
     receipt: Option<String>,
     text_receipt: Option<String>,
     #[cfg(feature = "testing")]
@@ -75,7 +77,7 @@ pub struct Wizard {
 pub(super) struct Initial {
     update: Incoming,
     pub(super) expires: Instant,
-    confirmation: Option<(String, String, Agent)>,
+    confirmation: Option<(String, Option<String>, Agent)>,
 }
 
 fn nonce() -> Result<String> {
@@ -149,7 +151,7 @@ impl Router {
             .iter()
             .any(|launch| launch.destination == *destination && launch.completed.is_none())
         {
-            return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect its terminal; discovery will finish only from its exact launch receipt.");
+            return self.insist(destination, "A session launch is still unconfirmed. It will not be retried. Inspect its terminal; discovery will finish only from its exact launch receipt.");
         }
         let mut providers = self.launch_providers.clone();
         if let Some(index) = providers
@@ -246,12 +248,63 @@ impl Router {
         self.show_session_wizard()
     }
 
+    /// Shows the open menu again when it may not have arrived.
+    pub(super) fn show_session_again(&mut self) -> Result<()> {
+        let lost = self.session_wizard.as_ref().is_some_and(|wizard| {
+            wizard.receipt.is_none() && !self.just_asked(notices::Ask::Session, &wizard.token)
+        });
+        if lost {
+            self.show_session_menu()?;
+        }
+        Ok(())
+    }
+
+    /// The chats of the open menu and of the first messages kept for one.
+    pub(super) fn session_chats(&mut self) -> impl Iterator<Item = &mut Destination> {
+        let menu = self.session_wizard.iter_mut();
+        let first = self.initial_sessions.iter_mut();
+        menu.map(|menu| &mut menu.destination)
+            .chain(first.map(|initial| &mut initial.update.destination))
+    }
+
+    /// Whether the session menu, or the question about a first message, with
+    /// this token is open.
+    pub(super) fn session_token_open(&self, token: &str) -> bool {
+        self.session_wizard
+            .as_ref()
+            .is_some_and(|wizard| wizard.token == token)
+            || self.initial_sessions.iter().any(|initial| {
+                let confirmation = initial.confirmation.as_ref();
+                confirmation.is_some_and(|(open, ..)| open == token)
+            })
+    }
+
+    /// Whether `id` is a menu or prompt this router knows it sent.
+    fn known_prompt(&self, id: &str) -> bool {
+        let receipts = self.state.session_receipts.iter();
+        receipts.map(|receipt| &receipt.id).any(|known| known == id)
+            || self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.question_menus.iter().any(|known| known == id))
+    }
+
     fn show_session_wizard(&mut self) -> Result<()> {
         let wizard = self
             .session_wizard
             .as_mut()
             .context("Session menu expired")?;
         wizard.token = nonce()?;
+        self.show_session_menu()
+    }
+
+    /// The open menu, under the token it has.
+    fn show_session_menu(&mut self) -> Result<()> {
+        let wizard = self
+            .session_wizard
+            .as_mut()
+            .context("Session menu expired")?;
         wizard.receipt = None;
         let mut rows = Vec::new();
         let button = |text: String, action: String| json!([{"text":text,"callback_data":format!("w:{}:{action}", wizard.token)}]);
@@ -309,27 +362,25 @@ impl Router {
         let mut parts = self.transport.render(&text, Format::Plain)?;
         ensure!(parts.len() == 1, "Invalid session menu rendering");
         parts[0].payload["reply_markup"] = json!({"inline_keyboard":rows});
-        ensure!(
-            !self.notice_pending(&destination),
-            "Earlier menu delivery uncertain"
-        );
-        self.state.notices.push(NoticeIntent {
-            destination: destination.clone(),
-            chunk: 0,
-        });
-        self.save()?;
-        let id = self.delivery()?.send_tracked(&destination, &parts[0])?;
-        ensure!(bounded(&id, 128), "Invalid menu receipt");
+        let token = wizard.token.clone();
+        let id = self.say_tracked(&destination, 0, &parts[0])?;
+        self.asked(notices::Ask::Session, &token, id.is_some());
+        self.session_wizard.as_mut().unwrap().receipt = id.clone();
+        let Some(id) = id else {
+            return Ok(());
+        };
         self.state.session_receipts.push(Receipt {
             destination: destination.clone(),
-            id: id.clone(),
+            id,
         });
         self.state.retire_session_receipts();
-        self.state.notices.pop();
         self.save()?;
-        self.session_wizard.as_mut().unwrap().receipt = Some(id);
         if matches!(self.session_wizard.as_ref().unwrap().step, Step::Text) {
-            let id = self.request_reply(&destination, "Enter an existing project name or absolute directory path. This is project selection, not an agent prompt.")?;
+            let text = "Enter an existing project name or absolute directory path. This is project selection, not an agent prompt.";
+            let Some(id) = self.request_reply(&destination, text)? else {
+                // A name sent without replying to it counts too.
+                return self.insist_while(&destination, text, notices::Stands::Session(token));
+            };
             self.state.session_receipts.push(Receipt {
                 destination,
                 id: id.clone(),
@@ -416,18 +467,20 @@ impl Router {
             return Ok(true);
         }
         let active = self.state.session_draft.as_ref() == Some(&update.destination);
+        let confirming = self.initial_sessions.iter().find_map(|initial| {
+            let (token, ..) = initial.confirmation.as_ref()?;
+            (initial.update.destination == update.destination && initial.expires > Instant::now())
+                .then(|| token.clone())
+        });
         if update.authorized
             && update.callback.is_none()
             && !command
-            && self.initial_sessions.iter().any(|initial| {
-                initial.update.destination == update.destination
-                    && initial.confirmation.is_some()
-                    && initial.expires > Instant::now()
-            })
+            && let Some(token) = confirming
         {
-            self.notice(
+            self.insist_while(
                 &update.destination,
                 "Choose Yes or No on the first-message confirmation before sending another prompt.",
+                notices::Stands::Session(token),
             )?;
             return Ok(true);
         }
@@ -444,7 +497,6 @@ impl Router {
                 || update.voice.is_some())
             && self.valid_incoming_destination(&update.destination)
             && (update.destination.thread.is_some() || !self.has_master)
-            && !self.notice_pending(&update.destination)
             && !self
                 .state
                 .topics
@@ -492,7 +544,7 @@ impl Router {
                 update,
                 "Session menu expired. Send a new message to start again.",
             );
-            self.notice(&update.destination, "Session menu expired. Nothing was sent. Send a new message to start again, or use /session.")?;
+            self.insist(&update.destination, "Session menu expired. Nothing was sent. Send a new message to start again, or use /session.")?;
             return Ok(true);
         }
         if !command && callback.is_none() && !receipt && !active {
@@ -532,7 +584,7 @@ impl Router {
                 || update.reply_to.is_some()
                 || update.callback.is_some()
             {
-                self.notice(
+                self.insist(
                     &update.destination,
                     "Send /session separately from media and replies.",
                 )?;
@@ -544,7 +596,7 @@ impl Router {
         let Some(mut wizard) = self.session_wizard.take() else {
             self.callback_refusal(update, "Session menu expired. Use /session.");
             if receipt || active {
-                self.notice(
+                self.insist(
                     &update.destination,
                     "Session menu expired. Nothing was sent. Use /session or /cancel.",
                 )?;
@@ -566,9 +618,8 @@ impl Router {
         let mut changed = false;
         if let Some(callback) = callback {
             let prefix = format!("w:{}:", wizard.token);
-            if wizard.receipt.as_deref() == Some(&callback.message_id)
-                && let Some(action) = callback.data.strip_prefix(&prefix)
-            {
+            // The token is this view's alone, on whichever copy of it arrived.
+            if let Some(action) = callback.data.strip_prefix(&prefix) {
                 match action {
                     "cancel" => cancel = true,
                     "back" => {
@@ -690,7 +741,11 @@ impl Router {
             && update
                 .reply_to
                 .as_ref()
-                .is_none_or(|id| wizard.text_receipt.as_ref() == Some(id))
+                .is_none_or(|id| match &wizard.text_receipt {
+                    Some(prompt) => prompt == id,
+                    // Its send was not confirmed: a prompt known as no other is it.
+                    None => !self.known_prompt(id),
+                })
             && update.photo.is_none()
             && update.document.is_none()
             && update.reply_document.is_none()
@@ -734,10 +789,12 @@ impl Router {
                 wizard.step = Step::Providers;
                 changed = true;
             } else {
-                self.notice(&update.destination, "Choose one unambiguous existing project name or an existing absolute directory. Nothing was sent to an agent.")?;
+                let stands = notices::Stands::Session(wizard.token.clone());
+                self.insist_while(&update.destination, "Choose one unambiguous existing project name or an existing absolute directory. Nothing was sent to an agent.", stands)?;
             }
         } else {
-            self.notice(&update.destination, "Session selection is active. Use its buttons or Cancel; media and prompts are not sent to any agent.")?;
+            let stands = notices::Stands::Session(wizard.token.clone());
+            self.insist_while(&update.destination, "Session selection is active. Use its buttons or Cancel; media and prompts are not sent to any agent.", stands)?;
         }
         if cancel {
             self.initial_sessions
@@ -843,7 +900,7 @@ impl Router {
             Err(error) if super::sandboxes::refused(&error).is_some() => {
                 self.state.session_launches.pop();
                 self.save()?;
-                return self.notice(
+                return self.insist(
                     &wizard.destination,
                     &format!("Nothing was launched. {error}"),
                 );
@@ -988,13 +1045,19 @@ impl Router {
             .position(|initial| initial.expires <= Instant::now())
         {
             let initial = self.initial_sessions.remove(index);
-            if !self.notice_pending(&initial.update.destination) {
-                self.notice(&initial.update.destination, "Your retained first message expired. It will not be submitted. Finish session selection or send a new prompt after binding.")?;
-            }
+            self.insist(&initial.update.destination, "Your retained first message expired. It will not be submitted. Finish session selection or send a new prompt after binding.")?;
         }
         for index in 0..self.state.session_launches.len() {
             let launch = &self.state.session_launches[index];
-            if !launch.auto_bind || launch.initial_claimed {
+            // Asked, and that not confirmed: the same question once more.
+            let again = self.initial_sessions.iter().any(|initial| {
+                let asked = initial.confirmation.as_ref();
+                initial.update.destination == launch.destination
+                    && asked.is_some_and(|(token, receipt, _)| {
+                        receipt.is_none() && !self.just_asked(notices::Ask::Session, token)
+                    })
+            });
+            if !launch.auto_bind || launch.initial_claimed && !again {
                 continue;
             }
             let Some(agent) = agents.iter().find(|agent| {
@@ -1015,39 +1078,35 @@ impl Router {
             }) {
                 continue;
             }
-            // Claim before display: a lost receipt must never mint another confirmation.
+            // Claimed before display: only one question, by its token, is ever asked.
             self.state.session_launches[index].initial_claimed = true;
             self.save()?;
             let Some(initial_index) = self.initial_sessions.iter().position(|initial| {
                 initial.update.destination == destination && initial.expires > Instant::now()
             }) else {
-                self.notice(&destination, "Your first message expired or was lost on restart. Nothing was sent. Send a new prompt here.")?;
+                self.insist(&destination, "Your first message expired or was lost on restart. Nothing was sent. Send a new prompt here.")?;
                 continue;
             };
-            let token = nonce()?;
+            let token = match self.initial_sessions[initial_index].confirmation.take() {
+                Some((token, ..)) => token,
+                None => nonce()?,
+            };
             let mut parts = self.transport.render("Use your first message as the initial prompt? Yes submits its text, photo, file or voice and any replied-to media to this exact new agent. No sends nothing.", Format::Plain)?;
-            ensure!(
-                parts.len() == 1 && !self.notice_pending(&destination),
-                "Initial prompt confirmation unavailable"
-            );
+            ensure!(parts.len() == 1, "Initial prompt confirmation unavailable");
             parts[0].payload["reply_markup"] = json!({"inline_keyboard":[[
                 {"text":"Yes","callback_data":format!("i:{token}:yes")},
                 {"text":"No","callback_data":format!("i:{token}:no")}
             ]]});
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk: 0,
-            });
-            self.save()?;
-            let receipt = self.delivery()?.send_tracked(&destination, &parts[0])?;
-            ensure!(bounded(&receipt, 128), "Invalid initial prompt receipt");
-            self.state.session_receipts.push(Receipt {
-                destination,
-                id: receipt.clone(),
-            });
-            self.state.retire_session_receipts();
-            self.state.notices.pop();
-            self.save()?;
+            let receipt = self.say_tracked(&destination, 0, &parts[0])?;
+            self.asked(notices::Ask::Session, &token, receipt.is_some());
+            if let Some(id) = &receipt {
+                self.state.session_receipts.push(Receipt {
+                    destination,
+                    id: id.clone(),
+                });
+                self.state.retire_session_receipts();
+                self.save()?;
+            }
             self.initial_sessions[initial_index].confirmation =
                 Some((token, receipt, agent.clone()));
         }
@@ -1067,14 +1126,10 @@ impl Router {
         }
         let Some(index) = self.initial_sessions.iter().position(|initial| {
             initial.update.destination == update.destination
-                && initial
-                    .confirmation
-                    .as_ref()
-                    .is_some_and(|(token, receipt, _)| {
-                        callback.message_id == *receipt
-                            && (callback.data == format!("i:{token}:yes")
-                                || callback.data == format!("i:{token}:no"))
-                    })
+                && initial.confirmation.as_ref().is_some_and(|(token, ..)| {
+                    callback.data == format!("i:{token}:yes")
+                        || callback.data == format!("i:{token}:no")
+                })
         }) else {
             self.callback_refusal(
                 update,
@@ -1085,7 +1140,7 @@ impl Router {
         let initial = self.initial_sessions.remove(index);
         if initial.expires <= Instant::now() {
             self.callback_refusal(update, "First message expired. Nothing was sent.");
-            self.notice(
+            self.insist(
                 &update.destination,
                 "Your first message expired. Nothing was sent. Send a new prompt here.",
             )?;
@@ -1108,7 +1163,7 @@ impl Router {
         let result = self.handle_input(&initial.update, Some(&agent));
         if let Err(error) = &result {
             delivery_event(DeliveryEvent::HandlerFailed, &initial.update, Some(error));
-            self.notice(&update.destination, "First-message submission failed or its outcome is uncertain. It will not be replayed; inspect the agent before sending another prompt.")?;
+            self.insist(&update.destination, "First-message submission failed or its outcome is uncertain. It will not be replayed; inspect the agent before sending another prompt.")?;
         } else {
             delivery_event(DeliveryEvent::Handled, &initial.update, None);
         }

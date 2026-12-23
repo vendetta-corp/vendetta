@@ -142,13 +142,6 @@ impl Router {
             self.refuse_input(update, Refusal::Deleted)?;
             return Ok(None);
         }
-        if self.notice_pending(&update.destination) {
-            self.refuse_input(update, Refusal::NoticePending)?;
-        }
-        ensure!(
-            !self.notice_pending(&update.destination),
-            "This destination has an uncertain notice delivery"
-        );
         if update.voice.is_some()
             && (update.photo.is_some()
                 || update.document.is_some()

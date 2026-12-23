@@ -44,6 +44,7 @@ mod loading;
 mod master_start;
 mod muted_chats;
 mod new_session;
+mod notices;
 mod opened_chats;
 mod outcomes;
 mod personal;

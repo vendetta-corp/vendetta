@@ -83,6 +83,7 @@ impl Router {
         };
         let menus = std::mem::take(&mut self.state.topics[index].question_menus);
         let approvals = std::mem::take(&mut self.state.topics[index].approvals);
+        self.approvals_confirmed(index);
         if menus.is_empty() && approvals.is_empty() {
             return Ok(());
         }
@@ -94,9 +95,12 @@ impl Router {
                 .clear_unanswerable(&destination, &id, answerable.clone());
         }
         for menu in approvals {
+            let Some(message) = &menu.message else {
+                continue;
+            };
             let _ = self.effect()?.settle_approval(
                 &destination,
-                &menu.message,
+                message,
                 crate::app_wire::ApprovalDecision::Closed,
                 (!menu.terminal).then(|| answerable.clone()),
             );
@@ -279,7 +283,6 @@ impl Router {
             .get(key)
             .context("Question is no longer active")?;
         let (text, markup) = draft.render()?;
-        self.unannounced.remove(key);
         let card = if self.transport.capabilities().question_cards {
             Some(serde_json::to_value(draft.card()?)?)
         } else {
@@ -291,7 +294,15 @@ impl Router {
         if let Some(card) = card {
             last.payload["question"] = card;
         }
-        self.notice_parts(destination, &parts)
+        // One that may not have arrived is shown again by the chat's own sync.
+        let shown = self.tell_parts(destination, &parts)?;
+        self.asked(notices::Ask::Question, key, shown);
+        if shown {
+            self.unannounced.remove(key);
+        } else {
+            self.unannounced.insert(key.to_owned());
+        }
+        Ok(())
     }
 
     /// After input refused because a question is open, its card again, so
@@ -434,17 +445,24 @@ impl Router {
                 .unwrap_or(false),
             None => false,
         };
-        let drop = if cancels {
+        // No stop ends an agent that is known to ask.
+        let ends = !agent.question_pending && agent.state != AgentState::Approval;
+        let drop = if cancels && ends {
             "Cancel on a message drops it; /stop drops all that waits and ends the agent"
-        } else if self.transport.capabilities().owner_chat {
+        } else if cancels {
+            "Cancel on a message drops it; /stop drops all that waits"
+        } else if self.transport.capabilities().owner_chat && ends {
             "/stop drops what waits and ends the agent"
+        } else if self.transport.capabilities().owner_chat {
+            "/stop drops what waits"
         } else {
             "/stop, once the agent is idle, drops what waits"
         };
         // Said of the moment, so it stays true once the dialog can be checked.
-        self.notice(
+        self.insist_while(
             &destination,
             &format!("{waits} until Vendetta sees the dialog in {name}'s terminal closed. It could not be checked just now. {drop}."),
+            notices::Stands::Waiting(agent.conversation_key.clone()),
         )
     }
 
@@ -501,12 +519,13 @@ impl Router {
             self.found_held(&key);
             self.hold(update, agent)?;
             if first && self.held_prompts.contains_key(&key) {
-                self.notice(
+                self.insist_while(
                     &update.destination,
                     &format!(
                         "Held: it goes once the agent's message box is free. {}",
                         why.message()
                     ),
+                    notices::Stands::Waiting(key.clone()),
                 )?;
             }
             return Ok(true);
@@ -577,13 +596,14 @@ impl Router {
         if self.hold(update, agent)? || self.retries(&agent.conversation_key, update) {
             return Ok(());
         }
-        self.notice(
+        self.insist_while(
             &update.destination,
             &if is_command(update) {
                 format!("Held: it goes to the agent once {until}. Messages you send meanwhile wait behind it.")
             } else {
                 format!("Held: it goes to the agent once {until}.")
             },
+            notices::Stands::Waiting(agent.conversation_key.clone()),
         )
     }
 
@@ -707,15 +727,18 @@ impl Router {
         }
         if !pending || resolved {
             self.unannounced.remove(key);
+            self.asked(notices::Ask::Question, key, true);
         } else if (changed || pending_changed) && !announce {
             // Seen first by owner input or a control: the chat's own sync
             // still shows it.
             self.unannounced.insert(key.clone());
         }
+        let new = changed || pending_changed;
         let announce = announce
             && pending
             && !resolved
-            && (changed || pending_changed || self.unannounced.remove(key));
+            && (new
+                || !self.just_asked(notices::Ask::Question, key) && self.unannounced.remove(key));
         if announce {
             let destination = self.state.topics[index]
                 .destination
@@ -728,7 +751,10 @@ impl Router {
                 self.unannounced.insert(key.clone());
             } else {
                 self.young_dialogs.remove(key);
-                self.status_notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
+                if self.transport.capabilities().shows_status_notices {
+                    let stands = notices::Stands::Question(key.clone());
+                    self.insist_while(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.", stands)?;
+                }
             }
         }
         Ok(pending)
@@ -747,34 +773,22 @@ impl Router {
         since.elapsed() < self.dialog_drawn_wait
     }
 
+    /// None when it could not be confirmed.
     pub(super) fn request_reply(
         &mut self,
         destination: &Destination,
         text: &str,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         // Send the complete projection first, retaining the native force-reply prompt
         // as the final message so replies still bind to the exact question.
         if self.personal_destination(destination) {
             self.notice_parts(destination, &[])?;
         }
-        ensure!(
-            !self.notice_pending(destination),
-            "A question prompt delivery is uncertain"
-        );
-        self.state.notices.push(NoticeIntent {
-            destination: destination.clone(),
-            chunk: 0,
-        });
-        self.save()?;
-        self.active()?;
-        let id = self
-            .effect()?
-            .request_reply(destination, text)
-            .map_err(|_| anyhow::anyhow!("Question reply prompt outcome is uncertain"))?;
-        ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
-        self.state.notices.pop();
-        self.save()?;
-        Ok(id)
+        self.say(destination, 0, |transport| {
+            let id = transport.request_reply(destination, text)?;
+            ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
+            Ok(id)
+        })
     }
 
     /// Shows each permission dialog the agent has open, its subagents' too,
@@ -809,6 +823,7 @@ impl Router {
                         && open.iter().any(|open| open.id == menu.id)
                 });
         self.state.topics[index].approvals = kept;
+        self.approvals_confirmed(index);
         if !closed.is_empty() {
             // Forgotten before the cleanup, which is never retried.
             self.save()?;
@@ -819,10 +834,13 @@ impl Router {
             } else {
                 Why::Restarted
             };
+            let Some(message) = &menu.message else {
+                continue;
+            };
             // One the terminal alone answers never could be from here.
             let _ = self.effect()?.settle_approval(
                 &destination,
-                &menu.message,
+                message,
                 crate::app_wire::ApprovalDecision::Closed,
                 (!menu.terminal).then(|| Answerable::no_longer(why)),
             );
@@ -833,8 +851,11 @@ impl Router {
                 .iter()
                 .position(|menu| menu.id == open.id);
             match shown {
-                Some(at) => self.turn_approval(index, at, open)?,
-                None => self.show_approval(index, agent, &destination, open)?,
+                Some(at) if self.state.topics[index].approvals[at].message.is_some() => {
+                    self.turn_approval(index, at, open)?;
+                }
+                Some(_) if self.just_asked(notices::Ask::Approval, &agent.conversation_key) => {}
+                _ => self.show_approval(index, agent, &destination, open)?,
             }
         }
         Ok(!self.state.topics[index].approvals.is_empty())
@@ -848,58 +869,61 @@ impl Router {
         destination: &Destination,
         open: &vendetta_protocol::relayed::Approval,
     ) -> Result<()> {
-        ensure!(
-            !self.notice_pending(destination),
-            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
-        );
-        let (token, parts) = self.approval_parts(open)?;
-        let count = parts.len();
+        // Shown again, its buttons stay good wherever a first copy did arrive.
+        let menus = &mut self.state.topics[index].approvals;
+        let before = menus.iter().position(|menu| menu.id == open.id);
+        let before = before.map(|at| menus.remove(at).token);
+        let (token, parts) = self.approval_parts(open, before)?;
+        self.state.topics[index].approvals.push(ApprovalMenu {
+            id: open.id.clone(),
+            process_key: agent.process_key.clone(),
+            message: None,
+            token,
+            terminal: open.terminal,
+        });
+        self.save()?;
+        let mut message = None;
         for (chunk, part) in parts.iter().enumerate() {
-            self.active()?;
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk,
-            });
-            self.save()?;
-            self.active()?;
-            if chunk + 1 == count {
-                let message = self
-                    .approval_send(agent, |router| {
-                        router.delivery()?.send_tracked(destination, part)
-                    })
-                    .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
-                ensure!(bounded(&message, 256), "Invalid approval receipt");
-                self.state.topics[index].approvals.push(ApprovalMenu {
-                    id: open.id.clone(),
-                    process_key: agent.process_key.clone(),
-                    message,
-                    token: token.clone(),
-                    terminal: open.terminal,
-                });
-            } else {
-                self.approval_send(agent, |router| router.delivery()?.send(destination, part))
-                    .map_err(|_| {
-                        anyhow::anyhow!(
-                            "Messaging notice outcome is uncertain; it will not be replayed"
-                        )
-                    })?;
+            message =
+                self.approval_send(agent, |router| router.say_tracked(destination, chunk, part))?;
+            if message.is_none() {
+                break;
             }
-            self.state.notices.pop();
-            self.save()?;
         }
-        Ok(())
+        if message.is_none() {
+            self.asked(notices::Ask::Approval, &agent.conversation_key, false);
+        }
+        let mut menus = self.state.topics[index].approvals.iter_mut();
+        if let Some(menu) = menus.find(|menu| menu.id == open.id) {
+            menu.message = message;
+        }
+        self.approvals_confirmed(index);
+        self.save()
+    }
+
+    /// Nothing is shown again once each approval still open is confirmed.
+    fn approvals_confirmed(&mut self, index: usize) {
+        let topic = &self.state.topics[index];
+        if topic.approvals.iter().all(|menu| menu.message.is_some()) {
+            let key = topic.conversation_key.clone();
+            self.asked(notices::Ask::Approval, &key, true);
+        }
     }
 
     /// The card of `open` as its messages, the last holding it, its buttons
-    /// bound to a new token.
+    /// bound to `token`, else a new one.
     fn approval_parts(
         &self,
         open: &vendetta_protocol::relayed::Approval,
+        token: Option<String>,
     ) -> Result<(String, Vec<crate::transport::Rendered>)> {
-        let token: String = crate::random_bytes::<16>()?
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let token = match token {
+            Some(token) => token,
+            None => crate::random_bytes::<16>()?
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        };
         let mut parts = self.transport.render(&approval_text(open), Format::Plain)?;
         let last = parts.last_mut().context("Approval has no visible text")?;
         last.payload["approval"] = serde_json::to_value(open.card())?;
@@ -927,21 +951,23 @@ impl Router {
             .destination
             .clone()
             .context("Unbound approval topic")?;
-        let (token, parts) = self.approval_parts(open)?;
+        let (token, parts) = self.approval_parts(open, None)?;
         let menu = &mut self.state.topics[index].approvals[at];
         menu.token = token;
         menu.terminal = open.terminal;
         let message = menu.message.clone();
         self.save()?;
         let last = parts.last().context("Approval has no visible text")?;
-        let _ = self.effect()?.edit(&destination, &message, last);
+        if let Some(message) = message {
+            let _ = self.effect()?.edit(&destination, &message, last);
+        }
         Ok(())
     }
 
     /// Tells the chat, once, of a dialog the agent waits on in its terminal
     /// that no one can answer from here (its harness's own confirmations, an
-    /// MCP server's request): what it asks and its choices. Recorded before
-    /// it is sent, so it is never told twice.
+    /// MCP server's request): what it asks and its choices. Again when that
+    /// could not be confirmed.
     pub(super) fn sync_dialog(&mut self, index: usize, agent: &Agent) -> Result<()> {
         let key = agent.conversation_key.clone();
         if agent.state != AgentState::Input || agent.question_pending {
@@ -1016,23 +1042,20 @@ impl Router {
             }
         }
         self.young_dialogs.remove(&key);
-        if self.state.topics[index]
-            .dialog
-            .as_ref()
-            .is_some_and(|told| told.id == open.id && told.process_key == agent.process_key)
-        {
-            return Ok(());
+        let told = self.state.topics[index].dialog.as_ref();
+        match told.filter(|told| told.id == open.id && told.process_key == agent.process_key) {
+            Some(told) if told.message.is_some() || self.just_asked(notices::Ask::Dialog, &key) => {
+                return Ok(());
+            }
+            // The same one, whose notice may not have arrived.
+            Some(_) => {}
+            // Another id is not another dialog: what the screen offers is part of it.
+            None => self.settle_dialog(index, vendetta_protocol::Dialog::moved_text)?,
         }
-        // Another id is not another dialog: what the screen offers is part of it.
-        self.settle_dialog(index, vendetta_protocol::Dialog::moved_text)?;
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Unbound dialog topic")?;
-        ensure!(
-            !self.notice_pending(&destination),
-            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
-        );
         self.state.topics[index].dialog = Some(DialogNotice {
             id: open.id.clone(),
             process_key: agent.process_key.clone(),
@@ -1041,31 +1064,19 @@ impl Router {
         self.save()?;
         let name = self.harnesses().name(agent.provider.as_str());
         let parts = self.transport.render(&open.text(&name), Format::Plain)?;
+        let mut message = None;
         for (chunk, part) in parts.iter().enumerate() {
-            self.active()?;
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk,
-            });
-            self.save()?;
-            self.active()?;
-            let message = self
-                .delivery()?
-                .send_tracked(&destination, part)
-                .map_err(|_| {
-                    anyhow::anyhow!(
-                        "Messaging notice outcome is uncertain; it will not be replayed"
-                    )
-                })?;
-            ensure!(bounded(&message, 256), "Invalid dialog notice receipt");
-            // The last part says to answer it there: the one closing edits.
-            if let Some(told) = &mut self.state.topics[index].dialog {
-                told.message = Some(message);
+            message = self.say_tracked(&destination, chunk, part)?;
+            if message.is_none() {
+                break;
             }
-            self.state.notices.pop();
-            self.save()?;
         }
-        Ok(())
+        self.asked(notices::Ask::Dialog, &key, message.is_some());
+        // The last part says to answer it there: the one closing edits.
+        if let Some(told) = &mut self.state.topics[index].dialog {
+            told.message = message;
+        }
+        self.save()
     }
 
     /// The dialog the chat was told of closed, or is told below its notice
@@ -1075,6 +1086,8 @@ impl Router {
         let Some(told) = self.state.topics[index].dialog.take() else {
             return Ok(());
         };
+        let key = self.state.topics[index].conversation_key.clone();
+        self.asked(notices::Ask::Dialog, &key, true);
         self.save()?;
         let Some((destination, message)) = self.state.topics[index]
             .destination
@@ -1123,6 +1136,9 @@ impl Router {
             return Ok(());
         };
         let menu = self.state.topics[index].approvals.remove(at);
+        self.approvals_confirmed(index);
+        // One whose send was not confirmed is known by its press.
+        let message = menu.message.as_ref().unwrap_or(&callback.message_id);
         let key = self.state.topics[index].conversation_key.clone();
         let current = self.target(&key, false).ok().filter(|agent| {
             agent.process_key == menu.process_key && agent.state == AgentState::Approval
@@ -1133,7 +1149,7 @@ impl Router {
             let answerable = self.gone_as(&key, &menu.process_key);
             let _ = self.effect()?.settle_approval(
                 &update.destination,
-                &menu.message,
+                message,
                 ApprovalDecision::Closed,
                 Some(answerable.clone()),
             );
@@ -1162,7 +1178,7 @@ impl Router {
         };
         let _ = self.effect()?.settle_approval(
             &update.destination,
-            &menu.message,
+            message,
             decision,
             answerable.clone(),
         );
@@ -1204,7 +1220,7 @@ impl Router {
             self.callback_refusal(update, text);
             return Ok(());
         }
-        self.notice(&update.destination, text)
+        self.insist(&update.destination, text)
     }
 
     /// A press that did nothing, or whose outcome is unknown, says so as a
@@ -1296,7 +1312,8 @@ impl Router {
                         || "That text does not match the current reply prompt. Choose Other or Note again; nothing was submitted.".to_owned(),
                         |unfit| format!("{unfit} Nothing was submitted."),
                     );
-                    self.notice(&update.destination, &why)?;
+                    let stands = notices::Stands::Asked(key.clone(), nonce);
+                    self.insist_while(&update.destination, &why, stands)?;
                 }
                 return Ok(true);
             }
@@ -1351,7 +1368,14 @@ impl Router {
                     menu.clone()
                 } else {
                     self.callback_notice(update, "Reply to the new question prompt.");
-                    self.request_reply(&update.destination, &text)?
+                    match self.request_reply(&update.destination, &text)? {
+                        Some(id) => id,
+                        None => {
+                            let stands = notices::Stands::Asked(key.clone(), nonce);
+                            self.insist_while(&update.destination, "Reply to the question itself with your answer: the prompt for it may not have arrived.", stands)?;
+                            menu.clone()
+                        }
+                    }
                 };
                 self.questions
                     .get_mut(key)
@@ -1611,7 +1635,7 @@ impl Router {
             update,
             "Vendetta typed your answer but did not see the dialog close. Check the terminal.",
         );
-        self.notice(
+        self.insist(
             &update.destination,
             &format!(
                 "Vendetta typed your answer into {name}'s terminal but did not see the dialog close. Check the terminal."

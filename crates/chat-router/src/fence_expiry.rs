@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// How long an uncertain operation or notice may block its conversation before
+/// How long an uncertain operation may block its conversation before
 /// it is retired. Nothing is replayed; the owner is told instead.
 pub(super) const FENCE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
@@ -112,14 +112,12 @@ impl Router {
         // No transport call may precede the release checkpoint.
         self.save()?;
         for destination in told {
-            if !self.notice_pending(&destination) {
-                let _ = self.notice(&destination, "Vendetta couldn't confirm an earlier message here reached the agent, so it may not have arrived. It won't be sent again on its own.");
-            }
+            let _ = self.insist(&destination, "Vendetta couldn't confirm an earlier message here reached the agent, so it may not have arrived. It won't be sent again on its own.");
         }
         Ok(())
     }
 
-    /// Retire fences and notice intents that stayed uncertain past the timeout.
+    /// Retire fences that stayed uncertain past the timeout.
     /// First sightings are kept in memory, so a restart only delays expiry.
     pub(super) fn expire_fences(&mut self) -> Result<()> {
         self.active()?;
@@ -151,17 +149,8 @@ impl Router {
             }
             seen.insert(key, first);
         }
-        let mut expired_notices = Vec::new();
-        for (index, notice) in self.state.notices.iter().enumerate() {
-            let key = serde_json::to_string(&("notice", index, &notice.destination, notice.chunk))?;
-            let first = self.fence_seen.get(&key).copied().unwrap_or(now);
-            if now.duration_since(first) >= FENCE_TIMEOUT {
-                expired_notices.push(index);
-            }
-            seen.insert(key, first);
-        }
         self.fence_seen = seen;
-        if expired_topics.is_empty() && expired_notices.is_empty() {
+        if expired_topics.is_empty() {
             return Ok(());
         }
         let mut explain = Vec::new();
@@ -185,19 +174,10 @@ impl Router {
                 explain.push((destination, label));
             }
         }
-        // Dropping an intent never resends it; later notices may go out again.
-        let mut index = 0;
-        self.state.notices.retain(|_| {
-            let keep = !expired_notices.contains(&index);
-            index += 1;
-            keep
-        });
         // No transport call may precede the retirement checkpoint.
         self.save()?;
         for (destination, label) in explain {
-            if !self.notice_pending(&destination) {
-                let _ = self.notice(&destination, &format!("An earlier {label} here could not be confirmed and was cleared after 15 minutes without being repeated. Check the agent terminal before retrying."));
-            }
+            let _ = self.insist(&destination, &format!("An earlier {label} here could not be confirmed and was cleared after 15 minutes without being repeated. Check the agent terminal before retrying."));
         }
         Ok(())
     }

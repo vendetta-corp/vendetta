@@ -658,10 +658,9 @@ fn uncertain_voice_echo_never_resubmits_or_persists_the_transcript() {
     let next_send = harness.lock().send_attempts + 1;
     harness.lock().fail_send_at = Some(next_send);
     queue_voice(&router, &harness, 1);
-    assert!(tick_voice(&mut router).is_err());
+    tick_voice(&mut router).unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     assert!(router.state.topics[0].pending.is_none());
-    assert_eq!(router.state.notices.len(), 1);
     let attempts = harness.lock().send_attempts;
     let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
     assert!(!checkpoint.contains("private echo"));
@@ -671,6 +670,26 @@ fn uncertain_voice_echo_never_resubmits_or_persists_the_transcript() {
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(harness.lock().send_attempts, attempts);
     assert_eq!(harness.lock().transcriptions, 1);
+}
+
+/// As for a typed message: nothing went, so nothing is called uncertain.
+#[test]
+fn a_voice_note_whose_agent_cannot_be_checked_says_nothing_was_sent() {
+    let (_directory, harness, mut router) = voice_fixture("idle", "hello");
+    router.state.topics[0].cursor = None;
+    harness.lock().fail_messages = true;
+    queue_voice(&router, &harness, 1);
+    let _ = tick_voice(&mut router);
+    assert!(mutations(&harness).is_empty());
+    let said = sent_texts(&harness);
+    let told = said
+        .iter()
+        .filter(|text| text.starts_with("Nothing was sent: "));
+    assert_eq!(told.count(), 1, "{said:?}");
+    assert!(
+        !said.iter().any(|text| text.contains("uncertain")),
+        "{said:?}"
+    );
 }
 
 #[test]

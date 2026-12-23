@@ -291,8 +291,9 @@ pub(super) struct ApprovalMenu {
     /// The dialog, as the agent's bridge names it.
     pub(super) id: String,
     pub(super) process_key: String,
-    /// The message holding the buttons.
-    pub(super) message: String,
+    /// The message holding the buttons; none while its send is unconfirmed:
+    /// they count all the same, and it is shown again.
+    pub(super) message: Option<String>,
     /// Binds the buttons to this menu.
     pub(super) token: String,
     /// Shown without buttons: only the agent's terminal answers it.

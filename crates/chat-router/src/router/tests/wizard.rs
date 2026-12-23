@@ -358,11 +358,11 @@ fn auto_session_confirms_voice_and_voice_reply_once_without_losing_audio() {
 }
 
 #[test]
-fn auto_session_confirmation_guards_owner_destination_receipt_and_process() {
+fn auto_session_confirmation_guards_owner_destination_token_and_process() {
     for boundary in [
         "owner",
         "thread",
-        "receipt",
+        "token",
         "process",
         "conversation",
         "missing",
@@ -378,7 +378,7 @@ fn auto_session_confirmation_guards_owner_destination_receipt_and_process() {
         match boundary {
             "owner" => click.authorized = false,
             "thread" => click.destination.thread = Some("other".into()),
-            "receipt" => click.callback.as_mut().unwrap().message_id = "other".into(),
+            "token" => click.callback.as_mut().unwrap().data = "i:other:yes".into(),
             "process" => harness.lock().agents[0]["process_key"] = json!("replacement"),
             "conversation" => harness.lock().agents[0]["conversation_key"] = json!("replacement"),
             "missing" => harness.lock().agents.clear(),
@@ -388,7 +388,7 @@ fn auto_session_confirmation_guards_owner_destination_receipt_and_process() {
         }
         let _ = router.handle(&click);
         assert!(mutations(&harness).is_empty(), "{boundary}");
-        if matches!(boundary, "owner" | "thread" | "receipt") {
+        if matches!(boundary, "owner" | "thread" | "token") {
             router.handle(&valid).unwrap();
             assert_eq!(
                 mutations(&harness),
@@ -486,12 +486,26 @@ fn auto_session_lost_confirmation_receipt_and_lost_original_fail_closed() {
         if boundary == "lost-receipt" {
             let next = harness.lock().send_attempts + 1;
             harness.lock().fail_send_at = Some(next);
-            assert!(router.tick().is_err());
-            assert!(router.notice_pending(&starter.destination));
+            router.tick().unwrap();
             harness.lock().fail_send_at = None;
             let attempts = harness.lock().send_attempts;
-            let _ = router.tick();
-            assert_eq!(harness.lock().send_attempts, attempts);
+            router.tick().unwrap();
+            assert_eq!(harness.lock().send_attempts, attempts, "not at once");
+            router.notices_due();
+            router.tick().unwrap();
+            // The same question: the copy that may have arrived answers it too.
+            let sent = harness.lock().sent.last().cloned().unwrap();
+            let lost = harness.lock().lost.last().cloned().unwrap();
+            assert_eq!(sent, lost);
+            let attempts = harness.lock().send_attempts;
+            router.tick().unwrap();
+            assert_eq!(harness.lock().send_attempts, attempts, "confirmed");
+            assert!(mutations(&harness).is_empty());
+            let mut press = wizard_click(&harness, starter.destination.clone(), "No");
+            press.callback.as_mut().unwrap().message_id = "lost-copy".into();
+            router.handle(&press).unwrap();
+            assert_eq!(harness.lock().refusals, ["No prompt sent."]);
+            assert!(router.initial_sessions.is_empty());
         } else {
             // Model restart loss without replacing the synthetic launch backend.
             router.initial_sessions.clear();
@@ -1045,12 +1059,72 @@ fn session_wizard_media_and_uncertain_menu_delivery_fail_closed() {
     harness.lock().fail_send_at = Some(fail_at);
     let mut start = rich_update(3, dest.clone());
     start.text = Some("/session".into());
-    assert!(router.handle(&start).is_err());
+    router.handle(&start).unwrap();
+    // Its buttons count wherever it did arrive, and it is shown again.
+    let lost = harness.lock().lost.last().cloned().unwrap();
     let attempts = harness.lock().send_attempts;
-    assert!(router.handle(&start).is_err());
-    assert_eq!(harness.lock().send_attempts, attempts);
-    assert!(router.notice_pending(&dest));
+    router.show_session_again().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts, "not at once");
+    router.notices_due();
+    router.show_session_again().unwrap();
+    assert_eq!(harness.lock().sent.last(), Some(&lost));
+    router.show_session_again().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts + 1, "confirmed");
     assert!(harness.lock().acknowledgments.is_empty());
+    let mut press = wizard_click(&harness, dest.clone(), "New chat");
+    press.callback.as_mut().unwrap().message_id = "lost-copy".into();
+    router.handle(&press).unwrap();
+    assert_eq!(harness.lock().callbacks.last().unwrap().1, "Updated.");
+}
+
+/// The prompt for a project's name: a reply to the copy that arrived counts,
+/// and it is asked again only while the menu waits for it.
+#[test]
+fn an_unconfirmed_prompt_for_a_project_takes_its_reply_and_goes_with_the_menu() {
+    for answered in [true, false] {
+        let (directory, harness, mut router) = session_fixture();
+        let dest = destination(None);
+        wizard_begin(&mut router, dest.clone());
+        let mut press = wizard_click(&harness, dest.clone(), "Type project/path");
+        press.sequence = 2;
+        // The menu arrives, its prompt and the notice in its place are lost.
+        let attempts = harness.lock().send_attempts;
+        harness.lock().fail_sends = vec![attempts + 2, attempts + 3];
+        router.handle(&press).unwrap();
+        assert_eq!(router.owed.len(), 1);
+        if answered {
+            let mut name = rich_update(3, dest.clone());
+            name.text = Some(directory.path().to_str().unwrap().into());
+            // One it knows is no prompt.
+            name.reply_to = router
+                .state
+                .session_receipts
+                .last()
+                .map(|menu| menu.id.clone());
+            router.handle(&name).unwrap();
+            assert!(
+                !sent_texts(&harness)
+                    .iter()
+                    .any(|text| text.starts_with("Choose the native"))
+            );
+            name.reply_to = Some("lost-prompt".into());
+            router.handle(&name).unwrap();
+            assert!(
+                sent_texts(&harness)
+                    .iter()
+                    .any(|text| text.starts_with("Choose the native"))
+            );
+        } else {
+            router
+                .handle(&wizard_click(&harness, dest.clone(), "Cancel"))
+                .unwrap();
+        }
+        let sent = harness.lock().sent.len();
+        router.notices_due();
+        router.show_owed().unwrap();
+        assert_eq!(harness.lock().sent.len(), sent, "{answered}");
+        assert!(router.owed.is_empty() && router.state.notices.is_empty());
+    }
 }
 
 #[test]
