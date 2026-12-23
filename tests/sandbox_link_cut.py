@@ -6,12 +6,12 @@ An owned host worker links an owned sandbox of the fake provisioner's, through a
 halfway through it, after it, and between its run and its answer; by killing, freezing and
 half-closing the exec. Inside runs the installed Claude Code against the stand-in model.
 Checks: each prompt is answered as sent and reaches the agent exactly once, also when the
-second link is cut as well; an agent created, and one closed, over a cut link is so once; a turn
-the cut catches goes on once the link is back; a reporter nothing told of its link's end ends by
-itself, and the next one's sockets stay; a shell whose command here died is hung up with what
-is on its terminal, one still open and what runs under nohup are not; with a link that does not
-come back, `/stop` in a chat and the apps' Stop are uncertain in time, the chats' router and the
-app's connection outlive them, and other requests are answered meanwhile.
+second link is cut as well; an agent created over a cut link is made once; a turn the cut catches
+goes on once the link is back; a reporter nothing told of its link's end ends by itself, and the
+next one's sockets stay; a shell whose command here died is hung up with what is on its terminal,
+one still open and what runs under nohup are not; with a link that does not come back, a message
+in a chat and the apps' Restart are uncertain in time, the chats' router and the app's connection
+outlive them, and other requests are answered meanwhile; a close or a Stop waits for no link.
 Everything it creates is removed by exact name; nothing is pruned.
 
 Usage: tests/sandbox_link_cut.py [--keep]
@@ -41,6 +41,7 @@ import owned_worker  # noqa: E402
 from sandboxes import RELAY, Owner, proxy_fixture, run, sandbox_agents, wait  # noqa: E402
 
 NAME = 'demo'
+LINKLESS = 20  # seconds a command waits for a link, for the apps' part
 
 
 def shell(cli, env):
@@ -85,30 +86,42 @@ def apps(owner, cuts, plugin, port, env):
                               if e['conversation_key'] == agent['conversation_key'] and e.get('topic')), None),
                 'the agent\'s chat', timeout=60)
 
-    # /stop in the chat runs on the router's own thread, which every chat waits on.
-    cuts.plan('close_agent', 'before', 'kill', down=True)
-    client.send({'type': 'send', 'client_id': 'stop', 'topic': chat, 'text': '/stop'})
-    wait(lambda: cuts.left() == [], 'the chat\'s /stop to be cut')
+    # A message in a chat is sent on the router's own thread, which every chat waits on.
+    text = 'cut in a chat.'
+    cuts.plan('send_message', 'before', 'kill', text, down=True)
+    client.send({'type': 'send', 'client_id': 'message', 'topic': chat, 'text': text})
+    wait(lambda: cuts.left() == [], 'the chat\'s message to be cut')
     client.send({'type': 'send', 'client_id': 'after', 'topic': None, 'text': '/agents'})
     client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent'
                  and f['message'].get('topic') is None and f['message'].get('buttons'),
-                 'the router to go on after a /stop nothing answered', timeout=60)
+                 'the router to go on after a message nothing answered', timeout=60)
+    cuts.up()
+    wait(linked, 'the link after the chat\'s message', timeout=60)
+    print('PASS the chats\' router outlives a message whose sandbox is out of reach, and goes on')
+
+    # A launch waits for the link: what every device asks meanwhile is answered first.
+    cuts.plan('restart_agent', 'before', 'kill', down=True)
+    ask('held', 'restart', {'topic': chat})
+    wait(lambda: cuts.left() == [], 'the app\'s Restart to be cut')
+    history('meanwhile')
+    held = answer()
+    assert held.get('request') == 'held' and not held['ok'] and held['uncertain'], held
     cuts.up()
     wait(lambda: linked() and [a for a in sandbox_agents(owner) if a['process_key'] == agent['process_key']],
-         'the agent the lost /stop never reached', timeout=60)
-    print('PASS the chats\' router outlives a /stop whose sandbox is out of reach, and goes on')
+         'the agent the lost Restart never reached', timeout=60)
+    messages = owner.call('read_agent_history', {'id': agent['id']})['messages']
+    assert len([m for m in messages if m['owner'] and text in m['text']]) <= 1, messages
+    print('PASS an app\'s Restart whose sandbox is out of reach is uncertain, and holds up no other request')
 
-    # Stop on its own connection: what every device asks meanwhile is answered first.
+    # Stop waits for no link.
     cuts.plan('close_agent', 'after', 'kill', down=True)
     ask('stop', 'stop', {'topic': chat})
-    wait(lambda: cuts.left() == [], 'the app\'s Stop to be cut')
-    history('meanwhile')
-    stopped = answer()
+    stopped = answer(timeout=LINKLESS / 2)
     assert stopped.get('request') == 'stop' and not stopped['ok'] and stopped['uncertain'], stopped
     cuts.up()
     wait(lambda: linked() and not sandbox_agents(owner),
          lambda: f'the agent the Stop did reach to be gone: {sandbox_agents(owner)}', timeout=60)
-    print('PASS an app\'s Stop whose sandbox is out of reach is uncertain, and holds up no other request')
+    print('PASS an app\'s Stop whose link is cut is uncertain at once')
 
 
 def main():
@@ -246,17 +259,20 @@ listen = "{relay_socket}"
             assert len(heard(text)) == 1, heard(text)
             print('PASS a turn whose link is cut goes on once it is back')
 
-            # Closed once, though its answer was lost and the agent is gone when asked again.
-            second = launch()
-            assert second.get('error') is None, second
-            key = wait(lambda: next((a for a in sandbox_agents(owner)
-                                     if a['process_key'] != agent['process_key'] and a['state'] == 'idle'), None),
-                       'the second agent to idle', timeout=120)
-            cuts.plan('close_agent', 'answered', 'kill')
-            closed = owner.frame('close_agent', {'id': key['id']}, 170)
-            assert closed.get('error') is None and cuts.left() == [], (closed, cuts.left())
-            wait(lambda: len(sandbox_agents(owner)) == 1, lambda: f'it to be gone: {sandbox_agents(owner)}')
-            print('PASS an agent whose close lost its answer reads closed')
+            # A close, which its caller can do again, ends with its link: the worker ends the
+            # connection of a caller whose outcome it does not know.
+            made = launch()
+            assert made.get('error') is None, made
+            second = wait(lambda: next((a for a in sandbox_agents(owner)
+                                        if a['process_key'] != agent['process_key'] and a['state'] == 'idle'), None),
+                          'the second agent to idle', timeout=120)
+            cuts.plan('close_agent', 'after', 'kill', down=True)
+            owner.send('close_agent', {'id': second['id']})
+            wait(owner.closed, 'the cut close to end, and no wait of a minute for a link', timeout=30)
+            cuts.up()
+            wait(lambda: linked() and len(sandbox_agents(owner)) == 1,
+                 lambda: f'it to be gone: {sandbox_agents(owner)}', timeout=60)
+            print('PASS a close whose link is cut ends at once, uncertain')
 
             # Shells: one whose command here dies, and one that stays.
             def programs(count):
@@ -279,9 +295,8 @@ listen = "{relay_socket}"
         port = free_port()
         config.write_text(config.read_text() + f'\n[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://example.invalid:{port}/v1"\n')
-        # A router's call ends before its watch would, and before a wait without a link does.
-        env.update(VENDETTA_TEST_ROUTER_CALL_MS='10000', VENDETTA_TEST_ROUTER_WATCH_MS='15000',
-                   VENDETTA_TEST_LINKLESS_MS='20000')
+        # The router gives a command up before a wait without a link ends.
+        env.update(VENDETTA_TEST_ROUTER_COMMAND_MS='10000', VENDETTA_TEST_LINKLESS_MS=str(LINKLESS * 1000))
         with owned_worker.worker(binary, tmux_socket, config, env, scratch / 'worker.log'):
             owner = Owner(relay_socket)
             wait(lambda: any(s['state'] == 'running' for s in owner.call('list_sandboxes')['sandboxes'])
