@@ -4488,12 +4488,12 @@
      "summary": "Run a project's sandbox on another machine's Docker or Podman over SSH, or attach to another Vendetta's sandbox.",
      "clients": {
       "ios": {
-       "level": "no",
-       "how": "Not offered here."
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "web": {
-       "level": "no",
-       "how": "Not offered here."
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "tui": {
        "level": "partial",
@@ -4518,12 +4518,12 @@
      "summary": "Run a sandbox in a full VM or a micro VM that boots in about 2 seconds, instead of a container.",
      "clients": {
       "ios": {
-       "level": "no",
-       "how": "Not offered here."
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "web": {
-       "level": "no",
-       "how": "Not offered here."
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "tui": {
        "level": "no",

@@ -424,12 +424,14 @@ impl App {
                     }
                 }
                 for agent in self.placeholders(file) {
+                    // Found by the words its row shows and by the worker's code.
+                    let reason = agent.reason.as_deref().unwrap_or_default();
                     let searchable = format!(
-                        "{} {} {} {}",
+                        "{} {} {} {reason} {}",
                         agent.shown_name(),
                         agent.id,
                         agent.state,
-                        agent.reason.as_deref().unwrap_or_default()
+                        vendetta_kit::files::reason_label(reason)
                     )
                     .folded();
                     let shown = if agent.provider.is_empty() {
