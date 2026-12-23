@@ -198,6 +198,14 @@ mobile-starlight-toc nav::before {
     opacity: 1;
   }
 }
+/* The open menu and the bar over it are one ground. */
+:root:has(#starlight__sidebar:popover-open) .page > .header::before {
+  inset: 0;
+  background: var(--page);
+  -webkit-mask: none;
+  mask: none;
+  opacity: 1;
+}
 /* With "On this page" in a bar under it, the two are one ground. */
 @media (max-width: 1159px) {
   :root:has(mobile-starlight-toc) .page > .header::before {
@@ -820,9 +828,6 @@ mobile-starlight-toc .dropdown a[aria-current="true"]::after {
   margin-top: 20px;
   font-size: 13.5px;
   color: var(--ink-3);
-}
-.vt-foot-meta time {
-  font-variant-numeric: tabular-nums;
 }
 @media (max-width: 30rem) {
   .pagination-links {
