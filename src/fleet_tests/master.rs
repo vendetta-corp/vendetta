@@ -48,21 +48,19 @@ fn starts(coordinator: &Coordinator, name: &str) -> Value {
     json!({"harness": record["master_harness"], "logins": record["master_logins"]})
 }
 
-/// The links end and are made again, `meanwhile` run between.
-fn relink(coordinator: &Coordinator, workers: &[&Worker], meanwhile: impl FnOnce()) {
-    let state = |state: &str| {
-        for worker in workers {
-            wait(
-                || format!("not {state}: {}", worker.status()),
-                || (worker.status()["state"] == state).then_some(()),
-            );
-        }
+/// `worker`'s link ends and is made again, `meanwhile` run between.
+fn relink(coordinator: &Coordinator, worker: &Worker, meanwhile: impl FnOnce()) {
+    let is = |state: &str| {
+        wait(
+            || format!("not {state}: {}", worker.status()),
+            || (worker.status()["state"] == state).then_some(()),
+        );
     };
     coordinator.cut();
-    state("unreachable");
+    is("unreachable");
     meanwhile();
     coordinator.restore();
-    state("linked");
+    is("linked");
 }
 
 /// Its autostart's answer: why it starts none, if so.
@@ -280,19 +278,22 @@ fn the_master_runs_on_one_worker_and_moves_where_the_coordinator_names() {
     );
 }
 
+/// A worker whose Master starts on the harness `routed`.
+const ROUTED: &str = "[master.start]\nharness = \"routed\"\n\
+                      [harnesses.routed]\ncommand = [\"/bin/true\"]\n";
+const PROXY: &str = "[plugins.claude-proxy]\ncommand = [\"cat\"]\n";
+
 /// #473: which worker runs the Master follows what each one's Master starts
 /// on, as its logins and config change while linked.
 #[test]
 fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
     // No Master on `a` on a Codex login of its own.
-    let coordinator = Coordinator::start(
-        "[plugins.claude-proxy]\ncommand = [\"cat\"]\n\
-         [[placement]]\ndeny = \"routed\"\non = { worker = \"a\" }\nlogin = { codex = \"own\" }\n",
-    );
-    let config = "[master.start]\nharness = \"routed\"\n\
-                  [harnesses.routed]\ncommand = [\"/bin/true\"]\n";
-    let (a, b) = (Worker::start("a", config), Worker::start("b", config));
+    let coordinator = Coordinator::start(&format!(
+        "{PROXY}[[placement]]\ndeny = \"routed\"\non = {{ worker = \"a\" }}\n\
+         login = {{ codex = \"own\" }}\n"
+    ));
+    let (a, b) = (Worker::start("a", ROUTED), Worker::start("b", ROUTED));
     a.join(&coordinator, "a");
     b.join(&coordinator, "b");
     let runs = |name: &str, why: &str| {
@@ -312,33 +313,6 @@ fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
         a.0.run(|| vendetta_people::claude_proxy::report(&report, true))
             .unwrap();
     };
-
-    // It is told the same by a link's hello as after it: a relink moves nothing.
-    says(true);
-    let told_before = wait(
-        || {
-            format!(
-                "the coordinator's login is not known: {}",
-                starts(&coordinator, "a")
-            )
-        },
-        || {
-            let known = starts(&coordinator, "a");
-            let offered = known["logins"]["offered"].as_array().cloned();
-            let codex = json!({"provider": "codex", "source": "coordinator"});
-            offered
-                .is_some_and(|all| all.contains(&codex))
-                .then_some(known)
-        },
-    );
-    relink(&coordinator, &[&a, &b], || {
-        let hello =
-            a.0.run(|| crate::worker::coordinator::master_start(&a.0.config()));
-        assert_eq!(serde_json::to_value(hello).unwrap(), told_before);
-    });
-    assert_eq!(starts(&coordinator, "a"), told_before);
-    runs("a", "nothing changed over a relink");
-
     says(false);
     runs("b", "the coordinator has no Codex login, so a's is its own");
     says(true);
@@ -346,22 +320,49 @@ fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
     says(false);
     runs("b", "and none again");
 
-    // A config that cannot be loaded says nothing, over a new link too.
     let saved = std::fs::read_to_string(a.0.config()).unwrap();
-    let known = starts(&coordinator, "a");
-    assert_eq!(known["harness"], "routed");
-    relink(&coordinator, &[&a, &b], || {
-        let broken = saved.replacen("harness = \"routed\"", "harness = 7", 1);
-        std::fs::write(a.0.config(), broken).unwrap();
-    });
-    assert_eq!(starts(&coordinator, "a"), known);
-    runs("b", "a's config cannot be loaded");
-
-    // Saved whole, its Master starts elsewhere.
     std::fs::write(
         a.0.config(),
         saved.replacen("harness = \"routed\"", "harness = \"fixture\"", 1),
     )
     .unwrap();
     runs("a", "its Master starts on a harness no rule denies");
+}
+
+/// What a worker's Master starts on is told the same by a link's hello as
+/// after it, and over one made while its config cannot be loaded: a relink
+/// moves no Master.
+#[test]
+fn a_relink_says_the_same_of_what_the_master_starts_on() {
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
+    let coordinator = Coordinator::start(PROXY);
+    let worker = Worker::start("w", ROUTED);
+    worker.join(&coordinator, "w");
+    let codex = json!({"provider": "codex", "source": "coordinator"});
+    let known = wait(
+        || {
+            let known = starts(&coordinator, "w");
+            format!("the coordinator's login is not known: {known}")
+        },
+        || {
+            let known = starts(&coordinator, "w");
+            let offered = known["logins"]["offered"].as_array()?.contains(&codex);
+            offered.then_some(known)
+        },
+    );
+    relink(&coordinator, &worker, || {
+        let hello = worker
+            .0
+            .run(|| crate::worker::coordinator::master_start(worker.0.config()));
+        assert_eq!(serde_json::to_value(hello).unwrap(), known);
+        let saved = std::fs::read_to_string(worker.0.config()).unwrap();
+        let broken = saved.replacen("harness = \"routed\"", "harness = 7", 1);
+        assert_ne!(broken, saved);
+        std::fs::write(worker.0.config(), broken).unwrap();
+        let unreadable = worker
+            .0
+            .run(|| crate::worker::coordinator::master_start(worker.0.config()));
+        assert_eq!(unreadable, None);
+    });
+    assert_eq!(starts(&coordinator, "w"), known);
 }
