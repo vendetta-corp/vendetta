@@ -901,7 +901,7 @@ export const INITIAL_PROJECT_FILES: J[] = [
     agents: [
       { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead", provider: "claude", model: "opus", effort: "high", manages: true },
       { id: "backend", name: "Invoice API", state: "paused", manager: "lead", provider: "codex", manages: false },
-      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop", manager: "lead", provider: "claude", model: "sonnet", manages: false },
+      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop: it exited soon after starting, five times in a row", manager: "lead", provider: "claude", model: "sonnet", manages: false },
       BILLING_DOCS,
     ],
     schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }, BILLING_DEPS],

@@ -191,6 +191,30 @@
    "idle_stopped": false,
    "line": "Failed · x",
    "paused": false
+  },
+  {
+   "failed": "crash_loop: it exited soon after starting, five times in a row",
+   "idle_stopped": false,
+   "line": "Failed · kept exiting: it exited soon after starting, five times in a row",
+   "paused": false
+  },
+  {
+   "failed": "start_uncertain: the worker stopped while starting it; check, then start it again",
+   "idle_stopped": false,
+   "line": "Failed · its start was not confirmed: the worker stopped while starting it; check, then start it again",
+   "paused": false
+  },
+  {
+   "failed": "conversation_gone: its sandbox has no such session; starting it again starts a fresh one",
+   "idle_stopped": false,
+   "line": "Failed · its conversation is gone: its sandbox has no such session; starting it again starts a fresh one",
+   "paused": false
+  },
+  {
+   "failed": "other: with more",
+   "idle_stopped": false,
+   "line": "Failed · other: with more",
+   "paused": false
   }
  ],
  "files": [

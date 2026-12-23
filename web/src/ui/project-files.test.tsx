@@ -260,7 +260,7 @@ test("opens a project file's details from its line: state, agents, schedules in 
   const agents = () => within(info()).getByRole("region", { name: "Agents" });
   await waitFor(() => expect(all("li", agents())).toHaveLength(4));
   expect(must('li[data-declared="lead"]', agents())).toHaveTextContent("claude · opus · high · manages a team");
-  expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("Failed: kept exiting");
+  expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("Failed: kept exiting: it exited soon after starting, five times in a row");
   expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("in Billing lead's team");
   const schedules = () => within(info()).getByRole("region", { name: "Schedules" });
   expect(must('li[data-schedule="nightly-review"]', schedules())).toHaveTextContent("Daily at 03:00, Europe/Athens (0 3 * * *)");
