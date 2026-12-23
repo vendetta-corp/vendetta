@@ -10,25 +10,35 @@ use super::super::{
 use super::timeout;
 use anyhow::{Context, Result};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
-use vendetta_agents::agents::group_members::{self, Membership};
-use vendetta_protocol::rpc::groups::{GroupMember, Kept, MemberState, Place, Why};
+use vendetta_agents::agents::{
+    bindings::{self, Claim},
+    group_members::{self, Claimed, Membership, State, Turn},
+};
+use vendetta_protocol::{
+    SandboxState,
+    rpc::groups::{
+        GroupMember, GroupTurnStart, Kept, MemberState, Place, Resume, TurnStarted, Why,
+    },
+};
 
 /// Sandbox `name` as a group's place: its record here, so one made again
-/// under its name is another. An attached one is its own host's to say.
-pub fn place(name: &str) -> Result<Place, Why> {
-    let projects =
-        projects::read(&vendetta_protocol_rt::state_directory()).map_err(|_| Why::Gone)?;
-    let entry = projects.get(name).ok_or(Why::Gone)?;
+/// under its name is another. An attached one is its own host's to say. Why
+/// it is none, or an error when its record cannot be read.
+pub fn place(name: &str) -> Result<Result<Place, Why>> {
+    let projects = projects::read(&vendetta_protocol_rt::state_directory())?;
+    let Some(entry) = projects.get(name) else {
+        return Ok(Err(Why::Gone));
+    };
     if entry.origin == Origin::Attached {
-        return Err(Why::Place);
+        return Ok(Err(Why::Place));
     }
-    Ok(Place::Sandbox {
+    Ok(Ok(Place::Sandbox {
         worker: None,
         name: name.to_owned(),
         created_ms: entry.created_ms,
-    })
+    }))
 }
 
 /// The people who read `agent`'s chat, a sandbox's agent by its key here.
@@ -78,6 +88,192 @@ pub fn join(name: &str, membership: Membership, args: &GroupMember) -> Result<Me
         link.mark_group_members();
     }
     state
+}
+
+/// Starts a turn of sandbox `name`'s agent on the sandbox's own worker, or
+/// asks that what became of it: it alone answers for one it may have. `args`
+/// is the keeper's call, `within` the same for that worker; `member`: the
+/// host has the agent in the group.
+pub fn start_turn(
+    name: &str,
+    args: &GroupTurnStart,
+    within: &GroupTurnStart,
+    member: bool,
+) -> Result<TurnStarted> {
+    let links = link::links().context("sandbox_unavailable: no sandbox is linked")?;
+    let link = super::link(&links, name)?;
+    turn_on(&link, args, within, member, || {
+        // Placement rules on the sandbox, for its harness.
+        if let Some(provider) = vendetta_protocol::key_provider(&within.agent) {
+            crate::people::above::above().check_start(name, provider, None)?;
+        }
+        links.start_sandbox(name).map(drop)
+    })
+}
+
+/// [`start_turn`] on `link`'s sandbox, which `start` starts. The host notes
+/// a turn before it passes it on, so one it has no note of was never sent.
+pub(in crate::people::sandboxes) fn turn_on(
+    link: &Link,
+    args: &GroupTurnStart,
+    within: &GroupTurnStart,
+    member: bool,
+    start: impl FnOnce() -> Result<()>,
+) -> Result<TurnStarted> {
+    let groups = group_members::checked().map_err(anyhow::Error::msg)?;
+    let known = groups.turn(&args.turn);
+    if let Some(turn) = known {
+        let answer = turn.answered(&args.member)?;
+        if turn.state == State::Rejected {
+            return Ok(answer);
+        }
+    }
+    if known.is_some() || args.text.is_none() {
+        let asks = GroupTurnStart {
+            conversation: String::new(),
+            text: None,
+            files: Vec::new(),
+            resume: None,
+            ..within.clone()
+        };
+        let answer = serde_json::from_value(on(link, "group_turn_start", &asks)?)?;
+        settle(&args.turn, &answer);
+        return Ok(answer);
+    }
+    if !member {
+        return group_members::refuse(args, TurnStarted::refused(Why::NotMember));
+    }
+    let (claim, resume) = match startable(link, args, within, start)? {
+        Ok(start) => start,
+        Err(why) => return group_members::refuse(args, TurnStarted::refused(why)),
+    };
+    let undo = |claim: Option<Claim>| {
+        if let Some(Err(error)) = claim.map(Claim::undo) {
+            eprintln!("Group turns: a start is still held: {error:#}");
+        }
+    };
+    let noted = group_members::update(|groups| {
+        groups.claim(Turn::new(&args.turn, &args.member, State::Sending))
+    });
+    match noted {
+        Ok(Claimed::New) => {}
+        // Stopped while its sandbox started.
+        Ok(Claimed::Known(turn)) => {
+            undo(claim);
+            return turn.answered(&args.member);
+        }
+        Err(error) => {
+            undo(claim);
+            return Err(error);
+        }
+    }
+    let within = GroupTurnStart {
+        resume,
+        ..within.clone()
+    };
+    let sent = on(link, "group_turn_start", &within).and_then(|answer| {
+        serde_json::from_value::<TurnStarted>(answer).map_err(|error| {
+            vendetta_protocol_rt::Uncertain(format!("Unreadable answer: {error}")).into()
+        })
+    });
+    match &sent {
+        Ok(answer) => {
+            settle(&args.turn, answer);
+            if answer.reason.is_some_and(started_nothing) {
+                undo(claim);
+            }
+        }
+        // It may have the turn, and may have started its agent.
+        Err(error) if vendetta_protocol_rt::uncertain(error) => {
+            if let Some(claim) = claim {
+                let _ = claim.settle(Some(format!(
+                    "a group's turn may have started it ({error:#})"
+                )));
+            }
+        }
+        // It has not: what is asked again under this ID is sent then.
+        Err(_) => {
+            undo(claim);
+            group_members::update(|groups| {
+                groups.turns.retain(|turn| turn.id != args.turn);
+                Ok(())
+            })?;
+        }
+    }
+    sent
+}
+
+/// Whether a turn refused for `why` started no agent.
+const fn started_nothing(why: Why) -> bool {
+    matches!(
+        why,
+        Why::Exited | Why::Gone | Why::NotMember | Why::Stopped | Why::Unsent
+    )
+}
+
+/// Whether the agent `args` is for may take a turn: the start this claimed
+/// of one a project file of the host's declares, and what the sandbox's
+/// worker may start; or why not. The host keeps those agents' pauses, of
+/// which the sandbox knows nothing: it starts one only once claimed here.
+fn startable(
+    link: &Link,
+    args: &GroupTurnStart,
+    within: &GroupTurnStart,
+    start: impl FnOnce() -> Result<()>,
+) -> Result<Result<(Option<Claim>, Option<Resume>), Why>> {
+    let stopped = link.known().state == Some(SandboxState::Stopped);
+    let keys = [args.agent.as_str()];
+    let declared = bindings::managed(&keys)?;
+    if !stopped && runs(link, &within.agent)? {
+        let resume = args.resume.filter(|_| declared.is_none());
+        return Ok(Ok((None, resume)));
+    }
+    if let Some(declared) = &declared {
+        if declared.starting.is_some() {
+            return Ok(Err(Why::Starting));
+        }
+        if declared.refuses(args.resume) == Some(Why::Paused) {
+            return Ok(Err(Why::Paused));
+        }
+    }
+    if stopped {
+        if args.resume.is_none() {
+            return Ok(Err(Why::Exited));
+        }
+        if let Err(error) = start() {
+            eprintln!("Group turns: a member's sandbox did not start: {error:#}");
+            return Ok(Err(Why::Exited));
+        }
+    }
+    // Its own worker knows whether it is started already.
+    if declared.is_none() {
+        return Ok(Ok((None, args.resume)));
+    }
+    let claimed = bindings::claim_start(&keys, args.resume)?;
+    Ok(claimed.map(|claim| (claim, args.resume)))
+}
+
+/// Whether the sandbox's agent `key` names runs, by its own worker's word.
+fn runs(link: &Link, key: &str) -> Result<bool> {
+    Ok(!on(link, "agent_known", &json!({"key": key}))?["agent"].is_null())
+}
+
+/// A turn its sandbox refused for good is known here too, and kept no longer
+/// than any other nothing was sent for.
+fn settle(turn: &str, answer: &TurnStarted) {
+    if !answer.rejected {
+        return;
+    }
+    let saved = group_members::update(|groups| {
+        if let Some(turn) = groups.turn_mut(turn) {
+            turn.state = State::Rejected;
+            turn.answer = Some(answer.clone());
+        }
+        Ok(())
+    });
+    if let Err(error) = saved {
+        eprintln!("Group turns: {error:#}");
+    }
 }
 
 /// The members sandbox `name` has, as the host holds them.

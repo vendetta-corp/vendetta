@@ -142,21 +142,27 @@ The member's worker keeps `group-members.json`, ids only:
 
 - **memberships** `{group, no, keeper, place, conversation, process}`, set by the keeper before it saves the member, cleared as it leaves, or when
   the keeper is no longer one of the owner's workers. Auto-delete reads them; a `/clear` is followed by the process;
-- **turns** `{id, group, no, conversation, process, state, jobs}`, kept 90 days; `jobs`, by ID, the background calls it started while every prompt
+- **turns** `{id, group, no, conversation, process, state, stopping, jobs}`, kept 90 days, rejected ones 2; a turn's Stop stays `stopping` until it is
+  carried out, also over a restart; the agent's latest turn is quiet until another prompt reaches it; `jobs`, by ID, the background calls it started while every prompt
   it had was the group's: one started after another prompt joined is not the group's, nor is its result. **A turn is recorded, synced, before it is submitted, and one with a
   record is never submitted again.** A second call for it waits for the first or gets the recorded answer. A record left `sending` by a
   restart is settled from the transcript: its line is there (taken), or the agent is at rest, nothing is held, and it is not (not
   confirmed).
 
 Methods for the keeper alone, checked on the coordinator (the owner's own workers) and on the member's worker, routed on into
-sandboxes, whose own worker keeps the turns while the host checks place and shares. Each names the group, its place and the member's `no`:
+sandboxes, whose own worker keeps the turns while the host checks place and shares. The host notes a turn before it passes it on, so it never
+says of one that may have arrived that nothing was sent; it keeps the pause of a sandbox's agents and claims their start. What cannot be read is
+an error, never a refusal. Each names the group, its place, the member's `no` and its `agent`:
 
-- `group_member {address, join?}`: `{ok, reason?, place, name, provider, asks?, shared_with, …}`: may it join; with `join`, the record too, and
+- `group_member {agent, join?}`: `{ok, reason?, place, name, provider, asks?, shared_with, …}`: may it join; with `join`, the record too, and
   the `cursor` it starts from; none for a conversation with no transcript yet, which is read from its start. `asks` is whether its mode is known
   to ask the owner first.
-- `group_turn_start {turn, conversation, text, files?}`: checks again; resumes an exited conversation under one claim, waits for its input; needs it
+- `group_file {upload?, offset, size, extension, data}`: a turn's file, in pieces, before the turn that names it.
+- `group_turn_start {turn, conversation?, text?, resume?, files?}`: checks again; resumes an exited conversation under one claim if `resume` lets it
+  (`person`: not one the owner paused; `owner`: that one too, the pause cleared; none, an agent's ask: neither), waits for its input; needs it
   at rest, and in the conversation the text was written for, else it is rejected with the one it is in now, which is read from its start; puts the files where its own chat's go;
-  submits. `{taken}`, `{rejected: true, reason}` or `{not_confirmed}`, with `asks` and `shared_with` as they are now.
+  submits. `{taken}`, `{rejected: true, reason}` or `{not_confirmed}`, with `asks` and `shared_with` as they are now. Without `text`, all a keeper
+  has after a crash, it answers the record, or records the turn as refused (`unsent`).
 - `group_read {cursor}`: what came after: each final reply with its turn (text and reference, or that it is elsewhere), each turn's state and
   its prompt's reference, the next cursor. After a clear, what was left of the old conversation first, then the new one and a cursor at
   its start. One cursor a member, however many turns, so a late reply lands as any does. The keeper saves the
@@ -164,7 +170,7 @@ sandboxes, whose own worker keeps the turns while the host checks place and shar
   trait; a harness that does not say which call a job's end belongs to has such replies in the agent's own chat only.
 - `group_turn_stop {turn}`: marks the record and interrupts once it can (an open card, a turn just taken), never another prompt's turn; for a turn
   not seen yet, records it as refused.
-- `group_text {refs}`: text of old entries; `group_leave {}`.
+- `group_text {refs}`: text of old entries; `group_leave {gone}`, or `{kept}`: every membership of this keeper's but those.
 
 Who else reads a member comes from two sides: its project's shares from its host, the Telegram groups from the worker that runs their plugin.
 

@@ -110,6 +110,14 @@ pub enum Why {
     Files,
     /// The turn was stopped before it came.
     Stopped,
+    /// Its call came again without its text, and nothing was sent before.
+    Unsent,
+    /// It exited, and is not started: nobody who may start it asks
+    /// ([`Resume`]), or its start failed.
+    Exited,
+    /// The owner stopped it, or it kept failing: only the owner's ask starts
+    /// it.
+    Paused,
     /// Nothing runs it and it cannot be resumed.
     Gone,
     /// Not in this group, or no longer.
@@ -171,8 +179,20 @@ pub struct Standing {
     pub shared_with: Vec<String>,
 }
 
+/// Whose word a turn brings, where its agent exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Resume {
+    /// A person's: it starts again, unless the owner stopped it.
+    Person,
+    /// The owner's: it starts again, and one they stopped is stopped no
+    /// longer.
+    Owner,
+}
+
 /// Starts a turn: one prompt from the group. Asked again under the same
-/// `turn`, it is submitted once and answers the same.
+/// `turn`, it is submitted once and answers the same. Without `text` it only
+/// asks what became of the turn: one never sent is refused for good.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GroupTurnStart {
@@ -182,12 +202,18 @@ pub struct GroupTurnStart {
     /// 16 lowercase hex digits, standing for this exact text.
     pub turn: String,
     /// The conversation the text was written for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub conversation: String,
     /// The whole prompt ([`crate::group_prompt`]).
-    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     /// Files sent before ([`GroupFile`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<TurnFile>,
+    /// Who may start the agent if it exited; none for an ask of an agent's,
+    /// which starts nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<Resume>,
 }
 
 request!(GroupTurnStart = "group_turn_start" => TurnStarted);
@@ -254,6 +280,17 @@ pub struct TurnStarted {
     pub conversation: Option<String>,
     #[serde(flatten)]
     pub standing: Standing,
+}
+
+impl TurnStarted {
+    /// Nothing was sent, and nothing will be under this id.
+    pub fn refused(why: Why) -> Self {
+        Self {
+            rejected: true,
+            reason: Some(why),
+            ..Self::default()
+        }
+    }
 }
 
 /// Stops a turn: interrupted once it can be, never another prompt's; one not
@@ -336,14 +373,23 @@ mod tests {
 
     #[test]
     fn answers_leave_out_what_does_not_hold() {
-        let started = TurnStarted {
-            rejected: true,
-            reason: Some(Why::LimitUnknown),
-            ..TurnStarted::default()
-        };
         assert_eq!(
-            serde_json::to_value(started).unwrap(),
+            serde_json::to_value(TurnStarted::refused(Why::LimitUnknown)).unwrap(),
             serde_json::json!({"rejected": true, "reason": "limit_unknown", "shared_with": []})
+        );
+    }
+
+    #[test]
+    fn a_call_that_only_asks_names_the_turn_alone() {
+        let asks = serde_json::json!({"agent": "c1", "turn": "7c1f09ab52e6d344",
+            "member": {"group": "g", "no": 1, "place": {"kind": "own"}}});
+        let call: GroupTurnStart = serde_json::from_value(asks.clone()).unwrap();
+        assert_eq!((call.text.as_ref(), call.resume), (None, None));
+        assert_eq!(serde_json::to_value(call).unwrap(), asks);
+        let word = |resume| serde_json::from_value::<Resume>(serde_json::json!(resume)).unwrap();
+        assert_eq!(
+            (word("person"), word("owner")),
+            (Resume::Person, Resume::Owner)
         );
     }
 }

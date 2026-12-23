@@ -776,7 +776,8 @@ Vendetta command feed, not yet told: your agents' events while the owner is in c
 
 ## Group members
 
-A **group** is a chat with several agents, its members. Its **keeper**, one of the owner's
+No client can create a group yet; these are the calls a worker answers for one's members. A
+**group** is a chat with several agents, its members. Its **keeper**, one of the owner's
 workers, holds it, and asks the worker that runs a member for that member's part. These
 methods are the keeper's alone: the worker's own process, another of the owner's workers
 over the coordinator's link ([`fleet_group`](#routing)), or a sandbox's host over its link.
@@ -796,24 +797,26 @@ made again under its name is another place. `agent` is the agent's `conversation
 |---|---|
 | `group_member {agent, join?}` | Whether the agent may join a group, and with `join`, a member, its joining: `{ok, reason?, place?, name, provider, conversation, asks?, shared_with, cursor?}`. `asks` when its permission mode is known to ask the owner before it acts; `shared_with` the people its project is shared with; `cursor`, with `join`, where reading its replies starts. |
 | `group_file {agent, member, upload?, offset, size, extension, data}` | One piece, at most 4 MiB of base64 `data`, of a file a turn will carry, in order: `{upload, whole?}`. The first has no `upload`; the rest name the one it answered. A piece out of order ends the upload: it starts again. Kept a day, for that member alone. |
-| `group_turn_start {agent, member, turn, conversation, text, files?}` | Submits a [group prompt](#group-prompts) as turn `turn`, 16 random lowercase hex digits that stand for this exact text. An exited member is resumed first and waited for. Needs the agent at rest, in `conversation`. `files` are `[{entry, upload}]`, `entry` the message's index from 0. Exactly one of `taken` (the agent has it), `rejected` (nothing was sent, or will be under this id) with `reason`, and `not_confirmed` (it may have been sent), with `asks` and `shared_with`; `resets_ms` with `limit`; with `conversation`, the one it is in now. |
+| `group_turn_start {agent, member, turn, conversation?, text?, resume?, files?}` | Submits a [group prompt](#group-prompts) as turn `turn`, 16 random lowercase hex digits that stand for this exact text. Needs the agent at rest, in `conversation`. `resume` says who may start an exited member, which is then waited for: `person`, not one the owner paused; `owner`, that one too, its pause cleared; absent, neither. Without `text` the call only asks what became of the turn, and one never sent is `rejected`, `unsent`. `files` are `[{entry, upload}]`, `entry` the message's index from 0. Exactly one of `taken` (the agent has it), `rejected` (nothing was sent, or will be under this id) with `reason`, and `not_confirmed` (it may have been sent); an error says nothing of the turn: ask again. With `asks` and `shared_with`; `resets_ms` with `limit`; with `conversation`, the one it is in now. |
 | `group_turn_stop {agent, member, turn}` | Stops the turn: interrupted once it can be, so after an open card, and never another prompt's. One not seen yet will not start. `{over}`: it no longer runs. |
 | `group_leave {gone}` or `{kept}` | Ends one membership, `{group, no}`, or every one of this keeper's but those in the list, which a keeper sends whenever a link comes up. |
 
 `reason` is one of `working`, `question`, `approval`, `limit`, `limit_unknown` (its reset is
 not known), `resuming` (Vendetta's own prompt goes first: after a limit's reset, or to an
 agent that was restarted), `no_input`, `escaped` (Escape was pressed in its terminal:
-nothing goes in until something is typed there), `starting`, `conversation`, `files`,
-`stopped`, `gone`, `not_member`, `place`, `master`, `shared` (another person's agent), and
-`no_transcripts`.
+nothing goes in until something is typed there), `starting`, `exited` and `paused` (nobody
+who may start it asks), `conversation`, `files`, `unsent`, `stopped`, `gone`, `not_member`,
+`place`, `master`, `shared` (another person's agent), and `no_transcripts`.
 
 A worker keeps its agents' memberships and turns in `group-members.json`, ids only, turns
-for 90 days. A turn is recorded, synced, before it is submitted, and one with a record is
-never submitted again: the same call asked twice, also after a restart, answers what the
-first did. A membership follows its agent through `/clear` and a resume, keeps the
-conversation from auto-delete, and ends with `group_leave`, when the conversation is
-deleted, or when the coordinator no longer counts its keeper among the owner's workers. A
-link that is down ends none.
+for 90 days, rejected ones for 2 unless a stop refused them. A turn is recorded, synced,
+before it is submitted, and one with a record is never submitted again: the same call asked
+twice, also after a restart, answers what the first did. A sandbox's own worker keeps its
+agents' turns, and its host notes each before it passes it on: only the sandbox says of one
+that was passed on that nothing was sent. A membership follows its agent through `/clear`
+and a resume, keeps the conversation from auto-delete, and ends with `group_leave`, when the
+conversation is deleted, or when the coordinator no longer counts its keeper among the
+owner's workers. A link that is down ends none.
 
 A member's turn is [quiet](#teams) in its own chat, over a restart too, until another prompt
 reaches it: its managers hear nothing of it, and what the owner must know of it (a question,

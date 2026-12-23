@@ -452,7 +452,7 @@ mod schedules;
 mod teams;
 pub(crate) use teams::{ListPart, ListReading, list_order_of};
 mod groups;
-pub(crate) use groups::{end_keepers, resume_stops};
+pub(crate) use groups::{end_keepers, start as start_groups};
 mod library;
 mod uploads;
 mod workflows;

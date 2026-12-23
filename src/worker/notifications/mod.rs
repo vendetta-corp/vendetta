@@ -254,14 +254,14 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
-    // Stops of group chats' turns the last worker had not carried out.
-    crate::control::methods::resume_stops(config.tmux_socket())?;
     // First messages and briefs the last worker held and never sent.
     vendetta_agents::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.
     vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
+        // Group chats' turns, and the stops the last worker had not carried out.
+        crate::control::methods::start_groups(config.tmux_socket(), server.agent_watcher())?;
         vendetta_projects::projects::reconcile::start(
             config.tmux_socket(),
             server.agent_watcher(),

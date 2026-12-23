@@ -420,6 +420,18 @@ fn conversation_launch_path(provider: &str, session: &str) -> Result<PathBuf> {
     )))
 }
 
+/// Why a conversation does not resume: it runs, or something starts it.
+#[derive(Debug)]
+pub struct UnderWay(&'static str);
+
+impl std::fmt::Display for UnderWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for UnderWay {}
+
 /// Shared by TUI restore and scheduler resume. Unknown launch outcomes remain
 /// fenced across restarts; only an exact recorded pane root exit permits retry.
 struct ResumeGuard {
@@ -441,14 +453,14 @@ impl ResumeGuard {
         guard.session = session.into();
         let mut panes = host.panes()?;
         let unplaced = crate::agents::discovery::Monitor::default().refresh(&mut panes);
-        ensure!(
-            !panes
-                .iter()
-                .flat_map(|pane| &pane.agents)
-                .chain(unplaced.iter().map(|found| &found.agent))
-                .any(|agent| agent.provider == provider && agent.session_id == session),
-            "Conversation is already running"
-        );
+        if panes
+            .iter()
+            .flat_map(|pane| &pane.agents)
+            .chain(unplaced.iter().map(|found| &found.agent))
+            .any(|agent| agent.provider == provider && agent.session_id == session)
+        {
+            return Err(UnderWay("Conversation is already running").into());
+        }
         Ok(guard)
     }
 
@@ -468,20 +480,18 @@ impl ResumeGuard {
             "Invalid private resume lock"
         );
         lock.try_lock()
-            .context("Conversation resume is already in progress")?;
+            .map_err(|_| UnderWay("Conversation resume is already in progress"))?;
         let guard = Self {
             _lock: lock,
             path: dir.join(format!("{key}.json")),
             session: String::new(),
         };
+        const LIVE: &str = "Conversation launch is live or uncertain; refusing duplicate resume";
         if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
-            ensure!(
-                intent
-                    .receipt
-                    .as_ref()
-                    .is_some_and(crate::agents::master_start::Receipt::exited),
-                "Conversation launch is live or uncertain; refusing duplicate resume"
-            );
+            let receipt = intent.receipt.context(LIVE)?;
+            if !receipt.exited() {
+                return Err(UnderWay(LIVE).into());
+            }
         }
         Ok(guard)
     }

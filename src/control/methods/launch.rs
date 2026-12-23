@@ -5,6 +5,7 @@ use vendetta_protocol::rpc::control::{
     ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
     ToolsHarnessImport, ToolsHarnessImported,
 };
+use vendetta_protocol::rpc::groups::{Resume, Why};
 use vendetta_protocol::rpc::launch::{
     Checked, CreateAgent, Created, DeliverFirst, InTerminal, Launched, Managed, Placement,
     ResumeAgent, Resumed,
@@ -743,58 +744,10 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !control.resumed.contains(&args.id),
         "This history entry has already been resumed by this connection"
     );
-    let entry = control
-        .archives
-        .get(&args.id)
-        .context("Unknown history handle; call list_history first")?
-        .clone();
-    // Outside a read's scope the scan is fresh: whether it still runs is
-    // never read from a scan that may hold a process since ended.
-    let (_, panes) = control.snapshot()?;
-    // Every journal of the conversation, of any age, not only the newest
-    // week a listing reads, as its handle may have come from a
-    // `conversation_key` listing.
-    let key = vendetta_agents::agents::lifecycle::conversation(&entry);
-    let current = history::refresh_conversations(&panes, &control.unplaced, &[key.as_str()])
-        .into_iter()
-        .find(|current| {
-            current.agent_key() == entry.agent_key() && current.session_id == entry.session_id
-        })
-        .context(
-            "This conversation can't be resumed: its history record or its transcript is gone",
-        )?;
-    ensure!(current.exited, "Conversation is already running");
-    ensure!(
-        !panes
-            .iter()
-            .flat_map(|p| &p.agents)
-            .chain(control.unplaced.iter().map(|found| &found.agent))
-            .any(|agent| agent.provider == current.provider
-                && !current.session_id.is_empty()
-                && agent.session_id == current.session_id),
-        "Conversation is already running"
-    );
-    // Placement rules on this host, for the logins it starts on again.
-    vendetta_projects::rules::check(
-        vendetta_protocol::rpc::projects::HOST,
-        &current.provider,
-        &vendetta_agents::agents::launch::resumed_logins(&current),
-    )?;
-    // A declared conversation is the owner's to start, as start_declared.
-    let conversation = conversation_key(
-        &current.boot,
-        &current.provider,
-        current.pid,
-        &current.process_start,
-        &current.session_id,
-    );
-    let process = process_key(
-        &current.boot,
-        &current.provider,
-        current.pid,
-        &current.process_start,
-    );
-    // One stopped while idle starts again for anyone who prompts it.
+    let current = control.resumable(&args.id)?;
+    let (conversation, process) = entry_keys(&current);
+    // A declared conversation is the owner's to start, as start_declared; one
+    // stopped while idle starts again for anyone who prompts it.
     let declared = if vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
         match control.owner_check() {
             Ok(()) => {
@@ -815,12 +768,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     // Claim before dispatch, including errors whose launch outcome is unknown.
     control.resumed.insert(args.id);
-    vendetta_agents::agents::restarts::starts(&conversation, false);
-    let receipt = control.terminals.restore(&current);
-    if receipt.is_err() {
-        // Nothing to wait for; what may have started is listed as it is.
-        vendetta_agents::agents::restarts::came(&conversation);
-    }
+    let receipt = control.resume_now(&current, &conversation);
     if let Some(claim) = &declared {
         let failed = receipt
             .as_ref()
@@ -836,6 +784,159 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         next: "Call list_agents after startup".into(),
         ..Resumed::default()
     })?)
+}
+
+/// A history entry's conversation and process keys.
+fn entry_keys(entry: &history::Entry) -> (String, String) {
+    (
+        conversation_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+            &entry.session_id,
+        ),
+        process_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+        ),
+    )
+}
+
+/// A conversation that does not resume, and why, for a group's keeper.
+#[derive(Debug)]
+struct NotResumed {
+    why: Why,
+    error: anyhow::Error,
+}
+
+impl std::fmt::Display for NotResumed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.error)
+    }
+}
+
+impl std::error::Error for NotResumed {}
+
+fn not_resumed(why: Why, error: impl Into<anyhow::Error>) -> anyhow::Error {
+    let error = error.into();
+    NotResumed { why, error }.into()
+}
+
+impl Control {
+    /// The exited conversation history handle `id` names, as it is now, once
+    /// it may start here.
+    fn resumable(&mut self, id: &str) -> Result<history::Entry> {
+        let entry = self
+            .archives
+            .get(id)
+            .context("Unknown history handle; call list_history first")?
+            .clone();
+        // Outside a read's scope the scan is fresh: whether it still runs is
+        // never read from a scan that may hold a process since ended.
+        let (_, panes) = self.snapshot()?;
+        // Every journal of the conversation, of any age, not only the newest
+        // week a listing reads, as its handle may have come from a
+        // `conversation_key` listing.
+        let key = vendetta_agents::agents::lifecycle::conversation(&entry);
+        let current = history::refresh_conversations(&panes, &self.unplaced, &[key.as_str()])
+            .into_iter()
+            .find(|current| {
+                current.agent_key() == entry.agent_key() && current.session_id == entry.session_id
+            })
+            .ok_or_else(|| {
+                not_resumed(
+                    Why::Gone,
+                    anyhow::anyhow!(
+                        "This conversation can't be resumed: its history record or its transcript is gone"
+                    ),
+                )
+            })?;
+        let runs = !current.exited
+            || panes
+                .iter()
+                .flat_map(|pane| &pane.agents)
+                .chain(self.unplaced.iter().map(|found| &found.agent))
+                .any(|agent| {
+                    agent.provider == current.provider
+                        && !current.session_id.is_empty()
+                        && agent.session_id == current.session_id
+                });
+        if runs {
+            let error = anyhow::anyhow!("Conversation is already running");
+            return Err(not_resumed(Why::Starting, error));
+        }
+        // Placement rules on this host, for the logins it starts on again.
+        vendetta_projects::rules::check(
+            vendetta_protocol::rpc::projects::HOST,
+            &current.provider,
+            &vendetta_agents::agents::launch::resumed_logins(&current),
+        )
+        .map_err(|error| not_resumed(Why::Exited, error))?;
+        Ok(current)
+    }
+
+    /// Starts `entry`'s conversation again, whose start is claimed.
+    fn resume_now(
+        &mut self,
+        entry: &history::Entry,
+        conversation: &str,
+    ) -> Result<vendetta_agents::terminals::terminal::LaunchReceipt> {
+        vendetta_agents::agents::restarts::starts(conversation, false);
+        let receipt = self.terminals.restore(entry);
+        if receipt.is_err() {
+            // Nothing to wait for; what may have started is listed as it is.
+            vendetta_agents::agents::restarts::came(conversation);
+        }
+        receipt
+    }
+
+    /// Resumes the conversation history handle `id` names for a group's ask,
+    /// which brings `word`; or why it did not. An error when that is not known.
+    pub(super) fn resume_for_group(
+        &mut self,
+        id: &str,
+        word: Option<Resume>,
+    ) -> Result<Result<(), Why>> {
+        let refused = |error: anyhow::Error| match error.downcast::<NotResumed>() {
+            Ok(not) => {
+                eprintln!("Group turns: a member did not start again: {not}");
+                Ok(Err(not.why))
+            }
+            Err(error) => Err(error),
+        };
+        let current = match self.resumable(id) {
+            Ok(current) => current,
+            Err(error) => return refused(error),
+        };
+        let (conversation, process) = entry_keys(&current);
+        let keys = [conversation.as_str(), process.as_str()];
+        let claim = match vendetta_agents::agents::bindings::claim_start(&keys, word)? {
+            Ok(claim) => claim,
+            Err(why) => return Ok(Err(why)),
+        };
+        let Err(error) = self.resume_now(&current, &conversation) else {
+            return Ok(Ok(()));
+        };
+        let under_way = error.is::<vendetta_agents::agents::launch::UnderWay>();
+        if let Some(claim) = claim {
+            let _ = if under_way {
+                claim.undo()
+            } else {
+                claim.settle(Some(format!(
+                    "a group's turn may have started it ({error:#})"
+                )))
+            };
+        }
+        let why = if under_way {
+            Why::Starting
+        } else {
+            Why::Exited
+        };
+        refused(not_resumed(why, error))
+    }
 }
 
 /// The longest request a new manager's brief carries.

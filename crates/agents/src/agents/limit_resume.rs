@@ -153,7 +153,13 @@ pub fn start(
                 }) else {
                     continue;
                 };
-                let agents = listing["agents"].as_array().cloned().unwrap_or_default();
+                let mut agents = listing["agents"].as_array().cloned().unwrap_or_default();
+                // A group's stopped turn is not gone on with.
+                let groups = crate::agents::group_members::current();
+                agents.retain(|agent| {
+                    let conversation = agent["conversation_key"].as_str();
+                    !conversation.is_some_and(|key| groups.stopped(key))
+                });
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 let due = waiting.due(&agents, now_ms, grace_ms);
                 set_due(&waiting, &due);

@@ -80,11 +80,7 @@ fn agent(worker: &Worker) -> (String, crate::world::Agent) {
 }
 
 fn fast() {
-    timers(&[
-        ("COORDINATOR_POLL", "100"),
-        ("AGENT_SCAN", "100"),
-        ("GROUP_STOPS", "50"),
-    ]);
+    timers(&[("COORDINATOR_POLL", "100"), ("AGENT_SCAN", "100")]);
 }
 
 #[test]
@@ -313,10 +309,19 @@ fn an_exited_member_is_started_again_once_for_two_groups_turns() {
         || agents(&b).is_empty().then_some(()),
     );
 
+    // An agent's ask starts nobody.
+    let agents_ask = turn(&key, 1, 3, "Are you there?", &[]);
+    let answer = group(&link, &b_id, "group_turn_start", agents_ask).unwrap();
+    assert_eq!(answer["reason"], "exited", "{answer}");
+    assert!(agents(&b).is_empty());
+
     // Two groups ask it at once: one start, one turn, the other told why not.
-    let first = turn(&key, 1, 1, "How far?", &[]);
+    let mut first = turn(&key, 1, 1, "How far?", &[]);
     let mut second = turn(&key, 1, 2, "And you?", &[]);
     second["member"]["group"] = json!("g2");
+    for asked in [&mut first, &mut second] {
+        asked["resume"] = json!("person");
+    }
     let answers = thread::scope(|scope| {
         [&first, &second]
             .map(|params| {
@@ -342,5 +347,93 @@ fn an_exited_member_is_started_again_once_for_two_groups_turns() {
     assert_eq!(
         b.0.run(current).members[0].process,
         running[0]["process_key"]
+    );
+}
+
+#[test]
+fn a_member_the_owner_paused_is_started_by_their_own_ask_alone() {
+    timers(&[
+        ("COORDINATOR_POLL", "100"),
+        ("AGENT_SCAN", "100"),
+        ("PROJECT_READ", "200"),
+    ]);
+    let forge = Forge::new();
+    let file = "[agents.helper]\nprovider = \"fixture\"\nbrief = \"HELPER BRIEF\"\n";
+    let url = forge.repo("team/shop", &[("vendetta.toml", file)]);
+    let coordinator = Coordinator::start("");
+    // First, so it runs the Master, and with it its own project files.
+    let b = Worker::with_tmux("b", Some(&forge), |_| String::new());
+    let b_id = b.join(&coordinator, "b");
+    let a = StandIn::join(&coordinator, "a");
+    let link = a.link(&coordinator, refuse_all());
+    let checkout = b.0.dir.join("shop");
+    forge.clone(&url, &checkout);
+    // An agent in the checkout files it.
+    b.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": checkout}),
+    );
+    let folder = checkout.to_str().unwrap().to_owned();
+    let file = || {
+        b.call("project_files", json!({}))["files"]
+            .as_array()?
+            .iter()
+            .find(|file| file["folder"] == folder.as_str())
+            .cloned()
+    };
+    let found = wait(|| "b reads the project file".into(), file);
+    b.owner(
+        "trust_project",
+        json!({"folder": folder, "trusted": true, "hash": found["hash"]}),
+    );
+    let helper = || {
+        let declared = |agent: &Value| agent["declared"]["id"] == "helper";
+        agents(&b).into_iter().find(declared)
+    };
+    let running = wait(
+        || format!("the helper is briefed: {:?}", file()),
+        || {
+            let running = helper()?;
+            let briefed =
+                b.0.agent_at(running["pid"].as_u64()? as u32)
+                    .received()
+                    .iter()
+                    .any(|text| text.contains("HELPER BRIEF"));
+            briefed.then_some(running)
+        },
+    );
+    let key = running["conversation_key"].as_str().unwrap().to_owned();
+    let join = json!({"agent": key, "join": member(1, &json!({"kind": "own"}))});
+    let joined = group(&link, &b_id, "group_member", join).unwrap();
+    assert_eq!(joined["ok"], true, "{joined}");
+
+    // Closed by the owner, it is paused: nobody else's ask starts it.
+    b.owner("close_agent", json!({"id": running["id"]}));
+    let state = || file()?["agents"][0]["state"].as_str().map(str::to_owned);
+    wait(
+        || format!("closing pauses it: {:?}", state()),
+        || (state()? == "paused" && helper().is_none()).then_some(()),
+    );
+    std::fs::write(b.0.agents_dir().join("records"), "").unwrap();
+    let ask = |n: u64, resume: Value| {
+        let mut asked = turn(&key, 1, n, "How far?", &[]);
+        asked["resume"] = resume;
+        group(&link, &b_id, "group_turn_start", asked).unwrap()
+    };
+    for (n, resume) in [(1, Value::Null), (2, json!("person"))] {
+        let answer = ask(n, resume);
+        assert_eq!(answer["reason"], "paused", "{answer}");
+    }
+    assert!(helper().is_none());
+    assert_eq!(state().as_deref(), Some("paused"));
+
+    // The owner's word starts it, and clears the pause.
+    let answer = ask(3, json!("owner"));
+    assert_eq!(answer["taken"], true, "{answer}");
+    let again = helper().unwrap();
+    assert_eq!(again["conversation_key"], key.as_str(), "{again}");
+    wait(
+        || format!("it is no longer paused: {:?}", state()),
+        || (state()? == "running").then_some(()),
     );
 }

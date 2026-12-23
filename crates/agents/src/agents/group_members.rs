@@ -7,7 +7,7 @@ use crate::agents::kept::Store;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use vendetta_protocol::rpc::groups::{Member, Place, TurnStarted};
+use vendetta_protocol::rpc::groups::{GroupTurnStart, Member, Place, TurnStarted};
 
 /// How long a turn's record is kept: replies are tied to it by its ID.
 const TURN_MS: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -57,7 +57,8 @@ impl Membership {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
-    /// Recorded, and perhaps submitted: only the transcript says.
+    /// Recorded, and perhaps submitted: only the transcript says. On the host
+    /// of a sandbox: passed on, and its own worker says.
     Sending,
     /// The agent took it.
     Taken,
@@ -85,13 +86,63 @@ pub struct Turn {
     /// The group stopped it: no prompt of it goes again.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stopped: bool,
+    /// Its stop is still to be carried out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stopping: bool,
     /// It is the agent's current or latest turn, quiet in its own chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<Latest>,
-
     /// What its call was answered, for the next one under its ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<TurnStarted>,
+}
+
+impl Turn {
+    /// The record of `member`'s turn `id`, before anything is known of it.
+    pub fn new(id: &str, member: &Member, state: State) -> Self {
+        Self {
+            id: id.to_owned(),
+            group: member.group.clone(),
+            no: member.no,
+            conversation: String::new(),
+            process: String::new(),
+            at_ms: vendetta_protocol::now_ms_i64(),
+            state,
+            cursor: None,
+            stopped: false,
+            stopping: false,
+            latest: None,
+            answer: None,
+        }
+    }
+
+    /// What a call for it is answered, once it has a record: its member's
+    /// alone.
+    pub fn answered(&self, member: &Member) -> Result<TurnStarted> {
+        ensure!(
+            self.group == member.group && self.no == member.no,
+            "This turn is another member's"
+        );
+        Ok(self.answer.clone().unwrap_or(TurnStarted {
+            not_confirmed: true,
+            ..TurnStarted::default()
+        }))
+    }
+}
+
+/// Records that the turn `args` asks for did not start, and never will under
+/// its ID, answered with `answer`; or answers as the record it has says.
+pub fn refuse(args: &GroupTurnStart, answer: TurnStarted) -> Result<TurnStarted> {
+    let claimed = update(|groups| {
+        groups.claim(Turn {
+            answer: Some(answer.clone()),
+            ..Turn::new(&args.turn, &args.member, State::Rejected)
+        })
+    })?;
+    match claimed {
+        Claimed::New => Ok(answer),
+        Claimed::Known(turn) => turn.answered(&args.member),
+    }
 }
 
 /// How an agent's latest turn stands, for the worker after this one
@@ -256,6 +307,16 @@ impl Groups {
         });
     }
 
+    /// Whether the latest turn of `conversation` is a group's that was
+    /// stopped, and answers nobody else: Vendetta does not go on with it.
+    pub fn stopped(&self, conversation: &str) -> bool {
+        self.turns.iter().any(|turn| {
+            turn.stopped
+                && turn.latest.as_ref().is_some_and(|latest| !latest.joined)
+                && turn.conversation == conversation
+        })
+    }
+
     /// Turn `id` is its conversation's latest from now, and no other.
     pub fn latest(&mut self, id: &str) {
         let Some(conversation) = self.turn(id).map(|turn| turn.conversation.clone()) else {
@@ -417,6 +478,7 @@ mod tests {
             state,
             cursor: None,
             stopped: false,
+            stopping: false,
             latest: None,
             answer: None,
         }
@@ -534,6 +596,16 @@ mod tests {
             turns.map(|turn| turn.latest.is_some()).collect()
         };
         assert_eq!(latest(&groups), [false, true]);
+        // Stopped, it is not gone on with; an older one says nothing.
+        groups.turn_mut("a").unwrap().stopped = true;
+        assert!(!groups.stopped("c1"));
+        groups.turn_mut("b").unwrap().stopped = true;
+        assert!(groups.stopped("c1") && !groups.stopped("c2"));
+        groups.turn_mut("b").unwrap().latest = Some(Latest {
+            joined: true,
+            ..Latest::default()
+        });
+        assert!(!groups.stopped("c1"));
         // Removed: its later replies are no longer quiet.
         assert!(groups.leave(|member| member.no == 1));
         assert_eq!(latest(&groups), [false, false]);

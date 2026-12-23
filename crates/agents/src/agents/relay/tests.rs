@@ -677,18 +677,15 @@ fn member(test: impl FnOnce()) {
                 process: String::new(),
                 before: Vec::new(),
             })?;
-            groups.claim(Turn {
-                id: "t".into(),
+            let member = vendetta_protocol::rpc::groups::Member {
                 group: "g".into(),
                 no: 1,
+                place: vendetta_protocol::rpc::groups::Place::Own {},
+            };
+            groups.claim(Turn {
                 conversation: "m".into(),
-                process: String::new(),
                 at_ms: 1_000,
-                state: State::Taken,
-                cursor: None,
-                stopped: false,
-                latest: None,
-                answer: None,
+                ..Turn::new("t", &member, State::Taken)
             })
         })
         .unwrap();
