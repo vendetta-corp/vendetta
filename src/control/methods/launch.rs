@@ -817,6 +817,10 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     control.resumed.insert(args.id);
     vendetta_agents::agents::restarts::starts(&conversation, false);
     let receipt = control.terminals.restore(&current);
+    if receipt.is_err() {
+        // Nothing to wait for; what may have started is listed as it is.
+        vendetta_agents::agents::restarts::came(&conversation);
+    }
     if let Some(claim) = &declared {
         let failed = receipt
             .as_ref()
