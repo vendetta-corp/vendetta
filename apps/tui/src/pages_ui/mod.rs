@@ -391,6 +391,7 @@ pub(crate) struct Screen {
     back: Vec<(Shown, Option<View>)>,
     composer: Option<Composer>,
     sending: Option<Sending>,
+    closed: crate::closed::Closed,
     /// A page's draft on its way to an agent the owner picks.
     forward: Option<forward::Forward>,
     /// A chat's agent being found, from its topic.
@@ -430,12 +431,14 @@ impl Screen {
         terminals: crate::terminal::Terminals,
         standalone: bool,
         wake: Option<mpsc::SyncSender<()>>,
+        closed: crate::closed::Closed,
     ) -> Self {
         let socket = terminals.socket().to_path_buf();
         let (sender, results) = mpsc::sync_channel(4);
         let (refresh, requests) = mpsc::sync_channel(1);
         let mut screen = Self::with(results, refresh, Worker::Socket(socket.clone()), standalone);
         screen.remembers = true;
+        screen.closed = closed;
         let (stopping, wanted) = (screen.stop.clone(), screen.wanted.clone());
         let _ = std::thread::Builder::new()
             .name("pages".into())
@@ -494,6 +497,7 @@ impl Screen {
             back: Vec::new(),
             composer: None,
             sending: None,
+            closed: Default::default(),
             forward: None,
             routing: None,
             linking: None,

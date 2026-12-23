@@ -206,8 +206,6 @@ struct App {
     stopping: Option<mpsc::Receiver<(bool, String)>>,
     /// What a confirmed deletion's reply says goes on arrives here.
     deleting: Option<(Deletion, mpsc::Receiver<Result<Option<String>>>)>,
-    /// What each answer and resume under way came to arrives here.
-    waiting: Vec<mpsc::Receiver<Told>>,
     /// A restart's outcome arrives here.
     restarting: Option<mpsc::Receiver<Restarted>>,
     /// Who manages whom, as the worker lists it.
@@ -240,6 +238,7 @@ struct App {
     /// The By state view, shown in place of the lists.
     by_state: Option<states::StateView>,
     overview: Option<crate::pages_ui::Screen>,
+    closed: crate::closed::Closed,
     /// The Chats view, kept once opened so its link stays up.
     pub(crate) chats: Option<crate::chat::ChatView>,
     /// Whether the Chats view shows, in place of the agents.
@@ -369,7 +368,6 @@ impl App {
             schedule_manager: None,
             stopping: None,
             deleting: None,
-            waiting: Vec::new(),
             restarting: None,
             teams: Teams::default(),
             team_change: None,
@@ -387,6 +385,7 @@ impl App {
             tasks_screen: None,
             by_state: None,
             overview: None,
+            closed: Default::default(),
             chats: None,
             chats_shown: false,
             chat_panel: config.preview.show == crate::config::PreviewShow::Chat,
@@ -1181,9 +1180,10 @@ pub(in crate::ui) use keys::Flow;
 #[cfg(test)]
 pub(in crate::ui) use lifecycle::restored;
 pub(in crate::ui) use lifecycle::{
-    PREVIEW_REFIT, Restarted, StopTarget, Told, archive_location, chooser_ancestor, deletes_in,
+    PREVIEW_REFIT, Restarted, StopTarget, archive_location, chooser_ancestor, deletes_in,
     deletion_done, deletion_request, live_unplaced, open_project, place_agents, planned,
-    project_key, sandbox_deletion, sandbox_entries_exited, target_name, topic_kind,
+    project_key, restore, resume_shared, sandbox_deletion, sandbox_entries_exited, target_name,
+    topic_kind,
 };
 pub(in crate::ui) use teams::{
     Mark, MarkOutcome, TeamAgent, TeamOutcome, Teams, chooser_choices, file_actions,

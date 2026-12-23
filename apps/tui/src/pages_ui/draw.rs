@@ -558,7 +558,7 @@ pub(super) fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, vi
     let scroll = at.saturating_sub(list_area.height.saturating_sub(3));
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), list_area);
     let hint = if sending.sending.is_some() {
-        Line::styled("Sending…", Style::default().fg(MUTED))
+        dialog::hints(&[(keys.typing_label(Action::Cancel), SENDING)])
     } else if on_message {
         dialog::hints(&[
             (keys.typing_label(Action::Confirm), "send"),
@@ -575,6 +575,9 @@ pub(super) fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, vi
     };
     frame.render_widget(Paragraph::new(hint), hints);
 }
+
+/// What closing a box does while it sends.
+const SENDING: &str = "close; sending goes on…";
 
 /// The message box at the bottom of `area`.
 pub(super) fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt) {
@@ -604,7 +607,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &P
         .title_bottom(
             Line::from(Span::styled(
                 if sending {
-                    " Sending… ".to_owned()
+                    format!(" {} {SENDING} ", keys.typing_label(Action::Cancel))
                 } else {
                     format!(
                         " {} send · {} cancel ",

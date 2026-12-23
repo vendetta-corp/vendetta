@@ -29,16 +29,15 @@ pub(super) enum Worker {
 }
 
 impl Worker {
-    /// The worker for a message or an answer, on a connection of its own: it
-    /// may wait for a sandbox's link, and the shared one's calls would wait
-    /// behind it.
-    pub(super) fn own(&self) -> Result<Self, String> {
-        match self {
-            Self::Socket(socket) => crate::server::dedicated(socket)
-                .map(|server| Self::Own(Arc::new(server)))
-                .map_err(|error| format!("{error:#}")),
-            other => Ok(other.clone()),
-        }
+    /// The worker on a connection of its own, for a message: it may wait for a
+    /// sandbox's next link, and the shared connection's calls behind it.
+    pub(super) fn own(&self) -> Result<Self, (String, bool)> {
+        let Self::Socket(socket) = self else {
+            return Ok(self.clone());
+        };
+        crate::server::dedicated(socket)
+            .map(|server| Self::Own(Arc::new(server)))
+            .map_err(|error| (format!("Nothing was sent: {error:#}"), true))
     }
 
     /// Puts `text` on the terminal's clipboard; the test worker records it.
@@ -63,13 +62,15 @@ impl Worker {
     }
 
     pub(super) fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.ask(method, params)
+            .map_err(|error| format!("{error:#}"))
+    }
+
+    /// As [`Self::call`], its error telling a refusal from an unknown outcome.
+    pub(super) fn ask(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         match self {
-            Self::Socket(socket) => crate::server::shared(socket)
-                .and_then(|server| server.call(method, params))
-                .map_err(|error| format!("{error:#}")),
-            Self::Own(server) => server
-                .call(method, params)
-                .map_err(|error| format!("{error:#}")),
+            Self::Socket(socket) => crate::server::shared(socket)?.call(method, params),
+            Self::Own(server) => server.call(method, params),
             #[cfg(test)]
             Self::Log(log, agents) => {
                 log.lock()

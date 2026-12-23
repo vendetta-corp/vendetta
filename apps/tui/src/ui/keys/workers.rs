@@ -133,7 +133,7 @@ pub(super) fn restart_agent(
     std::thread::spawn(move || {
         let name = target_name(&target);
         let result = (|| -> Result<Restarted> {
-            let control = crate::server::dedicated(&socket)?;
+            let control = crate::server::shared(&socket)?;
             let listed = control.call("list_agents", serde_json::json!({}))?;
             let Some(id) = listed_id(&listed, &target) else {
                 return Ok(Restarted::Failed(format!("{name} is no longer running.")));

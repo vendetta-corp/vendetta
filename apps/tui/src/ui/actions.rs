@@ -1,7 +1,7 @@
 //! Opening targets, overview integration, schedule/task launchers, and sandbox/history actions.
 use super::{
     App, Focus, Mark, Mode, PAST_SCHEDULES, Row, clean, live_unplaced, open_project, planned,
-    sandbox_deletion,
+    restore, resume_shared, sandbox_deletion,
 };
 use crate::keys::Action;
 use crate::terminal::{TerminalRef, Terminals};
@@ -26,11 +26,17 @@ impl App {
             return None;
         }
         // A collaborator resumes a shared conversation in its sharer's sandbox.
-        let exited = self.selected_entry().filter(|entry| entry.exited).cloned();
-        if let Some(entry) = &exited
-            && self.sandbox(entry.pid).is_some_and(|m| m.shared.is_some())
+        if let Some(entry) = self.selected_entry().filter(|entry| entry.exited)
+            && let Some(shared) = self.sandbox(entry.pid).and_then(|m| m.shared.clone())
         {
-            self.resume(terminals.socket(), entry);
+            if let Err(error) = resume_shared(terminals.socket(), entry) {
+                self.error = crate::sandboxes_ui::refusal(&format!("{error:#}")).to_owned();
+                return None;
+            }
+            self.notice = format!(
+                "Resumed in {}'s sandbox; it is listed here once it starts.",
+                clean(&shared.by)
+            );
             return None;
         }
         let hostless = match self.focus {
@@ -113,11 +119,9 @@ impl App {
         if self.focus == Focus::Tree && self.start_declared(terminals.socket()) {
             return None;
         }
-        if let Some(entry) = &exited {
-            self.resume(terminals.socket(), entry);
-            return None;
-        }
-        let result = if self.focus == Focus::Tree
+        let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
+            restore(terminals.socket(), &self.server, entry)
+        } else if self.focus == Focus::Tree
             && let Some(row) = self
                 .rows
                 .get(self.selected)

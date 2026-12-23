@@ -259,7 +259,7 @@ impl Dialog {
             frame.render_widget(status, areas[3]);
         }
         let hints = if self.receiver.is_some() {
-            dialog::hints(&[(String::from("…"), "waiting; do not retry")])
+            dialog::action_hints(keys, &[(Action::Cancel, "close; the launch goes on")])
         } else if !self.warning.is_empty() {
             dialog::action_hints(keys, &[(Action::Cancel, "close")])
         } else if self.dispatched {

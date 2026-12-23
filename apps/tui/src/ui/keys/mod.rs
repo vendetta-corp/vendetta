@@ -433,6 +433,7 @@ fn handle(
                 terminals.clone(),
                 false,
                 app.wake.clone(),
+                app.closed.clone(),
             ));
         }
         Some(Action::Confirm) if app.enter_opens_chat() => app.open_chat_panel(),
@@ -509,6 +510,7 @@ pub(super) fn new_agent(
                 gone: shared.state == vendetta_protocol::SharedState::Unreachable,
             });
         dialog.seed_provider(&provider);
+        dialog.closed = app.closed.clone();
         app.launch_dialog = Some(dialog);
         return Ok(());
     }
@@ -547,6 +549,7 @@ pub(super) fn new_agent(
         dialog = dialog.with_draft(draft);
     }
     dialog.seed_provider(&provider);
+    dialog.closed = app.closed.clone();
     app.launch_dialog = Some(dialog);
     Ok(())
 }

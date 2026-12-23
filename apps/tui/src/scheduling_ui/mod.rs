@@ -143,10 +143,8 @@ impl Manager {
         self.message = "Working…".into();
         self.failed = false;
         std::thread::spawn(move || {
-            // A run launches or prompts an agent, which can take a while.
-            let result = tool(command, expected.as_ref()).and_then(|(method, params)| {
-                crate::server::dedicated(&socket)?.call(method, params)
-            });
+            let result = tool(command, expected.as_ref())
+                .and_then(|(method, params)| crate::server::shared(&socket)?.call(method, params));
             let _ = tx.send(result.map_err(|e| format!("{e:#}")));
         });
     }

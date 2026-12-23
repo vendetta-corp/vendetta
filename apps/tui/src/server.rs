@@ -65,10 +65,9 @@ pub(crate) fn watch(tmux_socket: &Path, topics: &[vendetta_protocol::Topic]) -> 
     Ok(server)
 }
 
-/// A connection of its own for one call that can take a while: a manager's
-/// start waits for it to take its brief, and any message, answer or launch
-/// for a sandbox's link that was cut. The worker serves a connection's calls
-/// in turn, so the shared one never waits.
+/// A connection of its own for one call that can take a while, such as
+/// starting a manager, which waits for it to take its brief: the worker
+/// serves a connection's calls in turn, so the shared one never waits.
 pub(crate) fn dedicated(tmux_socket: &Path) -> Result<Server> {
     Server::connect(tmux_socket)
 }
@@ -113,7 +112,7 @@ pub(crate) mod fake {
     use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
 
     type Writer = Arc<Mutex<UnixStream>>;
-    type Reply = Arc<Mutex<dyn FnMut(&Value) -> Result<Value, String> + Send>>;
+    type Reply = Box<dyn FnMut(&Value) -> Result<Value, String> + Send>;
 
     static SERVING: Mutex<Vec<(PathBuf, Weak<Worker>)>> = Mutex::new(Vec::new());
 
@@ -163,7 +162,7 @@ pub(crate) mod fake {
             self.replies
                 .lock()
                 .unwrap()
-                .insert(method.to_owned(), Arc::new(Mutex::new(script)));
+                .insert(method.to_owned(), Box::new(script));
             self
         }
 
@@ -227,10 +226,8 @@ pub(crate) mod fake {
                 .lock()
                 .unwrap()
                 .push((method.to_owned(), params.clone()));
-            // One held holds up no other connection's calls.
-            let reply = self.replies.lock().unwrap().get(method).cloned();
-            match reply {
-                Some(reply) => (reply.lock().unwrap())(params),
+            match self.replies.lock().unwrap().get_mut(method) {
+                Some(reply) => reply(params),
                 None => Ok(json!({})),
             }
         }

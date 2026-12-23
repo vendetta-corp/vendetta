@@ -102,6 +102,7 @@ enum Answers {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Peek {
     who: Who,
+    handle: String,
     lines: Vec<String>,
     /// An approval's call, drawn beneath them.
     call: Option<ApprovalCard>,
@@ -114,6 +115,7 @@ pub(super) struct Peek {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Pending {
     who: Who,
+    handle: String,
     approval: String,
     /// All it asks, in one line.
     line: String,
@@ -845,14 +847,11 @@ impl App {
         if n >= choices {
             return;
         }
+        match send_answer(socket, &peek, n) {
+            Ok(done) => self.notice = done,
+            Err(error) => self.error = error,
+        }
         self.mode = Mode::Normal;
-        let socket = socket.to_path_buf();
-        self.wait_for("Answering…", move || {
-            match send_answer(&socket, &peek, n) {
-                Ok(done) => Told::Said(done),
-                Err(error) => Told::Failed(error),
-            }
-        });
     }
 
     pub(super) fn draw_peek(&mut self, frame: &mut Frame) {
@@ -991,24 +990,21 @@ impl App {
         match self.config.keys.action(key) {
             Some(Action::Cancel | Action::Quit) => self.mode = Mode::Normal,
             Some(Action::Confirm) if approving.read => {
+                let mut allowed = 0;
+                let mut refused = Vec::new();
+                for item in &approving.pending {
+                    match send_approval(socket, item, true) {
+                        Ok(()) => allowed += 1,
+                        Err(error) => refused.push(error),
+                    }
+                }
                 self.tags.clear();
                 self.mode = Mode::Normal;
-                let socket = socket.to_path_buf();
-                self.wait_for("Allowing…", move || {
-                    let mut allowed = 0;
-                    let mut refused = Vec::new();
-                    for item in &approving.pending {
-                        match send_approval(&socket, &item.who, &item.approval, true) {
-                            Ok(()) => allowed += 1,
-                            Err(error) => refused.push(error),
-                        }
-                    }
-                    if refused.is_empty() {
-                        Told::Said(format!("Allowed {allowed} once."))
-                    } else {
-                        Told::Failed(format!("Allowed {allowed}; {}", refused.join(" ")))
-                    }
-                });
+                if refused.is_empty() {
+                    self.notice = format!("Allowed {allowed} once.");
+                } else {
+                    self.error = format!("Allowed {allowed}; {}", refused.join(" "));
+                }
             }
             _ => {}
         }
@@ -1069,15 +1065,16 @@ fn keys_label(app: &App, action: Action) -> String {
 
 /// Reads the open question (`asks` false) or approval of `who`.
 fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, String> {
+    let handle = App::handle_for(socket, &who)?;
     let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
-    let handle = handle_for(&worker, &who)?;
     if asks {
         let read = worker
-            .request(&ReadAgentApproval { id: handle })
+            .request(&ReadAgentApproval { id: handle.clone() })
             .map_err(|error| format!("{error:#}"))?;
         let Some(approval) = read.approval else {
             return Ok(Peek {
                 who,
+                handle,
                 lines: vec!["Its terminal holds the approval.".into()],
                 call: None,
                 answers: Answers::Elsewhere,
@@ -1097,6 +1094,7 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
         };
         return Ok(Peek {
             who,
+            handle,
             lines,
             call: Some(request.call),
             answers,
@@ -1104,11 +1102,12 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
         });
     }
     let read = worker
-        .request(&ReadAgentQuestion { id: handle })
+        .request(&ReadAgentQuestion { id: handle.clone() })
         .map_err(|error| format!("{error:#}"))?;
     let Some(question) = read.question else {
         return Ok(Peek {
             who,
+            handle,
             lines: vec!["Its terminal holds the question.".into()],
             call: None,
             answers: Answers::Elsewhere,
@@ -1134,6 +1133,7 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
     };
     Ok(Peek {
         who,
+        handle,
         lines,
         call: None,
         answers,
@@ -1143,10 +1143,10 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
 
 /// The approval `who` waits on, to be allowed with others; none when a line can't say all of it.
 fn read_pending(socket: &std::path::Path, who: Who) -> Result<Option<Pending>, String> {
+    let handle = App::handle_for(socket, &who)?;
     let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
-    let id = handle_for(&worker, &who)?;
     let read = worker
-        .request(&ReadAgentApproval { id })
+        .request(&ReadAgentApproval { id: handle.clone() })
         .map_err(|error| format!("{error:#}"))?;
     let approval = read.approval.ok_or_else(|| {
         format!(
@@ -1156,6 +1156,7 @@ fn read_pending(socket: &std::path::Path, who: Who) -> Result<Option<Pending>, S
     })?;
     let request = Request::of(&approval);
     Ok(request.line.map(|line| Pending {
+        handle,
         approval: request.id,
         line,
         who,
@@ -1169,16 +1170,16 @@ fn send_answer(socket: &std::path::Path, peek: &Peek, n: usize) -> Result<String
             "The worker did not confirm the answer, so it may have arrived; it was not sent again: {error:#}"
         )
     };
+    let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
     match &peek.answers {
         Answers::Question {
             question,
             item,
             options,
         } => {
-            let worker = crate::server::dedicated(socket).map_err(|error| format!("{error:#}"))?;
             let reply = worker
                 .request(&AnswerAgentQuestion {
-                    id: handle_for(&worker, &peek.who)?,
+                    id: peek.handle.clone(),
                     question_id: question.clone(),
                     answers: vec![Answer {
                         id: item.clone(),
@@ -1200,7 +1201,13 @@ fn send_answer(socket: &std::path::Path, peek: &Peek, n: usize) -> Result<String
         }
         Answers::Approval { approval } => {
             let allow = n == 0;
-            send_approval(socket, &peek.who, approval, allow)?;
+            let item = Pending {
+                who: peek.who.clone(),
+                handle: peek.handle.clone(),
+                approval: approval.clone(),
+                line: String::new(),
+            };
+            send_approval(socket, &item, allow)?;
             Ok(if allow {
                 format!("Allowed once for {}.", peek.who.title)
             } else {
@@ -1211,52 +1218,52 @@ fn send_answer(socket: &std::path::Path, peek: &Peek, n: usize) -> Result<String
     }
 }
 
-fn send_approval(
-    socket: &std::path::Path,
-    who: &Who,
-    approval: &str,
-    allow: bool,
-) -> Result<(), String> {
-    let worker = crate::server::dedicated(socket).map_err(|error| format!("{error:#}"))?;
+fn send_approval(socket: &std::path::Path, item: &Pending, allow: bool) -> Result<(), String> {
+    let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
     let reply = worker
         .request(&AnswerAgentApproval {
-            id: handle_for(&worker, who)?,
-            approval_id: approval.to_owned(),
+            id: item.handle.clone(),
+            approval_id: item.approval.clone(),
             allow,
         })
         .map_err(|error| {
             format!(
                 "The worker did not confirm {}'s answer, so it may have arrived; it was not sent again: {error:#}",
-                who.title
+                item.who.title
             )
         })?;
     if reply.answered {
         Ok(())
     } else {
-        Err(format!("{} no longer waits on that approval.", who.title))
+        Err(format!(
+            "{} no longer waits on that approval.",
+            item.who.title
+        ))
     }
 }
 
-/// `who`'s handle on `worker`'s connection.
-fn handle_for(worker: &crate::server::Server, who: &Who) -> Result<String, String> {
-    worker
-        .request(&ListAgents {})
-        .map_err(|error| format!("{error:#}"))?
-        .agents
-        .into_iter()
-        .find(|agent| match &who.process_key {
-            Some(key) => &agent.process_key == key,
-            None => {
-                agent.pid == who.pid
-                    && agent.provider.as_str() == who.provider
-                    && agent.sandbox.is_none()
-                    && agent.worker.is_none()
-                    && agent.shared.is_none()
-                    && (agent.session_id.is_empty()
-                        || who.session_id.is_empty()
-                        || agent.session_id == who.session_id)
-            }
-        })
-        .map(|agent| agent.id)
-        .ok_or_else(|| format!("{} is gone.", who.title))
+impl App {
+    fn handle_for(socket: &std::path::Path, who: &Who) -> Result<String, String> {
+        let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
+        worker
+            .request(&ListAgents {})
+            .map_err(|error| format!("{error:#}"))?
+            .agents
+            .into_iter()
+            .find(|agent| match &who.process_key {
+                Some(key) => &agent.process_key == key,
+                None => {
+                    agent.pid == who.pid
+                        && agent.provider.as_str() == who.provider
+                        && agent.sandbox.is_none()
+                        && agent.worker.is_none()
+                        && agent.shared.is_none()
+                        && (agent.session_id.is_empty()
+                            || who.session_id.is_empty()
+                            || agent.session_id == who.session_id)
+                }
+            })
+            .map(|agent| agent.id)
+            .ok_or_else(|| format!("{} is gone.", who.title))
+    }
 }

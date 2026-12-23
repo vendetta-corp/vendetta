@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     approvals::{Reading, Request},
+    closed::Boxed,
     keys::Action,
     plugin_page::{self, Act},
 };
@@ -335,10 +336,10 @@ impl Screen {
         match action {
             Action::Prompt => {
                 self.prompt = Some(Prompt {
+                    text: self.closed.unsent(&agent.process_key).text,
                     process_key: agent.process_key,
                     pid: agent.pid,
                     title: agent.title,
-                    text: String::new(),
                     sending: None,
                 })
             }
@@ -401,6 +402,9 @@ impl Screen {
             return;
         };
         if prompt.sending.is_some() {
+            if action == Some(Action::Cancel) {
+                self.prompt = None;
+            }
             return;
         }
         if let KeyCode::Char(character) = key.code
@@ -430,8 +434,13 @@ impl Screen {
             return;
         }
         let (process, pid, title) = (prompt.process_key.clone(), prompt.pid, prompt.title.clone());
-        let receiver = crate::background(move || deliver(&worker, &process, pid, &title, &text));
-        prompt.sending = Some(receiver);
+        let boxed = Boxed {
+            to: process.clone(),
+            text: text.clone(),
+            ..Boxed::default()
+        };
+        let work = move || deliver(&worker.own()?, &process, pid, &title, &text);
+        prompt.sending = Some(self.closed.send(boxed, work, |sent| sent));
     }
 
     /// Arrows move between the colours, a row of six up or down; Enter
@@ -545,9 +554,8 @@ pub(super) fn send_answer(
     answers: &Answers,
     n: usize,
 ) -> Result<String, String> {
-    let nothing = |error: String| format!("Nothing was sent: {error}");
-    let worker = &worker.own().map_err(nothing)?;
-    let id = handle(worker, &agent.process_key, agent.pid).map_err(nothing)?;
+    let id = handle(worker, &agent.process_key, agent.pid)
+        .map_err(|error| format!("Nothing was sent: {error}"))?;
     let unconfirmed = |error: String| {
         format!(
             "The worker did not confirm the answer, so it may have arrived; it was not sent again: {error}"
@@ -604,9 +612,6 @@ pub(super) fn deliver(
     title: &str,
     text: &str,
 ) -> Result<String, (String, bool)> {
-    let worker = &worker
-        .own()
-        .map_err(|error| (format!("Nothing was sent: {error}"), true))?;
     let id = handle(worker, process, pid)
         .map_err(|_| (format!("{title} is gone; nothing was sent."), true))?;
     send_text(worker, &id, text).map(|_| format!("Sent to {title}."))
@@ -615,7 +620,7 @@ pub(super) fn deliver(
 /// Sends `text` to the live agent `id` once: a refusal says why and keeps
 /// it to send again; an unconfirmed send is never sent again.
 pub(super) fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (String, bool)> {
-    match worker.call("send_message", json!({"id": id, "text": text})) {
+    match worker.ask("send_message", json!({"id": id, "text": text})) {
         Ok(reply) if reply["submitted"] == true => Ok(()),
         Ok(reply) => {
             let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
@@ -624,9 +629,12 @@ pub(super) fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (St
             .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             Err((format!("Not sent: {}", reason.message()), true))
         }
+        Err(error) if !vendetta_protocol_rt::uncertain(&error) => {
+            Err((format!("Not sent: {error:#}."), true))
+        }
         Err(error) => Err((
             format!(
-                "The worker did not confirm the message, so it may have arrived; it was not sent again: {error}"
+                "The worker did not confirm the message, so it may have arrived; it was not sent again: {error:#}"
             ),
             false,
         )),

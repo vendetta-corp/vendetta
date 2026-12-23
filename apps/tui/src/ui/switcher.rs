@@ -207,7 +207,10 @@ impl App {
                     return self.open_selected(terminals);
                 }
                 if entry.exited {
-                    self.resume(terminals.socket(), &entry);
+                    match restore(terminals.socket(), &self.server, &entry) {
+                        Ok(target) => return Some(target),
+                        Err(error) => self.error = error.to_string(),
+                    }
                 }
                 None
             }

@@ -173,14 +173,8 @@ impl Dialog {
                 }
                 Ok(launched.receipt)
             }
-            // A refusal started nothing: its message, without its code.
             Err(error) => {
-                self.error = match refused(&error) {
-                    Some(said) => said.to_owned(),
-                    None => {
-                        format!("{error}\nLaunch may have started. Inspect before trying again.")
-                    }
-                };
+                self.error = failure(&error);
                 Err(error)
             }
         })
@@ -233,7 +227,7 @@ impl Dialog {
     pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         let action = keys.action(key);
         if self.receiver.is_some() {
-            return self.cloning() && matches!(action, Some(Action::Cancel | Action::Abort));
+            return matches!(action, Some(Action::Cancel | Action::Abort));
         }
         if matches!(action, Some(Action::Cancel | Action::Abort)) {
             return true;
@@ -249,17 +243,16 @@ impl Dialog {
             if action == Some(Action::Confirm) {
                 self.recheck();
                 if let Some(arguments) = self.reviewed.clone() {
-                    let (sender, receiver) = mpsc::channel();
                     let terminals = terminals.clone();
                     let server = self.server.clone();
                     let cloning = self.cloning.clone();
                     let open: Weak<()> = Arc::downgrade(&self.open);
                     self.dispatched = true;
-                    self.receiver = Some(receiver);
-                    std::thread::spawn(move || {
-                        // On a connection of its own, so the chooser's calls never
-                        // wait. One on a place with no checkout clones it first: it
-                        // follows the clone's job, and the dialog may close.
+                    let launch = move || {
+                        // A launch may wait for its brief to be taken, or for a
+                        // sandbox's next link: on a connection of its own, so the
+                        // chooser's calls never wait. One on a place with no
+                        // checkout clones it first: it follows the clone's job.
                         let create = |server: &crate::server::Server| {
                             vendetta_protocol::rpc::projects::create_after_clone(
                                 |method, arguments| {
@@ -272,19 +265,22 @@ impl Dialog {
                                 CLONE_POLL,
                             )
                         };
-                        let value = crate::server::dedicated(terminals.socket())
-                            .and_then(|server| create(&server));
-                        let result = value
+                        crate::server::dedicated(terminals.socket())
+                            .and_then(|server| create(&server))
                             .and_then(|value| {
                                 launched(&value, |key| {
-                                    // Closed while it cloned: nothing opens under the owner.
-                                    anyhow::ensure!(open.upgrade().is_some(), "The dialog closed");
-                                    crate::sandboxes_ui::focus(terminals.socket(), &server, key)
+                                    // Closed meanwhile: nothing opens under the owner.
+                                    let focus = |_| {
+                                        crate::sandboxes_ui::focus(terminals.socket(), &server, key)
+                                    };
+                                    open.upgrade().map(focus).transpose()
                                 })
                             })
-                            .map_err(|error| error.to_string());
-                        let _ = sender.send(result);
-                    });
+                            .map_err(|error| error.to_string())
+                    };
+                    let manager = self.manager;
+                    let words = move |result| ended(manager, result);
+                    self.receiver = Some(self.closed.send(Default::default(), launch, words));
                 }
             }
             return false;

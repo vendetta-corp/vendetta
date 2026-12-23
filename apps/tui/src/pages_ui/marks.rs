@@ -3,7 +3,7 @@ use super::{
     Composer, Outcome, Screen, Sending, Shown, actions::send_text, list, text, worker::Worker,
     worker::page_from,
 };
-use crate::{keys::Action, plugin_page::View};
+use crate::{closed::Boxed, keys::Action, plugin_page::View};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 use vendetta_kit::{
@@ -267,22 +267,25 @@ impl Screen {
     }
 
     pub(super) fn open_sending(&mut self) {
-        let Some(view) = &self.view else {
+        let Some(view) = &mut self.view else {
             return;
         };
         let Some(shown) = self.shown.clone() else {
             return;
         };
+        let unsent = self.closed.unsent(&Self::marks_key(&shown));
+        view.drafts.splice(0..0, unsent.marks);
         if view.drafts.is_empty() {
             self.status = Some(("Mark a line or a file first.".into(), true));
             return;
         }
         self.sending = Some(Sending {
             shown,
-            text: String::new(),
+            text: unsent.text,
             selected: 0,
             sending: None,
         });
+        self.save_drafts();
     }
 
     /// Typing the message, the arrows choosing a mark (Enter on it edits it,
@@ -293,6 +296,16 @@ impl Screen {
             return;
         };
         if sending.sending.is_some() {
+            if action == Some(Action::Cancel) {
+                // Its marks go with it; unsent, they are in it again.
+                if self.shown.as_ref() == Some(&sending.shown)
+                    && let Some(view) = &mut self.view
+                {
+                    view.drafts.clear();
+                }
+                self.sending = None;
+                self.save_drafts();
+            }
             return;
         }
         // The message is row `count`, after the marks.
@@ -352,10 +365,16 @@ impl Screen {
             return;
         };
         let (shown, message) = (sending.shown.clone(), sending.text.clone());
-        let receiver = crate::background(move || {
+        let boxed = Boxed {
+            to: Self::marks_key(&shown),
+            text: message.clone(),
+            marks: drafts.clone(),
+        };
+        let work = move || {
+            let worker = worker.own()?;
             deliver_marks(&worker, &shown.plugin, &shown.page, &drafts, &message)
-        });
-        sending.sending = Some(receiver);
+        };
+        sending.sending = Some(self.closed.send(boxed, work, |sent| sent));
     }
 
     /// Marks sent go from this page; refused, they stay to send again.
@@ -445,9 +464,9 @@ pub(super) fn deliver_marks(
     let resolved = page_marks::resolve(&marks, |_, _| Ok(page.clone()))
         .map_err(|error| (format!("Not sent: {error}."), true))?;
     let prompt = page_marks::prompt(Some(message), &resolved.block);
-    let nothing = |error: String| (format!("Nothing was sent: {error}"), true);
-    let worker = &worker.own().map_err(nothing)?;
-    let listed = worker.call("list_agents", json!({})).map_err(nothing)?;
+    let listed = worker
+        .call("list_agents", json!({}))
+        .map_err(|error| (format!("Nothing was sent: {error}"), true))?;
     let agent = list(&listed["agents"])
         .iter()
         .find(|agent| agent["conversation_key"] == chat.as_str())
