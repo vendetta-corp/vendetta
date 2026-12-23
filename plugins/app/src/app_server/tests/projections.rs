@@ -47,9 +47,9 @@ fn a_live_manager_whose_team_works_lists_as_team_working_beside_running_agents()
     assert_eq!(
         states,
         [
-            ("worker", wire::TopicState::Running),
-            ("lead", wire::TopicState::TeamWorking),
-            ("idle", wire::TopicState::Idle),
+            ("c-worker", wire::TopicState::Running),
+            ("c-lead", wire::TopicState::TeamWorking),
+            ("c-idle", wire::TopicState::Idle),
         ]
     );
 }
@@ -70,8 +70,8 @@ fn a_turn_ended_in_input_lists_as_idle_and_a_question_as_one() {
     assert_eq!(
         states,
         [
-            ("done", wire::TopicState::Idle),
-            ("asks", wire::TopicState::Question)
+            ("c-done", wire::TopicState::Idle),
+            ("c-asks", wire::TopicState::Question)
         ]
     );
 }
@@ -88,7 +88,7 @@ fn history_entries_carry_whether_the_agent_is_muted() {
         .iter()
         .map(|entry| (entry.id.as_str(), entry.muted))
         .collect();
-    assert_eq!(muted, [("a", false), ("b", true)]);
+    assert_eq!(muted, [("c-a", false), ("c-b", true)]);
 }
 
 #[test]

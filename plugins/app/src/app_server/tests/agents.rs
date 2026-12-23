@@ -50,7 +50,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     assert_eq!(again, json!({"etag":etag,"unchanged":true}));
     for (request, action, args) in [
         ("p", "projects", json!(null)),
-        ("r", "resume", json!({"id":"history-1"})),
+        ("r", "resume", history["value"]["entries"][0].clone()),
     ] {
         write(
             &mut socket,
@@ -94,7 +94,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
             "list_history",
             "list_history",
             "list_projects",
-            // The entry's handle is one connection's: found again on the resume's.
+            // An entry's handle is one connection's: found on the resume's.
             "list_history",
             "resume_agent",
             "rename_agent",
@@ -102,6 +102,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         ]
     );
     assert_eq!(calls[4].1, json!({"conversation_key":"conv-coach"}));
+    assert_eq!(calls[5].1, json!({"id":"history-1"}));
     assert_eq!(
         calls[6].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
@@ -109,55 +110,39 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     assert_eq!(calls[7].1, json!({"conversation_key":"conv-coach"}));
 }
 
-/// The worker answers a connection's calls in turn, and a command it passes to
-/// a sandbox whose link is cut waits for the next link: none may hold up what
-/// every device reads on the shared connection.
+/// The worker answers a connection's calls in turn, and holds a launch for a
+/// sandbox's next link: as many as run at once hold up no other request.
 #[test]
-fn a_command_held_for_its_sandbox_holds_up_no_other_request() {
+fn launches_held_for_a_sandbox_hold_up_no_other_request() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
-    // The commands held now, let go one at a time.
     let (held, holds) = std::sync::mpsc::channel::<String>();
-    let (go, gone) = std::sync::mpsc::channel::<()>();
-    let (held, gone) = (Mutex::new(held), Mutex::new(gone));
+    let gate = Arc::new(std::sync::RwLock::new(()));
+    let closed = gate.write().unwrap();
+    let opened = gate.clone();
     serve_control(socket_path.clone(), move |connection, method, params| {
-        let handle = |kind: &str| format!("{kind}-{connection}");
-        match method {
-            "list_agents" => Some(Ok(json!({"agents": [{
+        let handle = |kind: &str| json!(format!("{kind}-{connection}"));
+        Some(Ok(match method {
+            "list_agents" => json!({"agents": [{
                 "id": handle("agent"), "conversation_key": "conv-coach",
                 "process_key": "process-coach", "state": "running", "question_pending": false,
-            }]}))),
-            "list_history" => Some(Ok(json!({"entries": [{
-                "id": handle("entry"), "exited": true, "title": "Coach",
-                "conversation_key": "conv-coach",
-            }]}))),
-            "list_projects" => Some(Ok(json!({"projects": []}))),
+            }]}),
+            "list_history" => json!({"entries": [{
+                "id": handle("entry"), "exited": true, "conversation_key": "conv-coach",
+            }]}),
+            "list_projects" => json!({"projects": []}),
             _ => {
-                if let Some(id) = params["id"].as_str() {
-                    assert!(
-                        [handle("agent"), handle("entry")]
-                            .iter()
-                            .any(|own| own == id),
-                        "{method} names another connection's {id}, not {connection}'s"
-                    );
-                }
-                held.lock().unwrap().send(method.to_owned()).unwrap();
-                gone.lock().unwrap().recv().unwrap();
-                Some(Ok(match method {
-                    "close_agent" => json!({"id": params["id"], "terminated": true}),
-                    "kill_agent" => json!({"id": params["id"], "killed": true}),
-                    "restart_agent" => json!({"id": params["id"], "restarted": true}),
-                    "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
-                    "mute_agents" => json!({"agents": params["agents"], "muted": true}),
-                    "keep_agents" => json!({"agents": params["agents"], "kept": true}),
-                    "delete_agent" => json!({"agent": params["agent"], "deleted": true}),
-                    "agent_commands" => json!({"live": true, "commands": []}),
-                    "set_agent_choice" => json!({"id": "a1", "changed": true, "queued": false,
-                        "model": null, "effort": "low", "saved": true}),
-                    _ => json!({}),
-                }))
+                let named = match method {
+                    "restart_agent" => handle("agent"),
+                    "resume_agent" => handle("entry"),
+                    _ => params["id"].clone(),
+                };
+                assert_eq!(params["id"], named, "{method} names another connection's");
+                held.send(method.to_owned()).unwrap();
+                let _open = opened.read();
+                json!({"id": params["id"], "restarted": true, "history": []})
             }
-        }
+        }))
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
@@ -169,63 +154,53 @@ fn a_command_held_for_its_sandbox_holds_up_no_other_request() {
     )
     .unwrap();
     let (mut socket, _, _) = pair(&fixture);
-    let ask = |socket: &mut Client, request: &str, action: &str, args: &Value| {
+    let launches = [
+        (
+            "agents",
+            "create",
+            json!({"placement": "terminal", "cwd": "/tmp"}),
+        ),
+        ("agents", "resume", json!({"id": "conv-coach"})),
+        ("agents", "restart", json!({"topic": topic})),
+        ("schedule", "run", json!({"id": "s-1"})),
+    ];
+    let mut asked = std::collections::BTreeSet::new();
+    for (request, (kind, action, args)) in (0..MAX_CALLS).zip(launches.iter().cycle()) {
+        let request = request.to_string();
         write(
-            socket,
-            json!({"type":"agents","request":request,"action":action,"args":args}),
+            &mut socket,
+            json!({"type":kind,"request":request,"action":action,"args":args}),
         );
-    };
-    let answered = |socket: &mut Client, request: &str| loop {
-        let reply = next(socket);
-        if matches!(reply["type"].as_str(), Some("agents_result" | "error")) {
-            assert!(
-                reply["request"] == request || reply["id"] == request,
-                "waiting for {request}: {reply}"
-            );
-            return reply;
-        }
-    };
-    ask(&mut socket, "h", "history", &json!({}));
-    let history = answered(&mut socket, "h");
-    let entry = history["value"]["entries"][0]["id"].clone();
-    for (action, method, args) in [
-        ("stop", "close_agent", json!({"topic": topic})),
-        ("force_stop", "kill_agent", json!({"topic": topic})),
-        ("restart", "restart_agent", json!({"topic": topic})),
-        ("interrupt", "interrupt_agent", json!({"topic": topic})),
-        (
-            "mute",
-            "mute_agents",
-            json!({"topic": topic, "muted": true}),
-        ),
-        ("keep", "keep_agents", json!({"topic": topic, "kept": true})),
-        (
-            "rename",
-            "rename_agent",
-            json!({"topic": topic, "name": "Coach"}),
-        ),
-        ("info", "agent_info", json!({"topic": topic})),
-        ("commands", "agent_commands", json!({"topic": topic})),
-        (
-            "set_choice",
-            "set_agent_choice",
-            json!({"topic": topic, "effort": "low"}),
-        ),
-        ("resume", "resume_agent", json!({"id": entry})),
-        ("delete", "delete_agent", json!({"topic": topic})),
-    ] {
-        let request = format!("held-{action}");
-        ask(&mut socket, &request, action, &args);
-        let asked = holds.recv_timeout(PATIENCE);
-        assert_eq!(asked.as_deref(), Ok(method), "{action}");
-        // The worker holds it, and answers another request meanwhile.
-        let meanwhile = format!("during-{action}");
-        ask(&mut socket, &meanwhile, "projects", &json!({}));
-        let projects = answered(&mut socket, &meanwhile);
-        assert_eq!(projects["ok"], true, "{action}: {projects}");
-        go.send(()).unwrap();
-        let reply = answered(&mut socket, &request);
-        assert_eq!(reply["ok"], true, "{action}: {reply}");
+        asked.insert(holds.recv_timeout(PATIENCE).expect("a launch was not run"));
+    }
+    assert_eq!(
+        asked.into_iter().collect::<Vec<_>>(),
+        [
+            "create_agent",
+            "restart_agent",
+            "resume_agent",
+            "run_schedule"
+        ]
+    );
+    // All held, and a read is answered meanwhile.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"read","action":"projects"}),
+    );
+    let read = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        (&read["request"], &read["ok"]),
+        (&json!("read"), &json!(true))
+    );
+    drop(closed);
+    for _ in 0..MAX_CALLS {
+        let reply = loop {
+            let frame = next(&mut socket);
+            if frame["request"].is_string() {
+                break frame;
+            }
+        };
+        assert_eq!(reply["ok"], true, "{reply}");
     }
 }
 
@@ -1267,6 +1242,9 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
     let socket_path = directory.path().join("control.sock");
     let calls = fake_control(socket_path.clone(), |method, _| match method {
         "create_schedule" => Some(Ok(json!({"id":"s-1"}))),
+        "list_history" => Some(Ok(json!({"entries":[
+            {"id":"history-1","exited":true,"conversation_key":"conv-coach"}
+        ]}))),
         _ => Some(Ok(json!({"ok":true}))),
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -1282,7 +1260,7 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
     let frames = [
         json!({"type":"schedule","request":"s","action":"create",
             "args":{"name":"nightly","cron":"0 3 * * *","prompt":"run"}}),
-        json!({"type":"agents","request":"r","action":"resume","args":{"id":"history-1"}}),
+        json!({"type":"agents","request":"r","action":"resume","args":{"id":"conv-coach"}}),
         json!({"type":"agents","request":"p","action":"projects"}),
         json!({"type":"queue","request":"q","action":"add","topic":topic,"text":"after this"}),
     ];
@@ -1312,6 +1290,7 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
         methods,
         [
             "create_schedule",
+            "list_history",
             "resume_agent",
             "list_projects",
             "list_projects"
@@ -1549,7 +1528,10 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
             .unwrap()
             .push((connection, method.to_owned(), params.clone()));
         match method {
-            "list_projects" => Some(Ok(json!({"projects": []}))),
+            "agent_info" => Some(Ok(json!({
+                "provider": "agy", "supported": true,
+                "model": {"id": "gemini-4", "name": "Gemini 4", "effort": "high"}
+            }))),
             "list_agents" => Some(Ok(json!({
                 "agents": [{
                     "id": format!("a-{connection}"),
@@ -1606,10 +1588,10 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
     assert_eq!(interrupt_reply["ok"], true, "{interrupt_reply}");
     write(
         &mut socket,
-        json!({"type":"agents","request":"p1","action":"projects"}),
+        json!({"type":"agents","request":"i1","action":"info","args":{"topic":topic}}),
     );
-    let projects_reply = next_of(&mut socket, "agents_result");
-    assert_eq!(projects_reply["ok"], true, "{projects_reply}");
+    let info_reply = next_of(&mut socket, "agents_result");
+    assert_eq!(info_reply["ok"], true, "{info_reply}");
 
     let calls = calls.lock().unwrap();
     let choice_conn = calls
@@ -1622,17 +1604,13 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
         .find(|(_, m, _)| m == "interrupt_agent")
         .unwrap()
         .0;
-    let shared_conn = calls
-        .iter()
-        .find(|(_, m, _)| m == "list_projects")
-        .unwrap()
-        .0;
+    let info_conn = calls.iter().find(|(_, m, _)| m == "agent_info").unwrap().0;
     assert_ne!(
-        choice_conn, shared_conn,
+        choice_conn, info_conn,
         "set_agent_choice must not share the app's shared control connection"
     );
     assert_ne!(
-        interrupt_conn, shared_conn,
+        interrupt_conn, info_conn,
         "interrupt_agent must not share the app's shared control connection"
     );
 }

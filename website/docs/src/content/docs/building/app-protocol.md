@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -1681,7 +1681,7 @@ takes no `cwd`; `group`, a received shared
 project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral;
 `prompt`, its first message; see [below](#a-new-agents-start)), `retry {topic}`
 (below), `resume`
-(`resume_agent` with a history `id` from this server's latest `history`), and
+(`resume_agent` for the `id` of a `history` entry, its conversation), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.

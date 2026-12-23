@@ -325,7 +325,9 @@ fn history_entries_with(
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let id = entry["id"].as_str()?.to_owned();
+            // Its handle is one connection's: a client names the conversation.
+            let id = entry["conversation_key"].as_str();
+            let id = id.or(entry["id"].as_str())?.to_owned();
             let provider = text(&entry["provider"]);
             let (topic, avatar) = resolve(entry);
             Some(wire::HistoryEntry {

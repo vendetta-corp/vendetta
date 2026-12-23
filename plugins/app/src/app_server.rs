@@ -54,7 +54,8 @@ pub(crate) const IDLE: Duration = Duration::from_secs(70);
 const REVALIDATE: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const REVALIDATE: Duration = Duration::from_millis(200);
-/// Request calls running at once, across all connections; more wait their turn.
+/// Request calls running at once, across all connections, and as many launches
+/// (`Shared::calls`); more wait their turn.
 const MAX_CALLS: usize = 8;
 /// Calls waiting across all connections; past it a request is refused `busy`.
 const MAX_WAITING: usize = 128;
@@ -143,14 +144,13 @@ struct Shared {
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     client: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// The history entries listed on `client`, by handle there: each one's
-    /// conversation (`agents::resume`).
-    history: Mutex<std::collections::HashMap<String, String>>,
     /// Drawn pictures' own connection (`agents::pictures_client`).
     pictures: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
     /// Sends' page marks' own connection (`agents::page_marks_client`).
     page_marks: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    calls: Mutex<Calls>,
+    /// Request calls, and apart from them the launches (`commands::waits`),
+    /// which the worker may hold: those never keep a request waiting.
+    calls: [Mutex<Calls>; 2],
     narrations: AtomicUsize,
     /// Tool calls being read, by connection.
     tool_reads: handle::ToolReads,
@@ -307,10 +307,9 @@ pub(crate) fn start(
         tasks: AtomicBool::new(tasks_served(&options.control)),
         web,
         client: Mutex::new(None),
-        history: Mutex::default(),
         pictures: Mutex::new(None),
         page_marks: Mutex::new(None),
-        calls: Mutex::new(Calls::default()),
+        calls: Default::default(),
         narrations: AtomicUsize::new(0),
         tool_reads: handle::ToolReads::default(),
         failures: Mutex::new(VecDeque::new()),

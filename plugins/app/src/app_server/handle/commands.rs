@@ -34,6 +34,16 @@ pub(super) fn changes(kind: &str, action: &str) -> bool {
     }
 }
 
+/// Whether a request launches an agent, which the worker may hold for a
+/// sandbox's next link: it runs on a control connection of its own, and is
+/// counted apart from the others.
+pub(super) fn waits(kind: &str, action: &str) -> bool {
+    matches!(
+        (kind, action),
+        ("agents", "create" | "resume" | "restart") | ("schedule", "run")
+    )
+}
+
 /// One `schedule`, `task`, or `agents` request; `recorded`, its device and
 /// ID when it changes something, gets the result of one that runs on.
 pub(super) fn command_request(
@@ -60,6 +70,20 @@ pub(super) fn command_request(
             request,
             action,
             move |worker| restart_agent(worker, &conversation, force),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "resume" {
+        let conversation = args["id"].as_str().context("Missing conversation")?;
+        let conversation = conversation.to_owned();
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action,
+            move |worker| agents::resume(worker, &conversation),
         )?;
         return Ok(None);
     }
@@ -460,6 +484,9 @@ pub(in super::super) fn spawn_call(
         } else {
             CALL_TIMEOUT
         };
+    // Calls that wait on an agent's terminal, first prompt or sandbox run on
+    // their own connection, so the app's other calls do not wait behind them.
+    let alone = waits(kind, &action) || matches!(method, "set_agent_choice" | "send_message");
     spawn_request_as(
         shared,
         connection,
@@ -468,10 +495,9 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
-            let mut value = if method == "resume_agent" {
-                agents::resume(worker, arguments)?
-            } else if agents::passed_on(method) {
-                agents::own_client(worker)?.call_timeout(method, arguments, timeout)?
+            let mut value = if alone {
+                vendetta_protocol_rt::Client::connect(&worker.control, "messaging")?
+                    .call_timeout(method, arguments, timeout)?
             } else {
                 client(worker)?.call_timeout(method, arguments, timeout)?
             };
@@ -482,7 +508,6 @@ pub(in super::super) fn spawn_call(
                     |run| &run["receipt"]["conversation_key"],
                 );
             } else if method == "list_history" {
-                agents::note_history(worker, &value["entries"]);
                 value = json!({"entries": history_entries_for(worker, &value["entries"])});
             } else if method == "list_projects" {
                 let mut projects = projects(&value);
