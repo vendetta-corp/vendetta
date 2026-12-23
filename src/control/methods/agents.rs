@@ -777,14 +777,13 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             || agent.session_id != initial.session_id;
         let reached = args.state.map_or(changed, |state| agent.state == state);
         if reached || Instant::now() >= deadline {
-            let identity = Control::identity(pane.as_ref(), &agent);
+            // As just found: the first name it took since is in it.
+            let identity = control
+                .agents
+                .get(&args.id)
+                .context("Agent identity unavailable")?;
             return Ok(serde_json::to_value(Waited {
-                agent: Some(Control::describe(
-                    &args.id,
-                    pane.as_ref(),
-                    &agent,
-                    &identity,
-                )),
+                agent: Some(Control::describe(&args.id, pane.as_ref(), &agent, identity)),
                 changed,
                 timed_out: !reached,
                 ..Waited::default()
