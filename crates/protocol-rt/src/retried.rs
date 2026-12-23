@@ -64,7 +64,7 @@ impl Client {
             }
             let Some(client) = self.reconnect() else {
                 return Err(Uncertain(format!(
-                    "Control request {method} lost its connection, and the worker could not be reached to ask again"
+                    "Control request {method} lost its connection, and the worker could not be reached in time to ask again"
                 ))
                 .into());
             };
@@ -83,7 +83,7 @@ impl Client {
 
     fn reconnect(&self) -> Option<Client> {
         let (path, plugin) = self.origin.as_ref()?;
-        let deadline = Instant::now() + RECONNECT;
+        let deadline = Instant::now() + crate::deadline::within(RECONNECT);
         loop {
             match Client::connect(path, plugin) {
                 Ok(client) => return Some(client),

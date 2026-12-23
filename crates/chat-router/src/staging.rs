@@ -66,10 +66,9 @@ impl Router {
             source
                 .read_exact(&mut piece[..want])
                 .context("The file changed while being sent")?;
-            self.beat();
             // No effect this router keeps: the file is private until a
             // prompt names it, so nothing is committed first.
-            let staged = self.control.call(
+            let staged = self.worker().call(
                 "stage_agent_file",
                 json!({"id": agent.id, "upload": upload, "offset": offset, "size": size,
                     "data": STANDARD.encode(&piece[..want]), "video": video,

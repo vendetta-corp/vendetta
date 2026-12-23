@@ -437,7 +437,7 @@ impl Router {
         delivery_event(DeliveryEvent::Dispatching, update, None);
         if !images.is_empty() {
             let receipt = self
-                .control
+                .worker()
                 .send_image(&current.id, &images, &prompt)
                 .map_err(
                     |error| match sandboxes::SandboxRefused::from_error(&error) {

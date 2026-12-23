@@ -437,7 +437,7 @@ impl Router {
             // Another worker's, while this one can't see that worker: not gone,
             // only out of reach, so never the advice to delete it.
             if let Some((worker, _)) = vendetta_protocol::worker_identity(&key) {
-                let sentence = match self.control.reach(worker) {
+                let sentence = match self.worker().reach(worker) {
                     crate::backend::Reach::Linked => None,
                     crate::backend::Reach::Down(name) => Some(format!(
                         "This chat's agent runs on worker {name}, which can't be reached now. Send it again once it is back"

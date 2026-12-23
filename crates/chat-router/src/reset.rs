@@ -257,7 +257,7 @@ impl Router {
             .as_ref()
             .map(|(generation, _)| *generation);
         let args = since.map_or_else(|| json!({}), |since| json!({"since": since}));
-        let reply = self.control.call("deletions_list", args)?;
+        let reply = self.worker().call("deletions_list", args)?;
         if reply.get("unchanged").and_then(Value::as_bool) == Some(true)
             && let Some((_, cached)) = self
                 .deletions_cache
@@ -285,7 +285,7 @@ impl Router {
         next: DeletionState,
     ) -> Result<()> {
         self.commit_durable()?;
-        self.control.call(
+        self.worker().call(
             "deletions_transition",
             json!({"id":id,"expected":expected,"next":next}),
         )?;
@@ -335,7 +335,7 @@ impl Router {
                     continue;
                 }
                 let recovered = self
-                    .control
+                    .worker()
                     .call("deletions_recover_prepared", json!({"id":request.id}))?;
                 if recovered["recovered"].as_bool() != Some(true) {
                     continue;
@@ -626,7 +626,7 @@ impl Router {
                 // A conversation its history no longer has, as one whose project
                 // was removed: the core still has to prove its exact process gone.
                 ensure!(
-                    recorded || self.control.process_gone(&process_key).0,
+                    recorded || self.worker().process_gone(&process_key).0,
                     "Exact process exit could not be established; the topic was preserved"
                 );
             }

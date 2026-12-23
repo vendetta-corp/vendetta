@@ -293,6 +293,10 @@ impl Client {
                 Ok(line)
             })
             .with_context(|| format!("Control request {method} was not sent"))?;
+        anyhow::ensure!(
+            timeout != Some(Duration::ZERO),
+            "Control request {method} was not sent: no time was left for it"
+        );
         // A worker just started did nothing yet: asked again a little past its limit.
         let limit = starting_limit() + Duration::from_secs(2);
         let (began, step) = (Instant::now(), Duration::from_millis(100));
@@ -676,6 +680,32 @@ mod tests {
             client.call("list_agents", json!({})).unwrap(),
             json!({"agents": []})
         );
+        server.join().unwrap();
+    }
+
+    /// Written with no time to finish, a request would end the connection
+    /// under every other call on it, and be uncertain for nothing.
+    #[test]
+    fn a_request_with_no_time_left_is_refused_alone() {
+        let (_directory, path, server) = serve(|reader, writer| {
+            let (id, method) = request(reader);
+            assert_eq!(method, "after");
+            let (result, error) = (Some(json!({})), None);
+            write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+        });
+        let client = Client::connect(&path, "test").unwrap();
+        let late = |timeout| match timeout {
+            Some(timeout) => client.call_timeout("late", json!({}), timeout),
+            None => client.call("late", json!({})),
+        };
+        crate::deadline::by(Instant::now(), || {
+            for error in [late(None), late(Some(Duration::from_secs(5)))] {
+                let error = error.unwrap_err();
+                assert!(!uncertain(&error), "{error:#}");
+                assert!(error.to_string().contains("was not sent"), "{error:#}");
+            }
+        });
+        client.call("after", json!({})).unwrap();
         server.join().unwrap();
     }
 

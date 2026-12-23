@@ -70,13 +70,13 @@ impl Runtime {
                 // before each bounded operation, the longest a 60 s download.
                 let heartbeat = Arc::new(vendetta_protocol_rt::Heartbeat::new(
                     format!("{name} messaging"),
-                    ROUTER_WATCH,
+                    vendetta_protocol::deadline("ROUTER_WATCH", ROUTER_WATCH),
                 ));
                 while !shutdown.load(Ordering::Acquire) {
                     heartbeat.beat();
                     // Whether the saved state is what failed: the owner hears of that.
                     let mut unreadable = false;
-                    let connected = (|| -> Result<(router::Router, Backend, Arc<vendetta_protocol_rt::Client>)> {
+                    let connected = crate::backend::bounded(|| -> Result<(router::Router, Backend, Arc<vendetta_protocol_rt::Client>)> {
                         let transport = (platform.connect)(shutdown.clone())?;
                         let holds_alerts = transport.capabilities().holds_alerts;
                         let path = directory.join(format!(
@@ -117,7 +117,7 @@ impl Runtime {
                         router.configure_alert_hold(holds_alerts
                             && client.call("hold_alerts", serde_json::json!({})).is_ok());
                         Ok((router, backend, client))
-                    })();
+                    });
                     match connected {
                         Ok((mut router, backend, client)) => {
                             let inbox = Arc::new(Inbox::default());
@@ -145,13 +145,16 @@ impl Runtime {
                                 let seen = inbox.generation();
                                 if voice_checked.elapsed() >= voice_recheck {
                                     voice_checked = Instant::now();
-                                    if let Ok(client) = vendetta_protocol_rt::Client::connect(&control, name) {
-                                        if let Ok(offered) = vendetta_transcription::Worker::offered(&client, control.clone(), name) {
-                                            router.offer_worker_transcription(offered.map(|worker| {
-                                                Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>
-                                            }));
-                                        }
+                                    let offered = crate::backend::bounded(|| {
+                                        let client = vendetta_protocol_rt::Client::connect(&control, name)?;
+                                        let offered = vendetta_transcription::Worker::offered(&client, control.clone(), name);
                                         client.close();
+                                        offered
+                                    });
+                                    if let Ok(offered) = offered {
+                                        router.offer_worker_transcription(offered.map(|worker| {
+                                            Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>
+                                        }));
                                     }
                                 }
                                 let ticked = router.tick();
@@ -270,10 +273,10 @@ fn rest(shutdown: &AtomicBool) {
     }
 }
 
-/// The longest a router waits for core events before handling local deadlines.
 /// How long the router thread may go without a beat: past its longest
-/// bounded operation, a Telegram download (60 s).
+/// bounded operations, a Telegram download and a call to the worker (60 s).
 const ROUTER_WATCH: Duration = Duration::from_secs(90);
+/// The longest a router waits for core events before handling local deadlines.
 const TICK: Duration = Duration::from_millis(500);
 
 /// Move core events into the router's inbox until the connection or the

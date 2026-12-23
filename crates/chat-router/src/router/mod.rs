@@ -676,6 +676,13 @@ impl Router {
         }
     }
 
+    /// The worker, for one call: the watch is beaten first, as the call may
+    /// take all of what one may ([`crate::backend::bounded`]).
+    pub(crate) fn worker(&self) -> &Backend {
+        self.beat();
+        &self.control
+    }
+
     fn active(&self) -> Result<()> {
         self.beat();
         ensure!(
@@ -802,7 +809,7 @@ impl Router {
     /// and shows as itself.
     pub(crate) fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
         if !self.harnesses_read
-            && let Ok(reply) = self.control.call("harnesses", json!({}))
+            && let Ok(reply) = self.worker().call("harnesses", json!({}))
             && let Ok(harnesses) = serde_json::from_value(reply["harnesses"].clone())
         {
             self.harnesses = harnesses;
@@ -820,7 +827,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.control.call(name, args) {
+        match self.worker().call(name, args) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -839,7 +846,7 @@ impl Router {
     ) -> Result<Value> {
         debug_assert!(is_observation(name));
         self.active()?;
-        self.control.call_within(name, args, timeout)
+        self.worker().call_within(name, args, timeout)
     }
 
     fn notice_pending(&self, destination: &Destination) -> bool {
