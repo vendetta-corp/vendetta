@@ -945,6 +945,21 @@ pub(super) fn worker_call(
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
+    // A worker removed from the fleet has no conversations any more; one that
+    // is only not linked now is refused below.
+    if method == "fleet_call"
+        && params["method"] == "list_history"
+        && let Some((worker, _)) = params["key"]
+            .as_str()
+            .and_then(vendetta_protocol::worker_identity)
+        && !coordinator
+            .registry
+            .records()
+            .iter()
+            .any(|record| record.id == worker)
+    {
+        return Ok(json!({"entries": []}));
+    }
     if method.starts_with("fleet_") {
         let owner_caller = coordinator.registry.is_owner_worker(id);
         return coordinator.router.handle(id, owner_caller, method, params);

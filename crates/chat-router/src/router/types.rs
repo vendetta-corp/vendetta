@@ -151,6 +151,9 @@ pub(super) struct Batch {
     pub(super) messages: Vec<Message>,
     #[serde(default)]
     pub(super) local_root: Option<PathBuf>,
+    /// The next reply is held back: a read from then on gives it (Unix ms).
+    #[serde(default)]
+    pub(super) held_until_ms: Option<i64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

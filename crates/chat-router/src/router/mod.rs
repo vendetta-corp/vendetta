@@ -293,6 +293,13 @@ pub struct Router {
     /// How long a dialog in a tmux pane may take to be drawn before the chat
     /// is told of it as one only the terminal answers.
     pub(crate) dialog_drawn_wait: std::time::Duration,
+    /// Unlisted agents elsewhere of which neither a handle nor the history has
+    /// anything, by conversation: since when.
+    absent: HashMap<String, std::time::Instant>,
+    /// How long that lasts before their chat ends: a share's listings are read
+    /// one after another, and as the worker starts it has yet to reach its
+    /// sandboxes and shares, so the history may name the agent a little later.
+    pub(crate) absent_wait: std::time::Duration,
     /// The owner message this step just refused, where the transport shows
     /// why on the message itself: notices to its chat become that reason.
     refused: Option<(Destination, String)>,
@@ -506,6 +513,8 @@ impl Router {
             unread_wait: std::time::Duration::from_secs(15),
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
+            absent: HashMap::new(),
+            absent_wait: std::time::Duration::from_secs(60),
             answered: HashSet::new(),
             unannounced: HashSet::new(),
             refused: None,
