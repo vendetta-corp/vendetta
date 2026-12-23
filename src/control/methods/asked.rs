@@ -2,7 +2,7 @@
 //! ([`crate::control::requests`]): begun, passed on to the worker that runs
 //! it, and ended.
 
-use super::Control;
+use super::{Control, shown};
 use crate::control::requests::{self, Begin, Ticket};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -30,6 +30,9 @@ impl Control {
             Some(Begin::Answer(answer)) => return Ok(Some(answer)),
             Some(Begin::Run(ticket)) => ticket,
         };
+        if let Some(id) = params["id"].as_str().filter(|_| person.is_none()) {
+            self.adopt(id);
+        }
         // Where the first ask went decides, never a handle: a new connection
         // knows none of the first's.
         let named = ticket
@@ -40,6 +43,25 @@ impl Control {
             .map(|handle| std::mem::replace(&mut params["id"], json!(handle)));
         self.asked = Some(Asked { ticket, named });
         Ok(None)
+    }
+
+    /// Takes `id`, a handle another open connection was given, as this one's
+    /// too: a command asked again names its agent by the first's. What it
+    /// names is checked as any handle's is. A link's control, kept from what
+    /// other connections reach, takes none.
+    fn adopt(&mut self, id: &str) {
+        if self.without_peers || self.sandboxes_only || self.agents.contains_key(id) {
+            return;
+        }
+        match shown::named(id) {
+            Some(shown::Named::Agent(identity)) => {
+                self.agents.insert(id.to_owned(), identity);
+            }
+            Some(shown::Named::Sandbox(target)) => self.sandbox_handles.adopt(id, target),
+            Some(shown::Named::Peer(target)) => self.peer_handles.adopt(id, target),
+            Some(shown::Named::Worker(target)) => self.fleet_handles.adopt(id, target),
+            None => {}
+        }
     }
 
     /// See [`vendetta_people::people::handle::Handle::end_asked`].

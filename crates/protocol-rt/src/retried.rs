@@ -61,8 +61,9 @@ pub fn with_request_id(mut params: Value) -> Result<Value> {
 /// `ask(params, true)`, when that is uncertain, whether its connection was
 /// lost or the worker answered so: by then the worker it runs on may be back
 /// with its result. Never a third time. Only an answer to the re-ask settles
-/// it: a re-ask's error stays uncertain, as it may be refused for what only
-/// the first connection had (its agent handles) while the first ask still runs.
+/// it, a `rejected` one included: the worker keeps that under the ID, so a
+/// first ask still queued runs nothing. A re-ask's error stays uncertain, as it
+/// may come from the way there while the first ask still runs.
 pub fn ask_once(params: Value, mut ask: impl FnMut(Value, bool) -> Result<Value>) -> Result<Value> {
     let params = with_request_id(params)?;
     match ask(params.clone(), false) {

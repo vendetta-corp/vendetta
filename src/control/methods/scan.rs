@@ -473,6 +473,8 @@ impl Control {
         }
         self.next += 1;
         let id = format!("agent-{}-{}", self.namespace, self.next);
+        self.shown
+            .add(&id, super::shown::Named::Agent(identity.clone()));
         self.agents.insert(id.clone(), identity.clone());
         self.agent_ids.insert(identity, id.clone());
         id

@@ -16,7 +16,7 @@ pub trait Target: Clone + Eq + Hash {
 }
 
 /// The most handles for remote agents and entries a connection keeps.
-const MAX_HANDLES: usize = 8192;
+pub const MAX_HANDLES: usize = 8192;
 
 /// Each connection's handles for remote agents, alongside its own.
 pub struct Handles<T> {
@@ -57,6 +57,16 @@ impl<T: Target> Handles<T> {
 
     pub fn get(&self, id: &str) -> Option<&T> {
         self.by_id.get(id)
+    }
+
+    /// The handle this connection already has for `target`.
+    pub fn of(&self, target: &T) -> Option<&String> {
+        self.by_target.get(target)
+    }
+
+    /// `id`, another connection's handle for `target`, names it here too.
+    pub fn adopt(&mut self, id: &str, target: T) {
+        self.by_id.insert(id.to_owned(), target);
     }
 }
 

@@ -2,11 +2,12 @@
 //! state-changing methods ([`vendetta_protocol_rt::RETRIED`]) by the
 //! `request_id` their caller made, so the same command asked again (after a
 //! lost connection) is answered with its first result and runs nothing.
-//! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
-//! ran nothing; a `Running` left by a restart answers uncertain. One passed on
-//! to another worker names it, which keeps the result under the same ID: while
-//! this one's is unknown, asking again asks there. IDs, keys and results only:
-//! never a prompt's text. Kept a day, at most 1024, and as many of each person's.
+//! Each is saved, `Running`, before it runs; a refusal is a result too, so an
+//! ask still on its way runs nothing after another of the same ID was refused;
+//! a `Running` left by a restart answers uncertain. One passed on to another
+//! worker names it, which keeps the result under the same ID: while this one's
+//! is unknown, asking again asks there. IDs, keys and results only: never a
+//! prompt's text. Kept a day, at most 1024, and as many of each person's.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,6 +58,12 @@ enum Outcome {
     /// It ran, and answered this.
     Done {
         result: Value,
+    },
+    /// It ran nothing, as this said. The words may quote an argument, so they
+    /// are never saved.
+    Refused {
+        #[serde(skip)]
+        error: String,
     },
     /// Its outcome is uncertain, as this says.
     Uncertain {
@@ -147,6 +154,17 @@ pub(crate) fn begin(
     ledger.begin(key).map(Some)
 }
 
+/// Where `person`'s `method` under `id` was passed on, however it ended.
+pub(crate) fn went(person: &str, method: &str, id: &str) -> Option<PassedOn> {
+    let requests = INSTALLED.get()?.lock();
+    let request = requests.iter().find(|request| {
+        request.key.person.as_deref() == Some(person)
+            && request.key.method == method
+            && request.key.id == id
+    });
+    request?.passed_on.clone()
+}
+
 use vendetta_protocol::now_ms_i64 as now_ms;
 
 fn bounded(mut text: String) -> String {
@@ -220,6 +238,13 @@ impl Ledger {
         while let Some(found) = requests.iter_mut().find(|request| request.key == key) {
             match (&found.outcome, &found.passed_on) {
                 (Outcome::Done { result }, _) => return Ok(Begin::Answer(Ok(result.clone()))),
+                (Outcome::Refused { error }, _) => {
+                    let error = match error.as_str() {
+                        "" => format!("{} was refused before; nothing was done", key.method),
+                        error => error.to_owned(),
+                    };
+                    return Ok(Begin::Answer(Err(anyhow::anyhow!(error))));
+                }
                 // The worker it went to knows, and runs it only if it never
                 // came there. Its age stays the first ask's, so it is
                 // forgotten here before it is there. On disk it is uncertain
@@ -252,7 +277,7 @@ impl Ledger {
                 }
             }
         }
-        // Not asked before, or refused having run nothing: it runs now.
+        // Not asked before: it runs now.
         let before = requests.clone();
         let now = now_ms();
         requests.retain(|request| now - request.at_ms < KEPT_MS);
@@ -291,13 +316,11 @@ impl Ledger {
         }
     }
 
-    /// `key`'s command, changed by `change`, or forgotten when it says so.
-    fn update(&self, key: &Key, change: impl FnOnce(&mut Request) -> bool) {
+    /// `key`'s command, changed by `change`.
+    fn update(&self, key: &Key, change: impl FnOnce(&mut Request)) {
         let mut requests = self.lock();
-        if let Some(at) = requests.iter().position(|request| request.key == *key)
-            && !change(&mut requests[at])
-        {
-            requests.remove(at);
+        if let Some(request) = requests.iter_mut().find(|request| request.key == *key) {
+            change(request);
         }
         // Best effort: without it, the start on disk answers uncertain.
         if let Err(error) = self.save(&requests, false) {
@@ -307,14 +330,8 @@ impl Ledger {
         self.ended.notify_all();
     }
 
-    fn end(&self, key: &Key, outcome: Option<Outcome>) {
-        self.update(key, |request| match outcome {
-            Some(outcome) => {
-                request.outcome = outcome;
-                true
-            }
-            None => false,
-        });
+    fn end(&self, key: &Key, outcome: Outcome) {
+        self.update(key, |request| request.outcome = outcome);
     }
 }
 
@@ -353,10 +370,8 @@ impl Ticket {
             );
         }
         self.passed = true;
-        self.ledger.update(&self.key, |request| {
-            request.passed_on = Some(to);
-            true
-        });
+        self.ledger
+            .update(&self.key, |request| request.passed_on = Some(to));
         Ok(())
     }
 
@@ -364,17 +379,14 @@ impl Ticket {
     /// only this ledger answers for it.
     pub(crate) fn keep_here(&mut self) {
         self.passed = false;
-        self.ledger.update(&self.key, |request| {
-            request.passed_on = None;
-            true
-        });
+        self.ledger
+            .update(&self.key, |request| request.passed_on = None);
     }
 
-    /// Records how the command ended, and gives what to answer: a result is
-    /// kept, as is an uncertain error; a refusal (`rejected`) or any other
-    /// error ran nothing, and is forgotten so the same command may run
-    /// again. One asked again is settled only by an answer of the worker it
-    /// first went to.
+    /// Records how the command ended, and gives what to answer: a result, a
+    /// refusal and an uncertain error alike are kept, so no ask of this ID
+    /// still on its way runs after this one answered. One asked again is
+    /// settled only by an answer of the worker it first went to.
     pub(crate) fn finish(mut self, result: Result<Value>) -> Result<Value> {
         self.finished = true;
         let result = match result {
@@ -386,14 +398,15 @@ impl Ticket {
             )),
         };
         let outcome = match &result {
-            Ok(value) if value["rejected"] == true => None,
-            Ok(value) => Some(Outcome::Done {
+            Ok(value) => Outcome::Done {
                 result: value.clone(),
-            }),
-            Err(error) if uncertain(error) => Some(Outcome::Uncertain {
+            },
+            Err(error) if uncertain(error) => Outcome::Uncertain {
                 error: bounded(format!("{error:#}")),
-            }),
-            Err(_) => None,
+            },
+            Err(error) => Outcome::Refused {
+                error: bounded(format!("{error:#}")),
+            },
         };
         self.ledger.end(&self.key, outcome);
         result
@@ -405,12 +418,12 @@ impl Drop for Ticket {
         if !self.finished {
             self.ledger.end(
                 &self.key,
-                Some(Outcome::Uncertain {
+                Outcome::Uncertain {
                     error: format!(
                         "{} ended without a result; its outcome is uncertain, check before trying again",
                         self.key.method
                     ),
-                }),
+                },
             );
         }
     }
@@ -512,14 +525,24 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_is_forgotten_and_an_unknown_outcome_kept_by_its_type_alone() {
+    fn a_refusal_and_an_unknown_outcome_are_kept_each_by_its_type_alone() {
         let directory = tempfile::tempdir().unwrap();
         let ledger = ledger(&directory);
         let end = |id: &str, result| run(&ledger, id).finish(result);
-        end("a", Err(anyhow::anyhow!("Unknown agent"))).unwrap_err();
-        end("a", Ok(json!({"submitted":false,"rejected":true}))).unwrap();
+        // Refused: an ask still on its way runs nothing any more.
+        let rejected = json!({"submitted":false,"rejected":true});
+        end("r", Ok(rejected.clone())).unwrap();
+        assert_eq!(answer(&ledger, "r").unwrap(), rejected);
         // Words say nothing: only what cannot know its outcome is uncertain.
-        end("a", Err(anyhow::anyhow!("uncertain what you mean"))).unwrap_err();
+        end("e", Err(anyhow::anyhow!("uncertain what you mean"))).unwrap_err();
+        let error = answer(&ledger, "e").unwrap_err();
+        assert!(!uncertain(&error));
+        assert_eq!(error.to_string(), "uncertain what you mean");
+        // Its words, which may quote an argument, stay out of the file.
+        let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
+        assert!(!saved.contains("what you mean"), "{saved}");
+        let error = answer(&self::ledger(&directory), "e").unwrap_err();
+        assert!(!uncertain(&error) && error.to_string().contains("refused before"));
         end("a", Err(lost())).unwrap_err();
         let error = answer(&ledger, "a").unwrap_err();
         assert!(format!("{error:#}").contains("link ended"), "{error:#}");

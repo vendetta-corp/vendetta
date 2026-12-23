@@ -456,8 +456,8 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
             ]}))),
             "interrupt_agent" => {
                 let id = params["id"].as_str().unwrap();
-                // Another connection's handle names nothing: lost again.
-                let name = id.strip_prefix(&format!("agent-{connection}-"))?;
+                // Asked again, by the handle the first connection was given.
+                let (first, name) = given(connection, id);
                 let refusal = |reason: &str| {
                     Some(Ok(
                         json!({"id": id, "interrupt_sent": false, "rejected": true, "reason": reason}),
@@ -467,7 +467,8 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
                     "ok" => Some(Ok(json!({"id": id, "interrupt_sent": true}))),
                     "idle" => refusal("not_running"),
                     "refused" => refusal("screen_unread"),
-                    _ => None,
+                    _ if first => None,
+                    _ => Some(Err("still running".into())),
                 }
             }
             _ => Some(Err("unexpected".into())),
@@ -599,6 +600,14 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
     assert_eq!(ids[0], ids[1], "under the same request ID");
 }
 
+/// Whether `connection` was given the handle `agent-CONNECTION-NAME`, and its
+/// name: as the worker does, one of another open connection names the same
+/// agent for a command asked again.
+fn given(connection: u64, id: &str) -> (bool, &str) {
+    let (by, name) = id["agent-".len()..].split_once('-').unwrap();
+    (by == connection.to_string(), name)
+}
+
 /// A retried command's `params` without the request ID it went under.
 fn asked_once(params: &Value) -> Value {
     let mut params = params.clone();
@@ -638,13 +647,13 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
             "list_history" => Some(Ok(json!({"entries": []}))),
             "close_agent" => {
                 let id = params["id"].as_str().unwrap();
-                let Some(name) = id.strip_prefix(&format!("agent-{connection}-")) else {
-                    return Some(Err("Unknown agent".into()));
-                };
+                // Asked again, by the handle the first connection was given.
+                let (first, name) = given(connection, id);
                 match name {
                     "ok" | "busy" => Some(Ok(json!({"id": id, "terminated": true}))),
                     "refused" => Some(Ok(json!({"id": id, "terminated": false, "rejected": true}))),
-                    _ => None,
+                    _ if first => None,
+                    _ => Some(Err("still running".into())),
                 }
             }
             _ => Some(Err("unexpected".into())),
