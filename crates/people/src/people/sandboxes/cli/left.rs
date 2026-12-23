@@ -117,12 +117,7 @@ pub(crate) fn left(context: &Sandboxes, sandbox: &Sandbox, container: Option<&Co
     let mut left = Left::default();
     let mut heads = String::new();
     let all = holds(context, sandbox, container, true);
-    let (clone, beside) = all.unwrap_or_else(|error| (Err(anyhow!("{error:#}")), Err(error)));
-    match beside {
-        Ok(beside) => left.beside = beside,
-        Err(error) => left.missed("~/projects and the chats", &error),
-    }
-    match clone.map(Option::unwrap_or_default) {
+    match left.itself(all) {
         Ok(holds) => (left.loose, heads) = (in_none(&sandbox.repo, holds.loose), holds.heads),
         Err(error) if sandbox.mounts() => left.missed("changes", &error),
         Err(error) => left.missed("branches and changes", &error),
@@ -161,11 +156,21 @@ impl Left {
     /// [`Left`] of a project's own `folder`.
     pub(crate) fn of(folder: &Path) -> Self {
         let mut left = Self::default();
-        match clone::read_folder(folder) {
-            Ok(loose) => left.loose = loose,
+        match left.itself(clone::read_folder(folder)) {
+            Ok(holds) => left.loose = holds.loose,
             Err(error) => left.missed("changes and commits", &error),
         }
         left
+    }
+
+    /// What the clone or the folder itself holds, what is beside it noted.
+    fn itself(&mut self, all: Result<All>) -> Result<clone::Holds> {
+        let (clone, beside) = all.unwrap_or_else(|error| (Err(anyhow!("{error:#}")), Err(error)));
+        match beside {
+            Ok(beside) => self.beside = beside,
+            Err(error) => self.missed("other folders", &error),
+        }
+        clone.map(Option::unwrap_or_default)
     }
 
     fn missed(&mut self, what: &'static str, error: &anyhow::Error) {
@@ -179,7 +184,16 @@ impl Left {
         let beside = self.beside.iter_mut();
         let beside = beside.filter_map(|(name, now)| Some((now, before.beside.get(name)?)));
         for (now, before) in beside.chain([(&mut self.loose, &before.loose)]) {
-            for folder in std::mem::take(&mut now.unseen) {
+            let unseen = std::mem::take(&mut now.unseen);
+            // One whose repository is elsewhere is read there alone.
+            if let [folder] = &unseen[..]
+                && *now == Loose::default()
+                && (before.unread.is_some() || before.changes.contains_key(folder))
+            {
+                *now = before.clone();
+                continue;
+            }
+            for folder in unseen {
                 match before.changes.get(&folder) {
                     Some(count) => {
                         now.changes.insert(folder, *count);
@@ -200,10 +214,12 @@ impl Left {
             unfinished,
             commits,
             unpushed,
+            unpushed_beside,
             unseen,
             files,
             unread,
         } = &self.loose;
+        let unpushed = unpushed.len() + unpushed_beside;
         let fetches = format!(" not fetched ({})", self.branches.join(", "));
         let parts: Vec<String> = [
             (
@@ -220,7 +236,7 @@ impl Left {
                 " not finished",
             ),
             (commits.len(), "commit", "commits", " on no branch"),
-            (unpushed.len(), "commit", "commits", " not pushed"),
+            (unpushed, "commit", "commits", " not pushed"),
             (self.branches.len(), "branch", "branches", &fetches),
         ]
         .into_iter()
@@ -263,7 +279,11 @@ impl Left {
                 loose: loose.clone(),
                 ..Self::default()
             };
-            losses.extend(one.losses(&format!("{place}'s {name}")));
+            losses.extend(if name.starts_with('/') {
+                one.losses(name)
+            } else {
+                one.losses(&format!("{place}'s {name}"))
+            });
         }
         losses
     }

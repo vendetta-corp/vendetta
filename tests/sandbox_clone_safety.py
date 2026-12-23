@@ -563,7 +563,8 @@ def other_repositories_count_as_the_clone_does(world):
     """What agents have beside the clone needs --force too, running, stopped or without a container;
     files in no repository are only named."""
     beside, chat = (f'/home/agent/.local/share/{folder}' for folder in ('projects', 'vendetta/chats/2026-12-01-a'))
-    said = ("'s ~/projects/shop, 1 change not committed and 1 commit not pushed would be lost",
+    said = ("'s clone/deps/lib, 1 commit not pushed would be lost",
+            "'s ~/projects/shop, 1 change not committed and 1 commit not pushed would be lost",
             "'s chats/2026-12-01-a/shop, 1 commit not pushed would be lost")
     files = ("'s ~/projects/notes, 1 file in no repository goes too", "'s chats, 1 file in no repository goes too")
 
@@ -576,6 +577,8 @@ def other_repositories_count_as_the_clone_does(world):
                     f'cd {beside}/shop && {COMMIT} -q --allow-empty -m shop && echo x > new && '
                     f'git clone -q {beside}/shop {chat}/shop && echo n > {chat}/n && cd {chat}/shop && '
                     f'{COMMIT} -q --allow-empty -m chat')
+        demo.inside('echo deps >> .git/info/exclude && git init -q deps/lib && cd deps/lib && '
+                    f'{COMMIT} -q --allow-empty -m lib')
         demo.refused_purge(*said)
         assert demo.running(), 'a refused purge stopped it'
         world.sandbox('stop', demo.name)
@@ -584,7 +587,7 @@ def other_repositories_count_as_the_clone_does(world):
         demo.refused_purge(*said)
         world.sandbox('create', demo.name)
         # Pushed, and their own remotes have all of it.
-        demo.inside(f'rm {beside}/shop/new && git -C {beside}/shop update-ref refs/remotes/origin/main main && '
+        demo.inside(f'rm -rf deps {beside}/shop/new && git -C {beside}/shop update-ref refs/remotes/origin/main main && '
                     f'git -C {chat}/shop update-ref refs/remotes/origin/main main')
         plan = demo.plan()
         assert named(plan['lines']) == [*files] and not plan['warnings'], plan

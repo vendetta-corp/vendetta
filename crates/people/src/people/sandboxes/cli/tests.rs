@@ -473,8 +473,25 @@ fn a_purge_names_what_is_beside_the_clone() {
     };
     let now = with(vec![("shop", unseen.clone())]).since(&with(vec![("shop", changes(0))]));
     now.nothing("demo").unwrap();
-    let now = with(vec![("shop", unseen)]).since(&with(vec![]));
+    let now = with(vec![("shop", unseen.clone())]).since(&with(vec![]));
     assert_eq!(now.losses("demo").len(), 1);
+    // One whose repository is elsewhere has its commits there too.
+    let mut ran = changes(0);
+    ran.unpushed_beside = 2;
+    let ran = with(vec![("shop", ran)]);
+    let now = with(vec![("shop", unseen)]).since(&ran);
+    let said = now.nothing("demo").unwrap_err().to_string();
+    assert!(
+        said.starts_with("In demo's shop, 2 commits not pushed would be lost. "),
+        "{said}"
+    );
+    assert_eq!(now.losses("demo"), ran.losses("demo"));
+    // In a project's own folder it is a path.
+    let own = with(vec![("/p/shop/deps/lib", files(1))]);
+    assert_eq!(
+        own.losses("/p/shop")[0].said,
+        "In /p/shop/deps/lib, 1 file in no repository goes too"
+    );
 }
 
 /// Only the running sandbox reads a worktree that is not all in its clone.

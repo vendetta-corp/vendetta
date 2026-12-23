@@ -704,9 +704,9 @@ fn commits_only_a_tag_has_are_read_where_they_were_made() {
     git(&nested, &["fetch", "--quiet", "--tags", "origin"]);
 
     let unpushed = || {
-        let folder = read_folder(&nested).unwrap().unpushed;
-        assert_eq!(world.loose("running").unpushed, folder);
-        folder
+        let unpushed = folder(&nested).unpushed;
+        assert_eq!(world.loose("running").unpushed, unpushed);
+        unpushed
     };
     assert!(unpushed().is_empty());
     git(&nested, &["checkout", "--quiet", "--detach"]);
@@ -738,6 +738,16 @@ fn commits_only_a_tag_has_are_read_where_they_were_made() {
     );
     git(&nested, &["fetch", "--quiet", "origin"]);
     assert!(unpushed().is_empty());
+    // Without a remote no tag came from one, whatever its logs still say.
+    git(&nested, &["remote", "remove", "origin"]);
+    std::fs::remove_dir_all(nested.join(".git/logs")).unwrap();
+    assert_eq!(unpushed(), all(&nested));
+}
+
+/// What a project's own folder itself holds.
+fn folder(folder: &Path) -> Loose {
+    let (itself, _) = read_folder(folder).unwrap();
+    itself.unwrap().unwrap().loose
 }
 
 /// A repository of its own in `folder`, with one commit.
@@ -765,14 +775,14 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
     let one = [("~/projects/org/shop".to_owned(), clean)];
     assert_eq!(world.beside("running"), one.into());
     // A branch does not help there.
-    let mine = commit(&shop, "mine");
+    commit(&shop, "mine");
     for text in ["stashed\n", "changed\n"] {
         std::fs::write(shop.join("a.txt"), text).unwrap();
         if text == "stashed\n" {
             git(&shop, &["stash", "--quiet"]);
         }
     }
-    let first = repository(&projects.join("bibliothèque"));
+    repository(&projects.join("bibliothèque"));
     // One of the clone's worktrees is the clone's to say, one of the shop's the shop's.
     let trees = [
         (&world.clone, projects.join("tree")),
@@ -790,9 +800,9 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
         let names: Vec<&String> = beside.keys().collect();
         let expected = ["~/projects/bibliothèque", "~/projects/org/shop"];
         assert_eq!(names, expected, "{what}");
-        assert_eq!(beside[expected[0]].unpushed, [first.clone()].into());
+        assert_eq!(beside[expected[0]].unpushed_beside, 1);
         let shop = &beside[expected[1]];
-        assert_eq!((&shop.unpushed, shop.stashes), (&[mine.clone()].into(), 1));
+        assert_eq!((shop.unpushed_beside, shop.stashes), (1, 1));
         assert_eq!(shop.changes.values().sum::<usize>(), 2 + usize::from(seen));
         assert_eq!(shop.unseen.is_empty(), seen, "{what}");
         let clone = holds(&world.answer(what).unwrap()).unwrap().unwrap();
@@ -810,24 +820,39 @@ fn a_bare_repository_and_one_in_projects_itself_are_read() {
     let world = World::new();
     world.make();
     let projects = world.projects();
-    let first = repository(&projects.join("work"));
+    repository(&projects.join("work"));
+    // It has a tag of it too, which came with a clone, and not with one that is pushed to.
+    git(&projects.join("work"), &["tag", "v1"]);
     let path = |name: &str| projects.join(name).display().to_string();
     let (work, bare, empty) = (path("work"), path("bare.git"), path("empty.git"));
-    git(&projects, &["clone", "--quiet", "--bare", &work, &bare]);
     git(&projects, &["init", "--quiet", "--bare", &empty]);
+    git(&projects, &["init", "--quiet", "--bare", &bare]);
+    let work = Path::new(&work);
+    git(work, &["remote", "add", "origin", &bare]);
+    git(work, &["push", "--quiet", "origin", "main", "v1"]);
+    // Damaged ones are no plain folders.
+    for gone in ["refs", "HEAD"] {
+        let damaged = path(&format!("no-{gone}"));
+        git(&projects, &["init", "--quiet", "--bare", &damaged]);
+        let gone = Path::new(&damaged).join(gone);
+        std::fs::rename(&gone, gone.with_extension("gone")).unwrap();
+    }
     std::fs::write(projects.join("tracked"), "").unwrap();
-    let own = repository(&projects);
+    repository(&projects);
     for what in ["running", "stopped"] {
         let beside = world.beside(what);
         let pushed = Loose {
-            unpushed: [first.clone()].into(),
+            unpushed_beside: 1,
             ..Loose::default()
         };
         assert_eq!(beside["~/projects/bare.git"], pushed, "{what}");
         assert_eq!(beside["~/projects/empty.git"], Loose::default(), "{what}");
-        assert_eq!(beside["~/projects/work"].unpushed, pushed.unpushed);
+        assert_eq!(beside["~/projects/work"].unpushed_beside, 0);
+        for damaged in ["~/projects/no-refs", "~/projects/no-HEAD"] {
+            assert!(beside[damaged].unread.is_some(), "{damaged}");
+        }
         let itself = &beside["~/projects"];
-        assert_eq!((&itself.unpushed, itself.files), (&[own.clone()].into(), 0));
+        assert_eq!((itself.unpushed_beside, itself.files), (1, 0));
     }
 }
 
@@ -879,24 +904,103 @@ fn what_is_not_read_beside_the_clone_is_said() {
     let (broken, whole) = (&beside["~/projects/broken"], &beside["~/projects/whole"]);
     let unread = broken.unread.as_deref();
     assert_eq!(unread, Some("git cannot read it whole"));
-    assert_eq!((&whole.unread, whole.unpushed.len()), (&None, 1));
+    assert_eq!((&whole.unread, whole.unpushed_beside), (&None, 1));
     // No time is left for any.
     let (clone, beside) = answers(world.all("running", "0")).unwrap();
     assert!(clone.unwrap().is_some());
     let beside = beside.unwrap();
     assert_eq!(beside.len(), 1);
-    let unread = beside["~/projects"].unread.as_deref();
+    let unread = beside["other folders"].unread.as_deref();
     assert_eq!(unread, Some("it takes too long"));
     // A clone that cannot be read.
     std::fs::write(world.clone.join(".git/refs/heads/work"), "").unwrap();
     let (clone, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
     assert!(clone.is_err());
     assert_eq!(beside.unwrap().len(), 2);
+    // A folder that cannot be opened, one that is not listed, and a link to nothing.
+    let closed = projects.join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    let mode = |folder: &Path, mode| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let unread = |name: &str| {
+        let beside = world.beside("running");
+        assert_eq!(beside[name].unread.as_deref(), Some("it cannot be opened"));
+    };
+    for (folder, name) in [(&closed, "~/projects/closed"), (&projects, "~/projects")] {
+        mode(folder, 0o100);
+        // Root opens each.
+        if std::fs::read_dir(folder).is_err() {
+            unread(name);
+        }
+        mode(folder, 0o700);
+    }
+    std::fs::rename(&projects, world.share().join("moved")).unwrap();
+    std::os::unix::fs::symlink("nothing", &projects).unwrap();
+    unread("~/projects");
 }
 
-/// It keeps none of the others from being read.
+/// An ignored folder is in no status, and a worktree is told of with its repository.
 #[test]
-fn a_very_large_folder_beside_the_clone_is_not_read_whole() {
+fn a_repository_in_anothers_ignored_folder_is_read() {
+    let world = World::new();
+    world.make();
+    let shop = world.projects().join("shop");
+    for outer in [&world.clone, &shop, &world.repo] {
+        if outer == &shop {
+            repository(&shop);
+        }
+        std::fs::write(outer.join(".git/info/exclude"), "deps\n").unwrap();
+        repository(&outer.join("deps/lib"));
+    }
+    let tree = world.projects().join("tree").display().to_string();
+    let library = shop.join("deps/lib");
+    git(&library, &["worktree", "add", "--quiet", "--detach", &tree]);
+    commit(Path::new(&tree), "mine");
+    std::fs::write(Path::new(&tree).join("new"), "").unwrap();
+    let beside = world.beside("running");
+    let unpushed: Vec<(&str, usize)> = (beside.iter())
+        .map(|(name, loose)| (name.as_str(), loose.unpushed_beside))
+        .collect();
+    let expected = [
+        ("clone/deps/lib", 1),
+        ("~/projects/shop", 1),
+        ("~/projects/shop/deps/lib", 2),
+    ];
+    assert_eq!(unpushed, expected);
+    assert_eq!(beside["~/projects/shop/deps/lib"].changes[&tree], 1);
+    // And a project's own, by its path.
+    let beside = read_folder(&world.repo).unwrap().1.unwrap();
+    let inside = std::fs::canonicalize(world.repo.join("deps/lib")).unwrap();
+    let names: Vec<&String> = beside.keys().collect();
+    assert_eq!(names, [&inside.display().to_string()]);
+}
+
+/// It is there only while the sandbox runs, and goes with it.
+#[test]
+fn a_worktree_of_a_repository_elsewhere_is_read_while_the_sandbox_runs() {
+    let world = World::new();
+    world.make();
+    let away = world.repo.join("../away");
+    repository(&away);
+    git(&away, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let tree = world.projects().join("tree");
+    let path = tree.display().to_string();
+    git(&away, &["worktree", "add", "--quiet", "-b", "tree", &path]);
+    let read = |what: &str| world.beside(what).remove("~/projects/tree").unwrap();
+    let clean = read("running");
+    assert_eq!((clean.unpushed_beside, clean.changes[&path]), (0, 0));
+    commit(&tree, "mine");
+    assert_eq!(read("running").unpushed_beside, 1);
+    std::fs::rename(&away, world.repo.join("../gone")).unwrap();
+    assert_eq!(read("stopped").unseen, [path]);
+    assert!(read("running").unread.is_some());
+}
+
+/// They ask for nothing, so their number is no reason to.
+#[test]
+fn very_many_files_beside_the_clone_are_counted() {
     let world = World::new();
     world.make();
     let projects = world.projects();
@@ -906,9 +1010,9 @@ fn a_very_large_folder_beside_the_clone_is_not_read_whole() {
     }
     repository(&projects.join("shop"));
     let beside = world.beside("running");
-    let large = beside["~/projects/large"].unread.as_deref();
-    assert_eq!(large, Some("it takes too long"));
-    assert_eq!(beside["~/projects/shop"].unpushed.len(), 1);
+    let large = &beside["~/projects/large"];
+    assert_eq!((large.files, &large.unread), (10_001, &None));
+    assert_eq!(beside["~/projects/shop"].unpushed_beside, 1);
 }
 
 /// Wherever it is cut, and whatever a folder is called.
@@ -931,14 +1035,21 @@ fn an_answer_about_what_is_beside_the_clone_is_whole_or_an_error() {
         assert!(clone.is_ok() && beside.is_err(), "{:?}", &ran.stdout[..end]);
     }
     assert!(said("clone\nend\n").is_err());
-    for list in ["files 1", "beside a\nfiles x", "beside a\tb\nfiles 1"] {
+    for list in ["files 1", "beside a\nfiles x", "beside a\ncount"] {
         let (_, beside) = said(&format!("none\nend\n\nbeside 0\n{list}\nend\n")).unwrap();
         assert!(beside.is_err(), "{list:?}");
     }
-    std::fs::create_dir(world.projects().join("new\nline")).unwrap();
-    std::fs::write(world.projects().join("new\nline/file"), "").unwrap();
-    let (_, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
-    assert!(beside.is_err());
+    // No name keeps the others from being said.
+    for name in ["new\nline", "ta\tb"] {
+        std::fs::create_dir(world.projects().join(name)).unwrap();
+        std::fs::write(world.projects().join(name).join("file"), "").unwrap();
+    }
+    repository(&world.projects().join("re\npo"));
+    let beside = world.beside("running");
+    assert_eq!(beside["~/projects/new?line"].files, 1);
+    assert_eq!(beside["~/projects/ta?b"].files, 1);
+    assert!(beside["~/projects/re?po/.git"].unread.is_some());
+    assert_eq!(beside["~/projects/shop"].unpushed_beside, 1);
 }
 
 /// The commits any ref of `repo` has.
@@ -966,7 +1077,7 @@ fn a_long_log_hides_no_commit() {
         .collect();
     long += &std::fs::read_to_string(&log).unwrap();
     std::fs::write(&log, long).unwrap();
-    let unpushed = read_folder(&world.repo).unwrap().unpushed;
+    let unpushed = folder(&world.repo).unpushed;
     assert!(unpushed.contains(&mine), "{unpushed:?}");
     assert_eq!(unpushed, all(&world.repo));
 }
@@ -1018,7 +1129,7 @@ fn a_merge_that_a_rebase_made_is_read() {
     git(repo, &["rev-parse", "--verify", "HEAD^2"]);
     git(repo, &["tag", "rebased"]);
     git(repo, &["checkout", "--quiet", "main"]);
-    assert_eq!(read_folder(repo).unwrap().unpushed, all(repo));
+    assert_eq!(folder(repo).unpushed, all(repo));
 }
 
 /// A worktree outside it stays, whatever is in its place now.
@@ -1044,10 +1155,10 @@ fn only_what_is_in_a_projects_folder_is_read() {
         unpushed: [own].into(),
         ..Loose::default()
     };
-    assert_eq!(read_folder(&world.repo).unwrap(), lost);
+    assert_eq!(folder(&world.repo), lost);
     std::fs::remove_dir_all(&outside).unwrap();
     std::fs::create_dir(&outside).unwrap();
-    assert_eq!(read_folder(&world.repo).unwrap(), lost);
+    assert_eq!(folder(&world.repo), lost);
 }
 
 /// A bundle of it says nothing of the commits it lacks, and no clone comes of it.
@@ -1110,6 +1221,13 @@ fn work_in_a_submodule_is_read() {
     for at in ["main", "v1", &pinned] {
         git(&inside, &["fetch", "--quiet", "origin", at]);
         git(&inside, &["checkout", "--quiet", "--detach", at]);
+        if at == pinned {
+            // What came from a path may go with it.
+            assert_eq!(read(), (1, 0, 1));
+            let fetched = world.clone.join(".git/modules/vendor/lib/FETCH_HEAD");
+            let said = std::fs::read_to_string(&fetched).unwrap();
+            std::fs::write(&fetched, said.replace(&from, "https://example.com/lib")).unwrap();
+        }
         // The new pointer is the one change.
         assert_eq!(read(), (0, 0, usize::from(at != "main")), "{at}");
     }
@@ -1143,7 +1261,8 @@ fn a_fetch_of_very_many_branches_is_read() {
     world.make();
     let nested = embed(&world, "nested");
     assert_eq!(world.loose("running").unpushed.len(), 1);
-    let came = format!("{}\t\tbranch\n", git(&nested, &["rev-parse", "HEAD"]));
+    let head = git(&nested, &["rev-parse", "HEAD"]);
+    let came = format!("{head}\t\tbranch 'main' of https://example.com/nested\n");
     std::fs::write(nested.join(".git/FETCH_HEAD"), came.repeat(50_000)).unwrap();
     assert!(world.loose("running").unpushed.is_empty());
 }
