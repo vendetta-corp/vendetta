@@ -645,6 +645,25 @@ fn a_first_message_not_sent_is_said() {
     );
 }
 
+#[test]
+fn a_first_message_or_brief_that_may_have_gone_is_not_told_as_unsent() {
+    for (error, words) in [
+        (
+            "prompt_error",
+            "your first message may not have been sent: cut",
+        ),
+        ("brief_error", "it may not have its brief: cut"),
+    ] {
+        let mut receipt = serde_json::json!({"target": "$1:@1.%1", "server_key": "k"});
+        receipt[error] = "cut".into();
+        let warning = launched(&receipt, |_| unreachable!())
+            .unwrap()
+            .warning
+            .unwrap();
+        assert!(warning.contains(words), "{warning}");
+    }
+}
+
 /// A project with a checkout here, a clonable lab, and a Mac its remote does
 /// not answer from, defaulting to the lab.
 fn placed_projects() -> Vec<ListedProject> {

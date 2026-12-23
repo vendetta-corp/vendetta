@@ -142,8 +142,7 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
             .terminals
             .launch_master_command(&guard, &project, cwd, destination, &command)?;
     let target = receipt.target;
-    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
-    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let (session, window, pane) = launched_at(&target)?;
     Ok(MasterStarted {
         tmux_session_id: session.to_owned(),
         window: window.to_owned(),
@@ -154,6 +153,19 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
         target,
         receipt: Default::default(),
     })
+}
+
+/// The session, window and pane of what was just launched in `target`.
+fn launched_at(target: &str) -> Result<(&str, &str, &str)> {
+    let parts = || {
+        let (session, rest) = target.split_once(':')?;
+        let (window, pane) = rest.split_once('.')?;
+        Some((session, window, pane))
+    };
+    // It runs, wherever that is.
+    parts()
+        .context("Invalid launch target")
+        .map_err(vendetta_protocol::unknown)
 }
 
 /// The command feed's prompt from another worker, for this worker's Master:
@@ -208,6 +220,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
 }
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    control.runs_here("create_agent")?;
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     super::projects::refuse_unplaced(&args)?;
     vendetta_base::settings::person::refuse_host("an agent")?;
@@ -579,10 +592,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut joined = None;
     if args.manager {
         let key = started.as_ref().map_err(|error| {
-                anyhow::anyhow!(
+                anyhow::Error::new(vendetta_protocol::Uncertain(format!(
                     "The manager started in {}, but its process is unknown, so it has no team; inspect it before trying again: {error:#}",
                     receipt.target
-                )
+                )))
             })?;
         // An agent's new manager joins its team, muted, as members do.
         let above = manager.as_ref();
@@ -598,10 +611,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             })
             .map_err(
                 |error| {
-                    anyhow::anyhow!(
+                    anyhow::Error::new(vendetta_protocol::Uncertain(format!(
                         "The manager started in {}, but its team was not saved; inspect it before trying again: {error:#}",
                         receipt.target
-                    )
+                    )))
                 },
             )?;
         if let Some(above) = above {
@@ -665,15 +678,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
             Err(error) => (
                 String::new(),
-                super::Handoff::NotSent(format!(
+                super::Handoff::NotSent(super::NotTold::refused(format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"
-                )),
+                ))),
             ),
         });
     }
     let target = receipt.target.clone();
-    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
-    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let (session, window, pane) = launched_at(&target)?;
     let mut launched = Managed {
         target: target.clone(),
         tmux_session_id: session.into(),
@@ -710,9 +722,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         match sent {
             super::Handoff::Sent => launched.prompted = Some(true),
             super::Handoff::Held => launched.prompt_held = true,
-            super::Handoff::NotSent(why) => {
-                launched.prompted = Some(false);
-                launched.prompt_error = Some(why);
+            super::Handoff::NotSent(untold) => {
+                launched.prompted = (!untold.unknown).then_some(false);
+                launched.prompt_error = Some(untold.why);
             }
         }
     }
@@ -722,9 +734,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         match briefed {
             super::Handoff::Sent => launched.briefed = Some(true),
             super::Handoff::Held => launched.brief_held = true,
-            super::Handoff::NotSent(why) => {
-                launched.briefed = Some(false);
-                launched.brief_error = Some(why);
+            super::Handoff::NotSent(untold) => {
+                launched.briefed = (!untold.unknown).then_some(false);
+                launched.brief_error = Some(untold.why);
             }
         }
     }

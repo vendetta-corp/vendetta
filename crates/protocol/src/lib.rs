@@ -9,6 +9,7 @@ pub mod history;
 mod keys;
 mod master;
 mod messages;
+mod outcome;
 pub mod overview;
 mod page_check;
 mod pages;
@@ -65,6 +66,7 @@ pub use messages::{
     MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
     trim_progress,
 };
+pub use outcome::{Failed, Uncertain, acting, certain, uncertain, unknown};
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
 pub use pages::{linked_page, page_link, percent_decode, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};

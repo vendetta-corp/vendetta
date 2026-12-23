@@ -18,7 +18,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{FinalReference, Profile, ProviderId};
+use vendetta_protocol::{Failed, FinalReference, Profile, ProviderId, certain, unknown};
 use vendetta_protocol_rt::bounded::Within;
 
 const KIB: usize = 1024;
@@ -90,6 +90,12 @@ pub struct Limits {
 }
 
 impl Request {
+    /// Whether it does something in a running conversation, so that one cut
+    /// off may have.
+    fn acts(&self) -> bool {
+        matches!(self, Self::Prompt(_) | Self::EndTurn(_))
+    }
+
     pub fn method(&self) -> &'static str {
         match self {
             Self::Hello => "hello",
@@ -319,17 +325,18 @@ fn connection(stream: UnixStream, harness: &dyn Harness) -> Result<()> {
             } else {
                 "invalid: request ended without a newline".into()
             };
-            write_line(&mut writer, &serde_json::json!({ "error": error }))?;
+            write_line(&mut writer, &failed(&anyhow!(error))?)?;
             return Ok(());
         }
         match handle(harness, &line) {
             Ok(text) => writer.write_all(&text)?,
-            Err(error) => write_line(
-                &mut writer,
-                &serde_json::json!({ "error": format!("{error:#}") }),
-            )?,
+            Err(error) => write_line(&mut writer, &failed(&error)?)?,
         }
     }
+}
+
+fn failed(error: &anyhow::Error) -> Result<Value> {
+    Ok(serde_json::to_value(Failed::of(error))?)
 }
 
 /// The answer's line, `{"ok":…}` and its newline, serialized once: an answer
@@ -541,18 +548,36 @@ impl Remote {
                 stream
             }
         };
+        // It has the whole call: what is lost from here on may have been done.
+        let lost = |error| {
+            if request.acts() {
+                unknown(error)
+            } else {
+                error
+            }
+        };
         // A call that failed or timed out drops its connection: never kept out of step.
         let (answer, whole) = read_answer(Within::new(&stream, deadline), limits.answer)
-            .map_err(|why| self.unavailable(why))?;
+            .map_err(|why| lost(self.unavailable(why)))?;
         if whole {
             self.idle.give(stream);
         }
-        let mut answer: Value =
-            serde_json::from_slice(&answer).context("Invalid harness answer")?;
-        if let Some(error) = answer.get("error").and_then(Value::as_str) {
-            return Err(anyhow!("{error}"));
-        }
-        Ok(serde_json::from_value(answer["ok"].take())?)
+        let read = || -> Result<Result<T>> {
+            let mut answer: Value =
+                serde_json::from_slice(&answer).context("Invalid harness answer")?;
+            if answer.get("error").is_some() {
+                let failed: Failed = serde_json::from_value(answer)?;
+                let error = failed.into_error(anyhow::Error::msg);
+                // A read did nothing, whatever its plugin says of it.
+                return Ok(Err(if request.acts() {
+                    error
+                } else {
+                    certain(error)
+                }));
+            }
+            Ok(Ok(serde_json::from_value(answer["ok"].take())?))
+        };
+        read().map_err(lost)?
     }
 }
 

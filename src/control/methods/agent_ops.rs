@@ -444,10 +444,17 @@ impl Control {
             rejected: true,
             reason: Some(reason.to_owned()),
         };
+        let unreached = |control: &Self| {
+            rejected(if control.agent_ended(id) {
+                "It is no longer running; nothing was force stopped."
+            } else {
+                "unavailable: It can't be reached now; nothing was force stopped."
+            })
+        };
+        const NOT_STOPPING: &str =
+            "not_stopping: Force stop ends only an agent a Stop did not end; stop it first.";
         let Ok((_, agent)) = self.controllable(id) else {
-            return Ok(rejected(
-                "It is no longer running; nothing was force stopped.",
-            ));
+            return Ok(unreached(self));
         };
         let identity = self.agents.get(id).context("Agent identity unavailable")?;
         let key = process_key(
@@ -460,20 +467,17 @@ impl Control {
             || agent.pid != identity.pid
             || stopping::since(&key).is_none()
         {
-            return Ok(rejected(
-                "not_stopping: Force stop ends only an agent a Stop did not end; stop it first.",
-            ));
+            return Ok(rejected(NOT_STOPPING));
         }
         let Ok(process) = AgentProcess::pin(agent.pid) else {
-            return Ok(rejected(
-                "It is no longer running; nothing was force stopped.",
-            ));
+            return Ok(unreached(self));
         };
         // The pidfd pins a process: check that it is still the stopped one.
-        if self.controllable(id).is_err() || stopping::since(&key).is_none() {
-            return Ok(rejected(
-                "It is no longer running; nothing was force stopped.",
-            ));
+        if self.controllable(id).is_err() {
+            return Ok(unreached(self));
+        }
+        if stopping::since(&key).is_none() {
+            return Ok(rejected(NOT_STOPPING));
         }
         process.kill()?;
         process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
@@ -976,41 +980,62 @@ impl AgentProcess {
     pub(super) fn terminate(&self) -> Result<()> {
         // SIGTERM targets only the pinned process, never the terminal's
         // process group. Do not retry even if the call reports an interruption.
-        self.0
-            .terminate()
-            .context("Agent termination failed; outcome is uncertain, do not retry")
+        uncertain(self.0.terminate(), "Agent termination failed")
     }
 
     pub(super) fn kill(&self) -> Result<()> {
         // Only the pinned process; never retried.
-        self.0
-            .kill()
-            .context("Agent force stop failed; outcome is uncertain, do not retry")
+        uncertain(self.0.kill(), "Agent force stop failed")
     }
 
     /// Whether it exited within `timeout`.
     pub(super) fn exited(&self, timeout: Duration) -> Result<bool> {
-        self.0
-            .wait(timeout)
-            .context("Agent exit could not be observed; outcome is uncertain, do not retry")
+        uncertain(self.0.wait(timeout), "Agent exit could not be observed")
     }
 
     pub(super) fn wait_for_exit(&self, timeout: Duration) -> Result<()> {
-        let exited = self
-            .0
-            .wait(timeout)
-            .context("Agent exit could not be observed; outcome is uncertain, do not retry")?;
-        ensure!(
-            exited,
+        if self.exited(timeout)? {
+            return Ok(());
+        }
+        Err(vendetta_protocol::Uncertain(
             "Agent exit was not confirmed before the deadline; outcome is uncertain, do not retry"
-        );
-        Ok(())
+                .into(),
+        )
+        .into())
     }
+}
+
+/// What a signal or a wait came to: failed, it says nothing of the process.
+fn uncertain<T>(result: io::Result<T>, what: &str) -> Result<T> {
+    result.map_err(|error| {
+        anyhow::Error::new(error).context(vendetta_protocol::Uncertain(format!(
+            "{what}; outcome is uncertain, do not retry"
+        )))
+    })
 }
 
 #[cfg(test)]
 mod unread_tests {
     use super::*;
+
+    /// A stop not seen to end its process is unknown, never a refusal.
+    #[test]
+    fn an_exit_not_seen_in_time_is_uncertain() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let process = AgentProcess::pin(child.id()).unwrap();
+        let error = process
+            .wait_for_exit(Duration::from_millis(10))
+            .unwrap_err();
+        assert!(vendetta_protocol::uncertain(&error), "{error:#}");
+        process.kill().unwrap();
+        process.wait_for_exit(Duration::from_secs(20)).unwrap();
+        child.wait().unwrap();
+        let error = process.terminate().unwrap_err();
+        assert!(vendetta_protocol::uncertain(&error), "{error:#}");
+    }
 
     #[test]
     fn a_terminal_that_stays_unread_is_noted_once_until_it_is_read() {

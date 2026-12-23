@@ -20,7 +20,7 @@ use std::{
 pub use vendetta_harness::native::directory;
 use vendetta_media::Image;
 use vendetta_protocol::{
-    Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
+    Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, unknown, valid_nonce,
 };
 use vendetta_protocol_rt::bounded::{Within, connect};
 
@@ -213,6 +213,16 @@ enum Operation<'a> {
     },
 }
 
+impl Operation<'_> {
+    /// Whether it changes the session, so that one cut off may have.
+    fn acts(&self) -> bool {
+        !matches!(
+            self,
+            Self::Inspect | Self::Todos | Self::Tools | Self::Usage | Self::Commands
+        )
+    }
+}
+
 #[derive(Serialize)]
 struct ImagePayload<'a> {
     mime_type: &'a str,
@@ -222,14 +232,14 @@ struct ImagePayload<'a> {
 #[derive(Debug)]
 struct Rejected(&'static str, Refusal);
 
-/// A Send now interrupt its bridge left unsent: the prompts it was for
-/// already joined the running turn, which goes on with them.
+/// The bridge's own word that it no longer holds the prompts a Send now
+/// interrupt or a withdrawal was for: they already went to the agent.
 #[derive(Debug)]
 pub struct Taken;
 
 impl std::fmt::Display for Taken {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("The running turn already took the waiting prompts")
+        formatter.write_str("The agent already took the waiting prompts")
     }
 }
 
@@ -308,13 +318,23 @@ fn refusal(message: &'static str, why: Refusal) -> anyhow::Error {
     anyhow::Error::new(Rejected(message, why))
 }
 
+/// Whether `error` is the bridge's own word that it did nothing.
+fn told(error: &anyhow::Error) -> bool {
+    error.is::<Rejected>()
+        || error.is::<Taken>()
+        || error.is::<AfterTurn>()
+        || error.is::<TerminalOnly>()
+        || error.is::<InputBlockReason>()
+}
+
 /// Why a [`rejected`] error sent nothing.
 pub fn refusal_of(error: &anyhow::Error) -> Option<Refusal> {
     error.downcast_ref::<Rejected>().map(|rejected| rejected.1)
 }
 
 /// True only when no mutation was attempted, or the matching native peer explicitly
-/// rejected it. Missing or malformed receipts after dispatch remain uncertain.
+/// rejected it. Missing or malformed receipts after dispatch are
+/// [`vendetta_protocol::Uncertain`].
 pub fn rejected(error: &anyhow::Error) -> bool {
     error.is::<Rejected>()
 }
@@ -484,13 +504,7 @@ pub fn send_text(
     } else {
         Operation::Text { text }
     };
-    let response = client
-        .exchange(operation)?
-        .context("Native text outcome is unknown")?;
-    ensure!(
-        response.submitted == Some(true),
-        "Native text was not acknowledged"
-    );
+    let response = client.act(operation)?;
     Ok(Submitted {
         prompt: response
             .prompt
@@ -571,13 +585,7 @@ pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Re
             "Only the agent's terminal can answer that permission dialog",
         ));
     }
-    let response = client
-        .exchange(Operation::Approve { approval_id, allow })?
-        .context("Native approval outcome is unknown")?;
-    ensure!(
-        response.submitted == Some(true),
-        "Native approval was not acknowledged"
-    );
+    client.act(Operation::Approve { approval_id, allow })?;
     Ok(())
 }
 
@@ -592,21 +600,15 @@ pub fn choose(agent: &Agent, start: &str, model: Option<&str>, effort: Option<&s
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native choice target is unavailable"))?;
-    let response = client
-        .exchange(Operation::Choice { model, effort })?
-        .context("Native choice outcome is unknown")?;
-    ensure!(
-        response.submitted == Some(true),
-        "Native choice was not acknowledged"
-    );
+    client.act(Operation::Choice { model, effort })?;
     Ok(())
 }
 
-/// Ends the agent's running turn through its native bridge, as Escape does.
 /// Withdraws a prompt a Mod still holds, by the command id it accepted it
-/// under: `Ok` once withdrawn; a rejection (see [`rejected`]) when the Mod no
-/// longer held it, as once it reached the agent; any other error when what
-/// became of it is unknown. Never repeated.
+/// under: `Ok` once withdrawn; [`Taken`] when the Mod says it no longer held
+/// it, as once it reached the agent; a rejection (see [`rejected`]) when it
+/// was not withdrawn; any other error when what became of it is unknown.
+/// Never repeated.
 pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return Err(rejection("Only a Mod withdraws a held prompt"));
@@ -614,13 +616,7 @@ pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native withdraw target is unavailable"))?;
-    let response = client
-        .exchange(Operation::Withdraw { prompt: command })?
-        .context("Native withdraw outcome is unknown")?;
-    ensure!(
-        response.submitted == Some(true),
-        "Native withdraw was not acknowledged"
-    );
+    client.act(Operation::Withdraw { prompt: command })?;
     Ok(())
 }
 
@@ -765,17 +761,11 @@ impl Client {
             Ok(())
         };
         preflight().map_err(|why| refusal("Native answer preflight was rejected", why))?;
-        let response = self
-            .exchange(Operation::Answer {
-                question_id,
-                answers: if cancel { None } else { Some(answers) },
-                cancel,
-            })?
-            .ok_or_else(|| anyhow!("Native interaction is unavailable"))?;
-        ensure!(
-            response.submitted == Some(true),
-            "Native answer was not acknowledged"
-        );
+        self.act(Operation::Answer {
+            question_id,
+            answers: if cancel { None } else { Some(answers) },
+            cancel,
+        })?;
         Ok(())
     }
 
@@ -786,19 +776,13 @@ impl Client {
             .flatten()
             .filter(|inspection| inspection.question.is_none())
             .ok_or_else(|| rejection("Native interrupt preflight was rejected"))?;
-        let response = self
-            .exchange(Operation::Interrupt {
-                held: !matches!(send_now, SendNow::No),
-                prompt: match send_now {
-                    SendNow::Prompt(prompt) => Some(prompt),
-                    _ => None,
-                },
-            })?
-            .context("Native interrupt outcome is unknown")?;
-        ensure!(
-            response.submitted == Some(true),
-            "Native interrupt was not acknowledged"
-        );
+        self.act(Operation::Interrupt {
+            held: !matches!(send_now, SendNow::No),
+            prompt: match send_now {
+                SendNow::Prompt(prompt) => Some(prompt),
+                _ => None,
+            },
+        })?;
         Ok(())
     }
 
@@ -834,17 +818,27 @@ impl Client {
                 data: base64::engine::general_purpose::STANDARD.encode(image.bytes()),
             })
             .collect();
-        let response = self
-            .exchange(Operation::Image {
-                images: &payloads,
-                text,
-            })?
-            .ok_or_else(|| anyhow!("Native interaction is unavailable"))?;
-        ensure!(
-            response.submitted == Some(true),
-            "Native image was not acknowledged"
-        );
+        self.act(Operation::Image {
+            images: &payloads,
+            text,
+        })?;
         Ok(())
+    }
+
+    /// What `operation`, which changes the session, was acknowledged with. An
+    /// error says nothing was done, as [`rejected`], [`Taken`] and the like
+    /// do, unless it is [`vendetta_protocol::Uncertain`]: once the request is
+    /// written, only the bridge's own word is a refusal.
+    fn act(&self, operation: Operation<'_>) -> Result<Response> {
+        let response = self
+            .exchange(operation)?
+            .ok_or_else(|| rejection("Native interaction is unavailable"))?;
+        if response.submitted != Some(true) {
+            return Err(unknown(anyhow!(
+                "The agent's bridge did not acknowledge it"
+            )));
+        }
+        Ok(response)
     }
 
     fn exchange(&self, operation: Operation<'_>) -> Result<Option<Response>> {
@@ -863,9 +857,31 @@ impl Client {
         verify_peer(&stream, &self.identity, before.uid())?;
         self.current_process()?;
         same_socket(&self.directory, &path, &before)?;
+        let acts = operation.acts();
+        self.written(&stream, deadline, operation, limit, (&path, &before))
+            .map(Some)
+            .map_err(|error| {
+                if acts && !told(&error) {
+                    unknown(error)
+                } else {
+                    error
+                }
+            })
+    }
+
+    /// Writes `operation` to the bridge at `socket`, as it was `before`, and
+    /// reads its answer.
+    fn written(
+        &self,
+        stream: &UnixStream,
+        deadline: Instant,
+        operation: Operation<'_>,
+        limit: usize,
+        (path, before): (&Path, &fs::Metadata),
+    ) -> Result<Response> {
         {
             let writer = DeadlineWriter {
-                within: Within::new(&stream, deadline),
+                within: Within::new(stream, deadline),
                 written: 0,
                 maximum: MAX_REQUEST_BYTES,
             };
@@ -884,10 +900,10 @@ impl Client {
                 .and_then(|()| writer.flush())
                 .map_err(|_| anyhow!("Cannot write native interaction request"))?;
         }
-        let body = read_response(Within::new(&stream, deadline), limit)
+        let body = read_response(Within::new(stream, deadline), limit)
             .map_err(|_| anyhow!("Cannot read bounded native interaction response"))?;
         self.current_process()?;
-        same_socket(&self.directory, &path, &before)?;
+        same_socket(&self.directory, path, before)?;
         let response: Response = serde_json::from_slice(&body)
             .map_err(|_| anyhow!("Invalid native interaction response"))?;
         ensure!(
@@ -930,8 +946,10 @@ impl Client {
                     why,
                 ));
             }
-            // Run, and a dialog it opened waits in the terminal.
-            if response.error.as_deref() == Some("terminal_prompt") {
+            // Not run: a panel or dialog in the terminal holds its input.
+            if response.rejected == Some(true)
+                && response.error.as_deref() == Some("terminal_prompt")
+            {
                 return Err(InputBlockReason::TerminalPrompt.into());
             }
             bail!("Native interaction outcome is unknown");
@@ -943,7 +961,7 @@ impl Client {
         if let Some(question) = &response.question {
             question.validate()?;
         }
-        Ok(Some(response))
+        Ok(response)
     }
 }
 

@@ -9,6 +9,7 @@ use std::{
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, Weak},
 };
+use vendetta_protocol::Frame;
 use vendetta_protocol_rt::poller::{Event, Events, PollMode, Poller};
 
 /// Bytes read from one stream before the others get their turn.
@@ -161,6 +162,14 @@ fn read(link: &Link, stream: &mut Stream, chunk: &mut [u8]) -> Result<bool, Stri
             if line.len() > vendetta_link::MAX_LINE - 1 {
                 return Err("Link line is too large".into());
             }
+            if matches!(stream.kind, Kind::Served { .. })
+                && !link.tells_outcomes()
+                && let Some(error) = unknown_outcome(line)
+            {
+                // A peer that cannot read the flag reads a channel that ends
+                // before its answer as uncertain.
+                return Err(error);
+            }
             if link.send_bytes(vendetta_link::frame_line(c, line)).is_err() {
                 return Ok(false);
             }
@@ -173,6 +182,22 @@ fn read(link: &Link, stream: &mut Stream, chunk: &mut [u8]) -> Result<bool, Stri
         }
     }
     Ok(true)
+}
+
+/// The error `line` answers with, when it says its outcome is unknown.
+fn unknown_outcome(line: &[u8]) -> Option<String> {
+    const FLAG: &[u8] = br#""uncertain":true"#;
+    if !line.windows(FLAG.len()).any(|part| part == FLAG) {
+        return None;
+    }
+    match serde_json::from_slice(line) {
+        Ok(Frame::Response {
+            error,
+            uncertain: true,
+            ..
+        }) => Some(error.unwrap_or_default()),
+        _ => None,
+    }
 }
 
 impl Link {

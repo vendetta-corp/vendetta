@@ -31,6 +31,28 @@ pub use vendetta_terminal::{
 /// does not answer by then is wedged.
 pub const CALL: Duration = Duration::from_secs(10);
 
+/// tmux did not answer within this many seconds: it may carry the command out
+/// yet.
+#[derive(Debug)]
+pub(crate) struct Unanswered(u64);
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "tmux did not answer within {} seconds", self.0)
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+/// `error` of a command that acts: tmux's own is a refusal.
+fn acted(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<Unanswered>() {
+        vendetta_protocol_rt::unknown(error)
+    } else {
+        error
+    }
+}
+
 /// What `command` printed, with no input; past `limit` it is killed.
 fn bounded(mut command: Command, limit: Duration) -> Result<Output> {
     let mut child = command
@@ -61,7 +83,7 @@ fn bounded(mut command: Command, limit: Duration) -> Result<Output> {
         if finished.recv_timeout(left).is_err() {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("tmux did not answer within {} seconds", limit.as_secs());
+            return Err(Unanswered(limit.as_secs()).into());
         }
     }
     let status = child.wait()?;
@@ -247,6 +269,11 @@ impl Tmux {
     /// Run one command queue, killed if tmux has not answered within [`CALL`].
     pub fn call(&self, args: &[&str]) -> Result<String> {
         self.call_within(args, Some(CALL))
+    }
+
+    /// [`Self::call`] of a queue that acts: unanswered, it may have.
+    pub(crate) fn act(&self, args: &[&str]) -> Result<String> {
+        self.call(args).map_err(acted)
     }
 
     /// Run one command queue, waiting `limit` at most; `None` waits for as long
@@ -1124,6 +1151,10 @@ mod tests {
         sleep.arg("30");
         let error = bounded(sleep, Duration::from_millis(200)).unwrap_err();
         assert!(error.to_string().contains("did not answer"), "{error}");
+        // What it was asked to do, it may yet; what tmux refuses, it did not.
+        assert!(vendetta_protocol_rt::uncertain(&acted(error)));
+        let refused = anyhow::anyhow!("can't find pane");
+        assert!(!vendetta_protocol_rt::uncertain(&acted(refused)));
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 

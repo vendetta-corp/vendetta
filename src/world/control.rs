@@ -222,6 +222,32 @@ fn stop_sends_one_sigterm_a_guard_spares_dialogs_and_a_gone_handle_refuses_all()
         world.call("close_agent", json!({"id": id})).unwrap(),
         json!({"id": id, "terminated": false, "rejected": true})
     );
+    // Only a process proven to have ended is told as gone: a handle this
+    // connection does not know may name one that still runs.
+    for (id, restart, kill, answer) in [
+        (id.clone(), "gone: ", "It is no longer running", "exited"),
+        (
+            json!("nobody"),
+            "unavailable: ",
+            "unavailable: ",
+            "unreachable",
+        ),
+    ] {
+        for (method, extra, reason) in [
+            ("restart_agent", json!({}), restart),
+            ("kill_agent", json!({}), kill),
+            ("answer_agent_question", json!({"question_id": "q"}), answer),
+        ] {
+            let mut arguments = extra;
+            arguments["id"] = id.clone();
+            let refused = world.call(method, arguments).unwrap();
+            assert_eq!(refused["rejected"], true, "{method}: {refused}");
+            assert!(
+                refused["reason"].as_str().unwrap().starts_with(reason),
+                "{method}: {refused}"
+            );
+        }
+    }
 }
 
 #[test]

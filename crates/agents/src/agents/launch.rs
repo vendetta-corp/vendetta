@@ -13,6 +13,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use vendetta_protocol::acting;
 
 pub(crate) mod flags;
 
@@ -556,31 +557,34 @@ fn remember_launch<H: Terminal + ?Sized>(
     let mut launched = crate::agents::launch::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));
     let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
-    let root = host.master_receipt(&receipt.location())?;
-    let saved = SavedLaunch {
-        provider: provider.into(),
-        cwd: cwd.into(),
-        own: Some(
-            command[own.clone()]
+    // It runs: nothing past here is a refusal.
+    acting(|| {
+        let root = host.master_receipt(&receipt.location())?;
+        let saved = SavedLaunch {
+            provider: provider.into(),
+            cwd: cwd.into(),
+            own: Some(
+                command[own.clone()]
+                    .iter()
+                    .map(|value| (*value).into())
+                    .collect(),
+            ),
+            command: command[..own.end]
                 .iter()
                 .map(|value| (*value).into())
                 .collect(),
-        ),
-        command: command[..own.end]
-            .iter()
-            .map(|value| (*value).into())
-            .collect(),
-        session: None,
-        resumed: resume.map(|guard| guard.session.clone()),
-        launched_by: None,
-        scheduled_by: None,
-        logins: crate::agents::logins::wire(logins),
-        login: taken.pick(),
-    };
-    save_launch_value(
-        &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
-        &saved,
-    )?;
+            session: None,
+            resumed: resume.map(|guard| guard.session.clone()),
+            launched_by: None,
+            scheduled_by: None,
+            logins: crate::agents::logins::wire(logins),
+            login: taken.pick(),
+        };
+        save_launch_value(
+            &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
+            &saved,
+        )
+    })?;
     Ok(receipt)
 }
 
@@ -1062,12 +1066,14 @@ fn master_command_with_resume<H: Terminal + ?Sized>(
         resume.claim()?;
     }
     let receipt = place(host, cwd, destination, command)?;
-    let master = host.master_receipt(&receipt.location())?;
-    ensure!(
-        master.server == receipt.server_key,
-        "Master server changed after launch; do not replay"
-    );
-    guard.record(&master)?;
+    acting(|| {
+        let master = host.master_receipt(&receipt.location())?;
+        ensure!(
+            master.server == receipt.server_key,
+            "Master server changed after launch; do not replay"
+        );
+        guard.record(&master)
+    })?;
     Ok(receipt)
 }
 

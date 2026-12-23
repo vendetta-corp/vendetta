@@ -177,7 +177,7 @@ fn include(conf: &Path, file: &Path) -> Result<bool> {
 fn reload(kitty: &Kitty) {
     for instance in kitty.instances() {
         let payload = json!({"paths": [], "override": [], "ignore_overrides": false});
-        if let Err(error) = rc::call(&instance.socket, "load-config", payload) {
+        if let Err(error) = rc::act(&instance.socket, "load-config", payload) {
             eprintln!(
                 "vendetta-terminal-kitty: shortcuts: {} did not reload: {error:#}",
                 instance.socket

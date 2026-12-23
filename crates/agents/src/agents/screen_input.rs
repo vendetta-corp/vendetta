@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::native::{InterruptStep, Typed};
-use vendetta_protocol::InputBlockReason;
+use vendetta_protocol::{InputBlockReason, Uncertain, unknown};
 use vendetta_terminal::KeyPress;
 
 /// How long a caller waits for another pane typing sequence before failing
@@ -457,7 +457,8 @@ fn interrupt_locked(
             if let Err(error) = left {
                 eprintln!("vendetta: interrupting {id} left it running: {error:#}");
             }
-        })?;
+        })
+        .map_err(|error| unknown(error.into()))?;
     Ok(Stop::Sent)
 }
 
@@ -584,7 +585,8 @@ pub fn before(
 /// Confirms `text`, just typed into `agent`'s prompt and submitted, was
 /// taken: its screen shows it queued or as its newest prompt. Still in its
 /// prompt, it is submitted once more; still there, or nowhere, the error
-/// says so. `before` is [`before`]'s reading; without one nothing is checked.
+/// says so, as `Uncertain`: only its harness's refusal is certain. `before` is
+/// [`before`]'s reading; without one nothing is checked.
 /// Yields at once when `typing_lock` is preempted by an owner Stop.
 pub fn confirm(
     agent: &Agent,
@@ -607,6 +609,7 @@ pub fn confirm(
         ConfirmTiming {
             typing_lock,
             wait: TYPED_WAIT,
+            unsent: UNSENT_GRACE,
             poll: POLL,
         },
     )
@@ -615,6 +618,8 @@ pub fn confirm(
 struct ConfirmTiming<'a> {
     typing_lock: Option<&'a TypingLock>,
     wait: Duration,
+    /// How long it stands in the prompt before it is submitted once more.
+    unsent: Duration,
     poll: Duration,
 }
 
@@ -629,6 +634,7 @@ fn confirm_with(
     let ConfirmTiming {
         typing_lock,
         wait,
+        unsent,
         poll,
     } = timing;
     let command = text.trim_start().starts_with('/');
@@ -638,12 +644,12 @@ fn confirm_with(
     let mut entered = false;
     loop {
         if typing_lock.is_some_and(TypingLock::preempted) {
-            bail!("Interrupted while confirming the input");
+            return Err(Uncertain("Interrupted while confirming the input".into()).into());
         }
-        let screen = capture()?;
+        let screen = capture().map_err(unknown)?;
         // A screen it no longer reads (a picker the prompt opened) took it; a
         // failed reading is no answer.
-        let Some(typed) = typed_of(&screen)? else {
+        let Some(typed) = typed_of(&screen).map_err(unknown)? else {
             return Ok(());
         };
         let new = typed != was || screen != earlier;
@@ -671,10 +677,10 @@ fn confirm_with(
             Typed::InPrompt => {
                 let since = *unsent_since.get_or_insert_with(Instant::now);
                 if !entered
-                    && since.elapsed() >= UNSENT_GRACE
+                    && since.elapsed() >= unsent
                     && !typing_lock.is_some_and(TypingLock::preempted)
                 {
-                    reenter()?;
+                    reenter().map_err(unknown)?;
                     entered = true;
                     unsent_since = None;
                 }
@@ -682,7 +688,7 @@ fn confirm_with(
             _ => unsent_since = None,
         }
         if typing_lock.is_some_and(TypingLock::preempted) {
-            bail!("Interrupted while confirming the input");
+            return Err(Uncertain("Interrupted while confirming the input".into()).into());
         }
         if started.elapsed() >= wait {
             // Echoed, its answer slow: it took the command.
@@ -694,14 +700,15 @@ fn confirm_with(
             } else {
                 "the message"
             };
-            bail!(
+            return Err(Uncertain(format!(
                 "The agent did not take {what}: {}",
                 if typed == Typed::InPrompt {
                     "it sits unsent in its prompt"
                 } else {
                     "its screen shows no sign of it"
                 }
-            );
+            ))
+            .into());
         }
         std::thread::sleep(poll);
     }
@@ -776,6 +783,44 @@ mod tests {
         assert!(!queued_now(&queued(1), &queued(1)));
         assert!(queued_now(&queued(2), &queued(1)));
         assert!(!queued_now(&Typed::Absent, &Typed::Absent));
+    }
+
+    /// Typed, a prompt is refused only by its harness's word: one not seen
+    /// taken, or whose screen or key failed since, may have been.
+    #[test]
+    fn a_typed_prompt_is_a_refusal_only_when_its_harness_says_so() {
+        let confirm = |screen: fn() -> Result<String>, reads: Typed, enter: fn() -> Result<()>| {
+            confirm_with(
+                "/model x",
+                ("before".into(), Typed::Absent),
+                screen,
+                |_| Ok(Some(reads.clone())),
+                enter,
+                ConfirmTiming {
+                    typing_lock: None,
+                    wait: Duration::from_millis(100),
+                    unsent: Duration::from_millis(20),
+                    poll: Duration::from_millis(1),
+                },
+            )
+        };
+        let shown = || Ok("after".to_owned());
+        let same = || Ok("before".to_owned());
+        let refused = confirm(shown, Typed::Rejected("no such model".into()), || Ok(()));
+        let error = refused.unwrap_err();
+        assert!(!vendetta_protocol::uncertain(&error), "{error:#}");
+        for (what, outcome) in [
+            (
+                "unread",
+                confirm(|| bail!("gone"), Typed::Absent, || Ok(())),
+            ),
+            ("not seen", confirm(same, Typed::Absent, || Ok(()))),
+            ("unsent", confirm(shown, Typed::InPrompt, || Ok(()))),
+            ("no key", confirm(shown, Typed::InPrompt, || bail!("gone"))),
+        ] {
+            let error = outcome.unwrap_err();
+            assert!(vendetta_protocol::uncertain(&error), "{what}: {error:#}");
+        }
     }
 
     fn key(key: &str) -> InterruptStep {
@@ -1069,6 +1114,7 @@ mod tests {
                         ConfirmTiming {
                             typing_lock: Some(&_lock),
                             wait: Duration::from_secs(30),
+                            unsent: UNSENT_GRACE,
                             poll: Duration::from_millis(2),
                         },
                     );

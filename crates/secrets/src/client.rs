@@ -136,10 +136,14 @@ impl Client {
                 match vendetta_protocol::read_frame(&mut reader) {
                     Ok(Some(Frame::Response { id: answered, .. })) if answered != id => {}
                     Ok(Some(Frame::Response {
-                        error: Some(error), ..
-                    })) => bail!("{}", error.chars().take(300).collect::<String>()),
-                    Ok(Some(Frame::Response { result, .. })) => {
-                        return Ok(result.unwrap_or(Value::Null));
+                        result,
+                        error,
+                        uncertain,
+                        ..
+                    })) => {
+                        let error = error.map(|error| error.chars().take(300).collect());
+                        return Frame::outcome(result, error, uncertain)
+                            .map_err(|failed| failed.into_error(anyhow::Error::msg));
                     }
                     Ok(Some(_)) => {}
                     Ok(None) => bail!("secrets_failed: the Vendetta host closed the connection"),
@@ -258,6 +262,7 @@ mod tests {
                         id,
                         result: Some(json!({})),
                         error: None,
+                        uncertain: false,
                     }
                 } else {
                     asked = json!({"method": method, "params": params});
@@ -266,11 +271,13 @@ mod tests {
                             id,
                             result: Some(value.clone()),
                             error: None,
+                            uncertain: false,
                         },
                         Err(text) => Frame::Response {
                             id,
                             result: None,
                             error: Some((*text).into()),
+                            uncertain: false,
                         },
                     }
                 };

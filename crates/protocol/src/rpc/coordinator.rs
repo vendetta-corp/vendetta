@@ -8,15 +8,25 @@ use super::request;
 use crate::BuildInfo;
 use serde::{Deserialize, Serialize};
 
-/// The worker ↔ coordinator link's protocol. Every link speaks 6 or 7:
+/// The worker ↔ coordinator link's protocol. Every link speaks 6 to 8:
 /// 2: the coordinator's proxies, as pipes (`connect`) and the welcome's
 /// `proxies`. 3: one proxy target per sandbox and host, each pipe naming
 /// its `target`, and `proxy_folders`. 5: a worker's `sandboxes`, and
 /// targets named `sandbox:`. 6: a worker's `plugins_state` and the
 /// coordinator's `installs`. 7: resumable pipes across worker and
-/// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`).
+/// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`). 8: an
+/// answer's `uncertain`, and request IDs passed on to the worker that runs
+/// the command.
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 7;
+pub const LINK_PROTOCOL: u32 = 8;
+/// The first whose answers carry `uncertain` and whose commands keep their
+/// request IDs.
+pub const LINK_PROTOCOL_ASKED: u32 = 8;
+
+/// A command under a request ID for a worker whose link speaks less than
+/// [`LINK_PROTOCOL_ASKED`]:
+/// nothing was sent.
+pub const REQUEST_ID_UNKEPT: &str = "request_id_unkept";
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";

@@ -10,7 +10,7 @@
 //! worker wrote them, keys wrapped.
 
 use super::link::Link;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
-use vendetta_protocol::{Event, worker_identity, worker_key};
+use vendetta_protocol::{Event, rpc::coordinator::REQUEST_ID_UNKEPT, worker_identity, worker_key};
 
 /// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
@@ -76,6 +76,24 @@ const KEY_ARGS: &[&str] = &[
     "managers",
     "members",
 ];
+
+/// A request ID of worker `caller`'s, made its own on the worker behind
+/// `link`, which keeps every worker's: two using one never meet. One that
+/// keeps none is asked nothing: the caller may ask without, and then knows
+/// that asking again finds no result there.
+fn scope_request(caller: &str, link: &Link, args: &mut Value) -> Result<()> {
+    if let Some(id) = args["request_id"].as_str() {
+        ensure!(
+            link.tells_outcomes(),
+            "{REQUEST_ID_UNKEPT}: that worker runs an older Vendetta, which keeps no results for others"
+        );
+        args["request_id"] = json!(vendetta_protocol_rt::scoped_request_id(
+            &format!("worker:{caller}"),
+            id
+        ));
+    }
+    Ok(())
+}
 
 struct Session {
     name: String,
@@ -172,7 +190,7 @@ impl Router {
     ) -> Result<Value> {
         match method {
             "fleet_list" => self.list(caller, params),
-            "fleet_call" => self.call(owner_caller, params),
+            "fleet_call" => self.call(caller, owner_caller, params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
             "fleet_host" => self.host(params),
@@ -237,7 +255,7 @@ impl Router {
 
     /// A call about one worker's agent or entry, named by its wrapped `key`:
     /// a handle in its arguments is that worker's own for it again.
-    fn call(&self, owner_caller: bool, params: Value) -> Result<Value> {
+    fn call(&self, caller: &str, owner_caller: bool, params: Value) -> Result<Value> {
         let key = params["key"].as_str().context("fleet_call names a key")?;
         let (id, inner) =
             worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
@@ -253,17 +271,15 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         let link = self.link(id)?;
+        scope_request(caller, &link, &mut args)?;
         let mut lease = link.lease_for_caller(owner_caller)?;
-        if args.get("id").is_some() {
-            let id = vendetta_people::people::remote::inner_handle(
-                |method, params| lease.call(method, params, Duration::from_secs(30)),
-                inner,
-                history,
-            )?;
-            args["id"] = json!(id);
-        }
         let timeout = BOUNDS.timeout(method, &args);
-        let mut result = lease.call(method, args, timeout)?;
+        let mut call = |method: &str, params, timeout| lease.call(method, params, timeout);
+        let mut result = if args.get("id").is_some() {
+            vendetta_people::people::remote::call_inner(call, inner, history, method, args, timeout)
+        } else {
+            call(method, args, timeout)
+        }?;
         WRAPPING.wrap(id, &mut result);
         Ok(result)
     }
@@ -313,6 +329,7 @@ impl Router {
         {
             *manager = inner.to_owned();
         }
+        scope_request(caller, &link, &mut args)?;
         let mut result = link.lease()?.call(
             "create_agent",
             args.clone(),

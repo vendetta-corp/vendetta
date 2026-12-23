@@ -98,8 +98,8 @@ permission dialog or other dialog, or close a panel.
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set
   `hasCompletedOnboarding` only where absent; on failure Claude asks. Installing never
   changes authentication, permission policy, trust, or other plugins.
-- A command unsettled while a dialog holds Claude's keys, or sent during one, settles
-  `terminal` (`terminal_prompt`), never queued.
+- A command sent while a dialog holds Claude's keys settles `terminal` (`terminal_prompt`),
+  refused, never run or queued. One that opens a dialog of its own ran: it settles `accepted`.
 - Dialogs the Mod did not raise (Claude's confirmations, MCP elicitations) are published as
   `dialog`, reading `input`. The owner alone answers from a chat (`answer_agent_dialog`,
   supervised plugins and the chooser) by keys: a digit, a one-field MCP form, else off the

@@ -21,10 +21,10 @@ use std::{
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::remote::{
-    SECTIONS, add_recorded, extend, restore_id, sort_history, sort_overview, text,
+    PassedOn, SECTIONS, add_recorded, extend, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::rpc::deletions::DeletedConversation;
-use vendetta_protocol::{Event, worker_identity};
+use vendetta_protocol::{Event, rpc::coordinator::REQUEST_ID_UNKEPT, unknown, worker_identity};
 
 /// What the coordinator's link needs of the control server.
 pub struct Hooks {
@@ -1256,12 +1256,14 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
     }
-    let result = ask(
-        link,
-        "fleet_create",
-        json!({"worker": worker, "params": forwarded}),
-        CALL_TIME,
-    )?;
+    let to = PassedOn::to(format!("worker:{worker}/{rest}"), false);
+    let result = under_id(control, link, "create_agent", to, forwarded, |params| {
+        act(
+            link,
+            "fleet_create",
+            json!({"worker": worker, "params": params}),
+        )
+    })?;
     if let (Some(manager), Some(key)) = (&manager, result["process_key"].as_str())
         && result["team"] == true
     {
@@ -1310,14 +1312,73 @@ fn by_id(
         forwarded["origin"] = control.origin_for_sandbox(args.get("origin").cloned())?;
     }
     let host_id = args["id"].clone();
-    let mut result = ask(
-        link,
-        "fleet_call",
-        json!({"key": target.key, "history": target.history, "method": name, "params": forwarded}),
-        CALL_TIME,
-    )?;
+    let to = PassedOn::to(target.key.clone(), target.history);
+    let mut result = under_id(control, link, name, to, forwarded, |params| {
+        let call =
+            json!({"key": target.key, "history": target.history, "method": name, "params": params});
+        if vendetta_protocol_rt::RETRIED.contains(&name) || name == "resume_agent" {
+            act(link, "fleet_call", call)
+        } else {
+            ask(link, "fleet_call", call, CALL_TIME)
+        }
+    })?;
     restore_id(&mut result, host_id);
     Ok(Some(result))
+}
+
+/// What `call` answers for command `name`, asked of the worker `to` names
+/// under the caller's request ID, which that worker keeps. While it, or the
+/// coordinator, speaks a link protocol that passes none on, asked without:
+/// only this worker answers for the ID, and asked again after an uncertain
+/// outcome it stays so.
+fn under_id(
+    control: &mut Control,
+    link: &Link,
+    name: &str,
+    to: PassedOn,
+    mut params: Value,
+    call: impl Fn(&Value) -> Result<Value>,
+) -> Result<Value> {
+    if !link.tells_outcomes() {
+        control.runs_here(name)?;
+        return call(&params);
+    }
+    control.pass_on(name, to, &mut params)?;
+    match call(&params) {
+        Err(error)
+            if control.passed_on(name).is_none()
+                && error.to_string().starts_with(REQUEST_ID_UNKEPT) =>
+        {
+            control.keep_here(name);
+            if let Some(params) = params.as_object_mut() {
+                params.remove("request_id");
+            }
+            call(&params)
+        }
+        answer => answer,
+    }
+}
+
+/// Asks the coordinator for what changes something on another worker.
+fn act(link: &Arc<Link>, method: &str, params: Value) -> Result<Value> {
+    ask(link, method, params, CALL_TIME).map_err(|error| answered_by(link.tells_outcomes(), error))
+}
+
+/// `error` as a command's answer from a coordinator that `tells` outcomes; an
+/// older one says alike of a refusal and of a call cut off on its way, so
+/// only what surely never left is a refusal.
+fn answered_by(tells: bool, error: anyhow::Error) -> anyhow::Error {
+    const NEVER_LEFT: [&str; 3] = [
+        "worker_unreachable:",
+        "coordinator_unreachable:",
+        "coordinator_busy:",
+    ];
+    let text = error.to_string();
+    if tells || NEVER_LEFT.iter().any(|code| text.starts_with(code)) {
+        error
+    } else {
+        unknown(error)
+    }
 }
 
 /// A call naming another worker's agent by its wrapped key in `field`,
@@ -1330,11 +1391,10 @@ fn by_key(link: &Arc<Link>, name: &str, args: &Value, field: &str) -> Result<Opt
     else {
         return Ok(None);
     };
-    ask(
+    act(
         link,
         "fleet_call",
         json!({"key": key, "history": false, "method": name, "params": args}),
-        CALL_TIME,
     )
     .map(Some)
 }
@@ -1348,11 +1408,10 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
             "master_unreachable: the Master runs on another worker, and the coordinator is down"
         )
     })?;
-    ask(
+    act(
         &link,
         "fleet_master",
         json!({"method": method, "params": params}),
-        CALL_TIME,
     )
 }
 
@@ -1365,11 +1424,10 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
             "worker_unreachable: this agent runs on another worker, and the coordinator is down"
         )
     })?;
-    ask(
+    act(
         &link,
         "fleet_call",
         json!({"key": key, "history": false, "method": method, "params": params}),
-        CALL_TIME,
     )
 }
 
@@ -1615,6 +1673,19 @@ mod tests {
         // A link's change forgets everything; calls by handle are never kept.
         forget_kept(None);
         assert!(kept("read_agent", &args).is_none());
+    }
+
+    #[test]
+    fn an_older_coordinators_error_is_a_refusal_only_when_the_command_never_left() {
+        let read = |tells, text: &'static str| {
+            vendetta_protocol_rt::uncertain(&answered_by(tells, anyhow::anyhow!(text)))
+        };
+        let (cut, away) = (
+            "The other worker's link ended during the call",
+            "worker_unreachable: mac is not linked",
+        );
+        assert!(read(false, cut) && !read(false, away));
+        assert!(!read(true, cut) && !read(true, away));
     }
     use vendetta_protocol::rpc::coordinator::WorkerPlace;
 

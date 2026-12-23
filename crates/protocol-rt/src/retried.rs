@@ -36,6 +36,16 @@ pub fn valid_request_id(id: &str) -> bool {
     (1..=MAX_REQUEST_ID).contains(&id.len()) && !id.chars().any(char::is_control)
 }
 
+/// The ID a request of `from`'s under `id` is passed on under, to a worker
+/// that runs others' too: the same for the same two, and no one else's.
+pub fn scoped_request_id(from: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("{from}\0{id}").as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// `params` with a new `request_id`, unless it has one.
 pub fn with_request_id(mut params: Value) -> Result<Value> {
     let object = params
@@ -48,14 +58,19 @@ pub fn with_request_id(mut params: Value) -> Result<Value> {
 }
 
 /// Asks under one request ID: `ask(params, false)`, and once more,
-/// `ask(params, true)`, when that is uncertain. Never a third time. Only an
-/// answer to the re-ask settles it: a re-ask's error stays uncertain, as it
-/// may be refused for what only the first connection had (its agent
-/// handles) while the first ask still runs.
+/// `ask(params, true)`, when that is uncertain, whether its connection was
+/// lost or the worker answered so: by then the worker it runs on may be back
+/// with its result. Never a third time. Only an answer to the re-ask settles
+/// it, a `rejected` one included: the worker keeps that under the ID, so a
+/// first ask still queued runs nothing. A re-ask's error stays uncertain, as it
+/// may come from the way there while the first ask still runs.
 pub fn ask_once(params: Value, mut ask: impl FnMut(Value, bool) -> Result<Value>) -> Result<Value> {
     let params = with_request_id(params)?;
     match ask(params.clone(), false) {
         Err(error) if uncertain(&error) => ask(params, true).map_err(|again| {
+            if uncertain(&again) {
+                return again;
+            }
             Uncertain(format!(
                 "{error:#}; asked again under its request ID: {again:#}"
             ))
@@ -72,9 +87,26 @@ impl Client {
     /// at most once and answers with its first result. Still uncertain when
     /// the worker cannot be reached again or the re-ask is lost too.
     pub fn call_once(&self, method: &str, params: Value) -> Result<Value> {
+        self.once(method, params, None)
+    }
+
+    /// [`Self::call_once`], its first ask waiting at most `timeout`.
+    pub fn call_once_within(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        self.once(method, params, Some(timeout))
+    }
+
+    fn once(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value> {
         ask_once(params, |params, again| {
             if !again {
-                return self.call(method, params);
+                return match timeout {
+                    Some(timeout) => self.call_timeout(method, params, timeout),
+                    None => self.call(method, params),
+                };
             }
             let Some(client) = self.reconnect() else {
                 return Err(Uncertain(format!(
@@ -132,6 +164,7 @@ mod tests {
                 id,
                 result: Some(json!({"protocol":PROTOCOL,"tmux_socket":"/tmp/tmux"})),
                 error: None,
+                uncertain: false,
             },
         )
         .unwrap();
@@ -158,6 +191,7 @@ mod tests {
                     id,
                     result: Some(json!({"id":"a","submitted":true})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -193,6 +227,19 @@ mod tests {
         .unwrap_err();
         assert!(uncertain(&error), "{error:#}");
         assert_eq!(asks, [(json!("mine"), false), (json!("mine"), true)]);
+    }
+
+    #[test]
+    fn a_scoped_request_id_is_its_callers_alone() {
+        let id = scoped_request_id("worker:a", "turn-1");
+        assert!(valid_request_id(&id));
+        assert_eq!(id, scoped_request_id("worker:a", "turn-1"));
+        assert_ne!(id, scoped_request_id("worker:b", "turn-1"));
+        assert_ne!(id, scoped_request_id("worker:a", "turn-2"));
+        assert_ne!(
+            scoped_request_id("worker:a", "b"),
+            scoped_request_id("worker:", "ab")
+        );
     }
 
     #[test]

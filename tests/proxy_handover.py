@@ -441,7 +441,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
         finish_gated_stream(conn2, buf2, 'coord-restart', rel2)
         print('PASS relay pipe survives coordinator restart without cutting the stream')
 
-        # 3) Mixed LINK_PROTOCOL 6 worker -> real v7 coordinator: no `protocol` in Welcome, plain pipe.
+        # 3) Mixed: a LINK_PROTOCOL 6 worker -> the real coordinator: no `protocol` in Welcome, plain pipe.
         v6_env = environment('worker6')
         v6_cfg = temp / 'worker6/worker.toml'
         v6_cfg.write_text(owned_worker.tmux_table(str(temp / 'worker6/tmux.sock')))
@@ -486,7 +486,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                     sent_req = True
                 msg = ws_recv(w6_conn, w6_buf, timeout=5)
                 if 'resume_pipe' in msg or 'resumed_pipe' in msg:
-                    raise AssertionError(f'unexpected v7 line to v6 worker: {msg}')
+                    raise AssertionError(f'unexpected newer line to v6 worker: {msg}')
                 if 'ping' in msg:
                     ws_send(w6_conn, json.dumps({'pong': None}), masked=True)
                 elif 'open' in msg:
@@ -517,7 +517,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
                         pipe_s = None
                         sent_req = False
             assert b'HTTP/1.1 200 OK' in v6_reply and b'{"input_tokens":7}' in v6_reply, v6_reply
-            print('PASS mixed 6/7: old protocol-6 worker links to v7 coordinator and reaches claude.sock')
+            print('PASS mixed: an old protocol-6 worker links to this coordinator and reaches claude.sock')
         finally:
             w6_conn.close()
     except Exception:
@@ -628,7 +628,7 @@ def ws_recv(conn: socket.socket, buf: bytearray, timeout: float = 15) -> dict:
             return json.loads(bytes(data).decode())
 
 
-def test_v7_worker_to_v6_coordinator(temp: Path):
+def test_worker_to_v6_coordinator(temp: Path):
     seen_protocols: list[int] = []
     seen_connects: list[dict] = []
     worker_id = '0123456789abcdef'
@@ -694,7 +694,7 @@ def test_v7_worker_to_v6_coordinator(temp: Path):
                             ws_send(conn, json.dumps({'pipe': {'eof': {'s': s}}}))
                             break
                 elif 'resume_pipe' in msg:
-                    raise AssertionError(f'v7 worker sent resume_pipe to v6 coordinator: {msg}')
+                    raise AssertionError(f'the worker sent resume_pipe to v6 coordinator: {msg}')
 
     def serve_loop():
         srv.settimeout(0.2)
@@ -744,10 +744,12 @@ def test_v7_worker_to_v6_coordinator(temp: Path):
                          20)
             sock_path = state / 'vendetta/coordinator/proxies/claude.sock'
             waiting.wait(lambda: sock_path.exists() and count_tokens(sock_path) == 200,
-                         'v7 worker did not relay through v6 coordinator', 20)
-            assert seen_protocols[:2] == [7, 6], seen_protocols
+                         'the worker did not relay through v6 coordinator', 20)
+            # Its newest first, then one less each time.
+            down = list(range(base.LINK_PROTOCOL, 5, -1))
+            assert seen_protocols[:len(down)] == down, seen_protocols
             assert seen_connects, 'no plain connect seen on v6 coordinator'
-            print('PASS mixed 6/7: v7 worker falls back cleanly to old v6 coordinator without resuming fields')
+            print('PASS mixed: the worker falls back cleanly to an old v6 coordinator without resuming fields')
     finally:
         stop.set()
         srv.close()
@@ -1368,7 +1370,7 @@ def main():
             test_crashloop_past_drain_and_scoped_fallback(temp, upstream, no_refresh)
             test_relay_pipe_handover(temp, upstream, no_refresh)
             test_steady_load_across_restarts(temp, upstream, no_refresh)
-            test_v7_worker_to_v6_coordinator(temp)
+            test_worker_to_v6_coordinator(temp)
         finally:
             upstream.shutdown()
 

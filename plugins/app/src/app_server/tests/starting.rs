@@ -596,6 +596,45 @@ fn an_exited_chat_that_cannot_continue_says_why() {
 }
 
 #[test]
+fn a_first_message_that_may_have_gone_is_told_so_and_never_sent_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(
+            json!({"process_key":"proc-u","provider":"claude","server_key":"server","pane":"%3"}),
+        )),
+        "deliver_first" => Some(Ok(
+            json!({"outcome":"unknown","reason":"The connection ended"}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let message = first(&fixture, &topic);
+    assert_eq!(message.outcome, None);
+    assert_eq!(
+        message.reason.as_deref(),
+        Some("Vendetta could not tell whether the agent got this message.")
+    );
+    let sent = methods(&calls)
+        .iter()
+        .filter(|m| *m == "deliver_first")
+        .count();
+    assert_eq!(sent, 1);
+}
+
+#[test]
 fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("speech.sock");

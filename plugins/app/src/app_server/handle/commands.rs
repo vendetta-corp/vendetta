@@ -510,8 +510,11 @@ pub(in super::super) fn spawn_call(
                 let harnesses = worker.hub.lock().harnesses.clone();
                 value = chat_commands(&value, &harnesses);
             } else if method == "set_agent_choice" {
-                // A refusal says why in the owner's words; nothing changed.
-                if value["changed"] != true && value["switching"] != true {
+                // A refusal says why in the owner's words, and what changed
+                // when its model took and only its effort did not.
+                if value["rejected"] == true
+                    || (value["changed"] != true && value["switching"] != true)
+                {
                     bail!(
                         "{}",
                         value["message"]

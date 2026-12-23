@@ -194,7 +194,7 @@ pub(super) fn answer_agent_approval(
         })?)
     };
     let Ok((_, agent)) = control.resolve(&args.id) else {
-        return refused("exited");
+        return refused(unreached(control, &args.id));
     };
     if agent.state != State::Approval {
         return refused("closed");
@@ -225,6 +225,15 @@ pub(super) fn answer_agent_approval(
     }
 }
 
+/// Why an agent that was not reached was not answered.
+fn unreached(control: &Control, id: &str) -> &'static str {
+    if control.agent_ended(id) {
+        "exited"
+    } else {
+        "unreachable"
+    }
+}
+
 pub(super) fn answer_agent_question(
     control: &mut Control,
     _name: &str,
@@ -241,8 +250,16 @@ pub(super) fn answer_agent_question(
     };
     let (_, agent) = match control.writable(&args.id, false) {
         Ok(target) => target,
-        Err(_) if control.resolve(&args.id).is_err() => return refused("exited"),
-        Err(_) => return refused("closed"),
+        // It went on without this answer. A subagent's approval may open
+        // beside a question that is still asked.
+        Err(_)
+            if control.resolve(&args.id).is_ok_and(|(_, agent)| {
+                !agent.question_pending && matches!(agent.state, State::Running | State::Approval)
+            }) =>
+        {
+            return refused("closed");
+        }
+        Err(_) => return refused(unreached(control, &args.id)),
     };
     let start = &control
         .agents

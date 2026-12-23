@@ -2146,7 +2146,11 @@ impl Asking {
         let took = super::conversation::submit_seen(self, text, None, holds, shows, false);
         let said = match took {
             Ok(Ok(())) => "sent".to_owned(),
-            Ok(Err(error)) => error.to_string(),
+            Ok(Err(error)) => {
+                let typed = vendetta_protocol::uncertain(&error);
+                assert!(typed, "typed, so no refusal: {error:#}");
+                error.to_string()
+            }
             Err(reason) => format!("{reason:?}"),
         };
         (said, self.0.lock().unwrap().did.clone())
@@ -2201,7 +2205,7 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     // Looked at before the paste, then until it stands there, then once more.
     for opens in 2..4 {
         let (said, did) = Asking::new(opens, "").takes("/status", shows);
-        assert!(said.starts_with("Not sent"), "{opens}: {said}");
+        assert!(said.starts_with("This may stand unsent"), "{opens}: {said}");
         assert_eq!(did, ["/status"], "{opens}");
     }
     let draft = Asking::new(9, "half a message").takes("/status", shows);
@@ -2215,7 +2219,7 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let asked = std::cell::Cell::new(0);
     let leaves = || asked.replace(asked.get() + 1) == 0;
     let (said, did) = Asking::new(9, "").takes("/status", leaves);
-    assert!(said.starts_with("Not sent"), "{said}");
+    assert!(said.starts_with("This may stand unsent"), "{said}");
     assert_eq!(did, ["/status"]);
     // A space ends what a list under the prompt would complete.
     for text in ["see @src", "@src", "/review it", "over\\"] {
@@ -2239,7 +2243,7 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
     // twice for its going after Enter.
     for from in 2..4 {
         let (said, typed) = types(from..99);
-        assert!(said.starts_with("Not sent"), "{from}: {said}");
+        assert!(said.starts_with("This may stand unsent"), "{from}: {said}");
         assert_eq!(typed, 1, "{from}: no Enter");
     }
     for from in 4..6 {

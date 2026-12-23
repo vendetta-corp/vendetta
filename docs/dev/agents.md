@@ -7,6 +7,7 @@ Rules for discovering, launching, and controlling agents (`agents`, `src/control
 - A worker method's handler is in `src/control/methods/<area>.rs`, listed in its `METHODS` table; its argument and reply types in `crates/protocol/src/rpc/<area>.rs`.
 - Harnesses are `plugins/harness-*`, each implementing `Plugin` from `crates/harness`; `declaration()` is what it says of itself as data (a default means unsupported). Adding one is its crate and a line in `PLUGINS`.
 - Code asks `harness::capabilities(id)`, never naming a harness. `agents::declared` and `agents::logos` name none either.
+- An error is a refusal: nothing ran. From the first step that may act on, every error is `vendetta_protocol::Uncertain` (`acting`, `unknown`), never words that say so: the request ledger, the links, the chat routers and the CLI read only the type.
 - Tests use the registry's `fixture.rs` harness (omp-shaped transcripts, native reports, profiles; `bridged` and `strict` variants).
 - `agents::harness_plugins`: the worker configures it, never the supervisor, so unit tests keep off real state.
 - `agents::harness_link`: scan and notification loops call no harness; use the `harness-calls` thread (`later`/`within`).

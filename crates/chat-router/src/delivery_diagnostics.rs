@@ -154,11 +154,14 @@ enum Cause {
     Invalid,
     Changed,
     UnknownAgent,
+    /// It was sent, but its answer was lost, or what ran it cannot tell how it ended.
+    OutcomeUnknown,
     Unclassified,
 }
 
 impl Cause {
     fn from_error(error: &anyhow::Error) -> Self {
+        let unknown = vendetta_protocol_rt::uncertain(error);
         for source in error.chain() {
             if let Some(control) = source.downcast_ref::<ControlFailure>() {
                 return control.cause;
@@ -186,8 +189,8 @@ impl Cause {
             if source.is::<serde_json::Error>() {
                 return Self::Json;
             }
-            if source.is::<vendetta_protocol_rt::Uncertain>() {
-                return Self::Connection;
+            if unknown {
+                continue;
             }
             // Only the worker's error code is read, never its words.
             let text = source.to_string();
@@ -206,7 +209,11 @@ impl Cause {
                 }
             }
         }
-        Self::Unclassified
+        if unknown {
+            Self::OutcomeUnknown
+        } else {
+            Self::Unclassified
+        }
     }
 }
 
@@ -524,11 +531,14 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_control_connection_is_a_connection_cause() {
-        let lost = anyhow::Error::new(vendetta_protocol_rt::Uncertain(
-            "Control request send_message lost its connection".into(),
-        ));
-        assert!(matches!(Cause::from_error(&lost), Cause::Connection));
+    fn an_unknown_outcome_is_its_own_cause_whatever_it_says() {
+        for text in [
+            "Control request send_message lost its connection",
+            "invalid: the agent's terminal ended",
+        ] {
+            let lost = vendetta_protocol_rt::Uncertain(text.into()).into();
+            assert!(matches!(Cause::from_error(&lost), Cause::OutcomeUnknown));
+        }
         assert!(matches!(
             Cause::from_error(&anyhow::anyhow!("Unknown agent")),
             Cause::UnknownAgent

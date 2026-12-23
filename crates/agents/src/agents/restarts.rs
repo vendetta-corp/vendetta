@@ -282,17 +282,47 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
     }
 }
 
+/// Notes in the chat of `conversation_key` that `count` messages a restart
+/// took back were not sent again, after `what` happened.
+pub fn unsent(conversation_key: &str, what: &str, count: usize) {
+    if count > 0 {
+        crate::agents::annotations::worker_note(
+            conversation_key,
+            &format!("{what}: {count} message(s) not sent again."),
+        );
+    }
+}
+
+/// As [`unsent`], of messages whose sending's outcome is unknown.
+pub fn untold(conversation_key: &str, what: &str, count: usize) {
+    if count > 0 {
+        crate::agents::annotations::worker_note(
+            conversation_key,
+            &format!("{what}: {count} message(s) may not have been sent. Check its terminal."),
+        );
+    }
+}
+
 /// Sends `prompts` once the restarted run of `conversation_key` (another
 /// process than `old_pid`) takes input, each as its sender sent it, once;
-/// on its own thread, as the restart returns at once.
+/// on its own thread, as the restart returns at once. What does not go is
+/// noted in its chat.
 pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prompts: Vec<Held>) {
+    const RESTARTED: &str = "Restarted";
+    let (key, count) = (conversation_key.clone(), prompts.len());
     let spawned = vendetta_instance::Builder::new()
         .name("restart-resend".into())
         .spawn(move || {
             let Ok(host) = crate::terminals::terminal::open(Some(tmux_socket)) else {
-                return;
+                return unsent(&conversation_key, RESTARTED, prompts.len());
             };
-            let mut control = crate::agents::handle::open(host, crate::agents::handle::Open { local_only: true, ..Default::default() });
+            let mut control = crate::agents::handle::open(
+                host,
+                crate::agents::handle::Open {
+                    local_only: true,
+                    ..Default::default()
+                },
+            );
             let deadline = Instant::now() + vendetta_protocol::deadline("RESTART_READY", READY);
             let id = loop {
                 let found = control
@@ -308,28 +338,39 @@ pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prom
                 std::thread::sleep(Duration::from_millis(500));
             };
             let Some(id) = id else {
-                crate::agents::annotations::worker_note(
+                return unsent(
                     &conversation_key,
-                    &format!(
-                        "Restarted, but it did not take input in time: {} message(s) not sent again.",
-                        prompts.len()
-                    ),
+                    "Restarted, but it did not take input in time",
+                    prompts.len(),
                 );
-                return;
             };
+            let (mut refused, mut unsure) = (0, 0);
             for prompt in prompts {
                 match control.send_as(&id, &prompt.text, prompt.origin) {
                     Ok(sent) if sent["submitted"] == true => {}
-                    Ok(sent) => eprintln!(
-                        "Restart: a message to {id} not sent again: {}",
-                        vendetta_protocol::InputBlockReason::told(&sent).unwrap_or("refused")
-                    ),
-                    Err(error) => eprintln!("Restart: a message to {id} not sent again: {error:#}"),
+                    Ok(sent) => {
+                        refused += 1;
+                        eprintln!(
+                            "Restart: a message to {id} not sent again: {}",
+                            vendetta_protocol::InputBlockReason::told(&sent).unwrap_or("refused")
+                        );
+                    }
+                    Err(error) => {
+                        if vendetta_protocol::uncertain(&error) {
+                            unsure += 1;
+                        } else {
+                            refused += 1;
+                        }
+                        eprintln!("Restart: a message to {id} not sent again: {error:#}");
+                    }
                 }
             }
+            unsent(&conversation_key, RESTARTED, refused);
+            untold(&conversation_key, RESTARTED, unsure);
         });
     if let Err(error) = spawned {
         eprintln!("Restart: messages not sent again: {error}");
+        unsent(&key, RESTARTED, count);
     }
 }
 

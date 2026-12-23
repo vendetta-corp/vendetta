@@ -57,6 +57,7 @@ impl Sandboxed {
                     id,
                     result,
                     error: None,
+                    uncertain: false,
                 },
             );
         }
@@ -106,7 +107,15 @@ impl Sandboxed {
                         }
                         Err(error) => (None, Some(error)),
                     };
-                    self.frame(c, &Frame::Response { id, result, error });
+                    self.frame(
+                        c,
+                        &Frame::Response {
+                            id,
+                            result,
+                            error,
+                            uncertain: method == "lost",
+                        },
+                    );
                 }
                 Ok(Down::Other(ToSandbox::Op { id, .. })) => {
                     self.line(&Up::Other(FromSandbox::Result {
@@ -244,6 +253,13 @@ fn a_linked_sandbox_runs_once_its_agents_are_read_and_its_refusals_reach_the_cal
         "{error:#}"
     );
     assert!(!vendetta_protocol_rt::uncertain(&error));
+    // Its own outcome unknown to it is unknown here.
+    linked.sandbox.answer("lost", Err("it may have run".into()));
+    let error = linked
+        .link
+        .call("lost", json!({}), Duration::from_secs(5))
+        .unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
     assert_eq!(
         linked
             .link

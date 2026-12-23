@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use vendetta_agents::agents::handle::{self as agents, Open};
 use vendetta_agents::terminals::terminal::{Pane, Terminals};
-use vendetta_people::people::handle as people;
+use vendetta_people::people::{handle as people, remote::PassedOn};
 use vendetta_projects::projects::handle as projects;
 use vendetta_protocol::rpc::agents::{ClosedIdle, Restarted};
 
@@ -160,6 +160,31 @@ impl people::Handle for Control {
 
     fn server_key(&self) -> Result<String> {
         Control::server_key(self)
+    }
+
+    fn begin_asked(
+        &mut self,
+        person: Option<&str>,
+        method: &str,
+        params: &mut Value,
+    ) -> Result<Option<Result<Value>>> {
+        Control::begin_asked(self, person, method, params)
+    }
+
+    fn end_asked(&mut self, result: Result<Value>) -> Result<Value> {
+        Control::end_asked(self, result)
+    }
+
+    fn pass_on(&mut self, method: &str, to: PassedOn, args: &mut Value) -> Result<()> {
+        Control::pass_on(self, method, to, args)
+    }
+
+    fn passed_on(&self, method: &str) -> Option<PassedOn> {
+        Control::passed_on(self, method)
+    }
+
+    fn went(&self, person: &str, method: &str, id: &str) -> Option<PassedOn> {
+        crate::control::requests::went(person, method, id)
     }
 }
 

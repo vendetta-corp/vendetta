@@ -613,11 +613,61 @@ fn overflow_with_resumable_pipes_suspends_instead_of_closing() {
     );
 }
 
+/// The flag would end an older peer's whole link: it reads the channel's end.
+#[test]
+fn a_protocol_7_peer_never_gets_the_uncertain_flag_and_reads_the_channels_end() {
+    let calls = calls();
+    let handle: Arc<Handler> = Arc::new(|method: &str, _| match method {
+        "lost" => Err(Uncertain("The agent's link ended".into()).into()),
+        // A result's own field is no flag.
+        _ => Ok(json!({"uncertain": true})),
+    });
+    let (server, answers) = Link::new(
+        Side::Listener,
+        Box::new(move || {
+            let (near, far) = UnixStream::pair()?;
+            calls.serve(far, handle.clone())?;
+            Ok(near)
+        }),
+        Box::new(|_| {}),
+    );
+    let (events, _) = mpsc::sync_channel(8);
+    let (caller, asks) = end(Side::Dialer, "caller", events);
+    pump(asks, server.clone());
+    let (seen, lines) = mpsc::channel();
+    let to = caller.clone();
+    vendetta_instance::spawn(move || {
+        while let Some(line) = answers.recv() {
+            let _ = seen.send(String::from_utf8(line.clone()).unwrap());
+            let _ = to.received(Line::parse(&line).unwrap());
+        }
+    });
+    for (protocol, flagged) in [(LINK_PROTOCOL, true), (LINK_PROTOCOL_ASKED - 1, false)] {
+        server.set_protocol(protocol);
+        let ask = |method: &str| {
+            caller
+                .lease()?
+                .call(method, json!({}), Duration::from_secs(20))
+        };
+        let error = ask("lost").unwrap_err();
+        assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+        assert_eq!(error.to_string(), "The agent's link ended");
+        ask("found").unwrap();
+        let sent: Vec<String> = lines.try_iter().collect();
+        assert_eq!(
+            sent.iter()
+                .any(|line| line.contains(r#","uncertain":true"#)),
+            flagged,
+            "{sent:?}"
+        );
+    }
+}
+
 #[test]
 fn protocol_6_peer_gets_plain_connect_and_no_resume_lines() {
     let (to_worker, _) = mpsc::sync_channel(8);
     let (worker, out) = end(Side::Dialer, "worker-6", to_worker);
-    worker.set_resumable_pipes(false);
+    worker.set_protocol(6);
     let (_client, near) = UnixStream::pair().unwrap();
     worker.open_pipe("host", "claude.sock", near).unwrap();
     let line = String::from_utf8(out.recv().unwrap()).unwrap();

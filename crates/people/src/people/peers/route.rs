@@ -13,7 +13,7 @@ use super::{
     serve,
     shares::{self, Share},
 };
-use crate::people::remote::{Bounds, Wrapping, text};
+use crate::people::remote::{Bounds, PassedOn, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -328,7 +328,12 @@ fn forward(
     method: &str,
     args: &Value,
 ) -> Result<Value> {
-    check_shared(peers, &target.person, &[&target.key], method)?;
+    // Asked again, it may have ended the agent the first time: the sharer's
+    // worker knows, and decides as ever.
+    let again = control.passed_on(method).is_some();
+    if !again {
+        check_shared(peers, &target.person, &[&target.key], method)?;
+    }
     ensure!(
         !target.history
             || matches!(
@@ -351,8 +356,13 @@ fn forward(
         }
     }
     let host_id = args["id"].clone();
+    let key = peer_key(&target.person, &target.key).context("Not a person's key")?;
+    control.pass_on(method, PassedOn::to(key, target.history), &mut forwarded)?;
     let mut result = link.with(peers, |client| {
-        forwarded["id"] = json!(link::handle(client, &target.key, target.history)?);
+        forwarded["id"] = match link::handle(client, &target.key, target.history) {
+            Err(_) if again => json!(""),
+            id => json!(id?),
+        };
         client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
     })?;
     wrap(&target.person, &mut result);
@@ -391,8 +401,9 @@ fn create(control: &mut dyn Handle, peers: &Peers, args: &Value) -> Result<Value
         .iter()
         .any(|share| share["project"] == project);
     ensure!(shared, "share_none: {project} is not shared with you");
-    let forwarded = shared_create(args, json!({"project": project}));
-    let _ = control;
+    let mut forwarded = shared_create(args, json!({"project": project}));
+    let place = PassedOn::to(format!("peer:{person}/{project}"), false);
+    control.pass_on("create_agent", place, &mut forwarded)?;
     let mut receipt = link.call(
         peers,
         "create_agent",

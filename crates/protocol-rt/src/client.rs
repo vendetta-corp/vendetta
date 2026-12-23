@@ -17,24 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
-    Event, Frame, Harnesses, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
+    Event, Failed, Frame, Harnesses, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
     WORKER_STARTING, Welcome, deadline, read_frame_within, rpc, starting_limit,
 };
+pub use vendetta_protocol::{Uncertain, acting, certain, uncertain, unknown};
 
-/// The connection ended or timed out after a request was written, so the core
-/// may or may not have performed it. Mutations must be treated as uncertain.
-#[derive(Debug)]
-pub struct Uncertain(pub String);
-
-impl fmt::Display for Uncertain {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Uncertain {}
-
-/// The core answered the request with this error: it did not lose it.
+/// The core answered the request with this error: it ran nothing.
 #[derive(Debug)]
 pub struct Answered(pub String);
 
@@ -46,10 +34,6 @@ impl fmt::Display for Answered {
 
 impl std::error::Error for Answered {}
 
-pub fn uncertain(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<Uncertain>().is_some()
-}
-
 /// Whether the worker answered that it only just started ([`WORKER_STARTING`]).
 fn starting(error: &anyhow::Error) -> bool {
     error
@@ -57,7 +41,7 @@ fn starting(error: &anyhow::Error) -> bool {
         .is_some_and(|Answered(text)| text.split(':').next() == Some(WORKER_STARTING))
 }
 
-type Reply = std::result::Result<Value, String>;
+type Reply = std::result::Result<Value, Failed>;
 
 struct Shared {
     writer: Mutex<UnixStream>,
@@ -240,8 +224,9 @@ impl Client {
             .shutdown(std::net::Shutdown::Both);
     }
 
-    /// Call a core method. Server errors are ordinary errors; a lost
-    /// connection after the request was written is [`Uncertain`].
+    /// Call a core method. A refusal is [`Answered`]; an answer that the
+    /// outcome is unknown, or a connection lost after the request was
+    /// written, is [`Uncertain`].
     pub fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.call_inner(method, params, None)
     }
@@ -344,7 +329,7 @@ impl Client {
         };
         match reply {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(message)) => Err(Answered(message).into()),
+            Ok(Err(failed)) => Err(failed.into_error(|text| Answered(text).into())),
             Err(reason) => {
                 self.forget(id);
                 Err(Uncertain(format!("Control request {method} {reason}")).into())
@@ -437,12 +422,13 @@ fn read_loop(
     let mut last_seq = 0;
     while let Ok(Some(frame)) = read_frame_within(&mut reader, max_frame) {
         match frame {
-            Frame::Response { id, result, error } => {
-                let reply = match (result, error) {
-                    (_, Some(error)) => Err(error),
-                    (Some(result), None) => Ok(result),
-                    (None, None) => Ok(Value::Null),
-                };
+            Frame::Response {
+                id,
+                result,
+                error,
+                uncertain,
+            } => {
+                let reply = Frame::outcome(result, error, uncertain);
                 let waiter = shared
                     .pending
                     .lock()
@@ -503,6 +489,7 @@ mod tests {
                     id,
                     result: Some(json!({"protocol":PROTOCOL,"tmux_socket":"/tmp/tmux"})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -527,7 +514,16 @@ mod tests {
                     assert_eq!(method, "secret_policy");
                     let result = error.is_none().then(|| json!({"asked": "again"}));
                     let error = error.map(str::to_owned);
-                    write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+                    write_frame(
+                        writer,
+                        &Frame::Response {
+                            id,
+                            result,
+                            error,
+                            uncertain: false,
+                        },
+                    )
+                    .unwrap();
                 }
             }
         };
@@ -553,7 +549,16 @@ mod tests {
             while began.elapsed() < Duration::from_millis(700) {
                 let (id, _) = request(reader);
                 let (result, error) = (None, error.clone());
-                write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+                write_frame(
+                    writer,
+                    &Frame::Response {
+                        id,
+                        result,
+                        error,
+                        uncertain: false,
+                    },
+                )
+                .unwrap();
             }
             // Then it answers nothing until the client leaves.
             let _ = std::io::copy(reader, &mut std::io::sink());
@@ -589,6 +594,7 @@ mod tests {
                     id,
                     result: Some(json!({})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -659,6 +665,7 @@ mod tests {
                     id,
                     result: Some(json!({"agents": []})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -689,6 +696,7 @@ mod tests {
                     id,
                     result: Some(json!({"big": "x".repeat(4096)})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -719,6 +727,7 @@ mod tests {
                     id,
                     result: Some(json!({"agents":[]})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -729,6 +738,7 @@ mod tests {
                     id,
                     result: None,
                     error: Some("Unknown agent".into()),
+                    uncertain: false,
                 },
             )
             .unwrap();

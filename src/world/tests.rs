@@ -33,6 +33,113 @@ fn a_fixture_agent_is_listed_takes_prompts_and_its_caller_is_no_owner() {
     );
 }
 
+/// A restart that stopped its agent and could not resume it: the prompt it
+/// was to send again is not lost unsaid, nor is one waiting where no bridge
+/// answers, which is not read as delivered.
+#[test]
+fn a_restart_that_does_not_resume_says_how_many_messages_were_not_sent() {
+    use vendetta_agents::agents::{annotations, prompts};
+    let world = World::with_tmux();
+    let home = world.dir.path().join("fixture-home");
+    std::fs::create_dir_all(home.join("sessions/fixture")).unwrap();
+    // SAFETY: the world has started no thread that reads it yet.
+    unsafe { std::env::set_var("FIXTURE_AGENT_DIR", &home) };
+    let tracked = Arc::new(std::sync::Mutex::new(prompts::Prompts::default()));
+    prompts::install(tracked.clone());
+    let work = world.project("work");
+    let agent = world.start("work", "restarts", &work, "restarts");
+    let listed = world.listed(&agent).expect("listed");
+    let mut worker = world.worker();
+    let id = worker.call("list_agents", json!({})).unwrap()["agents"][0]["id"].clone();
+    let key = listed["conversation_key"].as_str().unwrap().to_owned();
+    let target = prompts::Target {
+        boot: vendetta_protocol_rt::process::boot_id().into(),
+        provider: vendetta_layers_testing::fixture::ID.parse().unwrap(),
+        pid: agent.pid,
+        start: agent.start.clone(),
+        session_id: agent.session.clone(),
+        conversation_key: key.clone(),
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let track = |delivery, watch, text: &str| {
+        tracked.lock().unwrap().track(
+            target.clone(),
+            Some(delivery),
+            watch,
+            prompts::Origin::of(prompts::OriginKind::Owner, None),
+            text,
+            now,
+        )
+    };
+    track(prompts::Delivery::Read, None, "KEPT PROMPT");
+    let command = "1".repeat(32);
+    let watch = Some(prompts::Watch::Bridge { command });
+    let held = track(prompts::Delivery::Waiting, watch, "HELD PROMPT");
+    // Refused, but not by its bridge's word that it holds it no longer.
+    let error = worker
+        .call("cancel_prompt", json!({"prompt": held}))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").starts_with("The prompt was not withdrawn"),
+        "{error:#}"
+    );
+    // The launch journal is not private: it stops, and nothing resumes it.
+    let journal = vendetta_agents::agents::hooks::directory().join("conversation-launches");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::set_permissions(
+        &journal,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let error = worker
+        .restart(id.as_str().unwrap(), false, Some(0))
+        .unwrap_err();
+    assert!(vendetta_protocol::uncertain(&error), "{error:#}");
+    assert!(!agent.alive_as_started(), "{error:#}");
+    let notes = serde_json::to_value(annotations::notes()).unwrap();
+    let noted: Vec<&str> = notes["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|note| note["conversation_key"] == key.as_str())
+        .map(|note| note["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        noted,
+        [
+            "Its restart: 1 message(s) may not have been sent. Check its terminal.",
+            "Its restart did not finish: 1 message(s) not sent again."
+        ]
+    );
+}
+
+/// The model's command went and took, its effort's did not: the answer says
+/// both, never that nothing changed.
+#[test]
+fn a_model_that_took_is_told_when_its_effort_is_refused() {
+    let world = World::with_tmux();
+    let work = world.project("work");
+    let agent = world.start("work", "switches", &work, "switches");
+    std::fs::write(world.dir.path().join("asks"), "").unwrap();
+    let listed = world.listed(&agent).expect("listed");
+    let answer = world
+        .call(
+            "set_agent_choice",
+            json!({"id": listed["id"], "model": "swift-1", "effort": "high"}),
+        )
+        .unwrap();
+    assert_eq!(answer["changed"], true, "{answer}");
+    assert_eq!(answer["model"], "swift-1", "{answer}");
+    assert_eq!(answer["effort"], Value::Null, "{answer}");
+    assert_eq!(answer["rejected"], true, "{answer}");
+    assert_eq!(answer["reason"], "terminal_prompt", "{answer}");
+    let message = answer["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Now on swift-1, but its effort was not changed. "),
+        "{message}"
+    );
+}
+
 #[test]
 fn the_worker_launches_fixture_agents_in_its_tmux_server() {
     let world = World::with_tmux();

@@ -6,8 +6,8 @@
 //! - trusting starts the rest inside, the member briefed and muted in the
 //!   lead's team, one naming no harness on the image's;
 //! - the sandbox's own agents cannot stop or delete a declared one; one that
-//!   exits inside is resumed there; the owner's stop pauses it and
-//!   `start_declared` starts it again;
+//!   exits inside is resumed there; the owner's stop, cut off or not, pauses
+//!   it and `start_declared` starts it again;
 //! - its schedules prompt the lead inside, and a reusing one the
 //!   conversation its first run started;
 //! - untrusted again, its agents run on as ordinary ones.
@@ -335,8 +335,66 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     });
     assert_eq!(again["conversation_key"], helper["conversation_key"]);
 
-    // The owner's stop pauses it.
-    let closed = shop.owner("close_agent", json!({"id": again["conversation_key"]}));
+    // The owner's stop, cut off on its way, may have ended it: it stays
+    // paused, and nothing starts it again.
+    let container = format!("{}{NAME}", super::sandbox::PREFIX);
+    let boxes = &shop.host.boxes;
+    boxes.freeze_at(&container, "close_agent");
+    let cut_off = std::thread::scope(|scope| {
+        let stop = json!({"id": again["conversation_key"], "request_id": "stop-1"});
+        let asked = scope.spawn(|| {
+            let worker = &shop.host.worker;
+            worker.as_agent(&shop.owner, "close_agent", stop)
+        });
+        wait("the stop on its way", || {
+            boxes.reporter_count(&container).1 == 1
+        });
+        boxes.end_reporters(&container);
+        asked.join().unwrap()
+    });
+    assert!(cut_off.is_err(), "{cut_off:?}");
+    let mut still = Value::Null;
+    wait("the helper listed", || {
+        still = shop.declared("helper").unwrap_or(Value::Null);
+        !still.is_null()
+    });
+    assert_eq!(still["declared"]["paused"], true, "{still}");
+
+    // It runs on: the next stop, refused for its open question, says so, and
+    // the pause the first one left goes too.
+    let mark = |changes: Value| {
+        let pid = &again["sandbox"]["pid"];
+        let record = shop
+            .host
+            .inside(NAME)
+            .run(vendetta_agents::agents::hooks::directory);
+        super::write_status(&record.join(format!("{pid}.json")), changes);
+    };
+    mark(json!({"state": "input", "question_pending": true}));
+    let guarded = json!({"id": again["conversation_key"], "guard_state": true});
+    wait("the stop refused for the question", || {
+        let stop = guarded.clone();
+        let answer = shop.host.worker.as_agent(&shop.owner, "close_agent", stop);
+        answer.is_ok_and(|answer| answer["rejected"] == true)
+    });
+    let running = shop.declared("helper").unwrap();
+    assert_eq!(running["declared"]["paused"], false, "{running}");
+    // Told later, it would take the quiet turn a schedule starts below.
+    wait("the lead told of the question", || {
+        shop.typed(pid).contains("asks a question")
+    });
+    mark(json!({"state": "idle", "question_pending": false}));
+
+    // The owner's stop, once that is answered, leaves it paused.
+    let mut closed = Value::Null;
+    wait("the stop taken", || {
+        let stop = json!({"id": again["conversation_key"]});
+        let answer = shop.host.worker.as_agent(&shop.owner, "close_agent", stop);
+        answer.is_ok_and(|answer| {
+            closed = answer;
+            true
+        })
+    });
     assert_eq!(closed["terminated"], true, "{closed}");
     wait("the helper paused and gone", || {
         shop.state("helper") == "paused" && shop.declared("helper").is_none()

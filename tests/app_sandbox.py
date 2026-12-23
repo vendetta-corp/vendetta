@@ -57,7 +57,6 @@ class StandIn:
         self.errors = []
         self.state = 'running'
         self.refuse = False
-        self.vanish = False
         self.stopped = False
         self.replies = []
         # What `read_agent_file_image` and `read_agent_page` read inside the sandbox.
@@ -104,11 +103,6 @@ class StandIn:
             try:
                 result = self.answer(method, params, connection, counter)
                 frame = {'type': 'response', 'id': request['id'], 'result': result}
-            except ConnectionAbortedError:
-                with self.lock:
-                    self.subscribers = [s for s in self.subscribers if s[0] is not connection]
-                connection.close()
-                return
             except LookupError as error:
                 self.errors.append((method, str(error.args[0])))
                 frame = {'type': 'response', 'id': request['id'], 'error': str(error.args[0])}
@@ -156,11 +150,6 @@ class StandIn:
         if method == 'read_agent':
             return {'id': params['id'], 'untrusted': True, 'input_ready': True,
                     'input_blocked_reason': None, 'text': ''}
-        if method == 'interrupt_agent' and self.vanish:
-            # The sandbox's link ended after the request was written: the host
-            # ends the caller's connection without answering.
-            connection.shutdown(socket.SHUT_RDWR)
-            raise ConnectionAbortedError
         if method == 'send_message':
             if self.refuse:
                 raise LookupError(REFUSAL)

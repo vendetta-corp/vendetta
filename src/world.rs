@@ -13,6 +13,7 @@ use std::{
 };
 use vendetta_agents::agents::owner::{Gate, Owner};
 
+mod asked_again;
 mod auto_delete;
 mod command_feed;
 mod control;
@@ -25,6 +26,7 @@ mod owner_run;
 mod peer_team_updates;
 pub(crate) mod people;
 pub(crate) mod people_overview;
+mod person_link;
 mod placement;
 mod plain_terminal;
 mod project_file;
@@ -1027,6 +1029,7 @@ pub(crate) fn agent_main() {
         std::thread::sleep(std::time::Duration::from_secs(lifetime));
         std::process::exit(0);
     });
+    let mut asks = false;
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let mut line = String::new();
@@ -1047,6 +1050,13 @@ pub(crate) fn agent_main() {
             "text_supported": true,
         });
         match request["op"].as_str() {
+            // With `asks`, what is typed in its terminal opens a dialog there.
+            Some("inspect") if dir.join("asks").exists() => {
+                asks = asks || typed_within(std::time::Duration::from_secs(1));
+                if asks {
+                    response["dialog"] = json!({"id": "a".repeat(32), "header": "/switch"});
+                }
+            }
             Some("inspect") => {}
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()
@@ -1087,6 +1097,17 @@ pub(crate) fn agent_main() {
         }
         let _ = stream.write_all(format!("{response}\n").as_bytes());
     }
+}
+
+/// Whether a line is typed in this process's terminal by `limit`.
+fn typed_within(limit: std::time::Duration) -> bool {
+    let mut stdin = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: polls the one descriptor given, for at most `limit`.
+    unsafe { libc::poll(&raw mut stdin, 1, limit.as_millis() as i32) > 0 }
 }
 
 /// Answers each `call-PID` file the test writes in `dir`: `{method, params}`

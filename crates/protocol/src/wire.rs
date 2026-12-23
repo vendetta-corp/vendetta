@@ -1,5 +1,6 @@
 //! Control socket framing, events, and handshake wire types.
 
+use crate::outcome::{Failed, is_false};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,6 +33,9 @@ pub enum Frame {
         result: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// With `error`: the command may have run ([`crate::Uncertain`]).
+        #[serde(default, skip_serializing_if = "is_false")]
+        uncertain: bool,
     },
     Event {
         seq: u64,
@@ -314,26 +318,37 @@ impl Frame {
     /// cause. One over the frame limit is the error `too_large` instead, so
     /// the caller gets an answer rather than a dropped connection.
     pub fn response(id: u64, result: Result<Value>, too_large: &str) -> Self {
-        let frame = match result {
-            Ok(result) => Self::Response {
-                id,
-                result: Some(result),
-                error: None,
-            },
-            Err(error) => Self::Response {
-                id,
-                result: None,
-                error: Some(format!("{error:#}")),
-            },
-        };
+        let frame = Self::answered(id, result);
         if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= MAX_FRAME) {
-            return Self::Response {
-                id,
-                result: None,
-                error: Some(too_large.into()),
-            };
+            return Self::answered(id, Err(anyhow::anyhow!("{too_large}")));
         }
         frame
+    }
+
+    /// The response to request `id`, of any size.
+    pub fn answered(id: u64, result: Result<Value>) -> Self {
+        let (result, failed) = match result {
+            Ok(result) => (Some(result), None),
+            Err(error) => (None, Some(Failed::of(&error))),
+        };
+        Self::Response {
+            id,
+            result,
+            uncertain: failed.as_ref().is_some_and(|failed| failed.uncertain),
+            error: failed.map(|failed| failed.error),
+        }
+    }
+
+    /// What a response's fields say: its result, or how it failed.
+    pub fn outcome(
+        result: Option<Value>,
+        error: Option<String>,
+        uncertain: bool,
+    ) -> std::result::Result<Value, Failed> {
+        match error {
+            Some(error) => Err(Failed { error, uncertain }),
+            None => Ok(result.unwrap_or(Value::Null)),
+        }
     }
 }
 
@@ -346,25 +361,10 @@ pub fn write_response(
     too_large: &str,
 ) -> Result<()> {
     buf.clear();
-    let frame = match result {
-        Ok(result) => Frame::Response {
-            id,
-            result: Some(result),
-            error: None,
-        },
-        Err(error) => Frame::Response {
-            id,
-            result: None,
-            error: Some(format!("{error:#}")),
-        },
-    };
+    let frame = Frame::answered(id, result);
     if serde_json::to_writer(&mut *buf, &frame).is_err() || buf.len() >= MAX_FRAME {
         buf.clear();
-        let fallback = Frame::Response {
-            id,
-            result: None,
-            error: Some(too_large.into()),
-        };
+        let fallback = Frame::answered(id, Err(anyhow::anyhow!("{too_large}")));
         serde_json::to_writer(&mut *buf, &fallback)?;
         ensure!(buf.len() < MAX_FRAME, "Control frame is too large");
     }
@@ -473,12 +473,15 @@ mod tests {
                 id: 1,
                 result: Some(json!({"submitted":true})),
                 error: None,
+                uncertain: false,
             },
             Frame::Response {
                 id: 2,
                 result: None,
                 error: Some("Unknown agent".into()),
+                uncertain: false,
             },
+            Frame::answered(3, Err(crate::Uncertain("The link ended".into()).into())),
             Frame::Event {
                 seq: 7,
                 event: Event::Transcript {
@@ -490,7 +493,7 @@ mod tests {
         for frame in &frames {
             write_frame(&mut bytes, frame).unwrap();
         }
-        assert_eq!(bytes.iter().filter(|byte| **byte == b'\n').count(), 4);
+        assert_eq!(bytes.iter().filter(|byte| **byte == b'\n').count(), 5);
         let mut reader = Cursor::new(bytes);
         for frame in &frames {
             assert_eq!(read_frame(&mut reader).unwrap().as_ref(), Some(frame));

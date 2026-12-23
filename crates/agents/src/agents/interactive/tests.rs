@@ -11,7 +11,7 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
-use vendetta_protocol::MAX_ANSWER_TEXT;
+use vendetta_protocol::{MAX_ANSWER_TEXT, uncertain};
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_NONCE: &str = "fedcba9876543210fedcba9876543210";
@@ -408,6 +408,7 @@ fn requires_acknowledgement_for_answer_and_cancellation() {
             assert_eq!(result.is_ok(), acknowledged == Some(true));
             if let Err(error) = result {
                 assert!(!rejected(&error));
+                assert!(uncertain(&error), "{error:#}");
             }
             let requests = server.join().unwrap();
             assert_eq!(requests[1]["op"], "answer");
@@ -435,6 +436,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "older_terminal",
     ] {
         let fixture = Fixture::new();
         let inspection = fixture.response(Some(question()), None);
@@ -468,6 +470,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         }
         if receipt == "terminal" {
             response["error"] = json!("terminal_prompt");
+        }
+        // Run or not, as an older helper leaves open.
+        if receipt == "older_terminal" {
+            response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
         }
         let mut first = serde_json::to_vec(&inspection).unwrap();
@@ -487,7 +493,9 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .err()
             .unwrap();
         assert_eq!(rejected(&error), receipt == "rejected");
-        // Dispatched, and waiting on a dialog in the terminal: told as such.
+        let refused = matches!(receipt, "rejected" | "terminal");
+        assert_eq!(uncertain(&error), !refused, "{receipt}");
+        // Never run: a dialog holds the terminal.
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
             receipt == "terminal"
@@ -716,7 +724,7 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
     ]);
     let error = fixture.client.interrupt(SendNow::No).unwrap_err();
     assert!(
-        !rejected(&error),
+        uncertain(&error),
         "an unacknowledged interrupt is uncertain"
     );
     server.join().unwrap();
@@ -864,7 +872,7 @@ fn the_owner_answers_each_open_permission_dialog_once() {
     // Unacknowledged: uncertain, never a refusal.
     let server = fixture.serve(vec![with(json!([open]), None), with(json!([open]), None)]);
     let error = approve(&agent, &start, NONCE, true).unwrap_err();
-    assert!(!rejected(&error));
+    assert!(uncertain(&error), "{error:#}");
     server.join().unwrap();
 
     // A dialog the bridge describes badly is never offered.
@@ -873,6 +881,18 @@ fn the_owner_answers_each_open_permission_dialog_once() {
     let server = fixture.serve(vec![with(json!([bad]), None)]);
     assert!(read_approvals(&agent, &start).is_err());
     server.join().unwrap();
+
+    // Its bridge gone since the last look: nothing was sent, which is a refusal.
+    fs::remove_file(fixture.client.socket_path()).unwrap();
+    let error = fixture
+        .client
+        .act(Operation::Approve {
+            approval_id: NONCE,
+            allow: true,
+        })
+        .err()
+        .unwrap();
+    assert!(rejected(&error) && !uncertain(&error), "{error:#}");
 }
 
 #[test]

@@ -11,6 +11,7 @@ use std::{
     process::{Child, Stdio},
 };
 use vendetta_harness::wire::{Process, Shown};
+use vendetta_protocol::uncertain;
 
 /// What a stand-in process is: `server`, `terminal`, or `quiet`.
 const ROLE: &str = "VENDETTA_TEST_CODEX";
@@ -71,6 +72,11 @@ fn serve(stream: UnixStream, home: &Path) -> Result<()> {
         let mut known: Vec<Value> = serde_json::from_slice(&fs::read(home.join(THREADS))?)?;
         let asked = request["params"]["threadId"].clone();
         let method = request["method"].as_str().unwrap();
+        // It ends with the call taken, unanswered.
+        let cuts = |thread: &Value| thread["id"] == asked && thread["cuts"] == method;
+        if known.iter().any(cuts) {
+            return Ok(());
+        }
         if matches!(
             method,
             "turn/interrupt" | "thread/backgroundTerminals/clean"
@@ -498,9 +504,32 @@ fn a_turn_that_does_not_end_is_an_error() {
     let mut server = home.start("server");
     home.load(&[json!({"id": "a", "runs": true, "endless": true, "path": null})]);
     let error = end(&server, "a", true).unwrap_err();
-    assert!(error.to_string().contains("did not end"), "{error}");
+    assert!(format!("{error:#}").contains("did not end"), "{error:#}");
+    assert!(uncertain(&error), "it was told to end");
     server.process.start.push('0');
-    assert!(end(&server, "a", true).is_err());
+    let gone = end(&server, "a", true).unwrap_err();
+    assert!(!uncertain(&gone), "nothing was sent: {gone:#}");
+}
+
+/// A server that ends once it has a prompt, or a turn's end, may have taken it.
+#[test]
+fn what_a_server_had_when_it_ended_is_uncertain() {
+    let home = Home::new();
+    let server = home.start("server");
+    let mut one = thread("a", None, &home.rollout("a"));
+    one["cuts"] = "turn/start".into();
+    home.load(std::slice::from_ref(&one));
+    let error = prompt(&SharedPrompt {
+        server: server.process.clone(),
+        session_id: "a".into(),
+        text: "Fix it".into(),
+    })
+    .unwrap_err();
+    assert!(uncertain(&error), "{error:#}");
+    one["cuts"] = "turn/interrupt".into();
+    home.load(&[one]);
+    let error = end(&server, "a", false).unwrap_err();
+    assert!(uncertain(&error), "{error:#}");
 }
 
 /// A prompt goes to its conversation alone, naming nothing of its settings, and

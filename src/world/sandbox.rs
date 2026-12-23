@@ -502,10 +502,21 @@ impl Boxes {
             far: far.try_clone()?,
             alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             frozen: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            freezes_at: Arc::default(),
         };
-        for (from, to) in [(relay.try_clone()?, inner.try_clone()?), (inner, relay)] {
+        let ways = [
+            (
+                relay.try_clone()?,
+                inner.try_clone()?,
+                Some(reporter.freezes_at.clone()),
+            ),
+            (inner, relay, None),
+        ];
+        for (from, to, freezes_at) in ways {
             let frozen = reporter.frozen.clone();
-            vendetta_instance::spawn(move || relay_while_thawed(from, to, &frozen));
+            vendetta_instance::spawn(move || {
+                relay_while_thawed(from, to, &frozen, freezes_at.as_deref())
+            });
         }
         let alive = reporter.alive.clone();
         if let Some(running) = self
@@ -556,6 +567,17 @@ impl Boxes {
                 reporter
                     .frozen
                     .store(frozen, std::sync::atomic::Ordering::Release);
+            }
+        });
+    }
+
+    /// Freezes container `name`'s reporters, as [`Self::freeze`], once they
+    /// are sent a call of `method`: it was written, and arrives only when
+    /// they thaw.
+    pub(crate) fn freeze_at(&self, name: &str, method: &'static str) {
+        self.reporters(name, |reporters| {
+            for reporter in reporters {
+                *reporter.freezes_at.lock().unwrap() = Some(method);
             }
         });
     }
@@ -1355,11 +1377,12 @@ impl Drop for TmuxServer {
 }
 
 /// A reporter in a container: its end of its stdio, whether it still runs,
-/// and whether it is frozen.
+/// whether it is frozen, and the method whose call freezes it.
 struct Reporter {
     far: UnixStream,
     alive: Arc<std::sync::atomic::AtomicBool>,
     frozen: Arc<std::sync::atomic::AtomicBool>,
+    freezes_at: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl Reporter {
@@ -1376,11 +1399,13 @@ impl Reporter {
 }
 
 /// Copies `from` to `to` until either ends, holding each chunk while
-/// `frozen`.
+/// `frozen`, as it is from the first chunk with a call of the method
+/// `freezes_at` names.
 fn relay_while_thawed(
     mut from: UnixStream,
     mut to: UnixStream,
     frozen: &std::sync::atomic::AtomicBool,
+    freezes_at: Option<&Mutex<Option<&'static str>>>,
 ) {
     use std::io::{Read, Write};
     let mut buffer = [0; 64 << 10];
@@ -1389,6 +1414,17 @@ fn relay_while_thawed(
             Ok(0) | Err(_) => break,
             Ok(read) => read,
         };
+        if let Some(freezes_at) = freezes_at {
+            let mut method = freezes_at.lock().unwrap();
+            let called = method.is_some_and(|method| {
+                String::from_utf8_lossy(&buffer[..read])
+                    .contains(&format!("\"method\":\"{method}\""))
+            });
+            if called {
+                *method = None;
+                frozen.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
         while frozen.load(std::sync::atomic::Ordering::Acquire) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

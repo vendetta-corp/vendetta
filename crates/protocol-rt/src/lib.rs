@@ -25,10 +25,13 @@ mod watchdog;
 pub use chats::{
     chats_directory, data_directory, in_chats, is_master_directory, master_directory, project,
 };
-pub use client::{Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, uncertain, worker};
+pub use client::{
+    Answered, Client, Uncertain, WORKER_STOPPED, acting, certain, nobody_listens, uncertain,
+    unknown, worker,
+};
 pub use dirs::config_path;
 pub use open_files::raise_open_files;
-pub use retried::{RETRIED, ask_once, valid_request_id, with_request_id};
+pub use retried::{RETRIED, ask_once, scoped_request_id, valid_request_id, with_request_id};
 pub use said::{agent_told_by, person_reads, print_error, table};
 pub use state::{
     Atomic, StateCache, bind_private_socket, keep_state_private, launch_lock, load_json,

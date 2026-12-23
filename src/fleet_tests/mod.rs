@@ -9,6 +9,7 @@
 mod app_delete;
 mod coordinator;
 mod credentials;
+mod cut_off;
 mod declared_resume;
 mod dialogs;
 mod fleet_places;
@@ -43,7 +44,9 @@ use vendetta_base::link::{
 };
 use vendetta_coordinator::coordinator::{client, serve};
 use vendetta_instance::Instance;
-use vendetta_protocol::rpc::coordinator::{Join, Joined, LINK_PROTOCOL, LinkHello};
+use vendetta_protocol::rpc::coordinator::{
+    Join, Joined, LINK_PROTOCOL, LINK_PROTOCOL_ASKED, LinkHello,
+};
 
 /// How long a wait for something the fleet does takes at most.
 pub(crate) const WAIT: Duration = Duration::from_secs(20);
@@ -537,6 +540,16 @@ impl StandIn {
 
     /// Links it, answering the coordinator's channels with `answer`.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_as(coordinator, LINK_PROTOCOL, answer)
+    }
+
+    /// [`Self::link`], as a worker that speaks link protocol `protocol`.
+    pub(crate) fn link_as(
+        &self,
+        coordinator: &Coordinator,
+        protocol: u32,
+        answer: Answer,
+    ) -> Linked {
         let _entered = self.instance.enter();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
@@ -544,7 +557,7 @@ impl StandIn {
             &Line::Other(Own::Hello(LinkHello {
                 worker_id: self.id.clone(),
                 token: self.token.clone(),
-                protocol: LINK_PROTOCOL,
+                protocol,
                 version: "0".into(),
                 revision: None,
                 build: "stand-in".into(),
@@ -587,6 +600,7 @@ impl StandIn {
             }
         });
         let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        link.set_protocol(protocol);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         {

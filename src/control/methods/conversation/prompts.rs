@@ -34,14 +34,14 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     else {
         return Ok(sent);
     };
-    let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+    // Not closed for any reason: the refusal stands, nothing was sent.
+    let Ok(Some(panel)) = vendetta_agents::agents::dialogs::close_panel(
         &agent,
         &start,
         pane.as_ref(),
         &*control.terminals,
         Some(&mut typing_lock),
-    )?
-    else {
+    ) else {
         return Ok(sent);
     };
     let mut sent = send_once(control, name, arguments, &mut typing_lock)?;
@@ -186,7 +186,7 @@ fn send_once(
                     ..Sent::refused(&args.id)
                 })?)
             }
-            // A slash command whose dialog waits in the terminal.
+            // Never run: a panel or dialog someone opened holds the terminal.
             Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
                 let reason = InputBlockReason::TerminalPrompt;
                 Ok(serde_json::to_value(Sent {
@@ -335,6 +335,7 @@ pub(in crate::control::methods) fn submit_seen(
 ) -> std::result::Result<Result<()>, InputBlockReason> {
     use vendetta_agents::{agents::screen_input::TypingLock, terminals::terminal::KeyPress};
     use vendetta_harness::native::Typed;
+    use vendetta_protocol::Uncertain;
     let mut text = text.trim().to_owned();
     // A space ends what a list under the prompt completes, which Enter would
     // pick from, and keeps a last backslash from continuing the line.
@@ -372,14 +373,15 @@ pub(in crate::control::methods) fn submit_seen(
     if let Err(error) = target.paste(&text) {
         return Ok(Err(error));
     }
+    // It stands in the terminal: nothing past here is a refusal.
+    let unknown = |error| Ok(Err(vendetta_protocol::unknown(error)));
     let seen = within(entered, there) && shows() && there();
     if !seen || std::time::Instant::now() >= by {
-        return Ok(Err(anyhow::anyhow!(
-            "Not sent: something opened in the terminal as this was typed, or it was too slow to tell or could not be read; it may stand unsent in the terminal's prompt"
-        )));
+        return unknown(Uncertain(
+            "This may stand unsent in the terminal's prompt: something opened there as it was typed, or it was too slow to tell or could not be read".into()).into());
     }
     if let Err(error) = target.key(KeyPress::plain("enter")) {
-        return Ok(Err(error));
+        return unknown(error);
     }
     drop(typing);
     // A terminal still switching draws nothing of it until it has.
@@ -390,16 +392,14 @@ pub(in crate::control::methods) fn submit_seen(
         }
     };
     if !within(vendetta_protocol::deadline("TAKEN", DRAWN), taken) {
-        return Ok(Err(anyhow::anyhow!(
-            "The terminal did not take what was typed, or could not be read since, so whether it runs is not known; look at the terminal"
-        )));
+        return unknown(Uncertain(
+            "The terminal did not take what was typed, or could not be read since, so whether it runs is not known; look at the terminal".into()).into());
     }
     if !switches {
         std::thread::sleep(discovery::switching());
         if !within(NAMED, shows) {
-            return Ok(Err(anyhow::anyhow!(
-                "The terminal may have switched to another conversation as this was typed, so which one took it is not known; look at the terminal"
-            )));
+            return unknown(Uncertain(
+                "The terminal may have switched to another conversation as this was typed, so which one took it is not known; look at the terminal".into()).into());
         }
     }
     Ok(Ok(()))
@@ -464,7 +464,7 @@ pub(super) fn set_agent_choice(
     };
     let (_, agent) = control.resolve(&id)?;
     let commands = vendetta_agents::agents::harnesses::live_commands(&agent.provider, &choice)?;
-    let reject = |reason: InputBlockReason| {
+    let refuse = |reason: InputBlockReason, message: String| {
         Ok(serde_json::to_value(ChoiceSet {
             id: id.clone(),
             changed: false,
@@ -472,11 +472,12 @@ pub(super) fn set_agent_choice(
             refused: Some(Refused {
                 rejected: true,
                 reason,
-                message: reason.message().into(),
+                message,
             }),
             applied: None,
         })?)
     };
+    let reject = |reason: InputBlockReason| refuse(reason, reason.message().into());
     // A bridge that changes them itself (omp's) does so at once, mid-turn too,
     // never as text a prompt would carry.
     let start = control
@@ -507,7 +508,7 @@ pub(super) fn set_agent_choice(
             }
             return Err(error);
         }
-        return chosen(control, id, choice, false);
+        return chosen(control, id, choice, Reached::Now, None);
     }
     // Typed commands would reach a working agent's turn: only while idle.
     let queued = agent.state == State::Running;
@@ -515,153 +516,229 @@ pub(super) fn set_agent_choice(
         return reject(InputBlockReason::Working);
     }
     let mut typing_lock = None;
-    let mut unfinished = false;
+    let mut reached = if queued {
+        Reached::Queued
+    } else {
+        Reached::Now
+    };
     for (index, command) in commands.iter().enumerate() {
         let first = index == 0;
-        let target = match control.typing_preflight(
-            &id,
-            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod,
-            true,
+        let sent = send_choice(
+            control,
+            (&id, &agent),
+            (&choice, command, first),
             &mut typing_lock,
-        ) {
-            Ok(target) => target,
-            // The switch just sent may ask, unseen: its Mod holds this one
-            // behind it.
-            Err(InputBlockReason::ScreenUnread | InputBlockReason::HarnessUnavailable)
-                if !first && capabilities.has_mod =>
-            {
-                None
+            &mut reached,
+        );
+        let unsent = match sent {
+            Ok(None) => continue,
+            Ok(Some(unsent)) => unsent,
+            Err(error) if first => return Err(error),
+            // The model went first, and took: only its effort is not known.
+            Err(error) if vendetta_protocol::uncertain(&error) => {
+                let model = only_model(&choice);
+                let took = reached.words(&model);
+                chosen(control, id, model, reached, None)?;
+                return Err(error.context(vendetta_protocol::Uncertain(format!(
+                    "{took}; whether its effort changed is not known"
+                ))));
             }
-            Err(reason) => return reject(reason),
+            Err(error) => Unsent {
+                why: format!("{error:#}"),
+                reason: InputBlockReason::from_error(error),
+                asks: false,
+            },
         };
-        let (pane, current) = control.resolve(&id)?;
-        let runs = match &target {
-            Some(_) => still_shown(&current, &*control.terminals),
-            None => Some(discovery::Runs::Itself),
-        };
-        let Some(runs) = runs else {
-            return reject(InputBlockReason::ConversationUnknown);
-        };
-        let start = control
-            .agents
-            .get(&id)
-            .context("Agent identity unavailable")?
-            .start
-            .clone();
-        match target {
-            // A harness that shows where typed text went confirms the command
-            // was taken, and not refused.
-            Some(target) => {
-                match submit_guarded(
-                    &current,
-                    pane.as_ref(),
-                    &*control.terminals,
-                    &*target,
-                    command,
-                    typing_lock.as_ref(),
-                    (&runs, false),
-                ) {
-                    Err(reason) => return reject(reason),
-                    Ok(result) => result?,
-                }
+        if !first {
+            let model = only_model(&choice);
+            let refused = Refused {
+                rejected: true,
+                reason: unsent.reason,
+                message: unsent.of_effort(&reached.words(&model)),
+            };
+            return chosen(control, id, model, reached, Some(refused));
+        }
+        // Its model changes once that is answered; the effort never went.
+        if unsent.asks && commands.len() > 1 {
+            let why = &unsent.why;
+            return refuse(unsent.reason, format!("{why} Its effort was not changed."));
+        }
+        return reject(unsent.reason);
+    }
+    chosen(control, id, choice, reached, None)
+}
+
+/// The model of `choice` alone, whose command goes before its effort's.
+fn only_model(
+    choice: &vendetta_agents::agents::harnesses::Choice,
+) -> vendetta_agents::agents::harnesses::Choice {
+    vendetta_agents::agents::harnesses::Choice {
+        effort: None,
+        ..choice.clone()
+    }
+}
+
+/// How far a change of model or effort got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reached {
+    Now,
+    /// Its bridge holds the commands behind the running turn.
+    Queued,
+    /// The agent still runs the switch: it may yet change, ask, or be refused.
+    Unfinished,
+}
+
+impl Reached {
+    /// `model`'s switch in the owner's words.
+    fn words(self, model: &vendetta_agents::agents::harnesses::Choice) -> String {
+        let model = model.model.as_deref().unwrap_or_default();
+        match self {
+            Self::Now => format!("Now on {model}"),
+            Self::Queued => format!("Switches to {model} when this turn ends"),
+            Self::Unfinished => format!("Still switching to {model}"),
+        }
+    }
+}
+
+/// Why one command of a change did not take.
+struct Unsent {
+    reason: InputBlockReason,
+    why: String,
+    /// It went, and waits for an answer in the terminal.
+    asks: bool,
+}
+
+impl Unsent {
+    /// What became of the effort, whose command went after its model's, which
+    /// `took` tells. One that went is held behind the open dialog, or opened it:
+    /// it runs once that is answered.
+    fn of_effort(&self, took: &str) -> String {
+        let why = &self.why;
+        if self.asks {
+            format!("{took}. {why} Its effort waits for that answer.")
+        } else {
+            format!("{took}, but its effort was not changed. {why}")
+        }
+    }
+}
+
+/// Sends one of a change's commands, `first` or not, behind the guards of a
+/// prompt; `Some` when it did not take.
+fn send_choice(
+    control: &mut Control,
+    (id, agent): (&str, &Agent),
+    (choice, command, first): (&vendetta_agents::agents::harnesses::Choice, &str, bool),
+    typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
+    reached: &mut Reached,
+) -> Result<Option<Unsent>> {
+    let unsent = |reason: InputBlockReason, asks: bool| {
+        Ok(Some(Unsent {
+            reason,
+            why: reason.message().into(),
+            asks,
+        }))
+    };
+    let refused = |reason: InputBlockReason| unsent(reason, false);
+    let has_mod = vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let target = match control.typing_preflight(id, has_mod, true, typing_lock) {
+        Ok(target) => target,
+        // The switch just sent may ask, unseen: its Mod holds this one
+        // behind it.
+        Err(InputBlockReason::ScreenUnread | InputBlockReason::HarnessUnavailable)
+            if !first && has_mod =>
+        {
+            None
+        }
+        Err(reason) => return refused(reason),
+    };
+    let (pane, current) = control.resolve(id)?;
+    let runs = match &target {
+        Some(_) => still_shown(&current, &*control.terminals),
+        None => Some(discovery::Runs::Itself),
+    };
+    let Some(runs) = runs else {
+        return refused(InputBlockReason::ConversationUnknown);
+    };
+    let start = control
+        .agents
+        .get(id)
+        .context("Agent identity unavailable")?
+        .start
+        .clone();
+    match target {
+        // A harness that shows where typed text went confirms the command
+        // was taken, and not refused.
+        Some(target) => {
+            match submit_guarded(
+                &current,
+                pane.as_ref(),
+                &*control.terminals,
+                &*target,
+                command,
+                typing_lock.as_ref(),
+                (&runs, false),
+            ) {
+                Err(reason) => return refused(reason),
+                Ok(result) => result?,
             }
-            None => {
-                match vendetta_agents::agents::interactive::send_text(
-                    &current, &start, command, false, None,
-                ) {
-                    // Accepted while Claude still runs it, or holds it behind
-                    // another command: it may ask, which only the screen
-                    // tells, or go on for as long as its hooks and network
-                    // take, and be refused then.
-                    Ok(submitted) => {
-                        let inspection =
-                            vendetta_agents::agents::interactive::inspect(&current, &start)
-                                .ok()
-                                .flatten();
-                        let under_way = match submitted.prompt {
-                            Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
-                                (!queued).then_some(held)
-                            }
-                            _ => inspection.as_ref().and_then(running_switch),
-                        };
-                        if let Some(command) = under_way {
-                            unfinished = true;
-                            follow_switch(control, &id, &current, &choice, first, command);
+        }
+        None => {
+            match vendetta_agents::agents::interactive::send_text(
+                &current, &start, command, false, None,
+            ) {
+                // Accepted while Claude still runs it, or holds it behind
+                // another command: it may ask, which only the screen
+                // tells, or go on for as long as its hooks and network
+                // take, and be refused then.
+                Ok(submitted) => {
+                    let inspection =
+                        vendetta_agents::agents::interactive::inspect(&current, &start)
+                            .ok()
+                            .flatten();
+                    let under_way = match submitted.prompt {
+                        Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
+                            (*reached != Reached::Queued).then_some(held)
                         }
-                        // Sent already: a screen that cannot be read now is no
-                        // failure of it.
-                        if inspection.is_some_and(|inspection| {
-                            vendetta_agents::agents::dialogs::inspected(
-                                &inspection,
-                                &current,
-                                pane.as_ref(),
-                                &*control.terminals,
-                            )
-                            .is_ok_and(|open| open.is_some())
-                        }) {
-                            return reject(InputBlockReason::TerminalPrompt);
-                        }
+                        _ => inspection.as_ref().and_then(running_switch),
+                    };
+                    if let Some(command) = under_way {
+                        *reached = Reached::Unfinished;
+                        follow_switch(control, id, &current, choice, first, command);
                     }
-                    Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                        let stopped =
-                            vendetta_agents::agents::interactive::inspect(&current, &start)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|inspection| inspection.stopped);
-                        return reject(if stopped {
-                            InputBlockReason::Stopped
-                        } else {
-                            InputBlockReason::Unavailable
-                        });
+                    // Sent already: a screen that cannot be read now is no
+                    // failure of it.
+                    if inspection.is_some_and(|inspection| {
+                        vendetta_agents::agents::dialogs::inspected(
+                            &inspection,
+                            &current,
+                            pane.as_ref(),
+                            &*control.terminals,
+                        )
+                        .is_ok_and(|open| open.is_some())
+                    }) {
+                        return unsent(InputBlockReason::TerminalPrompt, true);
                     }
-                    // Claude asks in its terminal to confirm the change, which
-                    // waits for that answer.
-                    Err(error)
-                        if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) =>
-                    {
-                        if let Some(command) =
-                            vendetta_agents::agents::interactive::inspect(&current, &start)
-                                .ok()
-                                .flatten()
-                                .as_ref()
-                                .and_then(running_switch)
-                        {
-                            follow_switch(control, &id, &current, &choice, first, command);
-                        }
-                        return reject(InputBlockReason::TerminalPrompt);
-                    }
-                    Err(error) => return Err(error),
                 }
+                Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+                    let stopped = vendetta_agents::agents::interactive::inspect(&current, &start)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|inspection| inspection.stopped);
+                    return refused(if stopped {
+                        InputBlockReason::Stopped
+                    } else {
+                        InputBlockReason::Unavailable
+                    });
+                }
+                // Never run: a dialog opened there since the checks above.
+                Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
+                    return refused(InputBlockReason::TerminalPrompt);
+                }
+                Err(error) => return Err(error),
             }
         }
     }
-    if unfinished {
-        // Its effort is no switch to follow: saved now, as a queued one is.
-        if choice.effort.is_some() {
-            save_choice(
-                control,
-                &id,
-                &vendetta_agents::agents::harnesses::Choice {
-                    model: None,
-                    ..choice.clone()
-                },
-            )?
-            .ok();
-        }
-        control.prompted(&id, None);
-        return Ok(serde_json::to_value(ChoiceSet {
-            id,
-            changed: false,
-            switching: true,
-            refused: None,
-            applied: Some(ChoiceApplied {
-                model: choice.model,
-                effort: choice.effort,
-                ..ChoiceApplied::default()
-            }),
-        })?);
-    }
-    chosen(control, id, choice, queued)
+    Ok(None)
 }
 
 /// The model switch its bridge still runs, by its command id.
@@ -720,24 +797,41 @@ fn save_choice(
     ))
 }
 
-/// The receipt of a change that reached the agent, its saved launch updated.
+/// The receipt of a change that `reached` the agent, its saved launch updated;
+/// `refused`, why the rest of what was asked did not.
 fn chosen(
     control: &mut Control,
     id: String,
     choice: vendetta_agents::agents::harnesses::Choice,
-    queued: bool,
+    reached: Reached,
+    refused: Option<Refused>,
 ) -> Result<Value> {
     control.prompted(&id, None);
+    let unfinished = reached == Reached::Unfinished;
     // The change reached the agent: a launch that cannot be updated keeps
-    // the agent's new model all the same, and says so.
-    let saved = save_choice(control, &id, &choice)?;
+    // the agent's new model all the same, and says so. A model still being
+    // switched to is saved once it took (`follow_switch`), its effort now.
+    let saved = if !unfinished {
+        save_choice(control, &id, &choice).and_then(|saved| saved)
+    } else if choice.effort.is_some() {
+        let effort = vendetta_agents::agents::harnesses::Choice {
+            model: None,
+            ..choice.clone()
+        };
+        save_choice(control, &id, &effort)
+            .and_then(|saved| saved)
+            .ok();
+        Ok(false)
+    } else {
+        Ok(false)
+    };
     Ok(serde_json::to_value(ChoiceSet {
         id,
-        changed: true,
-        switching: false,
-        refused: None,
+        changed: !unfinished,
+        switching: unfinished,
+        refused,
         applied: Some(ChoiceApplied {
-            queued,
+            queued: reached == Reached::Queued,
             model: choice.model,
             effort: choice.effort,
             saved: saved.as_ref().is_ok_and(|saved| *saved),
@@ -977,17 +1071,19 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
                 reason: None,
             })?)
         }
-        // No longer held: it went to the agent, or is going.
-        Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+        // Its bridge's own word that it holds it no longer: it went to the
+        // agent, or is going. Any other refusal leaves it where it was.
+        Err(error) if error.is::<vendetta_agents::agents::interactive::Taken>() => {
             refused("delivered")
         }
-        Err(error) => {
+        Err(error) if vendetta_protocol::uncertain(&error) => {
             eprintln!(
                 "vendetta: withdrawing prompt {} is uncertain: {error:#}",
                 args.prompt
             );
             Err(error.context("Whether the prompt was withdrawn is unknown; it is not tried again"))
         }
+        Err(error) => Err(error.context("The prompt was not withdrawn")),
     }
 }
 
@@ -1118,4 +1214,28 @@ pub(super) fn notify_reply(control: &mut Control, _name: &str, arguments: Value)
         }
     };
     Ok(serde_json::to_value(flagged)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An effort whose command went, held behind the dialog that opened, is
+    /// not told as one that will not change.
+    #[test]
+    fn an_effort_waiting_for_an_answer_is_not_told_as_refused() {
+        let unsent = |asks| Unsent {
+            reason: InputBlockReason::TerminalPrompt,
+            why: "A dialog is open.".into(),
+            asks,
+        };
+        assert_eq!(
+            unsent(true).of_effort("Still switching to swift-1"),
+            "Still switching to swift-1. A dialog is open. Its effort waits for that answer."
+        );
+        assert_eq!(
+            unsent(false).of_effort("Now on swift-1"),
+            "Now on swift-1, but its effort was not changed. A dialog is open."
+        );
+    }
 }

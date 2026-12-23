@@ -27,17 +27,20 @@ pub(crate) use vendetta_protocol::{
 };
 
 mod agent_ops;
+mod asked;
 mod auth;
 mod deletion_ops;
 mod discovery_ops;
 mod dispatch;
 mod handoff;
 mod scan;
+mod shown;
 mod team_ops;
 
 #[cfg(test)]
 pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
+pub(crate) use asked::still_unknown;
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
 pub(in crate::control::methods) use deletion_ops::{
@@ -48,7 +51,7 @@ pub(in crate::control::methods) use discovery_ops::conversation_target;
 pub(in crate::control::methods) use discovery_ops::{SessionIdentity, TmuxSession};
 #[cfg(test)]
 pub(in crate::control::methods) use handoff::MAX_AGENT_NAME;
-pub(in crate::control::methods) use handoff::{Handoff, name_arguments};
+pub(in crate::control::methods) use handoff::{Handoff, NotTold, name_arguments};
 #[cfg(test)]
 pub(crate) use scan::scan_generation_for_test;
 pub(in crate::control::methods) use scan::{
@@ -100,6 +103,8 @@ pub(crate) struct Control {
     resumed: std::collections::HashSet<String>,
     next: u64,
     namespace: String,
+    /// Its handles, for a command asked again on another connection.
+    shown: shown::Shown,
     supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
     /// Whether the supervised caller relays the owner's own decisions
     /// (`approves_secrets`: the app, Telegram, Discord), checked per call.
@@ -150,6 +155,8 @@ pub(crate) struct Control {
     /// a person's link, whose shares are sandbox projects alone, so no
     /// listing it makes needs a scan of `/proc` or the terminals.
     sandboxes_only: bool,
+    /// The command it runs under a request ID ([`Self::begin_asked`]).
+    asked: Option<asked::Asked>,
 }
 
 impl Control {
@@ -184,6 +191,7 @@ impl Control {
             last_replies: HashMap::new(),
             resumed: std::collections::HashSet::new(),
             next: 0,
+            shown: shown::Shown::new(&namespace),
             namespace,
             supervised: None,
             relays_owner: None,
@@ -206,6 +214,7 @@ impl Control {
             coordinator_link: false,
             linked_owner: false,
             sandboxes_only: false,
+            asked: None,
         }
     }
 
@@ -310,20 +319,35 @@ impl Control {
         &mut self,
         target: vendetta_people::people::sandboxes::route::Target,
     ) -> String {
-        let namespace = self.namespace.clone();
-        self.sandbox_handles.handle(&namespace, target)
+        if let Some(id) = self.sandbox_handles.of(&target) {
+            return id.clone();
+        }
+        let id = self.sandbox_handles.handle(&self.namespace, target.clone());
+        self.shown.add(&id, shown::Named::Sandbox(target));
+        id
     }
 
     pub(crate) fn peer_handle(
         &mut self,
         target: vendetta_people::people::peers::route::Target,
     ) -> String {
-        let namespace = self.namespace.clone();
-        self.peer_handles.handle(&namespace, target)
+        if let Some(id) = self.peer_handles.of(&target) {
+            return id.clone();
+        }
+        let id = self.peer_handles.handle(&self.namespace, target.clone());
+        self.shown.add(&id, shown::Named::Peer(target));
+        id
     }
 
     pub(crate) fn fleet_handle(&mut self, target: crate::worker::fleet::Target) -> String {
-        self.fleet_handles.handle("fleet", target)
+        // Named by its own connection: a handle kept from another never names
+        // whichever agent this one listed in its place.
+        if let Some(id) = self.fleet_handles.of(&target) {
+            return id.clone();
+        }
+        let id = self.fleet_handles.handle(&self.namespace, target.clone());
+        self.shown.add(&id, shown::Named::Worker(target));
+        id
     }
 
     pub(crate) fn fleet_target(&self, id: &str) -> Option<crate::worker::fleet::Target> {

@@ -431,13 +431,8 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
             let result = if method == "subscribe" {
                 session.subscribe(&writer, params)
             } else {
-                session.call(&method, params)
+                session.asked(&method, params)
             };
-            if let Err(error) = &result
-                && vendetta_protocol_rt::uncertain(error)
-            {
-                bail!("{method} is uncertain: {error:#}");
-            }
             respond(&writer, id, result)?;
         }
         Ok(())
@@ -594,6 +589,31 @@ impl Session {
         };
         self.subscription = Some((stop, thread));
         Ok(json!({}))
+    }
+
+    /// [`Self::call`], a retried method under a request ID run at most once.
+    fn asked(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        let person = self.person.name.clone();
+        let id = params["request_id"].as_str().map(str::to_owned);
+        let asked = self
+            .control
+            .begin_asked(Some(&person), method, &mut params)?;
+        if let Some(answer) = asked {
+            // An ended share gives nothing more, their own result included.
+            let went = id.and_then(|id| self.control.went(&person, method, &id));
+            return match went {
+                Some(went) if !self.shares().reaches(&person, &went.to) => {
+                    Err(vendetta_protocol::Uncertain(
+                        "share_revoked: this is no longer shared with you, so what became of it is not told"
+                            .into(),
+                    )
+                    .into())
+                }
+                _ => answer,
+            };
+        }
+        let result = self.call(method, params);
+        self.control.end_asked(result)
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -897,28 +917,38 @@ impl Session {
         }
     }
 
+    /// What a call names, as this connection was shown it.
+    fn named(&mut self, method: &str, params: &Value) -> Result<Shown> {
+        // This person's own command, asked again: it goes where it first went
+        // and nowhere else, which only that worker can answer once the agent
+        // has ended and no listing shows it.
+        if let Some(first) = self.control.passed_on(method) {
+            return Ok(Shown {
+                keys: vec![first.to],
+                history: first.history,
+            });
+        }
+        if let Some(id) = params["id"].as_str() {
+            let shown = self
+                .allowed
+                .get(id)
+                .cloned()
+                .context("share_none: list first; this handle is not one you were given")?;
+            return self.now(id, &shown);
+        }
+        // agent_info, agent_commands, and read_agent_tool may name a conversation.
+        let key = params["conversation_key"]
+            .as_str()
+            .filter(|_| BY_CONVERSATION.contains(&method))
+            .context("share_none: name a shared agent by its handle")?;
+        Ok(Shown {
+            keys: vec![key.to_owned()],
+            history: true,
+        })
+    }
+
     fn by_id(&mut self, method: &str, mut params: Value) -> Result<Value> {
-        let shown = match params["id"].as_str() {
-            Some(id) => {
-                let shown = self
-                    .allowed
-                    .get(id)
-                    .cloned()
-                    .context("share_none: list first; this handle is not one you were given")?;
-                self.now(id, &shown)?
-            }
-            // agent_info, agent_commands, and read_agent_tool may name a conversation.
-            None => {
-                let key = params["conversation_key"]
-                    .as_str()
-                    .filter(|_| BY_CONVERSATION.contains(&method))
-                    .context("share_none: name a shared agent by its handle")?;
-                Shown {
-                    keys: vec![key.to_owned()],
-                    history: true,
-                }
-            }
-        };
+        let shown = self.named(method, &params)?;
         self.current(&shown)?;
         let via = via(params.as_object_mut().and_then(|map| map.remove("via")));
         if method == "wait_for_agent" {

@@ -60,9 +60,7 @@ fn request_reply(
             result.value = Some(value);
         }
         Err(error) => {
-            let uncertain = error
-                .downcast_ref::<vendetta_protocol_rt::Uncertain>()
-                .is_some();
+            let uncertain = vendetta_protocol_rt::uncertain(&error);
             if uncertain {
                 forget_client(worker);
             }
@@ -76,10 +74,11 @@ fn request_reply(
 }
 
 /// A failure's `reason` and `message`: for a sandbox refusal its reason with
-/// the worker's sentence as the message, else no reason.
+/// the worker's sentence as the message, else no reason. An unknown outcome is
+/// no refusal, whatever it says.
 pub(in super::super) fn explain(error: &anyhow::Error) -> (Option<wire::Refusal>, String) {
     let text = error.to_string();
-    match wire::Refusal::parse(&text) {
+    match wire::Refusal::parse(&text).filter(|_| !vendetta_protocol_rt::uncertain(error)) {
         Some((reason, sentence)) => (Some(reason), sentence.to_owned()),
         None => (None, text),
     }

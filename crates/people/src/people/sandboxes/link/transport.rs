@@ -1,13 +1,13 @@
 //! Spawning sandbox reporters, reading their wire stream, and refreshing snapshots.
 
-use super::conn::{Carrier, Conn, OPS, Reading, Reply, ToolsPush};
+use super::conn::{Carrier, Conn, OPS, Reading, ToolsPush};
 use super::host_calls::{serve_host_call, take_held};
 use super::{Dirty, Known, Link, Links, REFRESH, REFRESH_GAP, SOCKETS};
 use crate::people::sandboxes::provisioner::{self, Runtime};
 use crate::people::sandboxes::report::{Down, FromSandbox, LINK_PROTOCOL, Up};
 use crate::people::sandboxes::{engine, sockets};
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     io::BufReader,
     process::Stdio,
@@ -173,14 +173,14 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                 Up::Other(FromSandbox::Hello(_)) => bail!("The reporter said hello twice"),
                 Up::Frame { c, frame } => {
                     match serde_json::from_str::<Frame>(frame.get()).context("Invalid link line")? {
-                        Frame::Response { id, result, error } => {
+                        Frame::Response {
+                            id,
+                            result,
+                            error,
+                            uncertain,
+                        } => {
                             if let Some(waiter) = conn.pending.lock().unwrap().remove(&(c, id)) {
-                                let reply = match (result, error) {
-                                    (_, Some(error)) => Reply::Refused(error),
-                                    (Some(result), None) => Reply::Done(result),
-                                    (None, None) => Reply::Done(Value::Null),
-                                };
-                                let _ = waiter.try_send(reply);
+                                let _ = waiter.try_send(Frame::outcome(result, error, uncertain));
                             }
                         }
                         // A plugin command of one of its agents: the host's plugin answers.
@@ -230,10 +230,7 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                 Up::Pipe(pipe) => conn.pipes.receive(pipe),
                 Up::Other(FromSandbox::Result { id, ok, error }) => {
                     if let Some(waiter) = conn.pending.lock().unwrap().remove(&(OPS, id)) {
-                        let _ = waiter.try_send(match error {
-                            Some(error) => Reply::Refused(error),
-                            None => Reply::Done(ok.unwrap_or(Value::Null)),
-                        });
+                        let _ = waiter.try_send(Frame::outcome(ok, error, false));
                     }
                 }
             }

@@ -41,6 +41,17 @@ impl Shares {
             .find(|share| share.person == person && share.project == sandbox)
     }
 
+    /// Whether a sandbox project is shared with `person`, by one of its keys
+    /// or as `sandbox:NAME`.
+    pub fn reaches(&self, person: &str, to: &str) -> bool {
+        let project = to.strip_prefix("sandbox:");
+        self.covering(person, &[to]).is_some()
+            || self
+                .shares
+                .iter()
+                .any(|share| share.person == person && Some(share.project.as_str()) == project)
+    }
+
     /// Each person who sees a conversation, with the share that lets them.
     pub fn given(&self, keys: &[&str]) -> Vec<&Share> {
         let mut people: Vec<&str> = self

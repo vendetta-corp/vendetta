@@ -1471,8 +1471,8 @@ export class NativeBridge {
         });
         const came = await Promise.race([started.ran, started.told, running]);
         timer?.cancel();
-        status = came === 'read' || (came === 'running' && this.command === started) ? 'accepted'
-          : came === 'terminal' ? came : 'uncertain';
+        // One that asks ran: its dialog is told by the state.
+        status = came === 'read' || came === 'asks' || (came === 'running' && this.command === started) ? 'accepted' : 'uncertain';
       }
     } catch { /* A failed run is never retried. */ }
     if (this.pending === command) this.pending = null;
@@ -1497,7 +1497,7 @@ export class NativeBridge {
     this.approved.leftOver();
     const command = { id, name, model: name === 'model' ? args.trim().toLowerCase() : null, asks: false, looks: 0, dialog: dialogId() };
     this.command = command;
-    command.told = new Promise(resolve => { command.tell = () => resolve('terminal'); });
+    command.told = new Promise(resolve => { command.tell = () => resolve('asks'); });
     const model = async () => { try { return await api.session.model(); } catch { return null; } };
     const before = command.model === null ? null : model();
     // What took before is told on only once Claude is seen still to run on it.
@@ -1675,7 +1675,7 @@ export class NativeBridge {
   }
   // The owner withdraws a held prompt or command by its command id, only while
   // it is still held: one already joined, flushed to Claude's queue, or run is
-  // refused. Taking it out is the versioned write a join or flush races with,
+  // `taken`, the one word that says it is held no longer. Taking it out is the versioned write a join or flush races with,
   // so exactly one of them has it. Its fate is cancelled; never sent again.
   async withdraw(api, command, socket) {
     this.pending = command;
@@ -1684,7 +1684,10 @@ export class NativeBridge {
     if (/^[a-f0-9]{32}$/.test(command.prompt ?? '')) {
       try {
         taken = await this.takeHeld(api, prompt => prompt.id === command.prompt);
-        status = taken.length ? 'accepted' : 'rejected';
+        // None taken after every write lost its race: it may be held still.
+        const held = taken.length ? [] : (await api.held.get()).value ?? [];
+        if (taken.length) status = 'accepted';
+        else if (!held.some(prompt => prompt?.id === command.prompt)) status = 'taken';
       } catch { status = 'uncertain'; }
     }
     if (this.pending === command) this.pending = null;

@@ -456,7 +456,8 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
             ]}))),
             "interrupt_agent" => {
                 let id = params["id"].as_str().unwrap();
-                let name = id.strip_prefix(&format!("agent-{connection}-")).unwrap();
+                // Asked again, by the handle the first connection was given.
+                let (first, name) = given(connection, id);
                 let refusal = |reason: &str| {
                     Some(Ok(
                         json!({"id": id, "interrupt_sent": false, "rejected": true, "reason": reason}),
@@ -466,7 +467,8 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
                     "ok" => Some(Ok(json!({"id": id, "interrupt_sent": true}))),
                     "idle" => refusal("not_running"),
                     "refused" => refusal("screen_unread"),
-                    _ => None,
+                    _ if first => None,
+                    _ => Some(Err("still running".into())),
                 }
             }
             _ => Some(Err("unexpected".into())),
@@ -525,7 +527,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
         let methods: Vec<&str> = calls.iter().map(|(_, method, _)| method.as_str()).collect();
         assert_eq!(methods, ["list_agents", "interrupt_agent"]);
         assert_eq!(
-            calls[1].2,
+            asked_once(&calls[1].2),
             json!({"id": format!("agent-{}-ok", calls[0].0)})
         );
         let state = fixture.hub.lock();
@@ -588,7 +590,30 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
         (json!(false), json!(true)),
         "{lost}"
     );
-    assert_eq!(sent(&calls.lock().unwrap()), before + 1, "never resent");
+    let calls = calls.lock().unwrap();
+    assert_eq!(sent(&calls), before + 2, "asked for its result once");
+    let ids: Vec<&Value> = calls
+        .iter()
+        .rev()
+        .map(|call| &call.2["request_id"])
+        .collect();
+    assert_eq!(ids[0], ids[1], "under the same request ID");
+}
+
+/// Whether `connection` was given the handle `agent-CONNECTION-NAME`, and its
+/// name: as the worker does, one of another open connection names the same
+/// agent for a command asked again.
+fn given(connection: u64, id: &str) -> (bool, &str) {
+    let (by, name) = id["agent-".len()..].split_once('-').unwrap();
+    (by == connection.to_string(), name)
+}
+
+/// A retried command's `params` without the request ID it went under.
+fn asked_once(params: &Value) -> Value {
+    let mut params = params.clone();
+    let id = params.as_object_mut().unwrap().remove("request_id");
+    assert!(id.is_some_and(|id| !id.as_str().unwrap().is_empty()));
+    params
 }
 
 #[test]
@@ -622,13 +647,13 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
             "list_history" => Some(Ok(json!({"entries": []}))),
             "close_agent" => {
                 let id = params["id"].as_str().unwrap();
-                let Some(name) = id.strip_prefix(&format!("agent-{connection}-")) else {
-                    return Some(Err("Unknown agent".into()));
-                };
+                // Asked again, by the handle the first connection was given.
+                let (first, name) = given(connection, id);
                 match name {
                     "ok" | "busy" => Some(Ok(json!({"id": id, "terminated": true}))),
                     "refused" => Some(Ok(json!({"id": id, "terminated": false, "rejected": true}))),
-                    _ => None,
+                    _ if first => None,
+                    _ => Some(Err("still running".into())),
                 }
             }
             _ => Some(Err("unexpected".into())),
@@ -704,7 +729,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
                 .all(|(connection, ..)| *connection == calls[0].0)
         );
         assert_eq!(
-            calls[2].2,
+            asked_once(&calls[2].2),
             json!({"id": format!("agent-{}-ok", calls[0].0), "guard_state": true})
         );
     }
@@ -752,11 +777,20 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     assert_eq!(busy["ok"], true, "{busy}");
     assert_eq!(closes(&calls.lock().unwrap()), before + 1);
 
-    // A lost reply is uncertain and never resent.
+    // A lost reply is asked for once more, under the same request ID, and is
+    // uncertain when that settles nothing.
     let lost = stop("10", &chats["lost"]);
     assert_eq!(lost["ok"], false);
     assert_eq!(lost["uncertain"], true, "{lost}");
-    assert_eq!(closes(&calls.lock().unwrap()), before + 2);
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(closes(&calls), before + 3);
+        let [.., first, again] = calls.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(first.2, again.2);
+        assert_ne!(first.0, again.0);
+    }
     // The next request opens a fresh connection and lists agents there.
     let again = stop("11", &chats["ok"]);
     assert_eq!(again["ok"], true, "{again}");
@@ -862,7 +896,7 @@ fn a_stop_the_agent_outlives_reads_stopping_and_force_stop_ends_that_run_alone()
     assert!(
         kills
             .iter()
-            .all(|params| params.as_object().unwrap().len() == 1)
+            .all(|params| asked_once(params).as_object().unwrap().len() == 1)
     );
 }
 
@@ -1131,6 +1165,47 @@ fn restart_reaches_the_worker_and_a_busy_refusal_reads_in_words() {
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0]["force"], false);
     assert_eq!(calls[2]["force"], true);
+}
+
+/// What the worker refuses of a chat's agent ran nothing: its words and code
+/// reach the app, never an unknown outcome.
+#[test]
+fn a_refused_stop_restart_or_interrupt_says_why_and_is_not_uncertain() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    serve_control(socket_path.clone(), move |connection, method, _| {
+        Some(match method {
+            "list_agents" => Ok(json!({"agents": [{
+                "id": format!("agent-{connection}"), "conversation_key": "conv-away",
+                "process_key": "process-away", "state": "running"}]})),
+            "list_history" => Ok(json!({"entries": []})),
+            _ => Err("worker_unreachable: mac is not linked now".into()),
+        })
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app
+        .create("▶ project / Away", None)
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-away","destination":{"channel":"app","thread":topic}}]}).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    for action in ["stop", "force_stop", "restart", "interrupt"] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":action,"action":action,"args":{"topic":topic}}),
+        );
+        let refused = next_of(&mut socket, "agents_result");
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert_eq!(refused["uncertain"], false, "{refused}");
+        assert_eq!(refused["reason"], "worker_unreachable", "{refused}");
+        assert_eq!(refused["message"], "mac is not linked now", "{refused}");
+    }
 }
 
 #[test]
@@ -1450,6 +1525,11 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
                 "id": "a1", "changed": false, "switching": true,
                 "queued": false, "model": "slow", "effort": null, "saved": false
             }))),
+            "set_agent_choice" if params["model"] == "half" => Some(Ok(json!({
+                "id": "a1", "changed": true, "queued": false, "model": "half", "effort": null,
+                "saved": true, "rejected": true, "reason": "terminal_prompt",
+                "message": "Now on half, but its effort was not changed. A dialog is open."
+            }))),
             "set_agent_choice" => Some(Ok(json!({
                 "id": "a1", "changed": true,
                 "queued": false, "model": "gemini-4", "effort": "medium", "saved": true
@@ -1481,6 +1561,18 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
     let slow_reply = next_of(&mut socket, "agents_result");
     assert_eq!(slow_reply["ok"], true, "{slow_reply}");
     assert_eq!(slow_reply["value"]["switching"], true, "{slow_reply}");
+    // A model that took whose effort did not says both.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c3","action":"set_choice","args":{"topic":topic,"model":"half","effort":"high"}}),
+    );
+    let half = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        (&half["ok"], &half["uncertain"]),
+        (&json!(false), &json!(false))
+    );
+    let message = half["message"].as_str().unwrap();
+    assert!(message.starts_with("Now on half, but"), "{half}");
     write(
         &mut socket,
         json!({"type":"agents","request":"int1","action":"interrupt","args":{"topic":topic}}),

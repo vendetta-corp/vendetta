@@ -111,6 +111,15 @@ impl Linked {
     }
 
     pub(super) fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let frame = self.answer(method, params);
+        match frame["error"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(frame["result"].clone()),
+        }
+    }
+
+    /// The whole frame that answers `method`.
+    pub(super) fn answer(&mut self, method: &str, params: Value) -> Value {
         use std::io::{BufRead, Write};
         self.1 += 1;
         let request = json!({"type": "request", "id": self.1, "method": method, "params": params});
@@ -126,10 +135,7 @@ impl Linked {
             );
             let frame: Value = serde_json::from_str(&line).unwrap();
             if frame["id"] == self.1 {
-                return match frame["error"].as_str() {
-                    Some(error) => Err(error.to_owned()),
-                    None => Ok(frame["result"].clone()),
-                };
+                return frame;
             }
         }
     }
