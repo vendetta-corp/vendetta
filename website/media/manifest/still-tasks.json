@@ -6,7 +6,7 @@
   "srcLight": "/media/still-tasks-light.png",
   "width": 2880,
   "height": 1800,
-  "alt": "Tasks grouped by project, with due dates, priorities, and a snoozed task",
+  "alt": "Tasks grouped by project, with due dates and priorities",
   "frame": "browser",
   "phone": "still-tasks-web"
 }

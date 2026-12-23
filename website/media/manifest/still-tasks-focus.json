@@ -4,9 +4,9 @@
   "surface": "web",
   "src": "/media/still-tasks-focus-dark.png",
   "srcLight": "/media/still-tasks-focus-light.png",
-  "width": 1838,
+  "width": 1846,
   "height": 1280,
-  "alt": "Tasks grouped by project, with due dates, priorities, and a snoozed task",
+  "alt": "Tasks grouped by project, with due dates and priorities",
   "frame": "browser",
   "phone": "still-tasks-web"
 }

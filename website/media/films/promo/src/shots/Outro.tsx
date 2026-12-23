@@ -5,7 +5,7 @@
 // recede, crane then push, sweep, stage light, dust, letterpress), in the product's night look.
 import React from "react";
 import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { C, EASE, Logo, MONO, SANS, Stage, mix, mulberry32, ramp } from "../lib/look";
+import { C, EASE, Logo, MONO, SANS, Stage, TRACK, TYPE, mix, mulberry32, ramp } from "../lib/look";
 import { CAPTURES, Clip, Phone, STILLS, Still, Window, phoneH, windowH } from "../lib/Devices";
 import { TEXT, dur, localBeat, textSpan } from "../timeline";
 
@@ -24,9 +24,8 @@ const FLY = 13;
 
 // The lockup: the monogram's letters are as tall as the wordmark's capitals and share its baseline.
 const FS = 170;
-const TRACK = -0.02;
-const WORD_W = FS * (4.188 + TRACK * 8); // IBM Plex Sans 500 advances of "Vendetta"
-const LOGO_H = Math.round(FS * 0.698 * (64 / 36));
+const WORD_W = FS * (TYPE.wordmark + TRACK * 8);
+const LOGO_H = Math.round(FS * TYPE.cap * (64 / 36));
 const LOGO_LAND_H = 292;
 const GAP = 46;
 const BASE = 472; // the lockup's baseline
@@ -231,7 +230,7 @@ const T_SLOTS: Omit<El, "cue">[] = [
   { key: "t4", kind: "card", ...card("card-k-t4.png", 380), h: 380 * CARD_H["card-k-t4.png"], cx: 690, cy: 505, rot: 1.5, dx: 620, dy: -120, z: 0.9 },
 ];
 const TALL: Layout = {
-  h: 1920, FS: T_FS, WORD_W: T_FS * (4.188 + TRACK * 8), LOGO_H: Math.round(T_FS * 0.698 * (64 / 36)), LOGO_LAND_H: 300, GAP: 40, BASE: 880, CX: 540, LINE_FS: 58,
+  h: 1920, FS: T_FS, WORD_W: T_FS * (TYPE.wordmark + TRACK * 8), LOGO_H: Math.round(T_FS * TYPE.cap * (64 / 36)), LOGO_LAND_H: 300, GAP: 40, BASE: 880, CX: 540, LINE_FS: 58,
   rows: [{ base: 1008, from: 0, to: 4 }, { base: 1080, from: 4, to: 8 }], URL_FS: 62, URL_BASE: 1202, FOCUS: { x: 540, y: 960 },
   els: T_SLOTS.map((s, i) => ({ ...s, cue: ELS[i].cue })),
   stageCy: 0.47, beam: "ellipse 78% 58% at 50% -4%", bloom: "700px 440px", origin: "50% 50%", ext: { off: 250, len: 290 }, quiet: { half: 520, top: 600, bottom: 1260 }, sweep: [-700, 1500],
@@ -371,7 +370,7 @@ export const Outro: React.FC = () => {
             <div style={{ position: "absolute", left: (logoH * 78) / 64, top: (logoH * 45) / 64, width: ((logoH * 18) / 64) * cursorIn, height: (logoH * 5) / 64, background: C.cursor }} />
           </div>
         ) : null}
-        <div style={{ position: "absolute", left: left + settledW + L.GAP, top: L.BASE - 0.875 * L.FS, height: L.FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: L.FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
+        <div style={{ position: "absolute", left: left + settledW + L.GAP, top: L.BASE - TYPE.base * L.FS, height: L.FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 640, fontSize: L.FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
           {TEXT.wordmark.text.split("").map((ch, i) => {
             const delay = Math.round(WORD + i * 1.2);
             const p = interpolate(frame, [delay, delay + 7], [0, 1], { ...CLAMP, easing: PRESS_EASE });
@@ -383,7 +382,7 @@ export const Outro: React.FC = () => {
           })}
         </div>
         {L.rows.map((row) => (
-          <div key={row.base} style={{ position: "absolute", left: 0, right: 0, top: row.base - 0.875 * L.LINE_FS, textAlign: "center", whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: L.LINE_FS, lineHeight: 1, letterSpacing: "-0.015em", color: "#d6d6d8" }}>
+          <div key={row.base} style={{ position: "absolute", left: 0, right: 0, top: row.base - TYPE.base * L.LINE_FS, textAlign: "center", whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 640, fontSize: L.LINE_FS, lineHeight: 1, letterSpacing: "-0.03em", color: "#d6d6d8" }}>
             {TEXT.open.text.split(" ").slice(row.from, row.to).map((word, n) => {
               const i = row.from + n;
               const p = ramp(frame, LINE + i * 2, LINE + i * 2 + 12);

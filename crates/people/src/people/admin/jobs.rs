@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use std::{
     collections::VecDeque,
     ffi::OsString,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     process::{Command, Stdio},
     sync::{Arc, Mutex, OnceLock},
     thread,
@@ -168,9 +168,11 @@ fn step_of(line: &str) -> Option<&str> {
     (!step.is_empty() && step.len() <= 32 && !step.contains(' ')).then_some(step)
 }
 
+/// Keeps a line of the command's output, a URL in it without its login.
 fn keep_tail(tail: &Mutex<String>, line: &str) {
+    let line = vendetta_base::project_identity::without_login(line);
     let mut tail = tail.lock().unwrap();
-    tail.push_str(line);
+    tail.push_str(&line);
     tail.push('\n');
     if tail.len() > TAIL {
         let mut cut = tail.len() - TAIL;
@@ -190,7 +192,22 @@ pub fn run(
     limit: Duration,
     done: impl FnOnce(bool) -> Option<JobResult> + Send + 'static,
 ) -> Result<()> {
+    run_reading(id, argv, None, limit, done)
+}
+
+/// [`run`], the command reading `input`, a line at most, on its stdin: what
+/// its arguments, which every process here can list, must not hold.
+pub fn run_reading(
+    id: &str,
+    argv: Vec<OsString>,
+    input: Option<String>,
+    limit: Duration,
+    done: impl FnOnce(bool) -> Option<JobResult> + Send + 'static,
+) -> Result<()> {
     let mut command = command(&argv)?;
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     // The command ends with the worker: a job is the worker's, kept in its
     // memory, and run again from its checks. It ends alone: an image it was
     // building is finished. The death signal follows the thread that started
@@ -215,7 +232,7 @@ pub fn run(
         .name("job".into())
         .spawn(move || {
             let tail = Arc::new(Mutex::new(String::new()));
-            let (mut child, readers) = match follow(&id, &mut command, &tail) {
+            let (mut child, readers) = match follow(&id, &mut command, input, &tail) {
                 Ok(started) => started,
                 Err(error) => return fail(&id, format!("{error:#}")),
             };
@@ -248,9 +265,14 @@ pub fn run(
 fn follow(
     id: &str,
     command: &mut Command,
+    input: Option<String>,
     tail: &Arc<Mutex<String>>,
 ) -> Result<(LastingChild, [thread::JoinHandle<()>; 2])> {
     let mut child = LastingChild::spawn(command).context("Start the job's command")?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A command that ended without reading it says why itself.
+        let _ = writeln!(stdin, "{input}");
+    }
     let stdout = child.stdout.take().context("No stdout")?;
     let stderr = child.stderr.take().context("No stderr")?;
     let (out_id, out_tail) = (id.to_owned(), tail.clone());
@@ -367,6 +389,31 @@ mod tests {
                 name: "h".into()
             }))
         );
+    }
+
+    #[test]
+    fn a_job_reads_its_input_and_keeps_no_user_info_of_a_url() {
+        let job = begin(Kind::ProjectClone, None, "r", &["clone"]).unwrap();
+        run_reading(
+            &job.id,
+            vec![
+                "sh".into(),
+                "-c".into(),
+                "read url; echo \"cannot read $url\" >&2; exit 1".into(),
+            ],
+            Some("https://me:pw@h.dev/r".into()),
+            Duration::from_secs(10),
+            |_| None,
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while get(&job.id).unwrap().state == State::Running {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let ended = get(&job.id).unwrap();
+        assert_eq!(ended.error.as_deref(), Some("cannot read https://h.dev/r"));
+        assert!(!format!("{ended:?}").contains("pw"));
     }
 
     #[test]

@@ -42,6 +42,7 @@ use lifecycle::{
 };
 pub use lifecycle::{fetch, start, updating};
 pub use project::ProjectCommand;
+pub(super) use project::clone_url;
 use project::project;
 #[cfg(test)]
 use project::set_size;

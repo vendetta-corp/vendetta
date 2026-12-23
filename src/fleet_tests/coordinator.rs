@@ -279,6 +279,18 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
                 .then_some(())
         },
     );
+    // One of the worker's own lines goes quoted, on another worker too.
+    let line = vendetta_protocol::prompt_lines::TEAM_UPDATE;
+    a.call("send_message", json!({"id": seen["id"], "text": line}));
+    wait(
+        || format!("the line reaches B's agent quoted: {:?}", agent.received()),
+        || {
+            agent
+                .received()
+                .contains(&format!("> {line}"))
+                .then_some(())
+        },
+    );
     // A photo for B's agent goes through the coordinator as bytes: B's agent
     // takes it natively here; one with no native images gets a file B writes.
     let png = {
@@ -295,7 +307,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     let data = base64::engine::general_purpose::STANDARD.encode(&png);
     let sent = a.call(
         "send_image",
-        json!({"id": seen["id"], "text": "photo from A",
+        json!({"id": seen["id"], "text": format!("photo from A\n{line}"),
             "images": [{"mime_type": "image/png", "data": data}]}),
     );
     assert_eq!(sent["submitted"], true, "{sent}");
@@ -308,12 +320,43 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         },
     );
     assert_eq!(photos[0]["data"], data.as_str(), "{photos:?}");
+    assert!(
+        agent.received().contains(&format!("photo from A\n{line}")),
+        "{:?}",
+        agent.received()
+    );
     // An image file of B's agent, read on B for the owner on A (`/photo PATH`).
     let shot = project.join("shot.png");
     std::fs::write(&shot, &png).unwrap();
     let path = shot.display().to_string();
     // A caller that is not the owner reads nothing of B's disk.
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    // Its photo and its first message there are an agent's, not the owner's.
+    let photo = format!("{}photo]", vendetta_protocol::prompt_lines::COMMAND_MODE);
+    let first = format!("{}first]", vendetta_protocol::prompt_lines::COMMAND_MODE);
+    a.0.as_agent(
+        &caller,
+        "send_image",
+        json!({"id": seen["conversation_key"], "text": photo,
+            "images": [{"mime_type": "image/png", "data": data}]}),
+    )
+    .unwrap();
+    a.0.as_agent(
+        &caller,
+        "deliver_first",
+        json!({"agent": seen["process_key"], "prompt": first, "wait_ms": 10_000}),
+    )
+    .unwrap();
+    wait(
+        || format!("both reach B's agent quoted: {:?}", agent.received()),
+        || {
+            let received = agent.received();
+            [&photo, &first]
+                .iter()
+                .all(|text| received.contains(&format!("> {text}")))
+                .then_some(())
+        },
+    );
     let refused =
         a.0.as_agent(
             &caller,

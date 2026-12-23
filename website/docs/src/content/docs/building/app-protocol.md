@@ -1294,9 +1294,9 @@ Vendetta page marks: the owner marked 2 places on pages. Act on each numbered no
 Mark 1 on "change c-7f3a r3 · src/auth.rs", new 42 to new 44
 - Page: diff change-c7f3a-r3 "h:2:0" lines 4-6
 - Lines:
-  + let retry = 3;
-    let wait = 100;
-  + loop {
+  > + let retry = 3;
+  >   let wait = 100;
+  > + loop {
 - Note: "Read this from the config"
 
 Mark 2 on "change c-7f3a r3 · src/auth.rs"
@@ -1304,7 +1304,7 @@ Mark 2 on "change c-7f3a r3 · src/auth.rs"
 - Note: "Split this file"
 ```
 
-The item and node are JSON strings. `Lines` gives each line as the node's `lines` hold
+The item and node are JSON strings. `Lines` quotes each line as the node's `lines` hold
 it, a tag and its text, cut at 300 characters. A page's root may name `chat_key`, a
 conversation; devices get it as `chat`, its topic, the chat the marks go to. The owner's message carries `page_marks`, each `{number, plugin, page,
 item, where?, note}` (`where` its labels, such as `new 42 to new 44`), and its history
@@ -1482,9 +1482,6 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   newlines for a `multiline` one); nothing else reaches the plugin. `choice` is the picked choice of the node's
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
-
-The admin's Claude login, its expiry and each sandbox's and person's use of it, is the
-`claude-proxy` plugin's `settings` page (`claude-login`).
 
 ### Queue
 

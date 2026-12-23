@@ -121,10 +121,10 @@ export const usecases: UseCase[] = [
     sub: "One of you runs Vendetta. The others get an invite, their own chats, and the shared project. Everyone prompts the same agents, and every message says who sent it.",
     film: "film-friends",
     beats: [
-      { title: "Add your friends", text: "One command adds a friend. Each gets a Vendetta of their own on your computer, and a pairing code." },
-      { title: "Share the project", text: "One more command shares the project. They can prompt its agents, answer their questions, and start new ones." },
+      { title: "Add your friends", text: "One command for each friend. Each gets a Vendetta of their own on your computer, and a pairing code." },
+      { title: "Share the project", text: "Share the project with them. They can prompt its agents, answer their questions, and start new ones." },
       { title: "Send them the code", text: "Each friend opens your link in the iPhone app or a browser and enters the code. A code works once." },
-      { title: "Work in the same chat", text: "Every message says who sent it, and the agent answers that person." },
+      { title: "Work in the same chat", slug: "friends-chat-web", text: "Every message says who sent it, and the agent answers that person." },
       { title: "Keep stop and delete to yourself", text: "Only you can stop or delete the project's agents, and you can end the share whenever you like." },
     ],
     note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code and omp only.",
@@ -149,7 +149,7 @@ export const usecases: UseCase[] = [
     sub: "Say what you've run out of. The agent keeps the list.",
     film: "film-families",
     beats: [
-      { title: "Add them", text: "One command adds the person you live with. They get an app of their own, with their own chats by project." },
+      { title: "Add them", text: "One command adds the person you live with. Their app opens on their own chats, and yours stay out of it." },
       { title: "Share the list", text: "Make a project for the groceries, share it, and give its agent the skill for pages. It shows in their app as a chat." },
       { title: "Say what you need", slug: "voice-note", text: "A voice note is enough: \"we're out of olive oil and I need lemons for Saturday\". The agent updates the list." },
       { title: "Tick it at the shop", slug: "page-pinned", text: "The list is a checklist page, pinned in the chat. Tick things as they go in the basket. Your ticks stay on your own phone, so tell the agent what you bought and it updates the list for both of you." },

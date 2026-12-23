@@ -22,6 +22,7 @@ use std::{
     process::Command as Process,
     time::{Duration, Instant},
 };
+use vendetta_base::project_identity as identity;
 
 /// Holds `sandbox` for one command that makes, changes, or removes it, others
 /// waiting: two at once would each find the other's half and make it again.
@@ -190,9 +191,9 @@ pub(super) fn proxied_prefixes(gitconfig: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A fresh clone's `origin`: the owner's repo's own remote when the admin's
-/// git proxy serves its host in this sandbox, so agents inside fetch and push
-/// there; otherwise the repo's path stays, which the sandbox cannot reach.
+/// A fresh clone's `origin`: the owner's repo's own remote ([`origin_url`])
+/// when the admin's git proxy serves its host in this sandbox, so agents
+/// inside fetch and push there; otherwise the repo's path stays, which the sandbox cannot reach.
 /// Run only on a clone just made, before the sandbox ever ran in it.
 fn set_origin(sandbox: &Sandbox, clone: &Path) -> Result<()> {
     let Some(url) = origin_url(sandbox) else {
@@ -204,9 +205,9 @@ fn set_origin(sandbox: &Sandbox, clone: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The owner's repo's own remote, when the sandbox's git reaches its host
-/// through a proxy.
-fn origin_url(sandbox: &Sandbox) -> Option<String> {
+/// The owner's repo's own remote without a login in it, when the sandbox's
+/// git reaches its host through a proxy, which holds the login.
+pub(super) fn origin_url(sandbox: &Sandbox) -> Option<String> {
     // The admin's git proxy's, and each of the person's own providers'.
     let mut config = sandbox
         .git_dir
@@ -221,39 +222,48 @@ fn origin_url(sandbox: &Sandbox) -> Option<String> {
         config
             .push_str(&std::fs::read_to_string(entry.path().join("gitconfig")).unwrap_or_default());
     }
-    let mut get = git(&sandbox.repo);
-    get.args(["config", "--get", "remote.origin.url"]);
-    let output = get.output().ok()?;
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if url.is_empty() {
-        return None;
-    }
-    if proxied_prefixes(&config)
+    let served = || {
+        let served = vendetta_protocol_rt::socket_path()
+            .and_then(|socket| {
+                vendetta_protocol_rt::Client::connect(&socket, "sandboxes")?
+                    .call("git_login", serde_json::json!({}))
+            })
+            .ok()?;
+        served["source"]["hosts"]
+            .as_array()?
+            .iter()
+            .map(|host| host.as_str().map(str::to_owned))
+            .collect()
+    };
+    // The URL git fetches from, where it has several: the first after the last
+    // empty one, which clears those before it.
+    let origin = |args: &[&str]| {
+        let mut get = git(&sandbox.repo);
+        let output = get.args(args).output().ok()?;
+        let urls = String::from_utf8_lossy(&output.stdout).into_owned();
+        let url = urls.lines().rev().take_while(|url| !url.is_empty()).last();
+        proxied_origin(url?, &config, served)
+    };
+    // As written, else as the owner's own `insteadOf` rewrites it. Not that
+    // first: an agent's git may rewrite it to a proxy's own address.
+    origin(&["config", "--get-all", "remote.origin.url"])
+        .or_else(|| origin(&["remote", "get-url", "origin"]))
+}
+
+/// The remote `written` as a sandbox whose git has `gitconfig` reaches it
+/// ([`identity::proxied`]), if it does. `served`: the hosts the admin's git
+/// proxy serves, asked when no prefix matches, as before the target's
+/// gitconfig is written.
+pub(super) fn proxied_origin(
+    written: &str,
+    gitconfig: &str,
+    served: impl FnOnce() -> Option<Vec<String>>,
+) -> Option<String> {
+    let (host, url) = identity::proxied(written)?;
+    let rewritten = proxied_prefixes(gitconfig)
         .iter()
-        .any(|prefix| url.starts_with(prefix))
-    {
-        return Some(url);
-    }
-    // The target's gitconfig may not be written yet: the hosts the admin's
-    // git proxy serves say the same.
-    let host = vendetta_base::project_identity::normalize(&url)?
-        .split_once('/')
-        .map(|(host, _)| host.to_owned())?;
-    let served = vendetta_protocol_rt::socket_path()
-        .and_then(|socket| {
-            vendetta_protocol_rt::Client::connect(&socket, "sandboxes")?
-                .call("git_login", serde_json::json!({}))
-        })
-        .ok()?;
-    served["source"]["hosts"]
-        .as_array()?
-        .iter()
-        .any(|served| {
-            served
-                .as_str()
-                .is_some_and(|served| served.eq_ignore_ascii_case(&host))
-        })
-        .then_some(url)
+        .any(|prefix| url.starts_with(prefix));
+    (rewritten || served()?.contains(&host)).then_some(url)
 }
 
 /// After a sandbox starts: waits briefly for the worker's link to it, which

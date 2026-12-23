@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/drafts-focus-dark.png",
   "srcLight": "/media/drafts-focus-light.png",
-  "width": 1838,
+  "width": 2000,
   "height": 1400,
-  "alt": "A draft left in a chat: its row in the sidebar reads Draft with the start of what was typed",
+  "alt": "A draft kept in its chat: back from another chat, the words typed before are still in the message box",
   "frame": "browser"
 }

@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/settings-focus-dark.png",
   "srcLight": "/media/settings-focus-light.png",
-  "width": 1838,
+  "width": 1846,
   "height": 1400,
-  "alt": "Settings: Advanced on, the server this browser is connected to, and the GitHub connection",
+  "alt": "Settings: the server this browser is connected to, its look, and how its chats read",
   "frame": "browser"
 }

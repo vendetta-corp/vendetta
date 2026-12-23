@@ -14,7 +14,6 @@ mod reminders;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::agents) use notice::is_notice;
 #[cfg(test)]
 pub(in crate::agents) use notice::notice;
 pub use notice::{limited, line, quoted};

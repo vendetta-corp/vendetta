@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/stale-focus-dark.png",
   "srcLight": "/media/stale-focus-light.png",
-  "width": 1838,
+  "width": 2000,
   "height": 1400,
-  "alt": "An agent whose status went quiet: its row and its chat say Status stale for 3h instead of guessing it is idle",
+  "alt": "An agent whose status went quiet, with what it is at open under its name: how long its status has been stale, instead of a guess that it is idle",
   "frame": "browser"
 }

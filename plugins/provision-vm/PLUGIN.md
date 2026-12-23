@@ -4,7 +4,7 @@ summary: Hosts and sandboxes as virtual machines
 category: People, sandboxes and hosts
 platforms: linux
 requires: KVM and QEMU
-media: hosts-focus
+media: pick-place-focus
 docs: running/hosts
 ---
 

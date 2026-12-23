@@ -204,7 +204,7 @@ pub fn with_photo_references(text: &str, named: &[u32], attachments: usize) -> S
     if lines.is_empty() {
         text.to_owned()
     } else {
-        format!("{text}{REFERENCES}{}", lines.join("\n"))
+        format!("{text}{}{}", block_start(), lines.join("\n"))
     }
 }
 
@@ -255,7 +255,9 @@ pub fn photo_removed(text: &str, removed: u32) -> String {
 }
 
 /// How the server's references block starts, after the owner's text.
-const REFERENCES: &str = "\n\nVendetta references:\n";
+fn block_start() -> String {
+    format!("\n\n{}\n", vendetta_app_wire::REFERENCES_START)
+}
 
 /// What a mention names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -316,15 +318,16 @@ pub fn edited(queued: &str, edited: &str) -> String {
     if kept.is_empty() {
         return edited.to_owned();
     }
-    format!("{edited}{REFERENCES}{}", kept.join("\n"))
+    format!("{edited}{}{}", block_start(), kept.join("\n"))
 }
 
 /// The text before the references block, and each of its lines with the
 /// link it names, each name once; none unless every line is a reference.
 fn block(text: &str) -> Option<(&str, Vec<(&str, Link)>)> {
-    let start = text.rfind(REFERENCES)?;
+    let opening = block_start();
+    let start = text.rfind(&opening)?;
     let mut links: Vec<(&str, Link)> = Vec::new();
-    for whole in text[start + REFERENCES.len()..].lines() {
+    for whole in text[start + opening.len()..].lines() {
         let line = whole.strip_prefix("- @")?;
         let mut named = None;
         let link = if let Some((name, reference)) = line.split_once(": ")

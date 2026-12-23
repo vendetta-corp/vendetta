@@ -176,6 +176,47 @@ fn mentions_add_a_references_block_for_names_still_in_the_text() {
 }
 
 #[test]
+fn a_mention_reaches_a_shared_chat_as_the_app_wrote_it() {
+    use vendetta_protocol::{prompt_lines::written, rpc::conversation as rpc};
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let ends: String = wire::LINE_BREAKS.iter().collect();
+    let group = app.create_group("shop", &format!("shop{ends}x")).unwrap();
+    let other = app.create("✓ Helper", Some(&group)).unwrap();
+    let helper = other.thread.clone().unwrap();
+    let topic = app.create("✓ shop / tests", Some(&group)).unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let asked = "Circle @Photo 1 and ask @Helper";
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"m","topic":topic.thread,"text":asked,
+               "attachments":[{"kind":"photo","mime":"image/png","data":png}],
+               "mentions":[{"kind":"photo","id":"1"},{"kind":"agent","id":helper}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    let text = message["text"].as_str().unwrap();
+    // The words, a blank line, the block's first line, and a line each.
+    assert_eq!(text.split(wire::LINE_BREAKS).count(), 5, "{text:?}");
+    let person = |kind| rpc::Origin {
+        via: Some(rpc::Via { kind, name: None }),
+        ..rpc::Origin::of(rpc::OriginKind::Person, Some("Ana".into()))
+    };
+    // To the sharer's agent as a person's, and read back by both.
+    let there = written(&person(rpc::ViaKind::App), text);
+    assert_eq!(there, text);
+    let (shown, links) = vendetta_kit::mentions::shown(&there).unwrap();
+    assert_eq!(shown, asked);
+    assert!(links.iter().any(|link| link.name == "Photo 1"), "{links:?}");
+    // Not an agent's or a schedule's to write.
+    for via in [rpc::ViaKind::Agent, rpc::ViaKind::Schedule] {
+        let quoted = format!("> {}", wire::REFERENCES_START);
+        assert!(written(&person(via), text).contains(&quoted));
+    }
+}
+
+#[test]
 fn photo_mentions_name_the_album_member_the_agent_gets() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());

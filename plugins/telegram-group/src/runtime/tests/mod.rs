@@ -186,8 +186,6 @@ struct MockControlState {
     /// Held by the next `read_agent_messages` once it has its answer: it says it holds,
     /// then waits for a release.
     hold_next_read: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
-    /// The transcript shows the plugin's prompts as a sandbox's agent gets them.
-    escape_prompts: bool,
     /// `read_agent_history` calls that fail before one answers.
     history_errors: usize,
     /// The `limit` of each `read_agent_history` call.
@@ -420,15 +418,17 @@ fn start_mock_control(sock_path: &std::path::Path, state: Arc<Mutex<MockControlS
                             if let Some(words) = guard.prompt_before_ours.take() {
                                 owner_sends(&mut guard, &words, None);
                             }
-                            let ours = listed(&guard.listing, sent, "plugin");
+                            // As the worker writes, lists and records it.
+                            let text = vendetta_protocol::prompt_lines::written(
+                                &vendetta_protocol::rpc::conversation::Origin::of(
+                                    vendetta_protocol::rpc::conversation::OriginKind::Plugin,
+                                    None,
+                                ),
+                                sent,
+                            );
+                            let ours = listed(&guard.listing, &text, "plugin");
                             let prompt_id = ours["prompt"].clone();
                             guard.listing.push(ours);
-                            let text = sent;
-                            let text = if guard.escape_prompts {
-                                vendetta_protocol::sharing::escape_sender_lines(text)
-                            } else {
-                                text.to_owned()
-                            };
                             let ts_ms = vendetta_protocol::now_ms() - guard.transcript_clock_lag_ms;
                             if let Some(entries) = guard.transcript.as_mut() {
                                 entries.push(json!({

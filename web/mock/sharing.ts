@@ -32,7 +32,7 @@ export interface SharingDeps {
   sandboxes: Record<string, J>;
 }
 
-const ME = { name: "georgi", display_name: "Georgi" };
+const INITIAL_ME = { name: "georgi", display_name: "Georgi" };
 const INITIAL_PEOPLE: J[] = [
   { name: "ana", display_name: "Ana", state: "linked" },
   { name: "boris", display_name: "Boris", state: "unreachable" },
@@ -52,6 +52,8 @@ export function createSharing(d: SharingDeps) {
   let on = !!process.env.MOCK_SHARING;
   /** Whether sharing was on before an empty world turned it on; the next reset restores it. */
   let before: boolean | undefined;
+  let me: J = INITIAL_ME;
+  let sees: Record<string, J[]> = RECEIVED_PEOPLE;
   let people: J[] = [];
   let given: J[] = [];
   let received: J[] = [];
@@ -62,6 +64,8 @@ export function createSharing(d: SharingDeps) {
   const stateOf = (person: string) => people.find((p) => p.name === person)?.state ?? "unreachable";
 
   function world() {
+    me = INITIAL_ME;
+    sees = RECEIVED_PEOPLE;
     people = structuredClone(INITIAL_PEOPLE);
     given = [{ id: "s-groceries", project: "groceries", person: "ana", name: "Ana", created_ms: now - 50 * minute }];
     received = [
@@ -71,6 +75,17 @@ export function createSharing(d: SharingDeps) {
       { id: "r-ana-qa-hello", project: "qa-hello", group: "g-peer-ana-qa-hello", person: "ana", by: "Ana" },
     ];
     for (const k of Object.keys(sharedTopics)) delete sharedTopics[k];
+  }
+
+  /** A world from outside (mock/custom.ts): its own person and people, what it gives, and what it receives, with who sees each received share. */
+  function arrange(own: { me: J; people: J[]; given?: J[]; received?: J[]; sharedTopics?: Record<string, { share: string; person: string }>; receivedPeople?: Record<string, J[]> }) {
+    on = true;
+    ({ me, people } = own);
+    given = own.given ?? [];
+    received = own.received ?? [];
+    sees = own.receivedPeople ?? {};
+    for (const k of Object.keys(sharedTopics)) delete sharedTopics[k];
+    Object.assign(sharedTopics, own.sharedTopics);
   }
 
   /** A fresh instance of a person who is not the admin: sharing on, nothing given or received yet. */
@@ -150,17 +165,17 @@ export function createSharing(d: SharingDeps) {
   function chatPeople(topic: string): J[] | undefined {
     if (!on || !d.topics[topic]) return undefined;
     const received_ = sharedTopics[topic];
-    if (received_) return received.some((s) => s.id === received_.share) ? RECEIVED_PEOPLE[received_.share] ?? [] : undefined;
+    if (received_) return received.some((s) => s.id === received_.share) ? sees[received_.share] ?? [] : undefined;
     const to = topicFields(d.topics[topic]).shares as J[] | undefined;
     return to?.length ? given.filter((s) => to.some((t) => t.id === s.id)).map((s) => ({ name: s.person, display_name: s.name })) : undefined;
   }
 
   /** A note in a shared chat, as the sharer keeps it: a message from the owner side with `note`, one content key. */
   function note(topic: string, text: string, by: J, mentions: string[], ts: number, history = false): J {
-    const everyone = [{ name: ME.name, display_name: ME.display_name }, ...(chatPeople(topic) ?? Object.values(RECEIVED_PEOPLE).flat())];
+    const everyone = [{ name: me.name, display_name: me.display_name }, ...(chatPeople(topic) ?? Object.values(sees).flat())];
     const person = (name: string) => {
       const found = everyone.find((p) => p.name === name) ?? { name, display_name: name };
-      return { name: found.name, display_name: found.display_name, ...(found.name === ME.name ? { me: true } : {}) };
+      return { name: found.name, display_name: found.display_name, ...(found.name === me.name ? { me: true } : {}) };
     };
     const message = d.add({ topic, from: "owner", ts, text, format: "plain", note: { by: person(by.name), mentions: mentions.map(person) }, ...(history ? { history: true } : {}) });
     message.same = [`note:${message.id}`];
@@ -258,7 +273,7 @@ export function createSharing(d: SharingDeps) {
       if (!text || !mentions.length) return fail("invalid", "A note needs its text and the people it names."), true;
       const gone = mentions.find((m) => !chatOf.some((p) => p.name === m));
       if (gone) return fail("not_in_chat", `${gone} no longer sees this chat.`), true;
-      d.emit({ type: "message", message: note(topic, text, ME, mentions, Date.now()) });
+      d.emit({ type: "message", message: note(topic, text, me, mentions, Date.now()) });
       return ok({ topic }), true;
     }
     return fail("invalid", "Unknown notes action."), true;
@@ -329,7 +344,7 @@ export function createSharing(d: SharingDeps) {
     before = undefined;
   }
 
-  return { off, install, installEmpty, adopt, topicFields, history, refusal, agentsRefusal, handle, route, isShared: (topic: string) => on && !!sharedTopics[topic] };
+  return { off, arrange, install, installEmpty, adopt, topicFields, history, refusal, agentsRefusal, handle, route, isShared: (topic: string) => on && !!sharedTopics[topic] };
 }
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;

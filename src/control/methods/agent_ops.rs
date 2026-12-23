@@ -812,7 +812,9 @@ impl Control {
         Ok(closed(true))
     }
 
-    pub(in crate::control) fn send_image(
+    /// Sends `images` with the words `text`, as `prompt_lines` writes them
+    /// unless they are already (`as_written`).
+    pub(crate) fn send_image(
         &mut self,
         id: &str,
         images: &[vendetta_media::Image],
@@ -834,13 +836,22 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
         }
+        let written = if self.already_written() {
+            text.to_owned()
+        } else {
+            vendetta_protocol::prompt_lines::written(&self.prompt_origin(None)?, text)
+        };
+        let text = written.as_str();
         // A provider with no native images gets them as files written here,
         // as a messaging plugin on this machine writes them: whoever sent the
         // bytes (a sandbox's host, another worker, the coordinator's app) has
         // no path on this disk.
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
-            return self.call("send_message", json!({"id": id, "text": prompt}));
+            let before = std::mem::replace(&mut self.as_written, true);
+            let sent = self.call("send_message", json!({"id": id, "text": prompt}));
+            self.as_written = before;
+            return sent;
         }
         let start = &self
             .agents

@@ -6,7 +6,7 @@
   "poster": "/media/queue-full.jpg",
   "width": 2160,
   "height": 1350,
-  "seconds": 13.2,
+  "seconds": 15.3,
   "alt": "Three messages wait for the end of an agent's turn; the queue opens and the last message is moved to the top",
   "frame": "browser",
   "phone": "queue-web"

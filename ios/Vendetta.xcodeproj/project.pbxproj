@@ -33,6 +33,7 @@
 		1DA9F25F846ED26E571F2679 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F46120AB76A9DDD1DD3203F /* SearchView.swift */; };
 		205CF459A4EB57C4574B377C /* ChatScrollBehavior.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FAA78875314DCB26C4FA0D /* ChatScrollBehavior.swift */; };
 		2081EE84CCCE1C2969577C43 /* stream.json in Resources */ = {isa = PBXBuildFile; fileRef = 578CAC5943C54E322B4EBDD6 /* stream.json */; };
+		212191CBC7782855C6114307 /* MockDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A224E71C2511EA0477B23FCF /* MockDemo.swift */; };
 		2121A23E99F237DAF198FE0F /* LiveActivityGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD47B25C25CA7A6800693CB /* LiveActivityGallery.swift */; };
 		2285F4D4695F750AC593D39B /* LinkText.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8E03CACC88BA753976238E /* LinkText.swift */; };
 		22C1E80DAA45998E8F61BC9D /* VideoRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7FEA2CE0DAAB7CB85BF0AF /* VideoRetryTests.swift */; };
@@ -441,6 +442,7 @@
 		A05B1AE2DA09F4BA88B7EE6C /* Accent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Accent.swift; sourceTree = "<group>"; };
 		A19638638CB0D637F38475AC /* Shares.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shares.swift; sourceTree = "<group>"; };
 		A1EAD149A72A244B1EA6057D /* NoteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTests.swift; sourceTree = "<group>"; };
+		A224E71C2511EA0477B23FCF /* MockDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockDemo.swift; sourceTree = "<group>"; };
 		A35BE91ADF267F857ABA7B7E /* tiny.mp4 */ = {isa = PBXFileReference; path = tiny.mp4; sourceTree = "<group>"; };
 		A41FFCC482045AD79EB99016 /* LiveActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivities.swift; sourceTree = "<group>"; };
 		A4498EA3027648D05B7F20BB /* StartViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartViews.swift; sourceTree = "<group>"; };
@@ -732,6 +734,7 @@
 				BFA4D226072BB1CD850ECC79 /* MockApps.swift */,
 				285F5DE15D9ACDC347CE1C77 /* MockCommand.swift */,
 				28ED7557F0BB0E08AAC34C31 /* MockDashboard.swift */,
+				A224E71C2511EA0477B23FCF /* MockDemo.swift */,
 				0A1085E48393DB6A83399B52 /* MockDiff.swift */,
 				171497A7A712243CB32D9332 /* MockForges.swift */,
 				3961422206CA136E1C5F02FF /* MockList.swift */,
@@ -1314,6 +1317,7 @@
 				91D9DFF35F93F73E36E250DE /* MockApps.swift in Sources */,
 				D05283F1CE80DFDAA4E1DC6E /* MockCommand.swift in Sources */,
 				533298D727543304D56126C5 /* MockDashboard.swift in Sources */,
+				212191CBC7782855C6114307 /* MockDemo.swift in Sources */,
 				9E081519512AECFFAA89EED9 /* MockDiff.swift in Sources */,
 				CDA517D8F400AA5351DE94F7 /* MockForges.swift in Sources */,
 				EA911ADA5360DBF54D4BBAFF /* MockList.swift in Sources */,

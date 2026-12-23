@@ -6,6 +6,6 @@
   "srcLight": "/media/webhook-run-web-light.png",
   "width": 1170,
   "height": 2532,
-  "alt": "An on-demand schedule on a phone: the support inbox's webhook address and the prompt each call runs",
+  "alt": "An on-demand schedule on a phone: the support inbox's webhook runs it, the same agent takes each ticket, and its runs are listed under the prompt",
   "frame": "phone"
 }

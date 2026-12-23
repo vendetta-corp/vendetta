@@ -33,7 +33,8 @@ pub struct Entry {
     pub memory: Option<String>,
     pub origin: Origin,
     pub created_ms: i64,
-    /// A clone's URL, so a create cut off before its clone can finish.
+    /// A clone's URL, so a create cut off before its clone can finish;
+    /// without a login once it is cloned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Its create is under way: set as it begins, cleared once it ends, done

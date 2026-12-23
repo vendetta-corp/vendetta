@@ -6,7 +6,7 @@
   "srcLight": "/media/screen-browser-full-light.png",
   "width": 2880,
   "height": 1800,
-  "alt": "Vendetta's web client in a browser: the list of agents by project on the left, a running agent's conversation with its tool calls in the middle, and its plan, model, and context on the right",
+  "alt": "Vendetta's web client in a browser: its screens at the far left, the agents by what they need beside them, a running agent's conversation in the middle, and the diff of its change on the right",
   "frame": "browser",
   "phone": "screen-browser-web"
 }

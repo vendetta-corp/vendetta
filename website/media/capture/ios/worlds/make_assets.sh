@@ -60,12 +60,12 @@ ffmpeg -loglevel error -y -f lavfi -i "anoisesrc=d=1.6:c=pink:a=0.6" -af "afade=
 
 # Photos: a trail sign and a recipe card, drawn.
 magick -size 1500x1000 gradient:'#7fa77a-#3d5f45' \
-  \( -size 1500x260 gradient:'#9cc3e6-#d8e8f2' \) -gravity north -composite \
+  \( -size 1500x260 gradient:'#9cc3e6-#d8e8f2' \) -gravity north -composite -gravity northwest \
   -fill '#5b4028' -draw 'rectangle 720,330 780,1000' \
   -fill '#f1e3b6' -stroke '#5b4028' -strokewidth 8 -draw 'polygon 420,300 1020,300 1090,370 1020,440 420,440' \
-  -stroke none -fill '#3a2a18' -font "$B" -pointsize 62 -annotate +440+395 'Eagle Ridge  4.2 km' \
+  -stroke none -fill '#3a2a18' -font "$B" -pointsize 56 -annotate +455+346 'Eagle Ridge  4.2 km' \
   -fill '#f1e3b6' -stroke '#5b4028' -strokewidth 8 -draw 'polygon 480,500 1060,500 1060,620 480,620 410,560' \
-  -stroke none -fill '#3a2a18' -pointsize 54 -annotate +500+580 'Stone Hut  1.5 km' \
+  -stroke none -fill '#3a2a18' -pointsize 54 -annotate +505+538 'Stone Hut  1.5 km' \
   -quality 88 trail-sign.jpg
 magick -size 1200x1500 xc:'#f6efe2' -fill '#2b2118' -font "$B" -pointsize 84 -annotate +90+170 'Lemon chicken' \
   -font "$R" -pointsize 50 -fill '#4a3d30' -annotate +90+300 '1 whole chicken' -annotate +90+380 '3 lemons' \

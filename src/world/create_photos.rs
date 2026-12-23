@@ -6,7 +6,7 @@
 use super::{tests::wait_for_pid, *};
 
 const CAPTION: &str = "What is in this picture?";
-const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+pub(super) const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 #[test]
 fn a_created_agent_gets_its_caption_and_photos_once_and_a_refused_one_starts_nothing() {

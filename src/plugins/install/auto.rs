@@ -11,6 +11,7 @@
 use super::{Reviewed, first_party, index, source::Source};
 use anyhow::{Context, Result, ensure};
 use std::{path::PathBuf, sync::Mutex};
+use vendetta_base::project_identity::refused;
 use vendetta_protocol::rpc::coordinator::{
     FleetInstalls, InstallState, InstalledPlugin, PluginsState, WantedPlugin,
 };
@@ -24,9 +25,29 @@ pub const INDEX: &str = "index";
 #[derive(Clone, Debug, PartialEq)]
 struct Want {
     name: String,
+    /// As the coordinator and the owner are told it: no login.
     source: String,
+    /// What `source` names, or why that is refused; none for [`SHIPPED`] and
+    /// [`INDEX`].
+    from: Option<Result<Source, String>>,
     /// The commit the config pins, or none for the newest.
     pinned: Option<String>,
+}
+
+impl Want {
+    fn new(name: &str, source: &str, pinned: Option<&str>) -> Self {
+        let from = (![SHIPPED, INDEX].contains(&source))
+            .then(|| Source::parse(source, None).map_err(|error| format!("{error:#}")));
+        Self {
+            name: name.to_owned(),
+            source: match &from {
+                Some(Ok(from)) => from.text.clone(),
+                _ => refused(source),
+            },
+            from,
+            pinned: pinned.map(str::to_owned),
+        }
+    }
 }
 
 /// How a read plugin installs.
@@ -152,17 +173,12 @@ fn wanted(effective: &toml::Table) -> Wanted {
             .get("source")
             .and_then(toml::Value::as_str)
             .filter(|source| !source.trim().is_empty())
-            .map_or_else(|| default_source(name).to_owned(), str::to_owned);
+            .unwrap_or_else(|| default_source(name));
         let pinned = table
             .get("commit")
             .and_then(toml::Value::as_str)
-            .filter(|commit| !commit.is_empty())
-            .map(str::to_owned);
-        let want = Want {
-            name: name.clone(),
-            source,
-            pinned,
-        };
+            .filter(|commit| !commit.is_empty());
+        let want = Want::new(name, source, pinned);
         if want.source == SHIPPED {
             if first_party::in_core(name) {
                 continue;
@@ -189,8 +205,8 @@ fn wanted(effective: &toml::Table) -> Wanted {
             Some(record) if has(record, &want) => {}
             // Installed from elsewhere: it keeps its own copy.
             Some(record) if !same_source(record, &want) => keeps.push(WantedPlugin {
-                name: want.name,
                 source: want.source,
+                name: want.name,
                 commit: String::new(),
                 asks: Vec::new(),
                 state: InstallState::Keeps {
@@ -240,9 +256,8 @@ fn has(record: &super::Record, want: &Want) -> bool {
 /// Whether `record` came from the source `want` names.
 fn same_source(record: &super::Record, want: &Want) -> bool {
     want.source == INDEX
-        || Source::parse(&want.source, None).is_ok_and(|source| {
-            source.url == record.source.url && source.subdir == record.source.subdir
-        })
+        || matches!(&want.from, Some(Ok(source))
+            if source.url == record.source.url && source.subdir == record.source.subdir)
 }
 
 /// The commit Vendetta was built at, or the release it was installed from.
@@ -269,7 +284,11 @@ fn read(want: &Want) -> Result<(Prepared, String, Vec<String>)> {
             .collect();
         return Ok((Prepared::Shipped { groups, checkout }, commit, asks));
     }
-    let source = if want.source == INDEX {
+    let source = if let Some(from) = &want.from {
+        // A shared one has no login: the record's, where it has one.
+        let from = from.clone().map_err(anyhow::Error::msg)?;
+        from.signed_in(super::sources(&config_path()))
+    } else {
         let listing = index::load(&index::location())?;
         let entry = listing
             .plugins
@@ -282,8 +301,6 @@ fn read(want: &Want) -> Result<(Prepared, String, Vec<String>)> {
                 )
             })?;
         Source::parse(&entry.source, None)?
-    } else {
-        Source::parse(&want.source, None)?
     };
     let reviewed = super::review_at(&source, want.pinned.as_deref(), true)?;
     ensure!(
@@ -539,9 +556,9 @@ fn start_install(want: Want, prepared: Prepared) {
     }
 }
 
-/// What this worker reports, from `tracked`; its version rises when it changed.
-fn publish(tracked: &[Tracked], installed: Vec<InstalledPlugin>, keeps: Vec<WantedPlugin>) {
-    let mut wanted: Vec<WantedPlugin> = tracked
+/// What this worker reports of those in `tracked`: none still being read.
+fn reported(tracked: &[Tracked]) -> Vec<WantedPlugin> {
+    tracked
         .iter()
         .filter_map(|tracked| {
             let state = match &tracked.phase {
@@ -560,7 +577,12 @@ fn publish(tracked: &[Tracked], installed: Vec<InstalledPlugin>, keeps: Vec<Want
                 state,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// What this worker reports, from `tracked`; its version rises when it changed.
+fn publish(tracked: &[Tracked], installed: Vec<InstalledPlugin>, keeps: Vec<WantedPlugin>) {
+    let mut wanted = reported(tracked);
     wanted.extend(keeps);
     let now = PluginsState { installed, wanted };
     let mut state = STATE.lock().unwrap();
@@ -624,16 +646,8 @@ mod tests {
         assert_eq!(
             wants,
             vec![
-                Want {
-                    name: "notes".into(),
-                    source: "me/notes".into(),
-                    pinned: Some("abc123".into()),
-                },
-                Want {
-                    name: "pager".into(),
-                    source: INDEX.into(),
-                    pinned: None,
-                },
+                Want::new("notes", "me/notes", Some("abc123")),
+                Want::new("pager", INDEX, None),
             ]
         );
     }
@@ -743,11 +757,7 @@ mod tests {
     #[test]
     fn a_record_counts_when_its_source_and_pinned_commit_match() {
         let record = record("me/notes");
-        let want = |source: &str, pinned: Option<&str>| Want {
-            name: "notes".into(),
-            source: source.into(),
-            pinned: pinned.map(str::to_owned),
-        };
+        let want = |source: &str, pinned: Option<&str>| Want::new("notes", source, pinned);
         assert!(has(&record, &want("me/notes", None)));
         assert!(has(&record, &want("me/notes", Some("aaaa"))));
         assert!(has(&record, &want(INDEX, Some("aaaa"))));
@@ -759,11 +769,7 @@ mod tests {
     fn only_a_confirmed_entry_of_the_same_commit_and_asks_covers_one() {
         use vendetta_protocol::rpc::coordinator::FleetInstall;
         let tracked = Tracked {
-            want: Want {
-                name: "notes".into(),
-                source: "me/notes".into(),
-                pinned: None,
-            },
+            want: Want::new("notes", "me/notes", None),
             phase: Phase::Reading,
             commit: "c1".into(),
             asks: vec!["Runs `./notes` as you".into()],
@@ -799,11 +805,7 @@ mod tests {
         // Vendetta's own: one confirmation per plugin, whatever the worker's
         // core commit.
         let shipped = Tracked {
-            want: Want {
-                name: "telegram".into(),
-                source: SHIPPED.into(),
-                pinned: None,
-            },
+            want: Want::new("telegram", SHIPPED, None),
             commit: "c9".into(),
             ..tracked
         };
@@ -815,15 +817,80 @@ mod tests {
         assert!(!covered(Some(&fleet(confirmed)), &shipped));
     }
 
+    /// The coordinator and the owner are told a source without its user info,
+    /// and what they say of it covers the one the config names.
+    #[test]
+    fn a_source_is_reported_without_user_info_and_fetched_with_it() {
+        use super::super::tests::{SHOWN, WRITTEN, with_notes};
+        use vendetta_protocol::rpc::coordinator::FleetInstall;
+        let config = table(&format!(
+            "[plugins.notes]\nenabled = true\nsource = '{WRITTEN}'\n"
+        ));
+        let want = wanted(&config).wants.remove(0);
+        let refused = Want::new("notes", "https://me:invented pw@h.dev/o/r", None);
+        assert_eq!(refused.source, "…@h.dev/o/r");
+        let error = read(&refused).err().unwrap().to_string();
+        assert_eq!(error, "…@h.dev/o/r: a git URL holds no white space");
+        let mut tracked = Tracked {
+            want: want.clone(),
+            phase: Phase::Failed("no commit".into()),
+            commit: "c1".into(),
+            asks: Vec::new(),
+            retry: 0,
+        };
+        let told = reported(std::slice::from_ref(&tracked)).remove(0);
+        assert_eq!(told.source, SHOWN);
+        let fleet = FleetInstalls {
+            version: 1,
+            entries: vec![FleetInstall {
+                id: 1,
+                plugin: told.name,
+                source: told.source,
+                commit: told.commit,
+                asks: told.asks,
+                confirmed: true,
+                retry: 3,
+                workers: Vec::new(),
+            }],
+        };
+        assert!(covered(Some(&fleet), &tracked));
+        assert_eq!(retried(Some(&fleet), &tracked), Some(3));
+
+        with_notes(|path| {
+            tracked.want.name = "other".into();
+            let error = read(&tracked.want).err().unwrap().to_string();
+            assert_eq!(error, format!("{SHOWN} is plugin notes, not other"));
+            // Shared, which takes no login: fetched with the record's.
+            let shared = Want::new("notes", SHOWN, None);
+            assert!(read(&shared).is_err());
+            super::super::install(super::super::tests::reviewed(WRITTEN), path, true).unwrap();
+            assert!(read(&shared).is_ok());
+        });
+        with_record("https://me:invented-pw@git.example.test/o/old", || {
+            let Wanted {
+                installed, keeps, ..
+            } = wanted(&config);
+            assert_eq!(installed[0].source, "https://git.example.test/o/old");
+            assert_eq!(keeps[0].source, SHOWN);
+            assert_eq!(
+                keeps[0].state,
+                InstallState::Keeps {
+                    source: "https://git.example.test/o/old".into()
+                }
+            );
+        });
+        // Another login to the same repository is no other source.
+        with_record(SHOWN, || {
+            let Wanted { wants, keeps, .. } = wanted(&config);
+            assert!(wants.is_empty() && keeps.is_empty());
+        });
+    }
+
     #[test]
     fn a_failed_one_is_read_again_under_a_retry_newer_than_its_last_read() {
         use vendetta_protocol::rpc::coordinator::FleetInstall;
         let tracked = |phase: Phase, retry: u64| Tracked {
-            want: Want {
-                name: "notes".into(),
-                source: "me/notes".into(),
-                pinned: None,
-            },
+            want: Want::new("notes", "me/notes", None),
             phase,
             commit: String::new(),
             asks: Vec::new(),

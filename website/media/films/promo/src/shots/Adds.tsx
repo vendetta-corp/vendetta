@@ -130,7 +130,7 @@ const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number
   let n = 0;
   const out = 1 - ramp(frame, to - 8, to, EASE.inOut);
   return (
-    <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.14, letterSpacing: "-0.02em", color, opacity: out, whiteSpace: "nowrap", textAlign: centre ? "center" : undefined }}>
+    <div style={{ fontFamily: SANS, fontWeight: 640, fontSize: size, lineHeight: 1.14, letterSpacing: "-0.034em", color, opacity: out, whiteSpace: "nowrap", textAlign: centre ? "center" : undefined }}>
       {lines.map((line, li) => (
         <div key={li}>
           {line.split(" ").map((word, wi) => {

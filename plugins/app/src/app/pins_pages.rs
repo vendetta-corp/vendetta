@@ -362,7 +362,9 @@ pub(super) fn valid_page_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 200
         && !name.starts_with('.')
-        && !name.chars().any(|ch| ch == '/' || ch.is_control())
+        && !name
+            .chars()
+            .any(|ch| ch == '/' || ch.is_control() || wire::LINE_BREAKS.contains(&ch))
 }
 
 /// The pages folder and a page's file in it, both canonical: a regular file
@@ -558,8 +560,8 @@ pub(super) const FROM_PAGE: &str = "Sent from the Vendetta page ";
 pub(super) fn page_prompt(title: &str, path: &Path, text: &str) -> String {
     format!(
         "{FROM_PAGE}{} ({}):\n{text}",
-        serde_json::to_string(title).unwrap_or_default(),
-        path.display()
+        wire::quoted_json(title),
+        wire::single_line(&path.display().to_string())
     )
 }
 

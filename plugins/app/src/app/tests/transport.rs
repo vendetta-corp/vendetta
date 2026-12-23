@@ -390,6 +390,11 @@ fn history_shows_owner_prompts_as_written() {
             Some("Arms \"+\" core".to_owned())
         ))
     );
+    let ends: String = wire::LINE_BREAKS.iter().collect();
+    let title = format!("a{ends}b");
+    let named = page_prompt(&title, Path::new(&format!("/pages{ends}/a.html")), "x");
+    assert_eq!(named.split(wire::LINE_BREAKS).count(), 2, "{named:?}");
+    assert_eq!(owner_text(&named), Some(("x".to_owned(), Some(title))));
     let replied = format!(
         "Replied-to message from the agent (quoted context):\n\"Log it\"\n\nCurrent message:\n{page}"
     );

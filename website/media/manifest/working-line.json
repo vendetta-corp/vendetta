@@ -1,12 +1,11 @@
 {
   "slug": "working-line",
-  "kind": "clip",
+  "kind": "still",
   "surface": "iphone",
-  "src": "/media/working-line.mp4",
-  "poster": "/media/working-line.jpg",
+  "src": "/media/working-line-dark.png",
+  "srcLight": "/media/working-line-light.png",
   "width": 1206,
   "height": 2622,
-  "seconds": 9.0,
-  "alt": "On iPhone, the working line above the composer opens to the command running now and the agent's plan. Shown as a sequence of states.",
+  "alt": "The Current work sheet on iPhone: the agent's plan with two of five steps done and one in progress, and a message queued for after its turn",
   "frame": "phone"
 }

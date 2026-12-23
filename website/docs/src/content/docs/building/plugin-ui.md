@@ -73,7 +73,7 @@ A `draft` fills the first message of New agent. `forward` lists the live agents 
 
 A `row` may carry `actions`, `[{label, icon?, on, aria?}]`: its own menu, a trailing ⋯ in the iPhone and web apps, a long press on iOS too, and <kbd>a</kbd> or a right-click in the chooser.
 
-`locked: true` draws a `toggle_row`'s switch disabled with its `status` saying why, and `ask` is asked before a switch flips or an action runs.
+A `toggle_row` is a switch with `on`, or a plain row with `status`. `locked: true` draws a switch disabled with its `status` saying why, and `ask` is asked before a switch flips or an action runs.
 
 An action reaches the plugin as a `ui_call` event. `ui_take` returns the `action` and `args` as the plugin published them, with the device's `context` and the `caller`. A device names a node; it can't forge an action or its arguments.
 
