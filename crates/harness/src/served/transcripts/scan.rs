@@ -6,15 +6,19 @@ use serde_json::Value;
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    ops::ControlFlow,
     os::unix::fs::FileExt,
     path::Path,
     time::Duration,
 };
 
-use super::super::Kit;
+use super::super::{
+    Kit,
+    back::{complete_end, lines},
+};
 use super::{
-    Cursor, MAX_BATCH_IMAGE_BYTES, MAX_LINE_BYTES, MAX_MESSAGES, MAX_TEXT_BYTES, Scan,
-    complete_end, record_digest, stamp,
+    Cursor, MAX_BATCH_IMAGE_BYTES, MAX_LINE_BYTES, MAX_MESSAGES, MAX_TEXT_BYTES, Scan, place_after,
+    record_digest, stamp,
 };
 use crate::Message;
 use crate::{MAX_SCAN_BYTES, ParseContext, hash_bytes};
@@ -37,7 +41,14 @@ pub(super) fn run_boundary(provider: &Kit, value: &Value) -> Option<Option<Strin
     )
 }
 
-fn baseline_run(file: &mut File, len: u64, provider: &Kit) -> Result<Option<String>> {
+/// The run whose output the end of the transcript is in, and the place a cursor
+/// left there keeps.
+fn baseline_run(
+    file: &mut File,
+    len: u64,
+    provider: &Kit,
+    session_id: &str,
+) -> Result<(Option<String>, Option<u64>)> {
     let start = len.saturating_sub(MAX_SCAN_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(len - start));
@@ -46,6 +57,7 @@ fn baseline_run(file: &mut File, len: u64, provider: &Kit) -> Result<Option<Stri
         reader.read_until(b'\n', &mut line)?;
     }
     let mut key = None;
+    let mut place = None;
     loop {
         line.clear();
         let count = (&mut reader)
@@ -67,11 +79,12 @@ fn baseline_run(file: &mut File, len: u64, provider: &Kit) -> Result<Option<Stri
                 if final_record {
                     key = None;
                 }
+                place = place_after(provider, session_id, place, &value, hash_bytes(&line));
             }
-            Err(_) => key = None,
+            Err(_) => (key, place) = (None, None),
         }
     }
-    Ok(key)
+    Ok((key, place))
 }
 
 /// How long a transient error waits for its continuation before it is shown;
@@ -190,15 +203,39 @@ pub(super) fn links_continued(
     }
 }
 
-pub(super) fn baseline(file: &mut File, len: u64, provider: &Kit) -> Result<Scan> {
+/// Whether the conversation let the final `value`, whose record ends at
+/// `offset`, stand: it is no error the agent was continued past, and no reply
+/// sent back for its links. Only such a one is shown.
+pub(super) fn stands(
+    provider: &Kit,
+    value: &Value,
+    file: &File,
+    offset: u64,
+    end: u64,
+) -> Result<bool> {
+    Ok(!(provider.is_transient_error(value)
+        && continued(file, provider, offset, end)? == Some(true)
+        || sent_back_maybe(provider, value)
+            && links_continued(file, provider, offset, end)? == Some(true)))
+}
+
+pub(super) fn baseline(
+    file: &mut File,
+    len: u64,
+    provider: &Kit,
+    session_id: &str,
+) -> Result<Scan> {
+    let offset = complete_end(file, len)?;
+    let (schedule_run, place) = baseline_run(file, len, provider, session_id)?;
     Ok(Scan {
         messages: Vec::new(),
-        offset: complete_end(file, len)?,
+        offset,
+        place,
         text_offset: 0,
         line_hash: None,
         has_more: false,
         awaiting_user_since_ms: None,
-        schedule_run: baseline_run(file, len, provider)?,
+        schedule_run,
         claude_final: None,
         held_until_ms: None,
     })
@@ -221,6 +258,7 @@ pub(super) fn scan(
     let mut result = Scan {
         messages: Vec::new(),
         offset: cursor.offset,
+        place: cursor.place,
         text_offset: cursor.text_offset,
         line_hash: cursor.line_hash,
         has_more: false,
@@ -260,7 +298,7 @@ pub(super) fn scan(
                 "a transcript record over 16 MiB was skipped",
                 result.schedule_run.clone(),
             ));
-            result.offset += (count + rest) as u64;
+            result.pass(count + rest, None);
             continue;
         }
         if !line.ends_with(b"\n") {
@@ -280,6 +318,9 @@ pub(super) fn scan(
         }
         let value = serde_json::from_slice::<Value>(&line).ok();
         provider.validate_record(value.as_ref(), &cursor.session_id)?;
+        let mut place = value.as_ref().and_then(|value| {
+            place_after(provider, &cursor.session_id, result.place, value, line_hash)
+        });
         if let Some(value) = &value
             && let Some(uuid) = provider.final_uuid(value)
             && let Some((id, digest)) = &result.claude_final
@@ -289,7 +330,7 @@ pub(super) fn scan(
                 *digest == line_hash,
                 "Claude final UUID was reused with different content"
             );
-            result.offset += count as u64;
+            result.pass(count, place);
             continue;
         }
         match value.as_ref() {
@@ -310,7 +351,7 @@ pub(super) fn scan(
             if user {
                 result.awaiting_user_since_ms = None;
             }
-            result.offset += count as u64;
+            result.pass(count, place);
             continue;
         }
         if let Some(value) = &value
@@ -320,7 +361,7 @@ pub(super) fn scan(
             match continued(reader.get_ref().get_ref(), provider, next, len)? {
                 // The agent was continued past it; its reply follows.
                 Some(true) => {
-                    result.offset = next;
+                    result.pass(count, place);
                     continue;
                 }
                 // Wait for the continuation; an error nothing retries is shown.
@@ -342,7 +383,7 @@ pub(super) fn scan(
             match links_continued(reader.get_ref().get_ref(), provider, next, len)? {
                 // Sent back: the reply that fixes it follows.
                 Some(true) => {
-                    result.offset = next;
+                    result.pass(count, place);
                     continue;
                 }
                 None if !ended => {
@@ -365,7 +406,7 @@ pub(super) fn scan(
             )
         {
             // The owner sent this image; showing it back to them is only noise.
-            result.offset += count as u64;
+            result.pass(count, place);
             continue;
         }
         let parsed = match parse_message(
@@ -395,13 +436,14 @@ pub(super) fn scan(
                     },
                     result.schedule_run.clone(),
                 ));
-                result.offset += count as u64;
-                result.line_hash = None;
+                result.pass(count, place.filter(|place| *place == line_hash));
                 continue;
             }
             Err(error) => return Err(error),
         };
         if let Some(ParsedMessage { message, is_final }) = parsed {
+            // Read again, it would be shown twice: only it can be the place.
+            place = place.filter(|place| *place == line_hash);
             let message_len = message.text.len();
             ensure!(
                 (result.text_offset < message_len || (message_len == 0 && result.text_offset == 0))
@@ -438,8 +480,6 @@ pub(super) fn scan(
                     record_id: message.id.clone(),
                     digest: String::new(),
                     offset: result.offset,
-                    device: cursor.device,
-                    inode: cursor.inode,
                     sandbox: None,
                     peer: None,
                     worker: None,
@@ -493,9 +533,7 @@ pub(super) fn scan(
                 "Invalid message continuation cursor"
             );
         }
-        result.offset += count as u64;
-        result.text_offset = 0;
-        result.line_hash = None;
+        result.pass(count, place);
     }
     Ok(Some(result))
 }
@@ -518,35 +556,25 @@ pub(super) fn reads_owner_upload(
     if ids.is_empty() {
         return false;
     }
-    let start = offset.saturating_sub(CALL_LOOKBACK_BYTES);
-    let mut window = Vec::new();
-    let read = File::open(path).and_then(|mut file| {
-        file.seek(SeekFrom::Start(start))?;
-        file.take(offset - start).read_to_end(&mut window)
-    });
-    if read.is_err() {
+    let Ok(file) = File::open(path) else {
         return false;
-    }
-    // A window that starts mid-record drops its first, partial line.
-    let lines = window.split(|byte| *byte == b'\n');
-    let lines: Vec<&[u8]> = if start == 0 {
-        lines.collect()
-    } else {
-        lines.skip(1).collect()
     };
-    for line in lines.into_iter().rev() {
+    let mut upload = false;
+    let read = lines(&file, offset, CALL_LOOKBACK_BYTES, |_, line| {
         let Ok(record) = serde_json::from_slice::<Value>(line) else {
-            continue;
+            return ControlFlow::Continue(());
         };
         let calls = provider.call_inputs(&record);
-        if let Some((_, input)) = calls.iter().find(|(id, _)| ids.contains(id)) {
-            return ["file_path", "path"]
-                .iter()
-                .filter_map(|key| input[*key].as_str())
-                .any(|file| owner_upload(file, notifications));
-        }
-    }
-    false
+        let Some((_, input)) = calls.iter().find(|(id, _)| ids.contains(id)) else {
+            return ControlFlow::Continue(());
+        };
+        upload = ["file_path", "path"]
+            .iter()
+            .filter_map(|key| input[*key].as_str())
+            .any(|file| owner_upload(file, notifications));
+        ControlFlow::Break(())
+    });
+    read.is_ok() && upload
 }
 
 fn owner_upload(file: &str, notifications: &Path) -> bool {

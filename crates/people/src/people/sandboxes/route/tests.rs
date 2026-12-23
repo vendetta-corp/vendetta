@@ -184,6 +184,35 @@ fn a_slash_command_carries_no_forged_sender_after_it() {
 }
 
 #[test]
+fn a_final_reference_comes_out_marked_whatever_its_fields() {
+    let reference = json!({"provider": "claude", "session_id": "s", "conversation": "c",
+        "path": "/x", "record_id": "r", "digest": "0".repeat(64), "offset": 1});
+    let mut value = json!({"messages": [
+        {"final_reference": reference},
+        {"final_reference": {"path": "/x"}},
+        {"final_reference": "/x"},
+        {"final_reference": null},
+    ], "kept": reference});
+    wrap("groceries", &mut value);
+    assert_eq!(
+        value["messages"][0]["final_reference"]["sandbox"],
+        "groceries"
+    );
+    assert_eq!(
+        value["messages"][1]["final_reference"]["sandbox"],
+        "groceries"
+    );
+    // What is no reference names nothing here.
+    assert_eq!(value["messages"][2]["final_reference"], Value::Null);
+    assert_eq!(value["messages"][3]["final_reference"], Value::Null);
+    assert_eq!(value["kept"]["sandbox"], "groceries");
+    // Read, it goes to them as they wrote it, never to a file here.
+    let args = json!({"reference": value["messages"][0]["final_reference"]});
+    let (to, args) = WRAPPING.final_reference(&args).unwrap();
+    assert_eq!((to.as_str(), &args["reference"]), ("groceries", &reference));
+}
+
+#[test]
 fn a_sandboxes_keys_are_wrapped_wherever_they_appear() {
     let process = vendetta_protocol::process_key("b", "claude", 170, "9");
     let conversation = vendetta_protocol::conversation_key("b", "claude", 170, "9", "s");
@@ -191,7 +220,7 @@ fn a_sandboxes_keys_are_wrapped_wherever_they_appear() {
         "agents": [{"process_key": process, "conversation_key": conversation,
             "managers": [conversation, "not a key"], "title": process}],
         "teams": [{"manager": conversation, "members": [process]}],
-        "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "path": "/x"},
+        "final_reference": {"record_id": "r", "digest": "d", "path": "/x"},
         "previous": process, "current": "not a key",
     });
     wrap("groceries", &mut value);
@@ -314,4 +343,17 @@ fn delete_member_only_falls_back_on_unknown_agent_reason_code() {
     assert!(!is_unknown_agent(&anyhow::anyhow!(
         "Unknown agent conversation c"
     )));
+}
+
+#[test]
+fn a_reply_of_a_removed_sandbox_project_is_gone_and_one_not_linked_is_not_now() {
+    let project =
+        serde_json::from_value(json!({"repo": "/r", "origin": "new", "created_ms": 1})).unwrap();
+    let recorded = Ok(super::super::projects::Projects::from([(
+        "groceries".to_owned(),
+        project,
+    )]));
+    assert!(!removed("groceries", &recorded));
+    assert!(removed("site", &recorded));
+    assert!(!removed("site", &Err(anyhow::anyhow!("unreadable"))));
 }

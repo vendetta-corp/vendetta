@@ -219,6 +219,9 @@ pub(super) fn deliver_for_conversation(
     let mut collected = Vec::new();
     let mut local_root = None;
     let mut held_until_ms = None;
+    // More is there than one read takes: how much of it to keep, and the cursor after that.
+    let mut more = false;
+    let mut whole = (0, cursor.clone());
     for _ in 0..MAX_TRANSCRIPT_PAGES {
         heartbeat.beat();
         let resp = match worker_request(
@@ -243,6 +246,7 @@ pub(super) fn deliver_for_conversation(
         cursor = resp.cursor;
         local_root = resp.local_root;
         held_until_ms = resp.held_until_ms;
+        more = resp.has_more && !resp.reset;
         if resp.reset {
             // Cursor reset to transcript end; do not replay old entries.
             eprintln!(
@@ -251,9 +255,16 @@ pub(super) fn deliver_for_conversation(
             break;
         }
         collected.extend(resp.messages);
-        if !resp.has_more {
+        if !more {
             break;
         }
+        if !ends_within_a_message(&collected) {
+            whole = (collected.len(), cursor.clone());
+        }
+    }
+    if more {
+        collected.truncate(whole.0);
+        cursor = whole.1;
     }
 
     // Only post replies when the turn was started from a Telegram group.
@@ -270,6 +281,10 @@ pub(super) fn deliver_for_conversation(
     turn.held_until_ms = held_until_ms;
     if collected.is_empty() && (is_busy_or_waiting || turn.replied) {
         cursors.insert(key.to_owned(), cursor);
+        if more {
+            turn.read_on();
+            return;
+        }
         turn.unsettled = None;
         if !is_busy_or_waiting {
             active_turns.settle(key);
@@ -331,6 +346,8 @@ pub(super) fn deliver_for_conversation(
 
     if lost {
         active_turns.give_up(key);
+    } else if more {
+        turn.read_on();
     } else if turn.replied {
         // Without a later prompt, the next read finds it done, or still writing.
         if replies.followed {
@@ -502,12 +519,20 @@ fn listed_around(
     Ok((copies, later))
 }
 
+const PIECE: &str = "vendetta-part:";
+
+/// Whether the last of `collected` is a piece of a message whose end is not read yet.
+fn ends_within_a_message(collected: &[AgentMessage]) -> bool {
+    let last = collected.last();
+    last.is_some_and(|last| last.id.starts_with(PIECE) && last.final_reference.is_none())
+}
+
 /// The record of the final reply each collected message is, or is a piece of: one too long for
 /// one read comes in several, and only the last names it. None for a tool's images, an error, or
 /// a note of the harness.
 fn final_records(collected: &[AgentMessage]) -> Vec<Option<String>> {
     let part = |message: &AgentMessage| {
-        let rest = message.id.strip_prefix("vendetta-part:")?;
+        let rest = message.id.strip_prefix(PIECE)?;
         rest.rsplit_once(':').map(|(whole, _)| whole.to_owned())
     };
     let record = |at: usize| {

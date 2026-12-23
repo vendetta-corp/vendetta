@@ -382,8 +382,6 @@ mod tests {
             record_id: "r".into(),
             digest: "0".repeat(64),
             offset: 0,
-            device: 0,
-            inode: 0,
             sandbox: None,
             peer: None,
             worker: Some("00112233aabbccdd".into()),
@@ -401,6 +399,27 @@ mod tests {
             final_conversation(&on_sandbox),
             vendetta_protocol::worker_key("00112233aabbccdd", &inner)
         );
+    }
+
+    #[test]
+    fn a_reference_without_its_mark_is_not_the_sandbox_agents() {
+        let own = "vendetta:conversation:v1/6:claude/1:s";
+        let mut agent = crate::router::harness::agent("idle");
+        agent["provider"] = "claude".into();
+        agent["session_id"] = "s".into();
+        agent["conversation_key"] = vendetta_protocol::sandbox_key("groceries", own)
+            .unwrap()
+            .into();
+        agent["sandbox"] = serde_json::json!({"name": "groceries", "state": "running"});
+        let agent: Agent = serde_json::from_value(agent).unwrap();
+        let mut reference: vendetta_protocol::FinalReference =
+            serde_json::from_value(serde_json::json!({
+                "provider": "claude", "session_id": "s", "conversation": own, "path": "/x",
+                "record_id": "r", "digest": "0".repeat(64), "offset": 0}))
+            .unwrap();
+        assert!(!final_belongs(&reference, &agent));
+        reference.sandbox = Some("groceries".into());
+        assert!(final_belongs(&reference, &agent));
     }
 
     #[test]

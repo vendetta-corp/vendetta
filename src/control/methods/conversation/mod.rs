@@ -46,7 +46,9 @@ pub(super) const METHODS: &[Method] = &[
 
 /// What chats and the apps read beside the agent calls.
 fn read_final(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: ReadFinal = serde_json::from_value(arguments)?;
+    // What is no reference now never will be one.
+    let args: ReadFinal =
+        serde_json::from_value(arguments).map_err(vendetta_protocol::NoFinal::refused)?;
     Ok(serde_json::to_value(FinalText {
         text: transcripts::read_final(&args.reference)?,
     })?)

@@ -380,3 +380,26 @@ fn unsupported_providers_return_an_empty_supported_false_result() {
     assert!(result.messages.is_empty());
     assert!(result.cursor.is_empty());
 }
+
+#[test]
+fn another_hosts_final_is_never_opened_here() {
+    vendetta_layers_testing::serve();
+    let reference = |marker: &str, name: &str| {
+        let mut reference = json!({
+            "provider": "fixture", "session_id": "s", "conversation": "c", "path": "/x",
+            "record_id": "r", "digest": "0".repeat(64), "offset": 0});
+        reference[marker] = name.into();
+        serde_json::from_value(reference).unwrap()
+    };
+    for (marker, name, code) in [
+        ("sandbox", "groceries", "sandbox_unreachable: "),
+        ("peer", "georgi", "peer_unreachable: "),
+        ("worker", "00112233aabbccdd", "worker_unreachable: "),
+    ] {
+        let error = read_final(&reference(marker, name))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(code), "{marker}: {error}");
+        assert_eq!(NoFinal::of(&error), NoFinal::NotNow);
+    }
+}

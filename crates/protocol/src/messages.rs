@@ -22,9 +22,13 @@ impl std::fmt::Debug for MessageImage {
     }
 }
 
-/// Durable identity only: never contains assistant text or image data.
+/// Durable identity only: never contains assistant text or image data. `digest` proves
+/// the record: it covers all of it and every field above `digest`, `path` among them, so
+/// a transcript moved to another path reads as gone. Its first half is of the record
+/// alone, so one pass over a transcript can look for the records of many. `offset` is
+/// only where the record was. One an earlier build kept loads, its other fields ignored,
+/// but its digest is of another form: its reply reads as gone.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct FinalReference {
     pub provider: String,
     pub session_id: String,
@@ -33,8 +37,6 @@ pub struct FinalReference {
     pub record_id: String,
     pub digest: String,
     pub offset: u64,
-    pub device: u64,
-    pub inode: u64,
     /// The project sandbox whose transcript `path` is: the host reads it only
     /// through that sandbox, never opening `path` itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +81,49 @@ impl FinalReference {
             "Invalid final reference"
         );
         Ok(())
+    }
+}
+
+/// Why `read_final` gave no text. Its error's text says which by a code, on
+/// whichever host it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoFinal {
+    /// Its record is in its transcript no more, as far back as one is looked
+    /// for, or the transcript itself is removed or moved, or the host it was on.
+    Gone,
+    /// No reference to a reply that can be read, now or later, or one of a
+    /// conversation that is not shared with who asks.
+    Refused,
+    /// It may still be there: its host or harness is out of reach, or the
+    /// search ran out of time. Asking again later may give it.
+    NotNow,
+}
+
+impl NoFinal {
+    const GONE: &str = "final_gone";
+    const REFUSED: &str = "final_refused";
+
+    /// What `error`, the text of a failed `read_final`, says. Only a code says
+    /// that the reply is gone or refused, never a call that failed otherwise.
+    pub fn of(error: &str) -> Self {
+        error
+            .split(": ")
+            .find_map(|part| match part {
+                Self::GONE => Some(Self::Gone),
+                Self::REFUSED | "invalid" | "unsupported" => Some(Self::Refused),
+                _ => None,
+            })
+            .unwrap_or(Self::NotNow)
+    }
+
+    /// The error that a reply is gone, `why` for people.
+    pub fn gone(why: impl std::fmt::Display) -> anyhow::Error {
+        anyhow::anyhow!("{}: {why}", Self::GONE)
+    }
+
+    /// The error that a reference is refused, `why` for people.
+    pub fn refused(why: impl std::fmt::Display) -> anyhow::Error {
+        anyhow::anyhow!("{}: {why}", Self::REFUSED)
     }
 }
 
@@ -373,11 +418,35 @@ mod tests {
             record_id: "r".into(),
             digest: "0".repeat(64),
             offset: 1,
-            device: 2,
-            inode: 3,
             sandbox: None,
             peer: None,
             worker: None,
+        }
+    }
+
+    #[test]
+    fn only_a_code_says_that_a_final_is_gone_or_refused() {
+        let gone = NoFinal::gone("its record moved").to_string();
+        let refused = NoFinal::refused("no such reference").to_string();
+        for (error, why) in [
+            (gone.as_str(), NoFinal::Gone),
+            // As an error of a host's on the way here.
+            (&format!("Asking worker w: {gone}"), NoFinal::Gone),
+            (&refused, NoFinal::Refused),
+            ("invalid: unknown field `x`", NoFinal::Refused),
+            ("unsupported: x keeps no transcripts", NoFinal::Refused),
+            (
+                "harness_unavailable: the transcript could not be searched",
+                NoFinal::NotNow,
+            ),
+            (
+                "peer_unreachable: this reply is on another's",
+                NoFinal::NotNow,
+            ),
+            ("Control request read_final timed out", NoFinal::NotNow),
+            ("Permission denied (os error 13)", NoFinal::NotNow),
+        ] {
+            assert_eq!(NoFinal::of(error), why, "{error}");
         }
     }
 
@@ -389,8 +458,16 @@ mod tests {
             serde_json::json!({
                 "provider":"omp","session_id":"s","conversation":"c",
                 "path":"/tmp/transcript.jsonl","record_id":"r","digest":"0".repeat(64),
-                "offset":1,"device":2,"inode":3
+                "offset":1
             })
+        );
+        // One kept by a build that said more of its file still loads.
+        let mut kept = value;
+        kept["device"] = serde_json::json!(2);
+        kept["inode"] = serde_json::json!(3);
+        assert_eq!(
+            serde_json::from_value::<FinalReference>(kept).unwrap(),
+            reference()
         );
         reference().validate().unwrap();
         for bad in [

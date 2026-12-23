@@ -114,8 +114,12 @@ impl Harness for Echo {
             messages: vec![entry("peek")],
         }))
     }
-    fn final_text(&self, reference: &FinalReference) -> Result<String> {
-        bail!("not_found: no reply {}", reference.record_id)
+    fn final_texts(&self, references: &[FinalReference]) -> Result<Vec<Result<String, String>>> {
+        let read = |reference: &FinalReference| match reference.record_id.as_str() {
+            "none" => Err("not_found: no reply none".into()),
+            id => Ok(id.to_owned()),
+        };
+        Ok(references.iter().map(read).collect())
     }
     fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {
         if watch.digest == 0 {
@@ -711,6 +715,11 @@ fn requests_past_their_caps_are_refused_on_both_sides() {
         .unwrap_err();
     assert!(error_text(error).starts_with("invalid: more than 256 terminals"));
 
+    let error = remote
+        .final_texts(&vec![reference("r"); MAX_FINALS + 1])
+        .unwrap_err();
+    assert!(error_text(error).starts_with("invalid: more than 50 final replies"));
+
     let long_hint = format!(
         "{{\"method\":\"locate\",\"params\":{{\"session_id\":\"s\",\"hint\":\"/{}\"}}}}\n",
         "h".repeat(9 * KIB)
@@ -769,6 +778,67 @@ fn a_call_past_its_deadline_is_unavailable() {
     // Its connection is not kept: a late answer would answer the next call.
     assert!(remote.idle.is_empty());
     assert_eq!(remote.hello().unwrap().id, id());
+}
+
+fn reference(record_id: &str) -> FinalReference {
+    FinalReference {
+        provider: "echo".into(),
+        session_id: "s".into(),
+        conversation: "c".into(),
+        path: "/t".into(),
+        record_id: record_id.into(),
+        digest: "0".repeat(64),
+        offset: 0,
+        sandbox: None,
+        peer: None,
+        worker: None,
+    }
+}
+
+/// A harness whose final reply is searched for until its caller has left,
+/// telling when it began and when it ended.
+struct Searching(std::sync::Mutex<std::sync::mpsc::Sender<&'static str>>);
+
+impl Harness for Searching {
+    fn hello(&self) -> Result<Hello> {
+        echo().hello()
+    }
+    fn final_texts(&self, _references: &[FinalReference]) -> Result<Vec<Result<String, String>>> {
+        let told = self.0.lock().unwrap();
+        assert!(!caller_left());
+        told.send("searching")?;
+        while !caller_left() {
+            std::thread::yield_now();
+        }
+        told.send("ended")?;
+        bail!("nobody reads this")
+    }
+}
+
+#[test]
+fn a_search_learns_that_its_caller_has_left() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("harnesses/echo.sock");
+    let (told, hears) = std::sync::mpsc::channel();
+    let searching = Arc::new(Searching(std::sync::Mutex::new(told)));
+    serve_at(&path, searching, std::process::id()).unwrap();
+    let mut call = serde_json::to_vec(&Request::FinalTexts {
+        references: vec![reference("r")],
+    })
+    .unwrap();
+    call.push(b'\n');
+    let mut caller = UnixStream::connect(&path).unwrap();
+    caller.write_all(&call).unwrap();
+    let wait = Duration::from_secs(20);
+    assert_eq!(hears.recv_timeout(wait).unwrap(), "searching");
+    assert!(
+        hears.try_recv().is_err(),
+        "it goes on while its caller waits"
+    );
+    drop(caller);
+    assert_eq!(hears.recv_timeout(wait).unwrap(), "ended");
+    // In a call of this process's own, nobody can leave.
+    assert!(!caller_left());
 }
 
 #[test]

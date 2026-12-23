@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use vendetta_harness::wire::{self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef};
-use vendetta_protocol::{FinalReference, ProgressContent};
+use vendetta_protocol::{FinalReference, NoFinal, ProgressContent};
 
 pub use vendetta_harness::wire::{HistoryContent, Message, ToolCall};
 
@@ -412,20 +412,34 @@ pub fn read_tool_detail(
         })
 }
 
-/// The full text of one unchanged final reply.
+/// The full text of one unchanged final reply; [`NoFinal`] says why there is
+/// none.
 pub fn read_final(reference: &FinalReference) -> Result<String> {
-    anyhow::ensure!(
-        keeps_transcripts(&reference.provider),
-        "Unsupported final provider"
-    );
+    // One of a harness that is not here now may be read once it is.
+    if vendetta_base::harnesses::get(&reference.provider)
+        .is_some_and(|harness| !harness.capabilities.transcripts)
+    {
+        return Err(NoFinal::refused("Unsupported final provider"));
+    }
     // Another worker's reply: only the coordinator's route reads it, there.
     anyhow::ensure!(
         reference.worker.is_none(),
         "worker_unreachable: this reply is another worker's, read through the coordinator"
     );
-    harness_link::link(&reference.provider)?
+    // A sandbox's or a person's: only their route reads it, there.
+    anyhow::ensure!(
+        reference.sandbox.is_none(),
+        "sandbox_unreachable: this reply is in a sandbox, which cannot be reached right now"
+    );
+    anyhow::ensure!(
+        reference.peer.is_none(),
+        "peer_unreachable: this reply is on another person's Vendetta, which cannot be reached right now"
+    );
+    let mut read = harness_link::link(&reference.provider)?
         .get()
-        .final_text(reference)
+        .final_texts(std::slice::from_ref(reference))?;
+    anyhow::ensure!(read.len() == 1, "Invalid harness answer");
+    read.remove(0).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]

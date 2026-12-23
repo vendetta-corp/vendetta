@@ -81,6 +81,13 @@ pub fn closed_by_peer(error: &std::io::Error) -> bool {
     )
 }
 
+/// Whether the other end has closed the connection, or its process ended.
+pub fn closed(stream: &UnixStream) -> bool {
+    let mut fds = [PollFd::new(stream, PollFlags::IN)];
+    matches!(poll(&mut fds, Some(&Timespec::default())), Ok(1..))
+        && fds[0].revents().contains(PollFlags::HUP)
+}
+
 /// Nothing to read and not closed: a connection between calls.
 fn quiet(stream: &UnixStream) -> bool {
     let mut fds = [PollFd::new(stream, PollFlags::IN)];
@@ -100,7 +107,9 @@ mod tests {
         let ours = idle.take().expect("a quiet connection is reused");
         idle.give(ours);
         (&theirs).write_all(b"late\n").unwrap();
+        assert!(!closed(&theirs), "unread bytes are no end");
         assert!(idle.take().is_none(), "one with unasked bytes goes");
+        assert!(closed(&theirs));
         let (ours, theirs) = UnixStream::pair().unwrap();
         idle.give(ours);
         drop(theirs);

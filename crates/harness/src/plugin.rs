@@ -45,8 +45,6 @@ pub struct Capabilities {
     pub defers_baseline: bool,
     /// Reads on from the first owner input after a time (`is_user_input`).
     pub reads_since_start: bool,
-    /// Atomically rewrites earlier transcript records during a live turn.
-    pub rewrites_transcripts: bool,
     /// Moves a running agent to another model or effort with its own commands.
     pub changes_model_live: bool,
     /// Its conversations' titles come from their own metadata; a pane's comes
@@ -108,7 +106,6 @@ impl Capabilities {
             session_profiles: has(Capability::SessionProfiles),
             defers_baseline: has(Capability::DefersBaseline),
             reads_since_start: has(Capability::ReadsSinceStart),
-            rewrites_transcripts: has(Capability::RewritesTranscripts),
             changes_model_live: has(Capability::ChangesModelLive),
             conversation_titles: has(Capability::ConversationTitles),
             index_titles: has(Capability::IndexTitles),
@@ -538,11 +535,6 @@ pub trait Plugin: Send + Sync {
     }
 
     // Transcript records.
-
-    /// After a rewrite, the offset of one unchanged, already consumed record.
-    fn recover_offset(&self, _file: &mut File, _len: u64, _expected: u64) -> Result<Option<u64>> {
-        Ok(None)
-    }
 
     /// The exact blob store for transcript-referenced images.
     fn blob_root(&self, _session: &Path, _cwd: &str) -> Option<PathBuf> {

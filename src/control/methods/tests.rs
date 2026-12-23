@@ -739,6 +739,45 @@ fn deletion_transitions_validate_before_touching_the_journal() {
     );
 }
 
+/// A reply of a sandbox project or person removed since is gone, the last one's
+/// too; while the projects cannot be read, it is not now.
+#[test]
+fn a_reply_of_a_removed_project_or_person_is_gone_with_none_left() {
+    use vendetta_people::people::{peers, sandboxes};
+    use vendetta_protocol::NoFinal;
+    let (dir, mut control) = plugin_control(false);
+    let mut why = |marker: &str| {
+        let mut reference = json!({
+            "provider":"fixture","session_id":"s","conversation":"c",
+            "path":"/t.jsonl","record_id":"r","digest":"0".repeat(64),"offset":0
+        });
+        reference[marker] = json!("site");
+        let error = control
+            .call("read_final", json!({"reference":reference}))
+            .unwrap_err();
+        NoFinal::of(&format!("{error:#}"))
+    };
+    // Before the worker links any, nobody knows.
+    assert_eq!(why("sandbox"), NoFinal::NotNow);
+    assert_eq!(why("peer"), NoFinal::NotNow);
+    let links = sandboxes::link::start(None, Box::new(|_| {}));
+    peers::start(peers::Context {
+        tmux_socket: dir.path().join("no-tmux"),
+        subscribe: Arc::new(|_| (std::sync::mpsc::channel().1, Arc::default())),
+        publish: Arc::new(|_| {}),
+        prompts: Arc::default(),
+        scans: SharedScan::default(),
+    })
+    .unwrap();
+    assert!(links.all().is_empty());
+    assert_eq!(why("sandbox"), NoFinal::Gone);
+    assert_eq!(why("peer"), NoFinal::Gone);
+    let projects = vendetta_protocol_rt::state_directory().join("sandboxes");
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::write(projects.join("projects.json"), "unreadable").unwrap();
+    assert_eq!(why("sandbox"), NoFinal::NotNow);
+}
+
 #[test]
 fn final_reads_and_replacement_checks_validate_their_arguments() {
     vendetta_layers_testing::serve();
@@ -746,26 +785,39 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
     let reference = json!({
         "provider":"fixture","session_id":"s","conversation":"c",
         "path":dir.path().join("missing.jsonl"),"record_id":"r",
-        "digest":"0".repeat(64),"offset":0,"device":0,"inode":0
+        "digest":"0".repeat(64),"offset":0
     });
-    let error = control
-        .call("read_final", json!({"reference":reference}))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("Exact final transcript is unavailable"),
-        "{error}"
-    );
-    let mut invalid = reference.clone();
-    invalid["provider"] = json!("agy");
-    assert_eq!(
-        control
-            .call("read_final", json!({"reference":invalid}))
+    use vendetta_protocol::NoFinal;
+    for (provider, why) in [
+        // Its transcript is not there.
+        ("fixture", NoFinal::Gone),
+        // It keeps no transcripts.
+        (vendetta_layers_testing::STORED, NoFinal::Refused),
+        // Not here now.
+        ("agy", NoFinal::NotNow),
+    ] {
+        let mut reference = reference.clone();
+        reference["provider"] = json!(provider);
+        let error = control
+            .call("read_final", json!({"reference":reference}))
             .unwrap_err()
-            .to_string(),
-        "Unsupported final provider"
-    );
-    assert!(control.call("read_final", json!({})).is_err());
+            .to_string();
+        assert_eq!(NoFinal::of(&error), why, "{provider}: {error}");
+    }
+    // Nor will what is no reference ever be read.
+    for args in [
+        json!({}),
+        json!({"reference": null}),
+        json!({"reference": "x"}),
+        json!({"reference": {"provider": "fixture"}}),
+    ] {
+        let error = control.call("read_final", args.clone()).unwrap_err();
+        assert_eq!(
+            NoFinal::of(&format!("{error:#}")),
+            NoFinal::Refused,
+            "{args}: {error:#}"
+        );
+    }
     assert_eq!(
         control
             .call(

@@ -945,6 +945,16 @@ pub(super) fn worker_call(
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
+    if method == "fleet_final" {
+        let enrolled = |id: &str| {
+            coordinator
+                .registry
+                .records()
+                .iter()
+                .any(|worker| worker.id == id)
+        };
+        return coordinator.router.final_text(enrolled, params);
+    }
     // A worker removed from the fleet has no conversations any more; one that
     // is only not linked now is refused below.
     if method == "fleet_call"

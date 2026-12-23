@@ -27,8 +27,9 @@ use std::{
     },
     thread::JoinHandle,
 };
+use vendetta_protocol::rpc::conversation::ReadFinal;
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
+use vendetta_protocol::{Event, Frame, Hello, NoFinal, PROTOCOL, Subscribe, Topic, Welcome};
 
 fn answer(answer: impl serde::Serialize) -> Result<Value> {
     Ok(serde_json::to_value(answer)?)
@@ -54,6 +55,8 @@ pub(crate) const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// together: a sandbox's link has 16 channels, and the owner keeps the rest.
 const PERSON_CALLS: usize = 4;
 const PEOPLE_CALLS: usize = 8;
+const BUSY: &str =
+    "sandbox_busy: you have as many calls into this sandbox as one person may at once; try again";
 /// The longest `wait_for_agent` across a share, as on this host.
 const WAIT_SECONDS: u64 = 30;
 
@@ -418,7 +421,6 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
         person,
         control,
         allowed: HashMap::new(),
-        references: HashSet::new(),
         process_keys: Arc::new(Mutex::new(HashSet::new())),
         subscription: None,
         watched,
@@ -464,8 +466,6 @@ struct Session {
     control: Box<dyn Handle>,
     /// Every handle a listing gave this connection, with its keys.
     allowed: HashMap<String, Shown>,
-    /// Final references this connection was given, which `read_final` takes.
-    references: HashSet<String>,
     /// Process keys of the shared agents last listed, whose transcript
     /// events this connection hears.
     process_keys: Arc<Mutex<HashSet<String>>>,
@@ -552,6 +552,39 @@ pub(crate) fn shared_teams(shares: &Shares, person: &str, teams: &Value) -> Valu
     json!({"teams": listed, "managers": managers})
 }
 
+/// `person`'s `read_final`, `read` answering it once its conversation is
+/// checked to be shared with them now. The harness reads what a history shows
+/// and no more; why it read none is said without a word of this host's files.
+fn read_final(
+    shares: &Shares,
+    person: &str,
+    params: &Value,
+    read: impl FnOnce(Value) -> Result<Value>,
+) -> Result<Value> {
+    let ReadFinal { reference } =
+        serde_json::from_value(params.clone()).map_err(NoFinal::refused)?;
+    // Another person's or worker's reply is not this one's to give.
+    let sandbox = reference
+        .sandbox
+        .as_deref()
+        .filter(|_| reference.peer.is_none() && reference.worker.is_none())
+        .filter(|sandbox| {
+            vendetta_protocol::sandbox_key(sandbox, &reference.conversation)
+                .is_some_and(|key| shares.covering(person, &[&key]).is_some())
+        })
+        .ok_or_else(|| NoFinal::refused("this is not shared with you, or no longer"))?;
+    let _slot = SLOTS.take(sandbox, person).context(BUSY)?;
+    read(json!({ "reference": reference })).map_err(|error| {
+        match NoFinal::of(&format!("{error:#}")) {
+            NoFinal::Gone => NoFinal::gone("this reply is not there any more"),
+            NoFinal::Refused => NoFinal::refused("this is no reply that can be read"),
+            NoFinal::NotNow => {
+                anyhow::anyhow!("sandbox_unreachable: this reply cannot be read right now")
+            }
+        }
+    })
+}
+
 fn share_json(share: &Share) -> Value {
     json!({"id": share.id})
 }
@@ -611,7 +644,9 @@ impl Session {
             "prompts" => Ok(self.prompts()),
             "shares_with_me" => Ok(self.shares_with_me()),
             "leave_share" => self.leave(params),
-            "read_final" => self.read_final(params),
+            "read_final" => read_final(&self.shares(), &self.person.name, &params, |params| {
+                self.control.call("read_final", params)
+            }),
             "create_agent" => self.create(params),
             "deliver_first" => self.deliver_first(params),
             "directory" => self.take_directory(params),
@@ -932,9 +967,7 @@ impl Session {
                 vendetta_protocol::sandbox_identity(key).map(|(name, _)| name.to_owned())
             })
             .context("share_none: not a sandbox's")?;
-        let _slot = SLOTS.take(&sandbox, &self.person.name).context(
-            "sandbox_busy: you have as many calls into this sandbox as one person may at once; try again",
-        )?;
+        let _slot = SLOTS.take(&sandbox, &self.person.name).context(BUSY)?;
         // A project file's agent is started and resumed by its sharer's file
         // and the sharer alone.
         ensure!(
@@ -965,33 +998,7 @@ impl Session {
         }
         let result = self.control.call(method, params);
         self.control.speak_for(None);
-        let result = result?;
-        if method == "read_agent_messages" {
-            self.remember_references(&result);
-        }
-        Ok(result)
-    }
-
-    fn remember_references(&mut self, result: &Value) {
-        for message in result["messages"].as_array().into_iter().flatten() {
-            if let Some(reference) = message.get("final_reference").filter(|r| !r.is_null()) {
-                if self.references.len() >= 4096 {
-                    self.references.clear();
-                }
-                self.references.insert(reference.to_string());
-            }
-        }
-    }
-
-    fn read_final(&mut self, params: Value) -> Result<Value> {
-        let reference = params
-            .get("reference")
-            .context("read_final takes a reference")?;
-        ensure!(
-            self.references.contains(&reference.to_string()),
-            "share_none: a reply you were not shown"
-        );
-        self.control.call("read_final", params)
+        result
     }
 
     /// A new agent's first message from the person who started it in a
@@ -1225,6 +1232,80 @@ mod tests {
     fn conversation(sandbox: &str, session: &str) -> String {
         let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
         vendetta_protocol::sandbox_key(sandbox, &inner).unwrap()
+    }
+
+    #[test]
+    fn a_person_reads_a_final_only_while_its_conversation_is_shared_with_them() {
+        let inner =
+            |session| vendetta_protocol::serialized_key("conversation", &["claude", session]);
+        let reference = |sandbox: &str| {
+            json!({"provider": "claude", "session_id": "s", "conversation": inner("s"),
+                "path": "/t", "record_id": "r", "digest": "0".repeat(64), "offset": 0,
+                "sandbox": sandbox})
+        };
+        let mut shares = Shares::default();
+        for (project, person) in [("groceries", "ana"), ("site", "bob")] {
+            let share = Share {
+                id: project.into(),
+                project: project.into(),
+                person: person.into(),
+                created_ms: 1,
+            };
+            shares.add(share).unwrap();
+        }
+        let answered = |shares: &Shares, reference: &Value, answer: Result<Value>| {
+            let params = json!({ "reference": reference });
+            let mut asked = false;
+            let result = read_final(shares, "ana", &params, |sent| {
+                assert_eq!(sent, params);
+                asked = true;
+                answer
+            });
+            (asked, result.map_err(|error| format!("{error:#}")))
+        };
+        let text = || Ok(json!({"text": "Done"}));
+        let refused = |(asked, result): (bool, Result<Value, String>)| {
+            !asked && NoFinal::of(&result.unwrap_err()) == NoFinal::Refused
+        };
+        let groceries = reference("groceries");
+        // Shared: read, on whichever connection, whatever that one was shown.
+        assert_eq!(
+            answered(&shares, &groceries, text()),
+            (true, text().map_err(|_| String::new()))
+        );
+        // Another person's, this host's own, or what is no reference.
+        assert!(refused(answered(&shares, &reference("site"), text())));
+        let mut bare = groceries.clone();
+        bare.as_object_mut().unwrap().remove("sandbox");
+        assert!(refused(answered(&shares, &bare, text())));
+        assert!(refused(answered(
+            &shares,
+            &json!({"sandbox": "groceries"}),
+            text()
+        )));
+        // One that would be read through this person's own links.
+        for (marker, name) in [("peer", "carol"), ("worker", "00112233aabbccdd")] {
+            let mut theirs = groceries.clone();
+            theirs[marker] = json!(name);
+            assert!(refused(answered(&shares, &theirs, text())), "{marker}");
+        }
+        // Why there is none is told by its code alone.
+        for (error, why) in [
+            (NoFinal::gone("/t is moved"), NoFinal::Gone),
+            // As of one its history leaves out.
+            (NoFinal::refused("/t went on"), NoFinal::Refused),
+            (anyhow::anyhow!("/t: Permission denied"), NoFinal::NotNow),
+        ] {
+            let (asked, result) = answered(&shares, &groceries, Err(error));
+            let said = result.unwrap_err();
+            assert!(
+                asked && NoFinal::of(&said) == why && !said.contains("/t"),
+                "{said}"
+            );
+        }
+        // Taken back.
+        shares.retain(|share| share.person != "ana");
+        assert!(refused(answered(&shares, &groceries, text())));
     }
 
     #[test]

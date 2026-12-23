@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 13;
+pub const CONTRACT: u32 = 14;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -56,9 +56,11 @@ pub trait Harness: Send + Sync {
     fn peek(&self, _session: &SessionRef) -> Result<Option<Peek>> {
         unsupported("peek")
     }
-    /// The full text of one unchanged final reply.
-    fn final_text(&self, _reference: &FinalReference) -> Result<String> {
-        unsupported("final_text")
+    /// The full text of each unchanged final reply, at most [`MAX_FINALS`], in
+    /// the order asked for: one that cannot be read has its own error, which
+    /// [`vendetta_protocol::NoFinal`] tells from.
+    fn final_texts(&self, _references: &[FinalReference]) -> Result<Vec<Result<String, String>>> {
+        unsupported("final_texts")
     }
     /// Whether a prompt reached the transcript since `watch.offset`.
     fn user_input_since(&self, _watch: &InputWatch) -> Result<InputSeen> {

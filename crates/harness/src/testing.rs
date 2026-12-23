@@ -256,7 +256,8 @@ pub fn prepare_input(
 }
 
 pub fn read_final(harness: &dyn Harness, reference: &FinalReference) -> Result<String> {
-    harness.final_text(reference)
+    let mut read = harness.final_texts(std::slice::from_ref(reference))?;
+    read.remove(0).map_err(anyhow::Error::msg)
 }
 
 pub fn usage(harness: &dyn Harness, session_id: &str, hint: Option<&Path>) -> Result<Usage> {
@@ -280,6 +281,28 @@ pub fn decode_cursor(cursor: &str) -> Result<CursorFields> {
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
 }
 
+/// `cursor` as another build kept it: with the number of the file's device,
+/// which another mount has changed since, and without the record that tells
+/// its place.
+pub fn kept_cursor(cursor: &str) -> String {
+    let mut fields: serde_json::Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
+    fields["device"] = serde_json::json!(u64::MAX);
+    fields.as_object_mut().unwrap().remove("place");
+    URL_SAFE_NO_PAD.encode(fields.to_string())
+}
+
+/// `reference` as an earlier build kept it: with its file's device and inode,
+/// and a digest of another form, which no record fits any more. It loads, and
+/// reads as gone.
+pub fn kept_reference(reference: &FinalReference) -> FinalReference {
+    let mut fields = serde_json::to_value(reference).unwrap();
+    fields["device"] = serde_json::json!(u64::MAX);
+    fields["inode"] = serde_json::json!(u64::MAX);
+    fields["digest"] = serde_json::json!("0".repeat(64));
+    serde_json::from_value(fields).unwrap()
+}
+
 /// A harness's test support, in its tests' `support` module: `harness()`,
 /// [`both_ways!`] as `both!`, and the worker's reads of the harness, each
 /// asserting it is asked of `$provider`, the only harness the tests reach.
@@ -289,7 +312,9 @@ macro_rules! support {
         #[allow(unused_imports)]
         pub(super) use $crate::both_ways as both;
         #[allow(unused_imports)]
-        pub(super) use $crate::testing::{CursorFields, ProgressResult, ReadResult, decode_cursor};
+        pub(super) use $crate::testing::{
+            CursorFields, ProgressResult, ReadResult, decode_cursor, kept_cursor, kept_reference,
+        };
 
         pub(super) fn harness() -> &'static dyn $crate::Harness {
             $crate::testing::harness(&$plugin)

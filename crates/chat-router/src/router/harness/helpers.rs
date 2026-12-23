@@ -599,8 +599,6 @@ pub fn final_reference(directory: &Path, name: &str) -> vendetta_protocol::Final
         record_id: name.into(),
         digest: "0".repeat(64),
         offset: 0,
-        device: 0,
-        inode: 0,
         sandbox: None,
         peer: None,
         worker: None,

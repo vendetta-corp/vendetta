@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
+use vendetta_protocol::{Event, NoFinal, peer_identity, peer_key, sandbox_identity};
 
 /// What the peer route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -131,6 +131,9 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             let Some((person, args)) = WRAPPING.final_reference(args) else {
                 return Ok(None);
             };
+            if peers.directory().by_name(&person).is_none() {
+                return Err(NoFinal::gone("its person is not here any more"));
+            }
             let link = link_of(&peers, &person)?;
             let mut result = link.call(&peers, "read_final", args, timeout(name, &Value::Null))?;
             wrap(&person, &mut result);
@@ -908,7 +911,7 @@ mod tests {
         let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
             "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
             "members": [mine, "junk"],
-            "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "sandbox": "groceries"}});
+            "final_reference": {"record_id": "r", "digest": "d", "sandbox": "groceries"}});
         wrap("georgi", &mut value);
         assert_eq!(
             peer_identity(value["conversation_key"].as_str().unwrap()),
@@ -919,6 +922,29 @@ mod tests {
         assert!(value.get("image_refs").is_none());
         assert_eq!(value["members"].as_array().unwrap().len(), 1);
         assert_eq!(value["final_reference"]["peer"], "georgi");
+    }
+
+    #[test]
+    fn a_final_reference_comes_out_marked_whatever_its_fields() {
+        let reference = json!({"provider": "claude", "session_id": "s", "conversation": "c",
+            "path": "/x", "record_id": "r", "digest": "0".repeat(64), "offset": 1});
+        let mut value = json!({"messages": [
+            {"final_reference": reference},
+            {"final_reference": {"path": "/x"}},
+            {"final_reference": "/x"},
+            {"final_reference": null},
+        ], "kept": reference});
+        wrap("georgi", &mut value);
+        assert_eq!(value["messages"][0]["final_reference"]["peer"], "georgi");
+        assert_eq!(value["messages"][1]["final_reference"]["peer"], "georgi");
+        // What is no reference names nothing here.
+        assert_eq!(value["messages"][2]["final_reference"], Value::Null);
+        assert_eq!(value["messages"][3]["final_reference"], Value::Null);
+        assert_eq!(value["kept"]["peer"], "georgi");
+        // Read, it goes to them as they wrote it, never to a file here.
+        let args = json!({"reference": value["messages"][0]["final_reference"]});
+        let (to, args) = WRAPPING.final_reference(&args).unwrap();
+        assert_eq!((to.as_str(), &args["reference"]), ("georgi", &reference));
     }
 
     #[test]

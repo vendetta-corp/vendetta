@@ -2,6 +2,7 @@
 //! [`Plugin`]: what a harness plugin serves on its socket, and what
 //! the worker calls in its own process for a harness it runs there.
 
+mod back;
 mod calls;
 mod central;
 mod fates;
@@ -77,19 +78,9 @@ impl Kit {
         crate::session_metadata_file(self.plugin, file, id)
     }
 
-    /// A message ID for a record that carries none of its own.
-    pub(crate) fn fallback_id(&self, line_start: u64, line_hash: u64) -> String {
-        format!("{}-line-{line_start:016x}-{line_hash:016x}", self.id)
-    }
-
     /// The harness creates the transcript only after the first input.
     pub(crate) fn defers_baseline(&self) -> bool {
         self.capabilities.defers_baseline
-    }
-
-    /// The harness atomically rewrites earlier records during a live turn.
-    pub(crate) fn rewrites_transcripts(&self) -> bool {
-        self.capabilities.rewrites_transcripts
     }
 }
 
@@ -280,8 +271,8 @@ impl Harness for Served {
         )
     }
 
-    fn final_text(&self, reference: &FinalReference) -> Result<String> {
-        transcripts::read_final(self.transcripts()?, reference)
+    fn final_texts(&self, references: &[FinalReference]) -> Result<Vec<Result<String, String>>> {
+        Ok(transcripts::read_finals(self.transcripts()?, references))
     }
 
     fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {

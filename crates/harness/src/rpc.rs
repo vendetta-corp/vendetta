@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
+    cell::RefCell,
     fmt, fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
@@ -48,7 +49,7 @@ pub enum Request {
     ToolDetail(ToolRead),
     History(HistoryRead),
     Peek(SessionRef),
-    FinalText { reference: FinalReference },
+    FinalTexts { references: Vec<FinalReference> },
     UserInputSince(InputWatch),
     Usage(SessionRef),
     Titles { sessions: Vec<TitleQuery> },
@@ -100,7 +101,7 @@ impl Request {
             Self::ToolDetail(_) => "tool_detail",
             Self::History(_) => "history",
             Self::Peek(_) => "peek",
-            Self::FinalText { .. } => "final_text",
+            Self::FinalTexts { .. } => "final_texts",
             Self::UserInputSince(_) => "user_input_since",
             Self::Usage(_) => "usage",
             Self::Titles { .. } => "titles",
@@ -150,7 +151,9 @@ impl Request {
             Self::PrepareInput(_) => limits(64 * KIB, 64 * KIB, 2),
             Self::ToolDetail(_) => limits(8 * KIB, 64 * KIB, 5),
             Self::History(_) => limits(64 * KIB, MIB, 5),
-            Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
+            // Past the search for the records that moved. Each text is a MiB at
+            // most, before JSON escapes it.
+            Self::FinalTexts { .. } => limits(MIB, vendetta_protocol::MAX_FRAME, 10),
             Self::UserInputSince(_) => limits(8 * KIB, 64, 2),
             Self::Usage(_) => limits(8 * KIB, 256 * KIB, 5),
             Self::Titles { .. } => limits(MIB, MIB, 2),
@@ -198,6 +201,7 @@ impl Request {
     fn check_counts(&self) -> Result<()> {
         let (count, max, what) = match self {
             Self::Titles { sessions } => (sessions.len(), MAX_TITLES, "titles"),
+            Self::FinalTexts { references } => (references.len(), MAX_FINALS, "final replies"),
             Self::Watch { agents } => (agents.len(), MAX_WATCHED, "watched agents"),
             Self::Clients(query) => (query.clients.len(), MAX_WATCHED, "terminals"),
             Self::Commands(request) => (
@@ -301,7 +305,23 @@ pub fn serve_at(path: &Path, harness: Arc<dyn Harness>, client: u32) -> Result<(
     Ok(())
 }
 
+thread_local! {
+    /// The connection whose call this thread answers.
+    static CALLER: RefCell<Option<UnixStream>> = const { RefCell::new(None) };
+}
+
+/// Whether whoever made the call this thread answers has left: it closed the
+/// connection, as at its deadline, or ended. A long search asks it.
+pub(crate) fn caller_left() -> bool {
+    CALLER.with_borrow(|caller| {
+        caller
+            .as_ref()
+            .is_some_and(vendetta_protocol_rt::idle::closed)
+    })
+}
+
 fn connection(stream: UnixStream, harness: &dyn Harness) -> Result<()> {
+    CALLER.set(Some(stream.try_clone()?));
     stream.set_read_timeout(Some(IDLE))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream.take(0));
@@ -385,7 +405,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::ToolDetail(read) => json(harness.tool_detail(&read)?),
         Request::History(read) => json(harness.history(&read)?),
         Request::Peek(session) => json(harness.peek(&session)?),
-        Request::FinalText { reference } => json(harness.final_text(&reference)?),
+        Request::FinalTexts { references } => json(harness.final_texts(&references)?),
         Request::UserInputSince(watch) => json(harness.user_input_since(&watch)?),
         Request::Usage(session) => json(harness.usage(&session)?),
         Request::Titles { sessions } => json(harness.titles(&sessions)?),
@@ -617,9 +637,12 @@ macro_rules! by_requests {
         fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
             self.call(&Request::Peek(session.clone()))
         }
-        fn final_text(&self, reference: &FinalReference) -> Result<String> {
-            self.call(&Request::FinalText {
-                reference: reference.clone(),
+        fn final_texts(
+            &self,
+            references: &[FinalReference],
+        ) -> Result<Vec<Result<String, String>>> {
+            self.call(&Request::FinalTexts {
+                references: references.to_vec(),
             })
         }
         fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {

@@ -727,7 +727,7 @@ impl FakeWorkerState {
             "id": id, "text": text, "schedule_run": null,
             "final_reference": {
                 "provider": "claude", "session_id": "s", "conversation": "c", "path": "/t",
-                "record_id": id, "digest": "d", "offset": 0, "device": 0, "inode": 0
+                "record_id": id, "digest": "d", "offset": 0
             }
         });
         let message_fields = message.as_object_mut().unwrap();
@@ -4254,6 +4254,49 @@ const LATE: &[Ending] = &[
         t.idle();
     }),
 ];
+
+/// The agent wrote more than one read takes: a read ends within the first answer, or after it.
+/// Both come whole, in order, once each, and nothing of what the owner asked for next.
+#[test]
+fn e2e_answers_longer_than_one_read_come_whole() {
+    const ONE_READ: usize = 64;
+    for before in [ONE_READ - 1, ONE_READ - 2] {
+        let turn = Turn(one_group(fast_poll_config()));
+        turn.0
+            .bot
+            .push_update(message(1, CHATS[0], "first request", None));
+        working(&turn.0, 1);
+        turn.worker(|w| {
+            w.pages = Some(usize::MAX);
+            let steps = (0..before)
+                .map(|step| json!({"id": format!("s{step}"), "text": "", "schedule_run": null}));
+            let read = w.transcripts.entry("conv-1".into()).or_default();
+            read.extend(steps);
+            w.reply("conv-1", "m", "its end", json!({}));
+            let read = w.transcripts.get_mut("conv-1").unwrap();
+            let mut last = read.pop().unwrap();
+            last["id"] = json!("vendetta-part:bQ:9");
+            let first =
+                json!({"id": "vendetta-part:bQ:0", "text": "its start", "schedule_run": null});
+            read.extend([first, last]);
+            w.reply("conv-1", "n", ANSWER, json!({}));
+        });
+        turn.owner_prompts();
+        turn.writes(OWNERS);
+        turn.idle();
+        turn.0.wait_saved("the turn over", |s| {
+            !s.is_null() && s["active_turns"]["conv-1"].is_null()
+        });
+        given(&turn.0, 90);
+        let bot = turn.0.bot.snapshot();
+        let of_the_agent = bot.sent_messages.iter().filter_map(|m| m["text"].as_str());
+        let posted: Vec<&str> = of_the_agent
+            .filter(|text| ["its start", "its end", ANSWER, OWNERS].contains(text))
+            .collect();
+        assert_eq!(posted, ["its start", "its end", ANSWER], "{before} before");
+        assert_eq!(told_unposted(&turn.0.worker.shared.0.lock()), 0);
+    }
+}
 
 /// Runs the endings side by side. One that alerts the owner has `limit` to settle, or the grace
 /// when a later message `waits`; the others have `grace`.

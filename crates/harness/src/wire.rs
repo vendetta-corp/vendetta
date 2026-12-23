@@ -10,6 +10,9 @@ pub use vendetta_protocol::relayed::{
 };
 use vendetta_protocol::{ProgressContent, ProviderId};
 
+/// The most final replies one `final_texts` reads.
+pub const MAX_FINALS: usize = 50;
+
 /// Who answers on a harness socket.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
