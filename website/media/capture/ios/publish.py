@@ -8,9 +8,10 @@ looking at the capture). Stills are published as shot, 1206x2622, with no retouc
 corners: each is cut to the screen's rounded corners, so a frame drawn around it meets the screen."""
 import json, os, shutil, subprocess, sys
 
+from play import S
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
 MEDIA = os.path.join(SITE, "site", "public", "media")
 MANIFEST = os.path.join(SITE, "media", "manifest")
 

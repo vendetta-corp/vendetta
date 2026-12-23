@@ -76,8 +76,8 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 - Your Claude, Git, and Voice ([sharing](#sharing)). Codex, Antigravity, skills, MCP servers,
   and passwords are off until you turn them on.
 
-Then `people connect ana` gives their address, a pairing
-code, a QR, and an invite to send them. Their phone needs tailnet access to this
+Then `people connect ana` gives their address, a pairing code, a QR, and an invite to send
+them. Their phone needs tailnet access to this
 host: invite them or share the host. Messaging bots for them are not set up; add
 their own to their config.
 
@@ -159,7 +159,8 @@ you change them, from your own terminal.
 
 ## Their own Master
 
-On unless you turn it off (`people update ana --master off`). Without it, they have no Master row, no To Master, and their Telegram
+On unless you turn it off (`people update ana --master off`). Without it, they have no
+Master row, no To Master, and their Telegram
 or Discord General chat and Master schedules say there is none; they still start agents in
 their projects. Their Chats sandbox stops; their other chats there can be resumed, and
 the old Master's chat shows only in their history. `--master on` starts a new Master in
@@ -182,15 +183,20 @@ vendetta person ana service call app delete_start '{"topic": "t…"}'
 
 ## Their address
 
-`vendetta people list` gives each person's address and whether it answers. A tailnet name
-that is not live yet waits for a tailnet admin ([Tailscale](/running/plugins/#tailscale)); `people connect`
-gives a port address that works until then.
+`vendetta people list` shows each person's address:
+
+- alone: it answers.
+- **not live yet**: their tailnet name waits for a tailnet admin ([what to do in the
+  Tailscale admin console](/running/plugins/#tailscale)); `people connect` gives a port address
+  that works until then.
+- **offline**: their Vendetta is stopped or unreachable.
 
 ## Their own accounts
 
-`vendetta person ana providers connect github` prints a code and an address for them to
-open with their own GitHub account (and so for providers like it), with your `[plugins.github] client_id`, which `add` and `update` write into their config
-while your GitHub plugin runs. Its token stays in their folder and reaches only their
+Each person can have a GitHub account of their own (and providers like it) connected. Run
+`vendetta person ana providers connect github` and send them the address and code it prints:
+they enter it signed in as themselves. It uses your `[plugins.github] client_id`, which
+`add` and `update` write into their config while your GitHub plugin runs. Its token stays in their folder and reaches only their
 projects; you see only the account it is ("GitHub octocat", under their name).
 
 ## Git
@@ -211,11 +217,12 @@ project's volumes exported beside it (`NAME-DATE.volumes/*.tar`).
 Only people `add` made are touched; the record is `instances.json` in your state
 directory.
 
-## What each of you sees
+## Seeing them, and lost devices
 
-A paired device of yours can do what you can in the apps. Revoke a lost device at once:
-`vendetta app devices`, then `vendetta app revoke ID`.
+`vendetta people list` shows each person's status, address, what they have ("Claude · Git ·
+Voice · 3 more"), and how many projects, and names those that run an older build than yours.
+Revoke a lost device of yours at once: `vendetta app devices`, then `vendetta app revoke ID`.
 
-People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. Two people of one name go by their login names. You also see each person's projects and their state,
-and can start, stop, fetch, recreate, and remove them, and make new ones in their folder:
-their Vendetta does it. You never see their chats unless they share one.
+People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. Two people of one name go by their login names. You also see each person's projects and their state (`vendetta sandbox project list --person ana`),
+and can start, stop, fetch, recreate, and remove them, and make new ones in their folder
+(`vendetta sandbox … --person ana`): their Vendetta does it. You never see their chats unless they share one.

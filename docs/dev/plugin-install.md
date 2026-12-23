@@ -34,9 +34,3 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 - The worker's 2-second `tick` does work only when config file times or the bin or installs folder listings changed; other changes call `reconcile`.
 - A first-party plugin never builds at another commit than the core: a moved or dirty
   checkout is refused with the `install.sh --plugins` rerun that fixes it.
-- Every `bin` and `data` of `integrations/binaries.txt` is in exactly one group of
-  `integrations/plugins.txt` (`tests/install_plugins.py`).
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).

@@ -7,7 +7,10 @@ Commands are isim's own (wait, tap X Y, tapid ID, taptext TEXT, holdid ID S, dra
 import os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
+# One folder per checkout, as in env.sh.
+S = os.environ.get("S", os.path.expanduser(f"~/.cache/vendetta-site-ios/{os.path.basename(REPO)}"))
+os.makedirs(S, exist_ok=True)
 LIMIT = float(os.environ.get("CAPTURE_WAIT", "90"))
 ROW = re.compile(r"^( *)\S+ \((-?[\d.]+) (-?[\d.]+); (-?[\d.]+) x (-?[\d.]+)\)(.*)$")
 

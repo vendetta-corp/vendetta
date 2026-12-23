@@ -41,7 +41,7 @@ one.
 
 ## What you see
 
-A list of chats, grouped by project. Each chat is an agent: an AI assistant that works
+A list of chats, the ones that need you first. Each chat is an agent: an AI assistant that works
 on their computer. A project someone shared with you carries their name.
 
 A chat shows one of three things: the agent is working, it needs you, or it is idle.
@@ -93,8 +93,4 @@ itself.
   who shared it.
 - **Get a timer or an alarm from an agent.** An agent here can't ring your phone.
 
-To leave a shared project, ask the person who shared it to take you out.
-
-## More, if you want it
-
-**More** at the foot of the app has your history, schedules, and settings. You never need them.
+To leave a shared project, ask the person who shared it.

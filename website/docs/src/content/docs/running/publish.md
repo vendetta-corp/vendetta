@@ -52,7 +52,7 @@ The plugin serves the app port, and each [person](/running/people/)'s, with no `
 
 ### A name of its own
 
-On a tagged machine, the plugin also offers the endpoint as a Tailscale Service at its own name on port 443: `vendetta-HOST`, and `vendetta-HOST-NAME` for each person, where HOST is this host's tailnet name. A name answers only after a tailnet admin has defined its Service and approved this machine as its host. Until then devices keep the port address, and `vendetta people list` and People in the apps say what each name waits for.
+On a tagged machine, the plugin also offers the endpoint as a Tailscale Service at its own name on port 443: `vendetta-HOST`, and `vendetta-HOST-NAME` for each person, where HOST is this host's tailnet name. A name answers only after a tailnet admin has defined its Service and approved this machine as its host. Until then devices keep the port address, and `vendetta people list` says what each name waits for.
 
 When a name answers, the worker makes it the address in use: new pairing codes, QR links, page links, and web addresses carry it. The port stays served, so devices paired at it keep working. A name that stops answering goes back to the port.
 
@@ -77,7 +77,7 @@ The proxy must:
 A plugin of your own can take over the exposing job from the Tailscale plugin (the `exposes` role); see [Plugins](/running/plugins/#roles).
 
 :::caution
-`listen` must stay a loopback address; the plugin refuses anything else. Keep the public side on a network you control, such as a tailnet or a VPN. A paired device can do what you can in the apps, such as sending work to any agent.
+`listen` must stay a loopback address; the plugin refuses anything else. Keep the public side on a network you control, such as a tailnet or a VPN. A paired device can start and prompt your agents and answer their approvals, so it reaches whatever they can on this computer.
 :::
 
 ## What listens where

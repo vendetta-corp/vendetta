@@ -5,9 +5,9 @@ import path from "node:path";
 import { srcset } from "./media";
 
 const shots: Record<string, Partial<Record<string, string>>> = {
-  "See every agent by project": { ios: "screen-iphone-still", web: "screen-browser", tui: "tui-projects" },
+  "See every agent by project": { ios: "beat-company", web: "projects-layout-focus", tui: "tui-projects" },
   "Overview dashboard": { web: "still-overview", tui: "tui-overview" },
-  "Find agents that need you": { web: "overview-answer-still", tui: "tui-needs-you" },
+  "Find agents that need you": { ios: "screen-iphone-still", web: "overview-answer-still", tui: "tui-needs-you" },
   "Search agents and chats": { web: "search", tui: "tui-search" },
   "Answer an agent's question": { ios: "question-buttons-still", web: "still-question-focus", tui: "tui-chat-question" },
   "Approve or deny a permission request": { ios: "approval-still", web: "still-approval-focus", tui: "tui-chat-approval" },

@@ -62,8 +62,8 @@ On the device, open `https://workstation.example.ts.net:8743/`. The page says **
 with Vendetta**. Type the code into **Pairing code or link** and press **Pair**. The
 server is the address you opened, so there is nothing else to fill in.
 
-Your agents appear as chats, grouped by project. Open one and send it a message; the
-same prompt shows in the agent's terminal.
+Your agents appear as chats, the ones that need you first. Open one and send it a
+message; the same prompt shows in the agent's terminal.
 
 ### Pair an iPhone
 
@@ -99,8 +99,8 @@ vendetta app devices   # every paired device
 vendetta app revoke ID # disconnect one
 ```
 
-Revoke a lost device at once. A paired device of yours can do what you can do in the
-apps, including adding and removing people.
+Revoke a lost device at once. A paired device of yours can start and prompt your agents
+and answer their approvals, so it reaches whatever they can on this computer.
 ::::
 
 Next: [Run several agents and answer from your phone](/guides/several-agents/).

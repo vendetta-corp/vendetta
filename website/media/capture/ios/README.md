@@ -12,8 +12,8 @@ On a Mac, the published stills and clips:
 ```sh
 python3 worlds.py              # writes worlds/*.json
 python3 mac/mac.py build --kit # Rust kit, then the scratch app and its UI tests; plain build after app changes
-python3 shots.py --all         # every still, dark and light, into ~/.cache/vendetta-site-ios/shots
-python3 clip.py NAME...        # a clip, into ~/.cache/vendetta-site-ios/clips
+python3 shots.py --all         # every still, dark and light, into $S/shots
+python3 clip.py NAME...        # a clip, into $S/clips
 python3 publish.py --all --still  # stills into site/public/media, media/manifest, docs/images, and the README's
 ```
 
@@ -32,7 +32,7 @@ python3 website/media/capture/ios/worlds.py
 tests/slot --integration website/media/capture/ios/build.sh
 DRAFT=/tmp/ios tests/slot --integration python3 website/media/capture/ios/shots.py --all  # 1x, to look at
 DRAFT=/tmp/ios tests/slot --integration python3 website/media/capture/ios/clip.py --all   # 1x, with contact sheets
-tests/slot --integration python3 website/media/capture/ios/clip.py NAME...   # into ~/.cache/vendetta-site-ios/clips
+tests/slot --integration python3 website/media/capture/ios/clip.py NAME...   # into $S/clips
 python3 website/media/capture/ios/publish.py NAME...   # into site/public/media, with media/manifest/NAME.json
 ```
 
@@ -41,7 +41,8 @@ a JSON file whose chats, messages, pages, and media replace the test fixtures'; 
 format by example. Look at every capture before publishing it; `publish.py` holds the alt text.
 
 isim needs `~/.local/share/vendetta-ios/tools` and its web engine (`docs/dev/apps-ios-checks.md`). Everything
-is written under `~/.cache/vendetta-site-ios` (`S`).
+is written under `S`, by default `~/.cache/vendetta-site-ios/CHECKOUT`: `tests/slot` keeps captures apart
+within a checkout, the folder keeps checkouts apart.
 
 ## Files
 

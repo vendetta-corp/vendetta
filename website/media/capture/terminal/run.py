@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -648,8 +647,9 @@ def people_add(slug, person, called, cols=106, rows=48):
     """`vendetta people add`, run for real against the test's stand-ins for systemctl and tailscale."""
     sys.path.insert(0, str(W.REPO / 'tests'))
     import people_cli
-    base = Path(tempfile.mkdtemp(prefix='people-', dir=W.SCRATCH))
-    fixture = people_cli.Fixture(base, Path(shutil.which('vendetta')).resolve())
+    W.SCRATCH.mkdir(parents=True, exist_ok=True)
+    scratch = tempfile.TemporaryDirectory(prefix='people-', dir=W.SCRATCH)
+    fixture = people_cli.Fixture(Path(scratch.name), W.BINARY.resolve())
     try:
         typed = f'vendetta people add {person} --display-name {called}'
         said = fixture.run('add', person, '--display-name', called, '--tailnet-host', 'desk.example.ts.net').stdout
@@ -668,6 +668,7 @@ def people_add(slug, person, called, cols=106, rows=48):
               f'scans in the app, and the address where {called}\'s Vendetta is ready')
     finally:
         fixture.close()
+        scratch.cleanup()
 
 
 ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_chooser('still-chooser-full', 172, 46),

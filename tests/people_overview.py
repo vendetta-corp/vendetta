@@ -229,8 +229,7 @@ master = false
         assert fix['steps'][0]['url'].endswith('/admin/services/new?name=vendetta-boris'), fix
         assert '"svc:vendetta-boris"' in fix['steps'][2]['copy'], fix
         assert fix['steps'] == fixture['overview']['people'][1]['fix']['steps'], fix
-        assert fix['note'] == f'Boris can use host.example.ts.net:{ports["boris"]} until then; ' \
-            'Connect a device shows it.', fix
+        assert fix['note'] == f'Boris can use host.example.ts.net:{ports["boris"]} until then.', fix
         assert boris.get('account') is None, boris
         print('PASS an address waiting for approval: one address, and the Fix steps as a list')
 

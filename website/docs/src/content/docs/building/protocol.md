@@ -1996,8 +1996,8 @@ provider?, project?, sandbox?, person?}`; each item
 name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
 instead (visible to agents and writable, the agent's first); `ask` `{label, origin?}`, the
 label the agent's words, `origin` a fill's page; `confirm` `{hash, changes: [{title,
-detail}]}`, what confirming applies, each change in the worker's words as Settings lists
-it; `reason` the agent's words, untrusted, at most 200 characters; `command`
+detail}]}`, what confirming applies, each change in the worker's
+words; `reason` the agent's words, untrusted, at most 200 characters; `command`
 the command it runs, cut to 200 characters, in memory only. `scopes`, the first the default:
 `session` (the requesting conversation, across resumes, until deleted, 7 days at most), `once` (one call),
 `project` (every agent of its project, for `minutes`), `always` (an allow entry for the
@@ -2158,7 +2158,7 @@ These carry names, states, and counts, never a token.
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta sandbox` calls it before a sandbox starts. `{}`. |
 | `proxy_target {sandbox}` | any, on a person's worker (`vendetta sandbox` asks it) | Asks the admin over the link to make the sandbox's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the sandbox takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. |
-| `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's, else the coordinator's); every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. The worker's Settings page, Logins, shows it, with each side's Codex login. |
+| `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's, else the coordinator's); every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, codex, agy}`,
 the access token's expiry only; `codex` and `agy`, while some target gets the Codex or
@@ -2328,9 +2328,9 @@ its Service and approves its host. The plugin's words for the owner:
 - `note`: a sentence for the CLI, at most 500 characters, no control characters.
 - `fix_steps`: at most 4 `{label, detail?, url?, copy?}`: `label` at most 80
   characters, `detail` 300, both without control characters; `url` `https://` only;
-  `copy` text to copy, at most 8 KiB, newlines and tabs allowed. People's Fix
-  (`people_overview`'s `fix`) shows them in order under "Fix NAME's address" and "NAME can
-  use PORT ADDRESS until then"; without them, a step saying the name is waiting, or why
+  `copy` text to copy, at most 8 KiB, newlines and tabs allowed. `vendetta
+  people list` (`people_overview`'s `fix`) prints them in order under the person's address,
+  then "NAME can use PORT ADDRESS until then"; without them, a step saying the name is waiting, or why
   it can't be served.
 
 Vendetta's `tailscale` sends both on each `waiting` target: define `svc:NAME` with

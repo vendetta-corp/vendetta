@@ -9,7 +9,7 @@ How to find things in the apps, and how to use the web client without the mouse,
 
 ## Search in a chat
 
-Pick **Search in chat** from the chat's menu. The web client also has a button in the chat's header.
+Pick **Search in chat** from the chat's menu. In the web client there is also a button in the chat's header.
 
 - Type at least two characters. Case and accents are ignored.
 - The count reads "2 of 7", and the newest match is selected first.
@@ -23,7 +23,7 @@ Pick **Search in chat** from the chat's menu. The web client also has a button i
 
 ## Search across chats
 
-Use the search field above the chat list. It opens one search over the chats: in the web client with a keyboard, the field, <kbd>/</kbd>, and :kbd[Ctrl+K]; in the iPhone app, the field, and :kbd[Cmd+K] on a hardware keyboard. What you type carries over. With nothing typed, it lists the chats and projects you opened last first. On History and while selecting agents, the field filters the list in place, as it does on a phone in the web client.
+Press **Search** above the chat list. It opens one search over the chats, as do <kbd>/</kbd> and :kbd[Ctrl+K] in the web client, and :kbd[Cmd+K] on a hardware keyboard in the iPhone app. With nothing typed, it lists the chats and projects you opened last first. On a phone, the web client opens a field that filters the list in place, the same one it shows on History and while selecting agents.
 
 | Scope | Finds |
 | --- | --- |

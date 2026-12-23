@@ -40,9 +40,7 @@ vendetta sandbox project add --existing ~/projects/groceries  # or --new NAME, -
 ```
 
 `project add` gets the [image](#the-image) when it is missing or older than this install, clones the
-project into the sandbox's folder, creates its volumes and container, and starts it. The
-apps do the same from a project's settings ("Run in a Sandbox") and "New Sandbox
-Project". A project run in a sandbox from its only checkout here keeps its name, colour, and chats,
+project into the sandbox's folder, creates its volumes and container, and starts it. A project run in a sandbox from its only checkout here keeps its name, colour, and chats,
 as the sandbox's project. A project that keeps a checkout elsewhere stays as well, and the sandbox's
 project is named apart (`NAME-2`); agents in the sandbox start from that project. Then start agents in `groceries` as usual. Each one runs inside the sandbox.
 The project's `Agents` window gets one pane attached to the sandbox's own tmux, and
@@ -51,14 +49,14 @@ selecting an agent shows it there.
 ## Sandbox projects
 
 Which projects run in a sandbox is the worker's list, `sandboxes/projects.json` in the
-state directory, changed only through `vendetta sandbox project` and the apps:
+state directory, changed only through `vendetta sandbox project`:
 
 | Command | Does |
 |---|---|
 | `vendetta sandbox project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
 | `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
-| `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
+| `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. |
 | `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
 | `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |

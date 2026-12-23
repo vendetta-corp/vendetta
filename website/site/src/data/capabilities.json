@@ -99,11 +99,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Search field above the chat list, or Cmd+K: one search over Titles, Messages, All, and exited conversations; runs on the device"
+       "how": "Search button above the chat list, or Cmd+K: one search over Titles, Messages, All, and exited conversations; runs on the device"
       },
       "web": {
        "level": "full",
-       "how": "`/`, Ctrl+K (Cmd+K), or the list's search box: one search over Titles, Messages, All, and exited conversations"
+       "how": "`/`, Ctrl+K (Cmd+K), or the Search button above the list: one search over Titles, Messages, All, and exited conversations"
       },
       "tui": {
        "level": "full",
@@ -4794,7 +4794,7 @@
      "clients": {
       "ios": {
        "level": "partial",
-       "how": "Search field's Titles scope"
+       "how": "Search's Titles scope"
       },
       "web": {
        "level": "full",

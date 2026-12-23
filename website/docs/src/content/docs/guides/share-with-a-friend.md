@@ -43,8 +43,8 @@ account. Nothing needs `sudo` after this:
 
 ### Add each friend
 
-Give each a short lowercase name, and the name the others see. Each step prints as your
-worker runs it.
+In a shell on your host, give each a name (lowercase) and a display name (what the
+others see). It prints each step as your worker runs it:
 
 ```sh
 vendetta people add tom --display-name "Tom"
@@ -72,12 +72,12 @@ Tailscale app before they can pair.
 
 ### Send the pairing code
 
-`people add` ends with a QR code, the pairing code, and the address of their web client.
-Send them the code and the address. The code works once and expires. To make another:
-
 ```sh
 vendetta people connect tom
 ```
+
+It prints a QR code, the pairing code, and the address of their web client. Send them the
+code and the address. The code works once and expires; run it again for another.
 
 A friend with an iPhone installs the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scans the QR code or types the
@@ -85,12 +85,11 @@ code. Anyone else opens the web address in their phone's browser.
 
 ### Put the project in a sandbox
 
-Start from a folder of yours, as here, from a repository's address (`--clone URL`), or
-from nothing (`--new NAME`). The first one builds the image, which takes a few minutes.
-
 ```sh
-vendetta sandbox project add --existing ~/projects/trail-maps
+vendetta sandbox project add --existing ~/projects/trail-maps   # or --new NAME, --clone URL
 ```
+
+It prints each step. The first sandbox gets its image, which can take a few minutes.
 
 The agents work on a private clone inside the sandbox, never your checkout. Bring
 their branches into your repository with `vendetta sandbox fetch trail-maps`.
@@ -134,8 +133,8 @@ choose Vendetta, then the chat.
 - **Teams and schedules** in the project.
 - **The Claude login.** The project's agents run in your sandbox on your login, so
   your friends' prompts count against your plan's limits. Their own projects can use
-  their own Claude account: `vendetta share tom --claude --off`, then log in to it with
-  `vendetta person tom sandbox login NAME`.
+  their own Claude account: turn yours off for them
+  (`vendetta share tom --claude --off`), then log in to it with `vendetta sandbox login NAME`.
 
 Agents in a sandbox never ask for approval; the sandbox is the boundary. Share
 only a project whose agents you would let run unattended.

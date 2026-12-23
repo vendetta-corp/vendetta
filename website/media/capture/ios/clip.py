@@ -11,10 +11,9 @@ so far (plus S), for the manifest; `{id N MIN}` is a world message's ID; other l
 Output: $S/clips/<slug>.mp4, <slug>.jpg (the poster) and <slug>.json (length and marks)."""
 import glob, json, os, re, shutil, subprocess, sys, time
 
-from play import morning, perform
+from play import S, morning, perform
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
 ASSETS = os.path.join(HERE, "worlds", "assets")
 MEDIA = {"MUX_MEDIA": "file://" + ASSETS}
 DRAFT = os.environ.get("DRAFT")

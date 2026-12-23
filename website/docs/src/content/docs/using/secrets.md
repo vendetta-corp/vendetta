@@ -22,8 +22,6 @@ runs with no table; Proton Pass is turned on with its table:
 [plugins.proton-pass]
 ```
 
-`vendetta secret status` lists its vaults, and marks those agents see.
-
 It signs in with a Proton Pass token of its own; [Plugins](/running/plugins/) lists its
 settings. Any other password manager plugin is asked nothing until you confirm it with
 `vendetta secret confirm`, as below, and again whenever its command changes. Check it:
@@ -92,9 +90,8 @@ plugin can't start and you get an alert. Confirm in a terminal:
 vendetta secret confirm
 ```
 
-An agent that changed the config runs
-`vendetta secret confirm` itself: you get a card in its chat in the apps and the chooser,
-listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
+An agent that changed the config runs `vendetta secret confirm` itself: you get a card in
+its chat in the apps and the chooser, listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
 asking. Pointing a plugin at another item, naming a new one, or changing the `command`
 of a table that names one waits for you again. A coordinator's references are confirmed
 on the worker that reads them ([Coordinator](/running/coordinator/#the-coordinators-config)). A plugin reads only the references in its

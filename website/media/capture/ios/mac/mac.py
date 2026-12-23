@@ -11,8 +11,9 @@ import json, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAPTURE = os.path.dirname(HERE)
-S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
-REPO = os.path.abspath(os.path.join(CAPTURE, "..", "..", "..", ".."))
+sys.path.insert(0, CAPTURE)
+from play import REPO, S  # noqa: E402
+
 APP = os.path.join(S, "mac-app")
 DERIVED = os.path.join(S, "mac-DerivedData")
 DEVICE = "Vendetta Capture"

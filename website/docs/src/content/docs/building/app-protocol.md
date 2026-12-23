@@ -1415,9 +1415,10 @@ while they run as one plain message.
 
 ### Providers
 
-What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)):
-`vendetta providers` reads each `connections` contribution's page, and lists what each
-`new_project` contribution offers. The apps draw neither. No client names a provider.
+What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)),
+which `vendetta providers` reads: `connect` and `disconnect` each `connections`
+contribution, `items` each `new_project` one. The apps draw neither slot. No client names
+a provider.
 
 The `provider` node: `{name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
 state: {status, account?, detail?, flow?}, actions: [{id, on}], items?}`.
@@ -1478,9 +1479,6 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   newlines for a `multiline` one); nothing else reaches the plugin. `choice` is the picked choice of the node's
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
-
-The admin's Claude login, its expiry and each sandbox's and person's use of it, is the
-`claude-proxy` plugin's `settings` page (`claude-login`).
 
 ### Queue
 

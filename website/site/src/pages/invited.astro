@@ -19,7 +19,7 @@ const shots = ["still-question-focus"].filter((slug) => hasMedia(slug, Astro.url
         <p>Someone you know runs Vendetta and has added you. They sent you a pairing code, and a QR code or a web address.</p>
         <p>Their computer is private, so first your phone has to be allowed to reach it. Install the Tailscale app, sign in, and accept the invitation they sent. You do this once.</p>
         <p>On an iPhone, install Vendetta from TestFlight{TESTFLIGHT_URL ? <Fragment> (<a class="link" href={TESTFLIGHT_URL}>get the app</a>)</Fragment> : ""}, tap Scan pairing code, and point the camera at their QR code. On any other phone or a computer, open the web address and type the code. You don't install anything on a computer.</p>
-        <p>You'll see your chats, grouped by project. Type, attach a photo, or hold the mic and talk if they set up voice, and an agent on their computer does the work.</p>
+        <p>You'll see your chats, the ones that need you first. Type, attach a photo, or hold the mic and talk if they set up voice, and an agent on their computer does the work.</p>
         <p>If the code doesn't work, ask for a new one. Each code works once, within ten minutes. <a class="link" href={docs("guides/invited")}>The full guide</a></p>
       </div>
       {shots.length > 0 && <div class="stage shots">{shots.map((slug) => <Media slug={slug} />)}</div>}

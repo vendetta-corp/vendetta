@@ -8,10 +8,9 @@ In a script, `shot SLUG` saves a capture, `{id N MIN}` is the ID of a world mess
 numbers them), and other lines are play.py's commands. DRAFT=DIR saves 1x pictures there instead."""
 import os, re, subprocess, sys, time
 
-from play import morning, perform
+from play import S, morning, perform
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
 ASSETS = os.path.join(HERE, "worlds", "assets")
 MEDIA = {"MUX_MEDIA": "file://" + ASSETS}
 DRAFT = os.environ.get("DRAFT")

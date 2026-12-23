@@ -6,7 +6,7 @@ const app = Page.app; // undefined outside the Vendetta app
 const toast = Page.toast;
 const total = () => exercises().reduce((sum, ex) => sum + (ex.sets || 0), 0);
 const doneSets = () => Object.values(Page.doc.log.sets).filter((s) => s.done).length;
-// The line a Home Screen pin shows under the app's name.
+// The line that sums up the session.
 const glance = () => [Page.doc.title, `${doneSets()}/${total()} sets`].filter(Boolean).join(' · ');
 const save = () => { Page.doc.glance = glance(); Page.save(); };
 const exercises = () => Page.doc.exercises;

@@ -114,15 +114,10 @@ export default async function showcase(m: Mock) {
     given: [{ id: "s-northwind-mira", project: "northwind", person: "mira", name: "Mira", created_ms: now - 9 * 24 * hour }],
   });
 
-  // The worker's MCP gateway, the Resources page, and the Secrets page, in this world's names.
+  // The Resources page, the overview, and the apps in this world's names.
   const words = {
-    '"vendetta"': '"northwind"', "_project-vendetta": "_project-northwind", "Tools for vendetta": "Tools for northwind", "vendetta · project": "northwind · project", "token · vendetta": "token · northwind",
-    arch: "desk", bambu: "stripe", camera_snapshot: "list_refunds", get_printer_status: "get_balance", pause_print: "create_refund", "printer-cam": "sentry",
-    homelab: "ops", karakeep_search_bookmarks: "search_docs", plane_cycle: "linear_cycle", plane_workitem: "linear_issue", posthog_query: "analytics_query",
-    search_console_inspect_url: "seo_inspect_url", windmill_run_script: "run_job", weather: "calendar", "old-feed": "old-status", "tools-ana": "tools-mira", Ana: "Mira",
-    "Release notes": "Refund flow", Release: "Refund flow", "publish v1.2": "refund a test charge", "Deploy bot": "Deploy preview", Migrate: "Move invoices",
-    "Fix the login flow": "Refund flow", "Resources plugin": "Calendar sync", "Invoice export": "Invoice exports", rustc: "node", "isim-runtime": "postgres", brave: "chrome",
-    groceries: "pricing-lab", '"billing"': '"northwind-site"', '"web"': '"northwind"', '"infra"': '"northwind"', "Cloudflare deploy": "Preview deploy", "owner@example.test": "ilya@northwind.example",
+    '"vendetta"': '"northwind"', arch: "desk", "Fix the login flow": "Refund flow", "Resources plugin": "Calendar sync", "Invoice export": "Invoice exports",
+    rustc: "node", "isim-runtime": "postgres", brave: "chrome", groceries: "pricing-lab", '"billing"': '"northwind-site"',
   };
   m.custom.pageFilter = (_plugin: string, _page: string, built: J) => swapWords(built, words);
   (await m.load("resources")).resourcesRoute(new URL("http://mock/resources?on=1&variant=full&move=0"));
@@ -176,8 +171,6 @@ export default async function showcase(m: Mock) {
   m.custom.beats.unanswerable = () => (w.setUnanswerable("restarted"), "ok");
   // The agent itself is back, at rest.
   m.custom.beats.rested = () => ((w.topics.s1.state = "idle"), m.engine.emit({ type: "topic", topic: w.topics.s1 }), "ok");
-  const { fleetRequest } = await m.load("fleet");
-  m.custom.beats.fleet = () => (fleetRequest(new URL("http://mock/fleet?on&url=ws://desk.example.ts.net:8743/v1"), new Set()), "ok");
   m.custom.beats.calls = () => ((w.features.voice_conversation = true), "ok");
   m.custom.beats.elsewhere = () => t.live({ topic: "chief", from: "agent", text: "Growth picked the flat €49 plan for the test; the checkout rounding is fixed.", format: "markdown" });
 

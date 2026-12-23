@@ -61,8 +61,8 @@ paired only with the host's own app gets no pushes while the host is linked.
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 
 Each command but `shell` takes `--at WORKER` to make or manage the hosts another worker of
-the fleet makes, through the coordinator. Every host counts against
-`[vms] budget` and `min_free`.
+the fleet makes, through the coordinator. Every host counts against `[vms] budget` and
+`min_free`.
 
 A full VM host runs its sandboxes in its rootless Podman (`[sandboxes] runtime = "podman"`);
 a micro VM host runs none (`runtime = "none"`).

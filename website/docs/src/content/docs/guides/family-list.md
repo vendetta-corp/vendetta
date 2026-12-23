@@ -19,19 +19,20 @@ first.
 ::::path
 ### Add Ani
 
+In a shell on your host:
+
 ```sh
 vendetta people add ani --display-name "Ani"
+vendetta people connect ani
 ```
 
 Her phone needs to reach your host on your :term[tailnet]: invite her to it, or
 share the host with her Tailscale account.
 
-The last step prints a QR code, a code, and a web address. On her
+`connect` prints a QR code, a code, and a web address. On her
 iPhone, install the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scan the code. On any other
 phone, open the web address and type the code.
-
-Her app opens on her own chats, with a **New agent** button.
 
 ### Create the project
 
@@ -76,7 +77,8 @@ Either of you opens the chat, holds the microphone, and talks:
 
 The agent gets the transcript with the speaker's name in front, updates the list,
 and answers. Voice notes need [transcription](/using/voice/) set up on your side;
-Ani's go through yours, unless you turned **Services** off for her.
+Ani's go through yours, unless you turned it off for her
+(`vendetta share ani --voice --off`).
 
 A photo works too. From Photos on an iPhone, share a picture of a recipe to Vendetta,
 pick the chat, and add "what are we missing for this?".
@@ -141,7 +143,8 @@ keep the host on.
 
 ## Stop sharing, or remove her
 
-`vendetta share groceries --with ani --off` (`vendetta share --list` lists every share). The project's chats leave her devices at once.
+`vendetta share groceries --with ani --off` ends the share
+(`vendetta share --list` lists every one). The project's chats leave her devices at once.
 
 `vendetta people remove ani` lists what goes
 and asks you to type her name: her Vendetta, her own projects, her chats, and her
