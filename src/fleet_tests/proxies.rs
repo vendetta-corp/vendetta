@@ -656,6 +656,19 @@ fn a_login_the_coordinator_says_it_has_none_of_is_this_workers_own() {
         || (taken(&worker)["codex"] == "own").then_some(()),
     );
 
+    // Sharing says where this worker's own agents take Claude's.
+    let sharing = |worker: &Worker| {
+        let overview = worker.owner("people_overview", json!({}));
+        let login = &overview["host"]["sharing"][0]["login"];
+        (login["uses"].clone(), login["default"].clone())
+    };
+    assert_eq!(
+        sharing(&worker),
+        (json!("coordinator"), json!("coordinator"))
+    );
+    says(&worker, json!({"present": false}));
+    assert_eq!(sharing(&worker), (json!("own"), json!("own")));
+
     // Signed in there since.
     says(
         &worker,

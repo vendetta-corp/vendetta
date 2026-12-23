@@ -154,7 +154,12 @@ fn state(state: catalog::State) -> wire::SharingState {
 /// default, and whether the apps offer the choice (joined to a
 /// coordinator, or a source named).
 fn login(store: &Store, to: &To) -> wire::SharingLogin {
-    let default = crate::claude_proxy::default_login();
+    // This worker's own agents fall back to its login where the
+    // coordinator has none.
+    let default = match to {
+        To::Host => crate::proxies::host_default(vendetta_protocol::LoginProvider::Claude),
+        _ => crate::claude_proxy::default_login(),
+    };
     let named = super::resolve::claude_source(&resolve_in(store, to));
     let here = store.on(to).find_map(|what| match what {
         super::What::Claude(source) => *source,

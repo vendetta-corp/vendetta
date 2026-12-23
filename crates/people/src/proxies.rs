@@ -509,7 +509,6 @@ fn sandbox_bridge(provider: &str) -> Option<Bridge> {
 /// proxy while it runs one, but for a login the coordinator said it has none
 /// of. Before it said, as just after joining, its proxy stands for it.
 pub fn host_login(login: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login {
-    use vendetta_base::{logins::Login, settings::claude::Default};
     let store = crate::people::sharing::store::read(&vendetta_protocol_rt::state_directory())
         .unwrap_or_default();
     let items =
@@ -517,6 +516,14 @@ pub fn host_login(login: vendetta_protocol::LoginProvider) -> vendetta_base::log
     if let Some(named) = crate::people::sharing::resolve::claude_source(&items) {
         return named;
     }
+    host_default(login)
+}
+
+/// [`host_login`] while Sharing names no source.
+pub(crate) fn host_default(
+    login: vendetta_protocol::LoginProvider,
+) -> vendetta_base::logins::Login {
+    use vendetta_base::{logins::Login, settings::claude::Default};
     match crate::claude_proxy::default_setting() {
         Default::Auto if crate::claude_proxy::coordinator_has(login) == Some(false) => Login::Own,
         _ => crate::claude_proxy::default_login(),
