@@ -121,6 +121,8 @@ Added for the films (`media/films`, `media/README.md`):
   `question-elsewhere-full` (web).
 - Stills of the other worlds: `friends-chat-web`, `family-chat-web`, `company-pricing-web`, `company-overview`.
 - Terminal stills of adding a person: `people-add` (Tom), `people-add-family` (Ani).
+- Stills of one moment of four web clips, in both themes, for the home page: `overview-answer-still`,
+  `team-tree-still`, `change-diff-full-still`, `plugin-page-still`.
 - Vertical cuts, 1080×1920: `hero-vertical`, `tour-vertical`. A captioned film's manifest
   has `captions`, the path of its `.onscreen.srt`.
 

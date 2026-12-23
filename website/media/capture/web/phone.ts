@@ -57,9 +57,8 @@ const takes: Take[] = [
     alt: "An on-demand schedule on a phone: the support inbox's webhook runs it, the same agent takes each ticket, and its runs are listed under the prompt",
   },
   {
-    slug: "team-tree-web", world: "company", route: "#/",
+    slug: "team-tree-web", world: "company", route: "#/project/northwind",
     alt: "A company's agents on a phone, as a tree: the chief of staff, the leads under it, and each lead's members with their states",
-    arrange: async (page) => { await page.locator(".list-head__menu").click(); await page.getByRole("menuitem", { name: "By project" }).or(page.getByRole("menuitemradio", { name: "By project" })).first().click(); await page.waitForTimeout(500); await page.getByRole("button", { name: "Show northwind's agents" }).click(); await page.waitForTimeout(500); while (await page.locator(".sidebar .team-fold.is-collapsed").count()) await page.locator(".sidebar .team-fold.is-collapsed").first().click(); await page.getByText("Support lead").first().waitFor(); await page.waitForTimeout(500); },
   },
   {
     slug: "plugin-page-web", world: "dev", route: "#/",

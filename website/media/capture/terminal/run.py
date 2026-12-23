@@ -367,7 +367,7 @@ def chooser_compact(cols=46, rows=26):
         clip('chooser-compact', rec, cols, rows,
              'The chooser\'s compact layout in a 46-column terminal: the projects list with state counts above the '
              'activity history; the selection moves down, opens a project\'s agents, steps through them, and returns',
-             poster, pad=24)
+             poster, pad=0)
         w.close_chooser()
     finally:
         w.close()

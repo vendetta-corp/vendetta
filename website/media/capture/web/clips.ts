@@ -373,6 +373,7 @@ clips["working-line-web"] = {
 
 clips["voice-note-web"] = {
   world: "video",
+  env: { WORLD_ANSWER: "beat" },
   async run(browser, slug, v) {
     const c = await Clip.start(browser, slug, { ...v, route: "#/topic/lf1" });
     await c.run(0.3);
@@ -385,6 +386,8 @@ clips["voice-note-web"] = {
     await c.page.mouse.up();
     await c.pointer(false);
     await c.untilVisible(c.page.locator(".message--owner .transcript").last().getByText("The logo on the title card"), 10);
+    await c.run(1);
+    await beat("answer");
     await c.until(async () => (await c.page.getByRole("main").getByText("On it: the new logo").count()) > 0, 10);
     await c.run(1);
     c.hold(2.5);
@@ -421,6 +424,8 @@ clips["page-pinned-web"] = {
   world: "family",
   async run(browser, slug, v) {
     const c = await Clip.start(browser, slug, { ...v, route: "#/topic/gr1" });
+    // The page's title and its count stand under the pinned bar.
+    await c.page.locator(".chat__scroll").evaluate((e: Element) => { const card = e.querySelector(".page-card")!; e.scrollTop += card.getBoundingClientRect().top - e.getBoundingClientRect().top - 8; });
     await c.run(0.4);
     c.hold(2);
     const frame = c.page.frameLocator(".page-card iframe").first();

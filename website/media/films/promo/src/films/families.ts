@@ -39,7 +39,7 @@ export const families: FilmDef = {
       land: [16, 24],
       heroes: [
         { slab: { cap: "family-list", frame: "phone" }, w: 500, tallW: 641, label: "The home's chats on Peter's phone" },
-        { slab: { cap: "family-chat-web", frame: "browser", crop: { top: 890, h: 800 } }, w: 1060, tallW: 1000, label: "Ani asks for olive oil in a voice note" },
+        { slab: { cap: "family-chat-web", frame: "browser", crop: { top: 890, h: 800 } }, w: 1000, tallW: 1000, label: "Ani asks for olive oil in a voice note" },
       ],
     },
     // The list the agent answered with; the crash zoom lands on its rows on beat 40, and olive oil and lemons are ticked.
@@ -50,7 +50,7 @@ export const families: FilmDef = {
       // The pointer waits outside the list until the close-up, and stops before the third tick: that one is the end's.
       slab: { ...list, at: (f, cue) => (f < cue.punch ? 2 : Math.min(5.2, 2.9 + (f - cue.punch) / 30)) },
       events: { oliveOil: 122, lemons: 166 },
-      region: { x: 0, y: 0.112, w: 1, h: 0.25 },
+      region: { x: 0, y: 0.19, w: 1, h: 0.27 },
       wide: { lines: ["The agent answers", "with the list"], sub: ["A page pinned", "in the chat"] },
       close: { lines: ["Tick items", "as you shop"] },
     },

@@ -232,6 +232,20 @@ const takes: Take[] = [
   { slug: "captions-focus", world: "video", route: "#/topic/lf1", view: SMALL, alt: "A video in the viewer with its captions menu: off, the narration, or the on-screen text",
     arrange: async (page) => { await page.getByRole("button", { name: /full ?screen|expand|open/i }).first().click(); await sleep(900); await page.getByRole("dialog", { name: "Photos and videos" }).getByRole("button", { name: /^Captions/ }).click(); await sleep(700); } },
   { slug: "video-chat-focus", world: "video", route: "#/topic/lf1", view: MAIN, alt: "A video an agent sent, playing in its chat, and the sound effect it made beside it" },
+
+  // One moment of four clips, in both themes, for the home page's stage: what matters lies at the left.
+  { slug: "overview-answer-still", world: "dev", route: "#/p/dashboard/overview", view: LANES, alt: "The overview: an agent's question waits in Needs you with its three answers on the card, beside the agents that work",
+    arrange: async (page) => { await page.locator("main").getByRole("button", { name: "Redis", exact: true }).hover(); await sleep(400); } },
+  { slug: "team-tree-still", world: "company", route: "#/project/northwind", view: TALL, alt: "A company's agents as a tree: the chief of staff, three leads under it, and each lead's members with their states" },
+  { slug: "change-diff-full-still", world: "dev", route: "#/p/diff/changes", view: main(700), alt: "An agent's change as a side-by-side diff, with a question being written on one of its new lines",
+    arrange: async (page) => {
+      await page.getByRole("main").getByText("Stop session_expires racing the lease timer").click();
+      await page.getByRole("button", { name: "Mark new 47" }).click();
+      await page.getByRole("textbox", { name: "Note", exact: true }).fill("Is one tick enough on a slow CI runner?");
+      await sleep(400);
+    } },
+  { slug: "plugin-page-still", world: "dev", route: "#/", view: MAIN, alt: "A plugin's own page in the web client: the week's deploys, each with its state and how long it took",
+    arrange: async (page) => { await beat("plugin"); await page.locator(".rail").getByRole("button", { name: /^Deploys/ }).click(); await page.getByRole("main").getByText("Retry budget for outbound calls").waitFor(); await sleep(400); } },
 ];
 
 const browser = await launch();

@@ -1,0 +1,11 @@
+{
+  "slug": "team-tree-still",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/team-tree-still-dark.png",
+  "srcLight": "/media/team-tree-still-light.png",
+  "width": 1846,
+  "height": 1560,
+  "alt": "A company's agents as a tree: the chief of staff, three leads under it, and each lead's members with their states",
+  "frame": "browser"
+}

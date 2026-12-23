@@ -45,7 +45,7 @@ export const video: FilmDef = {
       hit: 20,
       // Mark is tapped and the editor opens during the wide hold; the box and its note wait for the close-up (a quarter faster than real), and stop before the seek.
       slab: { ...marks, at: (f, cue) => (f < cue.punch ? Math.min(4.7, 3.3 + f / FPS) : Math.min(MARKS.seek - 0.1, MARKS.boxed + 0.1 + ((f - cue.punch) / FPS) * 1.25)) },
-      region: { x: 0, y: 0.19, w: 1, h: 0.57 },
+      region: { x: 0, y: 0.19, w: 1, h: 0.59 },
       wide: { lines: ["Open the cut", "to mark it"] },
       close: { lines: ["Box a frame"], sub: ["Say what is wrong"] },
     },
@@ -56,7 +56,7 @@ export const video: FilmDef = {
       land: [26, 32, 38],
       heroes: [
         { slab: marks, w: 480, tallW: 620, from: 10.3, rate: 1.4, label: "Mark a stretch to cut" },
-        { slab: { cap: "cue-sheet-web", frame: "page" }, w: 480, tallW: 620, from: 6.8, rate: 1.3, label: "Rewrite a line of the narration" },
+        { slab: { cap: "cue-sheet-web", frame: "page" }, w: 480, tallW: 620, from: 7.4, rate: 1.3, label: "Rewrite a line of the narration" },
         { slab: { cap: "marks-audio", frame: "browser" }, w: 1120, tallW: 1040, from: 7.0, rate: 1.3, label: "Mark the loud moment on its waveform" },
       ],
     },

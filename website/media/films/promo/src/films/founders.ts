@@ -55,7 +55,7 @@ export const founders: FilmDef = {
       enter: "whip",
       hit: 32,
       slab: { cap: "listen-web", frame: "page", at: pin(LISTEN.player, "punch", { after: 1, min: 0.5, max: LISTEN.stopped - 0.1 }) },
-      region: { x: 0, y: 0.665, w: 1, h: 0.235 },
+      region: { x: 0, y: 0.63, w: 1, h: 0.235 },
       wide: { lines: ["Monday's report", "from the chief"] },
       close: { lines: ["Listen reads", "it aloud"] },
     },

@@ -121,6 +121,8 @@ export const launch = () =>
       "--autoplay-policy=no-user-gesture-required",
       "--hide-scrollbars",
       "--force-color-profile=srgb",
+      // A page in a chat is another site: in a process of its own its text would be drawn at 1x and stretched.
+      "--disable-site-isolation-trials",
     ],
   });
 
@@ -295,6 +297,26 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
 export interface ClipOptions extends OpenOptions {
   fps?: number;
 }
+/** Sound plays in film time: it is silent here, and its position moves with the frames, not with the slower takes. */
+function filmAudio() {
+  const at = new WeakMap<HTMLAudioElement, number>();
+  const playing = new Set<HTMLAudioElement>();
+  const proto = HTMLAudioElement.prototype as any;
+  proto.play = async function () { playing.add(this); this.dispatchEvent(new Event("play")); this.dispatchEvent(new Event("playing")); };
+  proto.pause = function () { if (playing.delete(this)) this.dispatchEvent(new Event("pause")); };
+  Object.defineProperty(proto, "paused", { get() { return !playing.has(this); } });
+  Object.defineProperty(proto, "currentTime", { get() { return at.get(this) ?? 0; }, set(s: number) { at.set(this, s); } });
+  (window as any).__audio = (dt: number) => {
+    for (const audio of [...playing]) {
+      const to = (at.get(audio) ?? 0) + dt * audio.playbackRate;
+      const end = Number.isFinite(audio.duration) ? audio.duration : Infinity;
+      at.set(audio, Math.min(to, end));
+      audio.dispatchEvent(new Event("timeupdate"));
+      if (to >= end) { playing.delete(audio); audio.dispatchEvent(new Event("ended")); }
+    }
+  };
+}
+
 /**
  * A clip recorded frame by frame: the page's clock is paused and stepped one frame
  * at a time, CSS animations and transitions with it, and each frame is a screenshot.
@@ -323,6 +345,7 @@ export class Clip {
     // A finger rests nowhere, so nothing starts hovered.
     if (!o.phone) await page.mouse.move(clip.x, clip.y);
     await page.evaluate(([x, y]: number[]) => (window as any).__pointer(x, y), [clip.x, clip.y]);
+    await page.evaluate(filmAudio);
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
     return clip;
   }
@@ -344,6 +367,7 @@ export class Clip {
           try { if (a.__t >= a.effect.getComputedTiming().endTime) a.finish(); else a.currentTime = a.__t; } catch {}
         }
       }
+      (window as any).__audio?.(dt / 1000);
     }, dt);
     const file = join(this.dir, `f${String(this.n++).padStart(5, "0")}.png`);
     await this.page.screenshot({ path: file, animations: "allow", caret: "initial", scale: "device", ...clipOf(this.o) });
