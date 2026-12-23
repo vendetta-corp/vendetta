@@ -746,7 +746,8 @@ def test_worker_to_v6_coordinator(temp: Path):
             waiting.wait(lambda: sock_path.exists() and count_tokens(sock_path) == 200,
                          'the worker did not relay through v6 coordinator', 20)
             # Its newest first, then one less each time.
-            assert seen_protocols[:3] == [8, 7, 6], seen_protocols
+            down = list(range(base.LINK_PROTOCOL, 5, -1))
+            assert seen_protocols[:len(down)] == down, seen_protocols
             assert seen_connects, 'no plain connect seen on v6 coordinator'
             print('PASS mixed: the worker falls back cleanly to an old v6 coordinator without resuming fields')
     finally:

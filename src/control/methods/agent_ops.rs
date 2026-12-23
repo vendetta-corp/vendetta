@@ -2,8 +2,8 @@
 
 use super::{
     Agent, Arc, Context, Control, Duration, Identity, Input, InputBlockReason, Pane, Path, PathBuf,
-    Result, State, Terminal, ancestors, discovery, ensure, fs, history, io, process_key,
-    recent_read, serialized_key,
+    Result, State, Terminal, ancestors, discovery, ensure, fs, history, io, process_gone,
+    process_key, recent_read, serialized_key,
 };
 use serde_json::{Value, json};
 use vendetta_agents::agents::stopping;

@@ -19,8 +19,12 @@ use serde::{Deserialize, Serialize};
 /// the command.
 pub const LINK_PROTOCOL_MIN: u32 = 6;
 pub const LINK_PROTOCOL: u32 = 8;
+/// The first whose answers carry `uncertain` and whose commands keep their
+/// request IDs.
+pub const LINK_PROTOCOL_ASKED: u32 = 8;
 
-/// A command under a request ID for a worker whose link speaks less than 8:
+/// A command under a request ID for a worker whose link speaks less than
+/// [`LINK_PROTOCOL_ASKED`]:
 /// nothing was sent.
 pub const REQUEST_ID_UNKEPT: &str = "request_id_unkept";
 

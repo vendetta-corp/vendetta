@@ -642,7 +642,7 @@ fn a_protocol_7_peer_never_gets_the_uncertain_flag_and_reads_the_channels_end() 
             let _ = to.received(Line::parse(&line).unwrap());
         }
     });
-    for (protocol, flagged) in [(LINK_PROTOCOL, true), (7, false)] {
+    for (protocol, flagged) in [(LINK_PROTOCOL, true), (LINK_PROTOCOL_ASKED - 1, false)] {
         server.set_protocol(protocol);
         let ask = |method: &str| {
             caller

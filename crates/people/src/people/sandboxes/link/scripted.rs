@@ -57,6 +57,7 @@ impl Sandboxed {
                     id,
                     result,
                     error: None,
+                    uncertain: false,
                 },
             );
         }

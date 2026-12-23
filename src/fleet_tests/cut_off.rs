@@ -72,9 +72,10 @@ impl Behind {
         self.stand_in.link(coordinator, self.answer.clone())
     }
 
-    /// Links B as a worker of link protocol 7.
+    /// Links B as a worker of the last link protocol that keeps no request IDs.
     fn link_older(&self, coordinator: &Coordinator) -> Linked {
-        self.stand_in.link_as(coordinator, 7, self.answer.clone())
+        self.stand_in
+            .link_as(coordinator, LINK_PROTOCOL_ASKED - 1, self.answer.clone())
     }
 }
 
@@ -171,8 +172,8 @@ fn a_command_cut_off_with_an_older_end_stays_uncertain_and_never_runs_again() {
     seen(&a, &agent);
     again(&ask, "older worker");
 
-    // The coordinator speaks 7.
-    coordinator_speaks(&a, 7);
+    // An older coordinator.
+    coordinator_speaks(&a, LINK_PROTOCOL_ASKED - 1);
     let ask = json!({"id": id, "text": "older coordinator", "request_id": "turn-2"});
     let error = behind.cut_off(linked, &a, "send_message", &ask);
     assert!(uncertain(&error), "read as a refusal: {error:#}");
@@ -188,7 +189,7 @@ fn a_command_cut_off_with_an_older_end_stays_uncertain_and_never_runs_again() {
     assert!(uncertain(&error), "read as a refusal: {error:#}");
     let _linked = behind.link(&coordinator);
     seen(&a, &agent);
-    coordinator_speaks(&a, 7);
+    coordinator_speaks(&a, LINK_PROTOCOL_ASKED - 1);
     again(&ask, "rolled back");
     // And back: its first result.
     coordinator_speaks(&a, LINK_PROTOCOL);

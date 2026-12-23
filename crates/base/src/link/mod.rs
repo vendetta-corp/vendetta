@@ -34,7 +34,10 @@ use std::{
     time::Duration,
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
-use vendetta_protocol::{Event, Failed, Frame, rpc::coordinator::LINK_PROTOCOL};
+use vendetta_protocol::{
+    Event, Failed, Frame,
+    rpc::coordinator::{LINK_PROTOCOL, LINK_PROTOCOL_ASKED},
+};
 use vendetta_protocol_rt::Uncertain;
 use wire::{Line, Own};
 
@@ -179,7 +182,7 @@ impl Link {
     /// Whether the peer reads an answer's `uncertain`, and takes the request
     /// IDs passed on to it.
     pub fn tells_outcomes(&self) -> bool {
-        self.protocol.load(Ordering::Acquire) >= 8
+        self.protocol.load(Ordering::Acquire) >= LINK_PROTOCOL_ASKED
     }
 
     /// Readable whenever a line is queued, until the next [`Driver::pass`].

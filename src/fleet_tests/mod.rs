@@ -44,7 +44,9 @@ use vendetta_base::link::{
 };
 use vendetta_coordinator::coordinator::{client, serve};
 use vendetta_instance::Instance;
-use vendetta_protocol::rpc::coordinator::{Join, Joined, LINK_PROTOCOL, LinkHello};
+use vendetta_protocol::rpc::coordinator::{
+    Join, Joined, LINK_PROTOCOL, LINK_PROTOCOL_ASKED, LinkHello,
+};
 
 /// How long a wait for something the fleet does takes at most.
 pub(crate) const WAIT: Duration = Duration::from_secs(20);
