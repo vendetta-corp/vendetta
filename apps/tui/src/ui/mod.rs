@@ -1033,7 +1033,10 @@ impl App {
             return true;
         }
         match self.focus {
-            Focus::History => self.selected_history().is_some_and(|entry| !entry.exited),
+            // An ended conversation has none, but for why its sandbox does not run.
+            Focus::History => self
+                .selected_history()
+                .is_some_and(|entry| !entry.exited || self.ended_header().is_some()),
             Focus::Tree => self.rows.get(self.selected).is_some_and(|row| {
                 row.kind != Kind::Session
                     && row_agents(row, &self.panes, &self.unplaced)

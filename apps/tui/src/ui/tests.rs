@@ -5493,20 +5493,27 @@ fn an_ended_conversation_says_why_its_sandbox_stopped_and_what_starts_it_again()
         entry.exited = true;
         app.update_history(vec![entry]);
         app.focus = Focus::History;
-        app.rebuild();
-        let screen = rendered(&mut app, 200, 36);
-        assert!(screen.contains("Sandbox task 160"), "{screen}");
-        assert!(screen.contains(reads), "{state}: {screen}");
+        // The projects view, the default, shows it too.
+        for layout in [
+            crate::chooser_layout::Layout::default(),
+            crate::chooser_layout::Layout::tree(),
+        ] {
+            app.config.layout = layout;
+            app.rebuild();
+            let screen = rendered(&mut app, 200, 36);
+            assert!(screen.contains("Sandbox task 160"), "{screen}");
+            assert!(screen.contains(reads), "{state}: {screen}");
+            assert_eq!(
+                screen.contains("starts it again"),
+                starts,
+                "{state}: {screen}"
+            );
+        }
         for (query, found) in [("lab", 1), ("garage", 0)] {
             app.query = query.into();
             app.rebuild();
             assert_eq!(app.history_rows.len(), found, "{query}");
         }
-        assert_eq!(
-            screen.contains("starts it again"),
-            starts,
-            "{state}: {screen}"
-        );
     }
 }
 

@@ -213,7 +213,7 @@ impl App {
 
     /// The same of an ended conversation whose sandbox does not run, and that
     /// opening it starts a stopped one.
-    fn ended_header(&self) -> Option<String> {
+    pub(in crate::ui) fn ended_header(&self) -> Option<String> {
         let entry = self.selected_entry().filter(|entry| entry.exited)?;
         let sandbox = self
             .sandbox(entry.pid)
