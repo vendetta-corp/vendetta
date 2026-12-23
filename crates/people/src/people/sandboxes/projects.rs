@@ -109,6 +109,17 @@ pub fn update<T>(state: &Path, change: impl FnOnce(&mut Projects) -> Result<T>) 
     Ok(result)
 }
 
+/// All sandbox `name` holds is about to go: made again under its name it is
+/// another sandbox, which its record's time says. No record, nothing to say.
+pub fn renew(state: &Path, name: &str, now_ms: i64) -> Result<()> {
+    update(state, |projects| {
+        if let Some(entry) = projects.get_mut(name) {
+            entry.created_ms = now_ms.max(entry.created_ms + 1);
+        }
+        Ok(())
+    })
+}
+
 /// The settings' projects, as sandboxes are made from them.
 pub(crate) fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
     projects
@@ -173,6 +184,13 @@ mod tests {
         .unwrap();
         let read_back = read(&state).unwrap();
         assert_eq!(read_back["groceries"].origin, Origin::New);
+        // Emptied, it is another one, also when the clock stepped back since.
+        for (now_ms, created_ms) in [(5, 5), (3, 6)] {
+            renew(&state, "groceries", now_ms).unwrap();
+            assert_eq!(read(&state).unwrap()["groceries"].created_ms, created_ms);
+        }
+        renew(&state, "gone", 9).unwrap();
+        assert!(!read(&state).unwrap().contains_key("gone"));
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&state.join("sandboxes")), 0o700);
         assert_eq!(mode(&state.join("sandboxes/projects.json")), 0o600);
