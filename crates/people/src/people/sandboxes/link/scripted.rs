@@ -222,7 +222,7 @@ fn a_linked_sandbox_runs_once_its_agents_are_read_and_its_refusals_reach_the_cal
     ]);
     running(&linked);
     let (agents, _) = linked.link.agents_and_teams();
-    assert_eq!(agents, [agent]);
+    assert_eq!(*agents, [agent]);
     wait("its teams", || !linked.link.agents_and_teams().1.is_empty());
     assert!(linked.link.history_read());
     // Subscribed on the event channel to every topic a sandbox has.
