@@ -1515,6 +1515,24 @@ needs = "bwrap and sshd"
 note = "The clone of a sandbox that mounts nothing, while calls to its host fail: never made over, never purged unread, each cut-off step finished by the next command. The CLI alone, no worker."
 
 [[test]]
+run = "python3 tests/sandbox_push.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/images.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_push.py", "tests/sandbox_clone_safety.py"]
+before = ["itest"]
+needs = "bwrap and sshd"
+note = "A host whose runtime pulls its images, on the fake provisioner: pushed to a folder that stands for the registry, named by reference, a refused push changing nothing, no image call or copy crossing. The CLI alone, no worker."
+
+[[test]]
+run = "python3 tests/sandbox_registry.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/images.rs", "crates/provision/src/oci.rs", "plugins/provision-podman/**", "plugins/provision-docker/**", "tests/sandbox_registry.py", "tests/sandbox_push.py"]
+before = ["itest"]
+needs = "Podman (Docker with --runtime docker, by hand), bwrap and sshd"
+exclusive = "container-runtime"  # a registry in the user's own storage
+dirs = "real"  # rootless Podman
+note = "A real push to a throwaway registry that asks for a login, on a port the runtime picks: refused without one and the sandbox runs on, there with one, the login in no output or record."
+
+[[test]]
 run = "python3 tests/attach_pane_install.py"
 tier = "nightly"
 paths = ["crates/people/src/people/sandboxes/attach.rs", "src/worker/notifications.rs", "tests/attach_pane_install.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
