@@ -32,5 +32,4 @@ guide: docs/plugins.md, "Proton Pass".
 
 ## Validation
 
-`cargo test -p vendetta-proton-pass`. `tests/proton_pass_e2e.py` runs at Deploy, not in the
-gate: run it by hand when you change this.
+`cargo test -p vendetta-proton-pass`; `tests/proton_pass_e2e.py`.

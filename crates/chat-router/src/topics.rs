@@ -364,6 +364,9 @@ impl Router {
             self.save()?;
             return self.adopt(agent, master);
         }
+        if revived.is_none() && exact.is_none() && self.waits_as_other_form(agent) {
+            return Ok(());
+        }
         // Two such topics where the older already holds the key listed now: the
         // newer, made while the relay named it the other way, goes, keeping
         // that other form, which no listing names now.
@@ -728,22 +731,162 @@ impl Router {
 
     /// Whether topic `index` holds `agent`'s conversation under another form of its key.
     fn other_form_of(&self, agent: &Agent, index: usize) -> bool {
-        self.usable_for(agent, index)
-            && self.state.topics[index].conversation_key != agent.conversation_key
+        self.usable_for(agent, index) && self.names_otherwise(agent, index)
+    }
+
+    /// Whether a topic with something uncertain holds `agent`'s conversation
+    /// under another form of its key: it takes this one once that is settled.
+    fn waits_as_other_form(&self, agent: &Agent) -> bool {
+        self.state.topics.iter().enumerate().any(|(index, topic)| {
+            !topic.deleted
+                && !topic.superseded
+                && topic.pending.is_some()
+                && topic.provider == agent.provider
+                && self.names_otherwise(agent, index)
+        })
+    }
+
+    fn names_otherwise(&self, agent: &Agent, index: usize) -> bool {
+        self.state.topics[index].conversation_key != agent.conversation_key
             && self.topic_fleet_form(index)
                 == fleet_form(&agent.conversation_key, self.fleet_id.as_deref())
     }
 
-    /// Topic `index` now goes by `key`: what it keeps by its key follows, and
-    /// what was kept in memory by its old key goes.
+    /// Each topic goes by its keys as the worker the coordinator's app is
+    /// relayed through names them now. Asked by the plain key of the worker a
+    /// topic was bound on, another would answer from its own history and
+    /// processes: that an agent it never ran has exited, or that nothing is
+    /// known of it. A worker's own endpoint has only its own by plain keys,
+    /// whatever id its coordinator gave it.
+    pub(super) fn follow_relay(&mut self, agents: &[Agent]) -> Result<()> {
+        let open = |topic: &Topic| !topic.deleted && !topic.superseded;
+        let listed = |key: &str| agents.iter().any(|agent| agent.conversation_key == key);
+        let relayed = self.transport.capabilities().away_from_worker;
+        // A topic listed plainly is the relay's own; one bound plainly that the
+        // listing does not name may be another worker's by now.
+        let unsure = relayed
+            && (self.fleet_id.is_none()
+                || self.state.topics.iter().any(|topic| {
+                    open(topic)
+                        && topic.worker.is_some()
+                        && if listed(&topic.conversation_key) {
+                            topic.worker != self.fleet_id
+                        } else {
+                            !topic.closed || topic.pending.is_some()
+                        }
+                }));
+        if unsure {
+            self.learn_fleet();
+        }
+        let Some(here) = self.fleet_id.clone() else {
+            return Ok(());
+        };
+        let mut result = Ok(());
+        let mut moved = false;
+        for index in 0..self.state.topics.len() {
+            let topic = &self.state.topics[index];
+            if !open(topic) {
+                continue;
+            }
+            let full = fleet_form(&topic.conversation_key, topic.worker.as_deref());
+            if !relayed || (listed(&topic.conversation_key) && !listed(&full)) {
+                // Its own under an id it had in another fleet, or before it joined again.
+                if topic.worker.as_ref().is_some_and(|worker| *worker != here) {
+                    self.state.topics[index].worker = Some(here.clone());
+                    moved = true;
+                }
+                continue;
+            }
+            let key = match vendetta_protocol::worker_identity(&full) {
+                Some((worker, own)) if worker == here => own.to_owned(),
+                _ => full,
+            };
+            if key == topic.conversation_key {
+                continue;
+            }
+            let other = self
+                .state
+                .topics
+                .iter()
+                .position(|other| open(other) && other.conversation_key == key);
+            // Two topics of one conversation become the older one, as when its
+            // agent is listed (`adopt`), once neither has anything uncertain.
+            if let Some(other) = other {
+                let twin = &self.state.topics[other];
+                if topic.pending.is_some()
+                    || twin.pending.is_some()
+                    || topic.provider != twin.provider
+                {
+                    continue;
+                }
+                let own = topic.conversation_key.clone();
+                if let Err(error) = self.retire_duplicate(index.max(other), own) {
+                    result = result.and(Err(error));
+                    continue;
+                }
+                moved = true;
+                // What its agent wrote to the deleted chat it has still to
+                // read, even one closed before: closed again once it has.
+                let worker = self.own_worker(&key);
+                let kept = &mut self.state.topics[index.min(other)];
+                kept.closed = false;
+                kept.closing = false;
+                if other < index {
+                    kept.worker = worker;
+                    continue;
+                }
+            }
+            self.rekey(index, &key);
+            moved = true;
+        }
+        if moved {
+            self.state.drop_retired_twins();
+            self.save()?;
+        }
+        result
+    }
+
+    /// Whether topic `index` still goes by the plain key of a worker that the
+    /// coordinator's app is not known to be relayed through now: what the
+    /// relay answers by that key says nothing about the topic's agent.
+    pub(super) fn elsewhere(&self, index: usize) -> bool {
+        let topic = &self.state.topics[index];
+        self.transport.capabilities().away_from_worker
+            && topic.worker.is_some()
+            && topic.worker != self.fleet_id
+            && vendetta_protocol::worker_identity(&topic.conversation_key).is_none()
+    }
+
+    /// Topic `index` now goes by `key`: what it keeps by its keys follows, what
+    /// waits in memory too, and what was read by its old key goes.
     fn rekey(&mut self, index: usize, key: &str) {
         let worker = self.own_worker(key);
         let topic = &mut self.state.topics[index];
         let old = std::mem::replace(&mut topic.conversation_key, key.to_owned());
         topic.worker = worker;
-        // A provisional identity's conversation is its process.
-        if !topic.session_known {
-            key.clone_into(&mut topic.process_key);
+        let process = same_form(&topic.process_key, key);
+        let before = std::mem::replace(&mut topic.process_key, process.clone());
+        if let Some(since) = self.restarts.remove(&before) {
+            self.restarts.insert(process, since);
+        }
+        if let Some(Pending::Resume {
+            previous_process, ..
+        }) = &mut topic.pending
+        {
+            *previous_process = same_form(previous_process, key);
+        }
+        if let Some(running) = &mut topic.running {
+            running.process_key = same_form(&running.process_key, key);
+        }
+        // What it asks is still the same agent's: its cards stay.
+        for menu in &mut topic.approvals {
+            menu.process_key = same_form(&menu.process_key, key);
+        }
+        if let Some(dialog) = &mut topic.dialog {
+            dialog.process_key = same_form(&dialog.process_key, key);
+        }
+        if let Some(control) = &mut topic.control {
+            control.process_key = same_form(&control.process_key, key);
         }
         topic.final_reference = topic
             .final_reference
@@ -753,28 +896,7 @@ impl Router {
             self.state.rekey_idle_records(&destination, &old, key);
             self.state.rekey_launch(&destination, &old, key);
         }
-        // What waits for its agent, and the dialog it waits on, go on.
-        if let Some(held) = self.held_prompts.remove(&old) {
-            self.held_prompts.insert(key.to_owned(), held);
-        }
-        for send in self.spoken.iter_mut().filter(|send| send.key == old) {
-            key.clone_into(&mut send.key);
-        }
-        for send in self.sending.iter_mut().filter(|send| send.key == old) {
-            key.clone_into(&mut send.key);
-        }
-        if let Some(dialog) = self.dialogs.remove(&old) {
-            self.dialogs.insert(key.to_owned(), dialog);
-        }
-        if let Some(dialog) = self.left_dialogs.remove(&old) {
-            self.left_dialogs.insert(key.to_owned(), dialog);
-        }
-        if let Some(since) = self.unread_held.remove(&old) {
-            self.unread_held.insert(key.to_owned(), since);
-        }
-        if self.screen_held.remove(&old) {
-            self.screen_held.insert(key.to_owned());
-        }
+        self.rekey_waiting(&old, key);
         self.handles.remove(&old);
         self.synced_titles.remove(&old);
         self.archived_names.remove(&old);
@@ -1409,6 +1531,9 @@ impl Router {
     /// Closes the topic of an agent no longer listed, once every reply it wrote
     /// is sent; false while one is not.
     pub(super) fn archive(&mut self, index: usize) -> Result<bool> {
+        if self.elsewhere(index) {
+            return Ok(false);
+        }
         let key = self.state.topics[index].conversation_key.clone();
         // A name the owner gave the exited conversation retitles its topic.
         let owner = self.owner_name(&key);
@@ -1498,6 +1623,14 @@ impl Router {
         self.live_text.remove(&key);
         Ok(true)
     }
+}
+
+/// `process`, a process key, in the form its conversation's key `key` has:
+/// wrapped with the worker that one names, or plain.
+pub(super) fn same_form(process: &str, key: &str) -> String {
+    let own = vendetta_protocol::worker_identity(process).map_or(process, |(_, own)| own);
+    let worker = vendetta_protocol::worker_identity(key).map(|(worker, _)| worker);
+    fleet_form(own, worker)
 }
 
 /// `key` as every endpoint of the fleet names it: wrapped with `worker`, the

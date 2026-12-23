@@ -108,6 +108,16 @@ pub(super) struct Deferred {
 }
 
 impl Router {
+    /// The conversation and process each album being collected, and each
+    /// message behind one, was sent to.
+    pub(super) fn album_targets(&mut self) -> impl Iterator<Item = &mut Option<(String, String)>> {
+        let behind = self.deferred_inputs.iter_mut();
+        self.albums
+            .iter_mut()
+            .map(|album| &mut album.target)
+            .chain(behind.map(|input| &mut input.update.album_target))
+    }
+
     fn album_binding(&mut self, destination: &Destination) -> Result<Option<(String, String)>> {
         if let Some(topic) = self
             .state

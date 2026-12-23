@@ -23,5 +23,4 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Validation
 
-Integration tests (`tests/tailscale.py`, on stand-ins, never the real tailnet) run at Deploy,
-not in the gate: run them by hand when you change this.
+`tests/tailscale.py`, on stand-ins: never test on the real tailnet.

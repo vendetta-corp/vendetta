@@ -186,7 +186,7 @@ impl Router {
         else {
             return done(self.rejected_input(update, Refusal::NotReady, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears."));
         };
-        if self.local_deletions.contains(&key) {
+        if self.deletion_asked(index) {
             return done(self.rejected_input(update, Refusal::Deleting, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt."));
         }
         if recovery::quarantined_create(&self.state.topics[index]) {

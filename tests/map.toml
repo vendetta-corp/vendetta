@@ -795,7 +795,7 @@ paths = ["web/src/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-orde
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run test"
 before = ["web"]
-note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one at Deploy."
+note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one nightly."
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
