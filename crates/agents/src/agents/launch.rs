@@ -321,46 +321,140 @@ pub fn rechoose(
     choice: &crate::agents::harnesses::Choice,
 ) -> Result<bool> {
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
-    let mut paths = vec![process_launch_path(server, pane_pid, pane_start)?];
-    if safe_session_id(session) {
-        paths.push(conversation_launch_path(provider, session)?);
-    }
     let mut changed = false;
-    for path in paths {
-        let Some(mut saved) = read_private_json::<SavedLaunch>(&path)? else {
-            continue;
-        };
-        if saved.provider != provider || saved.session.as_deref().is_some_and(|id| id != session) {
-            continue;
-        }
-        let leading = crate::agents::harnesses::leading_arguments(provider);
-        let Some(command) = rechosen(&saved.command, &chosen, &leading) else {
-            continue;
-        };
-        validate_launch(
-            &saved.cwd,
-            &command.iter().map(String::as_str).collect::<Vec<_>>(),
-        )?;
-        saved.command = command;
-        save_launch_value(&path, &saved)?;
-        changed = true;
+    for (path, saved) in saved_launches(server, pane_pid, pane_start, provider, session)? {
+        changed |= rewrite(&path, saved, &flag_names(&chosen), &chosen)?;
     }
     Ok(changed)
 }
 
-/// `command` with `chosen`'s `--name=value` flags in place of the same
-/// flags, `=` or two-argument, where the first of those stood or right
-/// after the executable and the `leading` arguments its configured command
-/// gives it; `None` under a session profile.
-fn rechosen(command: &[String], chosen: &[String], leading: &[String]) -> Option<Vec<String>> {
+/// The arguments by which the agent's saved launch names its model, as
+/// `model`'s would; none when it names none. `None` with no launch that
+/// [`rechoose`] changes.
+pub fn model_arguments(
+    server: &str,
+    pane_pid: u32,
+    pane_start: &str,
+    provider: &str,
+    session: &str,
+    model: &str,
+) -> Result<Option<Vec<String>>> {
+    let flags = model_flags(provider, model)?;
+    let leading = crate::agents::harnesses::leading_arguments(provider);
+    let launches = saved_launches(server, pane_pid, pane_start, provider, session)?;
+    Ok(launches.iter().find_map(|(_, saved)| {
+        let split = without(&saved.command, &flag_names(&flags), &leading)?;
+        Some(split.taken)
+    }))
+}
+
+/// Puts `earlier`, a [`model_arguments`], back in the agent's saved launch in
+/// place of `model`.
+pub fn restore_model(
+    server: &str,
+    pane_pid: u32,
+    pane_start: &str,
+    provider: &str,
+    session: &str,
+    model: &str,
+    earlier: &[String],
+) -> Result<()> {
+    let flags = model_flags(provider, model)?;
+    for (path, saved) in saved_launches(server, pane_pid, pane_start, provider, session)? {
+        rewrite(&path, saved, &flag_names(&flags), earlier)?;
+    }
+    Ok(())
+}
+
+fn model_flags(provider: &str, model: &str) -> Result<Vec<String>> {
+    let choice = crate::agents::harnesses::Choice {
+        model: Some(model.into()),
+        effort: None,
+    };
+    crate::agents::harnesses::arguments(provider, &choice)
+}
+
+/// The names of `arguments`' `--name=value` flags.
+fn flag_names(arguments: &[String]) -> Vec<&str> {
+    arguments
+        .iter()
+        .filter_map(|argument| argument.split_once('=').map(|(name, _)| name))
+        .collect()
+}
+
+/// The launches a restore of the agent may repeat, each with its file.
+fn saved_launches(
+    server: &str,
+    pane_pid: u32,
+    pane_start: &str,
+    provider: &str,
+    session: &str,
+) -> Result<Vec<(PathBuf, SavedLaunch)>> {
+    let mut paths = vec![process_launch_path(server, pane_pid, pane_start)?];
+    if safe_session_id(session) {
+        paths.push(conversation_launch_path(provider, session)?);
+    }
+    let mut launches = Vec::new();
+    for path in paths {
+        if let Some(saved) = read_private_json::<SavedLaunch>(&path)?
+            && saved.provider == provider
+            && saved.session.as_deref().is_none_or(|id| id == session)
+        {
+            launches.push((path, saved));
+        }
+    }
+    Ok(launches)
+}
+
+/// Saves `saved` with `arguments` in place of its flags of these `names`.
+/// False under a session profile, which keeps its own.
+fn rewrite(
+    path: &Path,
+    mut saved: SavedLaunch,
+    names: &[&str],
+    arguments: &[String],
+) -> Result<bool> {
+    let leading = crate::agents::harnesses::leading_arguments(&saved.provider);
+    let Some(command) = rechosen(&saved.command, names, arguments, &leading) else {
+        return Ok(false);
+    };
+    validate_launch(
+        &saved.cwd,
+        &command.iter().map(String::as_str).collect::<Vec<_>>(),
+    )?;
+    saved.command = command;
+    save_launch_value(path, &saved)?;
+    Ok(true)
+}
+
+/// `command` with `chosen` in place of its flags of these `names`.
+fn rechosen(
+    command: &[String],
+    names: &[&str],
+    chosen: &[String],
+    leading: &[String],
+) -> Option<Vec<String>> {
+    let Split { mut kept, at, .. } = without(command, names, leading)?;
+    kept.splice(at..at, chosen.iter().cloned());
+    Some(kept)
+}
+
+/// A command parted from some of its flags.
+struct Split {
+    kept: Vec<String>,
+    taken: Vec<String>,
+    /// Where in `kept` the first of `taken` stood, or right after the
+    /// executable and the leading arguments its configured command gives it.
+    at: usize,
+}
+
+/// `command` parted from its flags of these `names`, `=` or two-argument;
+/// `None` under a session profile.
+fn without(command: &[String], names: &[&str], leading: &[String]) -> Option<Split> {
     let marker = format!("{}=", crate::agents::session_profiles::MARKER);
     if command.iter().any(|arg| arg.starts_with(&marker)) {
         return None;
     }
-    let names: Vec<&str> = chosen
-        .iter()
-        .filter_map(|argument| argument.split_once('=').map(|(name, _)| name))
-        .collect();
     let executable = if command.first().is_some_and(|value| value == "env") {
         command
             .iter()
@@ -377,7 +471,7 @@ fn rechosen(command: &[String], chosen: &[String], leading: &[String]) -> Option
         }
         _ => executable,
     };
-    let mut kept = Vec::with_capacity(command.len() + chosen.len());
+    let (mut kept, mut taken) = (Vec::with_capacity(command.len()), Vec::new());
     let mut at = None;
     let mut arguments = command.iter().enumerate();
     while let Some((index, argument)) = arguments.next() {
@@ -386,16 +480,33 @@ fn rechosen(command: &[String], chosen: &[String], leading: &[String]) -> Option
             .map_or(argument.as_str(), |(name, _)| name);
         if index > executable && names.contains(&name) {
             at.get_or_insert(kept.len());
+            taken.push(argument.clone());
             if !argument.contains('=') {
-                arguments.next();
+                taken.extend(arguments.next().map(|(_, value)| value.clone()));
             }
             continue;
         }
         kept.push(argument.clone());
     }
     let at = at.unwrap_or(executable + 1);
-    kept.splice(at..at, chosen.iter().cloned());
-    Some(kept)
+    Some(Split { kept, taken, at })
+}
+
+/// Saves a launch of `command` for the pane root process `pid`.
+#[cfg(test)]
+pub(super) fn save_for_test(server: &str, pid: u32, start: &str, provider: &str, command: &[&str]) {
+    let saved = SavedLaunch {
+        provider: provider.into(),
+        cwd: "/".into(),
+        command: command.iter().map(|value| (*value).into()).collect(),
+        session: None,
+        resumed: None,
+        launched_by: None,
+        scheduled_by: None,
+        logins: Vec::new(),
+        login: None,
+    };
+    save_launch_value(&process_launch_path(server, pid, start).unwrap(), &saved).unwrap();
 }
 
 /// Records what launched what `receipt` started.

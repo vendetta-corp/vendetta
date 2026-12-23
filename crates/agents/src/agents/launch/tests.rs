@@ -417,6 +417,9 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
             .map(|value| (*value).to_owned())
             .collect::<Vec<_>>()
     };
+    let rechosen = |command: &[String], chosen: &[String], leading: &[String]| {
+        rechosen(command, &flag_names(chosen), chosen, leading)
+    };
     // Both forms of a flag go, the new ones taking the first one's place.
     assert_eq!(
         rechosen(

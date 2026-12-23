@@ -36,10 +36,12 @@ BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 HELD = 'SYNTHETIC HELD TURN about the owned fixture'
 REPLY = 'SYNTHETIC HELD REPLY'
+FIRST = 'SYNTHETIC FIRST TURN'
 SPAWN = 'SYNTHETIC SPAWN A SUBAGENT'
 TASK = 'SYNTHETIC SUBAGENT TASK'
 LAUNCHED = 'SYNTHETIC LAUNCHED'
 release = threading.Event()
+first = threading.Event()
 reported = threading.Event()
 prompts = []
 
@@ -55,6 +57,9 @@ def reply(text, request):
     if HELD in text and 'Write a title' not in text:
         release.wait(60)
         return REPLY
+    if FIRST in text and 'Write a title' not in text:
+        first.wait(60)
+        return 'ok'
     if not request.get('stream'):
         return 'ok'
     if TASK in text and SPAWN not in text:
@@ -212,6 +217,25 @@ def main():
                     for path in state.rglob('conversation-launches/process-*.json')]
 
         assert any('--model=opus' in c and '--effort=high' in c for c in launches()), launches()
+        # Queued with no switch before it, then refused: the launch's own model is saved again.
+        refuse.write_text('first')
+        sent = call('send_message', {'id': found['id'], 'text': FIRST})
+        assert sent.get('submitted') is True, sent
+        running = wait(lambda: agent('running'), f'The first turn did not start:\n{screen()}', timeout=30)
+        queued = call('set_agent_choice', {'id': running['id'], 'model': 'haiku'})
+        assert queued['changed'] is True and queued['queued'] is True and queued['saved'] is True, queued
+        assert any('--model=haiku' in c for c in launches()), launches()
+        first.set()
+        wait(lambda: 'The fixture refuses haiku first' in screen(), lambda: f'The queued switch was not refused:\n{screen()}', timeout=30)
+        wait(lambda: any('--model=opus' in c and '--effort=high' in c for c in launches()),
+             lambda: f'The refused switch stayed saved: {launches()}')
+        refuse.unlink()
+        found = wait(agent, f'The first turn did not end:\n{screen()}', timeout=30)
+        print('PASS a switch queued behind a turn is saved, and given back once it was refused')
+
+        # The one it was launched on is no refusal, with no switch before to tell of.
+        same = call('set_agent_choice', {'id': found['id'], 'model': 'opus'}, timeout=30)
+        assert same['changed'] is True and same['saved'] is True, f'{same}\n{screen()}'
         changed = call('set_agent_choice', {'id': found['id'], 'model': 'sonnet', 'effort': 'low'})
         assert changed['changed'] is True and changed['queued'] is False and changed['saved'] is True, changed
         wait(lambda: pair() == ('Sonnet', 'low'), lambda: f'The new pair did not show: {shown()}\n{screen()}')
@@ -297,12 +321,13 @@ def main():
         sent = call('send_message', {'id': found['id'], 'text': HELD})
         assert sent.get('submitted') is True, sent
         running = wait(lambda: agent('running'), f'The turn did not start:\n{screen()}', timeout=30)
-        # Behind the turn, one switch that takes and one refused: saved only once one took.
+        # Behind the turn, one switch that takes and one refused: each is saved
+        # at once, and what took stays.
         refuse.write_text('mid-turn')
         for model in ('opusplan', 'haiku'):
             changed = call('set_agent_choice', {'id': running['id'], 'model': model})
-            assert changed['changed'] is True and changed['queued'] is True and changed['saved'] is False, changed
-        assert any('--model=sonnet' in c for c in launches()), launches()
+            assert changed['changed'] is True and changed['queued'] is True and changed['saved'] is True, changed
+            assert any(f'--model={model}' in c for c in launches()), launches()
         changed = call('set_agent_choice', {'id': running['id'], 'effort': 'max'})
         assert changed['changed'] is True and changed['queued'] is True, changed
         assert agent('running') is not None, f'The change interrupted the turn:\n{screen()}'
@@ -311,7 +336,7 @@ def main():
         wait(lambda: REPLY in screen(), f'The turn did not finish:\n{screen()}', timeout=60)
         wait(lambda: shown()[1] == 'max', lambda: f'The queued effort never applied: {shown()}\n{screen()}', timeout=30)
         wait(lambda: any('--model=opusplan' in c for c in launches()),
-             lambda: f'The queued switch was never saved: {launches()}\n{screen()}')
+             lambda: f'The refused switch stayed saved: {launches()}\n{screen()}')
         assert not any('--model=haiku' in c for c in launches()), launches()
         refuse.unlink()
         print('PASS a change sent mid-turn waits for the turn, then shows, and is saved unless it was refused')
@@ -350,6 +375,7 @@ def main():
         beside(root, call, tmux, slow)
     finally:
         release.set()
+        first.set()
         reported.set()
         if rpc is not None:
             rpc.close()

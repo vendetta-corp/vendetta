@@ -516,8 +516,8 @@ pub(super) fn set_agent_choice(
     }
     let mut typing_lock = None;
     let mut unfinished = false;
-    // Held behind the running turn: its hooks, or the person, may refuse it.
-    let mut held_switch = false;
+    // The switch held behind the running turn, and its agent.
+    let mut held_switch = None;
     for (index, command) in commands.iter().enumerate() {
         let first = index == 0;
         let target = match control.typing_preflight(
@@ -584,11 +584,14 @@ pub(super) fn set_agent_choice(
                         let under_way = match submitted.prompt {
                             Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
                                 if queued {
-                                    held_switch |= first && choice.model.is_some();
+                                    if first && choice.model.is_some() {
+                                        held_switch = Some((current.clone(), held));
+                                    }
+                                    None
                                 } else {
                                     unfinished = true;
+                                    Some(held)
                                 }
-                                Some(held)
                             }
                             _ => {
                                 let running = inspection.as_ref().and_then(running_switch);
@@ -657,8 +660,11 @@ pub(super) fn set_agent_choice(
             }
         }
     }
-    if unfinished || held_switch {
-        // Its effort is no switch to follow: saved now.
+    if let Some((agent, command)) = held_switch {
+        return queued_switch(control, id, choice, agent, command);
+    }
+    if unfinished {
+        // Its effort is no switch to follow: saved now, as a queued one is.
         if choice.effort.is_some() {
             save_choice(
                 control,
@@ -673,11 +679,10 @@ pub(super) fn set_agent_choice(
         control.prompted(&id, None);
         return Ok(serde_json::to_value(ChoiceSet {
             id,
-            changed: !unfinished,
-            switching: unfinished,
+            changed: false,
+            switching: true,
             refused: None,
             applied: Some(ChoiceApplied {
-                queued: !unfinished,
                 model: choice.model,
                 effort: choice.effort,
                 ..ChoiceApplied::default()
@@ -717,7 +722,62 @@ fn follow_switch(
         server: identity.server.clone(),
         pane_pid: identity.pane_pid,
         pane_start: identity.pane_start.clone(),
+        ahead: None,
     });
+}
+
+/// Saves `choice`, whose switch `command` waits for the running turn to end:
+/// that may be after this worker, or the agent. Its hooks or the person may
+/// still refuse it then, so it is followed to put back what was saved before.
+fn queued_switch(
+    control: &mut Control,
+    id: String,
+    choice: vendetta_agents::agents::harnesses::Choice,
+    agent: vendetta_agents::agents::discovery::Agent,
+    command: String,
+) -> Result<Value> {
+    use vendetta_agents::agents::{launch, switches};
+    let identity = control
+        .agents
+        .get(&id)
+        .context("Agent identity unavailable")?;
+    let model = choice.model.clone().unwrap_or_default();
+    let earlier = switches::earlier(identity.pid).map_or_else(
+        || {
+            launch::model_arguments(
+                &identity.server,
+                identity.pane_pid,
+                &identity.pane_start,
+                &identity.provider,
+                &identity.session_id,
+                &model,
+            )
+        },
+        |earlier| Ok(Some(earlier)),
+    );
+    let switch = earlier
+        .unwrap_or_else(|error| {
+            eprintln!("Saved launch not read: {error:#}");
+            None
+        })
+        .map(|earlier| switches::Switch {
+            agent,
+            start: identity.start.clone(),
+            command,
+            saved: None,
+            server: identity.server.clone(),
+            pane_pid: identity.pane_pid,
+            pane_start: identity.pane_start.clone(),
+            ahead: Some(switches::Ahead {
+                model: model.trim().to_owned(),
+                earlier,
+            }),
+        });
+    let answer = chosen(control, id, choice, true)?;
+    if let Some(switch) = switch {
+        switches::follow(switch);
+    }
+    Ok(answer)
 }
 
 /// Whether the launch a restore of the agent repeats took `choice`.
