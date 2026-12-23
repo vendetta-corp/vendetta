@@ -6,7 +6,7 @@
 use super::*;
 use vendetta_agents::agents::stopping;
 use vendetta_harness::wire::Process;
-use vendetta_protocol::rpc::agents::{RestartAgent, Restarted};
+use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
 
 pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 
@@ -171,29 +171,19 @@ impl Control {
         let ended = stopping::begin(keys[1], agent.provider.as_str(), &stopped, &*self.terminals);
         let continues = ended.and_then(|ended| ended.continues(idle));
         vendetta_agents::agents::restarts::starts(keys[0], !resend.is_empty());
+        let before = stopping::ended(keys[1]);
+        stopping::set_ended(keys[1], Some(EndedBy::Restarted));
         if let Err(error) = process.terminate() {
             vendetta_agents::agents::restarts::came(keys[0]);
             stopping::forget(keys[1]);
+            stopping::set_ended(keys[1], before);
             let _ = vendetta_agents::agents::bindings::unpause(
                 &paused,
                 &[keys[0].into(), keys[1].into()],
             );
             return Err(error);
         }
-        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
-            process.kill()?;
-            process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
-        }
-        let claim = if declared {
-            vendetta_agents::agents::bindings::claim_owner_resume(&keys)?
-        } else {
-            None
-        };
-        // Its exit is seen before its parent reaps it, and a managed pane's root
-        // (a launch wrapper) ends just after it: a resume, whose fence counts a
-        // process until then, waits for both.
-        let deadline = std::time::Instant::now()
-            + vendetta_protocol::deadline("RESTART_REAPED", Duration::from_secs(5));
+        // A managed pane's root (a launch wrapper) ends just after its agent.
         let mut roots = vec![(agent.pid, identity.start.clone())];
         if pane
             .as_ref()
@@ -203,6 +193,56 @@ impl Control {
         {
             roots.push((identity.pane_pid, identity.pane_start.clone()));
         }
+        // Whatever failed, what waits for the agent waits for no new process.
+        let target = self
+            .resume_ended(&process, &roots, entry, declared.then_some(&keys))
+            .inspect_err(|_| {
+                vendetta_agents::agents::restarts::came(keys[0]);
+                stopping::set_ended(keys[1], Some(EndedBy::Unresumed));
+            })?;
+        agents_launched();
+        let resent = resend.len();
+        if !resend.is_empty() {
+            vendetta_agents::agents::restarts::resend(
+                self.terminals.socket().to_owned(),
+                conversation.clone(),
+                agent.pid,
+                resend,
+            );
+        }
+        Ok(Restarted {
+            id: id.to_owned(),
+            restarted: true,
+            target: Some(target),
+            conversation_key: Some(conversation),
+            resending: Some(resent),
+            continues: continues.map(str::to_owned),
+            ..Restarted::default()
+        })
+    }
+
+    /// Resumes the conversation of `entry` once its `process`, told to end, and
+    /// the `roots` it ran in have: where it runs now. `declared`: the keys of a
+    /// declared agent.
+    fn resume_ended(
+        &self,
+        process: &AgentProcess,
+        roots: &[(u32, String)],
+        mut entry: history::Entry,
+        declared: Option<&[&str; 2]>,
+    ) -> Result<String> {
+        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
+            process.kill()?;
+            process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
+        }
+        let claim = match declared {
+            Some(keys) => vendetta_agents::agents::bindings::claim_owner_resume(keys)?,
+            None => None,
+        };
+        // Its exit is seen before its parent reaps it: a resume, whose fence
+        // counts a process until then, waits for that and for the roots.
+        let deadline = std::time::Instant::now()
+            + vendetta_protocol::deadline("RESTART_REAPED", Duration::from_secs(5));
         while !roots
             .iter()
             .all(|(pid, start)| history::process_exited(*pid, start))
@@ -221,30 +261,11 @@ impl Control {
             let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
-            vendetta_agents::agents::restarts::came(&conversation);
             error.context(
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
             )
         })?;
-        agents_launched();
-        let resent = resend.len();
-        if !resend.is_empty() {
-            vendetta_agents::agents::restarts::resend(
-                self.terminals.socket().to_owned(),
-                conversation.clone(),
-                agent.pid,
-                resend,
-            );
-        }
-        Ok(Restarted {
-            id: id.to_owned(),
-            restarted: true,
-            target: Some(receipt.target),
-            conversation_key: Some(conversation),
-            resending: Some(resent),
-            continues: continues.map(str::to_owned),
-            ..Restarted::default()
-        })
+        Ok(receipt.target)
     }
 
     /// Whether agent `id`'s native bridge says its integration on disk was

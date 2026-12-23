@@ -398,7 +398,7 @@ impl Control {
                         json!({"id": id, "text": text, "require_idle": false}),
                     )?
                 } else {
-                    self.send_image(&id, images, text)?
+                    self.send_image(&id, images, text, false)?
                 };
                 if sent["submitted"] == true {
                     if loud {
