@@ -100,7 +100,20 @@ impl World {
         sent(MAKE, &args, self.bundle.len(), &self.bundle[..bytes])
     }
 
+    /// As a sandbox makes it. A Mac lacks the programs for that, and reads the
+    /// same clone all the same.
     fn make(&self) {
+        if cfg!(target_os = "macos") {
+            let from = self.clone.with_file_name("bundle").display().to_string();
+            let clone = self.clone.display().to_string();
+            git(
+                &self.repo,
+                &["clone", "--quiet", "--no-tags", &from, &clone],
+            );
+            let url = "https://example.com/r.git";
+            git(&self.clone, &["remote", "set-url", "origin", url]);
+            return;
+        }
         let output = self.make_cut(self.bundle.len());
         assert!(output.status.success(), "{output:?}");
     }
@@ -212,6 +225,7 @@ impl World {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_clone_is_made_whole_once() {
     let world = World::new();
     assert!(!world.looks_made());
@@ -223,6 +237,7 @@ fn a_clone_is_made_whole_once() {
 
 /// `mv` and `[` read such names as options.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_clone_of_files_named_like_options_is_made() {
     let world = World::with(&["-foo", "-e", "!", "-rf/x", "a b", "--"]);
     world.make();
@@ -235,6 +250,7 @@ fn a_clone_of_files_named_like_options_is_made() {
 
 /// The clone's work outlives a make run over it, whoever asked for one.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_live_clone_is_never_made_again() {
     let world = World::new();
     world.make();
@@ -259,6 +275,7 @@ fn a_live_clone_is_never_made_again() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_make_cut_off_is_finished_by_the_next() {
     // While cloning: the half is thrown away.
     let world = World::new();
@@ -348,6 +365,7 @@ fn a_fetch_cut_short_changes_nothing() {
 
 /// A run may go on inside with its connection gone.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_make_waits_for_one_still_going_and_leaves_what_it_made() {
     let world = World::new();
     // One that waits for the rest of its input, for good, holds nobody up.
@@ -381,6 +399,7 @@ fn a_make_waits_for_one_still_going_and_leaves_what_it_made() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn files_in_the_way_of_a_clone_stay() {
     let world = World::new();
     std::fs::create_dir(world.clone.join("src")).unwrap();
@@ -398,6 +417,7 @@ fn files_in_the_way_of_a_clone_stay() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn makes_at_once_make_one_clone() {
     let world = World::new();
     std::thread::scope(|scope| {
@@ -529,20 +549,27 @@ fn work_on_no_branch_is_read() {
     assert_eq!(running.commits, [head]);
     assert_eq!(
         running.changes,
-        [
-            (world.folder(), 0),
-            (inside.clone(), 2),
-            (outside.clone(), 1)
-        ]
-        .into()
+        [(world.folder(), 0), (inside, 2), (outside, 1)].into()
     );
     assert!(running.unseen.is_empty());
+}
 
-    // Where only the clone is, the one outside is said to be there; its commits are the clone's.
+/// Its commits are the clone's.
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
+fn a_worktree_outside_is_unseen_where_only_the_clone_is() {
+    let world = World::new();
+    world.make();
+    let outside = world.repo.join("../outside").display().to_string();
+    let add = ["worktree", "add", "--quiet", "--detach", &outside];
+    git(&world.clone, &add);
+    let outside = std::fs::canonicalize(outside).unwrap();
+    let head = commit(&outside, "three");
+    let outside = outside.display().to_string();
     std::fs::rename(&outside, world.repo.join("../away")).unwrap();
     let stopped = world.loose("stopped");
-    assert_eq!(stopped.commits, running.commits);
-    assert_eq!(stopped.changes, [(world.folder(), 0), (inside, 2)].into());
+    assert_eq!(stopped.commits, [head]);
+    assert_eq!(stopped.changes, [(world.folder(), 0)].into());
     assert_eq!(stopped.unseen, std::slice::from_ref(&outside));
     // In the sandbox itself it is gone, with nothing in it.
     let running = world.loose("running");
@@ -558,6 +585,7 @@ fn work_on_no_branch_is_read() {
 
 /// The files of a worktree that is none any more are the clone's own.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn files_of_a_worktree_without_its_git_file_are_read() {
     let world = World::new();
     world.make();
@@ -759,6 +787,7 @@ fn repository(folder: &Path) -> String {
 
 /// An agent's other repositories go with the clone, and no fetch brings them.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
     let world = World::new();
     world.make();
@@ -858,6 +887,7 @@ fn a_bare_repository_and_one_in_projects_itself_are_read() {
 
 /// Once for each folder in `~/projects`, whatever is in it, and once for all chats.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn files_beside_the_clone_in_no_repository_are_counted() {
     let world = World::new();
     world.make();
@@ -890,6 +920,7 @@ fn files_beside_the_clone_in_no_repository_are_counted() {
 
 /// Neither keeps the other from being read, and nothing is passed over.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn what_is_not_read_beside_the_clone_is_said() {
     let world = World::new();
     world.make();
@@ -943,11 +974,12 @@ fn what_is_not_read_beside_the_clone_is_said() {
 
 /// An ignored folder is in no status, and a worktree is told of with its repository.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_repository_in_anothers_ignored_folder_is_read() {
     let world = World::new();
     world.make();
     let shop = world.projects().join("shop");
-    for outer in [&world.clone, &shop, &world.repo] {
+    for outer in [&world.clone, &shop] {
         if outer == &shop {
             repository(&shop);
         }
@@ -970,15 +1002,11 @@ fn a_repository_in_anothers_ignored_folder_is_read() {
     ];
     assert_eq!(unpushed, expected);
     assert_eq!(beside["~/projects/shop/deps/lib"].changes[&tree], 1);
-    // And a project's own, by its path.
-    let beside = read_folder(&world.repo).unwrap().1.unwrap();
-    let inside = std::fs::canonicalize(world.repo.join("deps/lib")).unwrap();
-    let names: Vec<&String> = beside.keys().collect();
-    assert_eq!(names, [&inside.display().to_string()]);
 }
 
 /// It is there only while the sandbox runs, and goes with it.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_worktree_of_a_repository_elsewhere_is_read_while_the_sandbox_runs() {
     let world = World::new();
     world.make();
@@ -1000,6 +1028,7 @@ fn a_worktree_of_a_repository_elsewhere_is_read_while_the_sandbox_runs() {
 
 /// Its repository knows only where it was, and another may be there now.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_worktree_that_was_moved_copied_or_replaced_is_read() {
     let world = World::new();
     world.make();
@@ -1054,29 +1083,18 @@ fn a_worktree_that_was_moved_copied_or_replaced_is_read() {
         let expected = expected.map(|(name, commits, files)| (name.to_owned(), commits, files));
         assert_eq!(read, expected, "{what}");
     }
-    // A project's own folder may be one.
-    let own = std::fs::canonicalize(moved(&world.repo, world.repo.join("../own"))).unwrap();
-    let changes = [(own.display().to_string(), 1)];
-    assert_eq!(folder(&own).changes, changes.into());
 }
 
 /// As the ones a test reads: a change to it is one of the repository around it.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_bare_repository_that_is_some_others_files_is_not_read() {
     let world = World::new();
     world.make();
     let shop = world.projects().join("shop");
     repository(&shop);
-    let from = world.repo.display().to_string();
-    for outer in [&world.clone, &shop, &world.repo] {
-        for name in ["tracked.git", "work.git"] {
-            let bare = outer.join("tests").join(name).display().to_string();
-            git(outer, &["clone", "--quiet", "--bare", &from, &bare]);
-            if name == "tracked.git" {
-                git(outer, &["add", "-A"]);
-                git(outer, &["commit", "--quiet", "-m", "tests"]);
-            }
-        }
+    for outer in [&world.clone, &shop] {
+        bare_ones(&world, outer);
     }
     let beside = world.beside("running");
     let names: Vec<&String> = beside.keys().collect();
@@ -1086,25 +1104,65 @@ fn a_bare_repository_that_is_some_others_files_is_not_read() {
         "~/projects/shop/tests/work.git",
     ];
     assert_eq!(names, expected);
-    let beside = read_folder(&world.repo).unwrap().1.unwrap();
-    let work = std::fs::canonicalize(world.repo.join("tests/work.git")).unwrap();
-    let names: Vec<&String> = beside.keys().collect();
-    assert_eq!(names, [&work.display().to_string()]);
 }
 
-/// A package that reads git's has such folders: a repository has a `HEAD` or a
-/// `config` too.
+/// Two in `outer`'s folder `tests`: `tracked.git`, one of its files, and
+/// `work.git`.
+fn bare_ones(world: &World, outer: &Path) {
+    let from = world.repo.display().to_string();
+    for name in ["tracked.git", "work.git"] {
+        let bare = outer.join("tests").join(name).display().to_string();
+        git(outer, &["clone", "--quiet", "--bare", &from, &bare]);
+        if name == "tracked.git" {
+            git(outer, &["add", "-A"]);
+            git(outer, &["commit", "--quiet", "-m", "tests"]);
+        }
+    }
+}
+
+/// A package in `folder` that reads git's folders, and has some of their names.
+fn package(folder: &Path) {
+    for name in ["objects", "refs"] {
+        let folder = folder.join("site-packages/git").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("base.py"), "").unwrap();
+    }
+}
+
+/// By this computer's own programs, a Mac's too: no sandbox's are there.
 #[test]
+fn a_projects_own_folder_is_read_as_a_sandbox_is() {
+    let world = World::new();
+    let repo = std::fs::canonicalize(&world.repo).unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), "deps\n").unwrap();
+    repository(&repo.join("deps/lib"));
+    package(&repo.join("deps"));
+    bare_ones(&world, &repo);
+    let beside = read_folder(&repo).unwrap().1.unwrap();
+    let names: Vec<PathBuf> = beside.keys().map(PathBuf::from).collect();
+    assert_eq!(names, [repo.join("deps/lib"), repo.join("tests/work.git")]);
+    // It may be a worktree that was moved, with a stash.
+    let (old, new) = (repo.with_file_name("old"), repo.with_file_name("new"));
+    let path = old.display().to_string();
+    git(&repo, &["worktree", "add", "--quiet", "--detach", &path]);
+    std::fs::rename(&old, &new).unwrap();
+    std::fs::write(repo.join("a.txt"), "stashed\n").unwrap();
+    git(&repo, &["stash", "--quiet"]);
+    std::fs::write(new.join("new"), "").unwrap();
+    let changes = [(new.display().to_string(), 1)];
+    assert_eq!(folder(&new).changes, changes.into());
+    assert_eq!(folder(&repo).stashes, 1);
+}
+
+/// A repository has a `HEAD` or a `config` too.
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn folders_with_the_names_of_gits_are_no_repository() {
     let world = World::new();
     world.make();
     std::fs::write(world.clone.join(".git/info/exclude"), ".venv\n").unwrap();
     for outer in [world.clone.join(".venv"), world.projects().join("plain")] {
-        for name in ["objects", "refs"] {
-            let folder = outer.join("site-packages/git").join(name);
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("base.py"), "").unwrap();
-        }
+        package(&outer);
     }
     let plain = Loose {
         files: 2,
@@ -1170,6 +1228,7 @@ fn a_mirror_kept_as_a_copy_counts_its_tags() {
 
 /// The volume is there in the run on a stopped sandbox, and they are not.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_deleted_worktree_in_projects_is_not_asked_about() {
     let world = World::new();
     world.make();
@@ -1235,6 +1294,7 @@ fn a_worktree_in_a_projects_folder_loses_no_commit_of_a_repository_outside() {
 
 /// They ask for nothing, so their number is no reason to.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn very_many_files_beside_the_clone_are_counted() {
     let world = World::new();
     world.make();
@@ -1252,6 +1312,7 @@ fn very_many_files_beside_the_clone_are_counted() {
 
 /// Wherever it is cut, and whatever a folder is called.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn an_answer_about_what_is_beside_the_clone_is_whole_or_an_error() {
     let world = World::new();
     world.make();
@@ -1525,6 +1586,7 @@ fn another_repositorys_worktree_is_read_while_the_sandbox_runs() {
 
 /// Git keeps its repository, which still names the folder that went.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "a sandbox's programs are Linux's")]
 fn a_submodule_taken_out_is_no_damage() {
     let world = World::new();
     world.make();
