@@ -723,6 +723,45 @@ fn deletion_transitions_validate_before_touching_the_journal() {
     );
 }
 
+/// A reply of a sandbox project or person removed since is gone, the last one's
+/// too; while the projects cannot be read, it is not now.
+#[test]
+fn a_reply_of_a_removed_project_or_person_is_gone_with_none_left() {
+    use vendetta_people::people::{peers, sandboxes};
+    use vendetta_protocol::NoFinal;
+    let (dir, mut control) = plugin_control(false);
+    let mut why = |marker: &str| {
+        let mut reference = json!({
+            "provider":"fixture","session_id":"s","conversation":"c",
+            "path":"/t.jsonl","record_id":"r","digest":"0".repeat(64),"offset":0
+        });
+        reference[marker] = json!("site");
+        let error = control
+            .call("read_final", json!({"reference":reference}))
+            .unwrap_err();
+        NoFinal::of(&format!("{error:#}"))
+    };
+    // Before the worker links any, nobody knows.
+    assert_eq!(why("sandbox"), NoFinal::NotNow);
+    assert_eq!(why("peer"), NoFinal::NotNow);
+    let links = sandboxes::link::start(None, Box::new(|_| {}));
+    peers::start(peers::Context {
+        tmux_socket: dir.path().join("no-tmux"),
+        subscribe: Arc::new(|_| (std::sync::mpsc::channel().1, Arc::default())),
+        publish: Arc::new(|_| {}),
+        prompts: Arc::default(),
+        scans: SharedScan::default(),
+    })
+    .unwrap();
+    assert!(links.all().is_empty());
+    assert_eq!(why("sandbox"), NoFinal::Gone);
+    assert_eq!(why("peer"), NoFinal::Gone);
+    let projects = vendetta_protocol_rt::state_directory().join("sandboxes");
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::write(projects.join("projects.json"), "unreadable").unwrap();
+    assert_eq!(why("sandbox"), NoFinal::NotNow);
+}
+
 #[test]
 fn final_reads_and_replacement_checks_validate_their_arguments() {
     vendetta_layers_testing::serve();

@@ -133,10 +133,15 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
     };
     // A launch naming a project just added is routed though no link exists
     // yet: `create` polls for it rather than wait for the supervisor's pass.
+    // A reply of the last project, now removed, is gone, which `read_final` says.
     if links.all().is_empty()
         && !matches!(
             name,
-            "list_sandboxes" | "focus_sandbox_agent" | "create_agent" | "start_master"
+            "list_sandboxes"
+                | "focus_sandbox_agent"
+                | "create_agent"
+                | "start_master"
+                | "read_final"
         )
     {
         return Ok(None);
