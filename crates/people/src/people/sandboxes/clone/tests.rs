@@ -1092,6 +1092,104 @@ fn a_bare_repository_that_is_some_others_files_is_not_read() {
     assert_eq!(names, [&work.display().to_string()]);
 }
 
+/// A package that reads git's has such folders: a repository has a `HEAD` or a
+/// `config` too.
+#[test]
+fn folders_with_the_names_of_gits_are_no_repository() {
+    let world = World::new();
+    world.make();
+    std::fs::write(world.clone.join(".git/info/exclude"), ".venv\n").unwrap();
+    for outer in [world.clone.join(".venv"), world.projects().join("plain")] {
+        for name in ["objects", "refs"] {
+            let folder = outer.join("site-packages/git").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("base.py"), "").unwrap();
+        }
+    }
+    let plain = Loose {
+        files: 2,
+        ..Loose::default()
+    };
+    let beside = world.beside("running");
+    assert_eq!(beside, [("~/projects/plain".to_owned(), plain)].into());
+}
+
+/// A clone of the project beside it, which a remote has all of.
+fn cloned(world: &World, name: &str) -> PathBuf {
+    let (from, to) = (
+        format!("file://{}", world.repo.display()),
+        world.projects().join(name),
+    );
+    let path = to.display().to_string();
+    git(&world.repo, &["clone", "--quiet", &from, &path]);
+    to
+}
+
+/// The log of where they were made went with the worktree.
+#[test]
+fn a_tag_hides_no_commit_of_a_branch() {
+    let world = World::new();
+    world.make();
+    let shop = cloned(&world, "shop");
+    let tree = world.projects().join("tree");
+    let path = tree.display().to_string();
+    git(&shop, &["worktree", "add", "--quiet", "-b", "work", &path]);
+    for text in ["one", "two"] {
+        // Not in the second of the merge, which the log here has.
+        let earlier = [("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")];
+        let commit = ["commit", "--quiet", "--allow-empty", "-m", text];
+        git_with(&tree, &earlier, &commit);
+    }
+    git(&shop, &["merge", "--quiet", "--ff-only", "work"]);
+    git(&shop, &["worktree", "remove", &path]);
+    git(&shop, &["branch", "--quiet", "-d", "work"]);
+    git(&shop, &["tag", "v1"]);
+    for what in ["running", "stopped"] {
+        let beside = world.beside(what);
+        assert_eq!(beside["~/projects/shop"].unpushed_beside, 2, "{what}");
+    }
+}
+
+/// What only a tag of it has may be nowhere else.
+#[test]
+fn a_mirror_kept_as_a_copy_counts_its_tags() {
+    let world = World::new();
+    world.make();
+    let shop = cloned(&world, "shop");
+    git(&shop, &["checkout", "--quiet", "--detach"]);
+    commit(&shop, "mine");
+    git(&shop, &["tag", "mine"]);
+    git(&shop, &["checkout", "--quiet", "main"]);
+    let from = shop.display().to_string();
+    let copy = world.projects().join("copy.git").display().to_string();
+    git(&shop, &["clone", "--quiet", "--mirror", &from, &copy]);
+    std::fs::remove_dir_all(&shop).unwrap();
+    let beside = world.beside("running");
+    assert_eq!(beside["~/projects/copy.git"].unpushed_beside, 1);
+}
+
+/// The volume is there in the run on a stopped sandbox, and they are not.
+#[test]
+fn a_deleted_worktree_in_projects_is_not_asked_about() {
+    let world = World::new();
+    world.make();
+    let shop = cloned(&world, "shop");
+    let mut gone = Vec::new();
+    for (repo, name) in [(&world.clone, "ours"), (&shop, "theirs")] {
+        let tree = world.projects().join(name);
+        let path = tree.display().to_string();
+        git(repo, &["worktree", "add", "--quiet", "--detach", &path]);
+        std::fs::remove_dir_all(&tree).unwrap();
+        gone.push(path);
+    }
+    let (clone, beside) = answers(world.all("stopped", BESIDE_TIME)).unwrap();
+    let ours = clone.unwrap().unwrap().loose;
+    let theirs = &beside.unwrap()["~/projects/shop"];
+    for (loose, gone) in [(&ours, &gone[0]), (theirs, &gone[1])] {
+        assert_eq!((loose.changes[gone], loose.unseen.len()), (0, 0));
+    }
+}
+
 /// Its tags came with a fetch, as its branches did.
 #[test]
 fn a_release_in_a_bare_repository_with_worktrees_is_no_work() {

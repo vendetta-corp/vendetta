@@ -396,9 +396,9 @@ fn a_purge_names_all_that_would_go_and_refuses() {
          no branch, 1 commit not pushed, and 2 branches not fetched (work, x) would be lost. In \
          demo, changes could not be read (gone): work there that is nowhere else would be lost. \
          In demo, changes in /tmp/tree could not be read (only the running sandbox reads a \
-         worktree that is not all in its clone: start it first): work there that is nowhere else would be \
-         lost. vendetta sandbox fetch demo brings its branches, and only those; --force deletes \
-         it all, ignored files too"
+         worktree outside its clone and ~/projects: start it first): work there that is nowhere \
+         else would be lost. vendetta sandbox fetch demo brings its branches, and only those; \
+         --force deletes it all, ignored files too"
     );
     // Any one of them is enough.
     let one = |change: fn(&mut Loose)| {
@@ -494,7 +494,7 @@ fn a_purge_names_what_is_beside_the_clone() {
     );
 }
 
-/// Only the running sandbox reads a worktree that is not all in its clone.
+/// Only the running sandbox reads a worktree outside its clone and `~/projects`.
 #[test]
 fn a_stopped_sandboxes_worktrees_are_as_they_were_while_it_ran() {
     use super::super::clone::Loose;

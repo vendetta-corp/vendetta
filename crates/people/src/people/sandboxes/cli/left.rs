@@ -177,9 +177,9 @@ impl Left {
         self.unread.push((what, format!("{error:#}")));
     }
 
-    /// The same, read once it was stopped, `before` while it ran: a worktree not
-    /// all in the clone, which only the running sandbox could read, is as it was
-    /// then.
+    /// The same, read once it was stopped, `before` while it ran: a worktree
+    /// outside the clone and `~/projects`, which only the running sandbox could
+    /// read, is as it was then.
     pub(super) fn since(mut self, before: &Self) -> Self {
         let beside = self.beside.iter_mut();
         let beside = beside.filter_map(|(name, now)| Some((now, before.beside.get(name)?)));
@@ -251,7 +251,7 @@ impl Left {
                 said,
             });
         }
-        let only = "only the running sandbox reads a worktree that is not all in its clone: \
+        let only = "only the running sandbox reads a worktree outside its clone and ~/projects: \
                     start it first";
         let outside = unseen
             .iter()

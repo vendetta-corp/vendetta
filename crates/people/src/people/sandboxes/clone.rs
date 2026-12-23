@@ -68,14 +68,14 @@ const INSIDE: &str = "export PATH=/usr/bin:/bin HOME=/dev/null XDG_CONFIG_HOME=/
 /// submodule's, which no remote has, some of them twice; `stash SHA`;
 /// `unfinished` for a rebase or a merge; and `changes N FOLDER` for a
 /// worktree's or submodule's uncommitted ones. A worktree that is not all in
-/// the clone, itself or the repository it is of, is there only in the sandbox,
-/// `$2` then `running`: anywhere else it is `unseen FOLDER`. With `$2` as
-/// `folder` it is a project's own, and `unpushed` says its branches' too, and
-/// those a sandbox's fetch brought. `end` closes every answer, so one cut short
-/// is never taken for a shorter one. Files that are not the clone's, with no
-/// `.git` beside them, are nobody's to call nothing, and neither is a
-/// repository git cannot read whole. With a `$3` it is another repository, maybe
-/// a bare one, read as a submodule is: those lines alone.
+/// the clone or the volume `$share`, itself or the repository it is of, is there
+/// only in the sandbox, `$2` then `running`: anywhere else it is `unseen
+/// FOLDER`. With `$2` as `folder` it is a project's own, and `unpushed` says its
+/// branches' too, and those a sandbox's fetch brought. `end` closes every
+/// answer, so one cut short is never taken for a shorter one. Files that are not
+/// the clone's, with no `.git` beside them, are nobody's to call nothing, and
+/// neither is a repository git cannot read whole. With a `$3` it is another
+/// repository, maybe a bare one, read as a submodule is: those lines alone.
 const READ: &str = r#"cd "$1" && here=$(pwd -P) || exit 1
 # Its own repository alone: git takes the one above for a damaged one. And any byte is text, in any encoding.
 export GIT_CEILING_DIRECTORIES="${here%/*}" LC_ALL=C
@@ -148,9 +148,11 @@ repositories() (
             --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes
         else
           # Its tags came with it, and so did a commit that was fetched by name, but from a path: that may go too.
-          sed -n "/[	 ]file:/d
-s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /dev/null | repo cat-file --batch-check="^%(objectname)" | grep -v missing \
-            | commits unpushed --stdin --exclude=refs/stash --all --not --remotes --tags
+          fetched=$(sed -n "/[	 ]file:/d
+s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /dev/null | repo cat-file --batch-check="^%(objectname)" | grep -v missing)
+          # A tag hides no branch's, as it may be made here: a release that is on no remote's branch counts too.
+          printf "%s\n" "$fetched" | commits unpushed --stdin --branches --not --remotes \
+            && printf "%s\n" "$fetched" | commits unpushed --stdin --exclude=refs/stash --all --not --remotes --tags
         fi || exit 1
         # What a tag alone has came with it too, but for what a HEAD's log has at the commit's own time: that was
         # made here.
@@ -160,8 +162,8 @@ s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /
           sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
           printf "%s\n" "$tagged"
         } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
-        # None came with one that was made here, or that others push to.
-        [ -n "$(repo remote)" ] && { [ "$bare" = false ] || [ -n "$(repo for-each-ref --count=1 refs/remotes)" ]; } \
+        # None came with one that was made here, nor with a bare one without worktrees: a copy, or pushed to.
+        [ -n "$(repo remote)" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
           || commits unpushed --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes || exit 1
       fi
       if repo rev-parse --quiet --verify refs/stash > /dev/null; then
@@ -207,7 +209,7 @@ s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /
       done || exit 1
     elif [ "$what" != folder ]; then
       t=$(realpath -m -- "$t") || exit 1
-      case $what$t in running* | "stopped$here"/*) printf "changes 0 %s\n" "$t" ;; *) printf "unseen %s\n" "$t" ;; esac
+      case $what$t in running* | "stopped$here"/* | "stopped${share:--}"/*) printf "changes 0 %s\n" "$t" ;; *) printf "unseen %s\n" "$t" ;; esac
     fi
   done <<LIST
 $heads
@@ -224,8 +226,8 @@ repositories "$own" || exit 1
 /// in `~/projects` and of all chats, and `unread WHY` for what was not looked
 /// at: `$5` seconds are for all of it, and none keeps the clone from being
 /// read. `end` closes the answer. An empty `$2` or `$4` is not there.
-const ALL: &str = r#"export LC_ALL=C
-stop=$(($(date +%s) + $5)) script=$1 what=$3 share=$4 late="unread it takes too long" clone= folders= inside= over= nl="
+const ALL: &str = r#"export LC_ALL=C share=$4
+stop=$(($(date +%s) + $5)) script=$1 what=$3 late="unread it takes too long" clone= folders= inside= over= nl="
 "
 said="none${nl}end" code=0
 [ -z "$2" ] || { said=$(/bin/sh -c "$1" sh "$2" "$3"); code=$?; }
@@ -271,7 +273,7 @@ list=$(printf "%s\n" "$found" | sed "\$d" | while IFS= read -r g; do
   if [ ! -r "$g" ] || { [ -d "$g" ] && [ ! -x "$g" ]; }; then k=x
   elif [ -f "$g" ]; then k=c
   elif [ "${g##*/}" = .git ]; then k=a
-  elif [ -d "${g%/*}/refs" ] || [ -f "${g%/*}/HEAD" ]; then k=b
+  elif [ -f "${g%/*}/HEAD" ] || { [ -d "${g%/*}/refs" ] && [ -f "${g%/*}/config" ]; }; then k=b
   else continue
   fi
   printf "%s%s\n" "$k" "$g"
@@ -375,7 +377,8 @@ pub(crate) struct Loose {
     pub unpushed: BTreeSet<String>,
     /// How many such one beside it has: there may be more than an answer holds.
     pub unpushed_beside: usize,
-    /// Worktrees not all in the clone, which only the running sandbox can read.
+    /// Worktrees not all in the clone and the volume of `~/projects`, which only
+    /// the running sandbox can read.
     pub unseen: Vec<String>,
     /// How many files are in no repository.
     pub files: usize,
