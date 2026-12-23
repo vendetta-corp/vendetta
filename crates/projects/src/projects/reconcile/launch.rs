@@ -19,10 +19,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_agents::agents::{
-    bindings::{self, Declared},
-    listed::moved,
-};
+use vendetta_agents::agents::bindings::{self, Declared};
 
 impl Reconciler {
     /// Starts one declared agent: fresh, or its conversation resumed.
@@ -646,6 +643,20 @@ pub(super) fn sandbox_failure(error: anyhow::Error) -> Failed {
 /// How many times a brief goes to an agent that moved to a new handle
 /// before it was typed.
 const BRIEF_TRIES: usize = 3;
+
+/// Whether a brief was refused before anything was typed because the agent
+/// moved to a new handle, naming its conversation: it is found again.
+pub(super) fn moved(sent: &Result<Value>) -> bool {
+    let stale = vendetta_agents::agents::listed::Stale.to_string();
+    match sent {
+        Ok(sent) => {
+            sent["submitted"] != true
+                && sent["prompt"].is_null()
+                && matches!(sent["reason"].as_str(), Some(reason) if reason == "unavailable" || reason == stale)
+        }
+        Err(error) => format!("{error:#}").contains(&stale),
+    }
+}
 
 /// What became of a brief sent: nothing to note when it was taken.
 pub(super) fn brief_note(sent: Result<Value>) -> Option<String> {

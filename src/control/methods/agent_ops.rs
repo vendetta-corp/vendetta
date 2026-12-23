@@ -83,8 +83,9 @@ impl Control {
                 let expected = self
                     .agents
                     .get(id)
-                    .context("Unknown agent handle; call list_agents first")?;
-                Self::find(expected, &scan.panes, &scan.unplaced)?
+                    .context("Unknown agent handle; call list_agents first")?
+                    .clone();
+                self.find_held(id, &expected, &scan.panes, &scan.unplaced)?
                     .map(|(pane, agent)| (pane, agent, scan.panes.clone(), scan.processes.clone()))
             }
             _ => None,

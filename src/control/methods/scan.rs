@@ -684,7 +684,8 @@ impl Control {
             .context("Unknown agent handle; call list_agents first")?
             .clone();
         if let Some(scan) = self.recent_scan(recent_read())
-            && let Some((pane, agent)) = Self::find(&expected, &scan.panes, &scan.unplaced)?
+            && let Some((pane, agent)) =
+                self.find_held(id, &expected, &scan.panes, &scan.unplaced)?
         {
             return Ok((pane, agent));
         }
@@ -774,6 +775,47 @@ impl Control {
         Ok(None)
     }
 
+    /// [`Self::find`] for the handle `id`. One given before its agent named a
+    /// conversation is that agent's still, and holds the name from now on: the
+    /// process never changed. One that had a conversation and is in another
+    /// is not.
+    pub(super) fn find_held(
+        &mut self,
+        id: &str,
+        expected: &Identity,
+        panes: &[Pane],
+        unplaced: &[Discovered],
+    ) -> Result<Option<(Option<Pane>, Agent)>> {
+        let found = Self::find(expected, panes, unplaced)?;
+        if found.is_some() || !expected.session_id.is_empty() {
+            return Ok(found);
+        }
+        let placed = panes
+            .iter()
+            .filter(|pane| !pane.dead)
+            .flat_map(|pane| pane.agents.iter().map(move |agent| (Some(pane), agent)));
+        let named = placed
+            .chain(unplaced.iter().map(|found| (None, &found.agent)))
+            .filter(|(_, agent)| agent.pid == expected.pid)
+            .map(|(pane, agent)| Self::identity(pane, agent))
+            .find(|identity| {
+                let unnamed = Identity {
+                    session_id: String::new(),
+                    ..identity.clone()
+                };
+                unnamed == *expected
+            });
+        let Some(named) = named else {
+            return Ok(None);
+        };
+        let found = Self::find(&named, panes, unplaced)?;
+        if found.is_some() {
+            self.agents.insert(id.to_owned(), named.clone());
+            self.agent_ids.entry(named).or_insert_with(|| id.to_owned());
+        }
+        Ok(found)
+    }
+
     /// [`Self::resolve`], with the panes of the scan that found the agent.
     pub(super) fn resolve_scan(
         &mut self,
@@ -785,7 +827,8 @@ impl Control {
             .context("Unknown agent handle; call list_agents first")?
             .clone();
         let (_, panes) = self.snapshot()?;
-        match Self::find(&expected, &panes, &self.unplaced)? {
+        let unplaced = self.unplaced.clone();
+        match self.find_held(id, &expected, &panes, &unplaced)? {
             Some((pane, agent)) => Ok((pane, agent, panes)),
             None => Err(Stale.into()),
         }

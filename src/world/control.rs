@@ -347,3 +347,49 @@ fn shared_listing_caches_reflect_writes_immediately() {
         "{projects_after}"
     );
 }
+
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS names a script's process after its shell, so no harness detects it"
+)]
+fn a_handle_outlasts_its_agents_first_conversation_name_and_no_other() {
+    let world = World::new();
+    let work = world.project("work");
+    let agent = strict_agent(&world, &work, LOOP);
+    let named = agent.session.clone();
+    world.status(&agent, json!({"session_id": ""}));
+    let mut listed = Value::Null;
+    wait("the agent is listed with no conversation yet", || {
+        listed = world.listed(&agent).unwrap_or_default();
+        listed["session_id"] == ""
+    });
+    let id = listed["id"].clone();
+    // Named between the listing and the calls: the process is the one listed.
+    world.status(&agent, json!({"session_id": named}));
+    let refused = world.call("kill_agent", json!({"id": id})).unwrap();
+    assert!(
+        refused["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("not_stopping"),
+        "{refused}"
+    );
+    wait("the listing has its conversation", || {
+        listed = world.listed(&agent).unwrap_or_default();
+        listed["session_id"] == named.as_str()
+    });
+    assert_eq!(listed["id"], id, "one agent, one handle");
+    // In another conversation it is no longer the one the handle was given for.
+    world.status(&agent, json!({"session_id": "after-clear"}));
+    assert_eq!(
+        world.call("close_agent", json!({"id": id})).unwrap(),
+        json!({"id": id, "terminated": false, "rejected": true})
+    );
+    assert!(agent.alive_as_started());
+    world.status(&agent, json!({"session_id": named}));
+    assert_eq!(
+        world.call("close_agent", json!({"id": id})).unwrap(),
+        json!({"id": id, "terminated": true})
+    );
+}

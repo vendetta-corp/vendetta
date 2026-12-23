@@ -36,17 +36,10 @@ pub(super) fn forward_raw(
 ) -> Result<Value> {
     let link = link(links, &target.sandbox)?;
     let mut lease = link.lease()?;
-    let host_id = args["id"].take();
-    let timeout = timeout(method, &args);
-    let mut result = crate::people::remote::ask_by_handle(
-        &mut lease,
-        |lease| inner_id(lease, target),
-        |lease, id| {
-            let mut args = args.clone();
-            args["id"] = json!(id);
-            lease.call(method, args, timeout)
-        },
-    )?;
+    let id = inner_id(&mut lease, target)?;
+    let host_id = args["id"].clone();
+    args["id"] = json!(id);
+    let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
     crate::people::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
