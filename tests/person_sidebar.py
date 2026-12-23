@@ -9,7 +9,8 @@ Claude talks to a synthetic loopback model through its proxy, and a person added
 the real `vendetta people add` (tests/people.py) with their Chats sandbox and Master.
 The admin shares `atlas` with them. In the real web client, built and served from
 the person's own app endpoint (tests/person_sidebar_browser.mjs, one browser profile
-throughout), "+" starts an agent in the shared project and one in a sandbox project
+throughout), its list switched from By state, a new browser's, to By project with every
+project open, "+" starts an agent in the shared project and one in a sandbox project
 of their own. Then their units restart; their project's container loses its
 process, which Podman 5 brings back and Podman 4 leaves stopped; and stopped,
 `vendetta people update` brings it back.

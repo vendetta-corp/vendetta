@@ -1274,7 +1274,9 @@ only these, with the caller's shares applied:
   `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
-  `teams` `{teams: [{manager, members}], managers}`, only the shared managers and members;
+  `teams` `{teams: [{manager, members, team_updates}], managers}`, only the shared managers
+  and members: `team_updates` is the manager's effective Manager updates setting, and a
+  team's choices stay the sharer's;
   `shares_with_me` `{by, person, shares: [{id, project, created_ms}]}`;
 - the agent methods a share allows (below), on handles those listings gave the same
   connection only, checked against what each names now; `read_final` on references it

@@ -800,7 +800,7 @@ budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
 run = "cd web && bun run test:related src/ui/person-sidebar.test.tsx"
-paths = ["web/src/App.tsx", "web/src/ui/Sidebar.tsx", "web/src/ui/ProjectHeader.tsx", "web/src/ui/TopicRow.tsx", "web/src/ui/Sharing.tsx", "web/src/ui/NewAgentDialog.tsx", "web/src/ui/NewChat.tsx", "web/src/ui/RichField.tsx", "web/src/model/store.ts", "web/src/model/store/preferences.ts", "web/src/model/store/navigation.ts", "web/src/test/personSidebar.ts", "web/src/ui/person-sidebar.test.tsx"]
+paths = ["web/src/App.tsx", "web/src/ui/Sidebar.tsx", "web/src/ui/ProjectHeader.tsx", "web/src/ui/TopicRow.tsx", "web/src/ui/Sharing.tsx", "web/src/ui/NewChat.tsx", "web/src/ui/RichField.tsx", "web/src/ui/common/controls.tsx", "web/src/model/store.ts", "web/src/model/store/preferences.ts", "web/src/model/store/navigation.ts", "web/src/test/app.tsx", "web/src/test/personSidebar.ts", "web/mock/sharing.ts", "web/src/ui/person-sidebar.test.tsx"]
 within = "cd web && bun run test"
 before = ["web"]
 note = "What tests/person_sidebar.py finds on the page (web/src/test/personSidebar.ts) is there, against the mock: that one runs nightly only."
