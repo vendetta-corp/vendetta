@@ -9,7 +9,7 @@ use super::{cli::Sandboxes, provisioner::Status};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -18,6 +18,10 @@ pub const STEPS: [&str; 3] = ["image", "sandboxes", "cleanup"];
 
 /// How long one run waits for busy sandboxes before leaving them to the next.
 const BUSY_WAIT: Duration = Duration::from_secs(100 * 60);
+/// How long a sandbox whose link is down is waited for, as what runs in it is
+/// not known, before it is updated all the same: a link that comes back does so
+/// within seconds, and without one its agents have no model to work with.
+const SILENT_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How often a busy sandbox's agents are looked at again.
 fn busy_poll() -> Duration {
     test_ms("VENDETTA_TEST_SANDBOX_BUSY_MS").unwrap_or(Duration::from_secs(10))
@@ -81,6 +85,36 @@ fn agents(client: &vendetta_protocol_rt::Client, sandbox: &str) -> Result<Vec<Va
         .into_iter()
         .flatten()
         .filter(|agent| agent["sandbox"]["name"] == sandbox)
+        .cloned()
+        .collect())
+}
+
+/// The agents that run in `sandbox` now; none known while its link is down,
+/// when a listing is empty or old, never a sign of rest.
+fn running_now(client: &vendetta_protocol_rt::Client, sandbox: &str) -> Result<Option<Vec<Value>>> {
+    let listing = client.call("list_sandboxes", json!({}))?;
+    let state = listing["sandboxes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|listed| listed["name"] == sandbox)
+        .and_then(|listed| listed["state"].as_str());
+    match state {
+        Some("running") => agents(client, sandbox).map(Some),
+        Some("stopped") => Ok(Some(Vec::new())),
+        _ => Ok(None),
+    }
+}
+
+/// The agents that ran in `sandbox` when it was last read: its history's that
+/// had not exited, of the host's copy while its link is down.
+fn last_known(client: &vendetta_protocol_rt::Client, sandbox: &str) -> Result<Vec<Value>> {
+    let history = client.call("list_history", json!({"limit": 2000}))?;
+    Ok(history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["sandbox"]["name"] == sandbox && entry["exited"] != true)
         .cloned()
         .collect())
 }
@@ -184,7 +218,10 @@ impl Restore {
 /// none when no worker answers.
 pub(super) fn running_conversations(sandbox: &str) -> Restore {
     let listed = worker().and_then(|client| {
-        let live = agents(&client, sandbox)?;
+        let live = match running_now(&client, sandbox)? {
+            Some(live) => live,
+            None => last_known(&client, sandbox)?,
+        };
         let transcribed = transcribed(&client, &live)?;
         Ok((live, transcribed))
     });
@@ -327,6 +364,11 @@ pub fn run(
                 continue;
             }
         }
+        // A paused one is its owner's to wake.
+        if container.status == Status::Busy {
+            println!("{name} is paused, restarting, or being removed: left for the next run");
+            continue;
+        }
         if container.status == Status::Stopped {
             if let Err(error) = super::cli::recreate(&context, &sandbox, false) {
                 println!("{name}: {error:#}");
@@ -336,6 +378,8 @@ pub fn run(
             running.push(sandbox);
         }
     }
+    let silent_wait = test_ms("VENDETTA_TEST_SANDBOX_SILENT_WAIT_MS").unwrap_or(SILENT_WAIT);
+    let mut silent: HashMap<String, Instant> = HashMap::new();
     // Running ones, one at a time, as each is idle.
     let deadline =
         Instant::now() + test_ms("VENDETTA_TEST_SANDBOX_BUSY_WAIT_MS").unwrap_or(BUSY_WAIT);
@@ -352,18 +396,32 @@ pub fn run(
         let mut index = 0;
         while index < running.len() {
             let sandbox = &running[index];
-            let live = match agents(client, &sandbox.name) {
-                Ok(live) => live,
+            let live = running_now(client, &sandbox.name).and_then(|live| match live {
+                Some(live) => {
+                    silent.remove(&sandbox.name);
+                    Ok((!live.iter().any(busy)).then_some(live))
+                }
+                None => {
+                    let since = silent.entry(sandbox.name.clone());
+                    if since.or_insert_with(Instant::now).elapsed() < silent_wait {
+                        return Ok(None);
+                    }
+                    println!("{}: its link did not come back", sandbox.name);
+                    last_known(client, &sandbox.name).map(Some)
+                }
+            });
+            let live = match live {
+                Ok(Some(live)) => live,
+                Ok(None) => {
+                    index += 1;
+                    continue;
+                }
                 Err(error) => {
                     println!("{}: listing its agents: {error:#}", sandbox.name);
                     index += 1;
                     continue;
                 }
             };
-            if live.iter().any(busy) {
-                index += 1;
-                continue;
-            }
             let restore = match transcribed(client, &live) {
                 Ok(transcribed) => Restore::of(&live, &transcribed),
                 Err(error) => {
@@ -389,7 +447,7 @@ pub fn run(
     }
     for sandbox in &running {
         println!(
-            "{} is still busy: it moves onto the new image once its agents are done",
+            "{} is still busy, or its link is down: it moves onto the new image once its agents are done",
             sandbox.name
         );
     }
@@ -542,17 +600,17 @@ fn again() -> Duration {
 }
 
 /// Whether a sandbox runs, or would run when started, another image than
-/// this install's: the listing says so.
+/// this install's: the listing says so. One whose link is down counts, as only
+/// the update may bring it back; a paused one waits for its owner.
 fn behind(links: &super::link::Links) -> bool {
     let Ok(listing) = super::route::sandbox_listing(links) else {
         return false;
     };
     listing.sandboxes.iter().any(|sandbox| {
-        matches!(
-            sandbox.state,
-            vendetta_protocol::rpc::people::SandboxProjectState::Running
-                | vendetta_protocol::rpc::people::SandboxProjectState::Stopped
-        ) && !sandbox.image_current
+        sandbox.outdated
+            && !links
+                .get(&sandbox.name)
+                .is_some_and(|link| link.known().paused())
     })
 }
 

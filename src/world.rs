@@ -40,6 +40,7 @@ mod sandbox_recreate;
 mod sandbox_schedules;
 mod sandbox_stopped;
 mod sandbox_team_updates;
+mod sandbox_updates;
 mod secrets;
 mod secrets_people;
 mod sharing_store;

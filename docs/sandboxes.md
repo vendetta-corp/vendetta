@@ -237,16 +237,19 @@ starts the same job now; `--wait` waits for it to end. The job:
 - recreates each stopped sandbox at once, and each running one when none of its agents
   is working, asking for approval, or waiting on its question, one at a time, then
   resumes every conversation that was running in it, declared agents' too. Volumes and the clone are kept. One
-  still busy after 100 minutes waits for the next run;
+  still busy after 100 minutes waits for the next run. One whose link is down cannot say what
+  runs in it, so it is recreated once the link has been down for 10 minutes; a paused one is
+  left alone;
 - then removes the sandbox images nothing uses: here, all but the current one (and
   people's); on each SSH host, all but the one copied last.
 
 While a sandbox is recreated, the apps and the chooser show it as updating, and sends to
 it are refused until it runs. An SSH host gets only the layers it does not have.
 
-A sandbox still on an image whose link this install no longer speaks reads unreachable,
+A sandbox still on an older image whose link this install no longer speaks reads unreachable,
 `protocol mismatch` in `vendetta sandbox status`, until `update-all` moves it; meanwhile
-your worker tries it again every 30 seconds.
+your worker tries it again every 30 seconds. One on a newer image, as after this install went
+back to an older build, runs as any other until it is moved.
 
 ## Your Claude login
 
