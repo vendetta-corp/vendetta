@@ -98,6 +98,14 @@ pub fn rekey(id: u64, key: &str) {
     }
 }
 
+/// The hold's conversation as known now; none once it ended.
+pub fn key(id: u64) -> Option<String> {
+    let holds = HOLDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    holds.get(&id).map(|hold| hold.key.clone())
+}
+
 /// The hold ended: sent, or noted as not sent.
 pub fn end(id: u64) {
     let mut holds = HOLDS

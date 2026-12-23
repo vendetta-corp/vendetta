@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -58,7 +58,8 @@ vendetta agent options   # each provider's models, efforts, and logins, the plac
 ```
 
 A `--prompt` is sent once the agent takes input; `create` waits for that up to 30
-seconds and holds the prompt meanwhile. In the apps, the first message waits in the new
+seconds, but interrupting it loses nothing: the worker holds the prompt, and the agent's
+chat says so if it could not be sent. In the apps, the first message waits in the new
 chat the same way. `--place` picks where it runs, `--ephemeral` makes it
 [ephemeral](#ephemeral-chats), and `--placement terminal` opens it in a new terminal
 window.
