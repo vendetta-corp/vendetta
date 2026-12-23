@@ -77,7 +77,7 @@
       "place": "", "provider": "agy",
       "labels": ["Google on this computer", "Google on the coordinator (not served)"],
       "denied": false, "reason": null, "selected": "google/coordinator", "denials": {},
-      "missing": {"google/coordinator": "The coordinator serves no Google login"}
+      "missing": {"google/coordinator": "No coordinator serves a Google login: pick another login"}
     },
     {
       "place": "host", "provider": "omp", "host": "desk",

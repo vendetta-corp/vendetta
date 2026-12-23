@@ -46,7 +46,9 @@ fn missing(login: &LaunchLogin, place: &str, host: Option<&str>) -> Option<Strin
     let here = place.is_empty() || place == HOST;
     let name = login.provider.label();
     if here && login.unserved {
-        return Some(format!("The coordinator serves no {name} login"));
+        return Some(format!(
+            "No coordinator serves a {name} login: pick another login"
+        ));
     }
     (here && login.missing).then(|| match login.source {
         LoginSource::Coordinator => {
