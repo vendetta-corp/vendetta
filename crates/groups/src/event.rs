@@ -141,7 +141,8 @@ pub enum Event {
         turn: String,
         answer: TurnStarted,
     },
-    /// A start was not sent: these entries' texts could not be read.
+    /// A start was not sent: the texts of these that it asks could not be read,
+    /// as [`crate::Start::write`] says.
     Unwritten {
         turn: String,
         entries: Vec<(String, Unread)>,

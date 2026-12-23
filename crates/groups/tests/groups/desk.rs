@@ -249,7 +249,15 @@ impl Desk {
 
     /// Writes a turn's prompt, as it would be sent.
     pub fn write(&self, start: &Start) -> Result<String, Vec<String>> {
-        let written = start.write(|entry| self.text(entry), |ms| format!("{ms}"))?;
+        self.write_with(start, |entry| self.text(entry))
+    }
+
+    pub fn write_with(
+        &self,
+        start: &Start,
+        text: impl FnMut(&str) -> Option<String>,
+    ) -> Result<String, Vec<String>> {
+        let written = start.write(text, |ms| format!("{ms}"))?;
         assert!(written.text.len() <= group_prompt::MAX_PROMPT, "too long");
         let found = group_prompt::find(&written.text);
         assert_eq!(found.len(), 1);

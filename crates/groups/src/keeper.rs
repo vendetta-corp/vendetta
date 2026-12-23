@@ -287,8 +287,35 @@ impl Keeper {
         waiting
     }
 
+    /// Drops messages whose text is nowhere and whose author has left: nobody
+    /// is there to send them again.
+    fn drop_gone(&mut self) {
+        let gone: Vec<String> = self
+            .group
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.kind == Kind::Message
+                    && entry.asks.iter().any(Ask::waits)
+                    && !self.live.texts.contains(&entry.id)
+                    && self.group.prompts(entry).next().is_none()
+                    && self.group.left(entry.from).is_some()
+            })
+            .map(|entry| entry.id.clone())
+            .collect();
+        for id in gone {
+            let Some(entry) = self.group.entry_mut(&id) else {
+                continue;
+            };
+            for ask in entry.asks.iter_mut().filter(|ask| ask.waits()) {
+                ask.state = AskState::Dropped(Dropped::Gone);
+            }
+        }
+    }
+
     /// Starts a turn for each member that would take one.
     fn start(&mut self, now: &mut Now) -> Vec<Effect> {
+        self.drop_gone();
         let agents: Vec<No> = self.group.agents().map(|member| member.no).collect();
         let mut effects = Vec::new();
         for no in agents {

@@ -452,6 +452,19 @@ impl Group {
         }
     }
 
+    /// Why what `no` asked is dropped; none while they are here.
+    pub(crate) fn left(&self, no: No) -> Option<Dropped> {
+        if self.is_agent(no) || self.is_reader(no) {
+            return None;
+        }
+        let left = |entry: &&Entry| matches!(entry.kind, Kind::Left { .. }) && entry.to == [no];
+        let left = self.entries.iter().rev().find(left);
+        Some(match left {
+            Some(entry) if entry.from != no => Dropped::Removed,
+            _ => Dropped::Left,
+        })
+    }
+
     /// When member `no` last began to read the group anew.
     pub(crate) fn cleared_ms(&self, no: No) -> i64 {
         self.entries
@@ -475,13 +488,5 @@ impl Group {
 
     pub(crate) fn person_mut(&mut self, no: No) -> Option<&mut Person> {
         self.people.iter_mut().find(|person| person.no == no)
-    }
-
-    /// Every ask of turn `id`, to change.
-    pub(crate) fn asks_mut<'a>(&'a mut self, id: &'a str) -> impl Iterator<Item = &'a mut Ask> {
-        self.entries
-            .iter_mut()
-            .flat_map(|entry| &mut entry.asks)
-            .filter(move |ask| ask.turn() == Some(id))
     }
 }

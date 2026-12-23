@@ -151,11 +151,24 @@ impl Keeper {
     }
 
     /// Nothing was sent, or ever will be under this id: what it asked waits
-    /// again, but not past a Stop.
+    /// again, but not past a Stop, nor for one who has left meanwhile.
     pub(crate) fn unsent(&mut self, id: &str, state: AskState) {
-        for ask in self.group.asks_mut(id) {
-            ask.cut = false;
-            ask.state = state.clone();
+        let authors: Vec<No> = self.group.asked(id).map(|entry| entry.from).collect();
+        let left: Vec<(No, Dropped)> = authors
+            .into_iter()
+            .filter_map(|no| Some((no, self.group.left(no)?)))
+            .collect();
+        for entry in &mut self.group.entries {
+            let left = left.iter().find(|(no, _)| *no == entry.from);
+            for ask in entry.asks.iter_mut().filter(|ask| ask.turn() == Some(id)) {
+                ask.cut = false;
+                ask.state = match left {
+                    Some((_, why)) if state == AskState::Waiting && ask.released_ms.is_none() => {
+                        AskState::Dropped(*why)
+                    }
+                    _ => state.clone(),
+                };
+            }
         }
         self.group.turns.retain(|turn| turn.id != id);
     }

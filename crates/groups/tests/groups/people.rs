@@ -85,6 +85,52 @@ fn who_leaves_drops_what_waits_and_starts_anew() {
     assert_eq!(other.unwrap_err(), Refused::NoEntry);
 }
 
+/// Row P2: with a call of theirs under way.
+#[test]
+fn what_was_not_sent_when_its_author_left_is_not_asked_again() {
+    for (by, why) in [(3, Dropped::Left), (OWNER, Dropped::Removed)] {
+        let mut desk = Desk::of(&AGENTS, &["Ana"]);
+        let ana = 3;
+        let (hers, effects) = desk.send(ana, &[API], "Go on");
+        let start = one_start(&effects);
+        desk.go(Event::Remove { by, no: ana });
+        assert_eq!(desk.shown(&hers, API), Shown::Queued(None));
+        let effects = desk.go(Event::Started {
+            turn: start.turn,
+            answer: rejected(Some(Why::Working)),
+        });
+        assert_eq!(starts(&effects), []);
+        assert_eq!(desk.shown(&hers, API), Shown::Not(why));
+    }
+}
+
+/// Row P2: the owner sends theirs again, and nobody has its text any more.
+#[test]
+fn a_message_of_one_who_left_is_dropped_once_its_text_is_nowhere() {
+    let mut desk = Desk::of(&AGENTS, &["Ana"]);
+    let ana = 3;
+    let (hers, effects) = desk.send(ana, &[API], "Go on");
+    desk.go(Event::Started {
+        turn: one_start(&effects).turn,
+        answer: not_confirmed(),
+    });
+    desk.go(Event::Remove { by: ana, no: ana });
+    desk.not(API, Why::Working);
+    desk.go(Event::Resend {
+        by: OWNER,
+        entry: hers.clone(),
+        member: None,
+    });
+    let waits = Shown::Queued(Some(Waits::For {
+        why: Why::Working,
+        resets_ms: None,
+    }));
+    assert_eq!(desk.shown(&hers, API), waits);
+    desk.restart(false);
+    desk.state(API, State::Rest);
+    assert_eq!(desk.shown(&hers, API), Shown::Not(Dropped::Gone));
+}
+
 /// Rows P2 and P4: a person may leave, and take nobody with them.
 #[test]
 fn a_person_removes_nobody_else() {
