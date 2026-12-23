@@ -174,8 +174,9 @@ pub fn notifications(local: Value) -> Value {
 
 /// Files the other linked workers' new notes for their agents' chats among
 /// this worker's own, under their wrapped keys. The first read of a worker
-/// only takes its newest number: what it wrote before is not news, and
-/// numbers that went back, as after its restart, begin again the same way.
+/// ever only takes its newest number: what it wrote before is not news, and
+/// numbers that went back begin again the same way. The number is kept
+/// (`annotations::taken`), for what one writes while this worker restarts.
 /// A linked worker that did not answer is asked again soon.
 pub fn take_notes() {
     use std::{
@@ -187,8 +188,8 @@ pub fn take_notes() {
         static ASKED: AtomicU64 = AtomicU64::new(0);
     }
     vendetta_instance::instance_local! {
-        /// Each worker's newest note filed, and the ask that told of it.
-        static SEEN: Mutex<BTreeMap<String, (u64, u64)>> = const { Mutex::new(BTreeMap::new()) };
+        /// The newest ask each worker's answer was taken of.
+        static TOLD: Mutex<BTreeMap<String, u64>> = const { Mutex::new(BTreeMap::new()) };
     }
     let Some(link) = link() else {
         return;
@@ -208,19 +209,20 @@ pub fn take_notes() {
             return;
         }
     };
-    let mut seen = SEEN.lock().unwrap();
+    let directory = vendetta_base::enrollment::directory();
+    let mut told = TOLD.lock().unwrap();
     for (id, _, result) in answered {
         // Read one by one: a note whose key names no agent of its worker's
         // (null, once wrapped) hides none of the others.
         let notes = result["notes"].as_array().cloned().unwrap_or_default();
         let number = |note: &Value| note["id"].as_u64().unwrap_or(0);
         let newest = notes.iter().map(number).max().unwrap_or(0);
-        let last = seen.get(&id).copied();
-        if last.is_some_and(|(asked, _)| asked > ask) {
+        let last = told.entry(id.clone()).or_insert(ask);
+        if *last > ask {
             continue;
         }
-        seen.insert(id.clone(), (ask, newest));
-        let Some(after) = last.map(|(_, note)| note).filter(|last| *last <= newest) else {
+        *last = ask;
+        let Some(after) = annotations::taken(&directory, &id, newest) else {
             continue;
         };
         for note in notes.iter().filter(|note| number(note) > after) {
@@ -1562,6 +1564,8 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     // The coordinator's workers changed: their list is asked again.
     if event == Event::Workers {
         super::coordinator::want_workers();
+        // One linked again may have written notes meanwhile.
+        (hooks.deliver)(&Event::Notes);
     }
     if passed_on(&event) {
         (hooks.deliver)(&event);

@@ -8,7 +8,7 @@ use crate::gateway::{
     Gateway,
     relay::{self, Target},
 };
-use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale, stop_listener};
+use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, serve_again, stop_listener};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -197,6 +197,21 @@ impl Sharing {
             revision,
         } = desired;
         let mut changed = false;
+        // Its folder removed takes the gateway's socket and what was delivered:
+        // both are made again once the folder holding it is there.
+        let unserved = served
+            .relay
+            .as_ref()
+            .is_some_and(|listener| !listener.present());
+        if unserved || (served.offered.is_some() && !deliver::there(&spot.dir)) {
+            if !serve_again(&spot.dir) {
+                return false;
+            }
+            if unserved && let Some(listener) = served.relay.take() {
+                stop_listener(listener);
+            }
+            served.delivered = None;
+        }
         // What it may use reaches the sessions it has open at once, and
         // the ones that start later.
         let now = if has_servers {
@@ -277,7 +292,6 @@ impl Sharing {
             }
         } else if let Some(listener) = served.relay.take() {
             stop_listener(listener);
-            remove_stale(&spot.dir, &deliver::socket(crate::gateway::SERVER));
         }
         changed
     }
@@ -324,6 +338,119 @@ impl Sharing {
 mod tests {
     use super::*;
     use vendetta_library::{File, store::Store};
+
+    #[test]
+    fn a_folder_made_again_gets_its_gateway_and_files_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let holder = dir.path().join("shop");
+        let spot = Spot {
+            id: "sandbox:shop".into(),
+            dir: holder.join("tools"),
+            inside: holder.join("tools"),
+            // SAFETY: getuid has no failure mode.
+            uid: unsafe { libc::getuid() },
+            owner: String::new(),
+        };
+        let sharing = Sharing::new(Arc::new(|| anyhow::bail!("unused")), Arc::new(|_, _| false));
+        let relay = Target {
+            id: spot.id.clone(),
+            allow: Vec::new(),
+            all: true,
+            skip: Vec::new(),
+        };
+        let mut served = Served::default();
+        let sync = |served: &mut Served| {
+            let desired = DesiredShare {
+                given: &[],
+                store: &store,
+                bridge_path: std::path::Path::new("/usr/local/bin/vendetta"),
+                revision: 1,
+            };
+            sharing.sync(served, &spot, &relay, true, desired);
+        };
+        let socket = spot.dir.join(deliver::socket(crate::gateway::SERVER));
+        let there = || socket.exists() && deliver::delivered_servers(&spot.dir).is_some();
+        sync(&mut served);
+        assert!(there(), "{:?}", served.error);
+        // Its sandbox removed: nothing is made anew under the removal.
+        std::fs::remove_dir_all(&holder).unwrap();
+        sync(&mut served);
+        assert!(!holder.exists());
+        // Remade by its name.
+        std::fs::create_dir(&holder).unwrap();
+        sync(&mut served);
+        assert!(there(), "{:?}", served.error);
+        Sharing::stop(served);
+        assert!(!socket.exists());
+    }
+
+    /// The same for a target given skills alone, which has no socket to miss.
+    #[test]
+    fn a_folder_made_again_gets_its_skills_again_with_no_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let hash = store
+            .put(
+                &[File {
+                    path: "SKILL.md".into(),
+                    mode: 0o644,
+                    bytes: b"one".to_vec(),
+                }],
+                None,
+            )
+            .unwrap();
+        let given = [("one".to_owned(), hash)];
+        let holder = dir.path().join("shop");
+        let spot = Spot {
+            id: "sandbox:shop".into(),
+            dir: holder.join("tools"),
+            inside: holder.join("tools"),
+            // SAFETY: getuid has no failure mode.
+            uid: unsafe { libc::getuid() },
+            owner: String::new(),
+        };
+        let sharing = Sharing::new(Arc::new(|| anyhow::bail!("unused")), Arc::new(|_, _| false));
+        let none = Target {
+            id: spot.id.clone(),
+            allow: Vec::new(),
+            all: false,
+            skip: Vec::new(),
+        };
+        let mut served = Served::default();
+        let sync = |served: &mut Served| {
+            let desired = DesiredShare {
+                given: &given,
+                store: &store,
+                bridge_path: std::path::Path::new("/usr/local/bin/vendetta"),
+                revision: 1,
+            };
+            sharing.sync(served, &spot, &none, false, desired);
+        };
+        let place = deliver::Place {
+            dir: &spot.dir,
+            inside: &spot.inside,
+            bridge: std::path::Path::new("/usr/local/bin/vendetta"),
+        };
+        let skill = place.root().join("skills/one/SKILL.md");
+        sync(&mut served);
+        assert!(
+            served.relay.is_none() && skill.exists(),
+            "{:?}",
+            served.error
+        );
+        // Removed as a sandbox's folder is: moved aside first.
+        let aside = dir.path().join("removed");
+        std::fs::rename(&holder, &aside).unwrap();
+        sync(&mut served);
+        assert!(!holder.exists());
+        std::fs::create_dir(&holder).unwrap();
+        sync(&mut served);
+        assert!(skill.exists(), "{:?}", served.error);
+        Sharing::stop(served);
+        // Skills are kept and delivered read-only, which a plain removal is refused.
+        vendetta_library::store::remove_tree(dir.path()).unwrap();
+    }
 
     #[test]
     fn unfetched_skill_keeps_last_revision_and_moves_once_when_fetched() {

@@ -161,6 +161,9 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
+    // First messages and briefs the last worker held and never sent, before a
+    // client can have this one hold its own.
+    let unsent = vendetta_agents::agents::held::left();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
@@ -254,8 +257,6 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
-    // First messages and briefs the last worker held and never sent.
-    vendetta_agents::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.
     vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
@@ -270,6 +271,7 @@ pub(crate) fn run(
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         vendetta_agents::agents::pictures::publish_with(server.publisher());
     }
+    unsent.note();
     let directory = history::directory();
     // The loop wakes with every change in the state folder, many a second
     // while agents work; the history folder's ~1,400 journals are listed

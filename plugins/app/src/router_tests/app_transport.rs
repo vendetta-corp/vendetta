@@ -1906,7 +1906,7 @@ fn app_alerts(hub: &crate::app::Hub) -> Vec<Value> {
 
 #[test]
 fn notes_written_after_start_reach_their_chat_once_quietly() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
     hub.lock().push = vec![sender];
     let inbox = Arc::new(crate::inbox::Inbox::default());
@@ -1947,6 +1947,102 @@ fn notes_written_after_start_reach_their_chat_once_quietly() {
     inbox.push(vendetta_protocol::Event::Resync);
     router.tick().unwrap();
     assert_eq!(said(&hub).len(), 1);
+    // The worker and this router restart: what the worker writes at its start
+    // is handed on, though the router reads it first, and nothing again.
+    let restarted = |router: Router, notes: Vec<Value>| -> Router {
+        drop(router);
+        harness.lock().notes = notes;
+        let mut router = app_router(&directory, &harness, &hub);
+        router.set_inbox(inbox.clone());
+        router.tick().unwrap();
+        router.tick().unwrap();
+        router
+    };
+    let router = restarted(
+        router,
+        vec![note(9, "conversation-a", "A note at the start")],
+    );
+    let both = [
+        "Reloaded to pick up new tools from Georgi",
+        "A note at the start",
+    ];
+    assert_eq!(said(&hub), both);
+    // One that wrote none yet keeps the count.
+    let router = restarted(router, Vec::new());
+    let old = note(9, "conversation-a", "A note at the start");
+    let router = restarted(router, vec![old]);
+    assert_eq!(said(&hub), both);
+    // Numbers that went back begin again.
+    let mut router = restarted(router, vec![note(2, "conversation-a", "An early note")]);
+    assert_eq!(said(&hub), both);
+    harness.lock().notes = vec![note(3, "conversation-a", "The next note")];
+    inbox.push(vendetta_protocol::Event::Notes);
+    router.tick().unwrap();
+    assert_eq!(said(&hub)[2..], ["The next note"]);
+}
+
+/// A chat with a note its agent got before the chat opened, by its
+/// conversation and by its process: what the chat then shows of them.
+fn noted_before_the_chat_opened(restarts: bool) -> Vec<String> {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let agent = harness.lock().agents.remove(0);
+    router.tick().unwrap();
+    harness.lock().notes = vec![
+        json!({"id": 1, "conversation_key": agent["conversation_key"], "text": "Note by conversation"}),
+        json!({"id": 2, "conversation_key": agent["process_key"], "text": "Note by process"}),
+    ];
+    inbox.push(vendetta_protocol::Event::Notes);
+    router.tick().unwrap();
+    assert!(app_messages(&hub).is_empty());
+    let restarted = |router: Router| {
+        drop(router);
+        let mut router = app_router(&directory, &harness, &hub);
+        router.set_inbox(inbox.clone());
+        router.tick().unwrap();
+        router
+    };
+    if restarts {
+        router = restarted(router);
+    }
+    harness.lock().agents = vec![agent];
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    if restarts {
+        // Handed on by then: the next one says neither again.
+        restarted(router).tick().unwrap();
+    }
+    app_topic(&hub);
+    app_messages(&hub)
+        .iter()
+        .filter_map(|message| message["text"].as_str().map(str::to_owned))
+        .filter(|text| text.starts_with("Note by"))
+        .collect()
+}
+
+#[test]
+fn a_note_waits_for_its_chat_to_open() {
+    assert_eq!(
+        noted_before_the_chat_opened(false),
+        ["Note by conversation", "Note by process"]
+    );
+}
+
+#[test]
+fn a_note_that_waits_for_its_chat_outlives_a_restart_of_the_router() {
+    assert_eq!(
+        noted_before_the_chat_opened(true),
+        ["Note by conversation", "Note by process"]
+    );
+}
+
+#[test]
+fn a_note_whose_chat_does_not_open_in_time_goes_nowhere() {
+    // SAFETY: set before this test process starts any thread.
+    unsafe { std::env::set_var("VENDETTA_TEST_NOTE_WAIT_MS", "0") };
+    assert_eq!(noted_before_the_chat_opened(false), [""; 0]);
 }
 
 #[test]

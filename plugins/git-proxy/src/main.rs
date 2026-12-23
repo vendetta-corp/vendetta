@@ -16,13 +16,12 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
-use vendetta_git_proxy::git::{self, write_gitconfig};
+use vendetta_git_proxy::git;
 use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::{Event, Topic};
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, SocketFile};
 use vendetta_socket_proxy::listen::{
-    Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, remove_stale,
-    stop_listener,
+    Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, quiet_error, stop_listener,
 };
 
 const LIMITS: Limits = Limits {
@@ -133,28 +132,23 @@ fn start(target: Target, hosts: &Arc<Vec<git::Host>>, slots: &Arc<Slots>) -> Liv
         stats: Arc::default(),
         error: None,
     };
-    let names: Vec<String> = hosts.iter().map(|host| host.name.clone()).collect();
-    if names.is_empty() {
-        remove_stale(&target.dir, git::SOCKET);
-        remove_stale(&target.dir, git::CONFIG);
+    if hosts.is_empty() {
+        SocketFile::remove_dead(&target.dir.join(git::SOCKET));
+        git::remove_gitconfig(&target.dir);
         return live;
     }
-    let (hosts, stats, id) = (hosts.clone(), live.stats.clone(), target.id.clone());
+    let (served, stats, id) = (hosts.clone(), live.stats.clone(), target.id.clone());
     let handler: Handler = Arc::new(move |stream| {
         let context = git::Connection {
             id: id.clone(),
-            hosts: hosts.clone(),
+            hosts: served.clone(),
             stats: stats.clone(),
         };
         if let Err(error) = git::serve(stream, &context) {
             quiet_error(&context.id, &error);
         }
     });
-    let served = listen(&target.spot(), git::SOCKET, slots, None, handler).and_then(|listener| {
-        write_gitconfig(&target.spot(), &names)?;
-        Ok(listener)
-    });
-    match served {
+    match git::serve_target(&target.spot(), hosts, slots, handler) {
         Ok(listener) => live.listener = Some(listener),
         Err(error) => {
             let text = format!("{error:#}");
@@ -172,7 +166,7 @@ fn stop(live: Live, forget: bool) {
         stop_listener(listener);
     }
     if forget {
-        remove_stale(&live.target.dir, git::CONFIG);
+        git::remove_gitconfig(&live.target.dir);
     }
 }
 
@@ -407,6 +401,52 @@ mod tests {
         assert!(!target.dir.join(git::SOCKET).exists() && !target.dir.join(git::CONFIG).exists());
         assert_eq!(state_of(&live, 0), "waiting");
         stop(live, true);
+    }
+
+    #[test]
+    fn a_target_another_proxy_took_over_keeps_its_socket_and_gitconfig() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = Target {
+            id: "sandbox:m".into(),
+            kind: "sandbox".into(),
+            instance: None,
+            sandbox: Some("m".into()),
+            dir: directory.path().join("m/git"),
+            inside: "/run/vendetta-git".into(),
+        };
+        let with_hosts =
+            hosts("[hosts.\"git.example.dev\"]\nusername = \"o\"\ntoken = { env = \"T\" }\n");
+        let slots = Slots::new(LIMITS);
+        let live = start(target.clone(), &with_hosts, &slots);
+        let (socket, config) = (target.dir.join(git::SOCKET), target.dir.join(git::CONFIG));
+        let (_listener, file) = SocketFile::bind(&socket).unwrap();
+        std::fs::write(&config, "theirs").unwrap();
+        assert!(!live.serving());
+        stop(live, true);
+        assert!(file.present());
+        // Nor does one with no hosts to serve take what another serves.
+        stop(start(target, &hosts(""), &slots), true);
+        assert!(file.present());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "theirs");
+    }
+
+    #[test]
+    fn a_gitconfig_that_cannot_be_written_leaves_no_socket() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = Target {
+            id: "sandbox:m".into(),
+            kind: "sandbox".into(),
+            instance: None,
+            sandbox: Some("m".into()),
+            dir: directory.path().join("m/git"),
+            inside: "/run/vendetta-git".into(),
+        };
+        std::fs::create_dir_all(target.dir.join(git::CONFIG)).unwrap();
+        let with_hosts =
+            hosts("[hosts.\"git.example.dev\"]\nusername = \"o\"\ntoken = { env = \"T\" }\n");
+        let live = start(target.clone(), &with_hosts, &Slots::new(LIMITS));
+        assert!(live.error.is_some() && live.listener.is_none());
+        assert!(!target.dir.join(git::SOCKET).exists());
     }
 
     #[test]

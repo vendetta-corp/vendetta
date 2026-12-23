@@ -16,7 +16,10 @@ use std::{
     thread,
     time::Duration,
 };
-use vendetta_protocol_rt::poller::{Event, Events, PollMode, Poller};
+use vendetta_protocol_rt::{
+    SocketFile,
+    poller::{Event, Events, PollMode, Poller},
+};
 
 /// Where a socket is served, and for whom.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,17 +46,17 @@ pub struct Listener {
     pub open: Arc<AtomicUsize>,
     pub refused_ms: Arc<AtomicU64>,
     pub thread: Option<thread::JoinHandle<Option<UnixListener>>>,
-    /// Its socket's path.
-    pub path: PathBuf,
+    /// Its socket's.
+    pub file: SocketFile,
 }
 
 impl Listener {
     /// Whether its socket is still there: a target's folder removed and made
     /// again, as a sandbox project removed and remade by its name, takes it,
-    /// and the target is then served again.
+    /// as does another proxy that binds there, and the target, if still this
+    /// one's, is then served again.
     pub fn present(&self) -> bool {
-        std::fs::symlink_metadata(&self.path)
-            .is_ok_and(|meta| std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()))
+        self.file.present()
     }
 }
 
@@ -74,7 +77,7 @@ impl Signals {
         }))
     }
 
-    /// Stops accepting; the thread removes the socket.
+    /// Stops accepting; the thread removes the socket, if it is still its own.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
         self.poller.wake();
@@ -192,8 +195,6 @@ pub fn admitted(stream: &UnixStream, uid: u32) -> Result<(), Option<(u32, i32)>>
     }
 }
 
-/// The target's folder and its socket, made afresh, private: 0700 and 0600.
-/// What tells targets apart is which folder is mounted where.
 /// Makes a target's folder, and any folder missing above it, private.
 pub fn make_folder(dir: &Path) -> Result<()> {
     let mut missing = Vec::new();
@@ -221,32 +222,11 @@ pub fn serve_again(dir: &Path) -> bool {
     dir.parent().is_none_or(Path::exists)
 }
 
-pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
+/// The target's folder and its socket, made afresh, private: 0700 and 0600.
+/// What tells targets apart is which folder is mounted where.
+pub fn bind(spot: &Spot, socket: &str) -> Result<(UnixListener, SocketFile)> {
     make_folder(&spot.dir)?;
-    let path = spot.dir.join(socket);
-    match std::fs::symlink_metadata(&path) {
-        Ok(meta) if std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()) => {
-            std::fs::remove_file(&path)?
-        }
-        Ok(_) => anyhow::bail!("{} is not a socket", path.display()),
-        Err(_) => {}
-    }
-    let listener =
-        UnixListener::bind(&path).with_context(|| format!("Listen on {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
-}
-
-/// Removes `name` in a target's folder if it is a socket or a file there:
-/// one this plugin left for a login the target no longer gets.
-pub fn remove_stale(dir: &Path, name: &str) {
-    if let Ok(meta) = std::fs::symlink_metadata(dir.join(name))
-        && (meta.file_type().is_file()
-            || std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()))
-    {
-        let _ = std::fs::remove_file(dir.join(name));
-    }
+    SocketFile::bind(&spot.dir.join(socket))
 }
 
 pub type Handler = Arc<dyn Fn(UnixStream) + Send + Sync>;
@@ -260,24 +240,20 @@ pub fn listen(
     busy: Option<&'static str>,
     handler: Handler,
 ) -> Result<Listener> {
-    let listener = bind(spot, socket)?;
-    listen_existing(listener, spot, socket, slots, busy, handler)
+    let (listener, file) = bind(spot, socket)?;
+    listen_existing(listener, file, spot, slots, busy, handler)
 }
 
 /// Serves an already-bound `listener` (such as one handed over across a proxy
-/// restart) in the target's folder.
+/// restart) at `file`, in the target's folder.
 pub fn listen_existing(
     listener: UnixListener,
+    file: SocketFile,
     spot: &Spot,
-    socket: &str,
     slots: &Arc<Slots>,
     busy: Option<&'static str>,
     handler: Handler,
 ) -> Result<Listener> {
-    let path = spot.dir.join(socket);
-    if path.exists() {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
     listener.set_nonblocking(true)?;
     let signals = Signals::new().context("Make a listener's poller")?;
     signals
@@ -290,13 +266,19 @@ pub fn listen_existing(
         open: Arc::new(AtomicUsize::new(0)),
         refused_ms: Arc::new(AtomicU64::new(0)),
         thread: None,
-        path: path.clone(),
+        file: file.clone(),
     };
+    let name = file
+        .path()
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let accepting = Accepting {
         id: spot.id.clone(),
         uid: spot.uid,
         owner: spot.owner.clone(),
-        path,
+        file,
         slots: slots.clone(),
         signals: state.signals.clone(),
         connections: state.connections.clone(),
@@ -306,7 +288,7 @@ pub fn listen_existing(
         handler,
     };
     let thread = vendetta_instance::Builder::new()
-        .name(format!("proxy {} {socket}", spot.id))
+        .name(format!("proxy {} {name}", spot.id))
         .spawn(move || accept(listener, accepting))
         .context("Start a listener thread")?;
     Ok(Listener {
@@ -328,7 +310,7 @@ pub struct Accepting {
     pub id: String,
     pub uid: u32,
     pub owner: String,
-    pub path: PathBuf,
+    pub file: SocketFile,
     pub slots: Arc<Slots>,
     /// Its poller watches `listener`, edge-triggered.
     pub signals: Arc<Signals>,
@@ -348,7 +330,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
         id,
         uid,
         owner,
-        path,
+        file,
         slots,
         signals,
         connections,
@@ -435,7 +417,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
     if signals.handover.load(Ordering::Acquire) {
         return Some(listener);
     }
-    let _ = std::fs::remove_file(path);
+    file.remove();
     None
 }
 
@@ -521,18 +503,23 @@ mod tests {
         });
         let listener = listen(&spot, "test.sock", &slots, None, handler).unwrap();
         let path = spot.dir.join("test.sock");
+        // The descriptors open once no connection holds a slot, and no more
+        // than `wanted` are left.
         let settle = |wanted: usize| {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while (open_files() > wanted || listener.open.load(Ordering::Acquire) > 0)
-                && std::time::Instant::now() < deadline
-            {
-                // sleep-ok: a step of the poll above, until descriptors settle.
+            loop {
+                let idle = slots.held() == (0, 0);
+                let files = open_files();
+                if (idle && files <= wanted) || std::time::Instant::now() >= deadline {
+                    return files;
+                }
+                // sleep-ok: a step of this poll, until descriptors settle.
                 thread::sleep(Duration::from_millis(10));
             }
-            open_files()
         };
         let baseline = settle(usize::MAX);
-        for round in 0..200 {
+        // The last round is a served one: every client before it was accepted.
+        for round in (0..200).rev() {
             let mut client = UnixStream::connect(&path).unwrap();
             if round % 2 == 0 {
                 // Served: the handler answers and the proxy ends it.
@@ -601,6 +588,32 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// Another proxy that bound at its path since keeps its socket: stopping
+    /// removes only the listener's own.
+    #[test]
+    fn stopping_leaves_the_socket_another_proxy_bound_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let spot = spot(dir.path());
+        let slots = Slots::new(Limits {
+            per_target: 8,
+            per_person: 8,
+            in_all: 8,
+        });
+        let first = listen(&spot, "test.sock", &slots, None, echo()).unwrap();
+        assert!(first.present());
+        let next = listen(&spot, "test.sock", &slots, None, echo()).unwrap();
+        assert!(!first.present() && next.present());
+        returns(move || stop_listener(first));
+        let mut client = UnixStream::connect(next.file.path()).expect("the next one's socket went");
+        client.write_all(b"echo\n").unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer, "ok\n");
+        let path = next.file.path().to_path_buf();
+        returns(move || stop_listener(next));
+        assert!(!path.exists());
+    }
+
     /// Handing over an idle listener wakes it too, and gives its socket back,
     /// still bound and still queued to.
     #[test]
@@ -613,13 +626,14 @@ mod tests {
             in_all: 8,
         });
         let listener = listen(&spot, "test.sock", &slots, None, echo()).unwrap();
+        let file = listener.file.clone();
         let (unix, _, open) = returns(move || stop_listener_handover(listener));
         let unix = unix.expect("handover returns the listener");
         assert_eq!(open.load(Ordering::Acquire), 0);
         let path = spot.dir.join("test.sock");
         let mut queued = UnixStream::connect(&path).unwrap();
         queued.write_all(b"echo\n").unwrap();
-        let next = listen_existing(unix, &spot, "test.sock", &slots, None, echo()).unwrap();
+        let next = listen_existing(unix, file, &spot, &slots, None, echo()).unwrap();
         let mut answer = String::new();
         queued.read_to_string(&mut answer).unwrap();
         assert_eq!(answer, "ok\n");
@@ -694,6 +708,7 @@ mod tests {
         let mut active = UnixStream::connect(&path).unwrap();
         entered_rx.recv().unwrap();
 
+        let file = listener.file.clone();
         let (unix_listener, _conns, open) = stop_listener_handover(listener);
         let unix_listener = unix_listener.expect("handover returns listener");
         assert!(path.exists());
@@ -705,7 +720,7 @@ mod tests {
             let _ = stream.write_all(b"new\n");
         });
         let listener2 =
-            listen_existing(unix_listener, &spot, "test.sock", &slots, None, handler2).unwrap();
+            listen_existing(unix_listener, file, &spot, &slots, None, handler2).unwrap();
         let mut got_new = String::new();
         queued.read_to_string(&mut got_new).unwrap();
         assert_eq!(got_new, "new\n");

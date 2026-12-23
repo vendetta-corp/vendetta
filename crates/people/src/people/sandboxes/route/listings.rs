@@ -358,14 +358,8 @@ fn marked(entries: &mut [Value]) {
 /// conversations are all exited.
 pub(super) fn sandbox_history(link: &Link, limit: usize) -> (SandboxState, Vec<Value>) {
     let cached = || -> Vec<Value> {
-        std::fs::read(link.sandbox.history_cache())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .and_then(|value| value["entries"].as_array().cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .map(cached_entry)
-            .collect()
+        let kept = kept_history(&link.sandbox).into_iter();
+        kept.map(cached_entry).collect()
     };
     let (state, mut entries) = match link.known().state {
         Some(state @ (SandboxState::Running | SandboxState::Unreachable)) => {
@@ -385,7 +379,6 @@ pub(super) fn sandbox_history(link: &Link, limit: usize) -> (SandboxState, Vec<V
     (state, entries)
 }
 
-/// Keeps the host's copy of a sandbox's history, as metadata only.
 /// How long each call of a reply read through a link may take.
 const REPLY_CALL: Duration = Duration::from_secs(5);
 
@@ -429,6 +422,16 @@ pub fn last_reply(process: &str, wait: Duration) -> Option<(String, String)> {
     Some((last.text.clone(), anchor))
 }
 
+/// The entries [`save_history`] last kept, newest first.
+pub(crate) fn kept_history(sandbox: &Sandbox) -> Vec<Value> {
+    std::fs::read(sandbox.history_cache())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value["entries"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// Keeps the host's copy of a sandbox's history, as metadata only.
 pub(crate) fn save_history(sandbox: &Sandbox, entries: &[Value]) {
     let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
     let _ = write_cache(&sandbox.history_cache(), &json!({"entries": keep}));

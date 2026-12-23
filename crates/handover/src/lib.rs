@@ -6,7 +6,7 @@ use std::{
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::{
-            fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+            fs::DirBuilderExt,
             net::{UnixListener, UnixStream},
             process::CommandExt,
         },
@@ -15,6 +15,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::SocketFile;
 
 const MAX_META: usize = 16 * 1024 * 1024;
 const MAX_FDS: usize = 4096;
@@ -169,7 +170,7 @@ fn recv_batch(stream: &UnixStream, expected: usize) -> Result<Vec<OwnedFd>> {
 }
 
 /// Binds a private `0600` Unix listener at `path`, removing any stale socket there.
-pub fn bind_handover(path: &Path) -> Result<UnixListener> {
+pub fn bind_handover(path: &Path) -> Result<(UnixListener, SocketFile)> {
     if let Some(parent) = path.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -177,17 +178,7 @@ pub fn bind_handover(path: &Path) -> Result<UnixListener> {
             .create(parent)
             .with_context(|| format!("Make {}", parent.display()))?;
     }
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        ensure!(
-            meta.file_type().is_socket(),
-            "{} is not a socket",
-            path.display()
-        );
-        std::fs::remove_file(path)?;
-    }
-    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    SocketFile::bind(path)
 }
 
 fn connect_handover_once(path: &Path) -> Result<Option<(Vec<u8>, Vec<OwnedFd>)>> {
@@ -231,12 +222,6 @@ pub fn connect_handover(path: &Path) -> Result<Option<(Vec<u8>, Vec<OwnedFd>)>> 
 /// The handover socket path for `vendetta-claude-proxy`.
 pub fn claude_proxy_socket() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("h-cp.sock")
-}
-
-fn inode(path: &Path) -> Option<(u64, u64)> {
-    std::fs::symlink_metadata(path)
-        .ok()
-        .map(|meta| (meta.dev(), meta.ino()))
 }
 
 /// Verifies `stream`'s peer uid, sends `meta` and `fds`, and waits for the
@@ -324,37 +309,19 @@ fn serve_within(
 
 /// Waits up to `timeout` on `listener` for a new instance of the same user,
 /// counted from `owner`'s exit when given, sends `meta` and `fds`, and removes
-/// `path` if it still points to `listener`. Returns `true` if handed over.
+/// `file`, `listener`'s own. Returns `true` if handed over.
 pub fn serve_handover(
     listener: UnixListener,
-    path: &Path,
+    file: &SocketFile,
     meta: &[u8],
     fds: &[RawFd],
     timeout: Duration,
     stop: Option<&AtomicBool>,
     owner: Option<&vendetta_protocol_rt::process::Pinned>,
 ) -> Result<bool> {
-    let bound_inode = inode(path);
     let handed_over = serve_within(&listener, meta, fds, timeout, stop, owner);
-    let _ = remove_if_same(path, bound_inode);
+    file.remove();
     handed_over
-}
-
-fn remove_if_same(path: &Path, expected: Option<(u64, u64)>) -> std::io::Result<()> {
-    if expected.is_some() && inode(path) == expected {
-        std::fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-/// Removes `path` only if its `(dev, ino)` matches `expected`.
-pub fn remove_socket_if_inode(path: &Path, expected: Option<(u64, u64)>) {
-    let _ = remove_if_same(path, expected);
-}
-
-/// Returns the `(dev, ino)` of `path` if it exists.
-pub fn socket_inode(path: &Path) -> Option<(u64, u64)> {
-    inode(path)
 }
 
 /// Spawns `vendetta proxy-handover` in its own systemd scope (Linux) or
@@ -469,7 +436,7 @@ pub fn spawn_holder(
         .parent()
         .unwrap_or_else(|| Path::new("/tmp"))
         .join(format!("x-{}-{seq}.sock", std::process::id()));
-    let xfer = bind_handover(&xfer_path)?;
+    let (xfer, xfer_file) = bind_handover(&xfer_path)?;
     let _ = xfer.set_nonblocking(true);
     let current = std::env::current_exe()?;
     let text = current.to_string_lossy();
@@ -492,7 +459,7 @@ pub fn spawn_holder(
         }
         other => other,
     };
-    let _ = std::fs::remove_file(&xfer_path);
+    xfer_file.remove();
     result
 }
 
@@ -529,14 +496,14 @@ pub fn run_holder(socket_path: &Path, transfer_path: &Path, timeout: Duration) -
     // grace starts once it has exited, however long its own stop takes.
     let owner = vendetta_protocol_rt::process::Pinned::pin(pid).ok();
     let (meta, fds) = recv_fds(&stream)?;
-    let listener = bind_handover(socket_path)?;
+    let (listener, file) = bind_handover(socket_path)?;
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     (&stream).write_all(&[ACK])?;
     drop(stream);
     let raw_fds: Vec<RawFd> = fds.iter().map(AsRawFd::as_raw_fd).collect();
     let _ = serve_handover(
         listener,
-        socket_path,
+        &file,
         &meta,
         &raw_fds,
         timeout,
@@ -591,13 +558,12 @@ mod tests {
         let handover_sock = dir.path().join("handover.sock");
         let target_listener = UnixListener::bind(&target_sock).unwrap();
         let client = UnixStream::connect(&target_sock).unwrap();
-        let handover_listener = bind_handover(&handover_sock).unwrap();
+        let (handover_listener, file) = bind_handover(&handover_sock).unwrap();
         let raw = [target_listener.as_raw_fd()];
-        let serve_path = handover_sock.clone();
         let server = std::thread::spawn(move || {
             serve_handover(
                 handover_listener,
-                &serve_path,
+                &file,
                 b"claude.sock",
                 &raw,
                 Duration::from_secs(5),
@@ -630,11 +596,11 @@ mod tests {
     fn serve_handover_times_out_and_removes_socket() {
         let dir = tempfile::tempdir().unwrap();
         let handover_sock = dir.path().join("timeout.sock");
-        let listener = bind_handover(&handover_sock).unwrap();
+        let (listener, file) = bind_handover(&handover_sock).unwrap();
         assert!(handover_sock.exists());
         let handed = serve_handover(
             listener,
-            &handover_sock,
+            &file,
             b"",
             &[],
             Duration::from_millis(50),
@@ -658,10 +624,9 @@ mod tests {
         let pinned = vendetta_protocol_rt::process::Pinned::pin(owner.id()).unwrap();
         // Its stop held up past the grace: the descriptors are still held.
         let held = dir.path().join("held.sock");
-        let listener = bind_handover(&held).unwrap();
-        let path = held.clone();
+        let (listener, file) = bind_handover(&held).unwrap();
         let server = std::thread::spawn(move || {
-            serve_handover(listener, &path, b"kept", &[], grace, None, Some(&pinned)).unwrap()
+            serve_handover(listener, &file, b"kept", &[], grace, None, Some(&pinned)).unwrap()
         });
         // sleep-ok: the holder must not let go within a window past its grace.
         std::thread::sleep(grace * 4);
@@ -673,10 +638,9 @@ mod tests {
         owner.kill().unwrap();
         owner.wait().unwrap();
         let ended = dir.path().join("ended.sock");
-        let listener = bind_handover(&ended).unwrap();
+        let (listener, file) = bind_handover(&ended).unwrap();
         let started = Instant::now();
-        let handed =
-            serve_handover(listener, &ended, b"", &[], grace, None, Some(&pinned)).unwrap();
+        let handed = serve_handover(listener, &file, b"", &[], grace, None, Some(&pinned)).unwrap();
         assert!(!handed);
         assert!(started.elapsed() < grace * 10);
         assert!(!ended.exists());
@@ -688,7 +652,7 @@ mod tests {
         let handover_sock = dir.path().join("retry.sock");
         let target_sock = dir.path().join("target.sock");
         let target_listener = UnixListener::bind(&target_sock).unwrap();
-        let listener = bind_handover(&handover_sock).unwrap();
+        let (listener, _) = bind_handover(&handover_sock).unwrap();
         let raw = target_listener.as_raw_fd();
         let server = std::thread::spawn(move || {
             // Drop the first connection immediately without sending fds, then
@@ -712,7 +676,7 @@ mod tests {
         let handover_sock = dir.path().join("ack-check.sock");
         let target_sock = dir.path().join("target.sock");
         let target_listener = UnixListener::bind(&target_sock).unwrap();
-        let listener = bind_handover(&handover_sock).unwrap();
+        let (listener, _) = bind_handover(&handover_sock).unwrap();
         let raw = target_listener.as_raw_fd();
         let path_for_server = handover_sock.clone();
         let server = std::thread::spawn(move || {

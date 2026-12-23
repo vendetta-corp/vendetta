@@ -21,15 +21,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_git_proxy::git::{self, Credential, Host, write_gitconfig};
+use vendetta_git_proxy::git::{self, Credential, Host};
 use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::{Event, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat};
 use vendetta_socket_proxy::{
     http::Upstream,
-    listen::{
-        Handler, Limits, Listener, Slots, Spot, listen, quiet_error, remove_stale, stop_listener,
-    },
+    listen::{Handler, Limits, Listener, Slots, Spot, quiet_error, serve_again, stop_listener},
 };
 
 const ID: &str = "github";
@@ -559,17 +557,23 @@ impl Git {
         } else {
             BTreeMap::new()
         };
+        self.serve(wanted);
+    }
+
+    /// Serves exactly `wanted`, one whose folder was removed and made again too.
+    fn serve(&mut self, wanted: BTreeMap<String, Spot>) {
         let gone: Vec<String> = self
             .live
             .iter()
-            .filter(|(id, (spot, _))| wanted.get(*id) != Some(spot))
+            .filter(|(id, (spot, listener))| {
+                wanted.get(*id) != Some(spot) || (!listener.present() && serve_again(&spot.dir))
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
             if let Some((spot, listener)) = self.live.remove(&id) {
                 stop_listener(listener);
-                remove_stale(&spot.dir, git::SOCKET);
-                remove_stale(&spot.dir, git::CONFIG);
+                git::remove_gitconfig(&spot.dir);
             }
         }
         for (id, spot) in wanted {
@@ -587,14 +591,7 @@ impl Git {
                     quiet_error(&context.id, &error);
                 }
             });
-            let served =
-                listen(&spot, git::SOCKET, &self.slots, None, handler).and_then(|listener| {
-                    let names: Vec<String> =
-                        self.hosts.iter().map(|host| host.name.clone()).collect();
-                    write_gitconfig(&spot, &names)?;
-                    Ok(listener)
-                });
-            match served {
+            match git::serve_target(&spot, &self.hosts, &self.slots, handler) {
                 Ok(listener) => {
                     self.live.insert(id, (spot, listener));
                 }
@@ -604,9 +601,8 @@ impl Git {
     }
 
     fn stop(&mut self) {
-        for (_, (spot, listener)) in std::mem::take(&mut self.live) {
+        for (_, (_, listener)) in std::mem::take(&mut self.live) {
             stop_listener(listener);
-            remove_stale(&spot.dir, git::SOCKET);
         }
     }
 }
@@ -816,6 +812,41 @@ mod tests {
             assert!(!shown.to_string().contains("SECRET-TOKEN"));
         }
         assert_eq!(declared["offers"][0]["hosts"], json!(["github.com"]));
+    }
+
+    #[test]
+    fn a_folder_made_again_is_served_again_and_a_target_gone_leaves_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let holder = directory.path().join("shop");
+        let spot = Spot {
+            id: "sandbox:shop".into(),
+            dir: holder.join("github"),
+            inside: "/run/vendetta-providers/github".into(),
+            // SAFETY: getuid has no failure mode.
+            uid: unsafe { libc::getuid() },
+            owner: String::new(),
+        };
+        let mut git = Git {
+            hosts: Arc::new(Vec::new()),
+            slots: Slots::new(GIT_LIMITS),
+            my_uid: spot.uid,
+            live: BTreeMap::new(),
+            stats: Arc::default(),
+        };
+        let wanted = BTreeMap::from([(spot.id.clone(), spot.clone())]);
+        let (socket, config) = (spot.dir.join(git::SOCKET), spot.dir.join(git::CONFIG));
+        git.serve(wanted.clone());
+        assert!(socket.exists() && config.exists());
+        // Its sandbox removed: nothing is made anew under the removal.
+        std::fs::remove_dir_all(&holder).unwrap();
+        git.serve(wanted.clone());
+        assert!(!holder.exists());
+        // Remade by its name.
+        std::fs::create_dir(&holder).unwrap();
+        git.serve(wanted);
+        assert!(socket.exists() && config.exists());
+        git.serve(BTreeMap::new());
+        assert!(!socket.exists() && !config.exists());
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub use host_calls::take_activity;
 pub use supervisor::{Links, heard_tools, links, start};
 
 use conn::Conn;
-use host_calls::{ActivityRead, accepted_notes, notes_after};
+use host_calls::{ActivityRead, accepted_notes};
 use supervisor::{HEARD_TOOLS, delivered_report, sandbox_provider, tools_target};
 use transport::{read, spawn};
 
@@ -43,7 +43,7 @@ use super::{Sandbox, provisioner::Runtime, report::Op};
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -51,6 +51,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_agents::agents::annotations;
 use vendetta_link::Backoff;
 use vendetta_protocol::{Event, SandboxState, rpc::ui::Note};
 
@@ -73,6 +74,8 @@ const REFRESH_GAP: Duration = Duration::from_millis(300);
 /// The most entries of a sandbox's listing the host keeps.
 const MAX_AGENTS: usize = 500;
 const MAX_HISTORY: usize = 2000;
+/// The most keys of agents that left its listing the host keeps.
+const MAX_LEFT: usize = 256;
 /// The most transcript events a sandbox passes on per refresh.
 const MAX_TRANSCRIPTS: usize = 64;
 
@@ -125,8 +128,12 @@ pub struct Link {
     /// The newest entry of its activity feed read, and when that feed began,
     /// once a first read took them.
     activity_seq: Mutex<Option<(i64, u64)>>,
-    /// The newest note number of its worker taken (`read_notes`).
-    notes_seen: Mutex<Option<u64>>,
+    /// Whether a first number of its worker's notes is taken
+    /// (`first_notes`); held while they are read.
+    notes: Mutex<bool>,
+    /// The keys of its agents that left its listing, newest last: a note may
+    /// say why one ended.
+    left: Mutex<VecDeque<String>>,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -196,6 +203,15 @@ impl Dirty {
     }
 }
 
+/// The keys a chat of `entry` may be under: its process's until its provider
+/// names a conversation.
+fn keys(entry: &Value) -> impl Iterator<Item = &str> {
+    ["conversation_key", "process_key"]
+        .into_iter()
+        .filter_map(|field| entry[field].as_str())
+        .filter(|key| !key.is_empty())
+}
+
 impl Link {
     fn new(sandbox: Sandbox) -> Self {
         Self {
@@ -212,7 +228,8 @@ impl Link {
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             team_updates_sync: Mutex::new((0, None)),
             activity_seq: Mutex::new(None),
-            notes_seen: Mutex::new(None),
+            notes: Mutex::new(false),
+            left: Mutex::default(),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),
@@ -397,12 +414,20 @@ impl Link {
             if let Some(agents) = agents
                 && snapshot.agents != agents
             {
+                self.agents_left(snapshot.agents.iter(), agents.iter());
                 snapshot.agents = agents;
                 events.push(Event::Agents);
             }
             if let Some(history) = history
                 && snapshot.history.as_ref() != Some(&history)
             {
+                if snapshot.history.is_none() {
+                    // Those that ended since the host's last worker, or the
+                    // link before this one, listed them.
+                    let kept = super::route::kept_history(&self.sandbox);
+                    let now = snapshot.agents.iter().chain(&history);
+                    self.agents_left(kept.iter().rev(), now);
+                }
                 super::route::save_history(&self.sandbox, &history);
                 snapshot.history = Some(history);
                 events.push(Event::History);
@@ -458,7 +483,9 @@ impl Link {
         if dirty.activity {
             self.read_activity();
         }
-        if dirty.notes && self.read_notes() {
+        // Notes are filed by the chats listed: an unread listing would drop
+        // them, so they wait for the next full refresh too.
+        if dirty.notes && (took || !dirty.agents) && self.read_notes() {
             events.push(Event::Notes);
         }
         for key in dirty.transcripts {
@@ -478,15 +505,55 @@ impl Link {
         if self.activity_seq.lock().unwrap().is_none() {
             self.read_activity();
         }
-        if self.notes_seen.lock().unwrap().is_none() {
-            self.read_notes();
+        let notes = self.first_notes();
+        notes && self.activity_seq.lock().unwrap().is_some()
+    }
+
+    /// Takes the newest number of its worker's notes if none was ever taken.
+    /// One kept from before stays: the notes since are filed once its chats
+    /// are listed (`read_notes`). False when they could not be read.
+    fn first_notes(&self) -> bool {
+        let mut taken = self.notes.lock().unwrap();
+        let (directory, name) = (&self.sandbox.directory, &self.sandbox.name);
+        if !*taken && !annotations::known(directory, name) {
+            let Some((_, newest)) = self.listed_notes() else {
+                return false;
+            };
+            annotations::taken(directory, name, newest);
         }
-        self.activity_seq.lock().unwrap().is_some() && self.notes_seen.lock().unwrap().is_some()
+        *taken = true;
+        true
+    }
+
+    /// Its worker's notes, and the newest one's number.
+    fn listed_notes(&self) -> Option<(Vec<Note>, u64)> {
+        let read = self.call("agent_notes", json!({}), REFRESH_CALL).ok()?;
+        let listed: vendetta_protocol::rpc::ui::NoteList = serde_json::from_value(read).ok()?;
+        let newest = listed.notes.iter().map(|note| note.id).max().unwrap_or(0);
+        Some((listed.notes, newest))
     }
 
     fn activity_after(&self, after: u64) -> Result<ActivityRead> {
         let read = self.call("activity", json!({ "after": after }), REFRESH_CALL)?;
         Ok(serde_json::from_value(read)?)
+    }
+
+    /// Keeps the keys of `before`, newest last, that `now` no longer has: the
+    /// last [`MAX_LEFT`].
+    fn agents_left<'a>(
+        &self,
+        before: impl Iterator<Item = &'a Value>,
+        now: impl Iterator<Item = &'a Value>,
+    ) {
+        let now: BTreeSet<&str> = now.flat_map(keys).collect();
+        let mut left = self.left.lock().unwrap();
+        for key in before.flat_map(keys) {
+            if !now.contains(key) && !left.iter().any(|known| known == key) {
+                left.push_back(key.to_owned());
+            }
+        }
+        let over = left.len().saturating_sub(MAX_LEFT);
+        left.drain(..over);
     }
 
     /// Queues its activity feed's new entries, keys wrapped, for the host's
@@ -526,22 +593,17 @@ impl Link {
     }
 
     /// Files its worker's new notes for its chats under the host's keys
-    /// (`accepted_notes`), and says whether any were. The first read only
+    /// (`accepted_notes`), and says whether any were. The first read ever only
     /// takes the newest number: what was written before the link is not
-    /// news, and numbers that went back begin again the same way.
+    /// news, and numbers that went back begin again the same way. The number
+    /// is kept in its folder (`annotations::taken`), for a host that restarts.
     fn read_notes(&self) -> bool {
-        let Ok(read) = self
-            .call("agent_notes", json!({}), REFRESH_CALL)
-            .and_then(|read| {
-                Ok(serde_json::from_value::<
-                    vendetta_protocol::rpc::ui::NoteList,
-                >(read)?)
-            })
-        else {
+        let _one = self.notes.lock().unwrap();
+        let Some((notes, newest)) = self.listed_notes() else {
             return false;
         };
-        let newest = read.notes.iter().map(|note| note.id).max().unwrap_or(0);
-        let Some(after) = notes_after(&mut self.notes_seen.lock().unwrap(), newest) else {
+        let Some(after) = annotations::taken(&self.sandbox.directory, &self.sandbox.name, newest)
+        else {
             return false;
         };
         let known: BTreeSet<String> = {
@@ -550,19 +612,15 @@ impl Link {
                 .agents
                 .iter()
                 .chain(snapshot.history.iter().flatten())
-                // A chat is keyed by its process until its provider names a conversation.
-                .flat_map(|entry| [&entry["conversation_key"], &entry["process_key"]])
-                .filter_map(|key| key.as_str().map(str::to_owned))
+                .flat_map(keys)
+                .map(str::to_owned)
+                .chain(self.left.lock().unwrap().iter().cloned())
                 .collect()
         };
-        let fresh: Vec<Note> = read
-            .notes
-            .into_iter()
-            .filter(|note| note.id > after)
-            .collect();
+        let fresh: Vec<Note> = notes.into_iter().filter(|note| note.id > after).collect();
         let accepted = accepted_notes(&self.sandbox.name, &known, &fresh);
         for (key, text) in &accepted {
-            vendetta_agents::agents::annotations::note(None, key, text);
+            annotations::note(None, key, text);
         }
         !accepted.is_empty()
     }

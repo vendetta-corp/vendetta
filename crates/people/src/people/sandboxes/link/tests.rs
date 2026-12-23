@@ -2,10 +2,10 @@
 //! and socket forwarding.
 
 use super::conn::{Carrier, Conn, Reply};
-use super::host_calls::notes_after;
 use super::supervisor::{delivered_report, sandbox_provider};
 use super::*;
 use vendetta_link::Side;
+use vendetta_protocol::rpc::ui::notes_after;
 
 /// A note number that went back, however far it went first, starts
 /// afresh: nothing is shown again.

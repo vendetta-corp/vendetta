@@ -17,6 +17,7 @@ pub mod programs;
 mod retried;
 mod said;
 pub mod shared_keys;
+mod socket_file;
 mod state;
 mod supervised;
 mod terminal_tmux;
@@ -30,6 +31,7 @@ pub use dirs::config_path;
 pub use open_files::raise_open_files;
 pub use retried::{RETRIED, ask_once, valid_request_id, with_request_id};
 pub use said::{agent_told_by, person_reads, print_error, table};
+pub use socket_file::SocketFile;
 pub use state::{
     Atomic, StateCache, bind_private_socket, keep_state_private, launch_lock, load_json,
     load_state, lock_state_file, notifications_directory, open_state_file, private_directory,

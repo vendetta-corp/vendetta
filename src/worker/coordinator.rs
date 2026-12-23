@@ -1193,9 +1193,15 @@ fn join_answer(url: &str, join: &Join) -> Result<Own> {
 }
 
 /// Removes what the coordinator told this worker, kept in `directory`: its Master, its app's
-/// address, its workers, and its proxies.
+/// address, its workers, their notes taken, and its proxies.
 fn forget_coordinator(directory: &Path) {
-    for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
+    for file in [
+        MASTER_FILE,
+        APP_FILE,
+        WORKERS_FILE,
+        "notes.json",
+        "proxies.json",
+    ] {
         let _ = std::fs::remove_file(directory.join(file));
     }
     crate::plugins::install::auto::forget();

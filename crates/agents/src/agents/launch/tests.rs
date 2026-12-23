@@ -426,6 +426,9 @@ fn a_live_choice_replaces_the_launch_own_flags_in_place() {
             &Default::default(),
         )
     };
+    let rechosen = |own: &[String], chosen: &[String], flags: ChoiceFlags| {
+        rechosen(own, chosen, &flags.given_by(chosen))
+    };
     // Both forms of a flag go, the new ones taking the first one's place.
     assert_eq!(
         rechosen(

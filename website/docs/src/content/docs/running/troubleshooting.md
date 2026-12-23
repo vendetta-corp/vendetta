@@ -61,7 +61,7 @@ A refused message is never sent again for you. In the apps, **Resend** sends it 
 
 ### The first prompt never arrived
 
-A prompt sent to an agent that is still starting is held in the worker's memory and sent once the agent takes input. A worker restart before then loses it, and a note on the conversation says it was not sent. A restored agent waiting for approval holds up to 16 prompts the same way; after a restart you are told how many were lost. Send them again.
+A prompt sent to an agent that is still starting is held in the worker's memory and sent once the agent takes input, even if the command that created the agent was interrupted. If the agent exits first, refuses it, or the worker restarts, a note on the conversation says it was not sent. A restored agent waiting for approval holds up to 16 prompts the same way; after a restart you are told how many were lost. Send them again.
 
 ### An agent shows "Login expired"
 

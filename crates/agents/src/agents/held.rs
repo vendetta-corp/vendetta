@@ -47,9 +47,9 @@ fn save_in(dir: &Path, holds: &BTreeMap<u64, Hold>) -> anyhow::Result<()> {
     vendetta_protocol_rt::write_private(&dir.join(FILE), &serde_json::to_vec(&listed)?)
 }
 
-/// The holds the last worker in `dir` left, which it then forgets.
-fn take_left(dir: &Path) -> Vec<Hold> {
-    let left: Vec<Hold> = vendetta_protocol_rt::load_state(
+/// The holds recorded in `dir`.
+fn recorded(dir: &Path) -> Vec<Hold> {
+    vendetta_protocol_rt::load_state(
         dir,
         FILE,
         MAX_BYTES,
@@ -59,13 +59,7 @@ fn take_left(dir: &Path) -> Vec<Hold> {
     .unwrap_or_else(|error| {
         eprintln!("Held messages a restart ended are not known: {error:#}");
         Vec::new()
-    });
-    if !left.is_empty()
-        && let Err(error) = save_in(dir, &BTreeMap::new())
-    {
-        eprintln!("Held messages a restart ended stay recorded: {error:#}");
-    }
-    left
+    })
 }
 
 /// Records a hold for `key`; its id for [`rekey`] and [`end`].
@@ -98,6 +92,14 @@ pub fn rekey(id: u64, key: &str) {
     }
 }
 
+/// The hold's conversation as known now; none once it ended.
+pub fn key(id: u64) -> Option<String> {
+    let holds = HOLDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    holds.get(&id).map(|hold| hold.key.clone())
+}
+
 /// The hold ended: sent, or noted as not sent.
 pub fn end(id: u64) {
     let mut holds = HOLDS
@@ -120,11 +122,40 @@ fn lost(kind: Kind) -> &'static str {
     }
 }
 
-/// At the worker's start, before anything is held: notes each hold the
-/// last worker left, then forgets them.
-pub fn recover() {
-    for hold in take_left(&vendetta_protocol_rt::state_directory()) {
-        crate::agents::annotations::worker_note(&hold.key, lost(hold.kind));
+/// The holds the last worker left, recorded until they are noted.
+#[must_use = "their chats hear of them through `note`"]
+pub struct Left(Vec<u64>);
+
+/// At the worker's start, before it can hold anything itself: takes over the
+/// holds the last worker left.
+pub fn left() -> Left {
+    let left = recorded(&vendetta_protocol_rt::state_directory());
+    let mut holds = HOLDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let taken = left.into_iter().map(|hold| {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        holds.insert(id, hold);
+        id
+    });
+    Left(taken.collect())
+}
+
+impl Left {
+    /// Once the worker tells its clients of notes: notes each on its
+    /// conversation, then forgets it.
+    pub fn note(self) {
+        for id in self.0 {
+            let hold = HOLDS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&id)
+                .cloned();
+            if let Some(hold) = hold {
+                crate::agents::annotations::worker_note(&hold.key, lost(hold.kind));
+                end(id);
+            }
+        }
     }
 }
 
@@ -133,8 +164,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_restart_finds_what_was_held_once() {
-        let dir = tempfile::tempdir().unwrap();
+    fn a_restart_notes_what_was_held_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("vendetta");
         let holds = BTreeMap::from([
             (
                 1,
@@ -151,17 +183,47 @@ mod tests {
                 },
             ),
         ]);
-        save_in(dir.path(), &holds).unwrap();
-        let raw = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        save_in(&dir, &holds).unwrap();
+        let raw = std::fs::read_to_string(dir.join(FILE)).unwrap();
         // Which conversations and of what kind, nothing they said.
         assert_eq!(
             raw,
             r#"[{"key":"claude:p","kind":"prompt"},{"key":"claude:m","kind":"brief"}]"#
         );
-        let left = take_left(dir.path());
-        assert_eq!(left, holds.into_values().collect::<Vec<_>>());
-        assert!(take_left(dir.path()).is_empty());
-        assert!(take_left(&dir.path().join("none")).is_empty());
+        let worker = || {
+            let worker = vendetta_instance::Instance::new("worker");
+            worker.set_var("XDG_STATE_HOME", folder.path());
+            worker
+        };
+        let kept = || -> Vec<String> { recorded(&dir).into_iter().map(|hold| hold.key).collect() };
+        let noted = || -> Vec<(String, String)> {
+            let notes = crate::agents::annotations::notes().notes;
+            let said = notes.into_iter();
+            said.map(|note| (note.conversation_key, note.text))
+                .collect()
+        };
+        worker().run(|| {
+            let left = left();
+            // One this worker holds before it notes them joins them.
+            let own = begin(Kind::Prompt, "claude:new");
+            assert_eq!(kept(), ["claude:p", "claude:m", "claude:new"]);
+            assert_eq!(noted(), []);
+            left.note();
+            assert_eq!(
+                noted(),
+                [
+                    ("claude:p".to_owned(), lost(Kind::Prompt).to_owned()),
+                    ("claude:m".to_owned(), lost(Kind::Brief).to_owned()),
+                ]
+            );
+            assert_eq!(kept(), ["claude:new"]);
+            end(own);
+        });
+        assert!(kept().is_empty());
+        worker().run(|| {
+            left().note();
+            assert_eq!(noted(), []);
+        });
         assert!(lost(Kind::Prompt).contains("first message"));
         assert!(lost(Kind::Brief).contains("brief"));
     }

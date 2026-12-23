@@ -1809,9 +1809,9 @@ replies the same; a part left out is that provider's `team` in `options`.
 chat) moves it to another model, effort, or both, and replies `{model?, effort?, queued,
 saved}`: `queued` when it waits for the running turn to end, `saved` when restores run with
 it too, `switching: true` when the agent has not finished: it may yet apply, ask, or be
-refused. A refusal (an open question or approval, OMP mid-turn, an agent not running) is an
-error whose message says why; nothing changed. The chat's `info` shows the new pair once the
-agent's provider records it.
+refused. A refusal (an open question or approval, OMP mid-turn, an agent not running, a
+model the agent refused) is an error whose message says why; nothing changed. The chat's
+`info` shows the new pair once the agent's provider records it.
 `info {topic}` (`agent_info` for the conversation behind the chat) replies with
 what the agent's own records say about it, each part `null` when its provider
 does not record it: `model {id,name,provider,effort,detail}`, `context

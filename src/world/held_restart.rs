@@ -1,7 +1,8 @@
 //! A worker restart while a new agent's first message or a new manager's
 //! brief is held (once `tests/held_restart.py`): `held.json` records each hold
 //! by key and kind only, and the next worker's start notes on each
-//! conversation that it was not sent, then forgets them.
+//! conversation that it was not sent, then forgets them (`held.rs` tests that
+//! with a worker of its own).
 
 use super::*;
 
@@ -56,8 +57,9 @@ fn held_first_messages_and_briefs_are_noted_after_a_restart() {
     let raw = std::fs::read_to_string(&held).unwrap();
     assert!(!raw.contains(PROMPT) && !raw.contains(TASK), "{raw}");
 
-    // The next worker's start.
-    vendetta_agents::agents::held::recover();
+    // The next worker's start, here in the first one's process.
+    let before = holds();
+    vendetta_agents::agents::held::left().note();
     let notes = serde_json::to_value(vendetta_agents::agents::annotations::notes()).unwrap();
     let noted = |conversation: &str| -> Vec<String> {
         notes["notes"]
@@ -82,5 +84,6 @@ fn held_first_messages_and_briefs_are_noted_after_a_restart() {
           take input. Tell it what to do."
         ]
     );
-    assert_eq!(std::fs::read_to_string(&held).unwrap(), "[]");
+    // It forgot what it noted: these are the first one's own, still held.
+    assert_eq!(holds(), before);
 }

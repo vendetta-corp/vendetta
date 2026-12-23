@@ -10,7 +10,7 @@ use std::{
     os::{
         fd::AsRawFd,
         unix::{
-            fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+            fs::DirBuilderExt,
             net::{UnixListener, UnixStream},
         },
     },
@@ -22,6 +22,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_protocol_rt::SocketFile;
 
 /// The link's target a pipe to the coordinator's tools plugin names, and its
 /// two sockets: `provide` (the plugin's, which only this worker's tools
@@ -62,6 +63,7 @@ pub fn library() -> Result<UnixStream> {
 }
 
 struct Listening {
+    file: SocketFile,
     stop: Arc<AtomicBool>,
     wake: Option<UnixStream>,
     thread: Option<thread::JoinHandle<Option<UnixListener>>>,
@@ -104,7 +106,11 @@ pub fn adopt(listener: UnixListener) {
     if served.is_some() {
         return;
     }
-    match spawn_accept(listener) {
+    // One whose file is gone has nothing to reach it: [`sync`] binds anew.
+    let Some(file) = SocketFile::at(&socket()) else {
+        return;
+    };
+    match spawn_accept(listener, file) {
         Ok(listening) => *served = Some(listening),
         Err(error) => eprintln!("Tools: adopt: {error:#}"),
     }
@@ -138,19 +144,19 @@ pub fn sync() {
         },
         (false, true) => {
             if let Some(mut listening) = served.take() {
+                listening.file.remove();
                 listening.stop.store(true, Ordering::Release);
                 drop(listening.wake.take());
                 if let Some(thread) = listening.thread.take() {
                     let _ = thread.join();
                 }
-                let _ = std::fs::remove_file(socket());
             }
         }
         _ => {}
     }
 }
 
-fn spawn_accept(listener: UnixListener) -> Result<Listening> {
+fn spawn_accept(listener: UnixListener, file: SocketFile) -> Result<Listening> {
     listener.set_nonblocking(true)?;
     let (wake_r, wake_w) = UnixStream::pair().context("Create fleet tools wakeup")?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -162,6 +168,7 @@ fn spawn_accept(listener: UnixListener) -> Result<Listening> {
             .context("Start the fleet tools' thread")?
     };
     Ok(Listening {
+        file,
         stop,
         wake: Some(wake_w),
         thread: Some(thread),
@@ -175,17 +182,8 @@ fn bind() -> Result<Listening> {
         .recursive(true)
         .mode(0o700)
         .create(parent)?;
-    if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-        ensure!(
-            metadata.file_type().is_socket(),
-            "{} is not a socket",
-            path.display()
-        );
-        std::fs::remove_file(&path)?;
-    }
-    let listener = UnixListener::bind(&path).with_context(|| format!("Bind {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    spawn_accept(listener)
+    let (listener, file) = SocketFile::bind(&path)?;
+    spawn_accept(listener, file)
 }
 
 /// One line of at most [`MAX_HEADER`] bytes, read a byte at a time.

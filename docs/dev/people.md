@@ -23,7 +23,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - The admin may turn a person's Master off (`--master off`, asks first): no `[master.start]`, Chats sandbox stopped, its chats resumable, the Master's not.
 - Removal plans list each sandbox and remove only what was planned; `--keep-state` exports volumes first.
 - A link rereads only what the linked worker's event names, at most every 300 ms, everything at least every 15 s. A prompts event is passed on only when prompts changed, so two linked workers never bounce one.
-- A sandbox's `Notes` event makes its link read `agent_notes` once: only notes of chats of agents the sandbox lists reach the host, under `sandbox_key`, one line each; any other key is dropped.
+- A sandbox's `Notes` event makes its link read `agent_notes` once: only notes of chats of agents the sandbox lists, or did, reach the host, under `sandbox_key`, one line each; any other key is dropped.
 
 ### Sharing
 
