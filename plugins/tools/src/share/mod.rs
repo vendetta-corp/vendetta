@@ -448,12 +448,8 @@ mod tests {
         sync(&mut served);
         assert!(skill.exists(), "{:?}", served.error);
         Sharing::stop(served);
-        // Skills are delivered read-only: writable again, the test's folder goes.
-        let moved = aside.join(skill.strip_prefix(&holder).unwrap());
-        for copy in [&skill, &moved] {
-            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
-            std::fs::set_permissions(copy.parent().unwrap(), mode).unwrap();
-        }
+        // Skills are kept and delivered read-only, which a plain removal is refused.
+        vendetta_library::store::remove_tree(dir.path()).unwrap();
     }
 
     #[test]
