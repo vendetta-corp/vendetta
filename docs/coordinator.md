@@ -510,7 +510,9 @@ vendetta plugin fleet retry 5       # have each worker that failed entry 5 try a
 ```
 
 `list` shows each entry's plugin, source, commit, what it asks for, and what each worker
-will do or why it can't ("mac: failed: no macOS build"); `--json` prints the entries.
+will do or why it can't ("mac: failed: no macOS build"); `--json` prints the entries. A
+source is shown without a login in its URL, and a shared one can't have any: a private plugin's
+login goes in each worker's own `[plugins.NAME] source` or its git credentials.
 `confirm` shows the same and asks at the terminal (`--yes` answers for you); run by an agent, it
 puts the same lines on a card in its chat and installs only if you allow it there. It installs the
 plugin on each of those workers, and on any worker that joins or turns it on later, without

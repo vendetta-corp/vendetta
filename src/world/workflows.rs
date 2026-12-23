@@ -377,3 +377,144 @@ fn workflows_review_install_stack_update_and_remove() {
         .unwrap();
     assert!(local.exists());
 }
+
+/// A source with user info: fetched with it, listed and told to agents
+/// without, and still reviewed and updated by what the listing shows.
+#[test]
+fn a_workflows_source_is_shown_without_its_user_info() {
+    let root = vendetta_layers_testing::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("vendetta-workflow.toml"),
+        "vendetta_workflow = 1\nname = \"plain\"\nversion = \"0.1.0\"\n\n[instructions]\nagent = \"agent.md\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("agent.md"), "Say what you changed.\n").unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let source = "https://me:invented-pw@git.example.test/o/plain.git";
+    let shown = "https://git.example.test/o/plain.git";
+    let other = root.path().join("other");
+    let status = std::process::Command::new("cp")
+        .arg("-r")
+        .arg(&repo)
+        .arg(&other)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    git(
+        &other,
+        &["commit", "-q", "--allow-empty", "-m", "another's"],
+    );
+    // Git finds the repository here by that URL alone, its user info too.
+    let gitconfig = root.path().join("gitconfig");
+    std::fs::write(
+        &gitconfig,
+        format!(
+            "[url \"file://{}\"]\n\tinsteadOf = {source}\n\
+             [url \"file://{}\"]\n\tinsteadOf = https://me:invented-pw@git.example.test/o/other.git\n",
+            repo.display(),
+            other.display()
+        ),
+    )
+    .unwrap();
+    // SAFETY: set before the world starts any thread of this test process.
+    unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", &gitconfig) };
+    let world = World::new();
+    let config = vendetta_base::config::default_path();
+    let review = |source: &str| {
+        let review = world
+            .call("workflow_review", json!({"source": source}))
+            .unwrap();
+        assert!(!review.to_string().contains("invented-pw"), "{review}");
+        review["commit"].as_str().unwrap().to_owned()
+    };
+    let install = |source: &str, commit: &str| {
+        world.call(
+            "workflow_install",
+            json!({"source": source, "commit": commit}),
+        )
+    };
+    let first = review(source);
+    let entry = install(source, &first).unwrap();
+    assert_eq!(entry["source"], shown, "{entry}");
+    let effective = world
+        .call(
+            "workflow_effective",
+            json!({"project": "shop", "roles": ["agent"]}),
+        )
+        .unwrap();
+    let text = effective.to_string();
+    assert!(text.contains(shown), "{text}");
+    assert!(!text.contains("invented-pw"), "{text}");
+
+    std::fs::write(repo.join("agent.md"), "Say why too.\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "second"]);
+    let second = review(shown);
+    assert_ne!(first, second);
+    let entry = world
+        .call(
+            "workflow_update",
+            json!({"name": "plain", "commit": second}),
+        )
+        .unwrap();
+    assert_eq!(entry["commit"], second.as_str(), "{entry}");
+    // Installed again as listed: the config keeps the login the owner wrote.
+    install(shown, &second).unwrap();
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.contains(source), "{text}");
+
+    // Pointed at another repository by hand: the listing's is what a review
+    // fetches, and an update, which would replace this one, says so.
+    let listed = "https://git.example.test/o/other.git";
+    world.configure(&format!(
+        "[workflows.plain]\nsource = \"{}\"\n",
+        source.replace("/plain.git", "/other.git")
+    ));
+    assert_eq!(
+        world.call("workflows", json!({})).unwrap()["workflows"][1]["source"],
+        listed
+    );
+    let others = review(listed);
+    assert_eq!(others, head(&other));
+    let refused = world
+        .call(
+            "workflow_update",
+            json!({"name": "plain", "commit": others}),
+        )
+        .unwrap_err();
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains(&format!("installed from {shown}: remove it first")),
+        "{refused}"
+    );
+    assert!(!refused.contains("invented-pw"), "{refused}");
+
+    // Another folder of the repository, given without a login, has none, here
+    // where git finds the repository without one alone, and in the config.
+    let extra = repo.join("extra");
+    std::fs::create_dir(&extra).unwrap();
+    std::fs::write(
+        extra.join("vendetta-workflow.toml"),
+        "vendetta_workflow = 1\nname = \"extra\"\nversion = \"0.1.0\"\n\n[instructions]\nagent = \"agent.md\"\n",
+    )
+    .unwrap();
+    std::fs::write(extra.join("agent.md"), "Say less.\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "extra"]);
+    let found = format!(
+        "[url \"file://{}\"]\n\tinsteadOf = {shown}\n",
+        repo.display()
+    );
+    std::fs::write(&gitconfig, found).unwrap();
+    let folder = format!("{shown}//extra");
+    install(&folder, &review(&folder)).unwrap();
+    let text = std::fs::read_to_string(&config).unwrap();
+    let written: toml::Table = text.parse().unwrap();
+    assert_eq!(
+        written["workflows"]["extra"]["source"].as_str(),
+        Some(folder.as_str())
+    );
+}

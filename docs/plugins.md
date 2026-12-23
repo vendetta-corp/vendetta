@@ -585,7 +585,7 @@ manifest lists in `shared` are those a coordinator may set for every worker
 | Command | Does |
 |---|---|
 | `vendetta plugin list` | Every plugin: on, off, or not installed. `--json` adds an installed one's version, commit, and source |
-| `vendetta plugin update [NAME]` | Fetches each again and, for a new commit, shows what changed in what it asks for; installs once you confirm. Your settings and on or off stay. `--check` only lists new commits |
+| `vendetta plugin update [NAME]` | Fetches each again and, for a new commit, shows what changed in what it asks for; installs once you confirm. Your settings and on or off stay. A `source` in `[plugins.NAME]` decides the login it fetches with: one without a login means none. The one the plugin was installed with counts only when your config names no `source`, or one of another repository or folder. `--check` only lists new commits |
 | `vendetta plugin enable NAME`, `disable NAME` | Turns any plugin on or off, Vendetta's own too |
 | `vendetta plugin remove NAME` | Removes its table and its folder |
 | `vendetta plugin fleet list`, `confirm ID`, `retry ID` | A coordinator's [installs on every worker](coordinator.md#installing-plugins-on-every-worker) |

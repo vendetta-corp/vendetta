@@ -14,6 +14,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use std::{path::PathBuf, sync::Mutex};
+use vendetta_base::project_identity::split_login;
 use vendetta_protocol::rpc::coordinator::{
     FleetInstall, FleetInstallWorker, FleetInstalls, InstallState, PluginsState,
 };
@@ -34,7 +35,9 @@ pub struct Installs {
 
 impl Installs {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let saved = vendetta_protocol_rt::load_json::<Saved>(&path, super::MAX_STATE)?;
+        let mut saved = vendetta_protocol_rt::load_json::<Saved>(&path, super::MAX_STATE)?;
+        // Workers name a source without its login; an entry may be older.
+        (saved.entries.iter_mut()).for_each(|entry| entry.source = split_login(&entry.source).0);
         Ok(Self {
             path,
             saved: Mutex::new(saved),
@@ -561,6 +564,34 @@ mod tests {
             shared[1]["settings"]["plugins"]["notes"]["commit"].as_str(),
             Some("c1")
         );
+    }
+
+    #[test]
+    fn a_shared_source_has_no_user_info_so_a_pin_drops_none() {
+        for user_info in ["me:pw", "me:p/w", "token"] {
+            for on in ["", "on = { os = \"macos\" }\n"] {
+                let text = format!(
+                    "[[shared]]\n{on}settings.plugins.notes.source = \"https://{user_info}@h.dev/o/notes\"\n"
+                );
+                let refused = vendetta_base::settings::coordinator_file::Config::parse(&text);
+                let refused = format!("{:#}", refused.unwrap_err());
+                assert!(refused.contains("a URL with user info"), "{refused}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_entrys_source_loads_without_user_info() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("installs.json");
+        let entry = serde_json::json!({
+            "id": 0, "plugin": "notes", "source": "https://me:pw@h.dev/o/notes", "commit": "c1",
+            "asks": [], "confirmed": true, "workers": [],
+        });
+        let saved = serde_json::json!({"version": 1, "next": 1, "entries": [entry]});
+        vendetta_protocol_rt::write_private(&path, saved.to_string().as_bytes()).unwrap();
+        let whole = Installs::open(path).unwrap().whole();
+        assert_eq!(whole.entries[0].source, "https://h.dev/o/notes");
     }
 
     #[test]

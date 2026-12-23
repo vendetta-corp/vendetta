@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::config::Config;
+use vendetta_base::project_identity::without_login;
 
 /// A burst of writes ends when the file stays quiet this long.
 const DEBOUNCE: Duration = Duration::from_secs(1);
@@ -175,14 +176,18 @@ fn set(path: &Path, key: &str, words: Vec<String>) -> Result<()> {
          run `vendetta config set {key}` and type it there, or pipe it to `vendetta config set {key} -`"
     );
     let changed = config_edit::set(path, &parts, node, &value)?;
-    if credential {
-        println!("{key} is set");
-    } else {
-        println!("{key} = {value}");
-    }
+    println!("{}", became(&key, &value, credential));
     say(&changed);
     applied(path, &parts);
     Ok(())
+}
+
+/// What `key` is now: nothing of a credential, nor of a URL's login.
+fn became(key: &str, value: &toml::Value, credential: bool) -> String {
+    match credential {
+        true => format!("{key} is set"),
+        false => format!("{key} = {}", without_login(&value.to_string())),
+    }
 }
 
 /// Says what a change did beside what was asked.
@@ -631,6 +636,19 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
         Loaded::read(&path).unwrap()
+    }
+
+    #[test]
+    fn a_change_is_said_without_a_credential_or_a_urls_login() {
+        let source = "https://me:pw@h.dev/o/notes".into();
+        assert_eq!(
+            became("plugins.notes.source", &source, false),
+            "plugins.notes.source = \"https://h.dev/o/notes\""
+        );
+        assert_eq!(
+            became("plugins.notes.token", &"pw".into(), true),
+            "plugins.notes.token is set"
+        );
     }
 
     #[test]

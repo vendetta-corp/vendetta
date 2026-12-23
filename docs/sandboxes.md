@@ -48,7 +48,7 @@ state directory, changed only through `vendetta sandbox project`:
 |---|---|
 | `vendetta sandbox project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
-| `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
+| `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. `-` for URL reads it from stdin. |
 | `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. |
 | `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
@@ -309,7 +309,10 @@ Git LFS included.
 - Agents in a sandbox clone, fetch, and push every repo your login can, as you. A host with
   `push = false` takes clones and fetches only.
 - A sandbox made with the git login has its clone's `origin` set to your repo's own
-  remote when that remote is on one of the hosts, so agents can `git push origin`.
+  remote when that remote is on one of the hosts, so agents can `git push origin`. It is
+  the URL without user info (`https://USER:PASSWORD@HOST/…` becomes `https://HOST/…`), and
+  over `https://HOST/…` for an `http://` remote, and for an SSH one with a port or a user
+  other than `git`.
 - `vendetta git-proxy status` counts each sandbox's git requests and refusals.
 - Without the plugin, git in a sandbox has no login for those hosts. It needs no Claude
   proxy, nor the Claude proxy it.
