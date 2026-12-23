@@ -278,7 +278,7 @@ pub enum SecretScope {
     Once,
     /// Every agent of its project, for the time its choice's label names.
     Project,
-    /// Every agent of its project, until the owner removes it in Settings.
+    /// Every agent of its project, until the owner removes it from the allow list.
     Always,
 }
 

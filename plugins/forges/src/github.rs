@@ -45,7 +45,7 @@ pub fn plugin_token(host: String) -> http::LoadToken {
                 json!({"service": "github", "method": "token", "args": {}}),
                 SERVICE_TIME,
             )
-            .context("The github plugin gave no token: connect GitHub in Settings → Connections")?;
+            .context("The github plugin gave no token: run vendetta providers connect github")?;
         let answer = answer.get("result").unwrap_or(&answer);
         let served = answer["host"].as_str().unwrap_or_default();
         ensure!(

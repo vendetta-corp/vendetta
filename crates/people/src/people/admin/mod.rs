@@ -765,7 +765,7 @@ pub(super) fn pair_here() -> Result<Value> {
 }
 
 /// How long an added person's Vendetta has to link before their job ends
-/// without a way to connect; the apps then offer Connect a device.
+/// without a way to connect; `vendetta people connect` then gives one.
 const FIRST_LINK: Duration = Duration::from_secs(60);
 
 /// Whether a new person's Vendetta links in time.

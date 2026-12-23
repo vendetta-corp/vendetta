@@ -1,7 +1,9 @@
-//! Typed control of a harness that tells of its input only on its screen
-//! (agy): an interrupt typed step by step as its harness reads the screen
-//! after each key, and a typed prompt confirmed on the screen, so neither is
-//! reported done when the agent never took it.
+//! Typed control of an agent's terminal by what its screen shows, so nothing is
+//! reported done that the agent never took. For a harness that tells of its
+//! input only there (agy): an interrupt typed step by step, read after each
+//! key, and a typed prompt confirmed. For one that tells what has its
+//! terminal's keys (`terminal_holds`, Codex): what holds them, the key that
+//! stops its turn, and a paste of Vendetta's own that stayed unsent, taken back.
 
 use crate::agents::discovery::Agent;
 use crate::terminals::terminal::{Input, Pane, Terminal};
@@ -17,7 +19,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_harness::native::{InterruptStep, Typed};
+use vendetta_harness::native::{Holds, InterruptStep, Typed};
 use vendetta_protocol::InputBlockReason;
 use vendetta_terminal::KeyPress;
 
@@ -541,23 +543,207 @@ fn queued_now(typed: &Typed, was: &Typed) -> bool {
     rows(typed) > rows(was)
 }
 
-/// What the prompt of `agent`'s terminal holds of `text`, as its harness reads
-/// the screen now; none when the prompt does not show or holds anything else.
-/// An error, with its `InputBlockReason`, when that is not known.
+/// What has the keys of `agent`'s terminal now, and whether its prompt holds
+/// `text`, as its harness reads the screen; none when it cannot tell. An error,
+/// with its `InputBlockReason`, when the screen was not read.
 pub fn holds(
     agent: &Agent,
     pane: Option<&Pane>,
     host: &dyn Terminal,
     text: &str,
-) -> Result<Option<Typed>> {
+) -> Result<Option<Holds>> {
+    Ok(holds_each(agent, pane, host, &[text])?.swap_remove(0))
+}
+
+/// [`holds`] for each of `texts`, off one reading of the screen.
+fn holds_each(
+    agent: &Agent,
+    pane: Option<&Pane>,
+    host: &dyn Terminal,
+    texts: &[&str],
+) -> Result<Vec<Option<Holds>>> {
     let pane = crate::agents::dialogs::live(pane).context(InputBlockReason::NoTerminal)?;
     let screen = host.screen(pane).context(InputBlockReason::ScreenUnread)?;
     crate::agents::harness_link::link(agent.provider.as_str())
         .and_then(|link| {
             let screen = crate::terminals::screen::drawn(&screen);
-            link.get().holds(&screen, text)
+            let holds = |text: &&str| link.get().holds(&screen, text);
+            texts.iter().map(holds).collect()
         })
         .context(InputBlockReason::HarnessUnavailable)
+}
+
+/// Why nothing may be typed where `holds` was read; none for its empty prompt.
+pub fn blocks(holds: Option<&Holds>) -> Option<InputBlockReason> {
+    match holds {
+        Some(Holds::Empty) => None,
+        Some(Holds::Text | Holds::Draft { .. }) => Some(InputBlockReason::TerminalDraft),
+        Some(Holds::Approval) => Some(InputBlockReason::Approval),
+        Some(Holds::View(_)) => Some(InputBlockReason::TerminalPrompt),
+        None => Some(InputBlockReason::TerminalUnknown),
+    }
+}
+
+/// The fewest characters a draft starts a cut paste by to be what is left of it.
+const OWN_START: usize = 12;
+
+/// What Vendetta pasted into a prompt, which may stand there unsent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsent {
+    pub text: String,
+    /// Only its start may be left there.
+    pub cut: bool,
+}
+
+impl Unsent {
+    /// Whether that is what the prompt `holds`, asked about its text.
+    fn stands(&self, holds: Option<&Holds>) -> bool {
+        matches!(holds, Some(Holds::Text))
+            || self.cut && matches!(holds, Some(Holds::Draft { starts: 1.., .. }))
+    }
+
+    /// The same of a prompt others typed in since: a few characters of it may
+    /// be their own.
+    fn stood(&self, holds: Option<&Holds>) -> bool {
+        self.stands(holds)
+            && !matches!(holds, Some(Holds::Draft { starts, .. }) if *starts < OWN_START)
+    }
+}
+
+vendetta_instance::instance_local! {
+    /// What Vendetta pasted into a pane's prompt and left there unsent, by its
+    /// terminal and id, until that prompt is seen empty. Never written down.
+    static UNSENT: Mutex<HashMap<(String, String), Unsent>> = Mutex::new(HashMap::new());
+}
+
+/// `unsent`, pasted into `pane`, may stand in its prompt.
+pub fn left_unsent(pane: &Pane, unsent: Unsent) {
+    UNSENT.lock().unwrap().insert(pane_key(pane), unsent);
+}
+
+/// Vendetta's own text in the prompt of `agent`'s pane: a paste left there
+/// unsent, or prompts a stopped turn never read, which its harness put back.
+/// None where it is empty, or holds the owner's own draft.
+pub fn unsent(agent: &Agent, pane: &Pane, host: &dyn Terminal) -> Option<Unsent> {
+    let mut left: Vec<Unsent> = UNSENT
+        .lock()
+        .unwrap()
+        .get(&pane_key(pane))
+        .cloned()
+        .into_iter()
+        .collect();
+    if let Some(prompts) = crate::agents::prompts::installed() {
+        let prompts = prompts.lock().unwrap_or_else(|held| held.into_inner());
+        let returned = prompts.unread(agent.pid).into_iter();
+        left.extend(returned.map(|text| Unsent { text, cut: false }));
+    }
+    if left.is_empty() {
+        return None;
+    }
+    let texts: Vec<&str> = left.iter().map(|left| left.text.as_str()).collect();
+    let holds = holds_each(agent, Some(pane), host, &texts).ok()?;
+    if holds.contains(&Some(Holds::Empty)) {
+        emptied(agent, pane);
+        return None;
+    }
+    let at = (0..left.len()).find(|at| left[*at].stood(holds[*at].as_ref()))?;
+    Some(left.swap_remove(at))
+}
+
+/// The prompt of `agent`'s pane is empty: what Vendetta left there is gone.
+fn emptied(agent: &Agent, pane: &Pane) {
+    UNSENT.lock().unwrap().remove(&pane_key(pane));
+    if let Some(prompts) = crate::agents::prompts::installed() {
+        let mut prompts = prompts.lock().unwrap_or_else(|held| held.into_inner());
+        prompts.taken_out(agent.pid);
+    }
+}
+
+/// Whether all that `agent`'s prompt holds, by `holds` just read, is Vendetta's
+/// own ([`unsent`]), which the next send takes back: no draft of the owner's.
+pub(crate) fn holds_unsent(
+    agent: &Agent,
+    pane: &Pane,
+    host: &dyn Terminal,
+    holds: Option<&Holds>,
+) -> bool {
+    match holds {
+        Some(Holds::Empty) => {
+            emptied(agent, pane);
+            false
+        }
+        Some(Holds::Draft { .. }) => unsent(agent, pane, host).is_some(),
+        _ => false,
+    }
+}
+
+/// How long a paste may take to take back, and the keys between two looks.
+/// `VENDETTA_TEST_TAKE_BACK_MS` in a test.
+const TAKE_BACK: Duration = Duration::from_secs(5);
+const KILLS: usize = 8;
+
+/// What became of a paste to take back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakenBack {
+    /// The prompt is empty.
+    Yes,
+    /// Nothing was typed: the prompt holds something else, or is not known to.
+    No,
+    /// Some of it may be left.
+    Part,
+}
+
+/// Clears the prompt where it holds just `unsent`, by keys that do nothing in a
+/// view that opens meanwhile. A look or a key that fails is tried again.
+pub fn take_back(
+    target: &dyn Input,
+    holds: impl Fn(&str) -> Result<Option<Holds>>,
+    unsent: &Unsent,
+) -> TakenBack {
+    let mut left = unsent.clone();
+    let deadline = Instant::now() + vendetta_protocol::deadline("TAKE_BACK", TAKE_BACK);
+    let mut typed = TakenBack::No;
+    loop {
+        let now = holds(&left.text).ok().flatten();
+        if left.stands(now.as_ref()) {
+            // Before the cursor, a line at a time, then after it.
+            for kill in std::iter::repeat_n('u', KILLS).chain(['k']) {
+                if target.key(KeyPress::ctrl(kill)).is_err() {
+                    break;
+                }
+            }
+            (typed, left.cut) = (TakenBack::Part, true);
+        } else if typed == TakenBack::No {
+            return typed;
+        } else if now == Some(Holds::Empty) {
+            return TakenBack::Yes;
+        }
+        if Instant::now() >= deadline {
+            return typed;
+        }
+        std::thread::sleep(POLL / 2);
+    }
+}
+
+/// The key that stops the turn in `agent`'s pane where its harness names no
+/// step of its own, or why none does: with something open there it would only
+/// close that, and Ctrl+C would only clear a draft in its prompt. Esc over a
+/// draft may only close a list under it, or leave an insert mode: what it did
+/// is to be seen.
+pub fn stop_key(
+    agent: &Agent,
+    pane: &Pane,
+    host: &dyn Terminal,
+) -> std::result::Result<KeyPress, InputBlockReason> {
+    if !crate::agents::harness::capabilities(agent.provider.as_str()).terminal_holds {
+        return Ok(KeyPress::ctrl('c'));
+    }
+    let holds = holds(agent, Some(pane), host, "").map_err(InputBlockReason::from_error)?;
+    // Only spaces are a draft too.
+    if let Some(Holds::Draft { command: false, .. } | Holds::Text) = holds {
+        return Ok(KeyPress::plain("escape"));
+    }
+    blocks(holds.as_ref()).map_or(Ok(KeyPress::ctrl('c')), Err)
 }
 
 /// Where a typed prompt was before it was typed, for [`confirm`] to tell

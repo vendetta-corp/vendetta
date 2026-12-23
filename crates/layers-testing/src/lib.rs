@@ -48,6 +48,13 @@ pub const TITLED: &str = "titled";
 /// a dialog, `panel NAME` is a view that only shows, `> text` is a taken prompt, and `working` a turn Esc ends.
 pub const SCREENED: &str = "screened";
 
+/// The harness the tests of what the worker does for a harness that reads what
+/// has its terminal's keys (`terminal_holds`, as Codex) reach: `> ` is its
+/// prompt and what is in it, numbered options are a question
+/// whose cursor is at the `›` or on the first, `approve` is an
+/// approval, and a title with `ASKS` asks for the owner.
+pub const KEYED: &str = "keyed";
+
 /// The conversations whose titles were read of [`TITLED`], in order.
 pub static TITLES_ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -97,6 +104,7 @@ pub fn serve() {
             &Stored,
             &Titled,
             &Screened,
+            &Keyed,
             &Shared,
             &Routed,
         ])
@@ -274,6 +282,8 @@ impl Plugin for Screened {
                     description: None,
                 })
                 .collect(),
+            cursor: None,
+            words: None,
         })
     }
     fn interrupt_step(&self, screen: &str) -> Option<vendetta_harness::native::InterruptStep> {
@@ -292,6 +302,63 @@ impl Plugin for Screened {
             Typed::Submitted
         } else {
             Typed::Absent
+        })
+    }
+}
+
+struct Keyed;
+
+impl Plugin for Keyed {
+    fn id(&self) -> &'static str {
+        KEYED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": KEYED,
+            "name": "Keyed",
+            "icon": {"glyph": "K", "fallback": "Keyed", "color": "#789abc"},
+            "capabilities": ["terminal_holds"],
+            "detect": {"names": ["keyed-agent"]},
+            "pane_title": {"steps": [], "asking": ["ASKS"]},
+        }))
+        .unwrap()
+    }
+    fn holds(
+        &self,
+        screen: &vendetta_harness::native::Drawn,
+        text: &str,
+    ) -> Option<vendetta_harness::native::Holds> {
+        use vendetta_harness::native::{Blocker, Holds};
+        let line = |row: &Vec<vendetta_harness::native::Run>| {
+            let runs = row.iter().map(|run| run.text.as_str());
+            runs.collect::<String>().trim_end().to_owned()
+        };
+        let lines: Vec<String> = screen.rows.iter().map(line).collect();
+        let shown = lines.join("\n");
+        Some(match shown.strip_prefix('>').map(str::trim) {
+            Some("") => Holds::Empty,
+            Some(own) if own == text => Holds::Text,
+            Some(own) => Holds::Draft {
+                command: own.starts_with('/'),
+                starts: text.strip_prefix(own).map_or(0, |_| own.len()),
+            },
+            None if shown.starts_with("approve") => Holds::Approval,
+            None if shown.starts_with("pages") => Holds::View(Blocker::Pager {
+                text: shown,
+                key: 'q',
+            }),
+            None => {
+                let mut view = Screened.blocker(&shown.replace("\u{203a} ", ""))?;
+                if let Blocker::Choice {
+                    options, cursor, ..
+                } = &mut view
+                {
+                    let listed = &lines[lines.len().saturating_sub(options.len())..];
+                    let at = listed.iter().position(|line| line.starts_with('\u{203a}'));
+                    *cursor = Some(at.unwrap_or(0));
+                }
+                Holds::View(view)
+            }
         })
     }
 }

@@ -28,7 +28,7 @@ use vendetta_protocol::rpc::{
 use vendetta_provision::vm_settings::VmSettings;
 use vendetta_provision::{
     Status,
-    host::{Enroll, HostInfo, HostRequest, HostSpec},
+    host::{Enroll, HOST_LOOPBACK, HostInfo, HostRequest, HostSpec},
 };
 
 pub(crate) const CREATE_STEPS: [&str; 5] = ["image", "disks", "boot", "enroll", "linked"];
@@ -396,15 +396,13 @@ fn coordinator_loopback(config: &vendetta_base::config::Config) -> bool {
 }
 
 /// The coordinator's URL as the VM reaches it, and whether that is through
-/// this host's loopback. A coordinator listens on loopback; one on this host
-/// is reached from the VM through passt, which gives the guest this host's
-/// default gateway and, for such a host only, takes the guest's connections
-/// to it to this host's loopback.
-fn guest_url(url: &str, gateway: Option<std::net::Ipv4Addr>) -> Result<(String, bool)> {
+/// this host's loopback: a coordinator listens on loopback, and one on this
+/// host is reached from the VM at the address its network takes there.
+fn guest_url(url: &str) -> Result<(String, bool)> {
     let Some((scheme, host, port, path)) = parse_url(url) else {
         return Ok((url.to_owned(), false));
     };
-    // passt maps the IPv4 gateway to 127.0.0.1, never to ::1.
+    // That address leads to 127.0.0.1, never to ::1.
     if host == "[::1]" {
         bail!(
             "{HOST_NEEDS_COORDINATOR}: the coordinator is at {url}, which a VM cannot reach; give it a 127.0.0.1 address"
@@ -413,29 +411,8 @@ fn guest_url(url: &str, gateway: Option<std::net::Ipv4Addr>) -> Result<(String, 
     if !is_loopback_host(host) {
         return Ok((url.to_owned(), false));
     }
-    let gateway = gateway.with_context(|| {
-        format!(
-            "{HOST_NEEDS_COORDINATOR}: the coordinator is at {url} on this host, which a VM reaches through this host's default gateway, and there is none"
-        )
-    })?;
-    let url = match port {
-        Some(port) => format!("{scheme}://{gateway}:{port}{path}"),
-        None => format!("{scheme}://{gateway}{path}"),
-    };
-    Ok((url, true))
-}
-
-/// The IPv4 default gateway in `/proc/net/route`'s text.
-fn default_gateway(routes: &str) -> Option<std::net::Ipv4Addr> {
-    routes.lines().skip(1).find_map(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (destination, gateway) = (fields.get(1)?, fields.get(2)?);
-        (*destination == "00000000" && *gateway != "00000000")
-            .then(|| u32::from_str_radix(gateway, 16).ok())
-            .flatten()
-            // The kernel prints the address as a native u32 of its network-order bytes.
-            .map(|raw| std::net::Ipv4Addr::from(raw.to_ne_bytes()))
-    })
+    let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+    Ok((format!("{scheme}://{HOST_LOOPBACK}{port}{path}"), true))
 }
 
 /// The steps of a create: image, disks and boot, enrollment, link.
@@ -456,13 +433,7 @@ fn make(
         .as_ref()
         .map(|coordinator| coordinator.url.clone())
         .with_context(|| format!("{HOST_NEEDS_COORDINATOR}: no [coordinator] url"))?;
-    let (url, host_loopback) = guest_url(
-        &url,
-        std::fs::read_to_string("/proc/net/route")
-            .ok()
-            .as_deref()
-            .and_then(default_gateway),
-    )?;
+    let (url, host_loopback) = guest_url(&url)?;
     let invitation: vendetta_protocol::rpc::coordinator::Invitation = serde_json::from_value(
         vendetta_base::link::coordinator_call(
             "coordinator_invite_for",

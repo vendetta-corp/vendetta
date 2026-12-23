@@ -46,7 +46,3 @@ These rules are the owner's: change them only when asked.
   `crates/scheduler` (`fires_here`, `Agents::claim`, `sync_claims` on relink).
 - Shared settings: `coordinator::settings`, `worker::shared_settings`, layers in
   `vendetta_protocol::config`, shareable keys in `settings::shared`, one-key edits in `settings::edit`.
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).

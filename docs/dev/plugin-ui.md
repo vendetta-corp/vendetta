@@ -19,7 +19,8 @@ An app skips a contribution for a slot it doesn't know.
 |---|---|---|
 | `nav` | Web rail, iOS More or sidebar, chooser tabs | none |
 | `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
-| `connections`, `new_project`, `people` | [providers](plugin-ui-providers.md) (CLI only) | as there |
+| `connections`, `new_project` | [providers](plugin-ui-providers.md) (CLI only) | as there |
+| `people` | Nothing shows it ([providers](plugin-ui-providers.md)) | none |
 
 Contribution: `{id, slot, label, icon?, badge?, badge_chats?, status?, key?, home?, order?, when?, on}`.
 
@@ -100,5 +101,5 @@ kinds and fields are additions within a version.
 ## Validation
 
 Web: the page's test in `web/`; chooser: `cargo nextest run -p vendetta-tui page`; iOS:
-`ios/scripts/kit-test.sh`; the kit's model: `cargo nextest run -p vendetta-kit ui::`.
-`tests/plugin_ui.py` and the per-plugin tests are not in the gate: run the one you touch.
+`ios/scripts/kit-test.sh`; the kit's model: `cargo nextest run -p vendetta-kit ui::`; the worker's
+side: `tests/plugin_ui.py`.

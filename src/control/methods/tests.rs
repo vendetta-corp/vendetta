@@ -2167,6 +2167,14 @@ struct Prompting {
     unread: std::ops::Range<usize>,
     prompt: String,
     did: Vec<String>,
+    /// What fails when it is typed.
+    fails: &'static str,
+}
+
+fn menu() -> vendetta_harness::native::Blocker {
+    vendetta_harness::native::Blocker::Unknown {
+        text: "Select Model".into(),
+    }
 }
 
 impl Asking {
@@ -2177,6 +2185,7 @@ impl Asking {
             unread: 0..0,
             prompt: prompt.into(),
             did: Vec::new(),
+            fails: "",
         })))
     }
 
@@ -2185,26 +2194,53 @@ impl Asking {
         self
     }
 
-    fn holds(&self, text: &str) -> Result<Option<vendetta_harness::native::Typed>> {
-        use vendetta_harness::native::Typed;
+    fn fails(self, typed: &'static str) -> Self {
+        self.0.lock().unwrap().fails = typed;
+        self
+    }
+
+    fn holds(&self, text: &str) -> Result<Option<vendetta_harness::native::Holds>> {
+        use vendetta_harness::native::Holds;
         let mut its = self.0.lock().unwrap();
         its.looks += 1;
         if its.unread.contains(&its.looks) {
             return Err(anyhow::anyhow!("cannot be read").context(InputBlockReason::ScreenUnread));
         }
         if its.looks >= its.opens {
-            return Ok(None);
+            return Ok(Some(Holds::View(menu())));
         }
         if its.prompt.is_empty() {
-            return Ok(Some(Typed::Absent));
+            return Ok(Some(Holds::Empty));
         }
-        Ok((its.prompt == text).then_some(Typed::InPrompt))
+        Ok(Some(if its.prompt == text {
+            Holds::Text
+        } else {
+            Holds::Draft {
+                command: false,
+                starts: if text.starts_with(&its.prompt) {
+                    its.prompt.len()
+                } else {
+                    0
+                },
+            }
+        }))
     }
 
     /// What typing `text` there answers, and all that was typed.
     fn takes(&self, text: &str, shows: impl Fn() -> bool) -> (String, Vec<String>) {
+        self.takes_asked(text, shows, false)
+    }
+
+    /// The same, its title saying whether it `asks` its owner.
+    fn takes_asked(
+        &self,
+        text: &str,
+        shows: impl Fn() -> bool,
+        asks: bool,
+    ) -> (String, Vec<String>) {
         let holds = |text: &str| self.holds(text);
-        let took = super::conversation::submit_seen(self, text, None, holds, shows, false);
+        let took =
+            super::conversation::submit_seen(self, text, None, holds, (shows, || asks), false);
         let said = match took {
             Ok(Ok(())) => "sent".to_owned(),
             Ok(Err(error)) => error.to_string(),
@@ -2221,12 +2257,14 @@ impl vendetta_agents::terminals::terminal::Input for Asking {
     fn key(&self, key: vendetta_agents::terminals::terminal::KeyPress) -> Result<()> {
         let mut its = self.0.lock().unwrap();
         its.did.push(key.key);
+        ensure!(its.did.last().unwrap() != its.fails, "lost");
         its.prompt.clear();
         Ok(())
     }
     fn paste(&self, text: &str) -> Result<()> {
         let mut its = self.0.lock().unwrap();
         its.did.push(text.into());
+        ensure!(text != its.fails, "lost");
         if its.looks < its.opens {
             its.prompt.push_str(text);
         }
@@ -2257,7 +2295,7 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let held = format!("{:?}", InputBlockReason::TerminalPrompt);
     assert_eq!(
         Asking::new(1, "").takes("/status", shows),
-        (held.clone(), nothing.clone())
+        (held, nothing.clone())
     );
     // Looked at before the paste, then until it stands there, then once more.
     for opens in 2..4 {
@@ -2265,8 +2303,25 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
         assert!(said.starts_with("Not sent"), "{opens}: {said}");
         assert_eq!(did, ["/status"], "{opens}");
     }
+    // An MCP server's form comes with no wait, so between the last look and the
+    // Enter too: never told as sent. A command opens its own.
+    for (text, asks, sent) in [
+        ("go on", false, false),
+        ("/home/me/app/log says why", false, false),
+        ("/compact", true, false),
+        ("/compact", false, true),
+    ] {
+        let (said, did) = Asking::new(4, "").takes_asked(text, shows, asks);
+        assert_eq!(said == "sent", sent, "{text}: {said}");
+        assert!(
+            sent || said.contains("Enter may have answered it"),
+            "{said}"
+        );
+        assert_eq!(did.last().unwrap(), "enter");
+    }
     let draft = Asking::new(9, "half a message").takes("/status", shows);
-    assert_eq!(draft, (held, nothing.clone()), "a draft is left alone");
+    let half = format!("{:?}", InputBlockReason::TerminalDraft);
+    assert_eq!(draft, (half, nothing.clone()), "a draft is left alone");
     let unknown = format!("{:?}", InputBlockReason::ConversationUnknown);
     assert_eq!(
         Asking::new(9, "").takes("/status", || false),
@@ -2278,10 +2333,48 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let (said, did) = Asking::new(9, "").takes("/status", leaves);
     assert!(said.starts_with("Not sent"), "{said}");
     assert_eq!(did, ["/status"]);
+    // Shown again, its prompt holds the paste alone: taken back, nothing went,
+    // and the message can be sent again.
+    let asked = std::cell::Cell::new(0);
+    let returns = || asked.replace(asked.get() + 1) != 1;
+    let (said, did) = Asking::new(99, "").takes("/status", returns);
+    assert_eq!(said, format!("{:?}", InputBlockReason::TerminalUnknown));
+    assert!(
+        did[1..].iter().all(|key| key == "u" || key == "k"),
+        "{did:?}"
+    );
+    // The path of an image would be taken for the image.
+    for (text, first, rest) in [
+        ("/tmp/shot.png", "/tmp/shot.pn", "g"),
+        ("shot.png", "shot.pn", "g "),
+        ("'/tmp/a shot.png'", "'/tmp/a shot.png", "' "),
+        ("/tmp/a\\ shot.png", "/tmp/a\\ shot.pn", "g "),
+    ] {
+        let (said, did) = Asking::new(9, "").takes(text, shows);
+        assert_eq!(said, "sent", "{text}");
+        assert_eq!(did, [first, rest, "enter"], "{text}");
+    }
+    let (_, did) = Asking::new(9, "").takes("read a/b.png, please", shows);
+    assert_eq!(did[0], "read a/b.png, please ");
     // A space ends what a list under the prompt would complete.
     for text in ["see @src", "@src", "/review it", "over\\"] {
         let (said, did) = Asking::new(9, "").takes(text, shows);
         assert_eq!((said.as_str(), &did[0]), ("sent", &format!("{text} ")));
+    }
+}
+
+/// A paste or an Enter that fails may have reached the terminal: it says so, and
+/// the next send looks for what is left.
+#[test]
+fn typing_that_fails_never_passes_for_nothing_typed() {
+    let _entered = typing_quickly();
+    for (text, fails, says) in [
+        ("/status", "enter", "The terminal did not take"),
+        ("/status", "/status", "Not sent"),
+        ("/tmp/shot.png", "g", "Not sent"),
+    ] {
+        let (said, _) = Asking::new(99, "").fails(fails).takes(text, || true);
+        assert!(said.starts_with(says), "{text} {fails}: {said}");
     }
 }
 

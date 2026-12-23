@@ -78,7 +78,3 @@ worker (the Master's first) and is served there, in the worker's process, as plu
 - One holder per token: an APNs token, push-to-start token, or web push endpoint is one
   install's. Every merge (`app_devices::merged`) and registry read (`Devices::one_holder_each`)
   leaves each with the device seen last, so it is pushed to once.
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).
