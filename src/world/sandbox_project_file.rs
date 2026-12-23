@@ -360,9 +360,30 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     });
     assert_eq!(still["declared"]["paused"], true, "{still}");
 
-    // The owner's stop, once the link is back, leaves it paused.
+    // It runs on: the next stop, refused for its open question, says so, and
+    // the pause the first one left goes too.
+    let mark = |changes: Value| {
+        let pid = &again["sandbox"]["pid"];
+        let record = shop
+            .host
+            .inside(NAME)
+            .run(vendetta_agents::agents::hooks::directory);
+        super::write_status(&record.join(format!("{pid}.json")), changes);
+    };
+    mark(json!({"state": "input", "question_pending": true}));
+    let guarded = json!({"id": again["conversation_key"], "guard_state": true});
+    wait("the stop refused for the question", || {
+        let stop = guarded.clone();
+        let answer = shop.host.worker.as_agent(&shop.owner, "close_agent", stop);
+        answer.is_ok_and(|answer| answer["rejected"] == true)
+    });
+    let running = shop.declared("helper").unwrap();
+    assert_eq!(running["declared"]["paused"], false, "{running}");
+    mark(json!({"state": "idle", "question_pending": false}));
+
+    // The owner's stop, once that is answered, leaves it paused.
     let mut closed = Value::Null;
-    wait("the link back for the stop", || {
+    wait("the stop taken", || {
         let stop = json!({"id": again["conversation_key"]});
         let answer = shop.host.worker.as_agent(&shop.owner, "close_agent", stop);
         answer.is_ok_and(|answer| {

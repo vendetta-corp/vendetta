@@ -188,6 +188,19 @@ fn target_keys(links: &Links, target: &Target) -> Vec<String> {
     keys
 }
 
+/// Whether the sandbox, asked now, lists the live agent with no stop under way.
+fn runs_on(links: &Links, target: &Target) -> bool {
+    let listed = link(links, &target.sandbox)
+        .and_then(|link| link.call("list_agents", json!({}), timeout("list_agents", &json!({}))));
+    listed.is_ok_and(|listed| {
+        listed["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|agent| text(agent, "process_key") == target.key && agent["stopping_ms"].is_null())
+    })
+}
+
 /// A project file's agents in a sandbox are kept as the host's are: only
 /// the owner stops, quits, or resumes one, idle closing and renaming never
 /// do, and an owner's stop pauses it. `Some` answers the call here.
@@ -247,6 +260,11 @@ fn declared_guard(
             };
             if refused {
                 let _ = vendetta_agents::agents::bindings::unpause(&paused, &keys);
+                // Paused before: by a stop that was cut off, unless it is
+                // stopping or gone.
+                if paused.is_empty() && runs_on(links, target) {
+                    let _ = vendetta_agents::agents::bindings::runs_on(&keys);
+                }
             }
             result.map(Some)
         }

@@ -486,6 +486,19 @@ pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
     })
 }
 
+/// The agent `keys` name was found running with no stop under way: a pause
+/// left by a stop whose outcome was unknown is taken back.
+pub fn runs_on(keys: &[String]) -> Result<()> {
+    update(|store| {
+        for agent in &mut store.agents {
+            if agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key)) {
+                agent.paused = false;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// The owner deleted its conversation: paused, and its next start fresh.
 pub fn forget_conversations(keys: &[String]) -> Result<()> {
     update(|store| {
