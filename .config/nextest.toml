@@ -78,6 +78,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_team_updates::a_sandbox_managers_quiet_reply_stays_silent_on_the_host_through_the_activity_feed)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_team_updates::a_sandbox_managers_turn_for_a_team_update_is_quiet_unless_its_setting_is_on)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_updates::a_sandbox_of_a_newer_link_protocol_is_updated_once_its_agent_rests)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_updates::a_sandbox_paused_or_removed_while_it_is_waited_for_is_left_and_the_others_updated)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_updates::a_sandbox_whose_link_is_down_is_waited_for_then_updated_all_the_same)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets::tests_agents::agents_read_secrets_as_their_grants_say)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets_people::the_admin_shares_vaults_and_items_and_each_person_reaches_only_theirs)) |

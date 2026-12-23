@@ -5,7 +5,10 @@
 //! uses removed here and on hosts. The worker runs it as a job when it starts
 //! on an install whose image or sandboxes are behind, and again while one is.
 
-use super::{cli::Sandboxes, provisioner::Status};
+use super::{
+    cli::Sandboxes,
+    provisioner::{Container, Status},
+};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -19,8 +22,9 @@ pub const STEPS: [&str; 3] = ["image", "sandboxes", "cleanup"];
 /// How long one run waits for busy sandboxes before leaving them to the next.
 const BUSY_WAIT: Duration = Duration::from_secs(100 * 60);
 /// How long a sandbox whose link is down is waited for, as what runs in it is
-/// not known, before it is updated all the same: a link that comes back does so
-/// within seconds, and without one its agents have no model to work with.
+/// not known, before it is updated all the same, an agent with a login of its
+/// own perhaps in the middle of a turn: a link that comes back does so within
+/// seconds, and one that does not needs the new image.
 const SILENT_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How often a busy sandbox's agents are looked at again.
 fn busy_poll() -> Duration {
@@ -316,6 +320,20 @@ fn already_running(stderr: &str) -> bool {
     stderr.contains("Conversation is already running")
 }
 
+/// Whether sandbox `name` is left for the next run, saying why: a paused one is
+/// its owner's to wake, and one that is gone has nothing to update.
+fn left_alone(name: &str, container: Option<&Container>) -> bool {
+    let why = match container {
+        None => "is gone",
+        Some(container) if container.status == Status::Busy => {
+            "is paused, restarting, or being removed"
+        }
+        Some(_) => return false,
+    };
+    println!("{name} {why}: left for the next run");
+    true
+}
+
 /// The work itself: `update-all` in the worker's job, or in a terminal
 /// with no worker.
 pub fn run(
@@ -364,9 +382,7 @@ pub fn run(
                 continue;
             }
         }
-        // A paused one is its owner's to wake.
-        if container.status == Status::Busy {
-            println!("{name} is paused, restarting, or being removed: left for the next run");
+        if left_alone(name, Some(&container)) {
             continue;
         }
         if container.status == Status::Stopped {
@@ -431,6 +447,12 @@ pub fn run(
                 }
             };
             let sandbox = running.remove(index);
+            // It may have been paused or removed while it was waited for.
+            if let Ok(container) = context.owned(&sandbox)
+                && left_alone(&sandbox.name, container.as_ref())
+            {
+                continue;
+            }
             println!("Updating {}", sandbox.name);
             match super::cli::recreate(&context, &sandbox, true) {
                 Ok(()) => resume(&context, &sandbox, &restore),
@@ -439,6 +461,9 @@ pub fn run(
                     failed.push(sandbox.name.clone());
                 }
             }
+            // No other was looked at meanwhile: a link down before it and now
+            // may have been up in between.
+            silent.clear();
         }
         if running.is_empty() || Instant::now() > deadline {
             break;
