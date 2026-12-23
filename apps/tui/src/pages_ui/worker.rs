@@ -22,6 +22,7 @@ pub(super) enum Worker {
     /// On a connection of its own ([`Worker::own`]).
     Own(Arc<crate::server::Server>),
     /// Records calls instead, answering `list_agents` with its agents,
+    /// `send_message` with their `sent`,
     /// `ui_page` with their `page`, and `bound_topics` with their `bound`
     /// chats by process.
     #[cfg(test)]
@@ -81,6 +82,7 @@ impl Worker {
                     "ui_page" => agents["page"].clone(),
                     "services" => agents["services"].clone(),
                     "service_call" => agents["bound"][text(&params["args"]["process_key"])].clone(),
+                    "send_message" if agents["sent"].is_object() => agents["sent"].clone(),
                     "send_message" => json!({"submitted": true}),
                     "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
                     "answer_agent_question" => json!({"id": params["id"], "submitted": true}),

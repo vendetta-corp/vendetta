@@ -69,4 +69,37 @@ impl Closed {
     pub(crate) fn poll(&self) -> Option<Result<String, String>> {
         self.0.lock().unwrap().said.pop()
     }
+
+    /// [`Self::poll`], once one ended.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> Result<String, String> {
+        for _ in 0..1000 {
+            if let Some(said) = self.poll() {
+                return said;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("nothing ended");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_was_refused_is_in_its_box_again() {
+        for refused in [true, false] {
+            let closed = Closed::default();
+            let boxed = Boxed {
+                to: "p1".into(),
+                text: "hi".into(),
+                ..Boxed::default()
+            };
+            drop(closed.send(boxed, || (), move |()| Err(("Why.".into(), refused))));
+            let error = closed.told().unwrap_err();
+            assert_eq!(error.contains("Open its box again"), refused, "{error}");
+            assert_eq!(closed.unsent("p1").text, if refused { "hi" } else { "" });
+        }
+    }
 }
