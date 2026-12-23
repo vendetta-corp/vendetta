@@ -57,6 +57,9 @@
   /* A part's own colour, and its words'. */
   --tone: var(--tone-ready);
   --tone-ink: var(--tone-ready-ink);
+  /* In a terminal: what isn't typed, and the prompt. */
+  --terminal-dim: #8b919a;
+  --terminal-prompt: #3ecf8e;
   /* The logo's cursor. */
   --cursor: light-dark(#d6293e, #ff4d5e);
 }
@@ -138,5 +141,7 @@
     --lift: none;
     --terminal: var(--well);
     --terminal-ink: var(--ink);
+    --terminal-dim: var(--ink-3);
+    --terminal-prompt: var(--tone-live-ink);
   }
 }

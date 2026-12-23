@@ -305,11 +305,11 @@
   }
 }
 .vt-prompt {
-  color: #3ecf8e;
+  color: var(--terminal-prompt);
   user-select: none;
 }
 .vt-out {
-  color: #8b919a;
+  color: var(--terminal-dim);
 }
 
 /* Tables. One wider than its page scrolls in its own box, which is shaded on the side with more. */

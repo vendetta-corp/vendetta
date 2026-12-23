@@ -952,7 +952,8 @@ site-search button[data-close-modal] {
 @media print {
   .vt-search,
   .vt-mode,
-  .vt-install {
+  .vt-install,
+  .vt-copy {
     display: none;
   }
 }
