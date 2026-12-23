@@ -9,6 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The most that a search for descendants takes, and the wait for a killed child.
+const LONGEST: Duration = Duration::from_secs(5);
+
 /// A child that goes on when this process ends, as that may at any time: cut
 /// then, it would leave its work half done. Dropped while it runs, as past
 /// its time limit, it ends with every process that descends from it. One that
@@ -44,7 +47,8 @@ impl LastingChild {
         matches!(self.0.try_wait(), Ok(None))
     }
 
-    /// Ends it and all it started: told to first, killed after `grace`.
+    /// Ends it and all it started: told to first, killed after `grace`. Takes `grace` and
+    /// four times [`LONGEST`], 20 s, at most: a caller's heartbeat allows for it.
     pub fn end(mut self, grace: Duration) {
         if !self.runs() {
             return;
@@ -68,6 +72,7 @@ impl LastingChild {
     }
 }
 
+/// Takes twice [`LONGEST`], 10 s, at most.
 impl Drop for LastingChild {
     fn drop(&mut self) {
         if self.runs() {
@@ -75,7 +80,8 @@ impl Drop for LastingChild {
                 let _ = process.kill();
             }
             let _ = self.0.kill();
-            let _ = self.0.wait();
+            // One stuck in the kernel ends only when that lets it.
+            let _ = self.wait_until(Instant::now() + LONGEST);
         }
     }
 }
@@ -83,25 +89,22 @@ impl Drop for LastingChild {
 /// Those `held` that still run and every process that descends from them, each
 /// stopped, so none starts another while the rest are looked for.
 fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
-    /// One that cannot be stopped, as another user's, may start more for ever, and one
-    /// stuck in the kernel never stands still.
-    const LONGEST: Duration = Duration::from_secs(5);
+    /// How long all are waited for to stand still, in one search: one stuck in the kernel
+    /// never does.
+    const STILL: Duration = Duration::from_secs(1);
     let started = Instant::now();
-    // Seen to stand still before the next is looked for: a table read sooner lacks what
-    // it is just starting.
-    let stop = |process: &Pinned| -> Result<()> {
-        process.stop()?;
-        while !process.stands_still() && started.elapsed() < LONGEST {
-            std::thread::sleep(Duration::from_micros(100));
-        }
-        Ok(())
-    };
+    let mut patience = STILL;
+    // Told to stop, and not seen to stand still yet.
+    let mut moving = Vec::new();
     // The pid of one that is gone may be another's by now.
-    held.retain(|_, process| {
-        let stopped = stop(process).map_err(|error| error.raw_os_error());
-        stopped != Err(Some(libc::ESRCH))
+    held.retain(|pid, process| match process.stop() {
+        Ok(()) => {
+            moving.push(*pid);
+            true
+        }
+        Err(error) => error.raw_os_error() != Some(libc::ESRCH),
     });
-    let hold = |held: &mut HashMap<u32, Pinned>, pid: u32, parent: u32| {
+    let hold = |held: &mut HashMap<u32, Pinned>, moving: &mut Vec<u32>, pid: u32, parent: u32| {
         let Ok(process) = Pinned::pin(pid) else {
             return false;
         };
@@ -109,11 +112,23 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
         if info(pid).is_none_or(|(now, _)| now != parent) {
             return false;
         }
-        let _ = stop(&process);
+        if process.stop().is_ok() {
+            moving.push(pid);
+        }
         held.insert(pid, process);
         true
     };
     loop {
+        // A table read before they stand still lacks what one is just starting.
+        let since = Instant::now();
+        loop {
+            moving.retain(|pid| !held[pid].stands_still());
+            if moving.is_empty() || since.elapsed() >= patience {
+                break;
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        patience = patience.saturating_sub(since.elapsed());
         let table = table();
         let mut any = false;
         loop {
@@ -124,13 +139,14 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
                 .collect();
             let mut more = false;
             for (pid, parent) in new {
-                more |= hold(&mut held, pid, parent);
+                more |= hold(&mut held, &mut moving, pid, parent);
             }
             if !more {
                 break;
             }
             any = true;
         }
+        // One that cannot be stopped, as another user's, may start more for ever.
         if !any || started.elapsed() > LONGEST {
             return held;
         }
@@ -143,7 +159,10 @@ mod tests {
     use std::{
         io::{Read, Write},
         process::{ChildStdin, ChildStdout, Stdio},
-        sync::mpsc,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
     };
 
     const SOON: Duration = Duration::from_secs(10);
@@ -152,6 +171,11 @@ mod tests {
     fn sh(script: &str) -> (LastingChild, ChildStdin, ChildStdout) {
         let mut command = vendetta_instance::command("/bin/sh");
         command.args(["-c", script]);
+        up(command)
+    }
+
+    /// `command`, once it has said `up`.
+    fn up(mut command: Command) -> (LastingChild, ChildStdin, ChildStdout) {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = LastingChild::spawn(&mut command).unwrap();
         let (stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
@@ -216,15 +240,15 @@ mod tests {
         }
     }
 
-    /// The process of the test below: told to end it does, and its fork takes long, with so
-    /// many mappings to copy.
+    /// The process of the test below: its fork takes long, with so many mappings to copy, and
+    /// told to end meanwhile it does once that is done. What it started goes on.
     #[test]
     #[ignore = "run by what_it_is_just_starting_ends_too"]
     fn a_slow_fork() {
-        const MAPPINGS: usize = 40_000;
-        extern "C" fn leave(_: libc::c_int) {
-            // SAFETY: async-signal-safe.
-            unsafe { libc::_exit(0) }
+        const MAPPINGS: usize = 20_000;
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        extern "C" fn told(_: libc::c_int) {
+            TOLD.store(true, Ordering::Relaxed);
         }
         if vendetta_instance::var_os("VENDETTA_TEST_SLOW_FORK").is_none() {
             return;
@@ -232,7 +256,7 @@ mod tests {
         // SAFETY: nothing else uses these pages, and past the fork only calls that are
         // async-signal-safe are made.
         unsafe {
-            let handler = leave as extern "C" fn(libc::c_int);
+            let handler = told as extern "C" fn(libc::c_int);
             libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
             let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
             let all = libc::mmap(
@@ -244,19 +268,18 @@ mod tests {
                 0,
             );
             assert_ne!(all, libc::MAP_FAILED);
-            for each in (0..MAPPINGS).step_by(2) {
-                assert_eq!(
-                    libc::mprotect(all.byte_add(each * page), page, libc::PROT_READ),
-                    0
-                );
-            }
+            // Each splits off two, until the system allows no more.
+            let _ = (0..MAPPINGS)
+                .step_by(2)
+                .all(|each| libc::mprotect(all.byte_add(each * page), page, libc::PROT_READ) == 0);
             assert_eq!(libc::write(2, c"up\n".as_ptr().cast(), 3), 3);
-            libc::fork();
+            let started = libc::fork() == 0;
             // One that a failing test leaves goes too.
             libc::alarm(60);
-            loop {
-                libc::pause();
+            while started || !TOLD.load(Ordering::Relaxed) {
+                libc::usleep(1000);
             }
+            libc::_exit(0);
         }
     }
 
@@ -278,6 +301,79 @@ mod tests {
                 drop(child);
             }
             assert_eq!(rest(stderr), "", "told: {tell}");
+        }
+    }
+
+    /// The process of the test below: waits in the kernel for a child that opens a FIFO
+    /// before it runs its program.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by one_stuck_in_the_kernel_lets_no_other_get_away"]
+    fn a_stuck_spawn() {
+        use std::os::unix::ffi::OsStringExt;
+        let Some(fifo) = vendetta_instance::var_os("VENDETTA_TEST_STUCK_ON") else {
+            return;
+        };
+        let fifo = std::ffi::CString::new(fifo.into_vec()).unwrap();
+        let program = c"/bin/true".as_ptr();
+        let argv = [program.cast_mut(), std::ptr::null_mut()];
+        let mut pid = 0;
+        // SAFETY: each pointer is to a value of this function's, or null where that may be.
+        unsafe {
+            let mut actions = std::mem::zeroed();
+            libc::posix_spawn_file_actions_init(&mut actions);
+            libc::posix_spawn_file_actions_addopen(
+                &mut actions,
+                0,
+                fifo.as_ptr(),
+                libc::O_RDONLY,
+                0,
+            );
+            let (argv, env) = (argv.as_ptr(), argv[1..].as_ptr());
+            libc::posix_spawn(&mut pid, program, &actions, std::ptr::null(), argv, env);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn one_stuck_in_the_kernel_lets_no_other_get_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        for tell in [false, true] {
+            let stuck = "\"$0\" --ignored --exact lasting::tests::a_stuck_spawn >/dev/null &";
+            let mut command = vendetta_instance::command("/bin/sh");
+            command.arg("-c").arg(format!(
+                "[ -p \"$VENDETTA_TEST_STUCK_ON\" ] || mkfifo \"$VENDETTA_TEST_STUCK_ON\"
+                 {stuck} {stuck} {stuck}
+                 echo up; read -r go; exec 3<&0
+                 (while :; do cat <&3 & sleep 0.01; done) &
+                 echo on; wait"
+            ));
+            command.arg(std::env::current_exe().unwrap());
+            command.env("VENDETTA_TEST_STUCK_ON", &fifo);
+            let (child, mut stdin, mut stdout) = up(command);
+            // Each of the three has its child, and so waits for it.
+            let end = Instant::now() + SOON;
+            loop {
+                let table = table();
+                let parent = |pid: &u32| table.get(pid).map(|(parent, _)| *parent);
+                let waiting = table.keys().filter_map(|pid| parent(&parent(pid)?));
+                if waiting.filter(|root| *root == child.id()).count() == 3 {
+                    break;
+                }
+                assert!(Instant::now() < end, "they never got stuck");
+                std::thread::yield_now();
+            }
+            stdin.write_all(b"go\n").unwrap();
+            let mut on = [0; 3];
+            stdout.read_exact(&mut on).unwrap();
+            assert_eq!(&on, b"on\n");
+            if tell {
+                child.end(SOON);
+            } else {
+                drop(child);
+            }
+            assert_eq!(rest(stdout), "", "told: {tell}");
         }
     }
 
