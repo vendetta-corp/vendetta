@@ -192,11 +192,14 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
     let starts = starts(place, chats);
     let status = status(place, chats);
     let note = if place.refused == Some(ProjectRefusal::WorkerUnreachable) {
-        format!(
-            "{} is unreachable",
-            on.or(host.as_deref())
-                .unwrap_or(if sandbox { &name } else { THIS_COMPUTER })
-        )
+        match on {
+            Some(on) => format!("{on} doesn't answer"),
+            None => format!(
+                "{} is unreachable",
+                host.as_deref()
+                    .unwrap_or(if sandbox { &name } else { THIS_COMPUTER })
+            ),
+        }
     } else if place.refused == Some(ProjectRefusal::PlaceUnknown) {
         // A sandbox often has its project's name, so it says which it is.
         if sandbox && !new_sandbox {

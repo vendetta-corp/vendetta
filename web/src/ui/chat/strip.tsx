@@ -43,6 +43,7 @@ export function useStrip(topic: string | undefined, { doing = false, inChat = fa
     away,
     sandbox: info.sandbox?.name,
     sandboxState: info.sandbox?.state,
+    sandboxHost: info.sandbox?.host,
     sandboxReason: info.sandbox?.reason,
     step,
     call: call && !call.done ? { name: call.name, detail: call.detail } : undefined,

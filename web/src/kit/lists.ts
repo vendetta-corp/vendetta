@@ -198,6 +198,8 @@ export interface StripFacts {
   away?: string;
   sandbox?: string;
   sandboxState?: SandboxState;
+  /** The host its sandbox is on, where that is not its computer. */
+  sandboxHost?: string;
   /** Why it does not run, in the worker's words. */
   sandboxReason?: string;
   /** The plan's step in hand. */

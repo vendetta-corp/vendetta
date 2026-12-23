@@ -544,6 +544,8 @@ pub struct StripFacts {
     pub away: Option<String>,
     pub sandbox: Option<String>,
     pub sandbox_state: SandboxState,
+    /// The host its sandbox is on, where that is not its computer.
+    pub sandbox_host: Option<String>,
     /// Why it does not run, in the worker's words.
     pub sandbox_reason: Option<String>,
     /// A card in the chat takes the answer it waits for (`Chat::asking` names its message):
@@ -605,10 +607,16 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
         return say(AgentState::Unknown, format!("{host} is unreachable"), None);
     }
     let down = facts.sandbox_state;
+    // A message starts an ended one and its stopped sandbox alike: which stopped
+    // is news only on another computer, or with a reason.
+    let plain = facts.over
+        || down == SandboxState::Stopped
+            && facts.sandbox_host.is_none()
+            && facts.sandbox_reason.is_none();
     if let (Some(sandbox), Some(word), false) = (
         &facts.sandbox,
         crate::place::sandbox_word(down),
-        facts.over && state == AgentState::Exited,
+        plain && state == AgentState::Exited,
     ) {
         let text = format!("{sandbox} is {word}");
         if down == SandboxState::Stopped && state == AgentState::Exited {

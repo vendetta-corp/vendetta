@@ -254,6 +254,7 @@ extension AppModel {
             strip.away = away?.name
             strip.sandbox = topic.sandbox?.name
             strip.sandboxState = topic.sandbox?.state.rawValue
+            strip.sandboxHost = topic.sandbox?.host
             strip.sandboxReason = topic.sandbox?.reason
             strip.asked = asking?.message != nil
             strip.sharer = topic.shared?.by

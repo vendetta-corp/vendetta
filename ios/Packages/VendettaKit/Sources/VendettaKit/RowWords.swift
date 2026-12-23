@@ -192,6 +192,8 @@ public struct StripLine: Equatable, Sendable {
         public var away: String?
         public var sandbox: String?
         public var sandboxState: String?
+        /// The host its sandbox is on, where that is not its computer.
+        public var sandboxHost: String?
         /// Why it does not run, in the worker's words.
         public var sandboxReason: String?
         /// A card in the chat takes the answer it waits for: the card says so.
