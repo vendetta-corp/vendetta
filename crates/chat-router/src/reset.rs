@@ -522,13 +522,13 @@ impl Router {
     }
 
     /// Ends the topic's agent, for the owner's `/stop` or, not `stop`, before
-    /// its topic is deleted; false when its worker refused.
+    /// its topic is deleted.
     pub(super) fn terminate_topic(
         &mut self,
         index: usize,
         sequence: i64,
         stop: bool,
-    ) -> Result<bool> {
+    ) -> Result<Terminated> {
         let topic = &self.state.topics[index];
         ensure!(
             topic.pending.is_none() && !topic.deleted,
@@ -541,6 +541,7 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
+        let mut continues = None;
         let agents = self.discover()?;
         let matches: Vec<_> = agents
             .iter()
@@ -595,7 +596,13 @@ impl Router {
                 self.state.topics[index].pending = None;
                 self.save()?;
                 self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The conversation and topic were preserved.")?;
-                return Ok(false);
+                return Ok(Terminated::Refused);
+            }
+            continues = receipt["continues"].as_str().map(str::to_owned);
+            // Signaled, and not seen to exit: the topic stays blocked, as
+            // after any uncertain stop, but its owner knows what happened.
+            if stop && receipt["id"] == agent.id && receipt["stopping"] == true {
+                return Ok(Terminated::Stopping { continues });
             }
             ensure!(
                 receipt["id"] == agent.id && receipt["terminated"] == true,
@@ -631,7 +638,7 @@ impl Router {
                 );
             }
         }
-        Ok(true)
+        Ok(Terminated::Exited { continues })
     }
 
     /// Whether the worker's history no longer holds the request's process
@@ -652,7 +659,7 @@ impl Router {
     }
 
     pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
-        if !self.terminate_topic(index, sequence, false)? {
+        if self.terminate_topic(index, sequence, false)? == Terminated::Refused {
             return Ok(());
         }
         // The owner's /delete deletes the conversation as the chooser's x
@@ -734,6 +741,18 @@ impl Router {
         self.state.update = None;
         self.save()
     }
+}
+
+/// How ending a topic's agent went.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Terminated {
+    /// Its worker refused, which the topic was told.
+    Refused,
+    /// It exited; `continues` is why what it was doing goes on without it.
+    Exited { continues: Option<String> },
+    /// The owner's `/stop` signaled it and it still runs; its topic stays
+    /// blocked. `continues` as for an exit.
+    Stopping { continues: Option<String> },
 }
 
 /// The conversations no chat may be made for: each with a deletion still under

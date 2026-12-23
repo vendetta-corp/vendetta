@@ -460,13 +460,13 @@ impl App {
                 if let Some(list) = list {
                     self.teams.order.list = list;
                 }
-                self.rebuild();
             }
             Err((error, before)) => {
                 self.error = error;
                 self.teams.order = before;
-                self.rebuild();
             }
         }
+        self.rows_stale = true;
+        self.settle_rows();
     }
 }

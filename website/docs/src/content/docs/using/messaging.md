@@ -280,7 +280,8 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 ## Stopping and deleting
 
 - `/stop`, crashes, and the [idle timeout](/using/agents/#idle-timeout) keep the conversation
-  and topic. A new message restores the conversation.
+  and topic. A new message restores the conversation. An agent that `/stop` does not end
+  at once is said to be still stopping, and its chat pauses for up to 15 minutes.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; after it
   has exited, its topic is deleted. Auto-delete and ephemeral chats delete topics the same
   way ([Keeping and deleting](/using/agents/#keeping-and-deleting)).

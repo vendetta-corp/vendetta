@@ -34,9 +34,9 @@ apps, and the Master all use the same launcher, unless you ask for a
   the conversation compacts or reviews, which Codex holds until that ends. Nothing is typed
   while a question, a menu or your own half-written message holds the terminal, and one
   that opens meanwhile leaves the text unsent there; the reply says so.
-- Stopping or restarting such an agent ends its turn in the server too, unless another
-  terminal has the conversation open, or may be switching to it; the reply says when work
-  goes on.
+- Stopping, restarting or deleting such an agent ends its turn in the server too, unless
+  another terminal has the conversation open, or may be switching to it; the reply says
+  when work goes on.
 - Background launches never take your focus. A missing project session is created.
 - Closing the Agents tab or its session ends its agents. The tab closes itself when its
   last agent exits.
