@@ -929,7 +929,7 @@ export const features: J = { ...INITIAL_FEATURES };
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, sandbox projects, and jobs (mock/sharing.ts). */
 export const sharing = createSharing({ add, emit, out, later, blob, svg, voice, groups, topics, features, sandboxes });
-/** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
+/** Made-up providers' plugins and the connections they offer (mock/providers.ts). */
 export const connections = createProviders();
 sharing.install();
 
