@@ -267,6 +267,8 @@ pub struct Harness {
     pub history_answers: Option<usize>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// How `process_gone` says each process was ended, by its key.
+    pub ended: HashMap<String, &'static str>,
     /// Linked to a coordinator, as `coordinator_status` answers.
     pub linked: bool,
     /// This endpoint's worker id in its fleet, as `coordinator_status` answers.

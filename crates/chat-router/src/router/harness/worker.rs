@@ -354,7 +354,14 @@ pub fn open_with(
                 "worker_id": harness.fleet_id,
             })),
             "process_gone" => {
-                Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
+                let mut gone = json!({"gone": harness.gone.0, "project_removed": harness.gone.1});
+                if let Some(ended) = args["process_key"]
+                    .as_str()
+                    .and_then(|key| harness.ended.get(key))
+                {
+                    gone["ended"] = json!(ended);
+                }
+                Ok(gone)
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");

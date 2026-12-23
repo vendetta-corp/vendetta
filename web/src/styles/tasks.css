@@ -488,14 +488,6 @@ button.task__check:hover .task__box {
 
 /* MARK: A project's page */
 
-/* A project's name gives way before the controls beside it do. */
-:is(.screen--project, .screen--tasks, .screen--schedules) .screen__head h1 {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* Where its tasks and schedules are, as plain words over the page. */
 .project-links {
   display: flex;

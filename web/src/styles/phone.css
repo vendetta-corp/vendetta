@@ -138,12 +138,6 @@
     min-height: 56px;
     padding-left: 60px;
   }
-  .screen__head h1 {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 
   /* Header buttons as large as a finger; the chat's extra ones live in its menu, as on iOS. */
   .screen__head .btn,

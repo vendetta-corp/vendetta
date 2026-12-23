@@ -807,15 +807,15 @@ export function handleAgents(ws: any, frame: J) {
       const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
       if (managing && prompt !== undefined) return fail("A manager's first message is its request (task)");
       if (prompt !== undefined && !prompt.trim()) return fail("A first message is 1 to 32768 bytes of text");
-      // As the server: photos and documents, or one voice note alone, with the first message; a manager's only a voice note, its request; checked before anything starts.
+      const words = managing ? (typeof args.task === "string" && args.task.trim() ? args.task : undefined) : prompt;
+      // As the server: photos and documents, or one voice note alone, with the first message, a manager's request; checked before anything starts.
       const atts: J[] = Array.isArray(args.attachments) ? args.attachments : [];
-      if (managing && atts.some((a) => a.kind !== "voice")) return fail("A manager's first message is its request: text or one voice note");
       if (atts.some((a) => !["photo", "voice", "document", "video"].includes(a.kind) || typeof a.mime !== "string" || (a.upload === undefined ? typeof a.data !== "string" || a.kind === "video" : typeof a.upload !== "string"))) return fail("An attachment is not a photo, voice note, document, or video");
       for (const a of atts) {
         const why = a.upload !== undefined ? uploadRefusal(a) : undefined;
         if (why) return fail(why);
       }
-      if (atts.some((a) => a.kind === "voice") && (atts.length > 1 || prompt !== undefined)) return fail("A voice note goes alone");
+      if (atts.some((a) => a.kind === "voice") && (atts.length > 1 || words !== undefined)) return fail("A voice note goes alone");
       // As the worker checks a launch's model and effort, and its team's.
       const refusedChoice = choiceRefusal(args.provider, { model: args.model, effort: args.effort });
       if (refusedChoice) return fail(refusedChoice);
@@ -871,11 +871,11 @@ export function handleAgents(ws: any, frame: J) {
       if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
       if (managing) join(topics[topicId], team.filter((m) => topics[m.id]));
       const sent = atts.map((a) => (a.upload !== undefined ? keptUpload(a) : blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })));
-      for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: prompt ?? "" });
+      for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: words ?? "" });
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
-      const first = (managing ? atts.length : prompt !== undefined || atts.length) ? firstMessage(topicId, prompt, sent, kind) : undefined;
+      const first = (managing ? atts.length : prompt !== undefined || atts.length) ? firstMessage(topicId, words, sent, kind) : undefined;
       ok({ topic: topicId });
-      // A manager's voice note shows at once, read once briefed: its scenario has no first message.
+      // What a manager's request carries shows at once, read once briefed: its scenario has no first message.
       if (managing && first) emit({ type: "message", message: add({ ...first, receipt: "read", outcome: "accepted" }) });
       playStart(topicId, managing ? undefined : first, managing, () => {
         if (managing) {

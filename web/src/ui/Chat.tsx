@@ -8,7 +8,7 @@ import { terminalApproval } from "../kit/approval";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import { type RowFacts, outOfReach, rowLook } from "../kit/rowLook";
 import { sandboxDownNote } from "../kit/connect";
-import { type ChatAction as ShareAction, allows, inputBlocked } from "../kit/sharing";
+import { type ChatAction as ShareAction, allows, groupTitle, inputBlocked } from "../kit/sharing";
 import type * as Wire from "../kit/wire";
 import { type Outgoing, store, useApp, voiceModeOn } from "../model/store";
 import { chatMedia } from "../model/viewer";
@@ -81,7 +81,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const busy = busyMark?.kind === "busy" ? busyMark.label : undefined;
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
-  const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
+  const project = useApp((s) => (info?.group && s.state.groups[info.group] ? groupTitle(s.state.groups[info.group]) : undefined));
   // Another person's chat: only what the role allows; one's own in a sandbox project can be shared.
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);

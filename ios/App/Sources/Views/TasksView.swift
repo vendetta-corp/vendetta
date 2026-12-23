@@ -563,6 +563,8 @@ struct TaskEditor: View {
     @State private var deadline = DateChoice()
     /// The project it's filed under; empty is personal.
     @State private var project = ""
+    /// The projects to file it under.
+    @State private var projectChoices = WorkedOut<Asked, [String]>()
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
@@ -628,7 +630,7 @@ struct TaskEditor: View {
                         }
                         Picker("Project", selection: $project) {
                             Text("Personal").tag("")
-                            ForEach(projectChoices, id: \.self) { Text($0).tag($0) }
+                            ForEach(projectChoices(asked, Self.choices), id: \.self) { Text($0).tag($0) }
                         }
                         .accessibilityIdentifier("task-project")
                         if target.task != nil {
@@ -707,10 +709,18 @@ struct TaskEditor: View {
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedNotes: String { notes.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private struct Asked: Equatable {
+        var chats: Listing.Shown, projects: [ProjectSession], tasks: [PersonalTask], project: String
+    }
+
+    private var asked: Asked {
+        Asked(chats: model.listing.shown, projects: model.projects, tasks: model.tasks?.tasks ?? [], project: project)
+    }
+
     /// Projects with agents or sessions, and any a task already names.
-    private var projectChoices: [String] {
-        let names = model.listing.tree().sections.map(\.title) + model.projects.map(\.name)
-            + (model.tasks?.tasks.flatMap(\.projectIds) ?? []) + [project]
+    private static func choices(_ asked: Asked) -> [String] {
+        let names = asked.chats.listing.tree().sections.map(\.title) + asked.projects.map(\.name)
+            + asked.tasks.flatMap(\.projectIds) + [asked.project]
         return Set(names.filter { !$0.isEmpty && $0 != "Master" }).sorted {
             $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }

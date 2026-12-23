@@ -39,11 +39,31 @@ def comm(words):
     return os.path.basename(words[0]) if words else '?'
 
 
-def alive(pid):
+def stat(pid):
+    """The state, flags and number of threads /proc has of a process; None once it is gone."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+        # A name is cut at 15 bytes, which may be in the middle of a letter.
+        with open(f'/proc/{pid}/stat', errors='replace') as file:
+            fields = file.read().rpartition(')')[2].split()
     except OSError:
-        return True
-    return True
+        return None
+    return (fields[0], int(fields[6]), int(fields[17])) if len(fields) > 17 else None
+
+
+def alive(pid):
+    """Whether it still has what it held, its open files and ports: not one that has ended and waits for
+    its parent to take note."""
+    if PROCFS:
+        found = stat(pid)
+        # The first of its threads can end before the others.
+        return found is not None and (found[0] not in 'ZX' or found[2] > 1)
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, check=False).stdout.strip()
+    return bool(state) and state[0] not in 'ZX'
+
+
+def ending():
+    """The processes in the middle of ending, where /proc tells: their environment, and any mark in it, is
+    not to be read any more, their open files and ports may still be theirs."""
+    # 4 is the kernel's PF_EXITING.
+    return [int(name) for name in (os.listdir('/proc') if PROCFS else ())
+            if name.isdigit() and (found := stat(name)) and found[1] & 4 and alive(name)]

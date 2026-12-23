@@ -183,26 +183,17 @@ extension AppModel {
         refreshMenus(chats)
     }
 
-    private func membersByManager() -> [String: [String]] {
-        if let members { return members }
-        var members: [String: [String]] = [:]
-        for topic in listing.topics.values { for id in topic.managers { members[id, default: []].append(topic.id) } }
-        self.members = members
-        return members
-    }
-
     /// The agents `manager` manages directly, by id.
     func members(of manager: String) -> [Topic] {
-        // Read so a view redraws as the chats change, the index kept or not.
         let topics = listing.topics
-        return (membersByManager()[manager] ?? []).filter { $0 != manager }.compactMap { topics[$0] }.sorted { $0.id < $1.id }
+        return (listing.roll.members[manager] ?? []).filter { $0 != manager }.compactMap { topics[$0] }.sorted { $0.id < $1.id }
     }
 
     /// The states of everyone in `manager`'s team, at any depth; ended ones left out. It walks that
     /// team alone.
     func teamStates(_ manager: String) -> [String] {
         let topics = listing.topics
-        let members = membersByManager()
+        let members = listing.roll.members
         guard var below = members[manager] else { return [] }
         var seen: Set<String> = []
         var states: [String] = []
@@ -340,6 +331,12 @@ extension AppModel {
     }
 
 
+    /// Whether a chat of the home list can be marked read, for its menu.
+    func findUnread() {
+        let any = homeListing.topics.keys.contains { feeds[$0]?.homeMarkable == true }
+        if hasHomeUnreadChats != any { hasHomeUnreadChats = any }
+    }
+
     /// Counts the projects again, from the home list's chats and history's ended conversations.
     func summarize() {
         let layout = HomeGroups.byProject(homeListing, model: self)
@@ -416,10 +413,13 @@ extension AppModel {
         if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: chat) }
         let every = changes.queues || changes.dropped
         var updated: [String] = []
+        var marked = false
         for (key, feed) in feeds where every || changes.chats.contains(key) || changes.topics.contains(key) || key == ChatState.rootKey {
+            let before = feed.homeMarkable
             feed.update(
                 chat, messages: changes.chats.contains(key), home: !homeCovered || isViewing(feed.id),
                 deliversNow: deliversNow(key))
+            if feed.homeMarkable != before { marked = true }
             updated.append(key)
         }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
@@ -434,6 +434,7 @@ extension AppModel {
             let many = Self.onWorkers(chat.topics.values, worker: resolve)
             if many != onWorkers { onWorkers = many }
         }
+        if marked { findUnread() }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         if chat.epoch != goneEpoch { refreshGone() }
         // A pushed list replaces the one shown; a read sets it directly.

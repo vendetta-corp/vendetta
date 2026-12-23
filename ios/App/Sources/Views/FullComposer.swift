@@ -195,14 +195,14 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     /// How many it is preparing, for a form that asks.
     var preparing: Binding<Int>? = nil
     var placeholder: String
-    /// Takes attachments: the + and pasted images.
-    var attaches = true
     /// A finished voice note; nil offers none.
     var voice: ((OutgoingAttachment) -> Void)?
     /// Why a voice note can't be sent now, whatever is written; nil when it can.
     var voiceWaits: String? = nil
     /// Takes the voice note still being recorded as a link closes it; nil drops it.
     var keptVoice: ((OutgoingAttachment) -> Void)? = nil
+    /// It is being sent: nothing more joins it.
+    var sending = false
     /// Shown before voice or the actions whether or not there is anything to
     /// send, as a new agent's To Master.
     var beside: ((_ canSend: Bool) -> AnyView)? = nil
@@ -241,10 +241,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
             ComposerField(
                 text: $text, focused: $focused, placeholder: placeholder, fills: true, textStyle: .body, editor: editor
             ) { pasted in
-                guard attaches else {
-                    model.toast = .init(text: "This message can't take attachments.", isError: true)
-                    return
-                }
+                guard !sending else { return }
                 AttachButton.attach(pasted, to: $attachments, counting: preparing, model: model)
             }
             .padding(.horizontal, 16)
@@ -257,6 +254,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     let rewritten = Mention.photoRemoved(text, removed: index + 1)
                     if rewritten != text { text = rewritten }
                 }
+                    .disabled(sending)
                     .padding(.bottom, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -281,7 +279,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
-                    if attaches { AttachButton(attachments: $attachments, preparing: preparing) }
+                    AttachButton(attachments: $attachments, preparing: preparing).disabled(sending)
                     Spacer(minLength: 0)
                     beside?(canSend)
                 }

@@ -358,6 +358,7 @@ impl View {
             "person": agent["shared"]["person"],
         });
         if let Some((name, color)) = look.project(&project) {
+            let name = vendetta_app_wire::project_title(&name, agent["shared"]["by"].as_str());
             second.push(Span::styled("▍", Style::default().fg(color)));
             second.push(Span::styled(
                 format!("{} ", dialog::head(&name, width / 2)),

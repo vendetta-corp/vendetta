@@ -9,11 +9,13 @@ session renewing it does), the worker restarts the agent once, in the same conve
 sends the prompt that failed again, exactly once, with a note in its chat. Refused again soon
 after, it is only noted. The owner's restart is refused mid-turn; forced, a prompt the Mod
 held is withdrawn and sent again once the new run takes input, exactly once. The CLI
-restarts an idle one. Where the configured program is not there, the agent is left running.
+restarts an idle one. A restart whose resume fails says so, and the conversation resumes from
+its history. Where the configured program is not there, the agent is left running.
 
 Uses an owned tmux server and worker, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and an owned state folder; never the owner's login.
 """
+import fcntl
 import http.server
 import json
 import os
@@ -233,6 +235,9 @@ def main():
         assert forced['restarted'] is True and forced['resending'] == 1, forced
         released.set()
         assert not Path(f'/proc/{agent["pid"]}').exists(), 'The forced restart left the process running'
+        # Chats with messages that still wait for that process take them to the new one.
+        gone = call('process_gone', {'process_key': agent['process_key']})
+        assert gone['gone'] is True and gone.get('ended') == 'restarted', gone
         wait(lambda: answered(DURING) == 1, lambda: f'The held prompt was not sent again: {requests}', timeout=120)
         delivery = next(p['delivery'] for p in call('prompts')['prompts'] if p['prompt'] == held['prompt'])
         assert delivery == 'cancelled', delivery
@@ -249,8 +254,27 @@ def main():
              timeout=90)
         print('PASS vendetta agent restart restarts an idle agent')
 
-        # A program that does not start here stops nothing.
+        # Its conversation cannot be resumed once it has stopped: said, and no restart is waited for.
         agent = idle(other_than=after['pid'])
+        locks = [open(path, 'w') for path in (root / 'state').rglob('conversation-launches/*.lock')]
+        assert locks, 'No restart recorded its resume'
+        for held in locks:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        failed = call('restart_agent', {'id': agent['id']}, error=True, timeout=90)
+        assert 'its conversation did not resume' in str(failed), failed
+        gone = call('process_gone', {'process_key': agent['process_key']})
+        assert gone['gone'] is True and gone.get('ended') == 'unresumed', gone
+        for held in locks:
+            held.close()
+        entry = next(e for e in call('list_history', {'conversation_key': key})['entries']
+                     if e['process_key'] == agent['process_key'])
+        call('resume_agent', {'id': entry['id']}, timeout=90)
+        agent = wait(lambda: idle(other_than=agent['pid']),
+                     lambda: f'Not resumed after the failed restart: {claude()}', timeout=90)
+        assert agent['conversation_key'] == key, agent
+        print('PASS a restart whose resume fails says so, and the conversation resumes from its history')
+
+        # A program that does not start here stops nothing.
         # The owned worker runs its own copy of the config.
         served = Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1]) / 'worker.toml'
         text = served.read_text()
