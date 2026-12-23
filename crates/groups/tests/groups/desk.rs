@@ -362,6 +362,16 @@ impl Desk {
         self.reading.clear();
     }
 
+    /// Opens the group as if each person had asked nearly all they may.
+    pub fn spent(&mut self) {
+        let mut saved: serde_json::Value = serde_json::from_slice(&self.disk).unwrap();
+        for person in saved["group"]["people"].as_array_mut().unwrap() {
+            person["asks"] = (PERSON_ASKS - 3).into();
+        }
+        self.disk = saved.to_string().into_bytes();
+        self.restart(true);
+    }
+
     pub fn entry(&self, id: &str) -> &Entry {
         self.keeper.group().entry(id).unwrap()
     }

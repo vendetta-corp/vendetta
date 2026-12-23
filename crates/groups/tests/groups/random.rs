@@ -63,6 +63,10 @@ enum Act {
     },
     /// An answer is lost.
     NoAnswer(u8),
+    /// All goes well for a while: every call arrives and is answered.
+    Delivers,
+    /// So it does, and each agent at work names some in its answer and rests.
+    Talk(u8),
 
     Tell(u8),
     More(u8),
@@ -97,31 +101,33 @@ fn act() -> impl Strategy<Value = Act> {
         1 => Just(How::Unsent),
     ];
     prop_oneof![
-        6 => (n(), n()).prop_map(|(by, to)| Act::Send { by, to }),
-        2 => n().prop_map(Act::Again),
-        2 => (n(), n()).prop_map(|(by, entry)| Act::Resend { by, entry }),
-        2 => (n(), n()).prop_map(|(by, entry)| Act::Cancel { by, entry }),
-        2 => n().prop_map(Act::Release),
-        2 => (n(), any::<Option<u8>>()).prop_map(|(by, one)| Act::Stop { by, one }),
+        20 => (n(), n()).prop_map(|(by, to)| Act::Send { by, to }),
+        6 => n().prop_map(Act::Again),
+        6 => (n(), n()).prop_map(|(by, entry)| Act::Resend { by, entry }),
+        4 => (n(), n()).prop_map(|(by, entry)| Act::Cancel { by, entry }),
+        6 => n().prop_map(Act::Release),
+        3 => (n(), any::<Option<u8>>()).prop_map(|(by, one)| Act::Stop { by, one }),
         1 => n().prop_map(Act::Remove),
         1 => Just(Act::Leaves),
-        1 => Just(Act::Join),
-        1 => (-90_000..90_000).prop_map(Act::Clock),
-        2 => any::<bool>().prop_map(Act::Restart),
-        1 => Just(Act::Linked),
-        14 => (n(), any::<bool>(), how).prop_map(|(call, twice, how)| Act::Arrives { call, twice, how }),
-        2 => (n(), any::<bool>()).prop_map(|(call, lost)| Act::GivenUp { call, lost }),
-        14 => (n(), any::<bool>()).prop_map(|(answer, twice)| Act::Answer { answer, twice }),
-        2 => n().prop_map(Act::NoAnswer),
-        6 => n().prop_map(Act::Tell),
-        4 => n().prop_map(Act::More),
-        1 => n().prop_map(Act::Away),
-        8 => (n(), n()).prop_map(|(no, names)| Act::Says { no, names }),
-        1 => n().prop_map(Act::Private),
-        6 => n().prop_map(Act::Rests),
-        1 => n().prop_map(Act::Busy),
-        2 => n().prop_map(Act::Clears),
-        2 => n().prop_map(Act::Exits),
+        3 => Just(Act::Join),
+        3 => (-90_000..90_000).prop_map(Act::Clock),
+        5 => any::<bool>().prop_map(Act::Restart),
+        3 => Just(Act::Linked),
+        40 => (n(), any::<bool>(), how).prop_map(|(call, twice, how)| Act::Arrives { call, twice, how }),
+        6 => (n(), any::<bool>()).prop_map(|(call, lost)| Act::GivenUp { call, lost }),
+        40 => (n(), any::<bool>()).prop_map(|(answer, twice)| Act::Answer { answer, twice }),
+        6 => n().prop_map(Act::NoAnswer),
+        15 => Just(Act::Delivers),
+        20 => n().prop_map(Act::Talk),
+        15 => n().prop_map(Act::Tell),
+        12 => n().prop_map(Act::More),
+        3 => n().prop_map(Act::Away),
+        20 => (n(), n()).prop_map(|(no, names)| Act::Says { no, names }),
+        3 => n().prop_map(Act::Private),
+        15 => n().prop_map(Act::Rests),
+        3 => n().prop_map(Act::Busy),
+        4 => n().prop_map(Act::Clears),
+        4 => n().prop_map(Act::Exits),
     ]
 }
 
@@ -313,13 +319,16 @@ impl World {
             }
             let mut text = String::new();
             if let Effect::Start(start) = &effect {
-                let entries = self.unread(start);
-                if !entries.is_empty() {
-                    let turn = start.turn.clone();
-                    self.go(Event::Unwritten { turn, entries });
-                    continue;
+                match self.writes(start) {
+                    Ok(written) => text = written,
+                    Err(entries) => {
+                        let turn = start.turn.clone();
+                        let entries = entries.into_iter().map(|one| (one, Unread::Now));
+                        let entries = entries.collect();
+                        self.go(Event::Unwritten { turn, entries });
+                        continue;
+                    }
                 }
-                text = self.desk.write(start).unwrap();
             }
             self.calls.push(Sent {
                 keeper: self.keeper,
@@ -332,14 +341,17 @@ impl World {
         Some(done)
     }
 
-    /// The replies of a prompt that stand on hosts out of reach.
-    fn unread(&self, start: &Start) -> Vec<(String, Unread)> {
-        let away = |no: No| self.agents.iter().any(|agent| agent.no == no && agent.away);
-        let carried = start.carried.iter().map(|one| self.desk.entry(&one.entry));
-        carried
-            .filter(|entry| matches!(entry.kind, Kind::Reply(_)) && away(entry.from))
-            .map(|entry| (entry.id.clone(), Unread::Now))
-            .collect()
+    /// Writes a prompt without the replies that stand on hosts out of reach.
+    fn writes(&self, start: &Start) -> Result<String, Vec<String>> {
+        self.desk.write_with(start, |entry| {
+            let from = self.desk.entry(entry).from;
+            let away = |agent: &Agent| agent.no == from && agent.away;
+            if self.agents.iter().any(away) {
+                None
+            } else {
+                self.desk.text(entry)
+            }
+        })
     }
 
     /// The limits of a round hold: of what was said since the owner wrote, no
@@ -386,9 +398,9 @@ impl World {
     }
 
     fn who(by: u8) -> No {
-        match by % 4 {
-            0 => ANA,
-            1 => BEN,
+        match by % 8 {
+            0..5 => ANA,
+            5 => BEN,
             _ => OWNER,
         }
     }
@@ -515,6 +527,17 @@ impl World {
                     let (call, _) = self.answers.remove(at as usize % self.answers.len());
                     self.hears(Event::NoAnswer(call), false);
                 }
+            }
+            Act::Delivers => self.delivers(),
+            Act::Talk(names) => {
+                self.delivers();
+                for no in self.agents.iter().map(|agent| agent.no).collect::<Vec<_>>() {
+                    self.says(no, names);
+                    self.agent(no).ends(None);
+                    self.go(Event::More { no });
+                    self.tell(no);
+                }
+                self.delivers();
             }
             Act::Tell(no) => self.tell(self.pick(no)),
             Act::More(no) => {
@@ -746,15 +769,14 @@ impl World {
     }
 
     fn hears(&mut self, event: Event, twice: bool) {
-        if let Event::Read(read) = &event {
-            self.desk.reading.remove(&read.no);
-        }
-        if let Event::NoAnswer(Call::Read(no)) = &event {
-            self.desk.reading.remove(no);
-        }
-        self.go(event.clone());
-        if twice {
-            self.go(event);
+        for _ in 0..=usize::from(twice) {
+            // A doubled answer that found nothing passes for the next one's.
+            match &event {
+                Event::Read(read) => self.desk.reading.remove(&read.no),
+                Event::NoAnswer(Call::Read(no)) => self.desk.reading.remove(no),
+                _ => false,
+            };
+            self.go(event.clone());
         }
     }
 
@@ -864,8 +886,14 @@ proptest! {
     })]
 
     #[test]
-    fn the_rules_hold_in_any_order(acts in prop::collection::vec(act(), 1..120)) {
+    fn the_rules_hold_in_any_order(
+        spent in any::<bool>(),
+        acts in prop::collection::vec(act(), 1..150),
+    ) {
         let mut world = World::new();
+        if spent {
+            world.desk.spent();
+        }
         for no in 1..=AGENTS {
             world.tell(no);
         }
