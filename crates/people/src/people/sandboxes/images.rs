@@ -199,7 +199,10 @@ fn refused(said: &str, runtime: &str, repository: &str) -> String {
         .unwrap_or("no error output");
     let last = last.strip_prefix("Error: ").unwrap_or(last);
     let host = repository.split('/').next().unwrap_or(repository);
-    let lower = said.to_ascii_lowercase();
+    // Docker's words for any refusal: they tell the one from the other no more than "denied".
+    let lower = said
+        .to_ascii_lowercase()
+        .replace("repository does not exist or may require authorization", "");
     let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     let advice = if says(&[
         "no space left",
@@ -354,6 +357,16 @@ mod tests {
             (
                 "no basic auth credentials",
                 "podman login registry.example:5000,",
+            ),
+            (
+                "push access denied, repository does not exist or may require authorization: \
+                 authorization failed: no basic auth credentials",
+                "podman login registry.example:5000,",
+            ),
+            (
+                "push access denied, repository does not exist or may require authorization: \
+                 server message: insufficient_scope: authorization failed",
+                "may not push there, or there is none",
             ),
             (
                 "denied: requested access to the resource is denied",
