@@ -765,7 +765,7 @@
 }
 .sl-markdown-content .vt-index ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(clamp(130px, 21vw, 180px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(8.125rem, 21vw, 11.25rem)), 1fr));
   gap: 7px 24px;
   margin-top: 18px;
   padding: 0;
@@ -819,7 +819,7 @@
     display: flex;
     align-items: center;
     min-height: 48px;
-    font-size: 15px;
+    font-size: 0.9375rem;
     line-height: 1.25;
   }
 }
