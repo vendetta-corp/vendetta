@@ -348,14 +348,7 @@ pub(super) fn request(request: &Request) -> Result<Value> {
     worker()?.call("alert", params)
 }
 
-/// `VENDETTA_AGENT`: the agent a detached script's alerts, timers, and Live
-/// Activities belong to, when no agent runs it; `vendetta agent key` prints it.
-pub(crate) fn agent() -> Option<String> {
-    vendetta_instance::var("VENDETTA_AGENT")
-        .ok()
-        .map(|key| key.trim().to_owned())
-        .filter(|key| !key.is_empty())
-}
+pub(crate) use vendetta_agents::agents::agent_cli::named_agent as agent;
 
 /// Where a reply's alert or activity shows, as the CLI words it.
 pub(crate) fn chat(reply: &Value) -> String {

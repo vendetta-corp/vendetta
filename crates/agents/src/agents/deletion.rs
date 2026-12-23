@@ -14,13 +14,14 @@ use std::{
 };
 use vendetta_harness::wire::Process;
 pub use vendetta_protocol::deletion::{Deletion, Kind};
+use vendetta_protocol::rpc::deletions::DeletedConversation;
 
 /// What the worker does once conversations are deleted, past their own
 /// chats: tells the fleet, so the coordinator's app deletes its chats of them.
-static DELETED: std::sync::OnceLock<fn(&[String])> = std::sync::OnceLock::new();
+static DELETED: std::sync::OnceLock<fn(&[DeletedConversation])> = std::sync::OnceLock::new();
 
 /// Sets [`DELETED`]'s hook, once per process.
-pub fn on_deleted(hook: fn(&[String])) {
+pub fn on_deleted(hook: fn(&[DeletedConversation])) {
     let _ = DELETED.set(hook);
 }
 
@@ -291,6 +292,36 @@ pub fn carry_out(
     terminals: &Terminals,
     chooser: u32,
 ) -> Result<Option<String>> {
+    let (continues, gone) = carry_out_told(confirmed, terminals, chooser)?;
+    tell(&gone);
+    Ok(continues)
+}
+
+/// A conversation deleted that left no entry to plan with, only what Vendetta
+/// holds of it: forgotten, and told as [`carry_out`] tells its own.
+pub fn forgotten(conversation: &str, processes: Vec<String>) {
+    let gone = [conversation.to_owned()];
+    forget(&gone, &processes);
+    let [conversation] = gone;
+    tell(&[DeletedConversation {
+        conversation,
+        processes,
+    }]);
+}
+
+fn tell(gone: &[DeletedConversation]) {
+    if let Some(hook) = DELETED.get() {
+        hook(gone);
+    }
+}
+
+/// [`carry_out`] of what the coordinator told of itself: the conversations
+/// deleted come back instead of being told again.
+pub fn carry_out_told(
+    confirmed: &Deletion,
+    terminals: &Terminals,
+    chooser: u32,
+) -> Result<(Option<String>, Vec<DeletedConversation>)> {
     let server = terminals.server_key()?;
     let mut panes = terminals.panes()?;
     Monitor::default().refresh(&mut panes);
@@ -351,15 +382,20 @@ pub fn carry_out(
         .map(|(entry, _)| crate::agents::lifecycle::process(entry))
         .collect();
     forget(&gone, &processes);
-    if let Some(hook) = DELETED.get() {
-        hook(&gone);
-    }
-    Ok(continues)
+    let gone = gone
+        .into_iter()
+        .zip(processes)
+        .map(|(conversation, process)| DeletedConversation {
+            conversation,
+            processes: vec![process],
+        })
+        .collect();
+    Ok((continues, gone))
 }
 
 /// Forgets what Vendetta holds of deleted conversations `gone`, run by
 /// `processes`: their teams, mutes, order, pins, creation times, notes, grants, keeps, declarations, and pictures.
-pub fn forget(gone: &[String], processes: &[String]) {
+fn forget(gone: &[String], processes: &[String]) {
     // A deleted conversation leaves its team; a deleted manager's members are free.
     let changed = crate::agents::teams::update(|teams| {
         let before = teams.clone();
@@ -404,4 +440,26 @@ pub fn forget(gone: &[String], processes: &[String]) {
     crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A conversation with no entry left to plan with is told all the same: the
+    /// coordinator's app may hold a chat of it.
+    #[test]
+    fn a_conversation_only_forgotten_is_told_as_deleted() {
+        crate::agents::above::stand_in();
+        static TOLD: std::sync::Mutex<Vec<DeletedConversation>> = std::sync::Mutex::new(Vec::new());
+        on_deleted(|gone| TOLD.lock().unwrap().extend_from_slice(gone));
+        forgotten("c", vec!["p".into(), "q".into()]);
+        assert_eq!(
+            *TOLD.lock().unwrap(),
+            [DeletedConversation {
+                conversation: "c".into(),
+                processes: vec!["p".into(), "q".into()],
+            }]
+        );
+    }
 }

@@ -188,6 +188,14 @@ impl Chat {
         }
     }
 
+    /// A new connection: no page asked for on the last one comes, so those chats
+    /// no longer load, which changes what they draw above their messages.
+    pub(super) fn forget_requests(&mut self) {
+        for k in std::mem::take(&mut self.state.fetching) {
+            self.changes.chat(&k).reordered = true;
+        }
+    }
+
     /// Asks for the messages of a gap in chat `k` down to `boundary`.
     pub(super) fn fill_gap(&mut self, k: &str, boundary: u64) -> Vec<Effect> {
         if self.state.fetching.contains(k) {
@@ -198,6 +206,7 @@ impl Chat {
             return vec![];
         };
         self.state.fetching.insert(k.to_owned());
+        self.changes.chat(k).reordered = true;
         vec![Effect::Older {
             topic: (k != ROOT).then(|| k.to_owned()),
             before,

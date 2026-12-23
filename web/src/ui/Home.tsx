@@ -17,7 +17,7 @@ import { useStrip } from "./chat/strip";
 import { Button, type Confirmation, ConfirmDialog, SectionLabel, cx, useShown } from "./common";
 import { useMinute } from "./minute";
 import { useMasterUsage } from "./plugin/UsagePart";
-import { standing, useRowWords } from "./rowWords";
+import { standing, useCardWords } from "./rowWords";
 import { sectionOf, useSections } from "./sections";
 import { TopicRow } from "./TopicRow";
 import { Limits, limitsTitle } from "./Usage";
@@ -149,7 +149,7 @@ function Waiting({ topic }: { topic: string }) {
   const info = useApp((s) => s.state.topics[topic]);
   const since = useApp((s) => chat.activity(s.state, s.state.topics[topic]));
   const { state } = useShown(info);
-  const words = useRowWords(info, state);
+  const words = useCardWords(info, state);
   // Out of reach, it says why, as its chat does.
   const strip = useStrip(topic);
   useMinute();

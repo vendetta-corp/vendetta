@@ -884,6 +884,31 @@ fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_ke
 }
 
 #[test]
+fn a_conversation_its_process_left_is_still_recorded() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("recorded");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    let _entered = instance.enter();
+    let left = entry();
+    let mut now = entry();
+    // As after `/clear`: another conversation of the same process.
+    now.session_id = "next".into();
+    now.updated_ms += 1;
+    fs::create_dir_all(directory()).unwrap();
+    assert!(append(&directory(), "hook", &left).unwrap());
+    assert!(append(&directory(), "hook", &now).unwrap());
+    let (left, now) = (left.conversation(), now.conversation());
+    let before = unread();
+    let listed: Vec<String> = refresh_conversations(&[], &[], &[&left, &now])
+        .iter()
+        .map(Entry::conversation)
+        .collect();
+    assert_eq!(listed, [now], "one entry for each process");
+    assert_eq!(recorded_of(&[&left, "unknown"]), [left]);
+    assert_eq!(unread(), before);
+}
+
+#[test]
 fn journals_bound_retention_and_ignore_damaged_files() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut e = entry();
@@ -906,8 +931,12 @@ fn journals_bound_retention_and_ignore_damaged_files() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
+    let before = unread();
+    load(dir.path(), e.updated_ms);
+    assert_eq!(unread(), before, "every journal was read");
     fs::write(dir.path().join("broken.json"), b"{partial").unwrap();
     let loaded = load(dir.path(), e.updated_ms);
+    assert!(unread() > before, "one could not be, and that is told");
     assert_eq!(loaded.len(), JOURNAL_LIMIT);
     assert_eq!(loaded[0].updated_ms, e.updated_ms);
 }
@@ -1279,6 +1308,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         turn: None,
         unseen: None,
         model_moved: None,
+        approval_ms: None,
     };
     let entries = || -> usize {
         let raw = fs::read(dir.join(format!("hook-agy-{}-8.json", u32::MAX - 1))).unwrap();
@@ -1337,6 +1367,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         turn: None,
         unseen: None,
         model_moved: None,
+        approval_ms: None,
     };
     record_hook_in(&dir, &record).unwrap();
     let raw = fs::read(dir.join(format!("hook-agy-{}-9.json", u32::MAX - 2))).unwrap();

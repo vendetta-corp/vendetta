@@ -105,6 +105,15 @@ impl Teams {
         managers.into_iter().map(|(_, manager)| manager).collect()
     }
 
+    /// [`Self::managers_of`] the first of an agent's `keys`
+    /// (`joining::keys`) that is in a team.
+    pub fn managers_of_any(&self, keys: &[String]) -> Vec<&str> {
+        keys.iter()
+            .map(|key| self.managers_of(key))
+            .find(|managers| !managers.is_empty())
+            .unwrap_or_default()
+    }
+
     /// Whether `manager` is one of `key`'s managers.
     pub fn manages(&self, manager: &str, key: &str) -> bool {
         self.members(manager).iter().any(|member| member == key)

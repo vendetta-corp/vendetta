@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -200,11 +200,12 @@ A Claude Code or omp agent's permission dialog shows as a card with the whole ca
 command or edit, the file, every other argument, and why it asks, with **Allow once** and
 **Deny**. Allowed, the call runs once; denied, it is refused. A call too long to show whole
 says so, and allowing it asks first. Outside the chat **Allow** stands only beside a request
-you can read whole; **Open** takes you to any other. A Claude subagent's shows the subagent and its
-call without buttons: answer it in the terminal. Other providers' approvals, and omp's while it has
-more than one open, wait in the terminal. A card that can no
-longer be answered loses its buttons and says why: the agent exited, the dialog closed or
-changed in the terminal, or Vendetta can no longer reach the session.
+you can read whole; **Open** takes you to any other. A Claude subagent's card names the subagent,
+and each open dialog has its own card. One that only the terminal can answer says so and has
+no buttons. Other providers' approvals, and omp's while it has more than one open, wait in the
+terminal. A card that can no longer be answered loses its buttons and says why: the agent
+exited, the dialog closed or changed in the terminal, or Vendetta can no longer reach the
+session.
 
 Answers take no press for the first 0.6 seconds after they appear or move, so a press meant for one
 request never answers the next. While a request waits in sight, what comes below it leaves it in

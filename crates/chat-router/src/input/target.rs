@@ -316,33 +316,29 @@ impl Router {
         }
         if command == Some("/stop") && self.transport.capabilities().owner_chat {
             let ended = self.terminate_topic(index, update.sequence, true)?;
-            let exited = matches!(ended, reset::Terminated::Exited { .. });
-            let (said, continues) = match ended {
+            let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
-                reset::Terminated::Exited { continues } => (
-                    format!("Agent exit confirmed. {}", self.preserved(index)),
-                    continues,
-                ),
+                reset::Terminated::Exited { continues } => (None, continues),
                 reset::Terminated::Stopping { continues } => {
                     let then = if root || !self.state.topics[index].session_known {
                         "Messages sent here before it has exited are refused."
                     } else {
                         "The conversation and topic are preserved. Messages sent here meanwhile wait, and restore it once it has exited."
                     };
-                    (
-                        format!(
-                            "The agent was told to stop and is still stopping; it is not told again. {then}"
-                        ),
-                        continues,
-                    )
+                    let said = format!(
+                        "The agent was told to stop and is still stopping; it is not told again. {then}"
+                    );
+                    (Some(said), continues)
                 }
             };
             let dropped = self.drop_held(&key)?;
             // Archived before anything is said: a notice left uncertain holds
-            // the topic back.
-            if exited {
-                self.archive(index)?;
-            }
+            // the topic back. What it could not do now keeps no notice from the
+            // chat: every tick archives it again, and says what is in its way.
+            let said = stopping.unwrap_or_else(|| {
+                let _ = self.archive(index);
+                format!("Agent exit confirmed. {}", self.preserved(index))
+            });
             if let Some(dropped) = dropped {
                 self.notice(&update.destination, &dropped)?;
             }
