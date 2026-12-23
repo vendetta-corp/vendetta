@@ -34,11 +34,10 @@ struct Quiet {
     ended_ms: i64,
     /// The latest `turn_started_ms` a listing showing it running had.
     started_ms: Option<i64>,
-    /// When a listing first showed it over, by the worker's clock.
+    /// When a listing first showed it over, by the worker's clock; 0 when that
+    /// was the worker before this one.
     ended_seen_ms: i64,
     by: By,
-    /// A group's only: what it left running.
-    left: Left,
     /// A group's only: another prompt joined it while it ran. It alerts as any
     /// turn does, and is kept so a Stop knows that it still runs.
     joined: bool,
@@ -46,20 +45,6 @@ struct Quiet {
     /// go out.
     before: Option<Box<Quiet>>,
 }
-
-/// The background work of a turn that is over: what its end wakes is still
-/// that turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Left {
-    Nothing,
-    Runs,
-    /// A listing first showed it done, by the worker's clock.
-    Done(i64),
-}
-
-/// How long after its background work was done an agent may start anew for it:
-/// harnesses do at once.
-const WAKES_MS: i64 = 10_000;
 
 impl Quiet {
     fn new(sent_ms: i64, by: By) -> Self {
@@ -71,7 +56,6 @@ impl Quiet {
             started_ms: None,
             ended_seen_ms: 0,
             by,
-            left: Left::Nothing,
             joined: false,
             before: None,
         }
@@ -95,7 +79,7 @@ impl Quiet {
     /// Over for more than a minute: what completes now, with nothing listed
     /// since, is a later turn.
     fn long_over(&self, now_ms: i64) -> bool {
-        self.ended && self.left == Left::Nothing && now_ms - self.ended_seen_ms > QUIET_START_MS
+        self.ended && now_ms - self.ended_seen_ms > QUIET_START_MS
     }
 
     /// A listing shows it over.
@@ -110,46 +94,34 @@ impl Quiet {
     /// Takes in how a listing shows its agent. Returns whether the agent's
     /// current or latest turn is still this one.
     fn observe(&mut self, agent: &serde_json::Value, now_ms: i64) -> bool {
-        let running = agent["state"] == "running";
-        let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
+        let group = self.group().is_some();
+        // When the turn that left the background work ended, all that runs now:
+        // a group's turn is over with it, and what that work wakes is not its.
+        let left_ms = agent["background"]["since_ms"].as_i64().filter(|_| group);
+        let running = agent["state"] == "running" && left_ms.is_none();
+        let updated_ms = left_ms.or_else(|| agent["updated_ms"].as_i64());
+        let updated_ms = updated_ms.unwrap_or(0);
         let turn_started_ms = agent["turn_started_ms"].as_i64();
         let changed = updated_ms > self.sent_ms;
+        if group && !changed {
+            // From before its prompt: it says nothing of it, or that it never
+            // started a turn.
+            return self.ran || now_ms - self.sent_ms <= QUIET_START_MS;
+        }
         // Its start, when that is not the one known of this turn.
         let later = turn_started_ms.filter(|at| self.started_ms.is_none_or(|bound| *at > bound));
         if self.ended && now_ms < self.ended_seen_ms {
             // The clock stepped back: count from now.
             self.ended_seen_ms = now_ms;
         }
-        if self.group().is_some() {
-            if running && agent["background"].is_object() {
-                self.ran = true;
-                self.over(updated_ms, now_ms);
-                self.left = Left::Runs;
-                return !self.joined;
+        if self.ended && self.ended_seen_ms == 0 {
+            if updated_ms > self.ended_ms {
+                // Something ran while no worker looked.
+                return false;
             }
-            match self.left {
-                Left::Nothing => {}
-                // A listing older than the one that showed the turn over.
-                _ if running && later.is_none() && turn_started_ms.is_some() => return true,
-                Left::Done(at) if running && later.unwrap_or(now_ms) > at + WAKES_MS => {
-                    return false;
-                }
-                // Its background work woke the agent: the same turn goes on.
-                _ if running => {
-                    self.left = Left::Nothing;
-                    self.ended = false;
-                    self.started_ms = later.or(self.started_ms);
-                    return true;
-                }
-                Left::Runs if !paused(agent) => self.left = Left::Done(now_ms),
-                Left::Done(at) if now_ms - at > WAKES_MS => {
-                    self.left = Left::Nothing;
-                    self.ended_seen_ms = now_ms;
-                }
-                Left::Runs | Left::Done(_) => {}
-            }
+            self.ended_seen_ms = now_ms;
         }
-        if self.long_over(now_ms) && (running || self.group().is_none()) {
+        if self.long_over(now_ms) && (running || !group) {
             // Long over: whatever runs now is a later turn, even when its
             // records' times do not say so.
             return false;
@@ -230,11 +202,8 @@ fn recorded() -> Turns {
         let quiet = Quiet {
             ran: turn.state == group_members::State::Taken,
             started_ms: latest.started_ms,
-            left: if latest.background {
-                Left::Runs
-            } else {
-                Left::Nothing
-            },
+            ended: latest.ended_ms.is_some(),
+            ended_ms: latest.ended_ms.unwrap_or(0),
             joined: latest.joined,
             ..Quiet::new(turn.at_ms, By::Group(turn.id.clone()))
         };
@@ -248,7 +217,7 @@ fn groups_of(turns: &Turns) -> HashMap<String, Latest> {
     let latest = |turn: &Quiet| {
         let latest = Latest {
             started_ms: turn.started_ms,
-            background: turn.left != Left::Nothing,
+            ended_ms: turn.ended.then_some(turn.ended_ms),
             joined: turn.joined,
         };
         Some((turn.group()?.to_owned(), latest))
@@ -376,9 +345,11 @@ pub fn prompted(agent: &str, by: Option<&By>) {
         if by.is_some_and(|by| turn.by == *by && *by != By::Update) {
             // Its own prompt.
         } else if group && by == Some(&By::Resume) {
+            // What is listed later than its limit is it, going on.
             *turn = Quiet {
+                ran: true,
                 joined: turn.joined,
-                ..Quiet::new(vendetta_protocol::now_ms_i64(), turn.by.clone())
+                ..Quiet::new(turn.sent_ms.max(turn.ended_ms), turn.by.clone())
             };
         } else if !turn.joins() {
             quiet.remove(agent);

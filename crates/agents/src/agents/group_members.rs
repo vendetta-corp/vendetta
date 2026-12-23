@@ -153,9 +153,9 @@ pub struct Latest {
     /// When the harness says its turn started, once a listing showed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
-    /// Only its own background work still ran: what that wakes is this turn.
-    #[serde(skip_serializing_if = "is_false")]
-    pub background: bool,
+    /// When it ended, once a listing showed it over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<i64>,
     /// Another prompt joined it while it ran: it alerts as any turn does.
     #[serde(skip_serializing_if = "is_false")]
     pub joined: bool,

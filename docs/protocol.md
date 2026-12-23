@@ -799,7 +799,7 @@ made again under its name is another place. `agent` is the agent's `conversation
 | `group_member {agent, join?}` | Whether the agent may join a group, and with `join`, a member, its joining: `{ok, reason?, place?, name, provider, conversation, asks?, shared_with, cursor?}`. `asks` when its permission mode is known to ask the owner before it acts; `shared_with` the people its project is shared with; `cursor`, with `join`, where reading its replies starts. |
 | `group_file {agent, member, upload?, offset, size, extension, data}` | One piece, at most 4 MiB of base64 `data`, of a file a turn will carry, in order: `{upload, whole?}`. The first has no `upload`; the rest name the one it answered. A piece out of order ends the upload: it starts again. Kept a day, for that member alone. |
 | `group_turn_start {agent, member, turn, conversation?, text?, resume?, files?}` | Submits a [group prompt](#group-prompts) as turn `turn`, 16 random lowercase hex digits that stand for this exact text. Needs the agent at rest, in `conversation`. `resume` says who may start an exited member, which is then waited for: `person`, not one the owner paused; `owner`, that one too, its pause cleared; absent, neither. Without `text` the call only asks what became of the turn, and one never sent is `rejected`, `unsent`. `files` are `[{entry, upload}]`, `entry` the message's index from 0. Exactly one of `taken` (the agent has it), `rejected` (nothing was sent, or will be under this id) with `reason`, and `not_confirmed` (it may have been sent); an error says nothing of the turn: ask again. With `asks` and `shared_with`; `resets_ms` with `limit`; with `conversation`, the one it is in now. |
-| `group_turn_stop {agent, member, turn}` | Stops the turn: interrupted once it can be, so after an open card, and never another prompt's. One not seen yet will not start. `{over}`: it no longer runs. |
+| `group_turn_stop {agent, member, turn}` | Stops the turn: interrupted once it can be, so after an open card, again while it runs on, and never another prompt's. One not seen yet will not start. `{over}`: it no longer runs. |
 | `group_leave {gone}` or `{kept}` | Ends one membership, `{group, no}`, or every one of this keeper's but those in the list, which a keeper sends whenever a link comes up. |
 
 `reason` is one of `working`, `question`, `approval`, `limit`, `limit_unknown` (its reset is
@@ -819,11 +819,12 @@ and a resume, keeps the conversation from auto-delete, and ends with `group_leav
 conversation is deleted, or when the coordinator no longer counts its keeper among the
 owner's workers. A link that is down ends none.
 
-A member's turn is [quiet](#teams) in its own chat, over a restart too, until another prompt
-reaches it: its managers hear nothing of it, and what the owner must know of it (a question,
-an approval, an error) goes to the owner even when a manager has it muted. While it is the
-agent's current or latest turn, the agent's `list_agents` entry carries
-`group_turn: {group, no, turn}`.
+A member's turn is [quiet](#teams) in its own chat, over a restart too, until it ends or
+another prompt reaches it: its managers hear nothing of it, and what the owner must know of
+it (a question, an approval, an error) goes to the owner even when a manager has it muted. A
+turn that leaves only background work running has ended; what that work wakes is a turn of
+the agent's own and alerts as any does. While it is the agent's current or latest turn, the
+agent's `list_agents` entry carries `group_turn: {group, no, turn}`.
 
 ### Group prompts
 
@@ -841,12 +842,14 @@ File of 2: /path/to/file
 ```
 
 The turn's id stands in the first line and every mark and is new each time, so no message
-can hold a mark. A message is quoted line by line, and one backslash stands wherever a
-harness would act on it: before each `@` (a file), behind a `$` that a name follows (a
-skill), and behind the first letter of `ultrathink`, `ultracode`, `ultraplan`,
-`ultrareview`, `orchestrate`, `workflowz` and `jevify`, in any case. What the owner asks this
-member stands as written. Undoing both gives the message back exactly. A harness may join several prompts into
-one record: a group's is what stands from its first line to its end and its files' lines. A
+can hold a mark. A message is quoted line by line, and one backslash stands wherever the
+member's own harness would act on it, in names too: before each `@` (a file) in all of
+them, behind a `$` that a name follows (a skill) in Codex, and behind the first letter of
+`ultrathink`, `ultracode`, `ultraplan` and `ultrareview` in Claude Code and of
+`ultrathink`, `orchestrate`, `workflowz` and `jevify` in omp, in any case. Where one stands,
+a line before the messages says which, and by it undoing both gives the message back
+exactly. What the owner asks this member stands as written. A harness may join several
+prompts into one record: a group's is what stands from its first line to its end and its files' lines. A
 conversation is named from the newest message that asks, never from the first line. Only
 `group_turn_start`, and the worker sending the same prompt again to an agent it restarted,
 give a prompt the origin `{kind: "group", name}`, `name` the group's title: `send_message`
