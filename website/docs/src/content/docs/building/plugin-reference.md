@@ -539,7 +539,7 @@ the echo harness (`crates/harness/examples/harness-echo.rs`) is the smallest.
    on `crates/harness`.
 2. `impl Plugin for Name`: `declaration()` says what it is (id, name, icon and its logo
    from the crate's `logo/*.svg`, capabilities, the rules that tell its processes apart,
-   efforts); then only the methods its capabilities promise: launch and resume
+   efforts, and the one-letter names of its model and effort flags); then only the methods its capabilities promise: launch and resume
    arguments, and for transcripts the record methods and `usage()`.
 3. `main` calls `vendetta_harness::run(&Name)`: it serves the socket, declares the
    harness, keeps its heartbeat, exits on a panic, and answers `hook`, `install`, and

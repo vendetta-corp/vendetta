@@ -157,6 +157,9 @@ impl Plugin for Codex {
                 ..Detect::default()
             },
             efforts: vendetta_harness::owned(&["minimal", "low", "medium", "high", "xhigh"]),
+            short_flags: [("--model", "-m"), ("--config", "-c")]
+                .map(|(long, short)| (long.into(), short.into()))
+                .into(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "hook".into(),

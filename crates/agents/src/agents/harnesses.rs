@@ -261,6 +261,16 @@ impl Launch for Settings {
 }
 
 impl LaunchPolicy {
+    /// This policy for a launch of `provider` whose own arguments are `own`:
+    /// a model or an effort picked for it stands in for the configured one.
+    pub(super) fn beside(mut self, provider: &str, own: &[String]) -> Result<Self> {
+        if !own.is_empty() && !self.arguments.is_empty() {
+            let flags = crate::agents::launch::flags::ChoiceFlags::of(provider)?;
+            self.arguments = flags.beside(&self.arguments, own);
+        }
+        Ok(self)
+    }
+
     /// Native flags precede managed profile/resume arguments, without interpretation.
     /// The generated profile marker goes last so configuration cannot override it.
     /// `program` is the resolved program and its configured leading arguments.
@@ -349,15 +359,6 @@ pub fn program(provider: &str, cwd: &Path) -> Result<Vec<String>> {
 /// Whether `[harnesses.ID] command` names `provider`'s program.
 pub fn configured(provider: &str) -> bool {
     settings().configured_program(provider).is_some()
-}
-
-/// The arguments `provider`'s configured command gives its program.
-pub(crate) fn leading_arguments(provider: &str) -> Vec<String> {
-    settings()
-        .harnesses
-        .get(provider)
-        .and_then(|harness| Some(harness.command.as_ref()?[1..].to_vec()))
-        .unwrap_or_default()
 }
 
 /// Whether `provider`'s program resolves, as a launch from the worker's

@@ -160,6 +160,7 @@ impl Plugin for Agy {
                 ..Detect::default()
             },
             efforts: owned(&["low", "medium", "high", "xhigh", "max"]),
+            short_flags: Default::default(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "hook".into(),
