@@ -222,7 +222,7 @@ test("makes a chat ephemeral from its row and its chat: and keeping it ends ephe
 
 test("a kept, an ephemeral and a declared chat each say so by a mark on the row and in the header", async () => {
   const { user } = await openApp();
-  const marks = (scope: Element) => all("[role=img][title]", scope).map((m) => m.getAttribute("aria-label")).filter((l) => l !== null && /^(Kept|Ephemeral|Declared)/.test(l));
+  const marks = (scope: Element) => all("[role=img][aria-label]", scope).map((m) => m.getAttribute("aria-label")).filter((l) => l !== null && /^(Kept|Ephemeral|Declared)/.test(l));
   const top = (title: string) => row(title).querySelector(".row__top")!;
   expect(marks(top("Training coach"))).toEqual([]);
   await openRow(user, "Training coach");
@@ -230,7 +230,9 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   await pick(user, "Make ephemeral");
   await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Ephemeral"]));
   expect(marks(chatHead("Training coach"))).toEqual(["Ephemeral"]);
-  // The title's button lies over the header's marks, so its tooltip is the one that shows.
+  // The title's button lies over the header's marks, so its tooltip is the one that shows, and theirs would be read twice.
+  expect(all("[role=img][title]", top("Training coach")).length).toBeGreaterThan(0);
+  expect(all(".chat__name [role=img][title]", chatHead("Training coach"))).toEqual([]);
   const tooltip = (name: string) => within(chatHead(name)).getByRole("button", { name }).title.split("\n").slice(1);
   expect(tooltip("Training coach")).toEqual(["Ephemeral: deleted after a while idle"]);
   await rightClick(user, row("Training coach"));
