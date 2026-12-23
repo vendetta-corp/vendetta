@@ -547,6 +547,109 @@ mod tests {
         ));
     }
 
+    /// Every line and answer a sandbox sends, as a host that speaks link
+    /// protocol 4 reads it: that host refuses any other, and may have gone back
+    /// to its build while the sandbox runs a newer one. Never change one of
+    /// these; a new one goes only to a host known to read it.
+    #[test]
+    fn a_host_of_link_protocol_4_reads_what_a_sandbox_sends() {
+        use vendetta_link::Pipe;
+        use vendetta_protocol::Frame;
+        let answer = |result: Option<Value>, error: Option<&str>, uncertain: bool| {
+            let error = error.map(Into::into);
+            let frame = Frame::Response {
+                id: 7,
+                result,
+                error,
+                uncertain,
+            };
+            let frame = serde_json::value::to_raw_value(&frame).unwrap();
+            Up::Frame { c: 3, frame }
+        };
+        let hello = Hello {
+            protocol: 4,
+            version: "1".into(),
+            sandbox: "m".into(),
+            providers: vec!["claude".into()],
+        };
+        let result = |ok: Option<Value>, error: Option<&str>| {
+            let error = error.map(Into::into);
+            Up::Other(FromSandbox::Result { id: 1, ok, error })
+        };
+        let connect = FromSandbox::Connect {
+            s: 1,
+            socket: "git/git.sock".into(),
+        };
+        let gone = || Some("gone".to_owned());
+        let data = "aGk=".to_owned();
+        for (line, sent) in [
+            (
+                Up::Other(FromSandbox::Hello(hello)),
+                r#"{"hello":{"protocol":4,"version":"1","sandbox":"m","providers":["claude"]}}"#,
+            ),
+            (
+                result(Some(json!({"done": true})), None),
+                r#"{"result":{"id":1,"ok":{"done":true}}}"#,
+            ),
+            (
+                result(None, Some("no")),
+                r#"{"result":{"id":1,"error":"no"}}"#,
+            ),
+            (
+                Up::Other(connect),
+                r#"{"connect":{"s":1,"socket":"git/git.sock"}}"#,
+            ),
+            (
+                answer(Some(json!({"agents": []})), None, false),
+                r#"{"frame":{"c":3,"frame":{"type":"response","id":7,"result":{"agents":[]}}}}"#,
+            ),
+            (
+                answer(None, Some("no"), false),
+                r#"{"frame":{"c":3,"frame":{"type":"response","id":7,"error":"no"}}}"#,
+            ),
+            (
+                answer(None, Some("lost"), true),
+                r#"{"frame":{"c":3,"frame":{"type":"response","id":7,"error":"lost","uncertain":true}}}"#,
+            ),
+            (Up::Closed { c: 3, error: None }, r#"{"closed":{"c":3}}"#),
+            (
+                Up::Closed {
+                    c: 3,
+                    error: gone(),
+                },
+                r#"{"closed":{"c":3,"error":"gone"}}"#,
+            ),
+            (
+                Up::Pipe(Pipe::Data { s: 1, data }),
+                r#"{"pipe":{"data":{"s":1,"data":"aGk="}}}"#,
+            ),
+            (
+                Up::Pipe(Pipe::Ack { s: 1, n: 2 }),
+                r#"{"pipe":{"ack":{"s":1,"n":2}}}"#,
+            ),
+            (Up::Pipe(Pipe::Eof { s: 1 }), r#"{"pipe":{"eof":{"s":1}}}"#),
+            (
+                Up::Pipe(Pipe::Shut { s: 1, error: None }),
+                r#"{"pipe":{"shut":{"s":1}}}"#,
+            ),
+            (
+                Up::Pipe(Pipe::Shut {
+                    s: 1,
+                    error: gone(),
+                }),
+                r#"{"pipe":{"shut":{"s":1,"error":"gone"}}}"#,
+            ),
+        ] {
+            let sent: Value = serde_json::from_str(sent).unwrap();
+            assert_eq!(json_of(&line), sent);
+            let read = Up::parse(&serde_json::to_vec(&sent).unwrap()).unwrap();
+            if let Up::Frame { frame, .. } = &read {
+                serde_json::from_str::<Frame>(frame.get()).unwrap();
+            }
+            assert_eq!(json_of(&read), sent);
+        }
+    }
+
     #[test]
     fn panes_are_tmux_ids() {
         assert!(valid_pane("%0"));

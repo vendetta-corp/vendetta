@@ -34,11 +34,11 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 ## Attach pane
 
 - Never ends on its own, so a session it alone fills, and the owner's client, survive a stop. Its argv keeps the attach's arguments; `route.rs` finds it by them.
-- Every 2 s it execs a replaced installed binary in place (same pid, pty, argv, child); a failed exec keeps the old image.
+- Every 2 s it execs a replaced installed binary in place (pid, pty, argv, child kept); a failed exec keeps the old image.
 
 ## Updates
 
-- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when it waited for CI's image (`NOT_PUBLISHED`).
+- `vendetta sandbox update-all` alone moves sandboxes onto this install's image. A failed job restarts only when it waited for CI's image (`NOT_PUBLISHED`).
 - Stopped sandboxes are recreated at once; running ones one at a time once none of their agents is mid-turn, open conversations resumed after (`vendetta agent resume` inside, reading the sandbox's own history). Then unused images go, here and on SSH hosts.
 - An agent with no transcript yet is named as not restored. Declared agents resume too.
 
@@ -47,6 +47,6 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 - One link per sandbox: `vendetta sandbox-report` inside, through the runtime's Engine API socket (no CLI process per sandbox) or else `exec_command`; JSON lines on `crates/link`'s envelope, the host dialing.
 - Each proxied connection is a pipe joined on the host to the socket of that name only, never a path the sandbox names.
 - Each pipe direction holds its window unacked at most.
-- A change to the lines or channel/pipe numbers bumps `LINK_PROTOCOL`. A host takes any newer one as its own, so a newer sandbox sends nothing a 4 refuses.
-- A relink's backoff resets only once its events are subscribed: a reporter that says hello and dies still backs off.
-- Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a silently refused connection's token and backs off 1 s, doubling to 30 s, when asking the worker for a caller token.
+- A change to the lines or channel/pipe numbers bumps `LINK_PROTOCOL`. A host takes any newer one as its own: `a_host_of_link_protocol_4_reads_what_a_sandbox_sends` holds the lines and answers, and an unknown event is skipped.
+- A relink's backoff resets only once its events are subscribed: one that says hello and dies still backs off.
+- Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a silently refused connection's token and asks for another after 1 s, doubling to 30 s.

@@ -304,6 +304,34 @@ fn a_sandbox_event_rereads_what_it_names_and_publishes_the_change() {
 }
 
 #[test]
+fn an_event_only_a_newer_sandbox_knows_is_skipped_and_its_link_stays() {
+    let linked = linked(&[]);
+    running(&linked);
+    for event in [
+        json!({"kind": "agents", "later": 1}),
+        json!({"kind": "of_a_later_build"}),
+    ] {
+        let frame = json!({"type": "event", "seq": 1, "event": event});
+        let frame = serde_json::value::to_raw_value(&frame).unwrap();
+        linked.sandbox.line(&Up::Frame { c: EVENTS, frame });
+    }
+    // What comes after them is read, on the same link.
+    let inner = vendetta_protocol::process_key("boot", "claude", 7, "9");
+    linked.sandbox.event(Event::Transcript {
+        process_key: inner.clone(),
+    });
+    let process_key = vendetta_protocol::sandbox_key("m", &inner).unwrap();
+    wait("the event after them", || {
+        let published = linked.published.lock().unwrap();
+        published.contains(&Event::Transcript {
+            process_key: process_key.clone(),
+        })
+    });
+    assert!(!linked.reading.is_finished());
+    assert_eq!(linked.link.known().state, Some(SandboxState::Running));
+}
+
+#[test]
 fn a_sandboxes_activity_is_queued_under_its_keys_and_what_came_before_the_link_is_not() {
     let entry = |seq: u64, inner: &str| {
         serde_json::to_value(ActivityEntry {

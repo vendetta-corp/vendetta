@@ -172,13 +172,13 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
             match Up::parse(&line).context("Invalid link line")? {
                 Up::Other(FromSandbox::Hello(_)) => bail!("The reporter said hello twice"),
                 Up::Frame { c, frame } => {
-                    match serde_json::from_str::<Frame>(frame.get()).context("Invalid link line")? {
-                        Frame::Response {
+                    match serde_json::from_str::<Frame>(frame.get()) {
+                        Ok(Frame::Response {
                             id,
                             result,
                             error,
                             uncertain,
-                        } => {
+                        }) => {
                             if let Some(waiter) = conn.pending.lock().unwrap().remove(&(c, id)) {
                                 let reply = match (result, error) {
                                     (_, Some(error)) if uncertain => Reply::Uncertain(error),
@@ -190,25 +190,29 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                             }
                         }
                         // A plugin command of one of its agents: the host's plugin answers.
-                        Frame::Event {
+                        Ok(Frame::Event {
                             event: Event::HostCall { call },
                             ..
-                        } if c == EVENTS => {
+                        }) if c == EVENTS => {
                             let (link, links) = (link.clone(), links.clone());
                             let _ = vendetta_instance::Builder::new()
                                 .name("host-call".into())
                                 .spawn(move || serve_host_call(&link, &links, call));
                         }
                         // Events were dropped, perhaps a host call's: the held ones are taken.
-                        Frame::Event {
+                        Ok(Frame::Event {
                             event: Event::Resync,
                             ..
-                        } if c == EVENTS => {
+                        }) if c == EVENTS => {
                             link.sandbox_event(Event::Resync);
                             take_held(&link, &links);
                         }
-                        Frame::Event { event, .. } if c == EVENTS => link.sandbox_event(event),
-                        _ => {}
+                        Ok(Frame::Event { event, .. }) if c == EVENTS => link.sandbox_event(event),
+                        Ok(_) => {}
+                        // A newer sandbox's event, unknown here: skipped, as each
+                        // refresh rereads what it might tell.
+                        Err(_) if c == EVENTS => {}
+                        Err(error) => return Err(error).context("Invalid link line"),
                     }
                 }
                 Up::Closed { c, error } => {
