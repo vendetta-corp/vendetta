@@ -75,7 +75,16 @@ impl Target {
 
     pub fn key(&self, tmux: &Tmux, key: &KeyPress) -> Result<()> {
         let keys = encode(key).context("Unknown key")?;
-        self.guarded(tmux, &format!("send-keys -t {} {keys}", self.pane))
+        self.guarded(
+            tmux,
+            &self.live(&format!("send-keys -t {} {keys}", self.pane)),
+        )
+    }
+
+    /// `command` once the pane is out of tmux's own modes: one scrolled back
+    /// takes keys itself, and a paste without the brackets its program asked for.
+    fn live(&self, command: &str) -> String {
+        format!("copy-mode -q -t {} ; {command}", self.pane)
     }
 
     pub fn paste(&self, tmux: &Tmux, text: &str) -> Result<()> {
@@ -174,6 +183,9 @@ impl Target {
                 load(&name, &[open, text.as_bytes(), close, b"\r"])?;
             } else {
                 load(&name, &[text.as_bytes()])?;
+            }
+            if !submit {
+                command = self.live(&command);
             }
             self.guarded(&tmux, &command)
         })();
@@ -294,6 +306,70 @@ mod tests {
         assert_eq!(key("f12", false, false, false).unwrap(), "F12");
         assert_eq!(key("null", false, false, false).unwrap(), "-H 00");
         assert_eq!(key("hyper", false, false, false), None);
+    }
+
+    #[test]
+    fn a_pane_scrolled_back_takes_what_is_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("scrolled.sock"),
+        };
+        let run = |args: &[&str]| assert!(tmux.command().args(args).status().unwrap().success());
+        // It asks for brackets, says so, and ends with the Enter.
+        let took = dir.path().join("took");
+        let program = format!(
+            "stty raw -echo; printf '\\033[?2004hready'; head -c 16 > {0}.part; mv {0}.part {0}; exec sleep 30",
+            took.display()
+        );
+        run(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "work",
+            &program,
+        ]);
+        let until = |done: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !done() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let shown = || tmux.call(&["capture-pane", "-p", "-t", "work"]).unwrap();
+        until(&|| shown().contains("ready"));
+        run(&["copy-mode", "-t", "work"]);
+        let told = tmux
+            .call(&[
+                "display-message",
+                "-p",
+                "-t",
+                "work",
+                "#{pane_id} #{pane_pid} #{pane_in_mode}",
+            ])
+            .unwrap();
+        let [pane, pid, mode] = told.split_whitespace().collect::<Vec<_>>()[..] else {
+            panic!("{told}")
+        };
+        let pid = pid.parse().unwrap();
+        let target = Target::new(&vendetta_terminal::Pin {
+            location: TerminalRef::new(tmux.server_key().unwrap(), pane.into()),
+            pid,
+            start: process_start(pid),
+        })
+        .unwrap();
+        let pasted = target.paste(&tmux, "a\nb");
+        run(&["copy-mode", "-t", "work"]);
+        let entered = target.key(&tmux, &KeyPress::plain("enter"));
+        until(&|| took.exists());
+        let _ = tmux.command().arg("kill-server").status();
+        assert_eq!(mode, "1");
+        pasted.unwrap();
+        entered.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&took).unwrap(),
+            "\x1b[200~a\nb\x1b[201~\r"
+        );
     }
 
     #[test]

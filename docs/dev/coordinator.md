@@ -97,6 +97,5 @@ and every call in flight turns uncertain. So:
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 In-process fleet tests (`src/fleet_tests`) `enroll` with no reload: set
 `VENDETTA_TEST_COORDINATOR_POLL_MS`. A relay `cut()` stands for the coordinator down, `kill()` for a worker gone.

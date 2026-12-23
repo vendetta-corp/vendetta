@@ -44,18 +44,9 @@ pub(crate) fn status(event: &str, value: &Value, thread: Option<&str>) -> Option
             "Working",
             Activity::Working,
         )),
-        "PreToolUse"
-            if tool.contains("request_user_input")
-                || value["tool_input"]
-                    .to_string()
-                    .contains("functions.request_user_input") =>
-        {
-            Some(HookStatus::new(
-                State::Input,
-                "Question needs an answer",
-                Activity::Input,
-            ))
-        }
+        "PreToolUse" if crate::questions::waits(tool, &value["tool_input"].to_string()) => Some(
+            HookStatus::new(State::Input, "Question needs an answer", Activity::Input),
+        ),
         "PreToolUse" | "PostToolUse" => Some(HookStatus::new(
             State::Running,
             format!("Tool: {tool}"),
@@ -96,6 +87,13 @@ mod tests {
         assert_eq!(
             activity("PreToolUse", json!({"tool_name": "request_user_input"})),
             Activity::Input
+        );
+        assert_eq!(
+            activity(
+                "PreToolUse",
+                json!({"tool_name": "request_user_input_async"})
+            ),
+            Activity::Working
         );
         assert_eq!(activity("Stop", json!({})), Activity::Completed);
     }

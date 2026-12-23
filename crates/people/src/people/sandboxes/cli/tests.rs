@@ -601,16 +601,61 @@ fn a_persons_refresh_waits_for_their_worker_to_move_its_sandboxes() {
     assert_eq!(left, old);
 }
 
-/// A person's refresh that leaves a sandbox on an old image fails, so
-/// the admin's people update does; the admin's own only says so.
 #[test]
-fn a_persons_sandbox_left_on_an_old_image_fails_the_refresh() {
+fn a_busy_sandbox_fails_the_refresh_only_when_its_worker_never_moves_it() {
     let old = vec!["chats".to_owned()];
-    assert!(refreshed(&[], &[], true).is_ok());
-    assert!(refreshed(&[], &old, false).is_ok());
-    let error = refreshed(&[], &old, true).unwrap_err().to_string();
-    assert!(error.contains("chats"), "{error}");
-    assert!(refreshed(&old, &[], false).is_err());
+    let failed = || anyhow::bail!("its update failed");
+    assert!(refreshed(&[], &[], failed).is_ok());
+    assert!(refreshed(&[], &old, || Ok(())).is_ok());
+    let error = format!("{:#}", refreshed(&[], &old, failed).unwrap_err());
+    assert!(
+        error.contains("chats") && error.ends_with("its update failed"),
+        "{error}"
+    );
+    assert!(refreshed(&old, &[], || Ok(())).is_err());
+}
+
+#[test]
+fn an_install_pulls_its_own_image_once_latest_has_moved_on() {
+    use std::os::unix::fs::PermissionsExt;
+    // A registry of two images by tag, each the commit it was built from, and a
+    // runtime that pulls from it: `:latest` is a newer main.
+    let folder = tempfile::tempdir().unwrap();
+    let registry = folder.path().join("sandbox");
+    let image = |tag: &str| folder.path().join(format!("sandbox:{tag}"));
+    std::fs::write(image("latest"), "newer").unwrap();
+    std::fs::write(image("abcdef"), "installed").unwrap();
+    let mut runtime = Runtime::stand_in("podman", (1000, 1000));
+    runtime.driver.path = folder.path().join("vendetta-provision-stand");
+    std::fs::write(
+        &runtime.driver.path,
+        r#"#!/bin/sh
+reference=$(printf '%s' "$*" | sed 's/.*"reference":"\([^"]*\)".*/\1/')
+case "$*" in
+    *'"pull_command"'*) echo "{\"ok\":{\"argv\":[\"test\",\"-e\",\"$reference\"]}}" ;;
+    *'"image_label"'*) echo "{\"ok\":\"$(cat "$reference")\"}" ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&runtime.driver.path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let context = Sandboxes {
+        settings: Settings {
+            registry: registry.to_str().unwrap().into(),
+            ..Settings::default()
+        },
+        runtime,
+        state: folder.path().into(),
+        instance: String::new(),
+        built: folder.path().join("image.json"),
+    };
+    let (published, commit) =
+        image::pull_published(&context, "installed", "abcdef", "BUILD").unwrap();
+    assert_eq!(published, image("abcdef").to_str().unwrap());
+    assert_eq!(commit, "installed");
+    // One CI has not built yet is not made up for by another's.
+    let error = image::pull_published(&context, "unpushed", "123456", "BUILD").unwrap_err();
+    assert!(error.to_string().contains("commit unpushed"), "{error:#}");
 }
 
 #[test]
@@ -931,16 +976,14 @@ fn a_pulled_image_is_current_only_for_its_own_sources() {
 }
 
 #[test]
-fn a_refused_image_names_its_commit_then_this_installs() {
-    let refusal = |found| image::other_sources("ghcr.io/x:latest", found, "bbb222", "BUILD");
+fn an_image_that_cannot_be_pulled_names_this_installs_commit() {
     assert_eq!(
-        refusal("aaa111"),
-        "ghcr.io/x:latest is commit aaa111, built from other sources than this install's commit \
-         bbb222: CI builds after each push to main that changes them, so this commit is unpushed \
-         or CI is still building it. Run vendetta sandbox image refresh once CI is done, or \
-         build it here with BUILD"
+        image::not_pulled("bbb222", "BUILD"),
+        "No image of this install's commit bbb222 could be pulled: CI is still building it (it \
+         does after each push to main), or the commit is unpushed, its build failed, or it is over \
+         14 days old and no release. Run vendetta sandbox image refresh once CI is done, or build \
+         it here with BUILD"
     );
-    assert!(refusal("").starts_with("ghcr.io/x:latest is commit (none), built"));
 }
 
 #[test]
@@ -988,6 +1031,13 @@ fn ci_builds_the_image_when_its_sources_change() {
             "the workflow's paths miss {path}"
         );
     }
+    // Each commit's image stays, under the tag its install pulls: no later push takes its place.
+    assert_eq!(image::published("ghcr.io/x", "abc"), "ghcr.io/x:abc");
+    assert!(workflow.contains("hash=$(sh integrations/sandbox/sources.sh)\n"));
+    assert!(workflow.contains("HASH: ${{ steps.sources.outputs.hash }}\n"));
+    assert!(workflow.contains(" --tag \"$REGISTRY/$image:$HASH\" --push "));
+    assert!(workflow.contains("  group: sandbox-image-${{ github.sha }}\n"));
+    assert!(!workflow.contains("cancel-in-progress"));
 }
 
 #[test]

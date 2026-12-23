@@ -19,7 +19,8 @@ machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-spe
   or the e2e.
 
 Never in the gate: the `itest` build, tests that start a worker, web e2e, website or iOS builds, Podman,
-VMs. They are `tier = "nightly"`, or `"deploy"` for the smoke.
+VMs. They are `tier = "nightly"`, or `"deploy"` for the smoke; `python3 tests/run.py --tier nightly FILE...`
+lists those a change needs.
 
 ## On GitHub
 

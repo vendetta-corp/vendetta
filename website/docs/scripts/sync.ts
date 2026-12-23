@@ -73,8 +73,6 @@ const EMBEDS: Record<string, string> = {
   "using/overview": "::still{slug=still-overview}",
   "using/changes": "::clip{slug=change-diff}",
   "using/webhooks": "::clip{slug=webhook-run}",
-  "running/people": "::still{slug=still-settings-people-focus}",
-  "running/sandboxes": "::clip{slug=sandbox-project}",
 };
 
 /** Every synced page carries this; a page without it was written by hand and is left alone. */

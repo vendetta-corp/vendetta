@@ -3,6 +3,11 @@
 use super::*;
 use vendetta_harness::native::Run;
 
+/// Whether `drawn` shows a composer that has the keys, by what is in it.
+fn typed(drawn: &Drawn, text: &str) -> Option<Holds> {
+    holds(drawn, text).filter(|holds| !matches!(holds, Holds::View(_) | Holds::Approval))
+}
+
 /// How Codex draws its composer, by what it knows of the terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Form {
@@ -81,6 +86,9 @@ fn an_empty_composer_takes_what_is_typed() {
             // At the highest effort, and with the stars one of its models has.
             ("» \0~Ask Codex to do anything~", true),
             ("› \0~Ask Codex to do anything~    ✦", true),
+            // As much of it as a narrow pane has room for.
+            ("› \0~Ask Codex~", true),
+            ("› \0~Ask a foll~", true),
             // Something floats over it.
             ("› ~Ask Codex to do anything~", false),
             // Typed by the owner, or beside what has the keys, or a command
@@ -93,8 +101,19 @@ fn an_empty_composer_takes_what_is_typed() {
         ] {
             let screen = holding(&[row]);
             let holds = typed(&drawn(form, &screen), "/status");
-            assert_eq!(holds == Some(Typed::Absent), takes, "{form:?} {row}");
-            assert_ne!(holds, Some(Typed::InPrompt), "{form:?} {row}");
+            assert_eq!(holds == Some(Holds::Empty), takes, "{form:?} {row}");
+            assert_ne!(holds, Some(Holds::Text), "{form:?} {row}");
+        }
+        // One that takes no text is none to type into, nor a draft.
+        let owned = holding(&["› \0~Viewing sub-agent — direct input is disabled~"]);
+        assert_eq!(holds(&drawn(form, &owned), "x"), None, "{form:?}");
+        // In a low terminal nothing is over it.
+        for (row, held) in [
+            ("› \0~Ask Codex to do anything~", Holds::Empty),
+            ("› x\0", Holds::Text),
+        ] {
+            let low = format!("≡{row}\n≡\n  gpt-6 · ~/app");
+            assert_eq!(holds(&drawn(form, &low), "x"), Some(held), "{form:?}");
         }
         let hidden = holding(&["› ~Ask Codex to do anything~"]);
         // A search has the cursor in the line under it.
@@ -105,7 +124,7 @@ fn an_empty_composer_takes_what_is_typed() {
         for hints in [" transcript · ↑↓/jk scroll · esc back", " · esc", ""] {
             let browsed = hidden.replace("← for agents", &format!("Browsing{hints}"));
             let holds = typed(&drawn(form, &browsed), "x");
-            assert_eq!(holds, Some(Typed::Absent), "{form:?} {hints}");
+            assert_eq!(holds, Some(Holds::Empty), "{form:?} {hints}");
         }
         // Nor does it take one while a dialog floats over the conversation.
         let dialog = "          Enable memories?\n\n        › 1. Yes, enable\n          2. Not now\n\n          enter select · esc back";
@@ -126,7 +145,7 @@ fn a_composer_holds_a_text_when_it_is_all_there_is() {
     ];
     for form in FORMS {
         let holds = |rows: &[&str], text: &str| typed(&drawn(form, &holding(rows)), text);
-        let there = Some(Typed::InPrompt);
+        let there = Some(Holds::Text);
         for (rows, text) in [
             (&["› /status\0"][..], "/status"),
             (&["› /status \0"], "/status "),
@@ -145,17 +164,29 @@ fn a_composer_holds_a_text_when_it_is_all_there_is() {
         ] {
             assert_eq!(holds(rows, text), there, "{form:?} {rows:?}");
         }
-        for (rows, text) in [
-            (&["› /status it\0"][..], "/status"),
-            (&["› /stat\0"], "/status"),
-            (&["› half a /status\0"], "/status"),
-            (&["› line 39\0"], &many),
-            (&["› [Pasted Content 7 chars]\0"], &many),
-            // The keys went elsewhere since.
-            (&["› /status"], "/status"),
+        for (rows, text, starts) in [
+            (&["› /status it\0"][..], "/status", 0),
+            (&["› /stat\0"], "/status", 5),
+            (&["› half a /status\0"], "/status", 0),
+            (&["› line 39\0"], &many, 0),
+            // Scrolled, with its end gone.
+            (&["› line 20", "  line 21", "  line 22\0  ↑"], &many, 18),
+            (&["› [Pasted Content 7 chars]\0"], &many, 0),
         ] {
-            assert_eq!(holds(rows, text), None, "{form:?} {rows:?}");
+            let command = rows[0].starts_with("› /");
+            let draft = Some(Holds::Draft { command, starts });
+            assert_eq!(holds(rows, text), draft, "{form:?} {rows:?}");
         }
+        // The keys went elsewhere since.
+        assert_eq!(holds(&["› /status"], "/status"), None, "{form:?}");
+        // What starts so runs in the shell, as it does when typed there.
+        assert_eq!(holds(&["! ls -l\0"], "!ls -l "), there, "{form:?}");
+        let other = holds(&["! ls -l\0"], "ls -l ");
+        let draft = Holds::Draft {
+            command: false,
+            starts: 0,
+        };
+        assert_eq!(other, Some(draft), "{form:?}");
     }
 }
 
@@ -212,11 +243,11 @@ fn beside_another_pane_the_composer_is_the_one_with_the_cursor() {
             (side("›", empty), "gpt-6 · side"),
         ] {
             let screen = drawn(form, &screen);
-            assert_eq!(typed(&screen, "x"), Some(Typed::Absent), "{form:?}");
+            assert_eq!(typed(&screen, "x"), Some(Holds::Empty), "{form:?}");
             assert!(composer(&screen).unwrap().under[0].contains(under));
         }
         let left = drawn(form, &side("› /status\0", "›"));
-        assert_eq!(typed(&left, "/status"), Some(Typed::InPrompt), "{form:?}");
+        assert_eq!(typed(&left, "/status"), Some(Holds::Text), "{form:?}");
         assert_eq!(composer(&left).unwrap().under, ["  gpt-6 · BETA"]);
         // The overview's own search has the keys.
         let searched = drawn(form, &overview("al\0", "›"));

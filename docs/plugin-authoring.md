@@ -566,7 +566,7 @@ directory, with one JSON line per request and per response:
 
 ```json
 {"method":"screen","params":{"pane":{"server":"NAME:...","target":"s:w.p"},"viewer_tty":null}}
-{"ok":{"text":"...","width":80,"height":24,"cursor_x":0,"cursor_y":0,"cursor_visible":true}}
+{"ok":{"text":"...","width":80,"height":24,"cursor_x":0,"cursor_y":0,"cursor_visible":true,"title":"..."}}
 {"error":"That terminal has closed"}
 ```
 
@@ -719,8 +719,8 @@ worker's `config.toml`, written inside before its first start), and `enroll`: `u
 `code`, `worker_name`, and `tags`, which the host's first boot passes to `vendetta
 coordinator join` and then deletes. The code is single use; it goes on a disk only the VM
 reads, never in an argv, an environment, or a log. `host_loopback` is true only when that
-coordinator listens on this machine's loopback: the VM's default gateway then reaches
-this machine's loopback; otherwise, as for every sandbox, nothing on it does. Each call carries `[vms]` as
+coordinator listens on this machine's loopback: the VM then reaches this machine's
+loopback at `169.254.86.1`; otherwise, as for every sandbox, nowhere. Each call carries `[vms]` as
 `settings`. A host's image is otherwise handled through the same program's sandbox calls
 (`image`, `image_tag`, `pull_command`, `image_remove`): only its build differs.
 

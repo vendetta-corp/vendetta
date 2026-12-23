@@ -303,6 +303,20 @@ fn a_removals_plan_says_what_work_would_be_lost_and_what_keeps_it() {
 }
 
 #[test]
+fn an_image_got_is_got_though_a_later_look_fails() {
+    let seen = Seen {
+        entry: Some(entry(State::Ready)),
+        ..Default::default()
+    };
+    let image = |ran: &[&'static str]| {
+        let steps = plan().update(&seen, &ran.iter().copied().collect());
+        steps.into_iter().find(|step| step.name == "image").unwrap()
+    };
+    assert_eq!(image(&[]).status, Status::Todo);
+    assert_eq!(image(&["image", "restart"]).status, Status::Done);
+}
+
+#[test]
 fn an_update_needs_a_ready_person() {
     let seen = Seen {
         entry: Some(entry(State::Adding)),

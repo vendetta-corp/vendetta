@@ -235,10 +235,8 @@ fn send_once(
             (&runs, switches),
         ) {
             Err(reason) => {
-                let held = reason == InputBlockReason::TerminalPrompt;
                 return Ok(serde_json::to_value(Sent {
                     reason: Some(SendRefusal::Blocked(reason)),
-                    message: held.then(|| HELD.into()),
                     ..Sent::refused(&args.id)
                 })?);
             }
@@ -275,20 +273,27 @@ fn still_shown(
 const DRAWN: Duration = Duration::from_secs(3);
 const NAMED: Duration = Duration::from_secs(2);
 const LOOKS: Duration = Duration::from_millis(50);
+/// How long a turn stopped over a draft may take to end, how often it is
+/// looked at, a scan each, and how many looks in a row it stays ended while
+/// something waited behind it. `VENDETTA_TEST_STOPPED_MS` in a test.
+const STOPPED: Duration = Duration::from_secs(5);
+const STOP_LOOKS: Duration = Duration::from_millis(250);
+const SETTLED: u32 = 6;
 /// How long an empty prompt is looked for: one being drawn may not show as one.
 const EMPTY: Duration = Duration::from_millis(300);
-/// How long after the paste its Enter may still go: a harness holds its
-/// questions back a moment from someone typing (Codex, for a second), so none
-/// can open under it. `VENDETTA_TEST_ENTERED_MS` in a test.
+/// How long after the paste its Enter may still go: a harness holds most of its
+/// questions back a moment from someone typing (Codex, for a second). An MCP
+/// server's form is not, so one that opens between the last look and the Enter
+/// is told as [`MET`]. `VENDETTA_TEST_ENTERED_MS` in a test.
 const ENTERED: Duration = Duration::from_millis(900);
 
 /// Types `text` into the agent's terminal, whose conversation `runs` there, and
 /// which `switches` to another when `text` tells it to. Refuses without typing
-/// while something else holds the terminal. For a conversation a server runs,
-/// see [`submit_seen`]. For another, captures `before`, refuses `Busy` without
-/// typing if `typing_lock` was preempted by an owner Stop right before
-/// `target.submit`, marks the active paste across `target.submit`, and
-/// confirms the typed input.
+/// while something else holds the terminal. For a harness that tells what has
+/// its terminal's keys, see [`submit_seen`]. For another, captures `before`,
+/// refuses `Busy` without typing if `typing_lock` was preempted by an owner
+/// Stop right before `target.submit`, marks the active paste across
+/// `target.submit`, and confirms the typed input.
 pub(in crate::control::methods) fn submit_guarded(
     agent: &Agent,
     pane: Option<&vendetta_agents::terminals::terminal::Pane>,
@@ -298,17 +303,46 @@ pub(in crate::control::methods) fn submit_guarded(
     typing_lock: Option<&vendetta_agents::agents::screen_input::TypingLock>,
     (runs, switches): (&discovery::Runs, bool),
 ) -> std::result::Result<Result<()>, InputBlockReason> {
-    use vendetta_agents::agents::{dialogs, screen_input};
-    if matches!(runs, discovery::Runs::Shared { .. }) {
-        std::thread::sleep(discovery::switching());
-        let shows = || still_shown(agent, host).as_ref() == Some(runs);
+    use vendetta_agents::agents::{
+        dialogs,
+        screen_input::{self, TakenBack, Unsent},
+        screen_prompts,
+    };
+    let capabilities = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+    if capabilities.terminal_holds {
         let holds = |text: &str| screen_input::holds(agent, pane, host, text);
-        return submit_seen(target, text, typing_lock, holds, shows, switches);
+        // What an earlier one left there goes first.
+        if let Some(pane) = pane
+            && let Some(left) = screen_input::unsent(agent, pane, host)
+            && screen_input::take_back(target, holds, &left) == TakenBack::Part
+        {
+            screen_input::left_unsent(pane, Unsent { cut: true, ..left });
+            return Err(InputBlockReason::TerminalUnknown);
+        }
+        let asks = || {
+            let now = |pane| screen_prompts::asks_now(agent, pane, host);
+            pane.and_then(now).unwrap_or(true)
+        };
+        let took = if matches!(runs, discovery::Runs::Itself) {
+            submit_seen(target, text, typing_lock, holds, (|| true, asks), true)
+        } else {
+            std::thread::sleep(discovery::switching());
+            let shows = || still_shown(agent, host).as_ref() == Some(runs);
+            submit_seen(target, text, typing_lock, holds, (shows, asks), switches)
+        };
+        if let (Ok(Err(error)), Some(pane)) = (&took, pane)
+            && let Some(left) = error.downcast_ref::<Left>()
+        {
+            let (text, cut) = (pasted(text), left.cut);
+            screen_input::left_unsent(pane, Unsent { text, cut });
+        }
+        return took;
     }
     // One may have opened since the checks before.
-    let blocker = dialogs::settled_blocker(agent, pane, host);
-    if (blocker.map_err(InputBlockReason::from_error)?).is_some() {
-        return Err(InputBlockReason::TerminalPrompt);
+    if let Some(held) =
+        dialogs::settled_hold(agent, pane, host).map_err(InputBlockReason::from_error)?
+    {
+        return Err(held);
     }
     submit_guarded_with(
         || screen_input::before(agent, pane, host, text),
@@ -319,36 +353,95 @@ pub(in crate::control::methods) fn submit_guarded(
     )
 }
 
-/// Types `text` into a terminal that `shows` the conversation it is for, as
-/// long as it does, by what its prompt `holds`: pastes it into an empty prompt
-/// alone, and presses Enter once it stands there and nowhere else, so that
-/// Enter never picks from a question, a menu, or another conversation. Refuses
-/// with nothing typed, by its reason when what the prompt holds cannot be read;
-/// errs when it stands unsent, or when what took it is not known.
-pub(in crate::control::methods) fn submit_seen(
-    target: &dyn vendetta_agents::terminals::terminal::Input,
-    text: &str,
-    typing_lock: Option<&vendetta_agents::agents::screen_input::TypingLock>,
-    holds: impl Fn(&str) -> Result<Option<vendetta_harness::native::Typed>>,
-    shows: impl Fn() -> bool,
-    switches: bool,
-) -> std::result::Result<Result<()>, InputBlockReason> {
-    use vendetta_agents::{agents::screen_input::TypingLock, terminals::terminal::KeyPress};
-    use vendetta_harness::native::Typed;
+/// Why what was pasted may stand in the prompt still, unsent; `cut` when only
+/// its start may.
+#[derive(Debug)]
+struct Left {
+    why: &'static str,
+    cut: bool,
+}
+
+const NOT_ENTERED: Left = Left {
+    why: "Not sent: something opened in the terminal as this was typed, or it was too slow to tell or could not be read; where it stands unsent in the terminal's prompt, the next message replaces it",
+    cut: false,
+};
+const NOT_TAKEN: Left = Left {
+    why: "The terminal did not take what was typed, or could not be read since, so whether it runs is not known; look at the terminal",
+    cut: false,
+};
+
+const MET: Left = Left {
+    why: "Something opened in the terminal just as this was sent: Enter may have answered it, and whether this runs is not known; look at the terminal",
+    cut: false,
+};
+
+impl std::fmt::Display for Left {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.why)
+    }
+}
+
+impl std::error::Error for Left {}
+
+/// Whether `text` is a slash command, not a message that starts with a path.
+fn commands(text: &str) -> bool {
+    let name = text.split_whitespace().next().unwrap_or_default();
+    name.strip_prefix('/')
+        .is_some_and(|name| !name.is_empty() && !name.contains(['/', '.']))
+}
+
+/// `text` as it is pasted.
+fn pasted(text: &str) -> String {
     let mut text = text.trim().to_owned();
     // A space ends what a list under the prompt completes, which Enter would
     // pick from, and keeps a last backslash from continuing the line.
     if text.contains(char::is_whitespace) || !text.starts_with('/') {
         text.push(' ');
     }
+    text
+}
+
+/// `text` in the pastes it goes in: a word that may be a file's path in two,
+/// as a prompt may take a paste that names an image for the image.
+fn pastes(text: &str) -> impl Iterator<Item = &str> {
+    let word = text.trim_end();
+    let quoted = word.starts_with(['"', '\'']);
+    let spaced = word.replace("\\ ", "").contains(char::is_whitespace);
+    let last = word.char_indices().next_back().map_or(0, |(at, _)| at);
+    let names = word[..last].chars().skip(1).any(|c| "./\\".contains(c));
+    // One too long to show is no path either, and stays one paste.
+    let path = names && (quoted || !spaced) && !word.contains('\n') && word.len() <= 1000;
+    let (first, rest) = text.split_at(if path { last } else { 0 });
+    [first, rest].into_iter().filter(|part| !part.is_empty())
+}
+
+/// Types `text` into a terminal that `shows` the conversation it is for, as
+/// long as it does, and says when it `asks` its owner, by what `holds` its keys: pastes it into an empty prompt
+/// alone, and presses Enter once it stands there and nowhere else, so that
+/// Enter never picks from a question, a menu, or another conversation. Refuses
+/// with nothing typed, or all of it taken back, by its reason when what the
+/// prompt holds cannot be read; errs when it may stand unsent, or when what
+/// took it is not known.
+pub(in crate::control::methods) fn submit_seen(
+    target: &dyn vendetta_agents::terminals::terminal::Input,
+    text: &str,
+    typing_lock: Option<&vendetta_agents::agents::screen_input::TypingLock>,
+    holds: impl Fn(&str) -> Result<Option<vendetta_harness::native::Holds>>,
+    (shows, asks): (impl Fn() -> bool, impl Fn() -> bool),
+    switches: bool,
+) -> std::result::Result<Result<()>, InputBlockReason> {
+    use vendetta_agents::agents::screen_input::{self, TakenBack, TypingLock, Unsent, blocks};
+    use vendetta_agents::terminals::terminal::KeyPress;
+    use vendetta_harness::native::Holds;
+    let text = pasted(text);
     if !shows() {
         return Err(InputBlockReason::ConversationUnknown);
     }
     let held = Cell::new(None);
     let empty = || match holds(&text) {
-        Ok(Some(Typed::Absent)) => true,
-        Ok(_) => {
-            held.set(Some(InputBlockReason::TerminalPrompt));
+        Ok(Some(Holds::Empty)) => true,
+        Ok(other) => {
+            held.set(blocks(other.as_ref()));
             false
         }
         Err(error) => {
@@ -357,42 +450,70 @@ pub(in crate::control::methods) fn submit_seen(
         }
     };
     if !within(EMPTY, empty) {
-        return Err(held.get().unwrap_or(InputBlockReason::TerminalPrompt));
+        return Err(held.get().unwrap_or(InputBlockReason::TerminalUnknown));
     }
     if typing_lock.is_some_and(TypingLock::preempted) {
         return Err(InputBlockReason::Busy);
     }
     let typing = typing_lock.map(TypingLock::typing);
     // None while that cannot be read: neither there nor taken.
-    let stands = || Some(holds(&text).ok()? == Some(Typed::InPrompt));
+    let stands = || {
+        let now = holds(&text).ok()?;
+        held.set(blocks(now.as_ref()));
+        Some(now == Some(Holds::Text))
+    };
     let there = || stands() == Some(true);
     let gone = || stands() == Some(false);
     let entered = vendetta_protocol::deadline("ENTERED", ENTERED);
     let by = std::time::Instant::now() + entered;
-    if let Err(error) = target.paste(&text) {
-        return Ok(Err(error));
+    for part in pastes(&text) {
+        // It may have gone in all the same, or the part before it did.
+        if let Err(error) = target.paste(part) {
+            let cut = true;
+            return Ok(Err(error.context(Left { cut, ..NOT_ENTERED })));
+        }
     }
     let seen = within(entered, there) && shows() && there();
     if !seen || std::time::Instant::now() >= by {
-        return Ok(Err(anyhow::anyhow!(
-            "Not sent: something opened in the terminal as this was typed, or it was too slow to tell or could not be read; it may stand unsent in the terminal's prompt"
-        )));
+        let held = held
+            .get()
+            .filter(|held| *held != InputBlockReason::TerminalDraft);
+        let unsent = Unsent { text, cut: false };
+        let back = if shows() {
+            screen_input::take_back(target, &holds, &unsent)
+        } else {
+            TakenBack::No
+        };
+        if back == TakenBack::Yes {
+            return Err(held.unwrap_or(InputBlockReason::TerminalUnknown));
+        }
+        let cut = back == TakenBack::Part;
+        return Ok(Err(Left { cut, ..NOT_ENTERED }.into()));
     }
     if let Err(error) = target.key(KeyPress::plain("enter")) {
-        return Ok(Err(error));
+        return Ok(Err(error.context(NOT_TAKEN)));
     }
     drop(typing);
     // A terminal still switching draws nothing of it until it has.
+    let met = Cell::new(false);
     let taken = || {
         gone() && {
+            // A command may open a menu, which asks nothing; a message, nothing
+            // this soon.
+            met.set(match held.get() {
+                Some(InputBlockReason::Approval) => true,
+                Some(InputBlockReason::TerminalPrompt) => !commands(&text) || asks(),
+                _ => false,
+            });
             std::thread::sleep(LOOKS);
             gone()
         }
     };
     if !within(vendetta_protocol::deadline("TAKEN", DRAWN), taken) {
-        return Ok(Err(anyhow::anyhow!(
-            "The terminal did not take what was typed, or could not be read since, so whether it runs is not known; look at the terminal"
-        )));
+        return Ok(Err(NOT_TAKEN.into()));
+    }
+    if met.get() {
+        return Ok(Err(MET.into()));
     }
     if !switches {
         std::thread::sleep(discovery::switching());
@@ -405,17 +526,18 @@ pub(in crate::control::methods) fn submit_seen(
     Ok(Ok(()))
 }
 
-/// What the owner is told of a terminal that is not free to type into.
-const HELD: &str = "Something in the agent's terminal holds its input: a question, a menu, or a message half written there.";
-
 /// Whether `done` comes true by `limit`.
-fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+fn within(limit: Duration, done: impl FnMut() -> bool) -> bool {
+    within_every(limit, LOOKS, done)
+}
+
+fn within_every(limit: Duration, every: Duration, mut done: impl FnMut() -> bool) -> bool {
     let end = std::time::Instant::now() + limit;
     while !done() {
         if std::time::Instant::now() >= end {
             return false;
         }
-        std::thread::sleep(LOOKS);
+        std::thread::sleep(every);
     }
     true
 }
@@ -765,6 +887,10 @@ pub(super) fn interrupt_agent(
         Ok(target) => target,
         Err(error) => return reject(InputBlockReason::from_error(error)),
     };
+    // Its turn waits on the owner's answer, and a key would be one.
+    if agent.question_pending {
+        return reject(InputBlockReason::QuestionPending);
+    }
     // A harness that reads its screen may show work its status does not.
     if agent.state != State::Running
         && !vendetta_agents::agents::screen_input::runs_on_screen(
@@ -774,9 +900,6 @@ pub(super) fn interrupt_agent(
         )
     {
         return reject(InputBlockReason::NotRunning);
-    }
-    if agent.question_pending {
-        return reject(InputBlockReason::QuestionPending);
     }
     // A native bridge ends the turn as Escape does, with or without
     // a terminal; a turn a shared server runs ends there; others take Ctrl+C
@@ -856,8 +979,38 @@ pub(super) fn interrupt_agent(
                 if agent.state == State::Running && now.state != State::Running {
                     return reject(InputBlockReason::NotRunning);
                 }
-                if let Some(reason) = type_stop(control, &args.id, &agent, pane)? {
-                    return reject(reason);
+                let waits = |control: &Control| {
+                    let prompts = control.prompts.as_ref();
+                    prompts.is_some_and(|prompts| prompts.lock().unwrap().waits(agent.pid))
+                };
+                let waited = waits(control);
+                match type_stop(control, &args.id, &agent, pane.clone())? {
+                    Ok(true) => {}
+                    // Over a draft, whose Esc may have done something else, or
+                    // have sent what waited behind the turn, in one of its own
+                    // that is to be stopped too.
+                    Ok(false) => {
+                        let mut again = waited;
+                        let mut quiet = 0;
+                        let ended = || {
+                            let now = control.writable(&args.id, true);
+                            if now.is_ok_and(|(_, now)| now.state != State::Running) {
+                                quiet += 1;
+                            } else {
+                                quiet = 0;
+                                if again && !waits(control) {
+                                    again = false;
+                                    let _ = type_stop(control, &args.id, &agent, pane.clone());
+                                }
+                            }
+                            quiet > if again { SETTLED } else { 0 }
+                        };
+                        let limit = vendetta_protocol::deadline("STOPPED", STOPPED);
+                        if !within_every(limit, STOP_LOOKS, ended) {
+                            return reject(InputBlockReason::TerminalDraft);
+                        }
+                    }
+                    Err(reason) => return reject(reason),
                 }
             }
         }
@@ -869,36 +1022,43 @@ pub(super) fn interrupt_agent(
     })?)
 }
 
-/// Types `agent`'s stop into its pane: why nothing was typed, when not.
+/// Types `agent`'s stop into its pane: whether that surely stops its turn, or
+/// is to be seen; why nothing was typed, when not.
 fn type_stop(
     control: &Control,
     id: &str,
     agent: &Agent,
     pane: Option<Pane>,
-) -> Result<Option<InputBlockReason>> {
+) -> Result<std::result::Result<bool, InputBlockReason>> {
     use vendetta_agents::agents::screen_input::{self, Stop};
     let Some(pane) = pane else {
-        return Ok(Some(InputBlockReason::NoTerminal));
+        return Ok(Err(InputBlockReason::NoTerminal));
     };
     let pin = || control.terminals.pin(&pane);
     // A harness that reads its screen types its own stop, key by key
     // (agy: Esc, then its background tasks killed); others take Ctrl+C.
     Ok(
         match screen_input::interrupt(agent, &pane, control.terminals.clone(), pin()?)? {
-            Stop::Sent => None,
-            Stop::Busy => Some(InputBlockReason::Busy),
-            Stop::Unread => Some(InputBlockReason::ScreenUnread),
+            Stop::Sent => Ok(true),
+            Stop::Busy => Err(InputBlockReason::Busy),
+            Stop::Unread => Err(InputBlockReason::ScreenUnread),
             // Nothing typed: the caller settles at once, nothing uncertain.
             Stop::Refused(why) => {
                 eprintln!("vendetta: interrupt of {id} refused: {why}");
-                Some(InputBlockReason::Unavailable)
+                Err(InputBlockReason::Unavailable)
             }
             Stop::Leaves => {
                 let Ok(_lock) = screen_input::stop_lock_pane(&pane) else {
-                    return Ok(Some(InputBlockReason::Busy));
+                    return Ok(Err(InputBlockReason::Busy));
                 };
-                pin()?.key(vendetta_agents::terminals::terminal::KeyPress::ctrl('c'))?;
-                None
+                match screen_input::stop_key(agent, &pane, &*control.terminals) {
+                    Ok(key) => {
+                        let sure = key.ctrl;
+                        pin()?.key(key)?;
+                        Ok(sure)
+                    }
+                    Err(reason) => Err(reason),
+                }
             }
         },
     )

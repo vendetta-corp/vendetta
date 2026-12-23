@@ -15,10 +15,6 @@ runs with no table; Proton Pass is turned on with its table:
 [plugins.proton-pass]
 ```
 
-Or press **Turn on Proton Pass** in the app, under Sharing → Passwords, which adds that
-table. The same page lists every credential Vendetta knows of, by name only: config's
-references and commands, and the items in the vaults agents see.
-
 It signs in with a Proton Pass token of its own; [Plugins](plugins.md) lists its
 settings. Any other password manager plugin is asked nothing until you confirm it with
 `vendetta secret confirm`, as below, and again whenever its command changes. Check it:
@@ -87,9 +83,8 @@ plugin can't start and you get an alert. Confirm in a terminal:
 vendetta secret confirm
 ```
 
-or with Confirm in Sharing → Passwords. An agent that changed the config runs
-`vendetta secret confirm` itself: you get a card in its chat in the apps and the chooser,
-listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
+An agent that changed the config runs `vendetta secret confirm` itself: you get a card in
+its chat in the apps and the chooser, listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
 asking. Pointing a plugin at another item, naming a new one, or changing the `command`
 of a table that names one waits for you again. A coordinator's references are confirmed
 on the worker that reads them ([Coordinator](coordinator.md#the-coordinators-config)). A plugin reads only the references in its
@@ -109,7 +104,7 @@ item = "pass://Agents/GitHub PAT"       # read without asking
 projects = ["vendetta"]                 # every project when left out
 ```
 
-Sharing → Passwords edits the same list; the two add up. An agent asking for an item in
+An agent asking for an item in
 another vault is told it doesn't exist, and you see no card.
 
 Changes to `[secrets]` that let agents do more (a vault, an allow entry, YOLO) wait for

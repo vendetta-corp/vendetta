@@ -27,6 +27,5 @@ These rules are the owner's: change them only when asked.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it
-(`tests/map.toml`). Owned installs use `VENDETTA_INSTALL_PREFIX`. `install.sh` or `binaries.txt`
+Owned installs use `VENDETTA_INSTALL_PREFIX`. `install.sh` or `binaries.txt`
 changes also run `python3 tests/install_binary.py`.

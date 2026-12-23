@@ -69,8 +69,8 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 - Claude, Git, and Voice on their Sharing list. Codex, Antigravity, skills, MCP servers,
   and passwords are off until you turn them on.
 
-Then `people connect ana` (Connect a device, in the apps) gives their address, a pairing
-code, a QR, and an invite to send them. Their phone needs tailnet access to this
+Then `people connect ana` gives their address, a pairing code, a QR, and an invite to send
+them. Their phone needs tailnet access to this
 host: invite them or share the host. Messaging bots for them are not set up; add
 their own to their config.
 
@@ -130,7 +130,7 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
 
 - **Claude** on or off reaches a running project when it is next recreated; the list says
   "Applies when PROJECT restarts". A project without Claude uses its own login
-  (`vendetta sandbox login NAME`, or its terminal in the app). A consumer Claude
+  (`vendetta sandbox login NAME`). A consumer Claude
   subscription is for one person: serving another person's Claude from yours is account
   sharing under Anthropic's terms.
 - **Codex**, **Antigravity**, **Git**, **Voice**, skills, and passwords apply at once.
@@ -148,12 +148,12 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
 
 Your agents can add, update, and remove people, share projects, and turn skills on and
 off. Claude, Git, Voice, MCP servers, and passwords act with your credentials, so only
-you change them: from the apps or your own terminal.
+you change them, from your own terminal.
 
 ## Their own Master
 
-On unless you turn it off (`people update ana --master off`, or "Their own Master" in the
-person's settings). Without it, they have no Master row, no To Master, and their Telegram
+On unless you turn it off (`people update ana --master off`). Without it, they have no
+Master row, no To Master, and their Telegram
 or Discord General chat and Master schedules say there is none; they still start agents in
 their projects. Their Chats sandbox stops; their other chats there can be resumed, and
 the old Master's chat shows only in their history. `--master on` starts a new Master in
@@ -176,19 +176,20 @@ vendetta person ana service call app delete_start '{"topic": "t…"}'
 
 ## Their address
 
-People shows one address per person, with Copy:
+`vendetta people list` shows each person's address:
 
-- **Live**: their address answers.
-- **Address not live yet · Fix**: their tailnet name waits for a tailnet admin. Fix lists
-  what to do in the Tailscale admin console; `people connect` gives a port address that
-  works until then.
-- **Offline**: their Vendetta is stopped or unreachable.
+- alone: it answers.
+- **not live yet**: their tailnet name waits for a tailnet admin ([what to do in the
+  Tailscale admin console](plugins.md#tailscale)); `people connect` gives a port address
+  that works until then.
+- **offline**: their Vendetta is stopped or unreachable.
 
 ## Their own accounts
 
-They connect GitHub (and providers like it) themselves, in their Settings → Connections,
-with your `[plugins.github] client_id`, which `add` and `update` write into their config
-while your GitHub plugin runs. Its token stays in their folder and reaches only their
+Each person can have a GitHub account of their own (and providers like it) connected. Run
+`vendetta person ana providers connect github` and send them the address and code it prints:
+they enter it signed in as themselves. It uses your `[plugins.github] client_id`, which
+`add` and `update` write into their config while your GitHub plugin runs. Its token stays in their folder and reaches only their
 projects; you see only the account it is ("GitHub octocat", under their name).
 
 ## Git
@@ -216,19 +217,12 @@ container has, such as a worktree in its `/tmp`: those have a line of their own.
 Only people `add` made are touched; the record is `instances.json` in your state
 directory.
 
-## From the apps
+## Seeing them, and lost devices
 
-People has its own screen in the web client and the iOS app. Everyone is the row on top;
-each person shows a status dot and one line of what they have ("Claude · Git · Voice · 3
-more · 2 projects"). A person's screen has their address, Connect a device, their
-projects, and their Sharing list; items from Everyone are dimmed and say so. Each project
-has its own Sharing list. Add person asks for a name only and shows each step; a failed
-one has Retry. Update shows only when a person runs an older build than yours. Remove
-shows its plan first, and goes only while nothing in it changed.
+`vendetta people list` shows each person's status, address, what they have ("Claude · Git ·
+Voice · 3 more"), and how many projects, and names those that run an older build than yours.
+Revoke a lost device of yours at once: `vendetta app devices`, then `vendetta app revoke ID`.
 
-A paired device of yours can add and remove people and change what they have. Revoke a
-lost device at once: `vendetta app devices`, then `vendetta app revoke ID`.
-
-People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. Two people of one name go by their login names. You also see each person's projects and their state,
-and can start, stop, fetch, recreate, and remove them, and make new ones in their folder:
-their Vendetta does it. You never see their chats unless they share one.
+People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. Two people of one name go by their login names. You also see each person's projects and their state (`vendetta sandbox project list --person ana`),
+and can start, stop, fetch, recreate, and remove them, and make new ones in their folder
+(`vendetta sandbox … --person ana`): their Vendetta does it. You never see their chats unless they share one.

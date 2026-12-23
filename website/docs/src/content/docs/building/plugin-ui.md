@@ -32,7 +32,7 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | `chat_menu` | A chat's actions menu | `{topic}`; the app plugin adds `conversation_key` |
 | `connections` | CLI only (`vendetta providers`) | `{secret}` from a secret flow |
 | `new_project` | CLI only (`vendetta providers`) | `{query?, cursor?}` |
-| `people` | CLI only | none |
+| `people` | Nothing shows it yet | none |
 
 ## Contributions
 
@@ -144,7 +144,7 @@ The worker checks these, that every key in `children`, `footer`, and `trailing` 
 | `table` | `title?`, `columns: [{label, align?, narrow?}]` (at most 8), `rows: [{cells, tone?}]` (at most 64), `empty?` |
 | `segmented` | `label`, `options: [{label, short?, count?, selected?, on?}]` |
 | `picker` | `label`, `options: [{label, spans?, selected?, on?}]` |
-| `provider`, `toggle_row` | A connection as Connections draws it; a row with a switch |
+| `provider`, `toggle_row` | A connection: its state, its code while connecting, and its buttons; a row with a switch |
 | `file_tree`, `diff_file`, `diff_hunk`, `thread` | A change's files, diffs, and comment threads |
 
 Smaller parts that several kinds share:

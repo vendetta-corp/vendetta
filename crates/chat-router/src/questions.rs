@@ -1,6 +1,6 @@
 //! In-memory question and answer routing between agents and transports.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use vendetta_protocol::{Capability, HarnessInfo};
 
@@ -39,6 +39,18 @@ struct Reply {
     menu: Option<String>,
 }
 
+/// Why a typed answer cannot be one, as its writer reads it.
+#[derive(Debug)]
+pub(crate) struct Unfit(String);
+
+impl std::fmt::Display for Unfit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unfit {}
+
 /// Memory-only Telegram presentation of a native question. Rendered text must be
 /// sent as plain text, never Markdown/HTML. Callback data carries no source text.
 pub struct Draft {
@@ -51,6 +63,8 @@ pub struct Draft {
     /// A dialog's terminal takes no cancel the app can send: Escape there
     /// would also stop the turn.
     cancellable: bool,
+    /// Its field takes one line of a dialog's length.
+    one_line: bool,
 }
 
 impl Draft {
@@ -81,14 +95,19 @@ impl Draft {
             generation: 0,
             reply: None,
             cancellable: true,
+            one_line: false,
         })
     }
 
     /// A dialog the agent's terminal shows that its bridge did not raise, as
     /// one question: answered with one of its options, or the text its field
     /// takes, never cancelled. Any harness: one with no native questions
-    /// shows it too (Codex's pickers).
-    pub(crate) fn dialog(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
+    /// shows it too (Codex's pickers). `one_line` when its field takes no more.
+    pub(crate) fn dialog(
+        question: Question,
+        harness: Option<&HarnessInfo>,
+        one_line: bool,
+    ) -> Result<Self> {
         ensure!(
             question.questions.len() == 1 && !question.questions[0].multi,
             "A dialog asks one question"
@@ -96,6 +115,7 @@ impl Draft {
         Ok(Self {
             notes: false,
             cancellable: false,
+            one_line,
             ..Self::built(question, harness)?
         })
     }
@@ -497,10 +517,12 @@ impl Draft {
             return self.advance();
         }
         let (kind, prompt) = if item.custom && data == self.token("custom", None) {
-            (
-                TextKind::Custom,
-                "Reply to this message with your custom answer (up to 16 KiB).",
-            )
+            let prompt = if self.one_line {
+                "Reply to this message with your answer (one line, up to 2,000 characters)."
+            } else {
+                "Reply to this message with your custom answer (up to 16 KiB)."
+            };
+            (TextKind::Custom, prompt)
         } else if self.notes && data == self.token("note", None) {
             (
                 TextKind::Note,
@@ -567,7 +589,7 @@ impl Draft {
                         wanted == (index + 1).to_string()
                             || wanted.eq_ignore_ascii_case(option.label.trim())
                     })
-                    .context("Reply with one of the question's options")?;
+                    .ok_or_else(|| Unfit("Reply with one of the question's options.".into()))?;
                 let selection = &mut self.selections[self.page];
                 selection.options.fill(false);
                 selection.options[index] = true;
@@ -587,17 +609,20 @@ impl Draft {
                 TextKind::Custom
             }
         };
-        ensure!(
-            !text.is_empty() && text.len() <= MAX_TEXT_BYTES,
-            "Question text must contain 1 to 16384 bytes"
-        );
+        let unfit = |why: &str| Err(Unfit(why.to_owned()).into());
+        if text.trim().is_empty() {
+            return unfit("Your answer has no text in it.");
+        }
+        if text.len() > MAX_TEXT_BYTES {
+            return unfit("Your answer is longer than 16 KiB.");
+        }
+        let long = text.chars().count() > vendetta_protocol::MAX_DIALOG_TEXT;
+        if self.one_line && (long || text.chars().any(char::is_control)) {
+            return unfit("This field takes one line of up to 2,000 characters.");
+        }
         let selection = &mut self.selections[self.page];
         match kind {
             TextKind::Custom => {
-                ensure!(
-                    !text.trim().is_empty(),
-                    "Custom answer must contain non-whitespace text"
-                );
                 selection.custom = Some(text.to_owned());
                 if !self.question.questions[self.page].multi {
                     selection.options.fill(false);
@@ -803,7 +828,8 @@ mod tests {
     fn a_dialog_has_no_cancel_and_a_reply_to_its_card_picks_the_option_it_names() {
         let mut source = question(false, 1);
         source.questions[0].custom = false;
-        let draft = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        let draft =
+            Draft::dialog(source.clone(), fixture_harnesses().get("claude"), false).unwrap();
         let card = draft.card().unwrap();
         assert!(
             card.actions.iter().all(|action| action.text != "Cancel"),
@@ -814,17 +840,19 @@ mod tests {
         assert!(!draft.render().unwrap().0.contains("Cancel"));
         let (_, markup) = draft.render().unwrap();
         assert!(!markup.to_string().contains("Cancel"));
-        let mut pressed = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        let mut pressed =
+            Draft::dialog(source.clone(), fixture_harnesses().get("claude"), false).unwrap();
         assert!(pressed.callback(&pressed.token("cancel", None)).is_err());
         assert!(pressed.callback(&pressed.token("custom", None)).is_err());
         for (reply, label) in [("2", "Beta"), ("  alpha ", "Alpha")] {
             let mut draft =
-                Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+                Draft::dialog(source.clone(), fixture_harnesses().get("claude"), false).unwrap();
             let answers = submitted(draft.text(Some("menu"), reply, true).unwrap());
             assert_eq!(answers[0].selected_options, [label]);
             assert_eq!(answers[0].custom_input, None);
         }
-        let mut draft = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        let mut draft =
+            Draft::dialog(source.clone(), fixture_harnesses().get("claude"), false).unwrap();
         assert!(draft.text(Some("menu"), "something else", true).is_err());
         assert!(
             draft.text(Some("menu"), "1", false).is_err(),
@@ -832,11 +860,16 @@ mod tests {
         );
         // One that takes text: a reply is that text.
         source.questions[0].custom = true;
-        let mut draft = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        let mut draft =
+            Draft::dialog(source.clone(), fixture_harnesses().get("claude"), false).unwrap();
         let answers = submitted(draft.text(Some("menu"), "Ada", true).unwrap());
         assert_eq!(answers[0].custom_input.as_deref(), Some("Ada"));
-        assert!(Draft::dialog(question(true, 1), fixture_harnesses().get("claude")).is_err());
-        assert!(Draft::dialog(question(false, 2), fixture_harnesses().get("claude")).is_err());
+        assert!(
+            Draft::dialog(question(true, 1), fixture_harnesses().get("claude"), false).is_err()
+        );
+        assert!(
+            Draft::dialog(question(false, 2), fixture_harnesses().get("claude"), false).is_err()
+        );
     }
 
     #[test]

@@ -910,8 +910,11 @@ A dialog a Claude Code session waits on in its terminal (Claude's own prompts, a
 server's request, or a picker or view someone opened there) comes as the chat's
 question card when Vendetta can type its answer, and a message sent meanwhile waits
 behind it. One read off the terminal's screen offers its numbered options, then
-`Cancel (Esc)`, or its screen text with `Dismiss (Esc)`, then `Leave it`, which
-drops the card until the next message finds the terminal still held. A view that
+`Cancel (Esc)`, or its screen text with `Dismiss (Esc)` or the key that closes it, then `Leave it`, which
+drops the card until the next message finds the terminal still held; one that takes the
+owner's own words takes them as any question does. A message that finds Codex's terminal
+held by what no card can show, such as a draft in its message box, waits too, and the
+chat says why. A view that
 only shows (`/mcp`, settings) is closed for the next message instead, which is
 followed by `Closed /mcp's panel in the terminal.` Any other comes once as a plain
 message: `Claude is asking in its terminal: QUESTION`, then each choice on a line of
@@ -1415,11 +1418,10 @@ while they run as one plain message.
 
 ### Providers
 
-What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)):
-Settings → **Connections** (Simple and Advanced) draws each `connections` contribution's
-page inline, own ones under "Yours" and the admin's under "From the admin" (by the
-origin of its `provider` node), "Nothing to connect here yet." without any; New project
-offers each `new_project` contribution as a source. No client names a provider.
+What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)),
+which `vendetta providers` reads: `connect` and `disconnect` each `connections`
+contribution, `items` each `new_project` one. The apps draw neither slot. No client names
+a provider.
 
 The `provider` node: `{name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
 state: {status, account?, detail?, flow?}, actions: [{id, on}], items?}`.

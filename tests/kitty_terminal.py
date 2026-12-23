@@ -32,6 +32,8 @@ TERMINAL_PLUGIN = build.BIN / 'vendetta-terminal-kitty'
 
 FIXTURE = r'''#!/usr/bin/env python3
 import ctypes, json, os, pathlib, sys, time
+sys.path.append(FIXTURES)
+from codex_screen import Box
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
 state = pathlib.Path(os.environ["XDG_STATE_HOME"]) / "vendetta"
 log = pathlib.Path(os.environ["FIXTURE_LOG"])
@@ -44,12 +46,8 @@ path.with_suffix(".tmp").write_text(json.dumps(record))
 path.with_suffix(".tmp").replace(path)
 print("FIXTURE HISTORY\n" * 60 + f"\x1b[48;5;24m{'w' * 600}\x1b[m\nFIXTURE READY {me}", flush=True)
 with open(log, "ab", buffering=0) as output:
-    while True:
-        data = os.read(0, 4096)
-        if not data:
-            break
-        output.write(data)
-'''
+    Box().serve(output)
+'''.replace('FIXTURES', repr(str(ROOT / 'tests/fixtures')))
 
 
 class Kitty:
@@ -178,10 +176,18 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     lines = shown['text'].splitlines()
     ready = next(at for at, line in enumerate(lines) if 'FIXTURE READY' in line)
     assert '48:5:24' in shown['text'].replace(';', ':'), shown
-    assert (shown['cursor_x'], shown['cursor_y'], shown['cursor_visible']) == (0, ready + 1, True), shown
+    assert shown['title'] == pane['title'], (shown['title'], pane)
+    assert (shown['cursor_x'], shown['cursor_y'], shown['cursor_visible']) == (2, ready + 2, True), shown
     kitty.run('scroll-window', '--match', f'id:{window}', 'start')
     wait_for(lambda: 'FIXTURE READY' not in kitty.text(window), 'The window did not scroll back')
     assert live() == shown, live()
+    # The owner's name for it hides the title its program set, which its screen still tells.
+    kitty.run('set-window-title', '--match', f'id:{window}', 'named by the owner')
+    named = wait_for(lambda: next((item for item in host.call('panes') if item['id'] == pane['id']
+                                   and item.get('title_fixed')), None), 'The window was not renamed')
+    assert named['title'] == 'named by the owner', named
+    assert live() == shown, live()
+    kitty.run('set-window-title', '--match', f'id:{window}')
     kitty.run('scroll-window', '--match', f'id:{window}', 'end')
     log = Path(env['FIXTURE_LOG'])
     sent = rpc.call('send_message', {'id': first['id'], 'text': 'typed-through-kitty'})

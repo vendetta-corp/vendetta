@@ -1,5 +1,5 @@
 //! `sandbox_runtimes`: the provisioners a new sandbox project can take
-//! here, for New Sandbox Project's choice: the container runtime first,
+//! here, as `vendetta sandbox runtimes` lists them: the container runtime first,
 //! then each VM runtime, with why one cannot run here.
 
 use super::{NO_RUNTIME, VM_RUNTIMES, cli::container_runtime, provisioner::Runtime};
