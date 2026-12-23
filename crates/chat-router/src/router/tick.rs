@@ -39,15 +39,21 @@ impl Router {
         }
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;
+        if let Err(error) = self.show_owed() {
+            blocked.push(say("a notice", &error));
+        }
         crate::trace::phase("expiry");
         match self.expire_session_menu() {
-            Ok(Some(destination)) if !self.notice_pending(&destination) => {
-                if let Err(error) = self.notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.") {
+            Ok(Some(destination)) => {
+                if let Err(error) = self.insist(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.") {
                     blocked.push(say("session cleanup", &error));
                 }
             }
-            Ok(_) => {}
+            Ok(None) => {}
             Err(error) => blocked.push(say("session cleanup", &error)),
+        }
+        if let Err(error) = self.show_session_again() {
+            blocked.push(say("a session menu", &error));
         }
         self.consume_local_deletions()?;
         self.end_shares()?;
@@ -64,9 +70,6 @@ impl Router {
         }
         if let Err(error) = &discovery {
             blocked.push(say("discovery", error));
-        }
-        if !self.state.notices.is_empty() {
-            blocked.push(format!("{} notices waiting", self.state.notices.len()));
         }
         if let Ok(agents) = &discovery {
             if let Err(error) = self.reconcile(agents) {
@@ -85,9 +88,7 @@ impl Router {
         // Claim metadata has no prompt. After interruption, explain instead of replaying it.
         if let Some(claim) = &self.state.update {
             let destination = claim.destination.clone();
-            if !self.notice_pending(&destination) {
-                let _ = self.notice(&destination, "A previous owner update was interrupted. It will not be replayed. Inspect this conversation and the agent terminal before retrying; a marked mutation may already have happened.");
-            }
+            let _ = self.insist(&destination, "A previous owner update was interrupted. It will not be replayed. Inspect this conversation and the agent terminal before retrying; a marked mutation may already have happened.");
             blocked.push("an interrupted owner update".into());
             self.state.update = None;
             self.save()?;
@@ -204,12 +205,10 @@ impl Router {
                     blocked.push(say("an update", &error));
                 }
                 // A separate notice intent never replaces an unresolved topic mutation.
-                if !self.notice_pending(&update.destination)
-                    && !self.state.topics.iter().any(|topic| {
-                        topic.deleted && topic.destination.as_ref() == Some(&update.destination)
-                    })
-                {
-                    let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
+                if !self.state.topics.iter().any(|topic| {
+                    topic.deleted && topic.destination.as_ref() == Some(&update.destination)
+                }) {
+                    let _ = self.insist(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
             } else {
                 delivery_event(DeliveryEvent::Handled, &update, None);
@@ -447,10 +446,6 @@ impl Router {
                 || self
                     .local_deletions
                     .contains(&self.state.topics[index].conversation_key)
-                || self.state.topics[index]
-                    .destination
-                    .as_ref()
-                    .is_some_and(|destination| self.notice_pending(destination))
             {
                 continue;
             }

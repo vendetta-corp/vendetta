@@ -166,7 +166,7 @@ impl Router {
         recovery::release_input(&mut self.state, index)?;
         // Consumed with the release: never replayed.
         self.input_outcome(update, InputOutcome::Rejected)?;
-        self.notice(&update.destination, UNCONFIRMED)?;
+        self.insist(&update.destination, UNCONFIRMED)?;
         Ok(true)
     }
 
@@ -180,10 +180,10 @@ impl Router {
     ) -> Result<()> {
         delivery_event(DeliveryEvent::Unconfirmed, update, Some(error));
         self.input_outcome(update, InputOutcome::Rejected)?;
-        if deleted || self.notice_pending(&update.destination) {
+        if deleted {
             return Ok(());
         }
-        self.notice(&update.destination, UNCONFIRMED)
+        self.insist(&update.destination, UNCONFIRMED)
     }
 
     /// Settles a prompt delivery an earlier update left unconfirmed (a restart
@@ -228,7 +228,7 @@ impl Router {
             return Ok(false);
         }
         let cause = error.chain().nth(1).map(ToString::to_string);
-        let _ = self.notice(
+        let _ = self.insist(
             &update.destination,
             &match cause {
                 Some(cause) => format!("Nothing was sent: {cause}. Try again."),
@@ -262,7 +262,7 @@ impl Router {
             self.refuse_input(update, Refusal::SandboxRefused)?;
         }
         self.save()?;
-        self.notice(&update.destination, &format!("Nothing was sent. {error}"))
+        self.insist(&update.destination, &format!("Nothing was sent. {error}"))
     }
 
     #[track_caller]
@@ -273,7 +273,7 @@ impl Router {
         message: &str,
     ) -> Result<()> {
         self.refuse_input(update, reason)?;
-        self.notice(&update.destination, message)
+        self.insist(&update.destination, message)
     }
 
     /// [`Self::rejected_input`] for an `error`, whose cause the delivery log names.
@@ -287,7 +287,7 @@ impl Router {
     ) -> Result<()> {
         super::super::delivery_diagnostics::refused(update, reason, Some(error));
         self.input_outcome(update, InputOutcome::Rejected)?;
-        self.notice(&update.destination, message)
+        self.insist(&update.destination, message)
     }
 
     // Only use before dispatching this owner input. A failed read/download is

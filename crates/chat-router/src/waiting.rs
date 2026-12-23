@@ -202,7 +202,7 @@ impl Router {
         }
         let destination = self.waiting_destination(key);
         if let (Some(dropped), Some(destination)) = (self.drop_waiting(key)?, destination) {
-            self.notice_unless_deleted(&destination, &format!("The agent was stopped. {dropped}"))?;
+            self.insist_unless_deleted(&destination, &format!("The agent was stopped. {dropped}"))?;
         }
         Ok(())
     }
@@ -234,7 +234,7 @@ impl Router {
             .map(|update| update.destination.clone())
     }
 
-    fn notice_unless_deleted(&mut self, destination: &Destination, text: &str) -> Result<()> {
+    fn insist_unless_deleted(&mut self, destination: &Destination, text: &str) -> Result<()> {
         let deleted = self
             .state
             .topics
@@ -243,7 +243,7 @@ impl Router {
         if deleted {
             return Ok(());
         }
-        self.notice(destination, text)
+        self.insist(destination, text)
     }
 
     /// [`Self::end_waiting`] wherever the process waited for is being stopped
@@ -310,9 +310,10 @@ impl Router {
             held.after_exit = true;
         }
         if !self.show_waiting(update)? {
-            self.notice(
+            self.insist_while(
                 &update.destination,
                 "Held: it goes to the agent once it has exited and its conversation is restored.",
+                notices::Stands::Waiting(key.to_owned()),
             )?;
         }
         Ok(())
@@ -383,7 +384,7 @@ impl Router {
             // Its chat was deleted, or is another conversation's now.
             let dropped = self.drop_waiting(key)?;
             if let (Some(dropped), Some(destination)) = (dropped, destination) {
-                self.notice_unless_deleted(
+                self.insist_unless_deleted(
                     &destination,
                     &format!(
                         "This chat no longer shows the conversation your input was for. {dropped}"
@@ -432,7 +433,7 @@ impl Router {
             Lost::Drop(why) => {
                 let destination = destination.context("Empty held prompt queue")?;
                 if let Some(dropped) = self.drop_waiting(key)? {
-                    self.notice(
+                    self.insist(
                         &destination,
                         &format!("{why} {dropped} Send again what should still go."),
                     )?;

@@ -398,7 +398,7 @@ impl Router {
                         crate::InputOutcome::Rejected,
                     );
                 }
-                let _ = self.notice(&tracked.destination, DROPPED);
+                let _ = self.insist(&tracked.destination, DROPPED);
             }
         }
     }

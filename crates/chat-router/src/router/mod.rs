@@ -87,6 +87,8 @@ pub(crate) fn control_described(error: &anyhow::Error) -> Option<String> {
 }
 #[path = "../notes.rs"]
 mod notes;
+#[path = "../notices.rs"]
+mod notices;
 #[path = "../person_notes.rs"]
 mod person_notes;
 #[cfg(feature = "testing")]
@@ -332,6 +334,12 @@ pub struct Router {
     /// Conversations whose open question a step outside the chat's sync saw
     /// first, as owner input does: their chat has yet to show its card.
     unannounced: HashSet<String>,
+    /// What asks the owner and may not have reached them, until it is shown again.
+    asks_again: HashMap<(notices::Ask, String), notices::Again>,
+    /// Texts the owner must see and may not have, shown again.
+    owed: Vec<notices::Owed>,
+    /// How soon the first of these is.
+    pub(crate) again_after: Duration,
     live_text: HashMap<String, LiveText>,
     /// Each conversation's Progress as its chat shows it; memory only.
     progress: HashMap<String, progress::Shown>,
@@ -470,14 +478,14 @@ impl Router {
                 continue;
             };
             let lost = |id: &String| transport.shows_message(destination, id) == Some(false);
-            if topic.question_id.is_some()
-                && !topic.question_menus.is_empty()
-                && topic.question_menus.iter().all(lost)
-            {
+            // One with no menu may never have been shown.
+            if topic.question_id.is_some() && topic.question_menus.iter().all(lost) {
                 topic.question_id = None;
                 topic.question_menus.clear();
             }
-            topic.approvals.retain(|menu| !lost(&menu.message));
+            topic
+                .approvals
+                .retain(|menu| !menu.message.as_ref().is_some_and(lost));
             topic
                 .dialog
                 .take_if(|told| told.message.as_ref().is_some_and(lost));
@@ -549,6 +557,9 @@ impl Router {
             absent_wait: std::time::Duration::from_secs(60),
             answered: HashSet::new(),
             unannounced: HashSet::new(),
+            asks_again: HashMap::new(),
+            owed: Vec::new(),
+            again_after: notices::AGAIN,
             refused: None,
             live_text: HashMap::new(),
             progress: HashMap::new(),
@@ -895,13 +906,6 @@ impl Router {
         self.control.call_within(name, args, timeout)
     }
 
-    fn notice_pending(&self, destination: &Destination) -> bool {
-        self.state
-            .notices
-            .iter()
-            .any(|notice| &notice.destination == destination)
-    }
-
     /// `send` of `agent`'s approval, which only the owner answers: a team
     /// member's sounds even in its muted chat (owner, 2026-11-18). An agent
     /// the owner muted alone stays silent.
@@ -915,87 +919,6 @@ impl Router {
         let result = send(self);
         self.transport.unrecorded().set_alerting(false);
         result
-    }
-
-    fn notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
-        if let Some((refused, message_id)) = &self.refused
-            && refused == destination
-        {
-            let message_id = message_id.clone();
-            self.active()?;
-            // Best effort, as the outcome it explains: never a notice instead.
-            let _ = self
-                .effect()?
-                .explain_rejection(destination, &message_id, text);
-            return Ok(());
-        }
-        let parts = self.transport.render(text, Format::Plain)?;
-        self.notice_parts(destination, &parts)
-    }
-
-    /// A notice that only reports the agent's state, left out where the
-    /// client shows that state itself.
-    fn status_notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
-        if !self.transport.capabilities().shows_status_notices {
-            return Ok(());
-        }
-        self.notice(destination, text)
-    }
-
-    fn notice_parts(&mut self, destination: &Destination, parts: &[super::Rendered]) -> Result<()> {
-        let footer = self
-            .lists_tasks(destination)
-            .then(|| self.personal_footer());
-        let extra = footer
-            .as_ref()
-            .map(|footer| self.transport.render_styled(footer))
-            .transpose()?
-            .unwrap_or_default();
-        ensure!(
-            !self.notice_pending(destination) && self.state.notices.len() <= MAX_TOPICS,
-            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
-        );
-        for (chunk, part) in parts.iter().chain(&extra).enumerate() {
-            let menu_topic = if part.payload.get("reply_markup").is_some() {
-                let index = self
-                    .state
-                    .topics
-                    .iter()
-                    .position(|topic| topic.destination.as_ref() == Some(destination))
-                    .context("Question menu destination is unbound")?;
-                ensure!(
-                    self.state.topics[index].question_menus.len() < MAX_QUESTION_MENUS,
-                    "Too many outstanding question menus"
-                );
-                Some(index)
-            } else {
-                None
-            };
-            self.active()?;
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk,
-            });
-            self.save()?;
-            self.active()?;
-            if let Some(index) = menu_topic {
-                let id = self
-                    .delivery()?
-                    .send_tracked(destination, part)
-                    .map_err(|_| anyhow::anyhow!("Question menu send outcome is uncertain"))?;
-                ensure!(bounded(&id, 256), "Invalid question menu receipt");
-                self.state.topics[index].question_menus.push(id);
-            } else {
-                self.delivery()?.send(destination, part).map_err(|_| {
-                    anyhow::anyhow!(
-                        "Messaging notice outcome is uncertain; it will not be replayed"
-                    )
-                })?;
-            }
-            self.state.notices.pop();
-            self.save()?;
-        }
-        Ok(())
     }
 }
 

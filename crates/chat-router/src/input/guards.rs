@@ -176,17 +176,10 @@ impl Router {
             } else {
                 Image::read(&path)?
             };
-            self.state.notices.push(NoticeIntent {
-                destination: update.destination.clone(),
-                chunk: 0,
+            let sent = self.say(&update.destination, 0, |transport| {
+                transport.send_image(&update.destination, &image, None)
             });
-            self.save()?;
-            self.active()?;
-            self.delivery()?
-                .send_image(&update.destination, &image, None)
-                .map_err(|_| anyhow::anyhow!("Requested photo delivery outcome is uncertain"))?;
-            self.state.notices.pop();
-            return done(self.save());
+            return done(sent.map(|_| ()));
         }
         // A Stop or restart from elsewhere is ending it: nothing reaches it now.
         if waiting::stopping(&current) && initial.is_none() {
@@ -208,7 +201,7 @@ impl Router {
             if command == Some("/stop") {
                 // It ends no turn here, but drops what waits, as with a dialog.
                 if let Some(dropped) = self.drop_waiting(&key)? {
-                    return done(self.notice(
+                    return done(self.insist(
                         &update.destination,
                         &format!(
                             "The agent waits on an approval; no interrupt was sent. {dropped}"
@@ -238,7 +231,7 @@ impl Router {
                         None
                     };
                 let idle = "Agent is not running; no interrupt was sent.";
-                return done(self.notice(
+                return done(self.insist(
                     &update.destination,
                     &dropped.map_or(idle.to_owned(), |dropped| format!("{idle} {dropped}")),
                 ));

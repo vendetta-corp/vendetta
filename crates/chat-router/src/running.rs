@@ -275,10 +275,6 @@ impl Router {
             .destination
             .clone()
             .context("Unbound progress topic")?;
-        ensure!(
-            !self.notice_pending(&destination),
-            "Progress destination has an uncertain notice"
-        );
         if let Some(key) = &live.schedule_run
             && !self.reminder_eligible(key, agent)?
         {

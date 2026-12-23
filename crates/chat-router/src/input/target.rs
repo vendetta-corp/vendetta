@@ -68,7 +68,6 @@ impl Router {
         let key = if let Some(expected) = initial {
             ensure!(
                 update.authorized
-                    && !self.notice_pending(&update.destination)
                     && self
                         .state
                         .topics
@@ -364,7 +363,7 @@ impl Router {
                 format!("Agent exit confirmed. {}", self.preserved(index))
             });
             if let Some(dropped) = dropped {
-                self.notice(&update.destination, &dropped)?;
+                self.insist(&update.destination, &dropped)?;
             }
             let why = continues.map_or(String::new(), |why| format!(" {why}"));
             return done(self.notice(&update.destination, &format!("{said}{why}")));

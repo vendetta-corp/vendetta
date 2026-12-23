@@ -28,7 +28,7 @@ impl Router {
             )
         {
             self.refuse_input(update, Refusal::Preflight)?;
-            return self.notice(
+            return self.insist(
                 &update.destination,
                 "The last answer is still on its way, so nothing was reset. Send /new again once it is here.",
             );
@@ -135,7 +135,7 @@ impl Router {
             let reason = serde_json::from_value(receipt["reason"].clone())
                 .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             self.refuse_input(update, Refusal::Worker(reason))?;
-            return self.notice(
+            return self.insist(
                 &update.destination,
                 &format!(
                     "The conversation was not reset. {}",
@@ -576,13 +576,13 @@ impl Router {
             Ok(Ok(agent)) => agent,
             // Nothing was signaled, so nothing is uncertain.
             Ok(Err(why)) => {
-                self.notice(&destination, &why)?;
+                self.insist(&destination, &why)?;
                 return Ok(Terminated::Refused);
             }
             Err(error) if sandboxes::refused(&error).is_some() => return Err(error),
             Err(error) => {
                 self.active()?;
-                self.notice(
+                self.insist(
                     &destination,
                     &format!("The agent could not be checked, so it was not ended: {error}. Try again shortly."),
                 )?;
@@ -617,7 +617,7 @@ impl Router {
         {
             self.state.topics[index].pending = before;
             self.save()?;
-            self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The conversation and topic were preserved.")?;
+            self.insist(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The conversation and topic were preserved.")?;
             return Ok(Terminated::Refused);
         }
         let continues = receipt["continues"].as_str().map(str::to_owned);
@@ -750,7 +750,7 @@ impl Router {
                 && self.unread_held.get(&key) == Some(&None)
                 && let Some(dropped) = self.drop_waiting(&key)?
             {
-                self.notice(&destination, &dropped)?;
+                self.insist(&destination, &dropped)?;
             }
             if open || agent.question_pending {
                 return Ok(Err(format!(
@@ -800,7 +800,7 @@ impl Router {
                 for more in [self.drop_waiting(&key)?, continues].into_iter().flatten() {
                     said += &format!(" {more}");
                 }
-                self.notice(&destination, &said)
+                self.insist(&destination, &said)
             }
         }
     }
@@ -828,7 +828,7 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        self.notice(&destination, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
+        self.insist(&destination, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
     }
 
     /// Deletes the topic's exited conversation through the worker's own

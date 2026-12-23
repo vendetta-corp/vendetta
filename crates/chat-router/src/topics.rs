@@ -781,6 +781,10 @@ impl Router {
         if self.screen_held.remove(&old) {
             self.screen_held.insert(key.to_owned());
         }
+        if self.unannounced.remove(&old) {
+            self.unannounced.insert(key.to_owned());
+        }
+        self.rekey_notices(&old, key);
         self.handles.remove(&old);
         self.synced_titles.remove(&old);
         self.archived_names.remove(&old);
@@ -1244,7 +1248,9 @@ impl Router {
         // Unresolved topics keep reading so their failures stay visible.
         let due = self.read_due(&agent.process_key)
             || self.state.topics[index].pending.is_some()
-            || self.unannounced.contains(&agent.conversation_key)
+            || (self.unannounced.contains(&agent.conversation_key)
+                && !self.just_asked(notices::Ask::Question, &agent.conversation_key))
+            || self.ask_due(&agent.conversation_key)
             || self.young_dialogs.contains_key(&agent.conversation_key)
             || self.terminal_due(&agent.conversation_key);
         if due {
@@ -1324,7 +1330,10 @@ impl Router {
                 )
             {
                 if shown == AgentState::Approval {
-                    self.approval_send(agent, |router| router.notice(&destination, status(shown)))?;
+                    let stands = notices::Stands::Approval(agent.conversation_key.clone());
+                    self.approval_send(agent, |router| {
+                        router.insist_while(&destination, status(shown), stands)
+                    })?;
                 } else {
                     self.notice(&destination, status(shown))?;
                 }

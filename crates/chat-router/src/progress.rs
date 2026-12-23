@@ -538,9 +538,6 @@ impl Router {
     /// effort: Progress is display only, and a failed post is not retried.
     fn post_progress(&mut self, index: usize, key: &str, posted: Posted) -> Option<String> {
         let destination = self.state.topics[index].destination.clone()?;
-        if self.notice_pending(&destination) {
-            return None;
-        }
         let rendered = match &posted {
             Posted::Card(progress) => {
                 let markdown = self.card_markdown(progress);

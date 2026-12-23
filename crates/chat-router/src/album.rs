@@ -320,7 +320,7 @@ impl Router {
             self.state.albums[index].collecting = false;
             self.state.albums[index].deferred_count = 0;
             self.save()?;
-            self.notice(&destination, "An album collection or its deferred follow-up was interrupted by restart. Unsubmitted private contents were discarded and will not be replayed. Inspect the conversation before retrying.")?;
+            self.insist(&destination, "An album collection or its deferred follow-up was interrupted by restart. Unsubmitted private contents were discarded and will not be replayed. Inspect the conversation before retrying.")?;
         }
         let (quiet, deadline) = (timer("QUIET", QUIET), timer("DEADLINE", DEADLINE));
         loop {
@@ -444,8 +444,8 @@ impl Router {
             self.active()?;
             if self.release_known(update, &error)? {
                 // Told; the chat takes the next one.
-            } else if !self.notice_pending(&update.destination) {
-                let _ = self.notice(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
+            } else {
+                let _ = self.insist(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
             }
         } else {
             delivery_event(DeliveryEvent::Handled, update, None);

@@ -175,7 +175,7 @@ impl Router {
             ),
         };
         let dropped = dropped.map_or(String::new(), |dropped| format!(" {dropped}"));
-        let said = self.notice(
+        let said = self.insist(
             &destination,
             &format!("Agent exit confirmed.{dropped} {then}"),
         );
@@ -226,11 +226,11 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        let told = topic.deleted || runs || self.notice_pending(&destination);
+        let told = topic.deleted || runs;
         if handed_over {
             self.active()?;
             if done.is_err() && !told {
-                let _ = self.notice(&destination, &format!("The agent exited, but it could not be confirmed that this chat and its conversation were deleted. It is not tried again.{retry}"));
+                let _ = self.insist(&destination, &format!("The agent exited, but it could not be confirmed that this chat and its conversation were deleted. It is not tried again.{retry}"));
             }
             self.state.update = None;
             self.save()?;
