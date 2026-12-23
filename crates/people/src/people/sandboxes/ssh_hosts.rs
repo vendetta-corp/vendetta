@@ -13,7 +13,6 @@ use std::{
     collections::HashSet,
     fs::File,
     io::{Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},

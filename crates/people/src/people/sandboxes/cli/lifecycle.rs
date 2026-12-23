@@ -619,13 +619,22 @@ pub(in crate::people::sandboxes) fn recreate(
     sandbox: &Sandbox,
     stop: bool,
 ) -> Result<()> {
-    let _held = Held::take(&context.state, &sandbox.name)?;
-    let container = there(context, sandbox)?;
     ensure!(
-        container.status != Status::Running || stop,
+        made_again(context, sandbox, stop)?,
         "{} runs: stop it first, or pass --stop",
         sandbox.name
     );
+    Ok(())
+}
+
+/// [`recreate`]; whether it was, as one that runs by the time nobody else
+/// holds it is left alone without `stop`.
+pub(super) fn made_again(context: &Sandboxes, sandbox: &Sandbox, stop: bool) -> Result<bool> {
+    let _held = Held::take(&context.state, &sandbox.name)?;
+    let container = there(context, sandbox)?;
+    if container.status == Status::Running && !stop {
+        return Ok(false);
+    }
     let _updating = Updating::begin(sandbox)?;
     // Before anything goes: what a create could fail for want of would leave
     // no container at all.
@@ -633,7 +642,7 @@ pub(in crate::people::sandboxes) fn recreate(
     take_down_box(context, sandbox, &container)?;
     context.run(ready)?;
     println!("Recreated {}", sandbox.name);
-    Ok(())
+    Ok(true)
 }
 
 /// [`take_down`] of `container`, `sandbox`'s.

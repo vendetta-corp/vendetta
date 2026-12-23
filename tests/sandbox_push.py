@@ -295,8 +295,10 @@ def a_push_ends_with_its_command(world, demo):
     refuses = world.registry / 'refuses'
     for ends in (signal.SIGINT, signal.SIGKILL):
         os.mkfifo(refuses)
+        # A test run in the background is started with the interrupt ignored, and so is what it starts.
         command = subprocess.Popen([*world.cli, 'recreate', demo.name, '--stop'], env=world.env,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
 
         def alive():
             assert command.poll() is None, command.returncode
@@ -312,6 +314,7 @@ def a_push_ends_with_its_command(world, demo):
 def a_host_that_cannot_pull_keeps_what_it_has(world, demo):
     """The image is in the registry and the host is turned away: the recreate fails, and the sandbox runs on."""
     old = demo.made()['image']
+    world.sandbox('image', 'build', '--local', '--claude', '9.9.33')
     empty = world.scratch / 'empty'
     empty.mkdir()
     world.far_registry.unlink()

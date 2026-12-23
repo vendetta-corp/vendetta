@@ -5,7 +5,7 @@
 //! uses removed here and on hosts. The worker runs it as a job when it starts
 //! on an install whose image or sandboxes are behind, and again while one is.
 
-use super::{cli::Sandboxes, provisioner::Status};
+use super::cli::Sandboxes;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -293,21 +293,12 @@ pub fn run(
     }
     let context = Sandboxes::load(config.clone())?;
     let images = super::cli::current_images(&context)?;
-    let outdated = |context: &Sandboxes, name: &str| {
-        super::cli::outdated(context, &images, name, super::cli::updating)
-    };
     println!("== all: sandboxes");
     let mut failed = Vec::new();
     let mut running = Vec::new();
     for name in context.settings.projects.keys() {
         let runs = context.starting_over(&config, |context| {
-            let Some((sandbox, container)) = outdated(context, name)? else {
-                return Ok(None);
-            };
-            if container.status != Status::Stopped {
-                return Ok(Some(sandbox));
-            }
-            super::cli::recreate(context, &sandbox, false).map(|()| None)
+            super::cli::move_stopped(context, &images, name, super::cli::updating)
         });
         match runs {
             Ok(runs) => running.extend(runs),
@@ -338,7 +329,8 @@ pub fn run(
             let waits = context.starting_over(&config, |context| {
                 let looked = match seen.take() {
                     Some(sandbox) => Some(sandbox),
-                    None => outdated(context, &name)?.map(|(sandbox, _)| sandbox),
+                    None => super::cli::outdated(context, &images, &name, super::cli::updating)?
+                        .map(|(sandbox, _)| sandbox),
                 };
                 let Some(sandbox) = looked else {
                     return Ok(false);

@@ -269,7 +269,7 @@ def a_failed_create_leaves_no_container(world):
     with demo.fault('after', '"method":"create"'):
         failed = demo.add('--memory', '512m', check=False)
     assert failed.returncode != 0, failed.stdout
-    assert demo.made() is None, 'the half-made container stayed'
+    assert demo.made() is None, f'the half-made container stayed: {failed.stderr}'
     assert 'has no container now' in failed.stderr, failed.stderr
     assert 'and clone' not in failed.stderr, f'it speaks of a clone nobody made: {failed.stderr}'
     demo.add('--memory', '2g')

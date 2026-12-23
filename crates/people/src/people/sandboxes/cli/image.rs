@@ -7,7 +7,7 @@ use super::super::{
 use super::{
     Sandboxes,
     build::{DOCKERFILE, ENTRYPOINT, build, record, verify},
-    lifecycle::recreate,
+    lifecycle::made_again,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -443,17 +443,11 @@ pub(in crate::people::sandboxes) fn refresh(
     let mut old = Vec::new();
     for name in context.settings.projects.keys() {
         let runs = context.starting_over(config, |context| {
-            let Some((sandbox, container)) = outdated(context, &images, name, |_| false)? else {
-                return Ok(false);
-            };
-            if container.status != Status::Stopped {
-                return Ok(true);
-            }
-            recreate(context, &sandbox, false).map(|()| false)
+            move_stopped(context, &images, name, |_| false)
         });
         match runs {
-            Ok(false) => {}
-            Ok(true) => {
+            Ok(None) => {}
+            Ok(Some(_)) => {
                 println!(
                     "{name} runs on an old image: recreate it once its agents are done \
                      (vendetta sandbox recreate {name} --stop)"
@@ -496,7 +490,7 @@ pub(in crate::people::sandboxes) fn refresh(
 /// `name`'s sandbox and its container, when that runs another image than the
 /// one built last. None for a project that is gone, one attached, whose host's
 /// Vendetta keeps it on its own image, one with no container, and one to `skip`.
-pub(in crate::people::sandboxes) fn outdated(
+pub(crate) fn outdated(
     context: &Sandboxes,
     images: &std::collections::BTreeMap<String, (Sandboxes, Built)>,
     name: &str,
@@ -522,6 +516,28 @@ pub(in crate::people::sandboxes) fn outdated(
     let newer = family.built()?;
     let current = context.runs_built(&sandbox, &container, newer.as_ref().unwrap_or(built))?;
     Ok((!current).then_some((sandbox, container)))
+}
+
+/// Makes `name`'s sandbox again when it is [`outdated`] and stopped. One that
+/// is outdated and runs is given back.
+pub(crate) fn move_stopped(
+    context: &Sandboxes,
+    images: &std::collections::BTreeMap<String, (Sandboxes, Built)>,
+    name: &str,
+    skip: impl Fn(&Sandbox) -> bool,
+) -> Result<Option<Sandbox>> {
+    loop {
+        let Some((sandbox, container)) = outdated(context, images, name, &skip)? else {
+            return Ok(None);
+        };
+        if container.status != Status::Stopped {
+            return Ok(Some(sandbox));
+        }
+        if made_again(context, &sandbox, false)? {
+            return Ok(None);
+        }
+        // Another command held it, and started it or made it again itself.
+    }
 }
 
 /// How long a person's refresh waits for their worker to move its running
