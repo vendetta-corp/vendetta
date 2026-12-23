@@ -181,6 +181,11 @@ pub struct Right {
     pub pull: Option<vendetta_app_wire::PullState>,
 }
 
+/// A time an app holds; 0 is none, as of a chat nothing is known to have happened in.
+pub fn known(ms: Option<i64>) -> Option<i64> {
+    ms.filter(|ms| *ms > 0)
+}
+
 /// A span as a row writes it.
 pub fn waited(since_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - since_ms).max(0) / 1000;
@@ -209,7 +214,7 @@ pub fn right(
         _ => (None, None),
     };
     Right {
-        waited: since_ms.map(|since| waited(since, now_ms)),
+        waited: known(since_ms).map(|since| waited(since, now_ms)),
         git: text,
         pull,
     }
@@ -600,7 +605,7 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
             state,
             text,
             why: None,
-            since_ms,
+            since_ms: known(since_ms),
         })
     };
     if let Some(host) = &facts.away {
@@ -995,8 +1000,12 @@ mod right_tests {
             pr: None,
         };
         assert_eq!(
-            right(Some(0), 60_000, Some(&lines)).git.as_deref(),
-            Some("+214 \u{2212}88")
+            right(Some(1), 60_001, Some(&lines)),
+            Right {
+                waited: Some("1m".into()),
+                git: Some("+214 \u{2212}88".into()),
+                pull: None,
+            }
         );
         let pr = TopicGit {
             added: 9,
@@ -1018,5 +1027,20 @@ mod right_tests {
             pr: None,
         };
         assert_eq!(right(None, 0, Some(&none)).git, None);
+    }
+
+    /// A chat without messages whose creation is not known has the time 0.
+    #[test]
+    fn a_time_of_zero_is_no_time() {
+        let now = 1_798_000_000_000;
+        assert_eq!(right(Some(0), now, None).waited, None);
+        let mut facts = StripFacts {
+            state: Some(AgentState::Approval),
+            since_ms: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(strip(&facts).unwrap().since_ms, None);
+        facts.since_ms = Some(now);
+        assert_eq!(strip(&facts).unwrap().since_ms, Some(now));
     }
 }

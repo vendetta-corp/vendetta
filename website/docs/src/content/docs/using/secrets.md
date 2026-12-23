@@ -184,8 +184,7 @@ vendetta secret audit           # newest first: reads, saves, requests, decision
 
 The audit names the agent, its project, the item and field, how it was allowed, the
 program that got the value (never its arguments) or the page a fill typed into, and the
-agent's reason. Settings →
-Secrets → Activity shows the same.
+agent's reason.
 
 ## What agents run
 
@@ -237,7 +236,7 @@ process or what it starts may fill:
 fillers = ["browser-tool.service"]
 ```
 
-Then confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on a
+Then confirm it (`vendetta secret confirm`). The page must be on a
 site the item's URLs list: `https://accounts.google.com` matches an item for
 `https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the same
 grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`. A fill can also

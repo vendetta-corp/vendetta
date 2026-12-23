@@ -43,8 +43,8 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
-    Command, HookStatus, Message, ParseContext, Plugin, ProgressItem, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, owned,
+    Command, HiddenInput, HookStatus, Message, ParseContext, Plugin, ProgressItem, Reported,
+    ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, owned,
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, ProviderId, Services,
@@ -113,6 +113,13 @@ const SWITCHES: &[&str] = &[
 static MODELS: cached::Cached = cached::Cached::new(&["models"], Duration::from_secs(600));
 
 pub struct Agy;
+
+/// A Stop hook's block, as agy tells the agent of it.
+fn stop_hook(value: &Value) -> Option<&str> {
+    let text = value["content"].as_str()?;
+    (value["type"] == "SYSTEM_MESSAGE" && text.contains("Stop hook blocked termination:"))
+        .then_some(text)
+}
 
 impl Plugin for Agy {
     fn id(&self) -> &'static str {
@@ -415,6 +422,47 @@ impl Plugin for Agy {
         true
     }
 
+    fn hidden_input(&self, value: &Value) -> Option<HiddenInput> {
+        if value["type"] == "SYSTEM_MESSAGE" {
+            // The turn goes on with it.
+            if stop_hook(value).is_some() {
+                return None;
+            }
+            let ended: Vec<String> = hook::tasks_ended(value).map(str::to_owned).collect();
+            return Some(if ended.is_empty() {
+                HiddenInput::Wake
+            } else {
+                HiddenInput::FollowUp(ended)
+            });
+        }
+        // agy stops a step of its own too, as where it ends a task.
+        (value["source"] == "MODEL" && value["status"] == "CANCELED").then(|| {
+            if value["type"] == "GENERIC" {
+                HiddenInput::StepStop
+            } else {
+                HiddenInput::Interrupt
+            }
+        })
+    }
+
+    /// A hook's note is context; its block, another agent's message and a task's end are not.
+    fn goes_on(&self, value: &Value) -> bool {
+        value["type"] == "SYSTEM_MESSAGE"
+            && !value["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("system message was injected by "))
+    }
+
+    /// agy tries most failed requests again itself.
+    fn is_error(&self, value: &Value) -> bool {
+        value["type"] == "ERROR_MESSAGE"
+    }
+
+    fn jobs(&self, value: &Value) -> Vec<String> {
+        let started = hook::task_started(value).filter(|_| value["source"] == "MODEL");
+        started.map(str::to_owned).into_iter().collect()
+    }
+
     fn is_user_input(&self, value: &Value) -> bool {
         value["type"] == "USER_INPUT" && value["source"] == "USER_EXPLICIT"
     }
@@ -513,11 +561,7 @@ impl Plugin for Agy {
 
     /// A Stop hook's block is a system message naming the hook.
     fn is_links_continuation(&self, value: &Value) -> bool {
-        value["type"] == "SYSTEM_MESSAGE"
-            && value["content"].as_str().is_some_and(|text| {
-                text.contains("Stop hook blocked termination:")
-                    && vendetta_harness::native::sends_back(text)
-            })
+        stop_hook(value).is_some_and(vendetta_harness::native::sends_back)
     }
 
     fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
@@ -539,6 +583,7 @@ impl Plugin for Agy {
             image_refs: Vec::new(),
             final_reference: None,
             schedule_run: None,
+            error: false,
         }))
     }
 }

@@ -95,14 +95,11 @@
   white-space: nowrap;
 }
 
-/* A project's sandbox: a box, and why it takes no input. Short of room its host wraps out of sight. */
+/* A project's sandbox: a box, and why it takes no input. A host too long for a line of its own is cut in its middle. */
 .sandbox-mark {
-  flex: none;
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  height: 1lh;
-  overflow: hidden;
+  min-width: 0;
   gap: 4px;
   color: var(--ink-2);
   font-size: var(--text-xs);
@@ -120,10 +117,8 @@
   color: var(--tone-alarm-ink);
 }
 .sandbox-mark__on {
-  flex: 1 1 7em;
   display: inline-flex;
   min-width: 0;
-  max-width: max-content;
   color: var(--ink-2);
   white-space: pre;
 }

@@ -28,9 +28,7 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Validation
 
-Integration tests run at Deploy, not in the gate: `python3 tests/run.py --tier deploy
-FILE...` lists those a change needs; run them by hand through `tests/slot --integration`.
-They never use the owner's microphone, clipboard, windows, or agents: the stand-in tone
+Integration tests never use the owner's microphone, clipboard, windows, or agents: the stand-in tone
 (`VENDETTA_TEST_MICROPHONE=tone`) needs a `test-hooks` build such as itest, and
 `tests/dictation.py --pipewire` records an owned PipeWire loopback. macOS:
 `swift test --package-path plugins/dictation-macos` (Core tests also run on Linux; the AppKit

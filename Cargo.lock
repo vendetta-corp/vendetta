@@ -5806,6 +5806,7 @@ name = "vendetta-telegram-group"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "parking_lot",
  "regex",
  "schemars",
@@ -5863,6 +5864,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "vendetta-plugin-rt",
  "vendetta-protocol",

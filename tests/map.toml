@@ -795,7 +795,7 @@ paths = ["web/src/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-orde
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run test"
 before = ["web"]
-note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one at Deploy."
+note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one nightly."
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
@@ -1527,6 +1527,14 @@ paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/prov
 before = ["itest"]
 needs = "bwrap and sshd"
 note = "An SSH host's sandbox logic on the fake provisioner, behind an owned sshd: no image copy."
+
+[[test]]
+run = "python3 tests/sandbox_clone_safety.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/clone.rs", "crates/people/src/people/sandboxes/clone/**", "crates/people/src/people/sandboxes/container.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_clone_safety.py"]
+before = ["itest"]
+needs = "bwrap and sshd"
+note = "The clone of a sandbox that mounts nothing, while calls to its host fail: never made over, never purged unread, each cut-off step finished by the next command. The CLI alone, no worker."
 
 [[test]]
 run = "python3 tests/attach_pane_install.py"
@@ -2723,9 +2731,9 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"
 tier = "nightly"
-paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/protocol-rt/src/config.rs", "crates/plugin-rt/src/lib.rs", "crates/chat-router/src/plugin.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol-rt/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
+paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/protocol-rt/src/config.rs", "crates/terminal/src/keys.rs", "plugins/terminal-tmux/src/main.rs", "crates/plugin-rt/src/lib.rs", "crates/chat-router/src/plugin.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol-rt/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check; a shared source, commit, and secret_approvals start pictures and keep terminal-tmux running, both refusing unknown keys."
+note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check; a shared source, commit, and secret_approvals start pictures and keep terminal-tmux running, both refusing unknown keys. A shared key tmux does not have is left out alone and logged once, and a changed one is bound with no restart."
 
 [[test]]
 run = "python3 tests/plugin_fleet_install.py"

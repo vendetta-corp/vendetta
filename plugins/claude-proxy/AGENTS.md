@@ -85,6 +85,4 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Validation
 
-Integration tests run at Deploy, not in the gate: `python3 tests/run.py --tier deploy
-FILE...` lists those a change needs; run them by hand through `tests/slot --integration`.
 `tests/coordinator_logins.py --harness omp-claude|codex|omp-codex|agy` runs one harness.

@@ -124,9 +124,15 @@ final class NewAgentFormTests: XCTestCase {
         var form = try form()
         form.pick(project: soup)
         XCTAssertEqual(form.create, ["project": "soup", "cwd": "", "group": "g1", "provider": "claude"])
-        form.know(try known([chats, shop]))
+        var away = try known([chats, shop])
+        away.away = ["g1"]
+        form.know(away)
         XCTAssertEqual(form.project?.name, "soup")
         XCTAssertEqual(form.shown.refused, "Ana's Vendetta is unreachable")
+        // Ana shares it no more: nothing to wait for.
+        form.know(try known([chats, shop]))
+        XCTAssertEqual(form.project?.name, "soup")
+        XCTAssertEqual(form.shown.refused, "soup is no longer shared with you")
     }
 
     /// Model, effort, and team are the harness's they were picked for, whatever changes it.

@@ -233,7 +233,7 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
             let ran = runtime.exec(
                 &sandbox.container,
                 None,
-                &["vendetta", "agent", "resume", inner],
+                &[super::provisioner::VENDETTA, "agent", "resume", inner],
             );
             match ran {
                 Ok(output) if output.success() || already_running(&output.stderr) => break,
@@ -315,8 +315,17 @@ pub fn run(
         else {
             continue;
         };
-        if context.runs_built(&sandbox, &container, built) || super::cli::updating(&sandbox) {
+        if super::cli::updating(&sandbox) {
             continue;
+        }
+        match context.runs_built(&sandbox, &container, built) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => {
+                println!("{name}: {error:#}");
+                failed.push(name.clone());
+                continue;
+            }
         }
         if container.status == Status::Stopped {
             if let Err(error) = super::cli::recreate(&context, &sandbox, false) {

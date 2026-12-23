@@ -50,7 +50,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone: Option<PathBuf>,
     /// Its provisioner (`--runtime`), else `[sandboxes] runtime`'s when it
-    /// is made; never changed after.
+    /// is made; never changed once anything of it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// A VM sandbox's vCPUs and OS disk, else `[vms]`'s.

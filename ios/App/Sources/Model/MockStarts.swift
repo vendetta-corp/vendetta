@@ -379,7 +379,7 @@ extension MockSocket {
         return [
             "place": "host", "path": .string(checkout.path), "name": .string(checkout.name), "branch": .string(branch),
             // One works deeper in, so a narrow row cuts its folder.
-            "cwd": .string(ProjectPlace.shortPath(checkout.path + (id == "t-starting" && checkout.path == worktree.path ? "/crates/chat-router/src" : ""))),
+            "cwd": .string(shortPaths.of(checkout.path + (id == "t-starting" && checkout.path == worktree.path ? "/crates/chat-router/src" : ""))),
         ]
     }
 

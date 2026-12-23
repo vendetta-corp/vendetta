@@ -52,9 +52,16 @@ fn process_replaced(_control: &mut Control, _name: &str, arguments: Value) -> Re
 fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ProcessGone = serde_json::from_value(arguments)?;
     let (gone, project_removed) = super::process_gone(&args.process_key)?;
+    let deleted = match vendetta_protocol::process_identity(&args.process_key) {
+        Some((boot, provider, pid, start)) if gone => {
+            history::process_deleted(boot, provider, pid, start)?
+        }
+        _ => false,
+    };
     Ok(serde_json::to_value(Gone {
         gone,
         project_removed,
+        deleted,
         ended: vendetta_agents::agents::stopping::ended(&args.process_key),
     })?)
 }

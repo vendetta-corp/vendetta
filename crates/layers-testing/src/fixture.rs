@@ -419,6 +419,7 @@ fn content(value: &Value, context: &ParseContext<'_>, is_final: bool) -> Result<
         image_refs: Vec::new(),
         final_reference: None,
         schedule_run: None,
+        error: false,
     }))
 }
 
