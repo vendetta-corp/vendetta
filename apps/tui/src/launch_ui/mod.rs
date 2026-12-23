@@ -315,9 +315,11 @@ fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> Vec<S
         words.push("can't start".into());
         return words;
     }
-    // One to be made is always on Linux: the room is for what happens first.
-    let made = !sandbox || place.checkout.is_some();
-    if made && !place.os.is_empty() {
+    // One to be made, where it could be on several computers, says what happens
+    // first: all are on Linux.
+    let hosts = place.host.is_some() || place.beside_hosts == Some(true);
+    let made_first = sandbox && hosts && place.checkout.is_none();
+    if !made_first && !place.os.is_empty() {
         words.push(vendetta_kit::names::os_name(&place.os));
     }
     if !place.tags.is_empty() {
@@ -328,7 +330,7 @@ fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> Vec<S
             // Its names want the room, and Folder has the path.
             Some(_) if place.host.is_some() => None,
             Some(path) => Some(path.clone()),
-            None if sandbox => Some("made first, with its own clone".into()),
+            None if made_first => Some("made first, with its own clone".into()),
             None => Some("clones it there".into()),
         });
     }

@@ -133,6 +133,121 @@ fn a_chat_has_its_sandboxs_mark_while_that_is_down_and_names_its_host() {
     }
 }
 
+/// On a host, a narrow row gives up what the chat is doing before its title,
+/// but its title before that it didn't start or waits on the owner; what tells
+/// the computers apart always stays.
+#[test]
+fn a_row_on_a_host_keeps_that_it_failed_or_waits_before_its_title() {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let topic = &mut frames[0]["topics"][1];
+    topic["title"] = json!("Plan the week's dinners from what is left");
+    topic["worker"] = json!({"id": "00112233aabbccdd", "name": "workshop-linux-01"});
+    topic["sandbox"] =
+        json!({"name": "groceries", "state": "running", "host": "rack-2-east-node-a"});
+    let mut line = |state: &str, failed: Option<&str>, width: usize| {
+        let topic = &mut frames[0]["topics"][1];
+        topic["state"] = json!(state);
+        topic["declared"] = failed.map_or(Value::Null, |failed| {
+            json!({"folder": "/p", "id": "dinners", "paused": false, "idle_stopped": false, "failed": failed})
+        });
+        let view = view(&frames);
+        let topic = &view.model.chat.state.topics["t1"];
+        let (line, _) = list::chat_line(&view.model, topic, 0, None, &icons, 0, width);
+        assert!(line.width() <= width, "{width}: {line}");
+        line.to_string()
+    };
+    for width in 56..130 {
+        for (state, failed, words) in [
+            ("exited", Some("no room for it there"), "  Failed "),
+            ("question", None, "  Question"),
+            ("approval", None, "  Approval"),
+        ] {
+            let line = line(state, failed, width);
+            assert!(
+                line.contains("Plan") && line.contains(words),
+                "{width}: {line}"
+            );
+            assert!(
+                line.contains("-01/groce") && line.ends_with("-a"),
+                "{width}: {line}"
+            );
+        }
+        let working = line("running", None, width);
+        assert!(
+            working.contains("Plan the week") && working.ends_with("-a"),
+            "{width}: {working}"
+        );
+        assert!(
+            working.contains("from what is left") || !working.contains("Working"),
+            "{width}: {working}"
+        );
+    }
+}
+
+/// The open chat says in words that its sandbox is down, on its own computer
+/// too; it neither works nor offers a stop then. One that ended with it reads
+/// as ever.
+#[test]
+fn the_open_chat_says_its_sandbox_is_down_and_offers_no_stop() {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let mut header = |state: &str, sandbox: &str| {
+        let topic = &mut frames[0]["topics"][1];
+        topic["state"] = json!(state);
+        topic["worker"] = json!({"id": "00112233aabbccdd", "name": "desk"});
+        topic["sandbox"] = json!({"name": "recipes", "state": sandbox});
+        let mut view = view(&frames);
+        view.open_chat("t1");
+        let works = drawn(&mut view, 160, 30)
+            .iter()
+            .any(|line| line.contains("Working ·"));
+        assert_eq!(works, state == "running" && sandbox == "running");
+        let topic = view.model.chat.state.topics["t1"].clone();
+        view.header(&topic, &icons, 0, 200).to_string()
+    };
+    let running = header("running", "running");
+    assert!(
+        running.ends_with("  vendetta · desk  Ctrl+X stop"),
+        "{running}"
+    );
+    for (sandbox, word) in [
+        ("stopped", "stopped"),
+        ("unreachable", "unreachable"),
+        ("unavailable", "not running"),
+        ("updating", "updating"),
+    ] {
+        let place = format!("  desk · recipes {word} · vendetta");
+        for (state, doing) in [("running", ""), ("idle", ""), ("question", "  Question")] {
+            let header = header(state, sandbox);
+            assert!(
+                header.ends_with(&format!("Fix it{doing}{place}")),
+                "{header}"
+            );
+        }
+        let ended = header("exited", sandbox);
+        assert!(ended.ends_with("  vendetta · desk"), "{ended}");
+    }
+}
+
+/// A font without the computers' icons names them: alike ones by their ends.
+#[test]
+fn a_computer_named_for_its_icon_keeps_its_names_end() {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    for (name, tag) in [
+        ("desk", "desk"),
+        ("workshop-linux-01", "wor…-01"),
+        ("workshop-linux-02", "wor…-02"),
+    ] {
+        frames[0]["topics"][1]["worker"] = json!({"id": "00112233aabbccdd", "name": name});
+        let view = view(&frames);
+        let topic = &view.model.chat.state.topics["t1"];
+        let shown = list::worker_tag(&view.model, topic, &icons);
+        assert_eq!(shown.as_deref(), Some(tag));
+    }
+}
+
 #[test]
 fn search_filters_by_title_and_enter_opens_the_first_match() {
     let mut view = view(&fixture("sync.json")[..1]);

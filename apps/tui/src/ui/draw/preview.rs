@@ -59,7 +59,8 @@ impl App {
             .is_none()
             .then(|| self.selected_sandbox().cloned())
             .flatten();
-        // Where a sandbox agent runs wraps, so its host and the reason show whole.
+        // It wraps where there is a host or a reason to show whole.
+        let whole = sandbox.as_ref().is_none_or(|sandbox| sandbox.says_more());
         let header = match (self.selected_hostless(), &sandbox) {
             (Some(agent), Some(sandbox)) => {
                 let title = agent.title.as_str();
@@ -68,9 +69,12 @@ impl App {
             _ => self.ended_header(),
         }
         .map(|words| {
-            Paragraph::new(words)
-                .wrap(Wrap { trim: false })
-                .style(Style::default().fg(BLUE))
+            let header = Paragraph::new(words).style(Style::default().fg(BLUE));
+            if whole {
+                header.wrap(Wrap { trim: false })
+            } else {
+                header
+            }
         });
         let height = header
             .as_ref()
@@ -211,13 +215,14 @@ impl App {
         }
     }
 
-    /// The same of an ended conversation whose sandbox does not run, and that
-    /// opening it starts a stopped one.
+    /// The same of an ended conversation whose sandbox does not run, where there
+    /// is more to say of it, and that opening it starts a stopped one.
     pub(in crate::ui) fn ended_header(&self) -> Option<String> {
         let entry = self.selected_entry().filter(|entry| entry.exited)?;
         let sandbox = self
             .sandbox(entry.pid)
-            .filter(|sandbox| sandbox.state != vendetta_protocol::SandboxState::Running)?;
+            .filter(|sandbox| sandbox.state != vendetta_protocol::SandboxState::Running)
+            .filter(|sandbox| sandbox.says_more())?;
         let words = self.sandbox_header(&entry.title, &entry.provider, entry.pid, sandbox);
         Some(match sandbox.state {
             vendetta_protocol::SandboxState::Stopped => format!(
@@ -243,13 +248,22 @@ impl App {
             .shared
             .as_ref()
             .filter(|shared| shared.state == vendetta_protocol::SharedState::Unreachable);
+        let state = match sharer {
+            Some(_) => vendetta_protocol::SandboxState::Running,
+            None => sandbox.state,
+        };
+        // Its state stands before the host it is on, else after a dot.
+        let (state, word) = match on {
+            Some(_) => (state, None),
+            None => (
+                vendetta_protocol::SandboxState::Running,
+                vendetta_kit::place::sandbox_word(state),
+            ),
+        };
         let facts = vendetta_kit::place::Facts {
             host,
             sandbox: name,
-            sandbox_state: match sharer {
-                Some(_) => vendetta_protocol::SandboxState::Running,
-                None => sandbox.state,
-            },
+            sandbox_state: state,
             sandbox_host: on,
             ..Default::default()
         };
@@ -281,7 +295,11 @@ impl App {
             } else {
                 format!("on {}", place.join(" · "))
             },
-            why.map_or_else(String::new, |why| format!(" · {why}")),
+            word.map(str::to_owned)
+                .into_iter()
+                .chain(why)
+                .map(|said| format!(" · {said}"))
+                .collect::<String>(),
         ))
     }
 }

@@ -298,10 +298,16 @@ const ACCENT: Color = crate::dialog::MAUVE;
 const DRAFT: Color = crate::dialog::PEACH;
 const ALARM: Color = crate::dialog::RED;
 
+/// What a title keeps beside words the owner must read, and what those keep:
+/// "  Failed to start…", then "  Failed …", as long as "  Question".
+const TITLE_KEEPS: usize = 8;
+const WORDS_KEEP: [usize; 2] = [18, 10];
+
 /// One chat row's line, `key` its open key, and which of its spans is the
 /// one to cut when the row is narrow: the draft, the kit's mark, or what it
 /// is doing. One in a sandbox on a host names both computers in `width`, half
-/// of it at least: that mark, then the title, gives way to them.
+/// of it at least: that mark, then the title, gives way to them. The title
+/// goes first where the words say that it didn't start or waits on the owner.
 pub(crate) fn chat_line(
     model: &Model,
     topic: &Topic,
@@ -355,6 +361,11 @@ pub(crate) fn chat_line(
         ..chat_row::RowFacts::default()
     });
     let title = spans.len() - 1;
+    let failed = matches!(look.mark, Some(chat_row::Mark::Failed { .. }));
+    let waits = model
+        .state_of(topic)
+        .is_some_and(AgentState::needs_attention);
+    let must_read = draft.is_none() && (failed || waits);
     let mut flexible = None;
     if let Some(draft) = draft {
         spans.push(Span::styled("  Draft: ", Style::default().fg(DRAFT)));
@@ -418,8 +429,21 @@ pub(crate) fn chat_line(
         );
         let place = Span::styled(place.unwrap_or_default(), muted);
         let mut over = (used + place.width()).saturating_sub(width);
-        for at in flexible.into_iter().chain([title]) {
-            over = give_way(&mut spans[at], over);
+        let order = match flexible {
+            Some(at) if must_read => {
+                let [most, least] = WORDS_KEEP;
+                vec![
+                    (title, TITLE_KEEPS),
+                    (at, most),
+                    (at, least),
+                    (title, 0),
+                    (at, 0),
+                ]
+            }
+            at => at.into_iter().chain([title]).map(|at| (at, 0)).collect(),
+        };
+        for (at, keeps) in order {
+            over = give_way(&mut spans[at], over, keeps);
         }
         spans.push(place);
     } else if let Some(worker) = worker_tag(model, topic, icons) {
@@ -440,18 +464,13 @@ pub(crate) fn worker_tag(model: &Model, topic: &Topic, icons: &IconSet) -> Optio
         Some(glyph) => glyph.to_owned(),
         None => {
             let name = topic.worker.as_ref().map_or("", |w| w.name.as_str());
-            let short: String = name.chars().take(WORKER_TAG).collect();
-            if short.chars().count() < name.chars().count() {
-                format!("{short}…")
-            } else {
-                short
-            }
+            vendetta_kit::place_fit::computer(name, WORKER_TAG)
         }
     })
 }
 
 /// The most of a worker's name its tag shows where fonts lack its icon.
-const WORKER_TAG: usize = 6;
+const WORKER_TAG: usize = 7;
 
 /// Where the owner is in the list.
 pub(crate) struct Cursor<'a> {
@@ -511,12 +530,12 @@ fn clip(text: &str, width: usize) -> String {
     out
 }
 
-/// Cuts `span` by `over` cells, to nothing where no letter of it would show;
-/// how many are left to cut.
-fn give_way(span: &mut Span<'static>, over: usize) -> usize {
+/// Cuts `span` by `over` cells, to no fewer than `keeps`, and to nothing where
+/// no letter of it would show; how many are left to cut.
+fn give_way(span: &mut Span<'static>, over: usize, keeps: usize) -> usize {
     let whole = span.width();
     if over > 0 {
-        let room = whole.saturating_sub(over);
+        let room = whole.saturating_sub(over).max(keeps);
         let lead = span.content.len() - span.content.trim_start().len();
         span.content = if room > lead + 1 {
             clip(&span.content, room).into()
@@ -549,7 +568,7 @@ fn chat_item(
     // The age always shows: a long mark or draft is cut with "…" first.
     let over = (line.width() + age_width).saturating_sub(width);
     if let Some(span) = flexible.and_then(|at| line.spans.get_mut(at)) {
-        give_way(span, over);
+        give_way(span, over, 0);
     }
     let used = line.width();
     if !two && let Some(words) = &words {

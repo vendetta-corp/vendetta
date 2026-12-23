@@ -133,9 +133,16 @@ pub fn fit(ask: &Fit) -> Vec<Part> {
     parts
 }
 
-/// A computer's name in at most `room` cells, cut in its middle.
+/// A computer's name in at most `room` cells, cut in its middle: "rack-2…-node-a",
+/// and "rack…-a" where there is no room for that much of its end.
 pub fn computer(name: &str, room: usize) -> String {
-    cut_middle(name, room as f64, COMPUTER_KEEPS, Tail::Telling, &cells)
+    let cut = |tail| cut_middle(name, room as f64, COMPUTER_KEEPS, tail, &cells);
+    let telling = cut(Tail::Telling);
+    if cells(&telling) <= room as f64 {
+        telling
+    } else {
+        cut(Tail::Last)
+    }
 }
 
 /// What stays of a name's end when its middle is cut.
@@ -382,6 +389,9 @@ mod tests {
         assert_eq!(computer("lab", 1), "lab");
         assert_eq!(computer("refrigerator", 9), "refr…ator");
         assert_eq!(computer(LAB, 14), "rack-2…-node-a");
+        // Too narrow for that: what tells it from "-node-b" still shows.
+        assert_eq!(computer(LAB, 7), "rack…-a");
+        assert_eq!(computer("workshop-linux-02", 7), "wor…-02");
     }
 
     #[test]

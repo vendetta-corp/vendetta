@@ -59,6 +59,14 @@ pub(crate) fn sandbox_of(key: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
+impl SandboxAgent {
+    /// Whether its host or why it is not running is known, which the preview
+    /// then says.
+    pub(crate) fn says_more(&self) -> bool {
+        self.host.is_some() || self.reason.is_some()
+    }
+}
+
 /// The icon an agent shows in place of its state while its sandbox takes
 /// nothing: stopped, on its way, or its link or runtime down.
 pub(crate) fn state_icon(state: SandboxState) -> Option<Icon> {

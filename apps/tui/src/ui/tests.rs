@@ -5497,23 +5497,73 @@ fn a_sandbox_on_another_host_is_searched_by_it_and_says_whole_why_it_is_not_runn
     assert!(screen.contains(&row), "{screen}");
 }
 
+/// On its own computer, with no reason known, a sandbox's preview is two lines,
+/// its state after a dot.
+#[test]
+fn a_sandbox_on_its_own_computer_has_its_state_after_a_dot() {
+    for (state, reason, reads) in [
+        ("running", None, "sandbox project"),
+        ("updating", None, "sandbox project · updating"),
+        ("unavailable", None, "sandbox project · not running"),
+        (
+            "unavailable",
+            Some("podman isn't running"),
+            "sandbox project · not running · podman isn't running",
+        ),
+    ] {
+        let mut app = App::new(tree());
+        let mut value = sandbox_value(170, "idle", state);
+        value["sandbox"]["reason"] = reason.into();
+        let mut listed = vec![value];
+        let sandboxes = crate::sandboxes_ui::assign(&mut listed);
+        app.unplaced = place_agents(&mut Vec::new(), &listed);
+        app.teams = Teams::listed(&listed, &[]);
+        app.teams.sandboxes = sandboxes;
+        app.rebuild();
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| row.hostless().is_some())
+            .unwrap();
+        let screen = rendered(&mut app, 200, 36);
+        let line = screen
+            .lines()
+            .find_map(|line| line.split_once(" on sandbox ").map(|(_, rest)| rest))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let said = format!("sandbox {}", line.trim_end_matches([' ', '│', '┃']));
+        assert_eq!(said, reads, "{screen}");
+    }
+}
+
 /// A stopped sandbox's conversations have ended: the preview says why it
 /// stopped, and that opening one starts it again. One that can't run is not
-/// started from there.
+/// started from there. With nothing more known it says nothing, as ever.
 #[test]
 fn an_ended_conversation_says_why_its_sandbox_stopped_and_what_starts_it_again() {
-    for (state, reads, starts) in [
+    for (host, reason, state, reads, starts) in [
         (
+            "lab",
+            "out of memory",
             "stopped",
             "sandbox project stopped on lab · out of memory",
             true,
         ),
         (
+            "lab",
+            "out of memory",
             "unreachable",
             "sandbox project unreachable on lab · out of memory",
             false,
         ),
-        ("running", "", false),
+        (
+            "",
+            "out of memory",
+            "stopped",
+            "sandbox project · stopped · out of memory",
+            true,
+        ),
+        ("", "", "stopped", "", false),
+        ("lab", "", "running", "", false),
     ] {
         let mut app = App::new(tree());
         let mut ended = sandbox_value(160, "idle", state);
@@ -5523,8 +5573,9 @@ fn an_ended_conversation_says_why_its_sandbox_stopped_and_what_starts_it_again()
         for field in ["boot", "server", "tmux_session", "process_start"] {
             ended[field] = "".into();
         }
-        ended["sandbox"]["host"] = "lab".into();
-        ended["sandbox"]["reason"] = "out of memory".into();
+        for (field, said) in [("host", host), ("reason", reason)] {
+            ended["sandbox"][field] = Some(said).filter(|said| !said.is_empty()).into();
+        }
         let mut recorded = vec![ended];
         let sandboxes = crate::sandboxes_ui::assign(&mut recorded);
         app.teams = Teams::listed(&[], &recorded);
@@ -5544,13 +5595,14 @@ fn an_ended_conversation_says_why_its_sandbox_stopped_and_what_starts_it_again()
             let screen = rendered(&mut app, 200, 36);
             assert!(screen.contains("Sandbox task 160"), "{screen}");
             assert!(screen.contains(reads), "{state}: {screen}");
+            assert!(!reads.is_empty() || !screen.contains("sandbox project"));
             assert_eq!(
                 screen.contains("starts it again"),
                 starts,
                 "{state}: {screen}"
             );
         }
-        for (query, found) in [("lab", 1), ("garage", 0)] {
+        for (query, found) in [("lab", usize::from(host == "lab")), ("garage", 0)] {
             app.query = query.into();
             app.rebuild();
             assert_eq!(app.history_rows.len(), found, "{query}");

@@ -1023,6 +1023,15 @@ fn a_sandbox_reads_as_one_never_as_a_host() {
     );
     assert_eq!(
         place_words(&fresh, fresh.on.as_deref(), false).join(" · "),
+        "new sandbox on this host · Linux · clones it there"
+    );
+    // Beside the hosts it could be made on, it says what happens first.
+    let beside = ProjectPlace {
+        beside_hosts: Some(true),
+        ..fresh
+    };
+    assert_eq!(
+        place_words(&beside, beside.on.as_deref(), false).join(" · "),
         "new sandbox on this host · made first, with its own clone"
     );
     let made = choice(

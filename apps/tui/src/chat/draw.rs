@@ -558,13 +558,14 @@ impl ChatView {
         ];
         let unreachable = self.model.unreachable(topic).is_some();
         let interrupting = self.model.interrupting(&topic.id);
+        // Beside a sandbox that isn't running, only what ended says so.
+        let down = list::sandbox_down(topic) && topic.state != AgentState::Exited;
         let doing = match list::doing(topic, unreachable, now) {
             // Until Vendetta answers the interrupt, as the apps' Stop reads.
             Some(_) if interrupting && topic.state == AgentState::Running => {
                 Some("Stopping…".into())
             }
-            // Beside a sandbox that isn't running, only what ended says so.
-            None if list::sandbox_down(topic) && topic.state != AgentState::Exited => None,
+            None if down => None,
             doing => Some(doing.unwrap_or_else(|| topic.state.label().to_owned())),
         };
         spans.extend(
@@ -588,20 +589,21 @@ impl ChatView {
                 None => w.name.clone(),
             }
         });
-        let on = topic
+        let stated = topic
             .sandbox
             .as_ref()
-            .and_then(|s| s.host.clone().zip(Some(s)));
-        let place: Vec<String> = match on {
-            // A sandbox on another computer: both, as a row has them.
-            Some((on, sandbox)) => {
+            .filter(|s| s.host.is_some() || (down && !unreachable));
+        let place: Vec<String> = match stated {
+            // A sandbox on another computer, both named, or one that is down,
+            // and in what state: the line the apps' title has.
+            Some(sandbox) => {
                 let used = Line::from(spans.clone()).width() + 2;
                 vendetta_kit::place_fit::fit(&vendetta_kit::place_fit::Fit {
                     parts: vendetta_kit::place::line(&vendetta_kit::place::Facts {
                         host: worker,
                         sandbox: Some(sandbox.name.clone()),
                         sandbox_state: sandbox.state,
-                        sandbox_host: Some(on),
+                        sandbox_host: sandbox.host.clone(),
                         project,
                         ..Default::default()
                     }),
@@ -633,6 +635,7 @@ impl ChatView {
         }
         if topic.state == AgentState::Running
             && !unreachable
+            && !down
             && topic.shared.is_none()
             && !interrupting
         {
@@ -665,7 +668,8 @@ impl ChatView {
                 show_thinking: false,
                 show_tool_calls: true,
                 show_live_diffs: self.show_live_diffs,
-                running: topic.state == AgentState::Running,
+                // Its working row, which a sandbox that is down has none of.
+                running: topic.state == AgentState::Running && !list::sandbox_down(topic),
                 mode: vendetta_kit::transcript::ViewMode::All,
             };
             let messages = self.model.chat.list(&topic.id);
