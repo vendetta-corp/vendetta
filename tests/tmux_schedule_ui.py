@@ -73,7 +73,8 @@ def main():
             return next((r for r in schedule('list') if r['schedule']['id'] == identifier), None)
 
         def editor():
-            return re.search(r'╭ (New schedule|Edit [^ ]+) ', screen())
+            # The form's title, near the left edge of the page it covers.
+            return re.search(r'^.{2,4}(New schedule|Edit \S+)(?!\S)', screen(), re.M)
 
         def listed():
             return 'Schedules ·' in screen() and not editor() and '?' not in screen().splitlines()[0]
@@ -212,8 +213,10 @@ def main():
             assert record('created-ui')['schedule']['cron'] == '30 11 * * *'
             for height in (24, 12):
                 tmux('resize-window', '-t', chooser, '-x', '40', '-y', str(height))
-                # The chooser draws the list at the new size before the editor opens in it.
-                wait(lambda: any('e edit' in line and len(line) == 40 for line in screen().splitlines()),
+                # Drawn at the new size, the list has its title on the first row and its keys on
+                # the last; what the terminal cut to size has one of them.
+                wait(lambda: (rows := screen().splitlines()) and rows[0].startswith('Schedules ·')
+                     and 'e edit' in rows[-1],
                      'the list did not draw at the new size')
                 key('e')
                 fields_to('Prompt')
