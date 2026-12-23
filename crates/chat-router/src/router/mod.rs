@@ -135,7 +135,7 @@ pub mod status;
 #[path = "../targets.rs"]
 mod targets;
 #[path = "../topics.rs"]
-mod topics;
+pub(crate) mod topics;
 #[path = "../usage.rs"]
 mod usage;
 #[path = "../voice.rs"]
@@ -431,22 +431,32 @@ impl Router {
         });
         let state = state.repaired(transport.as_ref())?;
         let mut state = state;
-        // An open question whose card the transport no longer shows, as the
-        // app's after a restart, is shown again: its menus are forgotten, so the
-        // next look at it finds it new. Its answer, if any came, stands.
+        // What an agent waits on whose card or notice the transport no longer
+        // shows, as the app's after a restart, is shown again: its message is
+        // forgotten, so the next look at it finds it new. Its answer, if any
+        // came, stands.
         for topic in &mut state.topics {
             let Some(destination) = &topic.destination else {
                 continue;
             };
+            let lost = |id: &String| transport.shows_message(destination, id) == Some(false);
             if topic.question_id.is_some()
                 && !topic.question_menus.is_empty()
-                && topic
-                    .question_menus
-                    .iter()
-                    .all(|id| transport.shows_message(destination, id) == Some(false))
+                && topic.question_menus.iter().all(lost)
             {
                 topic.question_id = None;
                 topic.question_menus.clear();
+            }
+            topic.approval.take_if(|menu| lost(&menu.message));
+            topic
+                .dialog
+                .take_if(|told| told.message.as_ref().is_some_and(lost));
+            // An approval no card shows is told as the state it is.
+            if topic.state == Some(AgentState::Approval)
+                && topic.approval.is_none()
+                && transport.shows_any(destination) == Some(false)
+            {
+                topic.state = None;
             }
         }
         let mut transport = transport;
