@@ -390,7 +390,8 @@ impl Router {
     /// Why a conversation its history no longer resumes can't continue, said
     /// plainly: what the person can do from here.
     pub(super) fn ended_sentence(&self, process_key: &str) -> &'static str {
-        match self.control.process_gone(process_key) {
+        let gone = self.control.process_gone(process_key);
+        match (gone.gone, gone.project_removed) {
             (true, true) => {
                 "This conversation's project was removed; delete it or start a new chat"
             }

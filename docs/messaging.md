@@ -114,7 +114,7 @@ Discord layout and behavior:
 | `/read` | Read-only terminal snapshot (untrusted) |
 | `/progress` | The agent's Progress in full (omp and Claude natively, any agent through `vendetta agent plan`); your personal tasks in the Master's topic |
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
-| `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal. |
+| `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal or is being transcribed. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
 | `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. While its last answer is still on its way, nothing is reset and the chat asks to send it again. For Claude, use `/clear` locally. |
@@ -277,6 +277,12 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
   at once is said to be still stopping: what you send meanwhile waits, and restores the
   conversation once the agent has exited, or up to 15 minutes later when its last answer
   may not have arrived. `/queue`, and messages in the root chat, are refused until then.
+  An agent that still runs after 15 minutes gets what waited, and the chat says so;
+  `/stop` then tells it again.
+- `/stop`, and Stop in the apps, drop what still waits for the agent, a voice note being
+  transcribed included, and the chat says how many messages that was. A restart keeps
+  them for the restarted agent, or restores the conversation with them if the agent
+  did not come back. If the agent exits by itself, the chat says what did not go.
 - An agent that waits on an approval or a question is not ended by `/stop` or `/delete` in
   Telegram and the app: the chat says so, and you answer it first.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic

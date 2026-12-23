@@ -55,6 +55,7 @@ fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result
     Ok(serde_json::to_value(Gone {
         gone,
         project_removed,
+        ended: vendetta_agents::agents::stopping::ended(&args.process_key),
     })?)
 }
 
