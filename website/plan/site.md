@@ -41,51 +41,16 @@ button "Install". Footer: the same links plus Changelog, Security, Press, licenc
 
 ## Design direction
 
-The full visual spec, with tokens, components, and layouts for the landing page and
-the docs, is in [design.md](design.md).
+[design.md](design.md) says what the sites look like and why: the apps' colours with the
+apps' meaning, round cards lit in them, Inter, light and dark. These rules hold on top of it.
 
-The site belongs to the product's existing look (the web client's tokens in
-`web/src/styles/tokens.css` and `quiet.css`). It does not get a brand of its own.
-
-- **Product.** Remote control for coding agents running on your own computer, for the
-  person who runs them and the people they add.
-- **Character.** Quiet, exact, a little dry.
-- **World.** A desk at night with terminals open, and a phone somewhere else: a train,
-  a kitchen, a shop. Instruments and status lights, not space and neon.
-- **Moments.** (1) The hero film, where a real question card arrives on a real phone.
-  (2) The live board: the overview dashboard with agents moving between lanes. Colour
-  appears only inside these, and it is the product's own state colours.
-- **Signature.** The four state glyphs, with shape as well as colour: dot for running,
-  ring for ready, diamond for a question, triangle for an approval. They mark section
-  labels, list items, and the favicon, and nothing else on the site is coloured.
-
-### Rules
-
-- Neutral carbon and white from the web client's ramp. The primary button is ink on
-  paper inverted. The logo's red cursor appears in the logo and once in the hero. State tones only on state glyphs and inside product
-  footage.
-- IBM Plex Sans for words, JetBrains Mono only for commands, paths, times, and counts.
-  Weights 400 and 500. Sentence case. No uppercase tracked labels.
-- 4px grid. Hairline borders. Radii from the product: controls 6, cards 8. No pills, no glass, no
-  gradients between hues, no glows, no blobs, no bento grid, no floating cards.
-- Line icons from one set at one size, only where they carry meaning. No emoji.
-- Motion: one fade-and-rise on load, hover as a surface step. Films carry the motion;
-  the chrome stays still. Respect `prefers-reduced-motion` by showing posters.
-- Light and dark, following the system, like the web client.
-- No numbered steps anywhere. A sequence is a path with a line and dots, a before and
+- No numbered steps anywhere. A sequence is a path with a line and rings, a before and
   after, or the film.
 - Every screenshot and film shows the real product on the demo world. No drawn mockups
   of features, no stock photos, no generated people.
-- The landing hero is an asymmetric split: text left, film right at more than half the
-  width, running past the bottom edge. One primary and one secondary action.
-
-### Process
-
-The page is built section by section and each is checked against the unslop skill's
-audit list and checklist at 390, 1280, and 1920 wide, in both themes, before the next
-starts. The owner picks between two or three real hero options built in code, not from
-descriptions. The last check on every page is the swap test: if another product's name
-fits the page, it goes back.
+- Line icons from one set, only where they name something. No emoji.
+- One main and one second action per page.
+- Every page opens and reads without its films: with reduced motion a poster stands there.
 
 ## Landing page structure
 

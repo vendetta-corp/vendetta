@@ -7,7 +7,7 @@ fixes the layout, the names, and who owns what, so parallel work joins up.
 
 | Path | What | Owner |
 | --- | --- | --- |
-| `shared/` | `product-tokens.css` (copied from the product's `web/src/styles/tokens.css`, never edited), `logo.svg`, `fonts/` (Plex Sans 400/500, JetBrains Mono 400; latin and cyrillic) | Lead |
+| `shared/` | `look.css` (the grounds, corners, light, and part colours of both sites, over the product's `web/src/styles/tokens.css`), `logo.svg`, `fonts/` (Inter variable, JetBrains Mono 400; latin and cyrillic) | Lead |
 | `site/` | Astro project for vendetta.sh (marketing pages) | Site agent |
 | `docs/` | Astro Starlight project for docs.vendetta.sh | Docs shell agent; content pages by the docs writers |
 | `media/` | Capture scripts, Remotion project, `media/manifest/*.json` | Media agents |
@@ -21,8 +21,8 @@ push; the lead pushes. Package manager: bun. Node is available.
 ## Two sites
 
 - `https://vendetta.sh`: `site/`, static Astro, Cloudflare Pages.
-- `https://docs.vendetta.sh`: `docs/`, Astro Starlight restyled with `shared/` tokens so
-  it looks like the site: same fonts, colours, nav bar, hairlines, radii. Pagefind search.
+- `https://docs.vendetta.sh`: `docs/`, Astro Starlight restyled over `shared/look.css`
+  so it looks like the site: same type, colours, light, corners, and bar. Pagefind search.
 - Links between them are absolute. Media in docs uses `https://vendetta.sh/media/…`
   through one config value (`MEDIA_BASE`), so local previews can point at the site's
   dev server.
@@ -157,9 +157,8 @@ A capture agent may add slugs; it adds them to this list.
   no "no X, no Y, no Z" lists, no rule-of-three padding, no em dashes in headlines, no
   exclamation marks, no emoji, no words like seamless, powerful, unlock, supercharge.
 - Never name or link another product as a reference or comparison.
-- Design comes from `plan/design.md`: monochrome, the product's tokens, hairlines, radii
-  4/6/8, IBM Plex Sans and JetBrains Mono, weights 400 and 500, sentence case, state
-  glyphs as the only colour outside footage. Light and dark follow the system.
+- Design comes from `plan/design.md`; a colour, corner, or shadow comes from `shared/look.css`,
+  never from a page.
 - The product repo (`~/projects/vendetta`) is read-only from here. If the product must
   change (a mock world, a UI test), work in a git worktree of it under
   `~/projects/vendetta-wt/<name>` on a branch of your own, commit there, and report the

@@ -45,7 +45,6 @@ Other open items:
 
 ## Not built
 
-- Star count in the nav is off until the repository is public (`GITHUB_STARS=1`).
 - Analytics: none, as plan/site.md allows.
 - WebM copies of films: the manifest names one `src`; the site serves the MP4.
 
