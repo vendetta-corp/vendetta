@@ -98,16 +98,23 @@ impl Drop for WorkerGuard<'_> {
     }
 }
 
+/// Why this host's agents could have no native bridge: its helper binds no
+/// socket under a longer state folder. A worker that never runs one, as most
+/// tests', still works; a person's never does, their agents being in sandboxes.
+fn bridges_unusable() -> Result<Option<anyhow::Error>> {
+    if vendetta_base::settings::person::is_person() {
+        return Ok(None);
+    }
+    let directory = vendetta_harness::native::directory()?;
+    Ok(vendetta_harness::native::check_directory(&directory).err())
+}
+
 pub(crate) fn run(
     paths: &Paths,
     config_path: Option<PathBuf>,
     startup_id: Option<String>,
 ) -> Result<()> {
-    // A native bridge's helper could bind no socket under a longer one; a
-    // worker that never runs one, as most tests', still works.
-    if let Err(error) =
-        vendetta_harness::native::check_directory(&vendetta_harness::native::directory()?)
-    {
+    if let Some(error) = bridges_unusable()? {
         eprintln!("{error:#}");
     }
     crate::plugins::install::first_party::warn_unusable_programs("the worker");

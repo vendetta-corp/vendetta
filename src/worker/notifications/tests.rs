@@ -1668,3 +1668,26 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
     assert!(!router.route(told(9_000, 1), &mut awaiting));
     assert!(awaiting.quiet_ended.is_empty());
 }
+
+#[test]
+fn a_state_folder_too_long_for_bridges_is_said_to_the_admin_and_never_to_a_person() {
+    // As deep as a person's is, under the admin's.
+    let unusable = |config: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("config/vendetta");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("config.toml"), config).unwrap();
+        let instance = vendetta_instance::Instance::new("bridges");
+        instance.remove_var("VENDETTA_CONFIG");
+        instance.set_var("XDG_CONFIG_HOME", temp.path().join("config"));
+        instance.set_var(
+            "XDG_STATE_HOME",
+            "/home/somebody/.local/state/vendetta/people/ana/state",
+        );
+        instance.run(|| bridges_unusable().unwrap().is_some())
+    };
+    assert!(unusable(""));
+    assert!(!unusable(
+        "[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n"
+    ));
+}
