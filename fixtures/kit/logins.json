@@ -32,6 +32,16 @@
         ],
         "default_login": {"provider": "claude", "source": "own"}
       },
+      {
+        "provider": "codex",
+        "models": [],
+        "team": {},
+        "logins": [
+          {"provider": "codex", "source": "own", "label": "Codex · This worker"},
+          {"provider": "codex", "source": "coordinator", "label": "Codex · Coordinator", "missing": "No Codex login on the coordinator: sign in there, or pick another login"}
+        ],
+        "default_login": {"provider": "codex", "source": "coordinator"}
+      },
       {"provider": "opencode", "models": [], "team": {}}
     ],
     "placement": {
@@ -53,6 +63,11 @@
     }
   },
   "rows": [
+    {
+      "place": "", "provider": "codex",
+      "labels": ["Codex on this computer", "Codex on the coordinator (not signed in)"],
+      "denied": false, "reason": null, "selected": "codex/coordinator", "denials": {}
+    },
     {
       "place": "", "provider": "omp",
       "labels": ["Claude on this computer", "Claude on the coordinator", "Codex on this computer (not signed in)", "Codex on the coordinator", "omp's own login"],

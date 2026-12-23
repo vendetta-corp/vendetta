@@ -637,6 +637,19 @@ fn a_login_the_coordinator_says_it_has_none_of_is_this_workers_own() {
         || format!("the config's source is not taken: {}", taken(&worker)),
         || (taken(&worker)["codex"] == "coordinator").then_some(()),
     );
+    // Listed still, and said missing; so is the worker's own.
+    assert_eq!(
+        routed(&worker),
+        (
+            codex("coordinator"),
+            all.map(str::to_owned).to_vec(),
+            vec![
+                "No Codex login here or on the coordinator: sign in on one of them".to_owned(),
+                "No Codex login on the coordinator: sign in there, or pick another login"
+                    .to_owned(),
+            ],
+        )
+    );
     std::fs::write(worker.0.config(), config).unwrap();
     wait(
         || "the config's source stayed".into(),

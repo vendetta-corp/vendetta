@@ -406,10 +406,15 @@ impl Plugin for Routed {
         }))
         .unwrap()
     }
+    /// No Codex login of its own; on the coordinator's it cannot tell.
     fn signed_out(
         &self,
-        _: &vendetta_harness::wire::ModelsRequest,
+        request: &vendetta_harness::wire::ModelsRequest,
     ) -> Vec<vendetta_protocol::LoginProvider> {
+        let routed = |entry: &String| entry.contains("codex=coordinator");
+        if request.environment.iter().any(routed) {
+            return Vec::new();
+        }
         vec![vendetta_protocol::LoginProvider::Codex]
     }
 }

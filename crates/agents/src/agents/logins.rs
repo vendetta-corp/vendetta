@@ -111,7 +111,8 @@ pub fn default_taken(provider: &str) -> Taken {
 
 /// The sources a start of `provider` may take for `login` here: native's
 /// and a sandbox's only their default; else its own, and the
-/// coordinator's while it serves one.
+/// coordinator's while it serves one, or where it is named and the
+/// coordinator has none: never swapped, it is said [`missing`].
 pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
     sources_while(provider, login, coordinator_gives)
 }
@@ -135,7 +136,8 @@ fn sources_while(
         return vec![default];
     }
     let mut sources = vec![Login::Own];
-    if coordinator(login) {
+    let named = default == Login::Coordinator && !coordinator_has(login);
+    if coordinator(login) || named {
         sources.push(Login::Coordinator);
     }
     sources
@@ -157,14 +159,23 @@ pub fn label(provider: &str, login: LoginProvider, source: Login) -> String {
     format!("{} · {from}", login.label())
 }
 
-/// Why a start of `provider` on this worker's own `login` has none to run
-/// on, where the coordinator said it has none either; nothing while the
-/// harness cannot tell.
+/// Why a start of `provider` on `login` from `source` has none to run on:
+/// the coordinator's while it has none; this worker's own where the
+/// coordinator said it has none either, and nothing while the harness
+/// cannot tell.
 fn missing(provider: &str, login: LoginProvider, source: Login) -> Option<String> {
-    let none = source == Login::Own
-        && login != LoginProvider::Native
-        && !vendetta_base::settings::sandboxes::inside()
-        && crate::agents::above::above().coordinator_has(login) == Some(false)
+    if login == LoginProvider::Native || vendetta_base::settings::sandboxes::inside() {
+        return None;
+    }
+    if source == Login::Coordinator {
+        return (!coordinator_has(login)).then(|| {
+            format!(
+                "No {} login on the coordinator: sign in there, or pick another login",
+                login.label()
+            )
+        });
+    }
+    let none = crate::agents::above::above().coordinator_has(login) == Some(false)
         && crate::agents::harnesses::signed_out(provider, login);
     none.then(|| {
         format!(
