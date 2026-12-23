@@ -1194,6 +1194,26 @@ fn a_held_message_stops_waiting_once_it_went() {
 }
 
 #[test]
+fn a_message_no_longer_followed_stops_waiting() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    // One more than the router follows: the first is let go of.
+    for sequence in 1..=257 {
+        router.follow_prompt(
+            &destination,
+            &format!("owner-message-{sequence}"),
+            &json!({"prompt": format!("prompt-{sequence}"), "delivery": "waiting"}),
+        );
+    }
+    assert_eq!(last_delivery(&harness, 1), None);
+    for sequence in [2, 257] {
+        assert_eq!(
+            last_delivery(&harness, sequence),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+    }
+}
+
+#[test]
 fn a_held_message_refused_or_discarded_stops_waiting() {
     let fates = [false, true].map(|discarded| {
         let (_directory, harness, mut router, destination) = card_chat();
