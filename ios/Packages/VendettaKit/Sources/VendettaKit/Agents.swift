@@ -3,7 +3,7 @@ import Foundation
 /// A conversation from Vendetta's activity history: live agents and exited
 /// ones that can be resumed.
 public struct HistoryEntry: Equatable, Sendable, Identifiable {
-    /// A handle valid until the server lists history again.
+    /// Its `conversation_key`, which `resume` takes.
     public var id: String
     public var title: String
     public var provider: String

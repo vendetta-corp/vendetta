@@ -74,7 +74,7 @@ export function parseProjects(value: unknown): ProjectSession[] {
 
 /** One live or exited conversation from the TUI's activity history. */
 export interface HistoryEntry {
-  /** A handle valid until the server lists history again. */
+  /** Its `conversation_key`, which `resume` takes. */
   id: string;
   provider: string;
   project: string;

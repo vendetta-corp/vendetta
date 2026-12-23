@@ -2672,7 +2672,7 @@ public struct WireLinkedChat: Codable, Equatable, Sendable {
 
 /// A conversation from Vendetta's activity history.
 public struct WireHistoryEntry: Codable, Equatable, Sendable {
-	/// A handle valid until the server lists history again.
+	/// Its `conversation_key`, which `resume` takes.
 	public let id: String
 	public let title: String
 	public let provider: String
@@ -3107,7 +3107,7 @@ public struct WireTodoProgress: Codable, Equatable, Sendable {
 }
 
 public struct WireOverviewAgent: Codable, Equatable, Sendable {
-	/// An ended conversation's history handle, which `resume` takes.
+	/// An ended conversation's `conversation_key`, which `resume` takes.
 	public let id: String
 	public let title: String
 	public let provider: String

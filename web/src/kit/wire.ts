@@ -1726,7 +1726,7 @@ export interface LinkedChat {
 
 /** A conversation from Vendetta's activity history. */
 export interface HistoryEntry {
-	/** A handle valid until the server lists history again. */
+	/** Its `conversation_key`, which `resume` takes. */
 	id: string;
 	title: string;
 	provider: string;
@@ -2024,7 +2024,7 @@ export interface TodoProgress {
 }
 
 export interface OverviewAgent {
-	/** An ended conversation's history handle, which `resume` takes. */
+	/** An ended conversation's `conversation_key`, which `resume` takes. */
 	id: string;
 	title: string;
 	provider: string;
