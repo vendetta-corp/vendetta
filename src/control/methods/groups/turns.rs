@@ -350,7 +350,10 @@ impl Control {
             }
             Ok(None) => {}
             // What became of it is known all the same.
-            Err(error) => eprintln!("Group turns: an answer was not saved: {error:#}"),
+            Err(error) => {
+                eprintln!("Group turns: an answer was not saved: {error:#}");
+                self.watch_stops();
+            }
         }
         Ok(answer)
     }

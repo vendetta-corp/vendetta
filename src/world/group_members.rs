@@ -160,6 +160,28 @@ fn a_turn_is_sent_once_whatever_becomes_of_its_answer() {
     let late = start(&key, 1, 9, "Too late");
     assert_eq!(ask(&team.worker, &late), unsent);
 
+    // One that was taken is, though the worker could not save that.
+    let records = team.worker.agents_dir().join("records");
+    std::fs::remove_file(&records).unwrap();
+    let unsaved = start(&key, 1, 3, "And the tests?");
+    let lock = team.worker.state().join("group-members.lock");
+    let aside = lock.with_extension("old");
+    let answer = std::thread::scope(|scope| {
+        let call = scope.spawn(|| ask(&team.worker, &unsaved));
+        wait("its prompt arrives", || group_prompts(agent).len() == 2);
+        std::fs::rename(&lock, &aside).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        let text = unsaved.text.as_deref().unwrap();
+        team.worker.record(&agent.session, "user", text);
+        call.join().unwrap()
+    });
+    assert!(answer.taken, "{answer:?}");
+    std::fs::remove_dir(&lock).unwrap();
+    std::fs::rename(&aside, &lock).unwrap();
+    std::fs::write(&records, "").unwrap();
+    assert!(ask(&team.worker, &unsaved).not_confirmed);
+    assert_eq!(group_prompts(agent).len(), 2, "never sent again");
+
     // The next goes to a worker that stopped between its record and its
     // answer: what became of it only the transcript says, so not again.
     team.set("api", json!({"state": "idle", "detail": "Done"}));
@@ -188,7 +210,8 @@ fn a_turn_is_sent_once_whatever_becomes_of_its_answer() {
     assert_eq!(ask(&team.worker, &first), answers[0]);
     let unknown = ask(&team.worker, &second);
     assert!(unknown.not_confirmed && !unknown.taken, "{unknown:?}");
-    assert_eq!(group_prompts(team.agent("api")), [first.text.unwrap()]);
+    let sent = [first.text.unwrap(), unsaved.text.unwrap()];
+    assert_eq!(group_prompts(team.agent("api")), sent);
 }
 
 #[test]
@@ -419,8 +442,12 @@ fn a_stop_ends_its_own_turn_and_one_not_seen_yet_never_starts() {
     // Looked at again, so a wait on the stop's own looks at the card.
     assert!(!ask(&team.worker, &stop(&key, 1, 2)).over);
     assert!(!interrupted.exists());
+    // Refused once, in a turn that shows nothing new: told again.
+    let deaf = team.worker.agents_dir().join("deaf");
+    std::fs::write(&deaf, "").unwrap();
     team.set("api", json!({"state": "running", "detail": "Working"}));
     wait("the turn is interrupted", || interrupted.exists());
+    assert!(!deaf.exists());
     wait("its turn is over", || team.state("api") == "idle");
 
     // Only what it left in the background runs: over, and that goes on.

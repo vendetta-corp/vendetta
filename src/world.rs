@@ -1120,6 +1120,11 @@ pub(crate) fn agent_main() {
                 }
                 response["submitted"] = json!(true);
             }
+            // With `deaf`, not the first time.
+            Some("interrupt") if std::fs::remove_file(dir.join("deaf")).is_ok() => {
+                response["ok"] = json!(false);
+                response["error"] = json!("busy");
+            }
             Some("interrupt") => {
                 write_status(&status, json!({"state": "idle", "detail": "Interrupted"}));
                 std::fs::write(dir.join(format!("interrupted-{pid}")), "").unwrap();

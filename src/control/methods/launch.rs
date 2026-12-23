@@ -983,6 +983,17 @@ mod tests {
     };
 
     #[test]
+    fn an_agent_that_did_not_start_again_is_not_waited_for() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let socket = dir.path().join("no-tmux");
+        let host = vendetta_agents::terminals::terminal::open(Some(socket)).unwrap();
+        let entry = crate::test_support::exited_entry(dir.path());
+        Control::new(host).resume_now(&entry, "gone").unwrap_err();
+        assert!(!vendetta_agents::agents::restarts::is_coming("gone", false));
+    }
+
+    #[test]
     fn a_relayed_harness_call_never_carries_a_tools_call() {
         for request in [
             Request::ToolsImport(ImportRequest::Remove {
