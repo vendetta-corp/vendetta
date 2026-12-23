@@ -201,6 +201,11 @@ impl GroupTurn {
         self.unsettled = Some((Instant::now(), before + 1));
     }
 
+    /// A read ended before the transcript did: the next goes on soon, and settles nothing before.
+    fn read_on(&mut self) {
+        self.unsettled = Some((Instant::now(), 1));
+    }
+
     /// Notes that its turn is over, once a read since its agent stopped left it open. One not
     /// seen at work may only be about to start, unless it is still idle at the next read.
     fn note_stop(&mut self) {

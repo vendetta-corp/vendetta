@@ -1544,7 +1544,7 @@ fn listed(listing: &[Value], text: &str, kind: &str) -> Value {
 fn final_reference(record: &str) -> Value {
     json!({
         "provider": "claude", "session_id": "s", "conversation": "c", "path": "/t",
-        "record_id": record, "digest": "d", "offset": 0, "device": 0, "inode": 0
+        "record_id": record, "digest": "d", "offset": 0
     })
 }
 
