@@ -239,9 +239,10 @@ starts the same job now; `--wait` waits for it to end. The job:
 While a sandbox is recreated, the apps and the chooser show it as updating, and sends to
 it are refused until it runs. An SSH host gets only the layers it does not have.
 
-A sandbox still on an image whose link this install no longer speaks reads unreachable,
-`protocol mismatch` in `vendetta sandbox status`, until `update-all` moves it; meanwhile
-your worker tries it again every 30 seconds.
+A sandbox on an image whose link your worker does not speak reads unreachable,
+`protocol mismatch` in `vendetta sandbox status`: on an older image until `update-all`
+moves it, on a newer one until your worker runs as new an install (`vendetta notify stop`,
+then `vendetta notify start`). Meanwhile your worker tries it again every 30 seconds.
 
 ## Your Claude login
 
@@ -463,6 +464,7 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   the project, starts the sandbox.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse
   input until it is back. Nothing is queued. A message, launch or stop already on its way
-  when the link drops waits for the next link, up to about three minutes, and is done once.
+  when the link drops waits for the next link, up to a minute, and is done once; past that,
+  whether it was done is unknown, and what you sent it from says so.
   Its Claude and git reach your proxies only through the link: requests in flight when it
   drops fail, and Claude and git retry as they would on any network error.

@@ -45,5 +45,5 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 - One link per sandbox: `vendetta sandbox-report` inside, through the runtime's Engine API socket (no CLI process per sandbox) or else `exec_command`; JSON lines on `crates/link`'s envelope, the host dialing.
 - Each proxied connection is a pipe joined on the host to the socket of that name only, never a path the sandbox names.
 - Any change to the lines or to channel/pipe numbering bumps `LINK_PROTOCOL`.
-- Commands go through `Link::command`, asked again over the next link when one is cut; reads through `Link::call`. A loop with a heartbeat calls inside `Heartbeat::step`.
+- Commands go through `Links::command`, asked again over the next link when one is cut; reads through `Link::call`, as does what a loop sets again itself (`set_team_updates`, `set_declared`, `tools_report`): asked again, an old value could undo a newer one. A loop with a heartbeat calls inside `Heartbeat::step`.
 - Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a refused connection's token and backs off.
