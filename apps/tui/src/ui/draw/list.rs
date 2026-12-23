@@ -572,13 +572,17 @@ impl App {
                     // One agent's place, folder, and branch, in the folder
                     // column where the title leaves room: the title keeps up
                     // to that column, the folder gives way first (#381).
+                    let natural = Line::from(title(usize::from(room))).width();
+                    // The place takes what the title leaves, half the row at least.
+                    let place_room = usize::from(room)
+                        .saturating_sub(natural + 2)
+                        .max(usize::from(room) / 2);
                     let place = self
-                        .row_place(row, usize::from(room) / 2)
+                        .row_place(row, place_room)
                         .map(|place| format!("{place} · "));
                     let detail =
                         self.row_folder_branch(row)
                             .map_or_else(String::new, |(cwd, branch)| {
-                                let natural = Line::from(title(usize::from(room))).width();
                                 let keep = natural
                                     .min(usize::from(label_width).saturating_sub(badges_width));
                                 let lead = place.as_deref().unwrap_or_default();

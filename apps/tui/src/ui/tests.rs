@@ -5423,10 +5423,10 @@ fn an_agent_row_leads_its_folder_with_where_it_runs_on_a_fleet() {
 #[test]
 fn a_sandbox_on_another_host_is_searched_by_it_and_says_whole_why_it_is_not_running() {
     let mut app = App::new(tree());
-    let mut value = sandbox_value(170, "idle", "stopped");
+    let mut value = sandbox_value(170, "idle", "unavailable");
     let host = "rack-2-east-basement-node-a";
     value["sandbox"]["host"] = host.into();
-    value["sandbox"]["reason"] = format!("{host} ran out of memory and stopped it").into();
+    value["sandbox"]["reason"] = format!("{host} has no room for it").into();
     let mut listed = vec![value];
     let sandboxes = crate::sandboxes_ui::assign(&mut listed);
     app.unplaced = place_agents(&mut Vec::new(), &listed);
@@ -5452,7 +5452,62 @@ fn a_sandbox_on_another_host_is_searched_by_it_and_says_whole_why_it_is_not_runn
         .unwrap();
     let screen = rendered(&mut app, 160, 36);
     let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("stopped it"), "{screen}");
+    assert!(words.contains(" not running on rack-2-east-"), "{screen}");
+    assert!(words.contains("has no room for it"), "{screen}");
+}
+
+/// A stopped sandbox's conversations have ended: the preview says why it
+/// stopped, and that opening one starts it again. One that can't run is not
+/// started from there.
+#[test]
+fn an_ended_conversation_says_why_its_sandbox_stopped_and_what_starts_it_again() {
+    for (state, reads, starts) in [
+        (
+            "stopped",
+            "sandbox project stopped on lab · out of memory",
+            true,
+        ),
+        (
+            "unreachable",
+            "sandbox project unreachable on lab · out of memory",
+            false,
+        ),
+        ("running", "", false),
+    ] {
+        let mut app = App::new(tree());
+        let mut ended = sandbox_value(160, "idle", state);
+        ended["id"] = "history-1".into();
+        ended["exited"] = true.into();
+        ended["tab"] = "0: Agents".into();
+        for field in ["boot", "server", "tmux_session", "process_start"] {
+            ended[field] = "".into();
+        }
+        ended["sandbox"]["host"] = "lab".into();
+        ended["sandbox"]["reason"] = "out of memory".into();
+        let mut recorded = vec![ended];
+        let sandboxes = crate::sandboxes_ui::assign(&mut recorded);
+        app.teams = Teams::listed(&[], &recorded);
+        app.teams.sandboxes = sandboxes;
+        let mut entry: vendetta_protocol::history::Entry =
+            serde_json::from_value(recorded[0].clone()).unwrap();
+        entry.exited = true;
+        app.update_history(vec![entry]);
+        app.focus = Focus::History;
+        app.rebuild();
+        let screen = rendered(&mut app, 200, 36);
+        assert!(screen.contains("Sandbox task 160"), "{screen}");
+        assert!(screen.contains(reads), "{state}: {screen}");
+        for (query, found) in [("lab", 1), ("garage", 0)] {
+            app.query = query.into();
+            app.rebuild();
+            assert_eq!(app.history_rows.len(), found, "{query}");
+        }
+        assert_eq!(
+            screen.contains("starts it again"),
+            starts,
+            "{state}: {screen}"
+        );
+    }
 }
 
 #[test]

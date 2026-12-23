@@ -703,7 +703,8 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("mac · macOS · can't start: git.example.dev did not")
+        text.contains("mac · can't start ")
+            && text.contains("Can't start here: git.example.dev did not answer")
             && text.contains("none on mac"),
         "{text}"
     );
@@ -864,7 +865,7 @@ fn the_review_names_a_sandbox_projects_sandbox_and_its_box() {
     let mut on_host = dialog("groceries").with_draft("Buy milk".into());
     assert_eq!(
         on_host.review("Claude", "Enter"),
-        "Starts Claude in the sandbox groceries on the host lab, shown in the project's Agents window, then sends it your first message. Enter confirms."
+        "Starts Claude in the sandbox groceries on lab, shown in the project's Agents window, then sends it your first message. Enter confirms."
     );
     // The folder is the sandbox's clone, which the worker chooses: none needed here.
     on_host.cwd = "/nonexistent-vendetta-groceries".into();
@@ -879,7 +880,7 @@ fn the_review_names_a_sandbox_projects_sandbox_and_its_box() {
     }]);
     assert_eq!(
         manager.review("Claude", "Enter"),
-        "Starts Claude in the sandbox groceries on the host lab as a manager of 1 agent, shown in the project's Agents window, then sends it its brief: the manager instructions, its team, and your request. Enter confirms."
+        "Starts Claude in the sandbox groceries on lab as a manager of 1 agent, shown in the project's Agents window, then sends it its brief: the manager instructions, its team, and your request. Enter confirms."
     );
     // Any other project starts here, and a host folder must exist.
     let mut host = dialog("shop");
@@ -920,7 +921,7 @@ fn the_review_names_the_place_and_the_sandbox_and_box_it_is() {
         .with_sandboxes(sandboxes);
     assert_eq!(
         dialog.review("Claude", "Enter"),
-        "Starts Claude in its checkout in the sandbox shop on the host pi, shown in the project's Agents window. Enter confirms."
+        "Starts Claude in its checkout in the sandbox shop on pi, shown in the project's Agents window. Enter confirms."
     );
     // A place that is no sandbox reads as before.
     dialog.field = at(&dialog, Input::Place);
@@ -1004,12 +1005,12 @@ fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
         "reason": "worker_unreachable: Not linked to the coordinator now"}));
     assert_eq!(
         place_words(&edge, edge.on.as_deref(), false),
-        "edge · Linux · can't start: Not linked to the coordinator now"
+        "edge · can't start"
     );
     let bare = choice(serde_json::json!({"place": "edge", "reason": "worker_unreachable"}));
     assert_eq!(
         place_words(&bare, bare.on.as_deref(), false),
-        "edge · can't start: That host does not answer now"
+        "edge · can't start"
     );
 }
 
@@ -1021,7 +1022,7 @@ fn a_sandbox_reads_as_one_never_as_a_host() {
     );
     assert_eq!(
         place_words(&fresh, fresh.on.as_deref(), false),
-        "new sandbox on this host · Linux · clones it there"
+        "new sandbox on this host · made first, with its own clone"
     );
     let made = choice(
         serde_json::json!({"place": "mac/shop", "kind": "sandbox", "on": "mac",
@@ -1401,7 +1402,7 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     );
     let text = shown(&dialog);
     assert!(
-        text.contains("sandbox repo on this host · Linux · can't start: No longe")
+        text.contains("sandbox repo on this host · can't start")
             && text.contains("Sandbox repo is no longer listed")
             && !text.contains("Login"),
         "{text}"
@@ -1429,8 +1430,7 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     dialog.relist(&unlinked, None);
     let text = shown(&dialog);
     assert!(
-        text.contains("mac · macOS · can't start: Not reachable now")
-            && text.contains("mac is unreachable"),
+        text.contains("mac · can't start") && text.contains("mac is unreachable"),
         "{text}"
     );
 }

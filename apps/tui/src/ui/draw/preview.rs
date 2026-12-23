@@ -61,13 +61,17 @@ impl App {
             .flatten();
         // Where a sandbox agent runs wraps, so its host and the reason show whole.
         let header = match (self.selected_hostless(), &sandbox) {
-            (Some(agent), Some(sandbox)) => Some(
-                Paragraph::new(self.sandbox_header(agent, sandbox))
-                    .wrap(Wrap { trim: false })
-                    .style(Style::default().fg(BLUE)),
-            ),
-            _ => None,
-        };
+            (Some(agent), Some(sandbox)) => {
+                let title = agent.title.as_str();
+                Some(self.sandbox_header(title, agent.provider.as_str(), agent.pid, sandbox))
+            }
+            _ => self.ended_header(),
+        }
+        .map(|words| {
+            Paragraph::new(words)
+                .wrap(Wrap { trim: false })
+                .style(Style::default().fg(BLUE))
+        });
         let height = header
             .as_ref()
             .map_or(2, |header| header.line_count(inner.width).clamp(2, 6));
@@ -207,34 +211,77 @@ impl App {
         }
     }
 
-    /// A sandbox agent's title, then where it runs and, while its sandbox does
-    /// not, the state that is in and why.
-    fn sandbox_header(&self, agent: &Agent, sandbox: &crate::sandboxes_ui::SandboxAgent) -> String {
-        let state = match (&sandbox.shared, sandbox.state) {
-            // The sharer's Vendetta, not the sandbox, is what does not answer.
-            (Some(shared), _) if shared.state == vendetta_protocol::SharedState::Unreachable => {
-                format!(" · {}'s Vendetta is not reachable", shared.by)
-            }
-            (_, vendetta_protocol::SandboxState::Running) => String::new(),
-            (_, down) => {
-                let word = vendetta_kit::place::sandbox_word(down).unwrap_or_default();
-                match &sandbox.reason {
-                    Some(reason) => format!(" · {word}: {reason}"),
-                    None => format!(" · {word}"),
-                }
-            }
+    /// The same of an ended conversation whose sandbox does not run, and that
+    /// opening it starts a stopped one.
+    fn ended_header(&self) -> Option<String> {
+        let entry = self.selected_entry().filter(|entry| entry.exited)?;
+        let sandbox = self
+            .sandbox(entry.pid)
+            .filter(|sandbox| sandbox.state != vendetta_protocol::SandboxState::Running)?;
+        let words = self.sandbox_header(&entry.title, &entry.provider, entry.pid, sandbox);
+        Some(match sandbox.state {
+            vendetta_protocol::SandboxState::Stopped => format!(
+                "{words}\n{} starts it again",
+                self.config.keys.label(Action::Confirm)
+            ),
+            _ => words,
+        })
+    }
+
+    /// A sandbox agent's title, then where it runs in the words of its row and,
+    /// while its sandbox does not, why.
+    fn sandbox_header(
+        &self,
+        title: &str,
+        provider: &str,
+        pid: u32,
+        sandbox: &crate::sandboxes_ui::SandboxAgent,
+    ) -> String {
+        let (host, name, on) = self.place_names(pid);
+        // The sharer's Vendetta, not the sandbox, is what does not answer.
+        let sharer = sandbox
+            .shared
+            .as_ref()
+            .filter(|shared| shared.state == vendetta_protocol::SharedState::Unreachable);
+        let facts = vendetta_kit::place::Facts {
+            host,
+            sandbox: name,
+            sandbox_state: match sharer {
+                Some(_) => vendetta_protocol::SandboxState::Running,
+                None => sandbox.state,
+            },
+            sandbox_host: on,
+            ..Default::default()
+        };
+        let place: Vec<String> = vendetta_kit::place::line(&facts)
+            .into_iter()
+            .map(|part| match part.kind {
+                vendetta_kit::place::PartOf::Sandbox => format!("sandbox {}", part.text),
+                _ => part.text,
+            })
+            .collect();
+        let why = match sharer {
+            Some(shared) => Some(format!("{}'s Vendetta is not reachable", shared.by)),
+            None => sandbox
+                .reason
+                .clone()
+                .filter(|_| sandbox.state != vendetta_protocol::SandboxState::Running),
         };
         clean(&format!(
-            "{}{}\n{} {}{state}",
-            if agent.title.is_empty() {
-                crate::harnesses::name(agent.provider.as_str())
+            "{}{}\n{} {}{}",
+            if title.is_empty() {
+                crate::harnesses::name(provider)
             } else {
-                agent.title.clone()
+                title.to_owned()
             },
             share_line(sandbox, &self.icons),
             self.icons.get(Icon::Sandbox),
-            self.place_of(agent.pid)
-                .map_or_else(|| sandbox.place(), |full| format!("on {full}")),
+            if place.is_empty() {
+                sandbox.place()
+            } else {
+                format!("on {}", place.join(" · "))
+            },
+            why.map_or_else(String::new, |why| format!(" · {why}")),
         ))
     }
 }

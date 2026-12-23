@@ -86,7 +86,11 @@ impl Project {
             "running" => None,
             "absent" => Some("not created"),
             "" => Some("unknown"),
-            other => Some(other),
+            other => match vendetta_kit::place::sandbox_state(other) {
+                // A word newer than this kit's.
+                SandboxState::Unreachable => Some(other),
+                known => vendetta_kit::place::sandbox_word(known),
+            },
         }
     }
 
@@ -100,7 +104,7 @@ impl Project {
             let left = room.saturating_sub(words.chars().count() + lead.len());
             if left >= host.chars().count().min(9) {
                 words.push_str(lead);
-                words.push_str(&vendetta_kit::place::cut_middle(host, left));
+                words.push_str(&vendetta_kit::place_fit::computer(host, left));
             }
         }
         (!words.is_empty()).then_some(words)
@@ -109,7 +113,7 @@ impl Project {
     /// Where it runs, as the launch review says it.
     pub(crate) fn place(&self) -> String {
         match &self.on_host {
-            Some(on) => format!("the sandbox {} on the host {on}", self.name),
+            Some(on) => format!("the sandbox {} on {on}", self.name),
             None => format!("the sandbox {} on this host", self.name),
         }
     }
@@ -704,7 +708,7 @@ mod tests {
             stopped.words(80).unwrap(),
             "stopped on rack-2-east-basement-node-a"
         );
-        assert_eq!(stopped.words(24).unwrap(), "stopped on rack-2…node-a");
+        assert_eq!(stopped.words(24).unwrap(), "stopped on rack…-node-a");
         assert_eq!(stopped.words(15).unwrap(), "stopped");
         assert_eq!(on("running", Some("lab")).words(6).unwrap(), "on lab");
         assert_eq!(on("running", None).words(80), None);

@@ -136,10 +136,9 @@ impl Dialog {
             let sandbox = choice.kind == Some(PlaceKind::Sandbox);
             // The host's window shows this worker's sandboxes only.
             let shown = sandbox && choice.on.is_none();
-            let on = match self.computer(&choice) {
-                Some(on) => format!("the host {on}"),
-                None => "this host".to_owned(),
-            };
+            let on = self
+                .computer(&choice)
+                .unwrap_or_else(|| "this host".to_owned());
             let place = &choice.place;
             let words = match (sandbox, choice.checkout.is_some()) {
                 (true, true) => {

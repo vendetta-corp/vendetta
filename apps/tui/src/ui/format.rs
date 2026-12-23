@@ -194,16 +194,13 @@ pub(in crate::ui) fn sandbox_typing(keys: &crate::keys::Keys) -> String {
 pub(in crate::ui) use crate::dialog::SANDBOX;
 
 /// The icon a sandbox agent shows in place of its state while its sandbox
-/// cannot be reached: stopped, or unreachable (its link or runtime down).
+/// takes nothing: stopped, on its way, or its link or runtime down.
 pub(in crate::ui) fn sandbox_state(sandbox: &crate::sandboxes_ui::SandboxAgent) -> Option<Icon> {
     match sandbox.state {
         vendetta_protocol::SandboxState::Running => None,
-        vendetta_protocol::SandboxState::Stopped | vendetta_protocol::SandboxState::Updating => {
-            Some(Icon::Stopped)
-        }
-        vendetta_protocol::SandboxState::Starting => Some(Icon::Clock),
-        vendetta_protocol::SandboxState::Unreachable
-        | vendetta_protocol::SandboxState::Unavailable => Some(Icon::Unreachable),
+        vendetta_protocol::SandboxState::Stopped => Some(Icon::Stopped),
+        state if vendetta_kit::place::on_its_way(state) => Some(Icon::Clock),
+        _ => Some(Icon::Unreachable),
     }
 }
 

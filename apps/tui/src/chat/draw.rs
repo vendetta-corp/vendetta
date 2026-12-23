@@ -412,7 +412,10 @@ impl ChatView {
             Constraint::Length(composer_height),
         ])
         .areas(area);
-        frame.render_widget(Paragraph::new(self.header(&topic, icons, now)), header);
+        frame.render_widget(
+            Paragraph::new(self.header(&topic, icons, now, header.width)),
+            header,
+        );
         self.draw_transcript(frame, body, &topic, now);
         self.draw_find_and_menu(frame, body);
         if !queue.is_empty() {
@@ -539,7 +542,13 @@ impl ChatView {
         lines
     }
 
-    pub(super) fn header(&self, topic: &Topic, icons: &IconSet, now: i64) -> Line<'static> {
+    pub(super) fn header(
+        &self,
+        topic: &Topic,
+        icons: &IconSet,
+        now: i64,
+        width: u16,
+    ) -> Line<'static> {
         let state = list::shown(self.model.state_of(topic));
         let glyph = state.map_or(icons.get(Icon::Exited), |s| s.icon(icons));
         let mut spans = vec![
@@ -581,11 +590,37 @@ impl ChatView {
                 None => w.name.clone(),
             }
         });
-        let place: Vec<&str> = [project, worker.as_deref()]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect();
+        let on = topic
+            .sandbox
+            .as_ref()
+            .and_then(|s| s.host.clone().zip(Some(s)));
+        let place: Vec<String> = match on {
+            // A sandbox on another computer: both, as a row has them.
+            Some((on, sandbox)) => {
+                let used = Line::from(spans.clone()).width() + 2;
+                vendetta_kit::place_fit::fit(&vendetta_kit::place_fit::Fit {
+                    parts: vendetta_kit::place::line(&vendetta_kit::place::Facts {
+                        host: worker,
+                        sandbox: Some(sandbox.name.clone()),
+                        sandbox_state: sandbox.state,
+                        sandbox_host: Some(on),
+                        project: project.map(str::to_owned),
+                        ..Default::default()
+                    }),
+                    room: usize::from(width).saturating_sub(used) as f64,
+                    between: " · ".into(),
+                    ..Default::default()
+                })
+                .into_iter()
+                .map(|part| part.text)
+                .collect()
+            }
+            None => [project.map(str::to_owned), worker]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect(),
+        };
         if !place.is_empty() {
             spans.push(Span::styled(
                 format!("  {}", place.join(" · ")),

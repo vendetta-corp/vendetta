@@ -62,6 +62,33 @@ fn the_list_shows_the_master_then_each_project_with_its_chats() {
     assert!(rows.contains(&"0 t2".to_owned()));
 }
 
+/// A chat whose sandbox is on another computer names both, as its row does; the
+/// project goes before either name is cut. One without stays its project's.
+#[test]
+fn a_chat_names_the_computer_of_a_sandbox_elsewhere_before_its_project() {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    frames[0]["topics"][1]["state"] = json!("idle");
+    let header = |frames: &[Value], width: u16| {
+        let view = view(frames);
+        let topic = view.model.chat.state.topics["t1"].clone();
+        let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+        view.header(&topic, &icons, 0, width).to_string()
+    };
+    assert!(header(&frames, 200).ends_with("  vendetta"));
+    let topic = &mut frames[0]["topics"][1];
+    topic["worker"] = json!({"id": "00112233aabbccdd", "name": "desk"});
+    topic["sandbox"] = json!({"name": "groceries", "state": "unavailable", "host": "rack-2-east-basement-node-a",
+        "reason": "it has no room for it"});
+    let whole = "desk · groceries not running on rack-2-east-basement-node-a";
+    let long = header(&frames, 200);
+    assert!(long.ends_with(&format!("{whole} · vendetta")), "{long}");
+    let used = long.chars().count() - " · vendetta".chars().count();
+    assert!(header(&frames, used as u16).ends_with(whole));
+    let short = header(&frames, used as u16 - 6);
+    assert!(short.ends_with("-node-a"), "{short}");
+    assert!(short.contains("desk · groce… not running on "), "{short}");
+}
+
 #[test]
 fn search_filters_by_title_and_enter_opens_the_first_match() {
     let mut view = view(&fixture("sync.json")[..1]);

@@ -300,8 +300,9 @@ struct PickedPlace {
 }
 
 /// What a place offers a launch, in words: its os and tags, then its
-/// checkout or a clone, unless it starts `by_folder`, or why it cannot start
-/// there. `on` is the computer a sandbox is on, none for this one.
+/// checkout or a clone, unless it starts `by_folder`. One it cannot start on
+/// says only that: the status line says why, whole. `on` is the computer a
+/// sandbox is on, none for this one.
 fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> String {
     let on = on.unwrap_or("this host");
     let sandbox = place.kind == Some(PlaceKind::Sandbox);
@@ -310,18 +311,22 @@ fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> Strin
         (true, None) => format!("new sandbox on {on}"),
         (true, Some(_)) => format!("sandbox {} on {on}", place.place),
     }];
-    if !place.os.is_empty() {
+    if !launch::starts(place, false) {
+        words.push("can't start".into());
+        return words.join(" · ");
+    }
+    // One to be made is always on Linux: the room is for what happens first.
+    let made = !sandbox || place.checkout.is_some();
+    if made && !place.os.is_empty() {
         words.push(vendetta_kit::names::os_name(&place.os));
     }
     if !place.tags.is_empty() {
         words.push(place.tags.join(", "));
     }
-    if !launch::starts(place, false) {
-        let why = launch::status(place, false);
-        words.push(format!("can't start: {}", why.trim_end_matches('.')));
-    } else if !by_folder {
+    if !by_folder {
         words.push(match &place.checkout {
             Some(path) => path.clone(),
+            None if sandbox => "made first, with its own clone".into(),
             None => "clones it there".into(),
         });
     }

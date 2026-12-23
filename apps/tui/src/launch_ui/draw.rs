@@ -24,6 +24,9 @@ impl Dialog {
                 words
             }
         });
+        let refused = self
+            .place()
+            .is_some_and(|(_, choice)| !launch::starts(&choice, false));
         let here = self.here_instead();
         let elsewhere = self.elsewhere().map(|(_, choice)| {
             let at = if choice.kind == Some(PlaceKind::Sandbox) {
@@ -32,7 +35,13 @@ impl Dialog {
                 format!("on {}", choice.place)
             };
             if !launch::starts(&choice, false) {
-                return format!("none {at}");
+                // One not made has no folder to speak of.
+                let made = choice.checkout.is_some() || choice.kind != Some(PlaceKind::Sandbox);
+                return if made {
+                    format!("none {at}")
+                } else {
+                    String::new()
+                };
             }
             let checkout = choice.checkout.as_deref().unwrap_or("a new clone");
             match self.subdir() {
@@ -109,7 +118,7 @@ impl Dialog {
                     dialog::Field::fixed("Project", "Chats · or type a project")
                 }
                 Input::Project => dialog::Field::text("Project", &self.project),
-                Input::Place => dialog::Field::choice("Place", &place),
+                Input::Place => dialog::Field::choice("Place", &place).muted(refused),
                 Input::Folder if elsewhere.is_some() => {
                     dialog::Field::fixed("Folder", elsewhere.as_deref().unwrap_or_default())
                 }
@@ -199,8 +208,8 @@ impl Dialog {
                 self.review(&provider, &keys.label(Action::Confirm)),
                 dialog::Tone::Warn,
             ))
-        } else if form.lost.is_some() || self.project_gone() {
-            // Said at once: it went away with the form open.
+        } else if form.lost.is_some() || self.project_gone() || refused {
+            // Said at once: it went away with the form open, or can't start.
             form.refused
                 .clone()
                 .map(|refused| (refused, dialog::Tone::Bad))

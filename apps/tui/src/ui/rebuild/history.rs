@@ -155,8 +155,9 @@ impl App {
                     .find(|pane| entry.matches_pane(pane))
                     .map_or(entry.project.as_str(), |pane| pane.session_name.as_str());
                 let text = format!(
-                    "{} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {}",
                     self.history_label(entry, false),
+                    self.place_of(entry.pid).unwrap_or_default(),
                     session,
                     entry.pane,
                     entry.provider,
