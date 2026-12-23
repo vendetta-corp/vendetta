@@ -784,17 +784,17 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
     }
     repository(&projects.join("bibliothèque"));
     // One of the clone's worktrees is the clone's to say, one of the shop's the shop's.
+    let outside = tempfile::tempdir().unwrap();
     let trees = [
         (&world.clone, projects.join("tree")),
         (&shop, world.chats().join("shop-tree")),
-        (&shop, world.repo.join("../elsewhere")),
+        (&shop, outside.path().join("tree")),
     ];
     for (of, tree) in &trees {
         let path = tree.display().to_string();
         git(of, &["worktree", "add", "--quiet", "--detach", &path]);
         std::fs::write(tree.join("new"), "").unwrap();
     }
-    let elsewhere = std::fs::canonicalize(&trees[2].1).unwrap();
     for (what, seen) in [("running", true), ("stopped", false)] {
         let beside = world.beside(what);
         let names: Vec<&String> = beside.keys().collect();
@@ -809,7 +809,7 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
         assert_eq!(clone.loose.changes.values().sum::<usize>(), 1, "{what}");
         // Where only the volumes are, it is not.
         if seen {
-            std::fs::rename(&elsewhere, world.repo.join("../away")).unwrap();
+            std::fs::rename(&trees[2].1, outside.path().join("away")).unwrap();
         }
     }
 }
