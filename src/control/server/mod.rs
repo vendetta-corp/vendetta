@@ -18,6 +18,8 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use auth::{agent_ref, caller_agent, tools_caller};
+#[cfg(test)]
+pub(crate) use hub::agent_key;
 pub(crate) use hub::{listing_published, overview_published, published, tasks_published};
 #[cfg(test)]
 pub(crate) use scan::held_events;

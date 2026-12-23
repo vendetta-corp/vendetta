@@ -4,10 +4,20 @@
 use std::collections::VecDeque;
 use vendetta_protocol::rpc::activity::{ACTIVITY_ENTRIES, Activity, ActivityEntry};
 
-#[derive(Default)]
 pub(crate) struct Ring {
     entries: VecDeque<ActivityEntry>,
     seq: u64,
+    began_ms: i64,
+}
+
+impl Default for Ring {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            seq: 0,
+            began_ms: chrono::Utc::now().timestamp_millis(),
+        }
+    }
 }
 
 impl Ring {
@@ -37,6 +47,7 @@ impl Ring {
                 .collect(),
             lost,
             seq: self.seq,
+            began_ms: self.began_ms,
         }
     }
 }
