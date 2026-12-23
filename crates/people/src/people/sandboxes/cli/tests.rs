@@ -474,6 +474,15 @@ fn a_purge_names_what_is_beside_the_clone() {
         ),
         "{refused}"
     );
+    // Where nothing beside the clone would be lost, a fetch is enough.
+    let mut fetched = with(vec![("chats", files(1)), ("~/projects/shop", changes(0))]);
+    fetched.branches = vec!["work".to_owned()];
+    assert_eq!(
+        fetched.nothing("demo").unwrap_err().to_string(),
+        "In demo, 1 branch not fetched (work) would be lost. In demo's chats, 1 file in no \
+         repository goes too. vendetta sandbox fetch demo brings its branches, and only those; \
+         --force deletes it all, ignored files too"
+    );
     // Its worktree elsewhere is as it was while the sandbox ran.
     let unseen = Loose {
         unseen: vec!["/p/shop".into()],

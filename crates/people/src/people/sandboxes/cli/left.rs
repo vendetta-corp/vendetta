@@ -293,12 +293,15 @@ impl Left {
     pub(super) fn nothing(&self, name: &str) -> Result<()> {
         let losses = self.losses(name);
         let none = losses.iter().all(|loss| loss.agreed.is_none());
-        let losses: Vec<String> = losses.into_iter().map(|loss| loss.said).collect();
-        let brings = if self.beside.is_empty() {
-            "its branches, and only those;"
-        } else {
+        // No fetch brings what is beside the clone.
+        let beside = format!("In {name}'s ");
+        let agreed = |loss: &Loss| (loss.agreed.as_ref()).is_some_and(|it| it.starts_with(&beside));
+        let brings = if losses.iter().any(agreed) {
             "its clone's branches, and only those; push the rest from inside it."
+        } else {
+            "its branches, and only those;"
         };
+        let losses: Vec<String> = losses.into_iter().map(|loss| loss.said).collect();
         ensure!(
             none,
             "{}. vendetta sandbox fetch {name} brings {brings} --force deletes it all, ignored \
