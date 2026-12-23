@@ -206,8 +206,9 @@ def main():
             return (name or '').split(' ')[0], effort
 
         def launches():
-            return [json.loads(path.read_text())['command']
-                    for path in state.rglob('conversation-launches/process-*.json')]
+            # What a resume repeats, and what it started with where none is kept.
+            return [saved.get('own') or saved['command'] for saved in
+                    (json.loads(path.read_text()) for path in state.rglob('conversation-launches/process-*.json'))]
 
         assert any('--model=opus' in c and '--effort=high' in c for c in launches()), launches()
         changed = call('set_agent_choice', {'id': found['id'], 'model': 'sonnet', 'effort': 'low'})
