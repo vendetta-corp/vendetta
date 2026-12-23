@@ -21,6 +21,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import chooser_rows  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -404,8 +405,8 @@ while True:
 
         def history_rows():
             capture = tmux('capture-pane', '-p', '-t', chooser)
-            history = capture.split('Activity history', 1)[-1]
-            matches = re.findall(r'([▶?!○·])\s+\S+\s+alpha / (\d+): ([^│]+)', history)
+            history = '\n'.join(chooser_rows.left(capture)).split('Activity history', 1)[-1]
+            matches = re.findall(r'([▶?!○·])\s+\S+\s+alpha / (\d+): (.+)', history)
             return [(icon, f'alpha:{tab} {title.strip()}') for icon, tab, title in matches]
 
         def matches_hud():
