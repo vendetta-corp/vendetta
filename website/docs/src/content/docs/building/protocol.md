@@ -2383,8 +2383,8 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?, master_harness?, master_logins?, plugins_state?}`.
-Every link speaks link protocol 6 or 7 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 7);
-anything outside that range is refused.
+Every link speaks link protocol 6 to 8 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 8);
+anything outside that range is refused, and the worker dials again with the one before.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
 first line is the worker's:
@@ -2404,7 +2404,8 @@ and the worker relinks with backoff (1 to 30 s). A removed worker's link ends wi
 fall back to, and what its Master starts on: `master_harness` and `master_logins`
 (`{defaults, pick?, offered}`, the logins it takes and may take, by source). The coordinator
 picks the Master's worker by them, so the worker says them again whenever its config,
-Sharing or the coordinator's logins change them: `{"master_start": {harness?, logins?}}`.
+Sharing or the coordinator's logins change them: `{"master_start": {harness?, logins?}}`
+(from link protocol 8; an older coordinator hears them in the next `hello`).
 Its plugins (`plugins_state`) it says again the same way.
 
 ### Routing

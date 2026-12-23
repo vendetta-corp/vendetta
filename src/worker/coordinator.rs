@@ -482,7 +482,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut downgrade_to_6 = false;
+        let mut older = false;
         let result = linked(
             LinkContext {
                 path,
@@ -493,7 +493,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut downgrade_to_6,
+            &mut older,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -506,8 +506,10 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if downgrade_to_6 && hello_protocol > LINK_PROTOCOL_MIN {
-            hello_protocol = LINK_PROTOCOL_MIN;
+        if older && hello_protocol > LINK_PROTOCOL_MIN {
+            // The one before, until one it speaks: an older coordinator
+            // still gets what that one has.
+            hello_protocol -= 1;
             fast_retry = true;
             continue;
         }
@@ -558,7 +560,7 @@ struct LinkContext<'a> {
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) -> Result<()> {
+fn linked(ctx: LinkContext<'_>, older: &mut bool, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -605,8 +607,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             (master, negotiated)
         }
         Own::Refused { error } => {
-            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol 6") {
-                *downgrade_to_6 = true;
+            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol ") {
+                *older = true;
             }
             bail!("The coordinator refused this worker: {error}");
         }
@@ -825,8 +827,10 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 }
                 // What its Master starts on, whenever the config, Sharing, or
                 // the coordinator's logins change it. Not before a harness is
-                // there: the default one would be waited for.
-                if vendetta_base::harnesses::launchable().next().is_some()
+                // there: the default one would be waited for. An older
+                // coordinator reads it in the next hello.
+                if negotiated >= 8
+                    && vendetta_base::harnesses::launchable().next().is_some()
                     && let Some(start) = master_start(path)
                     && start != start_told
                 {
