@@ -120,13 +120,11 @@ mutation, except under its request ID (below).
 
 ### Retried commands
 
-`send_message`, `send_image`, `deliver_first`, `cancel_prompt`, `create_agent`,
-`resume_agent`, `interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`,
-`restart_agent`, `delete_agent`, `delete_history`, `rename_agent`, `keep_agents`,
-`mute_agents`, `assign_agents`, `release_agents`, `set_managers`, `set_team_updates`,
-`quiet_schedule`, `answer_agent_question`, `answer_agent_approval`, and
+`send_message`, `send_image`, `deliver_first`, `create_agent`, `resume_agent`,
+`restart_agent`, `interrupt_agent`, `close_agent`, `kill_agent`,
+`answer_agent_question`, `answer_agent_approval`, and
 `answer_agent_dialog` take an optional `request_id`: 1 to 64 bytes, no control
-characters, new for each command (`vendetta_protocol::RETRIED` lists them). The
+characters, new for each command (`vendetta_protocol_rt::RETRIED` lists them). The
 worker saves it, keyed by method and ID, before the command runs, and runs it at
 most once: the same method and ID again answers the first result, or waits up to
 30 s for one still running and then says so. A command running when the worker
@@ -141,8 +139,8 @@ So asking again under the same ID after an uncertain outcome is safe.
 `Client::call_once` makes the ID and, when the call is uncertain, connects once
 more and asks once more under it; only an answer settles it, and an error to the
 re-ask stays uncertain (the first connection's agent handles are unknown to a new
-one). `vendetta agent` and the chat routers use it, and the host does the same for a
-[sandbox](#sandboxes) whose link was cut.
+one). `vendetta agent` and the chat routers use it, and the host does the same for what
+[waits for a sandbox's next link](#refused).
 
 ## Events
 
@@ -1227,21 +1225,25 @@ sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 | Reason | When |
 |---|---|
 | `sandbox_stopped` | A write to an agent of a stopped sandbox (resume and create start it instead). |
-| `sandbox_unreachable` | Any call to a sandbox whose link is down, or one with no time left before it was written. Nothing is queued. |
-| `sandbox_busy` | The sandbox's link is still sending what came before; try again. |
+| `sandbox_unreachable` | Any call to a sandbox whose link is down, or ended before the call was written. Nothing is queued. |
+| `sandbox_busy` | The sandbox's link is still sending what came before, or what its agent was told before still waits for the next link; try again. |
 | `sandbox_unavailable` | The container runtime cannot be used; nothing starts it. |
 | `sandbox_updating` | The sandbox is being made again on a new image; nothing starts it until it runs. |
 | `sandbox_unsupported` | A request over 48 MiB, as with too many large images. What sandboxes do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the sandbox's image lacks; a reusing or
 exact-session schedule; a sandbox manager with host or other sandboxes' members (a host manager's team, which may hold sandbox agents, is the host's: `create_agent`, `assign_agents`, `release_agents`, `set_managers`, `mute_agents`, and `delete_agent` about it are answered there); an agent changing a sandbox's own teams or mutes; a key of one sandbox in a call about another; interactive preview input. |
 
-A [retried command](#retried-commands) whose link is cut is asked again over the next one,
-under a request ID the host makes for it, until the time it may take in all is over, or a
-minute of it without a link: its caller gets the one answer. Its outcome is **uncertain**
-when that time is over, when the sandbox stopped or was removed or its worker restarted
-meanwhile, or when asking again met another error.
-So is any other request already written when a link ends, as for any connection, and it is
-never repeated: a read, which its caller may ask again; a `service_call`; and a write that
-is not a retried command. The host never answers it: it ends the caller's
+What a person can't simply do again waits for the next link when its own is cut: a message
+(`send_message`, `send_image`, `deliver_first`), an answer (`answer_agent_question`,
+`answer_agent_approval`, `answer_agent_dialog`), and a launch (`create_agent`,
+`resume_agent`, `restart_agent`). The host asks it again under a request ID of its own, until
+the time it may take in all is over, or a minute of it without a link: its caller gets the one
+answer, and what is about one agent is asked again in the order it was asked. So give these a
+connection of their own. Its outcome is **uncertain** when that time is over, when the sandbox
+stopped or was removed or its worker restarted meanwhile, or when asking again met another
+error.
+So is, at once, any other request already written when a link ends, as for any connection, and
+it is never repeated: a read, a `service_call`, and every other write, such as a stop. The host
+never answers an uncertain request: it ends the caller's
 whole control connection, so `Client` returns `Uncertain`, as when the worker itself
 goes away. Everything on that connection ends with it: requests sent after it go
 unanswered (treat them as uncertain too), and its handles, subscription, held alerts,
