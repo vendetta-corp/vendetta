@@ -591,12 +591,15 @@ listen = "{relay_socket}"
         paths += [str(owned_worker.control_socket(e)) for e in (env, envs[ana], envs[bo])]
         paths += [str(theirs / 'claude.sock'), str(people.root(ana) / 'targets/sandboxes/chats/claude.sock')]
         assert len(paths) >= 9, paths
-        reached = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
-                                  json.dumps(paths)]).stdout)
+
+        def inside(probed):
+            return json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
+                                   json.dumps(probed)]).stdout)
+
+        # The container serves its socket once the host has told it of the one above.
+        wait(lambda: inside(['/run/vendetta-link/claude/claude.sock']), 'her own Claude socket inside', timeout=60)
+        reached = inside(paths)
         assert reached == [], f'reached from inside: {reached}'
-        mine = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
-                               json.dumps(['/run/vendetta-link/claude/claude.sock'])]).stdout)
-        assert mine == ['/run/vendetta-link/claude/claude.sock'], mine
         served = run([runtime, 'exec', f'vendetta.{ana}.demo', 'ls', '/run/vendetta-link/claude']).stdout.split()
         assert 'claude.sock' in served, served
         print('PASS inside a sandbox: its own proxy socket only; no link, control, or other person\'s socket')
