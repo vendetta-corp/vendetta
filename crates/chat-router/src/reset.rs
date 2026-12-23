@@ -951,6 +951,7 @@ impl Router {
         self.synced_titles.remove(&key);
         self.archived_names.remove(&key);
         self.live_text.remove(&key);
+        self.forget_notices(&destination);
         self.state.update = None;
         self.save()
     }

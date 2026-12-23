@@ -10,7 +10,7 @@ const MENU_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     destination: Destination,
-    id: String,
+    pub(super) id: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -259,6 +259,29 @@ impl Router {
         Ok(())
     }
 
+    /// Whether the session menu, or the question about a first message, with
+    /// this token is open.
+    pub(super) fn session_token_open(&self, token: &str) -> bool {
+        self.session_wizard
+            .as_ref()
+            .is_some_and(|wizard| wizard.token == token)
+            || self.initial_sessions.iter().any(|initial| {
+                let confirmation = initial.confirmation.as_ref();
+                confirmation.is_some_and(|(open, ..)| open == token)
+            })
+    }
+
+    /// Whether `id` is a menu or prompt this router knows it sent.
+    fn known_prompt(&self, id: &str) -> bool {
+        let receipts = self.state.session_receipts.iter();
+        receipts.map(|receipt| &receipt.id).any(|known| known == id)
+            || self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.question_menus.iter().any(|known| known == id))
+    }
+
     fn show_session_wizard(&mut self) -> Result<()> {
         let wizard = self
             .session_wizard
@@ -348,7 +371,7 @@ impl Router {
             let text = "Enter an existing project name or absolute directory path. This is project selection, not an agent prompt.";
             let Some(id) = self.request_reply(&destination, text)? else {
                 // A name sent without replying to it counts too.
-                return self.insist(&destination, text);
+                return self.insist_while(&destination, text, notices::Stands::Session(token));
             };
             self.state.session_receipts.push(Receipt {
                 destination,
@@ -436,18 +459,20 @@ impl Router {
             return Ok(true);
         }
         let active = self.state.session_draft.as_ref() == Some(&update.destination);
+        let confirming = self.initial_sessions.iter().find_map(|initial| {
+            let (token, ..) = initial.confirmation.as_ref()?;
+            (initial.update.destination == update.destination && initial.expires > Instant::now())
+                .then(|| token.clone())
+        });
         if update.authorized
             && update.callback.is_none()
             && !command
-            && self.initial_sessions.iter().any(|initial| {
-                initial.update.destination == update.destination
-                    && initial.confirmation.is_some()
-                    && initial.expires > Instant::now()
-            })
+            && let Some(token) = confirming
         {
-            self.insist(
+            self.insist_while(
                 &update.destination,
                 "Choose Yes or No on the first-message confirmation before sending another prompt.",
+                notices::Stands::Session(token),
             )?;
             return Ok(true);
         }
@@ -585,13 +610,8 @@ impl Router {
         let mut changed = false;
         if let Some(callback) = callback {
             let prefix = format!("w:{}:", wizard.token);
-            // Any copy, when its send was not confirmed: the token is this menu's.
-            if wizard
-                .receipt
-                .as_ref()
-                .is_none_or(|receipt| *receipt == callback.message_id)
-                && let Some(action) = callback.data.strip_prefix(&prefix)
-            {
+            // The token is this view's alone, on whichever copy of it arrived.
+            if let Some(action) = callback.data.strip_prefix(&prefix) {
                 match action {
                     "cancel" => cancel = true,
                     "back" => {
@@ -713,7 +733,11 @@ impl Router {
             && update
                 .reply_to
                 .as_ref()
-                .is_none_or(|id| wizard.text_receipt.as_ref() == Some(id))
+                .is_none_or(|id| match &wizard.text_receipt {
+                    Some(prompt) => prompt == id,
+                    // Its send was not confirmed: a prompt known as no other is it.
+                    None => !self.known_prompt(id),
+                })
             && update.photo.is_none()
             && update.document.is_none()
             && update.reply_document.is_none()
@@ -757,10 +781,12 @@ impl Router {
                 wizard.step = Step::Providers;
                 changed = true;
             } else {
-                self.insist(&update.destination, "Choose one unambiguous existing project name or an existing absolute directory. Nothing was sent to an agent.")?;
+                let stands = notices::Stands::Session(wizard.token.clone());
+                self.insist_while(&update.destination, "Choose one unambiguous existing project name or an existing absolute directory. Nothing was sent to an agent.", stands)?;
             }
         } else {
-            self.insist(&update.destination, "Session selection is active. Use its buttons or Cancel; media and prompts are not sent to any agent.")?;
+            let stands = notices::Stands::Session(wizard.token.clone());
+            self.insist_while(&update.destination, "Session selection is active. Use its buttons or Cancel; media and prompts are not sent to any agent.", stands)?;
         }
         if cancel {
             self.initial_sessions
@@ -1092,16 +1118,10 @@ impl Router {
         }
         let Some(index) = self.initial_sessions.iter().position(|initial| {
             initial.update.destination == update.destination
-                && initial
-                    .confirmation
-                    .as_ref()
-                    .is_some_and(|(token, receipt, _)| {
-                        receipt
-                            .as_ref()
-                            .is_none_or(|receipt| callback.message_id == *receipt)
-                            && (callback.data == format!("i:{token}:yes")
-                                || callback.data == format!("i:{token}:no"))
-                    })
+                && initial.confirmation.as_ref().is_some_and(|(token, ..)| {
+                    callback.data == format!("i:{token}:yes")
+                        || callback.data == format!("i:{token}:no")
+                })
         }) else {
             self.callback_refusal(
                 update,

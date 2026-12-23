@@ -918,6 +918,7 @@ impl Router {
         let key = self.state.topics[newer].conversation_key.clone();
         // What its deleted chat held goes with it; a root binding names its new key.
         if let Some(destination) = self.state.topics[newer].destination.clone() {
+            self.forget_notices(&destination);
             self.state.drop_idle_records(&destination, &key);
             self.state.rekey_launch(&destination, &key, &keep);
         }

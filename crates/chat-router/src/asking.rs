@@ -822,6 +822,7 @@ impl Router {
                         && open.iter().any(|open| open.id == menu.id)
                 });
         self.state.topics[index].approvals = kept;
+        self.approvals_confirmed(index);
         if !closed.is_empty() {
             // Forgotten before the cleanup, which is never retried.
             self.save()?;
@@ -888,13 +889,24 @@ impl Router {
                 break;
             }
         }
-        let key = &agent.conversation_key;
-        self.asked(notices::Ask::Approval, key, message.is_some());
+        if message.is_none() {
+            self.asked(notices::Ask::Approval, &agent.conversation_key, false);
+        }
         let mut menus = self.state.topics[index].approvals.iter_mut();
         if let Some(menu) = menus.find(|menu| menu.id == open.id) {
             menu.message = message;
         }
+        self.approvals_confirmed(index);
         self.save()
+    }
+
+    /// Nothing is shown again once each approval still open is confirmed.
+    fn approvals_confirmed(&mut self, index: usize) {
+        let topic = &self.state.topics[index];
+        if topic.approvals.iter().all(|menu| menu.message.is_some()) {
+            let key = topic.conversation_key.clone();
+            self.asked(notices::Ask::Approval, &key, true);
+        }
     }
 
     /// The card of `open` as its messages, the last holding it, its buttons
@@ -1029,19 +1041,16 @@ impl Router {
             }
         }
         self.young_dialogs.remove(&key);
-        if self.state.topics[index]
-            .dialog
-            .as_ref()
-            .is_some_and(|told| {
-                told.id == open.id
-                    && told.process_key == agent.process_key
-                    && (told.message.is_some() || self.just_asked(notices::Ask::Dialog, &key))
-            })
-        {
-            return Ok(());
+        let told = self.state.topics[index].dialog.as_ref();
+        match told.filter(|told| told.id == open.id && told.process_key == agent.process_key) {
+            Some(told) if told.message.is_some() || self.just_asked(notices::Ask::Dialog, &key) => {
+                return Ok(());
+            }
+            // The same one, whose notice may not have arrived.
+            Some(_) => {}
+            // Another id is not another dialog: what the screen offers is part of it.
+            None => self.settle_dialog(index, vendetta_protocol::Dialog::moved_text)?,
         }
-        // Another id is not another dialog: what the screen offers is part of it.
-        self.settle_dialog(index, vendetta_protocol::Dialog::moved_text)?;
         let destination = self.state.topics[index]
             .destination
             .clone()
@@ -1076,6 +1085,8 @@ impl Router {
         let Some(told) = self.state.topics[index].dialog.take() else {
             return Ok(());
         };
+        let key = self.state.topics[index].conversation_key.clone();
+        self.asked(notices::Ask::Dialog, &key, true);
         self.save()?;
         let Some((destination, message)) = self.state.topics[index]
             .destination
@@ -1124,6 +1135,7 @@ impl Router {
             return Ok(());
         };
         let menu = self.state.topics[index].approvals.remove(at);
+        self.approvals_confirmed(index);
         // One whose send was not confirmed is known by its press.
         let message = menu.message.as_ref().unwrap_or(&callback.message_id);
         let key = self.state.topics[index].conversation_key.clone();
@@ -1299,7 +1311,8 @@ impl Router {
                         || "That text does not match the current reply prompt. Choose Other or Note again; nothing was submitted.".to_owned(),
                         |unfit| format!("{unfit} Nothing was submitted."),
                     );
-                    self.insist(&update.destination, &why)?;
+                    let stands = notices::Stands::Asked(key.clone(), nonce);
+                    self.insist_while(&update.destination, &why, stands)?;
                 }
                 return Ok(true);
             }
@@ -1357,8 +1370,9 @@ impl Router {
                     match self.request_reply(&update.destination, &text)? {
                         Some(id) => id,
                         None => {
-                            self.insist(&update.destination, "Reply to the question itself with your answer: the prompt for it may not have arrived.")?;
-                            return Ok(true);
+                            let stands = notices::Stands::Asked(key.clone(), nonce);
+                            self.insist_while(&update.destination, "Reply to the question itself with your answer: the prompt for it may not have arrived.", stands)?;
+                            menu.clone()
                         }
                     }
                 };

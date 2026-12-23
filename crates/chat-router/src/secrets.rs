@@ -46,6 +46,8 @@ pub(super) struct Secrets {
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
     retry_at: Option<Instant>,
+    /// When a card not known to have arrived is shown again: only that one waits.
+    again_at: Option<Instant>,
 }
 
 impl Secrets {
@@ -118,7 +120,8 @@ impl Router {
             .secret_cards
             .iter()
             .any(|card| card.expires_ms > read_ms && card.expires_ms <= now);
-        if self.secrets.read && !self.secrets.due && !expiring
+        let again = self.secrets.again_at.is_some_and(|at| Instant::now() >= at);
+        if self.secrets.read && !self.secrets.due && !expiring && !again
             || self.secrets.retry_at.is_some_and(|at| Instant::now() < at)
         {
             return;
@@ -134,6 +137,7 @@ impl Router {
             }
         };
         self.secrets.retry_at = None;
+        self.secrets.again_at = None;
         self.secrets.read = true;
         self.secrets.read_ms = now;
         let mut grants = None;
@@ -167,16 +171,13 @@ impl Router {
                 continue;
             }
             let ask = notices::Ask::Secret;
-            if !self.just_asked(ask, &request.id) && self.show_secret(request).is_err() {
-                self.secrets.due = true;
-                self.secrets.retry_at = Some(Instant::now() + RETRY);
-                break;
-            }
-            // Not confirmed: looked at again until it is shown again.
-            if self.just_asked(ask, &request.id) {
-                self.secrets.due = true;
-                self.secrets.retry_at = Some(Instant::now() + RETRY.min(self.again_after));
-            }
+            let failed = !self.just_asked(ask, &request.id) && self.show_secret(request).is_err();
+            let again = if failed {
+                Some(Instant::now() + RETRY)
+            } else {
+                self.again_at(ask, &request.id)
+            };
+            self.secrets.again_at = self.secrets.again_at.into_iter().chain(again).min();
         }
     }
 

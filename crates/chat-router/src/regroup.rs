@@ -201,6 +201,22 @@ impl Router {
         let mut value = serde_json::to_value(&self.state)?;
         regroup(&mut value, from, into, threads);
         self.state = serde_json::from_value(value).context("Regrouped messaging state")?;
+        // What waits in memory follows its chat too.
+        let moved = |destination: &mut Destination| {
+            let chosen = threads.is_none_or(|threads| {
+                let thread = destination.thread.as_ref();
+                thread.is_some_and(|thread| threads.contains(thread))
+            });
+            if chosen && destination.group.as_deref() == Some(from) {
+                destination.group = Some(into.to_owned());
+            }
+        };
+        self.move_owed(moved);
+        for held in self.held_prompts.values_mut() {
+            for update in &mut held.updates {
+                moved(&mut update.destination);
+            }
+        }
         if threads.is_none() {
             self.state
                 .projects

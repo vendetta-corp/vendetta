@@ -337,3 +337,199 @@ fn an_unconfirmed_question_whether_to_delete_deletes_nothing_and_says_so() {
     assert!(router.delete_confirmations.is_empty());
     assert!(!router.state.topics[0].deleted);
 }
+
+/// An insisted notice is on disk as owed before anything else happens.
+#[test]
+fn what_is_owed_is_marked_at_once() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    lose_next(&harness);
+    router.insist(&destination, "Nothing was sent.").unwrap();
+    let saved: Value =
+        serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap()).unwrap();
+    assert_eq!(saved["notices"].as_array().unwrap().len(), 1);
+}
+
+fn grouped() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.groups_projects = true;
+        h.group_state_path = Some(directory.path().join("state.json"));
+        h.agents[0]["project_id"] = json!("one");
+        h.agents[0]["project_name"] = json!("one");
+    }
+    router.tick().unwrap();
+    (directory, harness, router)
+}
+
+/// A chat that moves to another group takes along what it is still to be told,
+/// and what waits there.
+#[test]
+fn what_is_owed_and_what_waits_follow_a_chat_to_another_group() {
+    let (directory, harness, mut router) = grouped();
+    let before = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().agents[0]["state"] = json!("approval");
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "waits", false);
+    router.tick().unwrap();
+    lose_next(&harness);
+    router.insist(&before, "Nothing was sent.").unwrap();
+    {
+        let mut h = harness.lock();
+        h.agents[0]["project_id"] = json!("two");
+        h.agents[0]["project_name"] = json!("two");
+        h.agents[0]["project"] = json!("two");
+    }
+    router.tick().unwrap();
+    let after = router.state.topics[0].destination.clone().unwrap();
+    assert_ne!(before.group, after.group);
+    assert_eq!(router.owed[0].destination, after);
+    assert_eq!(router.state.notices.len(), 1);
+    assert_eq!(router.state.notices[0].destination, after);
+    router.persist().unwrap();
+    harness.lock().agents[0]["state"] = json!("idle");
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1, "{:?}", sent_text(&harness));
+    router.notices_due();
+    router.tick().unwrap();
+    assert_eq!(said(&harness, "Nothing was sent.").len(), 1);
+    assert!(said(&harness, "restarted before").is_empty());
+    drop(router);
+    reopen(&directory, &harness).tick().unwrap();
+}
+
+/// A chat that is gone is told nothing, and its mark keeps nothing from loading.
+#[test]
+fn a_chat_that_is_gone_is_owed_nothing() {
+    let (directory, harness, mut router) = grouped();
+    let gone = router.state.topics[0].destination.clone().unwrap();
+    lose_next(&harness);
+    router.insist(&gone, "Nothing was sent.").unwrap();
+    // As a share that ended takes its chat.
+    harness.lock().agents.clear();
+    router.delete_bound_topic(0, 0).unwrap();
+    router.state.topics.remove(0);
+    assert!(router.owed.is_empty() && router.state.notices.is_empty());
+    router.persist().unwrap();
+    drop(router);
+    // Cut off before that was saved.
+    let path = directory.path().join("state.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    saved["notices"] = json!([{"destination": gone, "chunk": 0}]);
+    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert!(router.state.notices.is_empty());
+    assert!(said(&harness, "restarted before").is_empty());
+}
+
+/// Answered or closed, an approval or dialog has nothing read for it any more,
+/// and one confirmed leaves another's repeat alone.
+#[test]
+fn what_is_settled_is_not_due_again() {
+    for closes in [true, false] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        lose_next(&harness);
+        router.tick().unwrap();
+        let first = harness.lock().approvals[0].clone();
+        let mut second = first.clone();
+        second["id"] = json!("b".repeat(32));
+        harness.lock().approvals = vec![first.clone(), second];
+        let now = harness.lock().agents[0]["updated_ms"].as_i64().unwrap_or(0) + 1;
+        harness.lock().agents[0]["updated_ms"] = json!(now);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().tracked.len(), 1, "the second's card");
+        assert_eq!(router.asks_again.len(), 1, "the first is still to come");
+        if closes {
+            let mut h = harness.lock();
+            h.approvals.clear();
+            h.agents[0]["state"] = json!("idle");
+            h.agents[0]["updated_ms"] = json!(now + 1);
+        } else {
+            let card = lost(&harness);
+            let data = card["reply_markup"]["inline_keyboard"][0][0]["callback_data"].clone();
+            let destination = router.state.topics[0].destination.clone().unwrap();
+            click(&harness, 1, destination, data.as_str().unwrap());
+        }
+        router.tick().unwrap();
+        assert!(router.asks_again.is_empty(), "{closes}");
+    }
+}
+
+/// A note stays one where its prompt is not confirmed: replied to the menu, it
+/// is no answer.
+#[test]
+fn a_note_whose_prompt_is_unconfirmed_is_not_taken_for_the_answer() {
+    let (_directory, harness, mut router) = fixture("input");
+    harness.lock().agents[0]["provider"] = json!("omp");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let menu = harness.lock().tracked.last().unwrap().1.clone();
+    lose_next(&harness);
+    click(
+        &harness,
+        1,
+        destination.clone(),
+        &button(&harness, "Add / edit note"),
+    );
+    router.tick().unwrap();
+    assert_eq!(said(&harness, "Reply to the question itself").len(), 1);
+    let mut note = rich_update(2, destination);
+    note.text = Some("only a note".into());
+    note.reply_to = Some(menu);
+    harness.lock().rich_updates.push(note);
+    router.tick().unwrap();
+    assert!(native_answers(&harness).is_empty());
+    assert!(!router.questions.is_empty());
+}
+
+/// One chat's unconfirmed card holds back no other's.
+#[test]
+fn an_unconfirmed_secret_card_delays_no_other() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.configure_secret_approvals(true);
+    router.tick().unwrap();
+    let request = |id: &str| {
+        let request = secrets::tests::request(id, "Release", "publish", "gh release");
+        let mut request = serde_json::to_value(request).unwrap();
+        request["expires_ms"] = json!(4_000_000_000_000_u64);
+        request
+    };
+    harness.lock().secret_requests = vec![request("r1")];
+    router.secrets.due = true;
+    lose_next(&harness);
+    router.tick().unwrap();
+    assert!(harness.lock().tracked.is_empty());
+    harness.lock().secret_requests.push(request("r2"));
+    router.secrets.due = true;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1, "the second at once");
+}
+
+/// A conversation whose key changes keeps what it is still to be asked and told.
+#[test]
+fn what_is_owed_follows_a_conversation_to_its_new_key() {
+    let (_directory, harness, mut router) = platform_fixture("approval", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let old = router.state.topics[0].conversation_key.clone();
+    lose_next(&harness);
+    let stands = notices::Stands::Approval(old.clone());
+    router
+        .insist_while(&destination, "It waits.", stands)
+        .unwrap();
+    router.asked(notices::Ask::Approval, &old, false);
+    router.rekey_notices(&old, "new");
+    router.state.topics[0].conversation_key = "new".into();
+    router.notices_due();
+    assert!(router.ask_due("new") && !router.ask_due(&old));
+    router.show_owed().unwrap();
+    assert_eq!(said(&harness, "It waits.").len(), 1);
+}

@@ -575,7 +575,9 @@ impl Transport for FakeTransport {
             }
         }
         harness.send_attempts += 1;
-        if harness.fail_send_at == Some(harness.send_attempts) {
+        if harness.fail_send_at == Some(harness.send_attempts)
+            || harness.fail_sends.contains(&harness.send_attempts)
+        {
             harness.lost.push(message.payload.clone());
             bail!("lost delivery receipt");
         }

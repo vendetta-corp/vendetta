@@ -1,14 +1,15 @@
 //! Vendetta's own messages to a chat. One whose send can't be confirmed holds
 //! nothing back and isn't repeated: the delivery log has its line. One that asks
 //! something of the owner (an approval, a question, that their message was not
-//! sent) is shown again until its send is confirmed, or it no longer stands.
+//! sent) is shown again until its send is confirmed, or it no longer stands; a
+//! text is given up after [`TRIES`].
 
 use super::*;
 
 /// How soon what the owner must see is shown again, doubling up to [`MOST`].
 pub(super) const AGAIN: Duration = Duration::from_secs(15);
 const MOST: Duration = Duration::from_secs(15 * 60);
-/// How often a text is shown again before it is given up: about an hour.
+/// How often a text is shown again before it is given up: about 45 minutes.
 const TRIES: u32 = 8;
 const MAX_OWED: usize = 128;
 
@@ -57,12 +58,17 @@ pub(super) enum Stands {
     Question(String),
     /// While something waits for it.
     Waiting(String),
+    /// While this question of it, by its nonce, is open on its card.
+    Asked(String, String),
+    /// While the session menu or the question about a first message with this
+    /// token is open.
+    Session(String),
 }
 
 /// A text the owner must see whose send is not confirmed. Memory only: its
 /// chat's [`NoticeIntent`] says after a restart that there was one.
 pub(super) struct Owed {
-    destination: Destination,
+    pub(super) destination: Destination,
     text: String,
     stands: Stands,
     since: Instant,
@@ -168,30 +174,64 @@ impl Router {
         text: &str,
         stands: Stands,
     ) -> Result<()> {
-        if self.tell(destination, text)? {
-            return Ok(());
+        // Owed before it is sent: its mark stays until it is confirmed, so no
+        // restart in between passes in silence.
+        let same = |one: &Owed| one.destination == *destination && one.text == text;
+        if !self.owed.iter().any(same) {
+            if self.owed.len() >= MAX_OWED {
+                let dropped = self.owed.remove(0);
+                self.unmark_notice(&dropped.destination);
+            }
+            self.owed.push(Owed {
+                destination: destination.clone(),
+                text: text.to_owned(),
+                stands,
+                since: Instant::now(),
+                again: Again::after(0, self.again_after),
+            });
         }
-        self.owe(Owed {
-            destination: destination.clone(),
-            text: text.to_owned(),
-            stands,
-            since: Instant::now(),
-            again: Again::after(0, self.again_after),
-        })
+        let told = self.tell(destination, text);
+        if !matches!(told, Ok(false)) {
+            self.settle_owed(destination, text)?;
+        }
+        told.map(|_| ())
     }
 
-    fn owe(&mut self, owed: Owed) -> Result<()> {
-        let same = |one: &Owed| one.destination == owed.destination && one.text == owed.text;
-        if self.owed.iter().any(same) {
+    /// The text is owed no more.
+    fn settle_owed(&mut self, destination: &Destination, text: &str) -> Result<()> {
+        self.owed
+            .retain(|one| one.destination != *destination || one.text != text);
+        let marks = self.state.notices.len();
+        self.unmark_notice(destination);
+        if self.state.notices.len() == marks {
             return Ok(());
         }
-        if self.owed.len() >= MAX_OWED {
-            let dropped = self.owed.remove(0);
-            self.unmark_notice(&dropped.destination);
-        }
-        self.mark_notice(&owed.destination, 0);
-        self.owed.push(owed);
         self.save()
+    }
+
+    /// Nothing more is said to this chat, which goes.
+    pub(super) fn forget_notices(&mut self, destination: &Destination) {
+        self.owed.retain(|one| one.destination != *destination);
+        self.state
+            .notices
+            .retain(|one| one.destination != *destination);
+    }
+
+    /// What is owed follows its chat, as `moved` gives its new place.
+    pub(super) fn move_owed(&mut self, moved: impl Fn(&mut Destination)) {
+        for one in &mut self.owed {
+            moved(&mut one.destination);
+        }
+    }
+
+    /// Whether the chat is still there to be told.
+    fn reachable(&self, destination: &Destination) -> bool {
+        let mut topics = self.state.topics.iter();
+        let topic = topics.find(|topic| topic.destination.as_ref() == Some(destination));
+        match topic {
+            Some(topic) => !topic.deleted,
+            None => destination.thread.is_none() || !self.transport.capabilities().groups_projects,
+        }
     }
 
     /// Whether the chat was told `text`, as far as is known.
@@ -268,11 +308,7 @@ impl Router {
                 .iter()
                 .find(|topic| topic.conversation_key == *key)
         };
-        let deleted =
-            self.state.topics.iter().any(|topic| {
-                topic.deleted && topic.destination.as_ref() == Some(&owed.destination)
-            });
-        !deleted
+        self.reachable(&owed.destination)
             && match &owed.stands {
                 Stands::Always => true,
                 Stands::Approval(key) => {
@@ -283,6 +319,11 @@ impl Router {
                         && !self.questions.contains_key(key)
                 }
                 Stands::Waiting(key) => self.held_prompts.contains_key(key),
+                Stands::Asked(key, nonce) => self
+                    .questions
+                    .get(key)
+                    .is_some_and(|draft| draft.nonce() == nonce),
+                Stands::Session(token) => self.session_token_open(token),
             }
     }
 
@@ -303,7 +344,9 @@ impl Router {
         for NoticeIntent { destination, .. } in lost {
             let caller = std::panic::Location::caller();
             delivery_diagnostics::notice_unconfirmed(&destination, None, caller);
-            self.insist(&destination, LOST)?;
+            if self.reachable(&destination) {
+                self.insist(&destination, LOST)?;
+            }
         }
         // What was not asked again closed without a word.
         self.asks_again.retain(|_, again| again.at.elapsed() < MOST);
@@ -312,34 +355,36 @@ impl Router {
             .iter()
             .position(|one| one.again.due() || !self.stands(one))
         {
-            let mut one = self.owed.remove(index);
-            if !self.stands(&one) {
-                self.unmark_notice(&one.destination);
-                self.save()?;
+            let one = &self.owed[index];
+            let (destination, text) = (one.destination.clone(), one.text.clone());
+            if !self.stands(one) {
+                self.settle_owed(&destination, &text)?;
                 continue;
             }
-            let text = format!(
-                "From {}, shown again because it may not have arrived:\n\n{}",
+            let again = format!(
+                "From {}, shown again because it may not have arrived:\n\n{text}",
                 ago(one.since.elapsed()),
-                one.text
             );
-            let parts = self.transport.render(&text, Format::Plain)?;
             let agent = match &one.stands {
                 Stands::Approval(key) => self.handles.get(key).cloned(),
                 _ => None,
             };
+            let parts = self.transport.render(&again, Format::Plain)?;
             let said = match agent {
                 Some(agent) => {
-                    self.approval_send(&agent, |router| router.tell_parts(&one.destination, &parts))
+                    self.approval_send(&agent, |router| router.tell_parts(&destination, &parts))
                 }
-                None => self.tell_parts(&one.destination, &parts),
+                None => self.tell_parts(&destination, &parts),
             };
+            // Nothing else was owed or settled meanwhile.
+            let one = &mut self.owed[index];
+            one.again = Again::after(one.again.tries + 1, self.again_after);
+            let given_up = one.again.tries >= TRIES;
+            if matches!(said, Ok(true)) || given_up {
+                self.settle_owed(&destination, &text)?;
+            }
             if matches!(said, Ok(true)) {
                 continue;
-            }
-            one.again = Again::after(one.again.tries + 1, self.again_after);
-            if one.again.tries < TRIES {
-                self.owe(one)?;
             }
             // The rest would likely fail too: at the next tick.
             return said.map(|_| ());
@@ -365,6 +410,12 @@ impl Router {
         self.asks_again
             .get(&(ask, key.to_owned()))
             .is_some_and(|again| !again.due())
+    }
+
+    /// When what asks the owner is shown again, while that is not confirmed.
+    pub(super) fn again_at(&self, ask: Ask, key: &str) -> Option<Instant> {
+        let again = self.asks_again.get(&(ask, key.to_owned()))?;
+        Some(again.at)
     }
 
     /// Whether something the agent of the conversation `key` asks is to be
@@ -396,8 +447,10 @@ impl Router {
             }
         }
         for owed in &mut self.owed {
-            if let Stands::Approval(key) | Stands::Question(key) | Stands::Waiting(key) =
-                &mut owed.stands
+            if let Stands::Approval(key)
+            | Stands::Question(key)
+            | Stands::Waiting(key)
+            | Stands::Asked(key, _) = &mut owed.stands
                 && key == from
             {
                 to.clone_into(key);

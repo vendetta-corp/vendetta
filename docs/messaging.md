@@ -318,7 +318,8 @@ it**:
 - A message of Vendetta's own holds nothing up: the [delivery log](delivery-log.md)
   names it as `notice_unconfirmed`. One you must see, such as an approval, a question,
   or that your message was not sent, is shown again until Telegram or Discord confirms
-  it, so you may get it twice; the buttons of either copy work.
+  it or it no longer applies, so you may get it twice; the buttons of either copy work.
+  A text with nothing to press is given up after about 45 minutes.
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.
