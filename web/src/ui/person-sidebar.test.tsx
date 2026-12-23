@@ -10,7 +10,8 @@ const section = (label: string) => sidebar().querySelector<HTMLElement>(`${SECTI
 
 test("a person's + starts an agent in a shared project at once and in their own through New agent, and the list reads by project", async () => {
   // As a browser that never chose starts, but for what the script sets.
-  await openApp("#/", { prefs: { listBy: '"state"', followProjects: "true", ...PREFS }, before: () => mock("/sharing?on") });
+  const unchosen: Record<string, string> = { listBy: '"state"', followProjects: "true" };
+  await openApp("#/", { prefs: { ...unchosen, ...PREFS }, before: () => mock("/sharing?on") });
   const user = userEvent.setup({ delay: null });
   expect(document.querySelector(ONLINE)).toBeInTheDocument();
   await waitFor(() => expect(section("recipes · Ana")).toBeInTheDocument());
