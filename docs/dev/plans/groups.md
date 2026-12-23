@@ -195,8 +195,9 @@ Fix the server side first.
   and is nothing the harness is known to add, is another prompt: the reply is in the agent's own chat only.
 - Role words stand outside the quoted names, which lose quotes and line breaks. Agents' and people's text is quoted on every line
   break, owner messages for others too; only an owner message to this member stands unquoted.
-- In quoted text an `@` gets a backslash before it, so no harness reads a file for it (one drops a word joiner and reads the file all
-  the same); the backslash is taken off again exactly, and a message is read back from here (4).
+- In quoted text one backslash stands wherever a harness acts on it: before an `@` (a file), behind a `$` that a name follows (Codex loads
+  that skill), and inside the words Claude Code and omp act on (`ultrathink`, `orchestrate`, …); two harnesses drop a word joiner and act all
+  the same. The prompt says so where one stands; they are taken off again exactly, and a message is read back from here (4).
 - A reply to an entry names it by its number, or gives its first line if this member may see it and it is not here.
 - An ask of an agent's says so: "Agent "iOS app" asks you; the owner has not." A new conversation is named from the message, never from
   this header.

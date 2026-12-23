@@ -844,9 +844,11 @@ File of 2: /path/to/file
 ```
 
 The turn's id stands in the first line and every mark and is new each time, so no message
-can hold a mark. A message is quoted line by line, and before each `@` in it stands a
-backslash, so a harness reads no file for it; what the owner asks this member stands as
-written. Undoing both gives the message back exactly. A harness may join several prompts into
+can hold a mark. A message is quoted line by line, and one backslash stands wherever a
+harness would act on it: before each `@` (a file), behind a `$` that a name follows (a
+skill), and behind the first letter of `ultrathink`, `ultracode`, `ultraplan`,
+`ultrareview`, `orchestrate`, `workflowz` and `jevify`, in any case. What the owner asks this
+member stands as written. Undoing both gives the message back exactly. A harness may join several prompts into
 one record: a group's is what stands from its first line to its end and its files' lines. A
 conversation is named from the newest message that asks, never from the first line. Only
 `group_turn_start`, and the worker sending the same prompt again to an agent it restarted,
