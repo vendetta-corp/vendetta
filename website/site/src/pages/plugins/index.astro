@@ -3,7 +3,7 @@ import Base from "../../layouts/Base.astro";
 import Code from "../../components/Code.astro";
 import Arrow from "../../components/Arrow.astro";
 import { docs, SOURCE_URL } from "../../lib/site";
-import { srcset } from "../../lib/media";
+import { getMedia, mediaReady, phoneTakes, srcset } from "../../lib/media";
 import { CATEGORIES, AVAILABILITY, plugins, shots } from "../../lib/plugins";
 import { categoryLooks } from "../../lib/looks";
 // The public index `vendetta plugin search` and the apps read, served beside this page.
@@ -17,11 +17,16 @@ const sections = CATEGORIES.map((category) => ({
   id: category.toLowerCase().replace(/[^a-z]+/g, "-"),
   plugins: plugins.filter((p) => p.category === category).sort((a, b) => a.title.localeCompare(b.title)),
 })).filter((s) => s.plugins.length > 0);
+// A tile's picture: the first of the plugin's captures, a clip's own still before it, that has a
+// light and a dark take; else its first.
 const thumb = (p: (typeof plugins)[number]) => {
-  const m = shots(p, page)[0];
+  const own = shots(p, page);
+  const all = own.flatMap((m) => (mediaReady(`${m.slug}-still`) ? [getMedia(`${m.slug}-still`, page)!, m] : [m]));
+  const m = [...all, ...own.flatMap((m) => phoneTakes(m, page))].find((m) => m.kind === "still" && m.srcLight) ?? own[0];
   if (!m) return undefined;
   const src = m.kind === "still" ? m.src : (m.poster ?? m.src);
-  return { src, srcset: srcset(src), alt: m.alt, phone: m.frame === "phone", iphone: m.surface === "iphone" };
+  const light = m.kind === "still" ? m.srcLight : undefined;
+  return { src, srcset: srcset(src), light: light && (srcset(light) ?? light), phone: m.frame === "phone", iphone: m.surface === "iphone" };
 };
 ---
 <Base title="Plugins: Vendetta" description="Every plugin that ships with Vendetta: what it does, what it needs, and how to install it.">
@@ -49,7 +54,10 @@ const thumb = (p: (typeof plugins)[number]) => {
               <a class="tile" href={`/plugins/${p.slug}`}>
                 <span class:list={["shot", t?.phone && "tall", t?.iphone && "iphone"]}>
                   {t ? (
-                    <img src={t.src} srcset={t.srcset} sizes="(max-width: 760px) 92vw, 380px" alt="" loading="lazy" decoding="async" />
+                    <picture>
+                      {t.light && <source media="(prefers-color-scheme: light)" srcset={t.light} sizes="(max-width: 760px) 92vw, 380px" />}
+                      <img src={t.src} srcset={t.srcset} sizes="(max-width: 760px) 92vw, 380px" alt="" loading="lazy" decoding="async" />
+                    </picture>
                   ) : (
                     <span class="mark" aria-hidden="true">{p.group?.mode === "always" ? <><span class="dim"># in every install</span></> : <><span class="dim">$</span> {p.group ? `vendetta plugin install ${p.group.name}` : `open "Vendetta Dictation.app"`}<span class="cur" /></>}</span>
                   )}
