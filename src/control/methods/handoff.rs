@@ -33,6 +33,14 @@ pub(super) enum Handoff {
     NotSent(String),
 }
 
+/// Why a send was refused, for the owner: a guard names its reason by a code.
+fn in_words(why: String) -> String {
+    match serde_json::from_value::<InputBlockReason>(json!(why)) {
+        Ok(reason) => reason.message().into(),
+        Err(_) => why,
+    }
+}
+
 /// Ends a hold in `held.json` when its thread ends, however it ends.
 struct Ended(u64);
 
@@ -557,7 +565,7 @@ impl Control {
                     let ready = self.taking_input((&at.0, &at.1), &process, &mut key);
                     held::rekey(hold, &key);
                     match ready {
-                        Some(id) => break send(&mut self, &key, &id).err(),
+                        Some(id) => break send(&mut self, &key, &id).err().map(in_words),
                         None if Instant::now() < deadline => {
                             thread::sleep(vendetta_protocol::scaled(NEW_CHECK));
                         }
@@ -903,6 +911,21 @@ impl Control {
                 return done(FirstOutcome::Waiting, Some(reason), conversation);
             }
             thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_message_not_sent_says_why_in_words() {
+        let words = in_words("terminal_prompt".into());
+        assert_eq!(words, InputBlockReason::TerminalPrompt.message());
+        // Words already, or a refusal that carries its own.
+        for why in ["The agent exited before it took input", "declared: stopped"] {
+            assert_eq!(in_words(why.into()), why);
         }
     }
 }
