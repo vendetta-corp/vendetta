@@ -395,12 +395,15 @@ listen = "{relay_socket}"
         assert ssh_tree() == before, 'the test changed ~/.ssh'
         print('PASS nothing was written to ~/.ssh')
     finally:
+        left = {}
         reaper.end_ssh_masters(short)
         if remote is not None:
-            names = remote.podman('ps', '-a', '--format', '{{.Names}}', check=False).stdout.split()
-            for owned in names:
-                if owned.startswith(prefix):
-                    remote.podman('rm', '--force', owned, check=False)
+            # Its storage goes below, after which Podman no longer knows a container it left running.
+            store = remote.root / 'podman'
+            said = remote.podman('rm', '--all', '--force', '--time', '0', check=False)
+            left = podman_pause.outlasting(store)
+            if left:
+                remote.podman('unshare', 'kill', '-9', *[str(pid) for pids in left.values() for pid in pids], check=False)
             remote.podman('volume', 'prune', '--force', check=False)
             remote.podman('rmi', '--all', '--force', check=False)
             remote.stop()
@@ -419,6 +422,7 @@ listen = "{relay_socket}"
                 print(f'Kept {folder}')
             else:
                 shutil.rmtree(folder, ignore_errors=True)
+        assert not left, f'containers podman rm left running, now killed: {left}\n{said.stdout}{said.stderr}'
 
 
 if __name__ == '__main__':
