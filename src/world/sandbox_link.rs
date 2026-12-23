@@ -9,8 +9,8 @@
 //! - a message or a launch whose link is cut runs once, whether or not it
 //!   had arrived and its caller is still there, and any other command ends
 //!   with its link;
-//! - one that no link brings back in time is uncertain, and never holds up
-//!   the project files' loop past its heartbeat.
+//! - one that no link brings back in time is uncertain, sooner for the chooser,
+//!   and never holds up the project files' loop past its heartbeat.
 
 use super::sandbox::{At, Host, PREFIX};
 use super::wait;
@@ -152,7 +152,10 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         "host",
         &[NAME],
         "",
-        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+        &[
+            ("VENDETTA_TEST_LINK_REFRESH_MS", "200"),
+            ("VENDETTA_TEST_CHOOSER_LINKLESS_MS", "300"),
+        ],
     );
     host.create(NAME);
     let container = format!("{PREFIX}{NAME}");
@@ -228,6 +231,23 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         typed.contains("caller gone.")
     });
 
+    // The chooser's open box holds its keys: its call gives up sooner.
+    let chooser = host.worker.run(|| {
+        let socket = vendetta_protocol_rt::socket_path().unwrap();
+        vendetta_protocol_rt::Client::connect(&socket, "chooser").unwrap()
+    });
+    let listed = chooser.call("list_agents", json!({})).unwrap();
+    let agents = listed["agents"].as_array().unwrap();
+    let agent = agents.iter().find(|a| a["conversation_key"] == *prompted);
+    let params = json!({"id": agent.unwrap()["id"], "text": "from the chooser."});
+    host.boxes.cut(&container, "send_message", At::Good);
+    let asked = std::time::Instant::now();
+    let error = chooser.call("send_message", params).unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert!(asked.elapsed() < std::time::Duration::from_secs(15));
+    host.boxes.relink(&container);
+    wait("the link back", || state(&host)["state"] == "running");
+
     // A close ends with its link, though it ran.
     let other = &idle[1]["conversation_key"];
     host.boxes.cut(&container, "close_agent", At::Answer);
@@ -241,6 +261,9 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         "the other agent alone",
         || matches!(&host.agents(NAME)[..], [left] if left["conversation_key"] == *prompted),
     );
+    typed = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(typed.matches("caller gone.").count(), 1, "{typed}");
+    assert_eq!(typed.matches("from the chooser.").count(), 0, "{typed}");
 }
 
 const FILE: &str = r#"

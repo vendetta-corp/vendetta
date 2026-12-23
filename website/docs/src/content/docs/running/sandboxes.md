@@ -494,7 +494,8 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   the project, starts the sandbox.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse
   input until it is back. Nothing is queued. A message or a launch already on its way when the
-  link drops waits for the next link, up to a minute, and is done once; past that, and at once
+  link drops waits for the next link, up to a minute (15 seconds from the chooser, which says so
+  in the open box), and is done once; past that, and at once
   for anything else, such as an answer or a stop, whether it was done is unknown, and what you
   sent it from says so.
   Its Claude and git reach your proxies only through the link: requests in flight when it

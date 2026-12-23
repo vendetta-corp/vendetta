@@ -1243,7 +1243,8 @@ exact-session schedule; a sandbox manager with host or other sandboxes' members 
 
 A message (`send_message`, `send_image`, `deliver_first`) or a launch (`create_agent`) waits
 for the next link when its own is cut. The host asks it again under a request ID of its own,
-until the time it may take in all is over, or a minute of it without a link: its caller gets
+until the time it may take in all is over, or a minute of it without a link (15 seconds for the
+connection that said hello as `chooser`, which holds its keys meanwhile): its caller gets
 the one answer, and messages to one agent are asked again in the order they were asked. It goes
 on when its caller is gone. So give these a connection of their own. Its outcome is
 **uncertain** when that time is over, when the sandbox stopped or was removed or its worker

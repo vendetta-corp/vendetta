@@ -29,6 +29,4 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 tmux fixtures give each project its own `git init` folder and start other sessions outside every repository: a session in this checkout would join its record. `tests/tmux_jump.py` covers the snapshot (`VENDETTA_TEST_CHOOSER_READ_MS` holds back the first read), the selected row, and Ctrl+K. `VENDETTA_TEST_CHOOSER_AGENTS_MS` holds back each agents listing, as a loaded host answers (`tests/tmux_teams.py`).

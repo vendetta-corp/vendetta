@@ -689,7 +689,7 @@ fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable(
         .call("teams", json!({}), Duration::from_secs(1))
         .unwrap_err();
     assert!(
-        format!("{error:#}").contains("sandbox_unreachable: m's link is down"),
+        format!("{error:#}").contains("sandbox_unreachable: m is unreachable"),
         "{error:#}"
     );
 }

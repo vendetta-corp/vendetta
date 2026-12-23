@@ -309,13 +309,9 @@ impl Connection {
             };
             return Ok(true);
         }
-        self.stage = Stage::Serving(Box::new(Session::new(
-            peer,
-            coordinator,
-            linked_owner,
-            forget,
-            &context,
-        )?));
+        let mut session = Session::new(peer, coordinator, linked_owner, forget, &context)?;
+        session.chooser = hello.plugin == "chooser";
+        self.stage = Stage::Serving(Box::new(session));
         Ok(true)
     }
 

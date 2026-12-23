@@ -17,6 +17,7 @@ mod tests;
 mod transport;
 
 pub(super) use command::WAITS;
+pub use command::by_chooser;
 pub use conn::{Lease, certain};
 #[cfg(test)]
 pub(crate) use host_calls::host_caller;
@@ -647,7 +648,7 @@ impl Link {
                     .unwrap_or_else(|| "the container runtime cannot be used".into())
             ),
             Some(SandboxState::Running | SandboxState::Unreachable) => {
-                bail!("sandbox_unreachable: {name}'s link is down")
+                bail!("sandbox_unreachable: {name} is unreachable")
             }
             Some(SandboxState::Updating) => bail!(
                 "sandbox_updating: {name} is being updated onto Vendetta's new image; \

@@ -10,6 +10,7 @@ use crate::people::sandboxes::route;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     sync::{Arc, atomic::Ordering},
     thread,
     time::{Duration, Instant},
@@ -32,6 +33,25 @@ fn look() -> Duration {
 /// How long a command waits for links, and for its turn on them, all its waits
 /// together: a host that is gone for longer answers nobody who still listens.
 const LINKLESS: Duration = Duration::from_secs(60);
+/// The same for the chooser, whose open box holds the keys until its answer.
+const CHOOSER_LINKLESS: Duration = Duration::from_secs(15);
+
+thread_local! {
+    static BY_CHOOSER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says whether the chooser asks for what this thread does next.
+pub fn by_chooser(chooser: bool) {
+    BY_CHOOSER.set(chooser);
+}
+
+fn linkless() -> Duration {
+    if BY_CHOOSER.get() {
+        vendetta_protocol::deadline("CHOOSER_LINKLESS", CHOOSER_LINKLESS)
+    } else {
+        vendetta_protocol::deadline("LINKLESS", LINKLESS)
+    }
+}
 
 /// What one command waits for, and how long.
 struct Waits<'a> {
@@ -105,7 +125,7 @@ impl Links {
 
     /// A call of `sandbox`'s worker about `agent`, a key of the sandbox's own.
     /// One of [`WAITS`] whose link is cut is asked again over the next one:
-    /// `timeout` bounds it all, and [`LINKLESS`] what it waits for links. Its
+    /// `timeout` bounds it all, and [`linkless`] what it waits for links. Its
     /// outcome still unknown then is uncertain, as is any error to a second
     /// ask, which may be refused for what the first one did. `find` gives the
     /// agent's handle on a connection, the only one it is good on.
@@ -129,7 +149,7 @@ impl Links {
         let mut params = with_request_id(params)?;
         let mut waits = Waits {
             end: Instant::now() + deadline::within(timeout),
-            linkless: vendetta_protocol::deadline("LINKLESS", LINKLESS),
+            linkless: linkless(),
             turn: agent.map(|agent| Turn::take(self, &link, agent, &lease)),
         };
         deadline::by(waits.end, || {
@@ -503,7 +523,8 @@ mod tests {
     fn a_message_waiting_its_turn_says_that_its_sandbox_stopped_or_is_gone() {
         // SAFETY: nextest runs each test in a process of its own; nothing else reads the environment here.
         unsafe { std::env::set_var("VENDETTA_TEST_LINK_LOOK_MS", "5") };
-        let ends: [(fn(&Linked), &str); 2] = [
+        type End = fn(&Linked);
+        let ends: [(End, &str); 2] = [
             (
                 |linked| linked.state(SandboxState::Stopped),
                 "sandbox_stopped",

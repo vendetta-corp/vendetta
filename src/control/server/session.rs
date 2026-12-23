@@ -63,6 +63,8 @@ pub(super) struct Session {
     pub(super) forget: Option<String>,
     /// The sandbox's reporter: the host's link, acting for the owner.
     pub(super) reporter: bool,
+    /// The chooser's, whose open box holds the keys until it is answered.
+    pub(super) chooser: bool,
     pub(super) registrations: Registrations,
 }
 
@@ -133,6 +135,7 @@ impl Session {
             subscription: None,
             forget,
             reporter,
+            chooser: false,
             registrations: Registrations::default(),
         })
     }
@@ -149,8 +152,10 @@ impl Session {
             subscription,
             forget: _,
             reporter,
+            chooser,
             registrations,
         } = self;
+        vendetta_people::people::sandboxes::link::by_chooser(*chooser);
         let (coordinator, connection, reporter) = (*coordinator, *connection, *reporter);
         let (tmux_socket, hub, supervision, stop) = (
             context.tmux_socket.as_path(),
