@@ -133,7 +133,7 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
             ),
             Pending::Input { sequence }
             | Pending::Interrupt { sequence }
-            | Pending::Terminate { sequence }
+            | Pending::Terminate { sequence, .. }
             | Pending::ConversationReset { sequence, .. } => ensure!(
                 *sequence >= 0 && receipt.destination == topic.destination,
                 "Invalid retired operation receipt"
@@ -185,7 +185,7 @@ pub(super) fn supported(state: &State, topic: &Topic) -> bool {
         Some(
             Pending::Input { sequence }
             | Pending::Interrupt { sequence }
-            | Pending::Terminate { sequence }
+            | Pending::Terminate { sequence, .. }
             | Pending::DeleteTopic { sequence }
             | Pending::ConversationReset { sequence, .. },
         ) => *sequence >= 0 && unclaimed(state, topic),

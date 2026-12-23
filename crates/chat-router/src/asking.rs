@@ -451,10 +451,8 @@ impl Router {
 
     fn hold_behind(&mut self, update: &Incoming, agent: &Agent, until: &str) -> Result<()> {
         let key = agent.conversation_key.clone();
-        let before = self.held_prompts.get(&key).map_or(0, |held| held.len());
-        self.hold_question_input(update, &key, &agent.process_key)?;
-        if self.held_prompts.get(&key).map_or(0, |held| held.len()) == before {
-            return Ok(()); // Refused: the queue is full.
+        if !self.hold_input(update, &key, &agent.process_key, "16 messages already wait for what the agent asks. This one was not sent or held; answer the agent first.")? {
+            return Ok(());
         }
         if !self.show_held(update)? {
             self.notice(

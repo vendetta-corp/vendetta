@@ -88,16 +88,17 @@ What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term
 
 | Provider | Starts without approvals when its table has |
 | --- | --- |
-| Claude Code | `args = ["--dangerously-skip-permissions"]` |
+| Claude Code | `args = ["--dangerously-skip-permissions"]`. It still asks before removals it finds dangerous, unless `env` has `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"`; then even `rm -rf ~` runs, and Claude in Chrome acts on any site in any Chrome connected to your account without asking |
 | Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off Codex's sandbox |
 | omp | `args = ["--approval-mode=yolo"]` |
 | OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }` |
+| agy | `args = ["--dangerously-skip-permissions"]` |
 
-Each launch saves its arguments, and restoring that conversation reuses them. See [Managed agents](/using/agents/#launch-arguments).
+A running agent takes a change when it next restarts or resumes. See [Managed agents](/using/agents/#launch-arguments).
 
 ### In sandboxes
 
-Inside a :term[sandbox], agents run without approvals: Claude runs in bypass mode and nothing asks. The sandbox is the boundary.
+Inside a :term[sandbox], agents run without approvals: the sandbox is the boundary. Claude runs in bypass mode and asks only before removals it finds dangerous. The `args`, `env`, and `command` in your `[harnesses]` never reach a sandbox or a person's agents.
 
 - Every agent in a sandbox runs as the same user and can act as any other agent there.
 - The sandbox gets its clone, three volumes, and its proxy sockets. It gets no Docker socket, no runtime directory, no published ports, and none of your files.

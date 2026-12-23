@@ -316,6 +316,24 @@ impl Router {
         }
     }
 
+    /// After a held message was handed over: neither held again nor still on
+    /// its way, it is settled, so it waits no longer. One on its way settles
+    /// with its receipt.
+    pub(super) fn settle_held(&mut self, key: &str, update: &Incoming) {
+        let again = self.held_prompts.get(key).is_some_and(|held| {
+            held.updates
+                .iter()
+                .any(|held| held.sequence == update.sequence)
+        });
+        if !again
+            && !self.sending_pending_sequence(update.sequence)
+            && !self.spoken_pending(&update.destination)
+            && let Some(message) = update.message_id.as_deref()
+        {
+            self.end_held(&update.destination, message, None);
+        }
+    }
+
     fn forget_held(&mut self, destination: &Destination, message: &str) -> bool {
         let before = self.receipts.held.len();
         self.receipts

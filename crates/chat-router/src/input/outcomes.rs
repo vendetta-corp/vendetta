@@ -194,6 +194,40 @@ impl Router {
         Ok(())
     }
 
+    /// Settles an input whose failure leaves nothing uncertain to look into, and
+    /// tells the owner; false for any other.
+    pub(in super::super) fn release_known(
+        &mut self,
+        update: &Incoming,
+        error: &anyhow::Error,
+    ) -> Result<bool> {
+        // A sandbox refusal reached nothing: what this update claimed is
+        // released, and the owner reads why.
+        if sandboxes::refused(error).is_some() {
+            self.release_refused(update, error)?;
+            return Ok(true);
+        }
+        // A prompt sent whose delivery could not be confirmed: its message
+        // says so, and the chat takes the next one at once.
+        if self.release_unconfirmed(update, error)? {
+            return Ok(true);
+        }
+        // Refused before anything was sent: one agent that cannot be checked
+        // never stops the others.
+        if !super::preflight_refused(error) {
+            return Ok(false);
+        }
+        let cause = error.chain().nth(1).map(ToString::to_string);
+        let _ = self.notice(
+            &update.destination,
+            &match cause {
+                Some(cause) => format!("Nothing was sent: {cause}. Try again."),
+                None => "Nothing was sent. Try again.".to_owned(),
+            },
+        );
+        Ok(true)
+    }
+
     /// Releases the operation this update claimed before the worker refused
     /// it for a project sandbox, and tells the owner the worker's reason.
     pub(in super::super) fn release_refused(
@@ -208,7 +242,7 @@ impl Router {
             }
             match topic.pending {
                 Some(Pending::Input { sequence }) if sequence == update.sequence => input = true,
-                Some(Pending::Interrupt { sequence } | Pending::Terminate { sequence })
+                Some(Pending::Interrupt { sequence } | Pending::Terminate { sequence, .. })
                     if sequence == update.sequence => {}
                 _ => continue,
             }

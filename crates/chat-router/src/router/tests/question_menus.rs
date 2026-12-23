@@ -1725,7 +1725,7 @@ fn a_chat_whose_agent_cannot_be_read_never_holds_back_the_others_messages() {
     for (sequence, (key, process, destination)) in topics.into_iter().enumerate() {
         let mut update = rich_update(sequence as i64 + 1, destination);
         update.text = Some(format!("for {key}"));
-        router.hold_question_input(&update, &key, &process).unwrap();
+        assert!(router.hold_input(&update, &key, &process, "").unwrap());
     }
     for failing in ["live-a", "live-b"] {
         harness.lock().failing_reads = vec![failing.into()];

@@ -1,7 +1,7 @@
 ---
 title: "Master, managers, and teams"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -67,7 +67,7 @@ project chosen goes to Chats.
 ```toml
 [master.start]
 harness = "claude"   # default: your default harness
-arguments = ["--dangerously-skip-permissions"]
+arguments = ["--model=opus"]   # after those of [harnesses.claude]
 # command = [...]    # a launcher of your own, as an argv, instead
 ```
 
@@ -76,7 +76,8 @@ Chats Agents tab, or does nothing if one runs; only one runs at a time. A messag
 Master's chat in the apps, Telegram's root chat, or Discord's `#control` also starts it.
 The Master is always named "Master".
 
-The harness starts it with its own launcher, given `arguments`:
+The harness starts it with its own launcher, given the flags and variables of
+[`[harnesses.NAME]`](/using/agents/#launch-arguments), then `arguments`:
 
 - **Claude.** It runs `claude` with no MCP servers and appends
   `~/.config/vendetta/master-prompt.md` to the system prompt (`install.sh` installs a
