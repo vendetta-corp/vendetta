@@ -311,6 +311,8 @@ it**:
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.
+  In the app, a reply cut off as the app plugin itself ended holds nothing: the chat's
+  history shows it once the plugin is back.
 - An uncertain deletion counts as done.
 - An unconfirmed tool image is skipped at once, so the final answer still arrives.
 - A send the platform refuses is not uncertain: a rate-limited reply waits and is
