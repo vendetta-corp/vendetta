@@ -147,6 +147,7 @@ pub(super) fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
         let prompts = hub.lock().unwrap().prompts.clone();
         let now = prompts.lock().unwrap().revision();
         if vendetta_agents::agents::prompts::refresh(&prompts) || now != added {
+            vendetta_agents::agents::marks::changed();
             hub.lock().unwrap().publish(&Event::Prompts);
         }
         added = now;
@@ -180,6 +181,7 @@ pub(super) fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBo
         if full {
             swept = Some(started);
             fire_alerts(hub);
+            crate::control::methods::agents::release_listings();
             for event in held_events(chrono::Utc::now().timestamp_millis()) {
                 hub.lock().unwrap().publish(&event);
             }

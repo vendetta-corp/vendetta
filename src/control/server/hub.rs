@@ -130,6 +130,28 @@ pub(crate) fn overview_published() -> u64 {
     OVERVIEW_PUBLISHED.load(Ordering::Acquire)
 }
 
+vendetta_instance::instance_local! {
+    /// How many calls wait for an agent to change.
+    static WAITS: AtomicU64 = AtomicU64::new(0);
+}
+
+/// A call that waits for an agent to change: while it is held, the worker
+/// watches the status records, and a change of one makes every scan stale.
+pub(crate) struct Watching(());
+
+impl Watching {
+    pub(crate) fn start() -> Self {
+        WAITS.fetch_add(1, Ordering::AcqRel);
+        Self(())
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        WAITS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl Hub {
     /// An event of this worker's own: its subscribers hear it, and so does
     /// its coordinator's link.
@@ -265,7 +287,9 @@ impl Hub {
     }
 
     pub(super) fn active(&self) -> bool {
-        !self.subscribers.is_empty() || !self.watchers.is_empty()
+        !self.subscribers.is_empty()
+            || !self.watchers.is_empty()
+            || WAITS.load(Ordering::Acquire) > 0
     }
 
     /// Whether a peer process has an active subscription to agent changes

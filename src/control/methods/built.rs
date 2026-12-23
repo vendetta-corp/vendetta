@@ -4,19 +4,17 @@
 
 use super::{Arc, Control, Result, state_generation};
 use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What the listings are made of besides the scan: equal, nothing they show
 /// changed.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Inputs {
     /// Events published that change a listing.
     published: u64,
     /// Calls that change the worker's state.
     state: u64,
-    teams: Arc<vendetta_agents::agents::teams::Teams>,
-    mutes: Arc<vendetta_agents::agents::mutes::Mutes>,
-    kept: Arc<vendetta_agents::agents::kept::Kept>,
+    marks: vendetta_agents::agents::marks::Marks,
     /// The Master's project, which marks its conversations, and the one that
     /// would hold it here had it not moved.
     master: Option<&'static str>,
@@ -28,27 +26,12 @@ impl Inputs {
         Self {
             published: crate::control::server::listing_published(),
             state: state_generation(),
-            teams: vendetta_agents::agents::teams::current(),
-            mutes: vendetta_agents::agents::mutes::current(),
-            kept: vendetta_agents::agents::kept::current(),
+            marks: vendetta_agents::agents::marks::Marks::now(),
             master: control.master_project(),
             moved: vendetta_agents::agents::master_start::moved(control.terminals.socket())
                 .ok()
                 .flatten(),
         }
-    }
-}
-
-impl PartialEq for Inputs {
-    /// Teams, mutes and kept conversations are each replaced whole on a change.
-    fn eq(&self, other: &Self) -> bool {
-        self.published == other.published
-            && self.state == other.state
-            && Arc::ptr_eq(&self.teams, &other.teams)
-            && Arc::ptr_eq(&self.mutes, &other.mutes)
-            && Arc::ptr_eq(&self.kept, &other.kept)
-            && self.master == other.master
-            && self.moved == other.moved
     }
 }
 
@@ -62,6 +45,8 @@ const KEPT: usize = 4;
 
 /// One kind of listing, as last built.
 pub(super) struct Built<T> {
+    /// When what the listing reads from files of its own last changed.
+    written: fn() -> Option<SystemTime>,
     state: Mutex<State<T>>,
     done: Condvar,
 }
@@ -75,14 +60,15 @@ struct State<T> {
 struct Entry<T> {
     scan: u64,
     limit: usize,
-    inputs: Inputs,
-    at: Instant,
+    inputs: (Inputs, Option<SystemTime>),
+    until: Instant,
     listing: Arc<T>,
 }
 
 impl<T> Built<T> {
-    pub(super) const fn new() -> Self {
+    pub(super) const fn new(written: fn() -> Option<SystemTime>) -> Self {
         Self {
+            written,
             state: Mutex::new(State {
                 kept: Vec::new(),
                 building: Vec::new(),
@@ -106,15 +92,14 @@ impl<T> Built<T> {
         if scan == 0 {
             return build(control).map(Arc::new);
         }
-        let lock = || self.state.lock().unwrap_or_else(|p| p.into_inner());
         let deadline = Instant::now() + WAIT;
-        let mut state = lock();
+        let mut state = self.lock();
         let inputs = loop {
-            let inputs = Inputs::now(control);
+            let inputs = (Inputs::now(control), (self.written)());
             if let Some(entry) = state.kept.iter().find(|entry| {
                 entry.scan == scan
                     && entry.limit == limit
-                    && entry.at.elapsed() < fresh
+                    && Instant::now() < entry.until
                     && entry.inputs == inputs
             }) {
                 return Ok(entry.listing.clone());
@@ -133,8 +118,8 @@ impl<T> Built<T> {
         drop(state);
         let _building = Building(self, (scan, limit));
         let listing = Arc::new(build(control)?);
-        if Inputs::now(control) == inputs {
-            let mut state = lock();
+        if (Inputs::now(control), (self.written)()) == inputs {
+            let mut state = self.lock();
             state
                 .kept
                 .retain(|entry| entry.limit != limit && entry.inputs == inputs);
@@ -143,11 +128,22 @@ impl<T> Built<T> {
                 scan,
                 limit,
                 inputs,
-                at: Instant::now(),
+                until: Instant::now() + fresh,
                 listing: listing.clone(),
             });
         }
         Ok(listing)
+    }
+
+    /// Drops the listings too old to answer with.
+    pub(super) fn release(&self) {
+        self.lock()
+            .kept
+            .retain(|entry| Instant::now() < entry.until);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State<T>> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
 
@@ -156,7 +152,7 @@ struct Building<'a, T>(&'a Built<T>, (u64, usize));
 
 impl<T> Drop for Building<'_, T> {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = self.0.lock();
         if let Some(at) = state.building.iter().position(|of| *of == self.1) {
             state.building.swap_remove(at);
         }
@@ -205,13 +201,19 @@ mod tests {
                 .read(|control| control.call(what, json!({})))
                 .unwrap()
         };
-        for what in ["list_agents", "list_history"] {
+        // In what no file or event says at once: a quiet turn of an agent.
+        let quiet = || vendetta_agents::agents::relay::begin_quiet("claude:a", 1);
+        for (what, change) in [
+            ("list_agents", &bump_state_generation as &dyn Fn()),
+            ("list_agents", &quiet),
+            ("list_history", &bump_state_generation),
+        ] {
             list(what);
             let (built, scanned) = (counted(Count::Built(what)), counted(Count::Scanned));
             assert!(built > 0 && scanned > 0);
             list(what);
             assert_eq!(counted(Count::Built(what)), built, "{what} unchanged");
-            bump_state_generation();
+            change();
             list(what);
             assert_eq!(counted(Count::Built(what)), built + 1, "{what} changed");
             assert_eq!(counted(Count::Scanned), scanned, "on one scan");
@@ -226,6 +228,39 @@ mod tests {
         open().read(Control::calling_agent);
         open().read(|control| control.call("list_agents", json!({"local": true})).unwrap());
         assert_eq!(counted(Count::Scanned), scanned);
+    }
+
+    /// A chat left open on an exited agent of another worker asks again and
+    /// again.
+    #[test]
+    fn the_coordinator_asking_for_an_agent_that_ended_scans_nothing() {
+        let (_dir, open) = connections();
+        on_scan(&open);
+        let scanned = counted(Count::Scanned);
+        let ended = vendetta_protocol::process_key(
+            vendetta_ui_common::process::boot_id(),
+            "claude",
+            std::process::id(),
+            "1",
+        );
+        let ask = |mut control: Control| control.read(|control| control.known_agent(&ended));
+        assert!(ask(open().coordinator_link(true)).is_none());
+        assert_eq!(counted(Count::Scanned), scanned);
+        // A sandbox's host asks for a caller that may be newer than the scan.
+        assert!(ask(open()).is_none());
+        assert_eq!(counted(Count::Scanned), scanned + 1);
+    }
+
+    #[test]
+    fn a_listing_too_old_to_answer_with_is_let_go() {
+        let (_dir, open) = connections();
+        let listings = Built::<usize>::new(|| None);
+        let mut control = on_scan(&open);
+        listings.get(&mut control, 0, LONG, |_| Ok(1)).unwrap();
+        let old = listings.get(&mut control, 5, Duration::ZERO, |_| Ok(2));
+        listings.release();
+        assert_eq!(Arc::strong_count(&old.unwrap()), 1);
+        assert_eq!(listings.lock().kept.len(), 1);
     }
 
     #[test]
@@ -250,7 +285,7 @@ mod tests {
     #[test]
     fn connections_that_ask_together_share_one_build() {
         let (_dir, open) = connections();
-        let (listings, builds) = (Built::<usize>::new(), AtomicUsize::new(0));
+        let (listings, builds) = (Built::<usize>::new(|| None), AtomicUsize::new(0));
         let (started, building) = std::sync::mpsc::channel();
         let ask = |mut control: Control, started: Option<std::sync::mpsc::Sender<()>>| {
             *listings
@@ -277,7 +312,7 @@ mod tests {
     #[test]
     fn a_build_that_failed_is_kept_for_no_one() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new();
+        let listings = Built::<usize>::new(|| None);
         let mut control = on_scan(&open);
         let failed = listings.get(&mut control, 0, LONG, |_| anyhow::bail!("no"));
         assert!(failed.is_err());
@@ -289,7 +324,7 @@ mod tests {
     #[test]
     fn a_change_while_it_was_built_makes_it_stale() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new();
+        let listings = Built::<usize>::new(|| None);
         let mut control = on_scan(&open);
         listings
             .get(&mut control, 0, LONG, |_| {

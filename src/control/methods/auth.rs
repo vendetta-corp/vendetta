@@ -607,6 +607,8 @@ impl Control {
     /// The `list_agents` entry whose conversation or process key is `key`:
     /// from the recent scan, else once more from a fresh one, as
     /// [`Self::calling_agent`] looks for an agent that calls as it starts.
+    /// The coordinator names one a listing showed: missed, it is gone, and a
+    /// chat left open on it asks again and again, never for a scan.
     pub(crate) fn known_agent(&mut self, key: &str) -> Option<Value> {
         if key.is_empty() {
             return None;
@@ -628,8 +630,9 @@ impl Control {
             let agents = listing["agents"].as_array_mut()?;
             find(agents).map(|at| agents.swap_remove(at))
         };
-        if let Some(entry) = look(self) {
-            return Some(entry);
+        let found = look(self);
+        if found.is_some() || self.coordinator_link {
+            return found;
         }
         self.forget_scan();
         look(self)

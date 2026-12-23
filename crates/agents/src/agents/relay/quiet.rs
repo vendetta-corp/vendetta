@@ -38,6 +38,13 @@ fn quiet_turns<T>(change: impl FnOnce(&mut HashMap<String, Quiet>) -> T) -> T {
     change(quiet.get_or_insert_with(HashMap::new))
 }
 
+/// `agent`'s turn, if quiet, is no more, which listings show.
+fn drop_turn(quiet: &mut HashMap<String, Quiet>, agent: &str) {
+    if quiet.remove(agent).is_some() {
+        crate::agents::marks::changed();
+    }
+}
+
 /// Whether the turn a team update starts in the manager with these keys
 /// alerts the owner as any reply does: its setting is on and it is not
 /// muted, which always gets a quiet turn.
@@ -81,6 +88,7 @@ fn begin(manager: &str, now_ms: i64, schedule: Option<String>) {
             },
         )
     });
+    crate::agents::marks::changed();
 }
 
 /// Someone prompted `agent`: its turn is no quiet one, unless the prompt is
@@ -93,7 +101,7 @@ pub fn prompted(agent: &str, by_schedule: Option<&str>) {
             .zip(by_schedule)
             .is_some_and(|(marked, sender)| marked == sender);
         if !own {
-            quiet.remove(agent);
+            drop_turn(quiet, agent);
         }
     });
 }
@@ -103,7 +111,7 @@ pub fn prompted(agent: &str, by_schedule: Option<&str>) {
 pub fn end_scheduled_quiet(agent: &str) {
     quiet_turns(|quiet| {
         if quiet.get(agent).is_some_and(|turn| turn.schedule.is_some()) {
-            quiet.remove(agent);
+            drop_turn(quiet, agent);
         }
     });
 }
@@ -111,7 +119,7 @@ pub fn end_scheduled_quiet(agent: &str) {
 /// `agent`'s turn is not quiet: the update did not go out, someone else
 /// prompted it, or it was flagged.
 pub fn end_quiet(agent: &str) {
-    quiet_turns(|quiet| quiet.remove(agent));
+    quiet_turns(|quiet| drop_turn(quiet, agent));
 }
 
 /// Whether `agent`'s current or latest turn is quiet at `now_ms`: a turn a
@@ -132,7 +140,7 @@ pub fn quiet(agent: &str, now_ms: i64) -> bool {
 pub fn flag(agent: &str) -> bool {
     quiet_turns(|quiet| match quiet.get(agent) {
         Some(turn) if !turn.ended => {
-            quiet.remove(agent);
+            drop_turn(quiet, agent);
             true
         }
         _ => false,

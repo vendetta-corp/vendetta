@@ -20,7 +20,7 @@ mod tests;
 pub(crate) use auth::{agent_ref, caller_agent, tools_caller};
 #[cfg(test)]
 pub(crate) use hub::agent_key;
-pub(crate) use hub::{listing_published, overview_published, tasks_published};
+pub(crate) use hub::{Watching, listing_published, overview_published, tasks_published};
 #[cfg(test)]
 pub(crate) use scan::held_events;
 pub(crate) use scan::{agent_scan, held_until};

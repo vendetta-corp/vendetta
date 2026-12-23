@@ -31,16 +31,17 @@ fn waits_end_on_a_state_a_change_or_their_timeout() {
     let result = world
         .call(
             "wait_for_agent",
-            json!({"id": id, "state": "running", "timeout_seconds": 1}),
+            json!({"id": id, "state": "running", "timeout_seconds": 2}),
         )
         .unwrap();
-    // A wait looks several times a second, on a scan of now and then.
-    assert!(scanned() - before <= 2, "{} scans", scanned() - before);
+    // A wait looks five times a second, on scans of now and then: its first,
+    // the watcher's as it begins to watch and at its next pace, and its last.
+    assert!(scanned() - before <= 5, "{} scans", scanned() - before);
     assert_eq!(result["timed_out"], true, "{result}");
     assert_eq!(result["changed"], false, "{result}");
     assert_eq!(result["agent"]["state"], "idle", "{result}");
-    assert!(began.elapsed() >= Duration::from_millis(800));
-    // A change while it waits ends it.
+    assert!(began.elapsed() >= Duration::from_millis(1800));
+    // A change while it waits ends it, in less than a scan is reused for.
     let stop = std::sync::atomic::AtomicBool::new(false);
     let record = vendetta_agents::agents::hooks::directory().join(format!("{}.json", agent.pid));
     let changing = std::thread::scope(|scope| {
@@ -58,7 +59,7 @@ fn waits_end_on_a_state_a_change_or_their_timeout() {
             }
         });
         let result = world
-            .call("wait_for_agent", json!({"id": id, "timeout_seconds": 3}))
+            .call("wait_for_agent", json!({"id": id, "timeout_seconds": 1}))
             .unwrap();
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         result

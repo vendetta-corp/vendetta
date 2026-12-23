@@ -323,6 +323,11 @@ pub fn directory() -> PathBuf {
     crate::agents::hooks::directory().join("history")
 }
 
+/// When a journal was last written, each replaced whole in its folder.
+pub fn written() -> Option<std::time::SystemTime> {
+    fs::metadata(directory()).ok()?.modified().ok()
+}
+
 pub use vendetta_terminal::{server_namespace, server_parts};
 
 /// Whether an agent runs inside a host, and the tmux server it runs in, by

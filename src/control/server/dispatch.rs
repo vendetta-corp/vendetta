@@ -279,8 +279,7 @@ pub(super) fn try_handle(
         })(),
         // The coordinator's link asks for its handle of the agent a relayed
         // call names; in a sandbox, its host's link after a caller its copy
-        // of the agents does not name yet. One the newest scan misses is
-        // looked for again in a fresh one.
+        // of the agents does not name yet.
         "agent_known" => (|| -> Result<Value> {
             ensure!(
                 reporter || control.is_coordinator_link(),

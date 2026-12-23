@@ -36,6 +36,7 @@ pub mod limit_resume;
 pub mod listed;
 pub mod logins;
 pub mod logos;
+pub mod marks;
 pub mod master_start;
 pub(crate) mod model_moves;
 pub mod mutes;

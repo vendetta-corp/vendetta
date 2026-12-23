@@ -95,6 +95,7 @@ pub(super) fn record(key: &str, pid: u32, start: &str) {
         start: start.to_owned(),
         since_ms: now_ms(),
     });
+    super::marks::changed();
 }
 
 /// Since when a Stop is under way of process `key`, while that process still runs.
@@ -108,6 +109,7 @@ pub fn since(key: &str) -> Option<i64> {
         return Some(entry.since_ms);
     }
     pending.remove(key);
+    super::marks::changed();
     None
 }
 
@@ -117,8 +119,9 @@ pub fn forget(key: &str) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_mut()
+        && pending.remove(key).is_some()
     {
-        pending.remove(key);
+        super::marks::changed();
     }
 }
 

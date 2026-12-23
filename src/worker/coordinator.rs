@@ -482,7 +482,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut downgrade_to_6 = false;
+        let mut lower = None;
         let result = linked(
             LinkContext {
                 path,
@@ -493,7 +493,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut downgrade_to_6,
+            &mut lower,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -506,8 +506,8 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if downgrade_to_6 && hello_protocol > LINK_PROTOCOL_MIN {
-            hello_protocol = LINK_PROTOCOL_MIN;
+        if let Some(lower) = lower {
+            hello_protocol = lower;
             fast_retry = true;
             continue;
         }
@@ -555,10 +555,18 @@ struct LinkContext<'a> {
     hooks: &'a Arc<crate::worker::fleet::Hooks>,
 }
 
+/// The link protocol to say hello with after `refusal` of `refused`: one
+/// lower at a time, so the two agree on the newest both speak. None when the
+/// refusal is not of the version, or the coordinator speaks none this does.
+fn lower_protocol(refused: u32, refusal: &str) -> Option<u32> {
+    (refused > LINK_PROTOCOL_MIN && refusal.contains(&format!("link protocol {LINK_PROTOCOL_MIN}")))
+        .then(|| refused - 1)
+}
+
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) -> Result<()> {
+fn linked(ctx: LinkContext<'_>, lower: &mut Option<u32>, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -604,9 +612,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             (master, negotiated)
         }
         Own::Refused { error } => {
-            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol 6") {
-                *downgrade_to_6 = true;
-            }
+            *lower = lower_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
         other => bail!("Unexpected answer: {other:?}"),
@@ -1335,6 +1341,24 @@ fn systemd_user() -> bool {
 mod tests {
     use super::*;
     use vendetta_base::settings::coordinator::{Settings, validate};
+
+    #[test]
+    fn a_refused_hello_comes_down_to_the_newest_version_both_speak() {
+        for newest in LINK_PROTOCOL_MIN..=LINK_PROTOCOL {
+            let mut said = LINK_PROTOCOL;
+            while said > newest {
+                let refusal = format!(
+                    "This coordinator speaks link protocol {LINK_PROTOCOL_MIN}..={newest}, not {said}"
+                );
+                said = lower_protocol(said, &refusal).unwrap();
+            }
+            assert_eq!(said, newest);
+        }
+        let revoked = "Unknown worker or revoked token: join again";
+        assert_eq!(lower_protocol(LINK_PROTOCOL, revoked), None);
+        let newer = "This coordinator speaks link protocol 60..=61, not 6";
+        assert_eq!(lower_protocol(LINK_PROTOCOL_MIN, newer), None);
+    }
 
     #[test]
     fn join_adds_the_table_and_leave_takes_only_it() {

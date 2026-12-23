@@ -305,14 +305,25 @@ impl Control {
     }
 }
 
+vendetta_instance::instance_local! {
+    static AGENTS_BUILT: Built<HostAgents> = Built::new(|| None);
+}
+
+vendetta_instance::instance_local! {
+    static HISTORY_BUILT: Built<Vec<Recorded>> = Built::new(history::written);
+}
+
+/// Lets go of the listings no call is answered with any more.
+pub(crate) fn release_listings() {
+    AGENTS_BUILT.release();
+    HISTORY_BUILT.release();
+}
+
 /// This host's agents on the call's scan, shared by every connection that
 /// asks while nothing about them changed.
 fn host_agents(control: &mut Control) -> Result<Arc<HostAgents>> {
-    vendetta_instance::instance_local! {
-        static BUILT: Built<HostAgents> = Built::new();
-    }
     let (_, panes) = control.snapshot()?;
-    let listed = BUILT.get(control, 0, recent_read(), |control| {
+    let listed = AGENTS_BUILT.get(control, 0, recent_read(), |control| {
         build_agents(control, &panes)
     });
     control.unplaced = Default::default();
@@ -748,15 +759,19 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
         .clone();
     let (_, initial) = control.resolve(&args.id)?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
+    let _watching = crate::control::server::Watching::start();
     loop {
         // A stopping worker answers no wait: it would hold the stop.
         crate::control::server::ensure_serving()?;
-        // On the worker's newest scan, which any change of a status makes
-        // stale, with the process itself checked each time: a scan of its
-        // own five times a second cost a third of a core for each wait.
-        let found = match control.still(&args.id) {
-            Ok(()) => control.resolve_recent(&args.id),
-            Err(_) => control.resolve(&args.id),
+        // On the worker's newest scan, which a changed status record makes
+        // stale while this waits, with the process itself checked each time:
+        // a scan of its own five times a second cost a third of a core for
+        // each wait. The last look is a fresh one.
+        let last = Instant::now() >= deadline;
+        let found = if last || control.still(&args.id).is_err() {
+            control.resolve(&args.id)
+        } else {
+            control.resolve_recent(&args.id)
         };
         let (pane, agent) = match found {
             Ok(value) => value,
@@ -775,7 +790,7 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             || agent.updated_ms != initial.updated_ms
             || agent.session_id != initial.session_id;
         let reached = args.state.map_or(changed, |state| agent.state == state);
-        if reached || Instant::now() >= deadline {
+        if reached || last {
             return Ok(serde_json::to_value(Waited {
                 agent: Some(Control::describe(
                     &args.id,
@@ -1051,10 +1066,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     let unread = history::unread();
     let built = if keys.is_empty() {
-        vendetta_instance::instance_local! {
-            static BUILT: Built<Vec<Recorded>> = Built::new();
-        }
-        BUILT.get(control, limit, HISTORY_REPLY, |control| {
+        HISTORY_BUILT.get(control, limit, HISTORY_REPLY, |control| {
             crate::control::load::count(crate::control::load::Count::Built("list_history"));
             let listed = history::refresh(&panes, &control.unplaced, limit);
             build_history(control, &panes, listed)

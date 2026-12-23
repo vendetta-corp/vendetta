@@ -12,8 +12,11 @@ fn a_relayed_read_asks_for_one_agent_not_all() {
     a.join(&coordinator, "a");
     let b = StandIn::join(&coordinator, "b");
     let key = process_key("boot", "codex", 4242, "77");
-    // Protocol 7: a worker of a build from before `agent_known`.
-    for (protocol, found_by) in [(LINK_PROTOCOL, "agent_known"), (7, "list_agents")] {
+    // The one before: a worker of a build that answers no `agent_known`.
+    for (protocol, found_by) in [
+        (LINK_PROTOCOL, "agent_known"),
+        (LINK_PROTOCOL - 1, "list_agents"),
+    ] {
         let asked = Arc::new(Mutex::new(Vec::<String>::new()));
         let answer: Answer = {
             let (asked, key) = (asked.clone(), key.clone());
@@ -47,7 +50,6 @@ fn a_relayed_read_asks_for_one_agent_not_all() {
                     a.0.call("read_agent_progress", json!({"id": id}))
                         .ok()
                         .filter(|read| read["protocol"] == protocol)?;
-                // A's own clients may list at any time; only this counts here.
                 let asked = asked.lock().unwrap().clone();
                 Some((read, asked))
             },

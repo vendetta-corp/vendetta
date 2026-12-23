@@ -40,7 +40,7 @@ fn excludes(policy: &Policy, project: &str) -> Option<Reason> {
         .then_some(Reason::NotIncluded)
 }
 
-type Stamp = Option<(SystemTime, u64)>;
+pub type Stamp = Option<(SystemTime, u64)>;
 
 /// The configuration file and when it last changed, as far as it tells.
 pub fn stamp() -> Result<(Option<PathBuf>, Stamp), String> {
