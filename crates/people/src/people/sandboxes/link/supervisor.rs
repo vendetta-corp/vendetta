@@ -375,6 +375,11 @@ impl Links {
                 },
             };
             link.set(self, known);
+            // Its image and its link's hello are both known now: once a link.
+            let conn = link.conn.lock().unwrap().clone();
+            if link.live() && conn.is_some_and(|conn| !conn.kept.swap(true, Ordering::AcqRel)) {
+                crate::people::sandboxes::route::keep_harnesses(link);
+            }
         }
     }
 

@@ -433,10 +433,6 @@ pub fn last_reply(process: &str, wait: Duration) -> Option<(String, String)> {
 pub(crate) fn save_history(sandbox: &Sandbox, entries: &[Value]) {
     let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
     let _ = write_cache(&sandbox.history_cache(), &json!({"entries": keep}));
-    let link = crate::people::sandboxes::link::links().and_then(|links| links.get(&sandbox.name));
-    if let Some(link) = link {
-        keep_harnesses(&link);
-    }
 }
 
 /// The harnesses a sandbox's image has, as it said when it last ran.
@@ -451,9 +447,10 @@ fn read_harnesses(sandbox: &Sandbox) -> Option<Harnesses> {
     serde_json::from_slice(&std::fs::read(sandbox.harnesses_cache()).ok()?).ok()
 }
 
-/// Keeps which harnesses running sandbox `link` has, to judge a start by
+/// Keeps which harnesses running sandbox `link` has, once each link
+/// and before a start there goes on, to judge a start by
 /// while it is stopped.
-pub(super) fn keep_harnesses(link: &Link) {
+pub(crate) fn keep_harnesses(link: &Link) {
     let now = Harnesses {
         image: link.known().image,
         ids: link.providers(),

@@ -16,8 +16,8 @@ mod tests;
 
 #[cfg(test)]
 pub(super) use lifecycle::resumed_process;
-pub(crate) use listings::save_history;
 pub use listings::{ENTRY_SERVER, last_reply, listed_as, sandbox_prompts, tags_of};
+pub(crate) use listings::{keep_harnesses, save_history};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
 
 use super::link::{Link, Links};

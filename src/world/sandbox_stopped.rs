@@ -344,6 +344,29 @@ fn a_stopped_sandbox_is_judged_by_the_harnesses_it_last_ran_with() {
     create(&host);
     assert_eq!(host.boxes.starts(), starts, "a refused create started it");
 
+    // Made again on a new image while idle, nothing in its history changed:
+    // what that one has is kept.
+    host.sandbox(Command::Start {
+        name: NAME.into(),
+        person: None,
+    })
+    .unwrap();
+    host.wait_state(NAME, "running");
+    let image = host.rebuild_image();
+    host.sandbox(Command::Recreate {
+        name: NAME.into(),
+        stop: true,
+        person: None,
+    })
+    .unwrap();
+    wait("the host keeps what its new image has", || {
+        kept(&host) == json!({"image": image, "ids": ["fixture"]})
+    });
+    stop(&host);
+    let starts = host.boxes.starts();
+    create(&host);
+    assert_eq!(host.boxes.starts(), starts, "a refused create started it");
+
     // Kept of another image, it says nothing of this one: started to see.
     host.worker.run(|| {
         let path = vendetta_protocol_rt::state_directory()

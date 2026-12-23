@@ -897,6 +897,19 @@ impl Host {
         }
     }
 
+    /// Builds its sandboxes' image again: another id, which each takes when
+    /// it is next made.
+    pub(crate) fn rebuild_image(&self) -> String {
+        let path = self
+            .worker
+            .run(|| vendetta_protocol_rt::state_directory().join("sandboxes/image.json"));
+        let mut image: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let id = self.boxes.record(image["tag"].as_str().unwrap());
+        image["id"] = json!(id);
+        private_file(&path, &image);
+        id
+    }
+
     /// Sandbox `name`'s live agents, as the host lists them.
     pub(crate) fn agents(&self, name: &str) -> Vec<Value> {
         let listed = self.worker.call("list_agents", json!({})).unwrap();
