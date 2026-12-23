@@ -465,9 +465,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - A stopped sandbox's conversations show as exited. Resuming one, or starting an agent in
   the project, starts the sandbox.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse
-  input until it is back. Nothing is queued. A message, an answer or a launch already on its
-  way when the link drops waits for the next link, up to a minute, and is done once; past
-  that, and at once for anything else, such as a stop, whether it was done is unknown, and
-  what you sent it from says so.
+  input until it is back. Nothing is queued. A message or a launch already on its way when the
+  link drops waits for the next link, up to a minute, and is done once; past that, and at once
+  for anything else, such as an answer or a stop, whether it was done is unknown, and what you
+  sent it from says so.
   Its Claude and git reach your proxies only through the link: requests in flight when it
   drops fail, and Claude and git retry as they would on any network error.

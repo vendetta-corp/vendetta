@@ -144,12 +144,12 @@ pane's shell takes the contract's name as `$0`, the argument the core finds pane
 
 ### 7. The link after a cut, every runtime
 
-- A command of the retried list cut after it was sent is asked again under its own `request_id`
-  on the next link, all within its one forward timeout; loops with a heartbeat stay below theirs.
-  The worker inside answers by ID before it looks at handles, so an agent the command ended needs
-  none. A re-ask's error stays uncertain; so does a command whose worker restarted. Every other
-  method says in docs/protocol.md whether a cut leaves it uncertain; `service_call` is never
-  resent.
+- A message or a launch cut after it was sent is asked again under the host's own `request_id` on
+  the next link, in order for each agent, within its one forward timeout and at most a minute
+  without a link; loops with a heartbeat stay below theirs. The worker inside answers by ID before
+  it looks at handles. A re-ask's error stays uncertain; so does a command whose worker restarted.
+  Every other method ends with its link, uncertain at once (docs/protocol.md); `service_call` is
+  never resent.
 - The link's own requests never touch that ledger, which is on disk: a `host_take` with the first
   take's id is answered from memory while the call is held, any other is refused as taken; call
   ids are unique per worker run, and a repeated `host_reply` is ignored.

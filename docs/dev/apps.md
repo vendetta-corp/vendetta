@@ -23,7 +23,6 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 ### Server
 
 - `app_server/watchers.rs`'s `watch_states` shows agents' states at once on each `agents` event, before the router's saved rename (its fsyncs can take seconds). `VENDETTA_ROUTER_TRACE=MS` logs router ticks over MS; `tests/server_bench.py --dir` times state changes on a real disk.
-- What may wait for a sandbox's link (a message, an answer, a launch) goes on a control connection of its own, and launches have call slots of their own (`calls[1]`): the worker answers a connection's calls in turn.
 - A chat's `managers`: the teams watcher's placement, else its agent's listing, else an unbound start's `managed_by`; a new member never shows top-level first.
 - `page_state`: at most 16 followed pages per connection; inotify only while some page is followed; frames never go to the connection whose save it was.
 - Reply videos convert off the router thread, one at a time; a reply never waits for its conversion.

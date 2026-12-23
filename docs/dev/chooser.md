@@ -4,7 +4,7 @@
 
 ## Files
 
-- `apps/tui/src/server.rs`: the worker's control socket. A message, an answer or a launch may wait for a sandbox's link: it goes over `server::dedicated`, off the key thread (`App::wait_for`). The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules: what it needs is a worker method.
+- `apps/tui/src/server.rs`: the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules: what it needs is a worker method.
 - Wording and order the apps also show (search folding, task order and labels, run labels, cron in words) live in `crates/kit`.
 - `[tui]` (`apps/tui/src/config.rs`) is the chooser's alone; the worker ignores it.
 - `apps/tui/src/plugin_page.rs`: the generic [plugin page](plugin-ui.md) renderer; nothing one plugin's goes there.

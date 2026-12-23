@@ -113,9 +113,8 @@ mutation, except under its request ID (below).
 
 ### Retried commands
 
-`send_message`, `send_image`, `deliver_first`, `create_agent`, `resume_agent`,
-`restart_agent`, `interrupt_agent`, `close_agent`, `kill_agent`,
-`answer_agent_question`, `answer_agent_approval`, and
+`send_message`, `send_image`, `deliver_first`, `create_agent`, `interrupt_agent`,
+`close_agent`, `kill_agent`, `answer_agent_question`, `answer_agent_approval`, and
 `answer_agent_dialog` take an optional `request_id`: 1 to 64 bytes, no control
 characters, new for each command (`vendetta_protocol_rt::RETRIED` lists them). The
 worker saves it, keyed by method and ID, before the command runs, and runs it at
@@ -1224,26 +1223,23 @@ sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 |---|---|
 | `sandbox_stopped` | A write to an agent of a stopped sandbox (resume and create start it instead). |
 | `sandbox_unreachable` | Any call to a sandbox whose link is down, or ended before the call was written. Nothing is queued. |
-| `sandbox_busy` | The sandbox's link is still sending what came before, or what its agent was told before still waits for the next link; try again. |
+| `sandbox_busy` | The sandbox's link is still sending what came before, or a message its agent was sent before still waits for the next link; try again. |
 | `sandbox_unavailable` | The container runtime cannot be used; nothing starts it. |
 | `sandbox_updating` | The sandbox is being made again on a new image; nothing starts it until it runs. |
 | `sandbox_unsupported` | A request over 48 MiB, as with too many large images. What sandboxes do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the sandbox's image lacks; a reusing or
 exact-session schedule; a sandbox manager with host or other sandboxes' members (a host manager's team, which may hold sandbox agents, is the host's: `create_agent`, `assign_agents`, `release_agents`, `set_managers`, `mute_agents`, and `delete_agent` about it are answered there); an agent changing a sandbox's own teams or mutes; a key of one sandbox in a call about another; interactive preview input. |
 
-What a person can't simply do again waits for the next link when its own is cut: a message
-(`send_message`, `send_image`, `deliver_first`), an answer (`answer_agent_question`,
-`answer_agent_approval`, `answer_agent_dialog`), and a launch (`create_agent`,
-`resume_agent`, `restart_agent`). The host asks it again under a request ID of its own, until
-the time it may take in all is over, or a minute of it without a link: its caller gets the one
-answer, and what is about one agent is asked again in the order it was asked. So give these a
-connection of their own. Its outcome is **uncertain** when that time is over, when the sandbox
-stopped or was removed or its worker restarted meanwhile, or when asking again met another
-error.
+A message (`send_message`, `send_image`, `deliver_first`) or a launch (`create_agent`) waits
+for the next link when its own is cut. The host asks it again under a request ID of its own,
+until the time it may take in all is over, or a minute of it without a link: its caller gets
+the one answer, and messages to one agent are asked again in the order they were asked. It goes
+on when its caller is gone. So give these a connection of their own. Its outcome is
+**uncertain** when that time is over, when the sandbox stopped or was removed or its worker
+restarted meanwhile, or when asking again met another error.
 So is, at once, any other request already written when a link ends, as for any connection, and
-it is never repeated: a read, a `service_call`, and every other write, such as a stop. The host
-never answers an uncertain request: it ends the caller's
-whole control connection, so `Client` returns `Uncertain`, as when the worker itself
-goes away. Everything on that connection ends with it: requests sent after it go
+it is never repeated: a read, a `service_call`, and every other write, such as an answer, a
+resume or a stop. The host never answers an uncertain request: it ends the caller's whole
+control connection, so `Client` returns `Uncertain`, as when the worker itself goes away. Everything on that connection ends with it: requests sent after it go
 unanswered (treat them as uncertain too), and its handles, subscription, held alerts,
 and offered actions are gone. Reconnect, `hello` again, subscribe again, and list again
 for new handles. A failure before the request reached the sandbox, a refusal included,
