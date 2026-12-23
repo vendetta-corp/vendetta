@@ -18,7 +18,7 @@ impl Router {
             return served;
         }
         let served = self
-            .worker()
+            .control
             .call("services", json!({}))
             .is_ok_and(|listed| {
                 listed["services"].as_array().is_some_and(|services| {
@@ -65,7 +65,7 @@ impl Router {
     }
 
     pub(super) fn personal_footer(&self) -> StyledText {
-        personal_projection(self.worker().call(
+        personal_projection(self.control.call(
             "service_call",
             crate::backend::tasks_call(vendetta_protocol::tasks::PROJECTION, json!({})),
         ))
@@ -74,7 +74,7 @@ impl Router {
     /// The service that answers for a plugin schedule's runs: one of the
     /// plugin whose name prefixes the schedule's id, serving `run_status`.
     fn run_service(&self, schedule: &str) -> Result<Option<String>> {
-        let listed = self.worker().call("services", json!({}))?;
+        let listed = self.control.call("services", json!({}))?;
         Ok(listed["services"]
             .as_array()
             .into_iter()
@@ -97,7 +97,7 @@ impl Router {
         let Some(service) = self.run_service(schedule)? else {
             return Ok(None);
         };
-        let reply = self.worker().call(
+        let reply = self.control.call(
             "service_call",
             json!({"service": service, "method": "run_status", "args":
                 {"schedule": schedule, "provider": agent.provider, "session_id": agent.session_id}}),
@@ -141,7 +141,7 @@ impl Router {
         }
         ensure!(current == "submitted", "Schedule run is not submitted");
         self.commit_durable()?;
-        self.worker().call(
+        self.control.call(
             "service_call",
             json!({"service": service, "method": "run_receipt",
                 "args": {"schedule": schedule, "status": status}}),

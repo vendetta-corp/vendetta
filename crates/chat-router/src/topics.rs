@@ -335,7 +335,7 @@ impl Router {
                             || (!topic.session_known && topic.process_key == agent.process_key))
                 })
                 || !self
-                    .worker()
+                    .control
                     .process_replaced(&topic.process_key, &agent.process_key)
             {
                 return Ok(());
@@ -424,7 +424,7 @@ impl Router {
                 self.state.topics[index].worker = Some(worker);
                 self.save()?;
             }
-            let topic = &self.state.topics[index];
+            let topic = &mut self.state.topics[index];
             if let Some(Pending::Input { sequence }) = topic.pending
                 && topic.session_known
                 && !agent.session_id.is_empty()
@@ -432,14 +432,13 @@ impl Router {
                 && !topic.closing
                 && self.state.offset.is_some_and(|offset| sequence < offset)
                 && self
-                    .worker()
+                    .control
                     .process_replaced(&topic.process_key, &agent.process_key)
             {
                 // The old request stays consumed and its outcome stays unknown.
                 // Only future owner input may reach the exact resumed conversation.
                 // Keep the latest retired receipt; offset/history retain all older
                 // no-replay watermarks without an unbounded operation journal.
-                let topic = &mut self.state.topics[index];
                 topic.retired_input = Some(RetiredInput {
                     process_key: topic.process_key.clone(),
                     sequence,
@@ -463,7 +462,7 @@ impl Router {
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
                 && self
-                    .worker()
+                    .control
                     .process_replaced(previous_process, &agent.process_key)
             {
                 // Observing the exact live replacement settles only the launch.

@@ -157,15 +157,6 @@ impl Router {
         self.send_inline_wait
     }
 
-    fn map_control_result(result: Result<Value>) -> Result<Value> {
-        result.map_err(
-            |error| match sandboxes::SandboxRefused::from_error(&error) {
-                Some(refused) => refused.into(),
-                None => delivery_diagnostics::ControlFailure::new(&error).into(),
-            },
-        )
-    }
-
     pub(super) fn dispatch_send_message(
         &mut self,
         update: &Incoming,
@@ -176,7 +167,11 @@ impl Router {
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
         if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
-            let receipt = self.call("send_message", json!({"id": current.id, "text": prompt}));
+            let receipt = self.command(
+                "send_message",
+                json!({"id": current.id, "text": prompt}),
+                Some((&current.conversation_key, &current.process_key)),
+            );
             return self.finish_send_message(
                 SendTarget {
                     update,
@@ -204,11 +199,10 @@ impl Router {
         vendetta_instance::Builder::new()
             .name("send-message".into())
             .spawn(move || {
-                let result = control.send_message(
-                    &expected_id,
-                    &conversation_key,
-                    &process_key,
-                    &prompt_text,
+                let result = control.command(
+                    "send_message",
+                    json!({"id": expected_id, "text": prompt_text}),
+                    Some((&conversation_key, &process_key)),
                     send_timeout,
                 );
                 let _ = tx.send(result);

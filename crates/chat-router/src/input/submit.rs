@@ -436,9 +436,20 @@ impl Router {
         self.active()?;
         delivery_event(DeliveryEvent::Dispatching, update, None);
         if !images.is_empty() {
+            let images: Vec<Value> = images
+                .iter()
+                .map(|image| {
+                    json!({"mime_type": image.mime(), "data": STANDARD.encode(image.bytes())})
+                })
+                .collect();
             let receipt = self
-                .worker()
-                .send_image(&current.id, &images, &prompt)
+                .control
+                .command(
+                    "send_image",
+                    json!({"id": current.id, "text": prompt, "images": images}),
+                    Some((&current.conversation_key, &current.process_key)),
+                    crate::router::command_limit(),
+                )
                 .map_err(
                     |error| match sandboxes::SandboxRefused::from_error(&error) {
                         Some(refused) => refused.into(),

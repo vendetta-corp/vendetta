@@ -4,7 +4,6 @@
 //! for one re-ask under its request ID after a lost link, which the core
 //! answers with the first result, having run it at most once.
 use anyhow::Result;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Mutex;
@@ -12,20 +11,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_media::Image;
-use vendetta_protocol_rt::Client;
+use vendetta_protocol_rt::{Client, deadline};
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
-
-/// Asks the worker for one thing, all the calls it takes together, within what
-/// the router may wait before its next beat (`run.rs`, `ROUTER_WATCH`). A
-/// command to a sandbox may take the worker longer: it goes on there, and is
-/// uncertain here.
-pub(crate) fn bounded<T>(work: impl FnOnce() -> T) -> T {
-    let limit = vendetta_protocol::deadline("ROUTER_CALL", Duration::from_secs(60));
-    vendetta_protocol_rt::deadline::by(Instant::now() + limit, work)
-}
 
 #[derive(Clone)]
 pub enum Backend {
@@ -58,8 +47,8 @@ impl Backend {
     fn call_untimed(&self, name: &str, args: Value) -> Result<Value> {
         let retried = vendetta_protocol_rt::RETRIED.contains(&name);
         match self {
-            Self::Client(client) if retried => bounded(|| client.call_once(name, args)),
-            Self::Client(client) => bounded(|| client.call(name, args)),
+            Self::Client(client) if retried => client.call_once(name, args),
+            Self::Client(client) => client.call(name, args),
             #[cfg(any(test, feature = "testing"))]
             Self::Script(script) if retried => {
                 vendetta_protocol_rt::ask_once(args, |args, _| (script.lock().unwrap())(name, args))
@@ -69,67 +58,29 @@ impl Backend {
         }
     }
 
-    pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
-        self.call(
-            "send_image",
-            json!({
-                "id":id,"text":text,"images":images.iter().map(|image|
-                    json!({"mime_type":image.mime(),"data":STANDARD.encode(image.bytes())})
-                ).collect::<Vec<_>>(),
-            }),
-        )
-    }
-
-    /// Runs `send_message` on a fresh control connection within `timeout`, so
-    /// slow screen confirmation or a pane typing lock never blocks the router's
-    /// main control connection, and a hung worker settles as uncertain.
-    pub(crate) fn send_message(
+    /// Runs `name`, a retried command that may wait for a sandbox's next link
+    /// or a slow screen, on a control connection of its own within `limit`: it
+    /// never holds up the router's main one, whose other calls the worker
+    /// answers after it, and a hung worker settles as uncertain. `about` is the
+    /// agent of its `id`, or the history entry a resume names, by its
+    /// conversation and process key: a handle is good only on the connection
+    /// that listed it, so it is found again there.
+    pub(crate) fn command(
         &self,
-        expected_id: &str,
-        conversation_key: &str,
-        process_key: &str,
-        text: &str,
-        timeout: Duration,
+        name: &str,
+        args: Value,
+        about: Option<(&str, &str)>,
+        limit: Duration,
     ) -> Result<Value> {
-        crate::trace::timed("send_message", || match self {
-            Self::Client(client) => {
+        crate::trace::timed(name, || match self {
+            Self::Client(client) => deadline::by(Instant::now() + limit, || {
                 let Some(fresh) = client.open_sibling()? else {
-                    let params = vendetta_protocol_rt::with_request_id(
-                        json!({"id": expected_id, "text": text}),
-                    )?;
-                    return client.call_timeout("send_message", params, timeout);
+                    return client.call_once(name, args);
                 };
-                let listed = fresh.call_timeout("list_agents", json!({}), timeout)?;
-                let fresh_id = listed["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|agent| {
-                        agent["conversation_key"] == conversation_key
-                            && agent["process_key"] == process_key
-                    })
-                    .and_then(|agent| agent["id"].as_str())
-                    .map(str::to_owned);
-                let Some(fresh_id) = fresh_id else {
-                    return Ok(json!({
-                        "id": expected_id,
-                        "submitted": false,
-                        "rejected": true,
-                        "reason": "unavailable",
-                    }));
-                };
-                let params =
-                    vendetta_protocol_rt::with_request_id(json!({"id": fresh_id, "text": text}))?;
-                let mut receipt = fresh.call_timeout("send_message", params, timeout)?;
-                if receipt["id"] == fresh_id {
-                    receipt["id"] = json!(expected_id);
-                }
-                Ok(receipt)
-            }
+                command_on(&fresh, name, args, about)
+            }),
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(_) => {
-                self.call_untimed("send_message", json!({"id": expected_id, "text": text}))
-            }
+            Self::Script(_) => self.call_untimed(name, args),
         })
     }
 
@@ -159,10 +110,6 @@ impl Backend {
     /// the coordinator says, where it answers (its own app); else this
     /// worker's link does.
     pub(crate) fn reach(&self, id: &str) -> Reach {
-        bounded(|| self.reach_within(id))
-    }
-
-    fn reach_within(&self, id: &str) -> Reach {
         if let Ok(listed) = self.call("list_workers", json!({})) {
             let worker = listed["workers"]
                 .as_array()
@@ -194,6 +141,47 @@ impl Backend {
     }
 }
 
+/// [`Backend::command`] on `fresh`, its own connection.
+fn command_on(
+    fresh: &Client,
+    name: &str,
+    mut args: Value,
+    about: Option<(&str, &str)>,
+) -> Result<Value> {
+    let asked = args["id"].clone();
+    if let Some((conversation, process)) = about {
+        let (list, of, entries) = match name {
+            "resume_agent" => (
+                "list_history",
+                json!({"conversation_key": conversation}),
+                "entries",
+            ),
+            _ => ("list_agents", json!({}), "agents"),
+        };
+        let listed = fresh.call(list, of)?;
+        let found = listed[entries]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|one| one["conversation_key"] == conversation && one["process_key"] == process);
+        let Some(found) = found else {
+            return Ok(json!({
+                "id": asked,
+                "submitted": false,
+                "rejected": true,
+                "reason": "unavailable",
+            }));
+        };
+        args["id"] = found["id"].clone();
+    }
+    let here = args["id"].clone();
+    let mut receipt = fresh.call_once(name, args)?;
+    if about.is_some() && receipt["id"] == here {
+        receipt["id"] = asked;
+    }
+    Ok(receipt)
+}
+
 /// A call to the `tasks` service.
 pub fn tasks_call(method: &str, args: Value) -> Value {
     json!({"service": vendetta_protocol::tasks::SERVICE, "method": method, "args": args})
@@ -215,36 +203,45 @@ pub(crate) enum Reach {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::BufReader, os::unix::net::UnixListener, sync::mpsc};
+    use std::{
+        io::BufReader,
+        os::unix::net::UnixListener,
+        path::Path,
+        sync::mpsc::{Receiver, channel},
+    };
     use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
 
-    /// A worker that says hello and reads what it is asked, each on `asked`
-    /// with its connection's number. A command it never answers, as one whose
-    /// sandbox is out of reach; the first connection ends at one, when `cut`.
-    fn silent_worker(path: &std::path::Path, cut: bool) -> mpsc::Receiver<(usize, Value)> {
+    /// A worker that answers each connection's calls in turn, and so nothing
+    /// more on the one that asks `held`: what it was asked, by connection.
+    fn worker(path: &Path, held: &'static str) -> Receiver<(usize, String, Value)> {
         let listener = UnixListener::bind(path).unwrap();
-        let (asked, taken) = mpsc::channel();
+        let (asked, taken) = channel();
         vendetta_instance::spawn(move || {
-            for (connection, stream) in listener.incoming().enumerate() {
-                let (stream, asked) = (stream.unwrap(), asked.clone());
+            for (connection, stream) in listener.incoming().flatten().enumerate() {
+                let asked = asked.clone();
                 vendetta_instance::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();
                     let mut reader = BufReader::new(stream);
                     while let Ok(Some(Frame::Request { id, method, params })) =
                         read_frame(&mut reader)
                     {
-                        if method == "hello" {
-                            let result = json!({"protocol":PROTOCOL,"tmux_socket":"/tmp/tmux"});
-                            let result = Some(result);
-                            let error = None;
-                            write_frame(&mut writer, &Frame::Response { id, result, error })
-                                .unwrap();
-                            continue;
-                        }
-                        let _ = asked.send((connection, params));
-                        if cut && connection == 0 {
+                        // Each connection's handles are its own.
+                        let one = json!({"id": format!("{connection}-a"),
+                            "conversation_key": "c1", "process_key": "p1"});
+                        let result = match method.as_str() {
+                            "hello" => json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"}),
+                            "list_agents" => json!({"agents": [one]}),
+                            "list_history" => json!({"entries": [one]}),
+                            _ => json!({"id": params["id"], "submitted": true}),
+                        };
+                        let _ = asked.send((connection, method.clone(), params));
+                        if method == held {
+                            while let Ok(Some(_)) = read_frame(&mut reader) {}
                             return;
                         }
+                        let result = Some(result);
+                        let error = None;
+                        write_frame(&mut writer, &Frame::Response { id, result, error }).unwrap();
                     }
                 });
             }
@@ -252,42 +249,66 @@ mod tests {
         taken
     }
 
-    /// The router's own watch ends the plugin, and every chat with it, when
-    /// one call holds its thread longer.
+    fn backend(path: &Path) -> Backend {
+        Backend::Client(Arc::new(Client::connect(path, "test").unwrap()))
+    }
+
+    /// The worker holds a command for a sandbox's next link: the router asks it
+    /// other things meanwhile, and goes on before its watch would end it.
     #[test]
-    fn a_command_the_worker_does_not_answer_is_uncertain_within_the_routers_bound() {
-        const BOUND: Duration = Duration::from_millis(400);
-        let instance = vendetta_instance::Instance::new("router-call");
-        instance.set_var("VENDETTA_TEST_ROUTER_CALL_MS", "400");
-        let _entered = instance.enter();
-        for cut in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("control.sock");
-            let asked = silent_worker(&path, cut);
-            let client = Arc::new(Client::connect(&path, "test").unwrap());
-            let backend = Backend::Client(client);
-            let (began, done) = (Instant::now(), mpsc::channel());
-            let command = {
-                let (backend, done) = (backend.clone(), done.0);
-                vendetta_instance::spawn(move || {
-                    let _ = done.send(backend.call("close_agent", json!({"id": "a"})));
-                })
-            };
-            let error = done
-                .1
-                .recv_timeout(BOUND * 20)
-                .expect("the call held the router's thread past its bound")
-                .unwrap_err();
-            command.join().unwrap();
-            assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
-            assert!(began.elapsed() >= BOUND, "it waits as long as it may");
-            let first = asked.recv().unwrap();
-            assert_eq!(first.0, 0);
-            if cut {
-                // Asked again under its ID, within what was left.
-                let again = asked.recv().unwrap();
-                assert_eq!((again.0, &again.1), (1, &first.1));
-            }
+    fn a_command_the_worker_holds_keeps_no_other_call_waiting() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sock");
+        let asked = worker(&path, "answer_agent_question");
+        let backend = backend(&path);
+        let limit = Duration::from_millis(500);
+        let answer = {
+            let (backend, args) = (backend.clone(), json!({"id": "0-a"}));
+            vendetta_instance::spawn(move || {
+                backend.command("answer_agent_question", args, Some(("c1", "p1")), limit)
+            })
+        };
+        let of = |method: &str| asked.iter().find(|asked| asked.1 == method).unwrap();
+        let held = of("answer_agent_question");
+        assert_eq!((held.0, &held.2["id"]), (1, &json!("1-a")));
+        backend
+            .call_within("list_agents", json!({}), limit * 10)
+            .unwrap();
+        let error = answer.join().unwrap().unwrap_err();
+        assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    }
+
+    #[test]
+    fn a_command_finds_what_it_is_about_again_on_its_own_connection() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sock");
+        let asked = worker(&path, "");
+        let backend = backend(&path);
+        let limit = Duration::from_secs(10);
+        for (connection, method) in [(1, "send_image"), (2, "resume_agent")] {
+            let about = Some(("c1", "p1"));
+            let receipt = backend
+                .command(method, json!({"id": "0-a"}), about, limit)
+                .unwrap();
+            // The caller knows it by its own handle.
+            assert_eq!(receipt, json!({"id": "0-a", "submitted": true}));
+            let sent = asked.iter().find(|asked| asked.1 == method).unwrap();
+            assert_eq!(sent.0, connection);
+            assert_eq!(sent.2["id"], format!("{connection}-a"));
         }
+        // Another process of the same conversation is not the one meant.
+        let gone = backend
+            .command(
+                "send_image",
+                json!({"id": "0-a"}),
+                Some(("c1", "p0")),
+                limit,
+            )
+            .unwrap();
+        assert_eq!(
+            (&gone["id"], &gone["rejected"]),
+            (&json!("0-a"), &json!(true))
+        );
+        assert!(asked.try_iter().all(|asked| asked.1 != "send_image"));
     }
 }

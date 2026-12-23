@@ -15,7 +15,7 @@ The owner's rules: change only when asked; add new ones here.
 
 ### Transport and topics
 
-- The router beats its 90 s watch before each bounded step; none blocks past 60 s, a call to the worker included (`Router::worker`, `backend::bounded`); long work (transcription, read-aloud) runs on its own threads.
+- The router beats its 90 s watch before each bounded step; none blocks past 60 s; long work (transcription, read-aloud) runs on its own threads. What may wait for a sandbox's link (a message, an answer, a launch) goes on a connection of its own (`Backend::command`).
 - Messaging is a worker-supervised plugin reaching agents only through the control socket, never a separate daemon. Route all six providers by exact identity. Master is an optional agent role, not the transport's owner.
 - Preserve topic IDs, cursors, owner pinning, private metadata, uncertain-delivery checkpoints, existing bindings, and process-only provider promotion. Never merge distinct conversations by project/title.
 - A load repairs or drops each inconsistent topic, logged; never reject the whole state. A state that can't load alerts the owner.

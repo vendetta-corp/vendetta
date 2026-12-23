@@ -6,7 +6,6 @@ use super::{
 };
 use crate::backend::Backend;
 use anyhow::{Context, Result, bail, ensure};
-#[cfg(any(test, feature = "testing"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -676,13 +675,6 @@ impl Router {
         }
     }
 
-    /// The worker, for one call: the watch is beaten first, as the call may
-    /// take all of what one may ([`crate::backend::bounded`]).
-    pub(crate) fn worker(&self) -> &Backend {
-        self.beat();
-        &self.control
-    }
-
     fn active(&self) -> Result<()> {
         self.beat();
         ensure!(
@@ -809,7 +801,7 @@ impl Router {
     /// and shows as itself.
     pub(crate) fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
         if !self.harnesses_read
-            && let Ok(reply) = self.worker().call("harnesses", json!({}))
+            && let Ok(reply) = self.control.call("harnesses", json!({}))
             && let Ok(harnesses) = serde_json::from_value(reply["harnesses"].clone())
         {
             self.harnesses = harnesses;
@@ -827,7 +819,26 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.worker().call(name, args) {
+        Self::map_control_result(self.control.call(name, args))
+    }
+
+    /// As [`Self::call`], for a message, an answer or a launch, which may wait
+    /// for a sandbox's next link ([`crate::backend::Backend::command`]).
+    #[track_caller]
+    pub(crate) fn command(
+        &mut self,
+        name: &str,
+        args: Value,
+        about: Option<(&str, &str)>,
+    ) -> Result<Value> {
+        self.active()?;
+        self.commit_durable()?;
+        Self::map_control_result(self.control.command(name, args, about, command_limit()))
+    }
+
+    #[track_caller]
+    pub(crate) fn map_control_result(result: Result<Value>) -> Result<Value> {
+        match result {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -846,7 +857,7 @@ impl Router {
     ) -> Result<Value> {
         debug_assert!(is_observation(name));
         self.active()?;
-        self.worker().call_within(name, args, timeout)
+        self.control.call_within(name, args, timeout)
     }
 
     fn notice_pending(&self, destination: &Destination) -> bool {
@@ -1168,6 +1179,12 @@ pub mod harness;
 
 #[cfg(test)]
 mod tests;
+
+/// How long the router waits for a command that itself may wait: below its 90 s
+/// watch.
+pub(crate) fn command_limit() -> Duration {
+    vendetta_protocol::deadline("ROUTER_COMMAND", Duration::from_secs(60))
+}
 
 /// Worker methods that change nothing the router's state records: reads, and
 /// `report_shown`, redone from memory. Any other call commits saves first.

@@ -87,7 +87,7 @@ impl Router {
         if self.active().is_err() {
             return Read::Failed;
         }
-        match self.worker().call(contract::SECRET_REQUESTS, json!({})) {
+        match self.control.call(contract::SECRET_REQUESTS, json!({})) {
             Ok(value) => serde_json::from_value(value["requests"].clone())
                 .map(Read::Requests)
                 .unwrap_or(Read::Failed),
@@ -184,7 +184,7 @@ impl Router {
         grants: &mut Option<Vec<contract::Grant>>,
     ) -> wire::SecretDecision {
         let grants = grants.get_or_insert_with(|| {
-            self.worker()
+            self.control
                 .call(contract::SECRET_GRANTS, json!({}))
                 .ok()
                 .and_then(|value| serde_json::from_value::<contract::GrantsAnswer>(value).ok())
@@ -457,7 +457,7 @@ impl Router {
         };
         self.active()?;
         let answer = self
-            .worker()
+            .control
             .call(contract::SECRET_DECIDE, serde_json::to_value(&args)?);
         let expired = answer.as_ref().err().is_some_and(|error| {
             error

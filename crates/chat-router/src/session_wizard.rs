@@ -837,7 +837,7 @@ impl Router {
         self.save()?;
         // The claim is durable before dispatch. Any error, including malformed receipts,
         // leaves an unknown outcome and must never lead to another create_agent call.
-        let result = match self.call("create_agent", args) {
+        let result = match self.command("create_agent", args, None) {
             // A sandbox refusal (session profiles never run in sandboxes)
             // reached nothing: the launch is forgotten, and the owner told why.
             Err(error) if super::sandboxes::refused(&error).is_some() => {
