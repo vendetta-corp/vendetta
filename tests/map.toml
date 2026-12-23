@@ -1520,7 +1520,7 @@ tier = "nightly"
 paths = ["crates/people/src/people/sandboxes/images.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_push.py", "tests/sandbox_clone_safety.py"]
 before = ["itest"]
 needs = "bwrap and sshd"
-note = "A host whose runtime pulls its images, on the fake provisioner: pushed to a folder that stands for the registry, named by reference, a refused push changing nothing, no image call or copy crossing. The CLI alone, no worker."
+note = "A host whose runtime pulls its images, on the fake provisioner: pushed to a folder that stands for the registry, named by reference, a refused push changing nothing, no image call or copy crossing; then a worker's create job, its listing and update-all."
 
 [[test]]
 run = "python3 tests/sandbox_registry.py"

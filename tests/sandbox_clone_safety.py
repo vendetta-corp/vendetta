@@ -178,6 +178,10 @@ class Project:
         path = self.world.boxes.root / 'containers' / self.container / 'made.json'
         return json.loads(path.read_text())['spec'] if path.exists() else None
 
+    def made_at(self):
+        """When its container was made, to tell it from one made after."""
+        return (self.world.boxes.root / 'containers' / self.container / 'made.json').stat().st_mtime_ns
+
     def running(self):
         return self.world.boxes.state(self.container) == 'running'
 

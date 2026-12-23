@@ -3,12 +3,14 @@
 
 The sandboxes are the fake provisioner's behind an owned sshd on 127.0.0.1, with a folder of its own on
 each side: nothing of this host's runtime is there. The remote's says it pulls from a repository, and
-refuses every question about an image; a folder stands for the registry. Only the CLI runs: no worker,
-no agent. tests/sandbox_registry.py pushes with a real runtime to a real registry.
+refuses every question about an image; a folder stands for the registry. The CLI does the work, then an
+owned worker its own: a create as a job, the listing, update-all. No agent. tests/sandbox_registry.py
+pushes with a real runtime to a real registry.
 
 Usage: tests/sandbox_push.py [--keep]
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -21,7 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import build, reaper  # noqa: E402
 from fixtures.boxes import FAKE, Boxes  # noqa: E402
 from sandbox_clone_safety import Project  # noqa: E402
-from sandboxes import run  # noqa: E402
+import owned_worker  # noqa: E402
+from sandboxes import RELAY, Owner, run, wait  # noqa: E402
 from sandboxes_ssh import Remote, ssh_tree  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -53,6 +56,9 @@ class World:
         self.boxes = Boxes('fake', scratch / 'far', far)
         self.remote = Remote(short / 'remote', far)
         self.boxes.env = dict(self.env, **far)
+        self.relay = runtime_dir / 'relay.sock'
+        (scratch / 'relay.py').write_text(RELAY)
+        self.state = scratch / 'state/vendetta'
         self.config = scratch / 'config.toml'
         self.configure('fake')
         self.cli = [str(BINARY), '--config', str(self.config), 'sandbox']
@@ -73,6 +79,10 @@ ssh = "remote"
 ssh_config = "{self.remote.config}"
 runtime = "fake"
 runtime_path = "{FAKE}"
+
+[plugins.relay]
+command = ["{sys.executable}", "{self.scratch / 'relay.py'}"]
+listen = "{self.relay}"
 ''')
 
     def sandbox(self, *words, check=True):
@@ -85,11 +95,11 @@ runtime_path = "{FAKE}"
         return ran.stderr
 
     def image(self):
-        """The one image here as (its reference in the registry, its id); no name of a push is left on it."""
-        tags = [(tag, image['id']) for image in self.here.call('images', None)['ok'] for tag in image['tags']]
-        assert all(tag.startswith(self.prefix) for tag, _ in tags), f'a push left its name: {tags}'
-        tag, found = tags[-1]
-        return f'{self.repository}:{tag.rsplit(":", 1)[1]}-{found.removeprefix("sha256:")[:12]}'
+        """The install's image as its reference in the registry; no name of a push is left on any here."""
+        tags = [tag for image in self.here.call('images', None)['ok'] for tag in image['tags']]
+        assert all(tag.startswith(self.prefix) for tag in tags), f'a push left its name: {tags}'
+        built = json.loads((self.state / 'sandboxes/image.json').read_text())
+        return f'{self.repository}:{built["tag"].rsplit(":", 1)[1]}-{built["id"].removeprefix("sha256:")[:12]}'
 
     def crossed(self):
         """The commands the remote ran."""
@@ -151,6 +161,45 @@ def a_recreate_moves_to_the_new_one(world, demo):
     demo.assert_work()
 
 
+def a_worker_creates_lists_and_updates(world, demo):
+    """The worker's create job pushes; its listing tells old from current; update-all moves the old one only."""
+    second = Project(world, 'bythejob')
+    # The worker's own look for old sandboxes stays out of the way: here update-all is asked for.
+    env = dict(world.env, VENDETTA_TEST_SANDBOX_UPDATE_MS='3600000')
+    with owned_worker.worker(BINARY, world.relay.with_name('none.sock'), world.config, env, world.scratch / 'worker.log'):
+        control = Owner(world.relay)
+
+        def ended(job):
+            found = next((j for j in control.call('jobs')['jobs'] if j['id'] == job), None)
+            return found if found and found['state'] != 'running' else None
+
+        def currency():
+            listed = control.call('list_sandboxes')['sandboxes']
+            return {box['name']: box['image_current'] for box in listed if box['state'] == 'running'}
+        job = control.call('sandbox_project_create', {'from': {'existing': str(second.repo)}, 'host': 'lab'})['job']['id']
+        done = wait(lambda: ended(job), 'the create job to end', timeout=120)
+        assert done['state'] == 'done', done
+        first = world.image()
+        assert second.made()['image'] == first, second.made()
+        both = {demo.name: True, second.name: True}
+        wait(lambda: currency() == both, lambda: f'both to be listed as current: {currency()}', timeout=60)
+
+        world.sandbox('image', 'build', '--local', '--claude', '9.9.10')
+        world.sandbox('recreate', demo.name, '--stop')
+        newer = world.image()
+        assert newer != first and demo.made()['image'] == newer, demo.made()
+        one = {demo.name: True, second.name: False}
+        wait(lambda: currency() == one, lambda: f'the one on the old image to be listed so: {currency()}', timeout=60)
+
+        kept = demo.made_at()
+        world.sandbox('update-all', '--wait')
+        assert second.made()['image'] == newer, second.made()
+        assert demo.made_at() == kept, 'update-all made the current one again'
+        wait(lambda: currency() == both, lambda: f'both to be listed as current again: {currency()}', timeout=60)
+        assert second.inside('cat a.txt') == 'a'
+    demo.assert_work()
+
+
 def a_purge_reads_a_stopped_clone(world, demo):
     """remove --purge does start one to read the clone, and refuses for what only it has."""
     demo.commit()
@@ -173,7 +222,8 @@ def no_image_was_asked_about(world, _):
 
 
 CHECKS = [an_add_pushes_and_runs_by_reference, a_look_starts_nothing, a_refused_push_changes_nothing,
-          a_recreate_moves_to_the_new_one, a_purge_reads_a_stopped_clone, no_image_was_asked_about]
+          a_recreate_moves_to_the_new_one, a_worker_creates_lists_and_updates,
+          a_purge_reads_a_stopped_clone, no_image_was_asked_about]
 
 
 def main():
