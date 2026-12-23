@@ -121,6 +121,19 @@ impl Control {
                 &entry.cwd,
             )?;
         }
+        // Either way it resumes on the program configured now: one that does
+        // not start here stops nothing.
+        if let Err(error) = vendetta_agents::agents::harnesses::program(
+            &entry.provider,
+            std::path::Path::new(&entry.cwd),
+        ) {
+            return Ok(refused(
+                id,
+                &format!(
+                    "unsupported: Its program can't be started, so nothing was restarted: {error:#}"
+                ),
+            ));
+        }
         // Vendetta's launch is kept for the resume; another resumes as its
         // harness's program resumes a conversation.
         let _ = self.terminals.validate_idle_restore(

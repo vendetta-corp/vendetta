@@ -734,7 +734,7 @@ impl State {
                 Some(
                     Pending::Input { sequence }
                     | Pending::Interrupt { sequence }
-                    | Pending::Terminate { sequence }
+                    | Pending::Terminate { sequence, .. }
                     | Pending::DeleteTopic { sequence },
                 ) => {
                     ensure!(*sequence >= 0, "Invalid mutation update sequence")

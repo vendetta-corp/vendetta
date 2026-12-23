@@ -4595,6 +4595,8 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-base",
  "vendetta-harness",
+ "vendetta-harness-codex",
+ "vendetta-harness-opencode",
  "vendetta-instance",
  "vendetta-layers-testing",
  "vendetta-media",

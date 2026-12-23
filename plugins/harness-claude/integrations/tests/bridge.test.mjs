@@ -351,7 +351,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true } = {}) {
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {} } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -393,7 +393,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
-    env: { get: async () => undefined },
+    env: { get: async name => variables[name] },
     state: {
       get: async ref => ({ value: store.get(ref.key)?.value, version: store.get(ref.key)?.version ?? 0 }),
       set: async (ref, value, { ifVersion } = {}) => {
@@ -413,7 +413,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     async () => { await starting(invoke); return { cwd: '/project' }; });
   if (wait) await ready.promise;
   return {
-    $, invoke, states, settled, settles, deliveries, store, pauses, clockNow, timers, ready,
+    $, hooks, invoke, states, settled, settles, deliveries, store, pauses, clockNow, timers, ready,
     poll(command) { queued = command; timers.get(250)(); },
     heartbeat() { timers.get(500)(); },
     stateWhere(matches) {
@@ -900,6 +900,87 @@ test('a root permission dialog reads as an approval; a loop\'s end clears its ow
     assert.notEqual((await harness.stateWhere(state => state.state !== 'approval')).state, 'approval');
   } finally {
     local.resolve({ result: 'built' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('with Claude\'s removal prompts off the Mod leaves its dialog event alone, and other dialogs are read from its state', { timeout: 2000 }, async () => {
+  const heard = harness => harness.hooks.filter(hook => hook.event === 'classic.PermissionRequest').length;
+  for (const value of [undefined, '', '0', 'true']) {
+    const usual = await nativeHookHarness({ variables: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: value } });
+    // Once, though a session starts again after /clear.
+    await usual.invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
+    assert.equal(heard(usual), 1, String(value));
+    await usual.close();
+  }
+  const harness = await nativeHookHarness({ variables: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: '1' } });
+  harness.$.agent = { list: async () => [{ id: 'child', status: 'running', description: 'Render the sheets' }] };
+  const ask = (id, agent, command) => harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: { command }, approver: 'person', ...(agent ? { agentId: agent } : {}) }, async () => ({ decision: 'ask' }));
+  const state = e => harness.invoke('session.state', e, async () => ({ status: e.status }));
+  const waiting = () => state({ status: 'waiting', waitingFor: 'permission prompt' });
+  const local = deferred();
+  let call;
+  try {
+    assert.equal(heard(harness), 0);
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command: 'make' }, () => local.promise);
+    // An ask alone is no dialog: auto mode may decide it.
+    await ask('root-bash', null, 'make');
+    await settle();
+    assert.equal(harness.states.some(sent => sent.state === 'approval'), false);
+    await waiting();
+    const root = await harness.stateWhere(sent => sent.state === 'approval');
+    assert.equal(root.approval.input.command, 'make');
+    assert.equal(root.approval.terminal, undefined);
+    // Another asked while Claude waits has its dialog behind this one.
+    await ask('child-bash', 'child', 'ls');
+    assert.equal((await harness.stateWhere(sent => sent.approval?.terminal)).approval.input.command, 'make');
+    local.resolve({ result: 'built' });
+    await call;
+    const child = await harness.stateWhere(sent => sent.approval?.agent);
+    assert.equal(child.approval.agent, 'Render the sheets');
+  } finally {
+    local.resolve({ result: 'built' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
+test('with dialogs read from Claude\'s state, a call nobody is asked about never stays an approval', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness({ variables: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: '1' } });
+  harness.$.agent = { list: async () => [{ id: 'child', status: 'running', description: 'Render the sheets' }] };
+  const ask = (id, agent, command) => harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: { command }, approver: 'person', ...(agent ? { agentId: agent } : {}) }, async () => ({ decision: 'ask' }));
+  const runs = (id, agent) => harness.invoke('tool.run', { tool: 'Bash', tool_use_id: id, ...(agent ? { agentId: agent } : {}) }, async () => ({}));
+  const state = e => harness.invoke('session.state', e, async () => ({ status: e.status }));
+  const waiting = () => state({ status: 'waiting', waitingFor: 'permission prompt' });
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    // Auto mode let this one run: it is no dialog's, however long it runs.
+    await ask('child-make', 'child', 'make');
+    await runs('child-make', 'child');
+    // This one it still reviews while the main loop's dialog opens.
+    await ask('child-test', 'child', 'make test');
+    call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-rm', command: 'rm x' }, () => local.promise);
+    await ask('root-rm', null, 'rm x');
+    await waiting();
+    await harness.stateWhere(sent => sent.state === 'approval');
+    await runs('child-test', 'child');
+    const alone = await harness.stateWhere(sent => sent.approval && !sent.approval.agent);
+    assert.equal(alone.approval.input.command, 'rm x');
+    assert.equal(alone.approval.terminal, undefined, 'the one dialog is answered from the apps');
+    // Answered in the terminal, while one more is under review.
+    await ask('child-lint', 'child', 'make lint');
+    await runs('root-rm');
+    await state({ status: 'busy' });
+    await harness.stateWhere(sent => sent.state === 'running' && sent.can_submit);
+    // Its review ends in a dialog after all.
+    await waiting();
+    assert.equal((await harness.stateWhere(sent => sent.approval?.agent)).approval.input.command, 'make lint');
+  } finally {
+    local.resolve({ result: '' });
     if (call) await call.catch(() => {});
     await harness.close();
   }

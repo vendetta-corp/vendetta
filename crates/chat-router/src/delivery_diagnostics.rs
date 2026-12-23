@@ -32,6 +32,8 @@ pub enum Refusal {
     /// The chat is not ready yet.
     NotReady,
     Deleting,
+    /// The agent was told to stop and has not exited yet.
+    Stopping,
     Quarantined,
     /// An uncertain operation or a superseded identity blocks the chat.
     Blocked,
