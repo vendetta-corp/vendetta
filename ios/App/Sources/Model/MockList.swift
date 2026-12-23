@@ -48,7 +48,9 @@ enum MockList {
         }
         let byId = Dictionary(topics.map { ($0["id"].string ?? "", $0) }, uniquingKeysWith: { first, _ in first })
         let rank = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        let names = Dictionary(groups.map { ($0["id"].string ?? "", $0["name"].string ?? "") }, uniquingKeysWith: { first, _ in first })
+        /// A project's title: another person's names them too.
+        func title(_ group: JSON) -> String { ProjectGroup.title(group["name"].string ?? "", sharedBy: group["shared_by"].string) }
+        let names = Dictionary(groups.map { ($0["id"].string ?? "", title($0)) }, uniquingKeysWith: { first, _ in first })
         let masters = topics.filter { $0["master"].bool == true }
         let master = (masters.first { $0["state"].string != "exited" } ?? masters.first)?["id"].string
         func group(_ id: String) -> String { byId[id]?["group"].string ?? "" }
@@ -103,9 +105,10 @@ enum MockList {
             if id.isEmpty { add("ungrouped", "Other", rows: "") } else { add(id, names[id] ?? "") }
         }
         // Then those with none: shared ones, then one's own.
-        for item in groups where item["shared_by"].string != nil { add(item["id"].string ?? "", item["name"].string ?? "") }
-        for item in groups { add(item["id"].string ?? "", item["name"].string ?? "") }
-        for entry in history where entry["state"].string == "exited" {
+        for item in groups where item["shared_by"].string != nil { add(item["id"].string ?? "", title(item)) }
+        for item in groups { add(item["id"].string ?? "", title(item)) }
+        // Another person's ended conversation makes no project of one's own.
+        for entry in history where entry["state"].string == "exited" && entry["shared"] == .null {
             let project = entry["project"].string ?? ""
             add(idOf[project] ?? "project:\(project)", project)
         }

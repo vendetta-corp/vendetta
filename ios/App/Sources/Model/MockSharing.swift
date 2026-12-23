@@ -183,6 +183,16 @@ final class MockSharing: @unchecked Sendable {
         return all
     }
 
+    /// Ana's ended conversation in recipes, whose chat is gone: history and the overview alone list it.
+    func ended(now: Double) -> [JSON] {
+        guard Self.on, let share = received.first(where: { $0["id"]?.string == "r-ana-recipes" }) else { return [] }
+        return [[
+            "id": "h-peer-soups", "title": "Freezer soups", "provider": "claude", "project": "recipes", "state": "exited", "detail": "",
+            "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-peer-soups", "kept": false, "ephemeral": false,
+            "shared": ["by": share["by"] ?? "", "state": .string(stateOf("ana"))], "sandbox": ["name": "recipes", "state": "running"],
+        ]]
+    }
+
     // MARK: Refusals
 
     /// Why the worker refuses this in a received chat: its sharer is out of
@@ -204,10 +214,15 @@ final class MockSharing: @unchecked Sendable {
             return ("peer_unreachable", "\(share["by"]?.string ?? "")'s Vendetta is not reachable; nothing was started.")
         }
         let shared: Set<String> = ["info", "commands", "interrupt", "resume", "mute"]
-        let sharerOnly: Set<String> = ["stop", "force_stop", "restart", "delete", "rename", "keep", "avatar", "assign", "release", "managers"]
+        let sharerOnly: Set<String> = ["stop", "force_stop", "restart", "delete", "rename", "keep", "ephemeral", "avatar", "assign", "release", "managers"]
         let action = frame["action"].string ?? ""
         if shared.contains(action) { return refusal(topic) }
-        if sharerOnly.contains(action) { return refusal(topic, sharerOnly: true) }
+        if sharerOnly.contains(action) {
+            if let key = args["conversation_key"].string, let entry = ended(now: base).first(where: { $0["conversation_key"].string == key }) {
+                return ("sharer_only", "Only \(entry["shared"]["by"].string ?? ""), who shares this project, can do that.")
+            }
+            return refusal(topic, sharerOnly: true)
+        }
         return nil
     }
 

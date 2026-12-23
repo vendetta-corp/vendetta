@@ -48,7 +48,7 @@ extension MockSocket {
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited",
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "sandbox": sandboxes["t-pantry"]!],
-        ]
+        ] + MockSharing.shared.ended(now: now)
         return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep).map(withMuted).map(withAvatar)
     }
 
@@ -252,7 +252,7 @@ extension MockSocket {
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited", "detail": "",
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "sandbox": Self.sandboxes["t-pantry"]!],
-        ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep).map(Self.withMuted)
+        ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep).map(Self.withMuted) + MockSharing.shared.ended(now: now)
         let ended = Self.sortByLastReply(baseEnded + endedExtras)
         let names = Set(topics.map(project).filter { !$0.isEmpty })
         return [

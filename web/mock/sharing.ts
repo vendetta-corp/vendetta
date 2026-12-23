@@ -200,14 +200,16 @@ export function createSharing(d: SharingDeps) {
   /** What each `agents` action on a received chat takes. */
   function agentsRefusal(frame: J): { reason: string; message: string } | undefined {
     const topic = frame.args?.topic ?? frame.args?.id;
+    const entry = history().find((e) => e.conversation_key === frame.args?.conversation_key);
     const need: Record<string, "shared" | "never"> = {
       info: "shared", commands: "shared", interrupt: "shared", resume: "shared", mute: "shared",
-      stop: "never", delete: "never", rename: "never", keep: "never", avatar: "never", assign: "never", release: "never",
+      stop: "never", delete: "never", rename: "never", keep: "never", ephemeral: "never", avatar: "never", assign: "never", release: "never",
     };
     if (frame.action === "create" && frame.args?.group && on) {
       const share = received.find((s) => s.group === frame.args.group);
       if (share && stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Vendetta is not reachable; nothing was started.` };
     }
+    if (entry && need[frame.action] === "never") return { reason: "sharer_only", message: `Only ${entry.shared.by}, who shares this project, can do that.` };
     return need[frame.action] ? refusal(topic, need[frame.action]) : undefined;
   }
 
@@ -318,9 +320,11 @@ export function createSharing(d: SharingDeps) {
   /** Exited conversations of received projects that no longer have a chat: history alone lists them. */
   function history(): J[] {
     if (!on) return [];
-    const share = received.find((s) => s.id === "r-boris-trip");
-    if (!share) return [];
-    return [{ id: "history-peer-trip", provider: "claude", project: "trip", title: "Book the hostel", state: "exited", updated_ms: now - 2 * 86_400_000, conversation_key: "k-peer-trip", shared: { by: share.by, state: stateOf(share.person) }, sandbox: { name: "trip", state: "running" } }];
+    const ended = (id: string, key: string, title: string, ago: number) => {
+      const share = received.find((s) => s.id === id);
+      return share ? [{ id: `history-${key}`, provider: "claude", project: share.project, title, state: "exited", updated_ms: now - ago, conversation_key: `k-${key}`, shared: { by: share.by, state: stateOf(share.person) }, sandbox: { name: share.project, state: "running" } }] : [];
+    };
+    return [...ended("r-ana-recipes", "peer-recipes", "Freezer soups", 3 * 3_600_000), ...ended("r-boris-trip", "peer-trip", "Book the hostel", 2 * 86_400_000)];
   }
 
   /** Back to the sharing world a fresh mock starts with. */

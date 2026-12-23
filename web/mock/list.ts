@@ -2,6 +2,7 @@
 // `vendetta-list-order` the worker runs, through the kit: in the snapshot and welcome, and
 // as a `list` event whenever an event may have moved it and it differs from the last sent.
 import { listOrder } from "../src/kit/rust";
+import { groupTitle } from "../src/kit/sharing";
 import type { J } from "./base";
 import { emit } from "./engine";
 import { historyEntries } from "./agents";
@@ -19,6 +20,9 @@ let fixed: J | undefined;
 
 let sent = "";
 
+/** A project's title: another person's names them too. */
+const titleOf = (g: J): string => groupTitle({ name: g.name, sharedBy: g.shared_by });
+
 /** The Chats section's ID: this person's Chats group's, else the worker's. */
 const chatsId = () => groups.find((g) => !g.shared_by && g.name === "Chats")?.id ?? "chats";
 
@@ -27,7 +31,7 @@ function empty(history: () => J[]): [string, string][] {
   const own = (name: string) => groups.find((g) => !g.shared_by && g.name === name)?.id ?? `project:${name}`;
   const byName = [...groups].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const out: [string, string][] = [[chatsId(), "Chats"]];
-  for (const g of byName) if (g.shared_by) out.push([g.id, g.name]);
+  for (const g of byName) if (g.shared_by) out.push([g.id, titleOf(g)]);
   for (const g of byName) if (!g.shared_by) out.push([g.id, g.name]);
   // The worker's own history: another person's shared conversations are not in it.
   const exited = history().filter((e) => e.state === "exited" && !e.topic && e.project && !e.shared).sort((a, b) => b.updated_ms - a.updated_ms);
@@ -49,7 +53,7 @@ export function computeList(): J {
     exited: shownState(t) === "exited",
   }));
   return JSON.parse(
-    listOrder(JSON.stringify({ chats, groups: groups.map((g) => [g.id, g.name]), order: manualOrder, pinned: pinned.agents, projects: pinned.projects, empty: empty(historyEntries), chatsId: chatsId() })),
+    listOrder(JSON.stringify({ chats, groups: groups.map((g) => [g.id, titleOf(g)]), order: manualOrder, pinned: pinned.agents, projects: pinned.projects, empty: empty(historyEntries), chatsId: chatsId() })),
   ) as J;
 }
 
