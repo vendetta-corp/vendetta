@@ -822,7 +822,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
     let volumes = [
         (&sandbox.claude_volume, ".claude"),
         (&sandbox.state_volume, ".local/state"),
-        (&sandbox.tools_volume, ".local/share"),
+        (&sandbox.tools_volume, super::TOOLS),
     ]
     .map(|(volume, path)| Volume {
         volume: volume.clone(),

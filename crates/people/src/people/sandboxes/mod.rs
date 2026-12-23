@@ -43,6 +43,8 @@ pub(super) const ATTACH_ENV: &str = "VENDETTA_ATTACH";
 pub(super) const TMUX_NAME: &str = "vendetta";
 /// The image's user and its home, which the volumes mount under.
 pub(super) const HOME: &str = "/home/agent";
+/// Where its tools' volume is in that; `~/projects` is a link to its `projects`.
+pub(super) const TOOLS: &str = ".local/share";
 /// Where Claude reads its managed `CLAUDE.md`: `[sandboxes] instructions`,
 /// mounted read-only, so no agent changes it.
 pub(super) const INSTRUCTIONS_MOUNT: &str = "/etc/claude-code";

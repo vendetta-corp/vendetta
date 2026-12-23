@@ -386,6 +386,7 @@ fn a_purge_names_all_that_would_go_and_refuses() {
                 commits: vec!["a".repeat(40), "b".repeat(40)],
                 unpushed: ["c".repeat(40)].into(),
                 unseen: vec!["/tmp/tree".into()],
+                ..Loose::default()
             },
         )
     };
@@ -420,6 +421,51 @@ fn a_purge_names_all_that_would_go_and_refuses() {
     ] {
         assert!(refused(left).contains("would be lost"));
     }
+}
+
+/// In the same words, each by its name.
+#[test]
+fn a_purge_names_what_is_beside_the_clone() {
+    use super::super::clone::Loose;
+    let with = |beside: Vec<(&str, Loose)>| Left {
+        beside: (beside.into_iter())
+            .map(|(name, loose)| (name.to_owned(), loose))
+            .collect(),
+        ..Left::default()
+    };
+    let changes = |count| Loose {
+        changes: [("/p/shop".to_owned(), count)].into(),
+        ..Loose::default()
+    };
+    with(vec![("shop", changes(0))]).nothing("demo").unwrap();
+    let files = Loose {
+        files: 3,
+        ..Loose::default()
+    };
+    let late = Loose {
+        unread: Some("it takes too long".to_owned()),
+        ..Loose::default()
+    };
+    let all = with(vec![("", late), ("notes", files), ("shop", changes(1))]);
+    let refused = all.nothing("demo").unwrap_err().to_string();
+    assert!(
+        refused.starts_with(
+            "In demo's ~/projects, some of it could not be read (it takes too long): work there \
+             that is nowhere else would be lost. In demo's ~/projects/notes, 3 files in no \
+             repository would be lost. In demo's ~/projects/shop, 1 change not committed would \
+             be lost. "
+        ),
+        "{refused}"
+    );
+    // Its worktree elsewhere is as it was while the sandbox ran.
+    let unseen = Loose {
+        unseen: vec!["/p/shop".into()],
+        ..Loose::default()
+    };
+    let now = with(vec![("shop", unseen.clone())]).since(&with(vec![("shop", changes(0))]));
+    now.nothing("demo").unwrap();
+    let now = with(vec![("shop", unseen)]).since(&with(vec![]));
+    assert_eq!(now.losses("demo").len(), 1);
 }
 
 /// Only the running sandbox reads a worktree that is not all in its clone.

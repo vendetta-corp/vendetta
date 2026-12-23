@@ -2,7 +2,7 @@
 //! is read from their answers.
 
 use super::*;
-use crate::people::sandboxes::ssh_hosts::TAKE;
+use crate::people::sandboxes::{provisioner::Output as Ran, ssh_hosts::TAKE};
 use std::{io::Write, path::PathBuf, process::Output};
 
 /// Runs `script` as the sandbox does, `stdin` piped in.
@@ -119,6 +119,29 @@ impl World {
 
     fn loose(&self, what: &str) -> Loose {
         holds(&self.answer(what).unwrap()).unwrap().unwrap().loose
+    }
+
+    /// Its sandbox's `~/projects`, beside the clone.
+    fn projects(&self) -> PathBuf {
+        let share = std::fs::canonicalize(self.clone.parent().unwrap()).unwrap();
+        share.join("projects")
+    }
+
+    /// What [`ALL`] says of both, told `what` and how many `seconds` it has.
+    fn all(&self, what: &str, seconds: &str) -> Ran {
+        let clone = self.clone.display().to_string();
+        let projects = self.projects().display().to_string();
+        let arguments = [READ, &clone, what, &projects, seconds];
+        let output = sh(&format!("{INSIDE}{ALL}"), &arguments, b"");
+        Ran {
+            code: output.status.code().unwrap(),
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+
+    fn beside(&self, what: &str) -> Beside {
+        answers(self.all(what, BESIDE_TIME)).unwrap().1.unwrap()
     }
 
     /// Its folder, as git names it.
@@ -705,6 +728,164 @@ fn commits_only_a_tag_has_are_read_where_they_were_made() {
     );
     git(&nested, &["fetch", "--quiet", "origin"]);
     assert!(unpushed().is_empty());
+}
+
+/// A repository of its own in `folder`, with one commit.
+fn repository(folder: &Path) -> String {
+    std::fs::create_dir_all(folder).unwrap();
+    git(folder, &["init", "--quiet", "--initial-branch=main"]);
+    commit(folder, "first")
+}
+
+/// An agent's other repositories go with the clone, and no fetch brings them.
+#[test]
+fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
+    let world = World::new();
+    world.make();
+    assert_eq!(world.beside("running"), Beside::new());
+    let projects = world.projects();
+    let shop = projects.join("org/shop");
+    let (from, to) = (world.repo.display().to_string(), shop.display().to_string());
+    std::fs::create_dir_all(shop.parent().unwrap()).unwrap();
+    git(&world.repo, &["clone", "--quiet", &from, &to]);
+    let clean = Loose {
+        changes: [(to.clone(), 0)].into(),
+        ..Loose::default()
+    };
+    assert_eq!(world.beside("running"), [("org/shop".into(), clean)].into());
+    // A branch does not help there.
+    let mine = commit(&shop, "mine");
+    for text in ["stashed\n", "changed\n"] {
+        std::fs::write(shop.join("a.txt"), text).unwrap();
+        if text == "stashed\n" {
+            git(&shop, &["stash", "--quiet"]);
+        }
+    }
+    let first = repository(&projects.join("bibliothèque"));
+    // One of the clone's worktrees is the clone's to say, one of the shop's the shop's.
+    let trees = [
+        (&world.clone, projects.join("tree")),
+        (&shop, projects.join("shop-tree")),
+        (&shop, world.repo.join("../elsewhere")),
+    ];
+    for (of, tree) in &trees {
+        let path = tree.display().to_string();
+        git(of, &["worktree", "add", "--quiet", "--detach", &path]);
+        std::fs::write(tree.join("new"), "").unwrap();
+    }
+    let elsewhere = std::fs::canonicalize(&trees[2].1).unwrap();
+    for (what, seen) in [("running", true), ("stopped", false)] {
+        let beside = world.beside(what);
+        let names: Vec<&String> = beside.keys().collect();
+        assert_eq!(names, ["bibliothèque", "org/shop"], "{what}");
+        assert_eq!(beside["bibliothèque"].unpushed, [first.clone()].into());
+        let shop = &beside["org/shop"];
+        assert_eq!((&shop.unpushed, shop.stashes), (&[mine.clone()].into(), 1));
+        assert_eq!(shop.changes.values().sum::<usize>(), 2 + usize::from(seen));
+        assert_eq!(shop.unseen.is_empty(), seen, "{what}");
+        let clone = holds(&world.answer(what).unwrap()).unwrap().unwrap();
+        assert_eq!(clone.loose.changes.values().sum::<usize>(), 1, "{what}");
+        // Where only the volumes are, it is not.
+        if seen {
+            std::fs::rename(&elsewhere, world.repo.join("../away")).unwrap();
+        }
+    }
+}
+
+/// Once for each folder, whatever is in it.
+#[test]
+fn files_beside_the_clone_in_no_repository_are_counted() {
+    let world = World::new();
+    world.make();
+    let projects = world.projects();
+    repository(&projects.join("notes/shop"));
+    std::fs::create_dir_all(projects.join("notes/deep/er")).unwrap();
+    std::fs::create_dir(projects.join("empty")).unwrap();
+    for file in ["notes/a b", "notes/deep/er/.hidden", "alone"] {
+        std::fs::write(projects.join(file), "").unwrap();
+    }
+    std::os::unix::fs::symlink(&world.clone, projects.join("link")).unwrap();
+    let beside = world.beside("running");
+    let files: Vec<(&str, usize)> = (beside.iter())
+        .map(|(name, loose)| (name.as_str(), loose.files))
+        .collect();
+    assert_eq!(files, [("", 1), ("notes", 2), ("notes/shop", 0)]);
+}
+
+/// Neither keeps the other from being read, and nothing is passed over.
+#[test]
+fn what_is_not_read_beside_the_clone_is_said() {
+    let world = World::new();
+    world.make();
+    let projects = world.projects();
+    for name in ["broken", "whole"] {
+        repository(&projects.join(name));
+    }
+    std::fs::write(projects.join("broken/.git/refs/heads/work"), "").unwrap();
+    let (clone, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
+    assert!(clone.unwrap().is_some());
+    let beside = beside.unwrap();
+    let unread = |name: &str| beside[name].unread.as_deref();
+    assert_eq!(unread("broken"), Some("git cannot read it whole"));
+    assert_eq!((unread("whole"), beside["whole"].unpushed.len()), (None, 1));
+    // No time is left for any.
+    let (clone, beside) = answers(world.all("running", "0")).unwrap();
+    assert!(clone.unwrap().is_some());
+    let beside = beside.unwrap();
+    assert_eq!(beside.len(), 1);
+    assert_eq!(beside[""].unread.as_deref(), Some("it takes too long"));
+    // A clone that cannot be read.
+    std::fs::write(world.clone.join(".git/refs/heads/work"), "").unwrap();
+    let (clone, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
+    assert!(clone.is_err());
+    assert_eq!(beside.unwrap().len(), 2);
+}
+
+/// It keeps none of the others from being read.
+#[test]
+fn a_very_large_folder_beside_the_clone_is_not_read_whole() {
+    let world = World::new();
+    world.make();
+    let projects = world.projects();
+    std::fs::create_dir_all(projects.join("large")).unwrap();
+    for file in 0..10_001 {
+        File::create(projects.join(format!("large/{file}"))).unwrap();
+    }
+    repository(&projects.join("shop"));
+    let beside = world.beside("running");
+    let large = beside["large"].unread.as_deref();
+    assert_eq!(large, Some("it takes too long"));
+    assert_eq!(beside["shop"].unpushed.len(), 1);
+}
+
+/// Wherever it is cut, and whatever a folder is called.
+#[test]
+fn an_answer_about_what_is_beside_the_clone_is_whole_or_an_error() {
+    let world = World::new();
+    world.make();
+    repository(&world.projects().join("shop"));
+    let ran = world.all("running", BESIDE_TIME);
+    let at = ran.stdout.find("\nbeside ").unwrap() + "\nbeside 0".len();
+    let said = |stdout: &str| {
+        answers(Ran {
+            stdout: stdout.to_owned(),
+            ..ran.clone()
+        })
+    };
+    assert_eq!(said(&ran.stdout).unwrap().1.unwrap().len(), 1);
+    for end in at..ran.stdout.len() {
+        let (clone, beside) = said(&ran.stdout[..end]).unwrap();
+        assert!(clone.is_ok() && beside.is_err(), "{:?}", &ran.stdout[..end]);
+    }
+    assert!(said("clone\nend\n").is_err());
+    for list in ["files 1", "beside a\nfiles x", "beside a\tb\nfiles 1"] {
+        let (_, beside) = said(&format!("none\nend\n\nbeside 0\n{list}\nend\n")).unwrap();
+        assert!(beside.is_err(), "{list:?}");
+    }
+    std::fs::create_dir(world.projects().join("new\nline")).unwrap();
+    std::fs::write(world.projects().join("new\nline/file"), "").unwrap();
+    let (_, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
+    assert!(beside.is_err());
 }
 
 /// The commits any ref of `repo` has.

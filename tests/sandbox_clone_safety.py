@@ -559,12 +559,37 @@ def a_local_sandboxes_changes_count(world):
     demo.assert_gone()
 
 
+def other_repositories_count_as_the_clone_does(world):
+    """What an agent has beside the clone needs --force too, running, stopped or without a container."""
+    beside = '/home/agent/.local/share/projects'
+    said = ("'s ~/projects/shop, 1 change not committed and 1 commit not pushed would be lost",
+            "'s ~/projects/notes, 1 file in no repository would be lost")
+    for host in ('lab', None):
+        demo = Project(world, f'beside-{host or "here"}', host)
+        demo.add()
+        demo.inside(f'mkdir -p {beside}/notes && echo n > {beside}/notes/n && git init -q -b main {beside}/shop && '
+                    f'cd {beside}/shop && {COMMIT} -q --allow-empty -m shop && echo x > new')
+        demo.refused_purge(*said)
+        assert demo.running(), 'a refused purge stopped it'
+        world.sandbox('stop', demo.name)
+        demo.refused_purge(*said)
+        world.sandbox('remove', demo.name)
+        demo.refused_purge(*said)
+        world.sandbox('create', demo.name)
+        # Pushed, and its own remote has all of it.
+        demo.inside(f'rm {beside}/notes/n {beside}/shop/new && '
+                    f'git -C {beside}/shop update-ref refs/remotes/origin/main main')
+        world.sandbox('remove', demo.name, '--purge')
+        demo.assert_gone()
+
+
 CHECKS = [start_keeps_the_clone, a_cut_clone_is_finished, a_failed_create_leaves_no_container,
           recreate_has_the_image_first, a_failed_recreate_is_finished, a_create_with_no_answer_is_not_called_gone,
           a_full_disk_keeps_the_container, unread_is_not_none, a_purge_takes_only_what_is_elsewhere,
           a_clean_one_is_purged_whatever_its_stop_says, work_done_until_it_stops_is_kept,
           a_fetch_keeps_what_only_it_has, a_cut_fetch_is_an_error, a_cut_copy_changes_nothing,
-          an_unfinished_project_moves, a_local_sandboxes_changes_count, words_beside_the_runtimes_say_nothing]
+          an_unfinished_project_moves, a_local_sandboxes_changes_count,
+          other_repositories_count_as_the_clone_does, words_beside_the_runtimes_say_nothing]
 
 
 def main():

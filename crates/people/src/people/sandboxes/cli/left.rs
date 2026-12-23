@@ -1,39 +1,39 @@
 //! What a sandbox's clone holds and the owner's repository does not: what
-//! `status` lists, and what deleting the clone, or a project's folder, would
-//! lose. What could not be read is said so, never "none".
+//! `status` lists, and what deleting the clone and what is beside it, or a
+//! project's folder, would lose. What could not be read is said so, never "none".
 
 use super::super::{
     Sandbox,
-    clone::{self, At, Loose, lacking, owner_git as git, unknown_heads},
+    clone::{self, All, At, Beside, Loose, lacking, owner_git as git, unknown_heads},
     container::{plural, run as checked},
     provisioner::{Container, Status},
 };
 use super::{Sandboxes, lifecycle::owns_volume};
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 use std::path::Path;
 
-/// What the clone holds, all of it or its branches alone: read in the sandbox
-/// while it runs, else in a throwaway run on the clone, of its container's
-/// image or, with no container, of the one there. `None` when no clone was
-/// ever finished.
-pub(super) fn clone_holds(
+/// What the sandbox holds, `all` of it or its clone's branches alone: read in
+/// it while it runs, else in a throwaway run on its volumes, of its container's
+/// image or, with no container, of the one there.
+pub(super) fn holds(
     context: &Sandboxes,
     sandbox: &Sandbox,
     container: Option<&Container>,
     all: bool,
-) -> Result<Option<clone::Holds>> {
+) -> Result<All> {
     let runtime = context.on(sandbox)?;
     if container.is_some_and(|container| container.status == Status::Running) {
         return clone::read(&runtime, sandbox, At::Running, all);
     }
     // A run on a volume that is not there would make it.
-    let there = if sandbox.mounts() {
+    let clone = if sandbox.mounts() {
         sandbox.clone.try_exists()?
     } else {
         owns_volume(context, sandbox, &sandbox.clone_volume)?
     };
-    if !there {
-        return Ok(None);
+    let tools = all && owns_volume(context, sandbox, &sandbox.tools_volume)?;
+    if !clone && !tools {
+        return Ok((Ok(None), Ok(Beside::new())));
     }
     let image = match container {
         Some(container) => container.image.clone(),
@@ -47,7 +47,12 @@ pub(super) fn clone_holds(
             tag
         }
     };
-    clone::read(&runtime, sandbox, At::Image(&image), all)
+    let at = At::Image {
+        image: &image,
+        clone,
+        tools,
+    };
+    clone::read(&runtime, sandbox, at, all)
 }
 
 /// Branches in a mounted clone whose commits the owner's repo does not have.
@@ -78,13 +83,13 @@ pub(super) fn unfetched(
     if sandbox.mounts() {
         return unfetched_here(sandbox);
     }
-    match clone_holds(context, sandbox, container, false)? {
+    match holds(context, sandbox, container, false)?.0? {
         Some(holds) => unknown_heads(&sandbox.repo, &holds.heads),
         None => Ok(Vec::new()),
     }
 }
 
-/// What deleting a sandbox's clone, or a project's folder, would lose.
+/// What deleting a sandbox's volumes, or a project's folder, would lose.
 #[derive(Default)]
 pub(crate) struct Left {
     /// Its branches not fetched.
@@ -93,6 +98,8 @@ pub(crate) struct Left {
     pub loose: Loose,
     /// What could not be read, each with why.
     pub unread: Vec<(&'static str, String)>,
+    /// What is beside the clone.
+    pub beside: Beside,
 }
 
 /// One thing that would be lost.
@@ -108,7 +115,13 @@ pub(crate) struct Loss {
 pub(crate) fn left(context: &Sandboxes, sandbox: &Sandbox, container: Option<&Container>) -> Left {
     let mut left = Left::default();
     let mut heads = String::new();
-    match clone_holds(context, sandbox, container, true).map(Option::unwrap_or_default) {
+    let all = holds(context, sandbox, container, true);
+    let (clone, beside) = all.unwrap_or_else(|error| (Err(anyhow!("{error:#}")), Err(error)));
+    match beside {
+        Ok(beside) => left.beside = beside,
+        Err(error) => left.missed("~/projects", &error),
+    }
+    match clone.map(Option::unwrap_or_default) {
         Ok(holds) => (left.loose, heads) = (in_none(&sandbox.repo, holds.loose), holds.heads),
         Err(error) if sandbox.mounts() => left.missed("changes", &error),
         Err(error) => left.missed("branches and changes", &error),
@@ -162,12 +175,16 @@ impl Left {
     /// all in the clone, which only the running sandbox could read, is as it was
     /// then.
     pub(super) fn since(mut self, before: &Self) -> Self {
-        for folder in std::mem::take(&mut self.loose.unseen) {
-            match before.loose.changes.get(&folder) {
-                Some(count) => {
-                    self.loose.changes.insert(folder, *count);
+        let beside = self.beside.iter_mut();
+        let beside = beside.filter_map(|(name, now)| Some((now, before.beside.get(name)?)));
+        for (now, before) in beside.chain([(&mut self.loose, &before.loose)]) {
+            for folder in std::mem::take(&mut now.unseen) {
+                match before.changes.get(&folder) {
+                    Some(count) => {
+                        now.changes.insert(folder, *count);
+                    }
+                    None => now.unseen.push(folder),
                 }
-                None => self.loose.unseen.push(folder),
             }
         }
         self
@@ -183,6 +200,8 @@ impl Left {
             commits,
             unpushed,
             unseen,
+            files,
+            unread,
         } = &self.loose;
         let fetches = format!(" not fetched ({})", self.branches.join(", "));
         let parts: Vec<String> = [
@@ -202,6 +221,7 @@ impl Left {
             (commits.len(), "commit", "commits", " on no branch"),
             (unpushed.len(), "commit", "commits", " not pushed"),
             (self.branches.len(), "branch", "branches", &fetches),
+            (*files, "file", "files", " in no repository"),
         ]
         .into_iter()
         .filter(|(count, ..)| *count > 0)
@@ -220,10 +240,10 @@ impl Left {
         let outside = unseen
             .iter()
             .map(|folder| (format!("changes in {folder}"), only));
-        let unread = self
-            .unread
-            .iter()
-            .map(|(what, why)| ((*what).to_owned(), why.as_str()));
+        let some = unread.iter().map(|why| ("some of it", why));
+        let unread = (self.unread.iter().map(|(what, why)| (*what, why)))
+            .chain(some)
+            .map(|(what, why)| (what.to_owned(), why.as_str()));
         losses.extend(unread.chain(outside).map(|(what, why)| Loss {
             said: format!(
                 "In {place}, {what} could not be read ({why}): work there that is nowhere else \
@@ -231,6 +251,14 @@ impl Left {
             ),
             agreed: format!("In {place}, {what} not read"),
         }));
+        for (name, loose) in &self.beside {
+            let slash = if name.is_empty() { "" } else { "/" };
+            let one = Self {
+                loose: loose.clone(),
+                ..Self::default()
+            };
+            losses.extend(one.losses(&format!("{place}'s ~/projects{slash}{name}")));
+        }
         losses
     }
 

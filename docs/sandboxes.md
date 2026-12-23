@@ -360,9 +360,11 @@ For a project's folder that goes too, it is every commit that no remote has. Of 
 only a tag has, in that folder or a submodule, it names those made there in the last 90 days:
 the others came with the tag.
 
-Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. So do other
-repositories that agents cloned into `~/projects`, which a purge deletes too. A file only the
-agent's own `~/.gitconfig` ignores counts as a change.
+The sandbox's `~/projects` goes too: each repository an agent has there is named the same way, by
+the commits that no remote has, and each folder with files in no repository by how many.
+
+Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. A file only
+the agent's own `~/.gitconfig` ignores counts as a change.
 
 **The clone belongs to the container.** Anything that runs git in it, or reads its
 config, can run what the container put there (`core.fsmonitor`, hooks). Vendetta only

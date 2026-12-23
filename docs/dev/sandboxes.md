@@ -19,7 +19,7 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 ## SSH hosts
 
 - `clone.rs` alone makes a clone that is not mounted; its scripts look for `.git` themselves.
-- What deleting a clone or a project's folder loses is `clone.rs`'s `READ`, said by `cli::Left`, for every caller. It asks each repository which commits nothing else has, never kind by kind; a failed read is said so, never "none".
+- What deleting a clone, a repository beside it in `~/projects`, or a project's folder loses is `clone.rs`'s `READ`, said by `cli::Left`, for every caller. It asks each repository which commits nothing else has, never kind by kind; a failed read is said so, never "none".
 - Whatever deletes a clone goes through `cli::Purge`, which reads it again once its sandbox stopped.
 - What is sent in goes through `ssh_hosts::send`: a command inside takes a lost connection for its input's end, so it is told the length first.
 - Before each container is made, its volumes are chowned back to the image's user in a throwaway root run.
