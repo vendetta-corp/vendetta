@@ -314,13 +314,13 @@ fn a_vm_is_in_its_place_only_when_whole() {
     drop(Making::begin(&layout, "lab").unwrap());
     assert_eq!(walk(layout.root()), ["vms.lock"]);
 
-    // One that cannot be deleted stops no other.
+    // One that cannot be deleted stops no other. Root can, as in CI's container: it is gone.
     write(&layout.making(), "stuck");
     let stuck = layout.making().disks("stuck");
-    let mode = |mode| std::fs::set_permissions(&stuck, PermissionsExt::from_mode(mode)).unwrap();
-    mode(0o500);
+    let mode = |mode| std::fs::set_permissions(&stuck, PermissionsExt::from_mode(mode));
+    mode(0o500).unwrap();
     let whole = Making::begin(&layout, "lab").unwrap();
-    mode(0o700);
+    let _ = mode(0o700);
     write(whole.layout(), "lab");
     whole.finish().unwrap();
     assert_eq!(disk::names(&layout).unwrap(), ["lab"]);

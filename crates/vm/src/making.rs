@@ -58,8 +58,11 @@ impl Making {
     pub fn finish(self) -> Result<()> {
         let _lock = budget::lock(&self.aside)?;
         private_dir(self.to.parent().context("A VM's folder")?)?;
-        std::fs::rename(&self.dir, &self.to)
-            .with_context(|| format!("Putting {} in place", self.to.display()))
+        let done = std::fs::rename(&self.dir, &self.to)
+            .with_context(|| format!("Putting {} in place", self.to.display()));
+        // Under the lock still: past it, another may be making one of this name there.
+        drop(self);
+        done
     }
 }
 

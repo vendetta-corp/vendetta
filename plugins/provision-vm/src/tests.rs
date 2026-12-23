@@ -455,6 +455,24 @@ fn a_run_first_removes_the_vms_that_cut_runs_left() {
     })
     .unwrap();
     assert!(not_ours[0].is_file());
+
+    // A volume or an image is not in use by what a cut run left, either.
+    let holding = || {
+        let name = format!("vendetta-once-{}", ended());
+        record(Role::Once, &["v"])
+            .write(&vms.layout, &name)
+            .unwrap();
+        Record::path(&vms.layout, &name)
+    };
+    let cut = holding();
+    let volume = Request::VolumeRemove { name: "v".into() };
+    vms.call(volume).unwrap();
+    assert!(!cut.exists());
+    let cut = holding();
+    let reference = "x".into();
+    // Refused for want of Podman, past that.
+    vms.call(Request::ImageRemove { reference }).unwrap_err();
+    assert!(!cut.exists());
 }
 
 /// The stand-in `virsh` keeps no domain, and starts none.

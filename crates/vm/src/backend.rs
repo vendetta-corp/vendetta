@@ -236,6 +236,7 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             json!(volume::labels(vms.layout(), &name)?.map(|labels| VolumeInfo { labels }))
         }
         Request::VolumeRemove { name } => {
+            remove_cut(vms)?;
             if let Some(vm) = vms.using_volume(&name)? {
                 bail!("Volume {name} is in use by {vm}");
             }
@@ -243,6 +244,7 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             null()
         }
         Request::ImageRemove { reference } => {
+            remove_cut(vms)?;
             let images = vms.images()?;
             let found: Option<ImageInfo> = serde_json::from_value(images.call(
                 Request::Image {
@@ -337,7 +339,7 @@ fn remove_once<V: Backend>(vms: &V, name: &str) -> Result<()> {
 }
 
 /// Removes the one-off VMs whose provisioner is gone, cut before it could: each keeps
-/// its base, and may hold volumes.
+/// its base, and may hold volumes, which it would keep from being removed.
 fn remove_cut<V: Backend>(vms: &V) -> Result<()> {
     for name in crate::disk::names(vms.layout())? {
         let pid = name.rsplit('-').next().and_then(|pid| pid.parse().ok());
