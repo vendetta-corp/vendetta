@@ -170,18 +170,7 @@ pub(super) fn session(
             };
             let direct: Vec<Value> = direct
                 .into_iter()
-                .flat_map(|payload| {
-                    if payload["type"] == super::handle::HELD_EDITS {
-                        // Only while the connection still has them on.
-                        if state.live_diffs(connection) {
-                            state.held_edit_frames()
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        vec![payload]
-                    }
-                })
+                .flat_map(|payload| super::handle::when_sent(&state, connection, payload))
                 .collect();
             out.1 = state.live_diffs(connection);
             match state.events_after(&epoch, cursor) {

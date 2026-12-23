@@ -219,6 +219,7 @@ final class AppModel {
         }
     }
 
+    /// The first full state has arrived from Vendetta, now or on an earlier launch.
     var synced = false
     /// Each chat's part of the state, by chat key.
     @ObservationIgnored var feeds: [String: ChatFeed] = [:]
