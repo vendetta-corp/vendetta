@@ -11,7 +11,9 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | Web clips, desktop and phone width | `bun media/capture/web/clips.ts [slug ...]` |
 | What the worlds' agents send (a screenshot, a rough cut, a sound) | `bun media/capture/web/assets.ts` |
 | Web stills at phone size, the phone takes of desktop captures | `bun media/capture/web/phone.ts [part of a slug]` |
-| Secrets, forges, and the model switcher, desktop and phone | `bun media/capture/web/latest.ts [part of a slug]` |
+| One focused still per capability the site lists | `bun media/capture/web/caps.ts [part of a slug]` |
+| Secret requests, forges, and the model switcher, desktop and phone | `bun media/capture/web/latest.ts [part of a slug]` |
+| The web and iPhone pictures in the home page's hero map, dark and light | `bun media/capture/web/hero.ts [part of a name]`, after the iPhone stills are published |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
 | The chooser's per-capability stills (`tui-*`) | `python3 media/capture/terminal/stills.py [--only slug,slug] [--draft]` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
@@ -25,20 +27,21 @@ A rehearsal at 1x, to look before recording: `bun media/capture/web/try.ts WORLD
 The scripts start the product's own mock (`web/mock/server.ts`) with one of `media/worlds/`
 and its dev server, drive the client with Playwright in the system's Chrome, and stop both.
 
-- The product checkout with `MOCK_WORLD` support: branch `site-media`, by default the worktree
-  `~/projects/vendetta-wt/site-media` (`VENDETTA_WEB` names its `web/` folder). It needs
-  `bun install --frozen-lockfile --ignore-scripts` and the kit built (`sh scripts/kit.sh`,
-  or `src/kit/wasm` copied from a checkout at the same commit).
-- `latest.ts` needs the mock of the current product: the worktree `~/projects/vendetta-wt/site-media2`
-  (branch `site-media2`: main with the two capture commits), named with `VENDETTA_WEB`.
+- The client and the mock are this checkout's `web/` (`VENDETTA_WEB` names another). It needs
+  `bun install --frozen-lockfile --ignore-scripts` and the kit built (`sh scripts/kit.sh`).
+- `DRAFT=DIR` before any of the web scripts shoots once, in dark, at 1x, into DIR, and publishes
+  nothing: a still as `SLUG.png` (`SLUG-FAILED.png` shows where a failed one stopped), a clip as a
+  contact sheet in `DIR/sheets/` and one frame at the width the site shows it, `SLUG-690.png`.
 - Ports 8851 (mock) and 5251 (dev server); `MEDIA_MOCK_PORT` and `MEDIA_WEB_PORT` change them,
   so two runs can go at once.
 - Chrome shows the client at `workstation.example.ts.net:8743`, mapped to the dev server.
+- Between 18:00 and 10:00 in Berlin the mock's and the page's clocks start at 15:10, so a take shows a
+  working day (`daytime.ts`).
 - Clips are frame-exact: the page's clock is paused and stepped 1/30 s a frame, CSS animations
   with it, one screenshot per frame, encoded with ffmpeg to stay under 2.4 MB. The pointer is
   an element the script moves.
-- Each desktop clip and still is shot twice: focused (the window without its sidebar, or a
-  920 px window) so text reads at the width the site shows it, and the full 1440×900 window.
+- Each desktop clip and still is shot twice: focused (the window without its rail and
+  chat list, or a 920 px window) so text reads at the width the site shows it, and the full 1440×900 window.
   `SLUG` and `SLUG-full` for clips, `screen-browser`, and `still-overview`; `SLUG-focus` and
   `SLUG` for the other stills. Phone-width clips end in `-web`.
 - `media/out/web/` (not committed) holds the frames, a contact sheet per clip in `sheets/`
@@ -51,8 +54,7 @@ Under 760 px the site shows a capture made at phone size, never a desktop one sc
 A desktop capture's manifest names its phone take in `phone` (CONTRACT.md); the field is
 written by hand and the capture scripts keep it. `phone.ts` holds a still of the web client
 at 390×844 @3x for each desktop capture with no clip or native capture at that size; add a
-take there, run it, then name it in the desktop manifest. `DRAFT=DIR` shoots at 1x into DIR
-to look first. `run.py` shoots the terminal's phone takes at a phone-sized grid, as
+take there, run it, then name it in the desktop manifest. `run.py` shoots the terminal's phone takes at a phone-sized grid, as
 `SLUG-phone`.
 
 ## Worlds
@@ -60,7 +62,7 @@ to look first. `run.py` shoots the terminal's phone takes at a phone-sized grid,
 `media/worlds/*.ts`, loaded by the mock through `MOCK_WORLD`: `dev` (Mara; atlas-api,
 atlas-web, infra), `company` (Ilya; northwind), `friends` (Dessi, Tom, Rui; trail-maps),
 `family` (Peter, Ani; groceries), `video` (Lena; launch-film). A world arranges chats,
-schedules, tasks, people, and changes, and names its scripted moments as beats
+schedules, tasks, who shares what, and changes, and names its scripted moments as beats
 (`POST /beat/NAME` on the mock), which the clip scripts call.
 
 ## Terminal
@@ -71,18 +73,17 @@ captures ANSI frames, and draws them on an exact cell grid in headless Chrome.
 - `~/.local/bin/vendetta` and its plugins (`VENDETTA_BIN`); the product checkout, read only,
   for `tests/owned_worker.py` (`VENDETTA_REPO`).
 - `node_modules` with `playwright` and `@fontsource/jetbrains-mono` (`CAPTURE_NODE_MODULES`,
-  by default the worktree's `web/node_modules`), the Symbols Nerd Font, tmux, ffmpeg, and
+  by default this checkout's `web/node_modules`), the Symbols Nerd Font, tmux, ffmpeg, and
   Python 3 with Pillow.
 - Scratch in `CAPTURE_SCRATCH` (default `~/.cache/vendetta-site-capture/terminal`).
 
 `stills.py` shoots the chooser on the company world (`northwind.py`: northwind's projects as git
 repositories, one with a worktree, the Master, managers and teams, mutes, schedules, tasks,
-people, a change per branch, the forges plugin's fake issues, the marketplace, and a stand-in
+a change per branch, the forges plugin's fake issues, the marketplace, and a stand-in
 password manager from the product's `tests/stand_in_secrets.py` with an agent asking for a key).
 Chats and the preview's chat come from the web client's mock on `worlds/showcase.ts` as
 committed, each chat tied to its agent here, on port 8871 (`TUI_MOCK_PORT`), from the checkout
-`VENDETTA_WEB` names (default `~/projects/vendetta-wt/site-media3/web`, which also lends its
-`node_modules`). `--draft` prints each screen as text. Run it with the system Python, which has
+`VENDETTA_WEB` names (by default this one's `web/`, which also lends its `node_modules`). `--draft` prints each screen as text. Run it with the system Python, which has
 Pillow. After a run, `node scripts/media-sizes.mjs` in `site/` makes the sized copies.
 
 ## Films

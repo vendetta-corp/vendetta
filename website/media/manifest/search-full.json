@@ -6,8 +6,8 @@
   "poster": "/media/search-full.jpg",
   "width": 2160,
   "height": 1350,
-  "seconds": 12.8,
-  "alt": "Typing a word in the sidebar's search finds it in chat titles, then in messages, and opens the conversation that says it",
+  "seconds": 12.9,
+  "alt": "A word typed into Search is looked for in chat titles, then in messages, and the conversation that says it opens",
   "frame": "browser",
   "phone": "search-web"
 }

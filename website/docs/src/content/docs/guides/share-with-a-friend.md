@@ -134,7 +134,8 @@ choose Vendetta, then the chat.
 - **The Claude login.** The project's agents run in your sandbox on your login, so
   your friends' prompts count against your plan's limits. Their own projects can use
   their own Claude account: turn yours off for them
-  (`vendetta share tom --claude --off`), then log in to it with `vendetta sandbox login NAME`.
+  (`vendetta share tom --claude --off`), then log in to it with
+  `vendetta person tom sandbox login NAME`.
 
 Agents in a sandbox never ask for approval; the sandbox is the boundary. Share
 only a project whose agents you would let run unattended.

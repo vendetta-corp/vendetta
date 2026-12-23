@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/projects-layout-focus-dark.png",
   "srcLight": "/media/projects-layout-focus-light.png",
-  "width": 1838,
+  "width": 2000,
   "height": 1400,
-  "alt": "The Projects layout: projects in the sidebar with their state counts, and the northwind project's page beside it",
+  "alt": "The chat list by project: northwind with its state counts and its teams unfolded, and the project's page beside it",
   "frame": "browser"
 }

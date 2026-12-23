@@ -41,7 +41,7 @@ The share sheet has no capture yet, so it is not shown.
 | --- | --- |
 | "Not a slideshow": moving camera, single-hero shots with a full arc | Every shot is built on one shot card's motion grammar, adapted from the card's own reference source; no shot is a still with a caption |
 | Real interface only | Web: a 3x window texture, per-card cutouts, a backplate, and `layout.json` from the mock (`capture.ts`), and the published web clips. iPhone: the native captures in `site/public/media` on a phone slab. Terminal: the cell-grid captures in window slabs. Nothing is drawn to look like the product |
-| The look comes from the product | Type, colour, radius, and curves from `shared/product-tokens.css`; see spec.md |
+| The look comes from the product | Type, colour, radius, and curves from `shared/look.css`; see spec.md |
 | Cuts on the beat | Grid measured before the storyboard (`analysis/`); every shot boundary is `beatF(n)` |
 | No hangs (the owner on the first cut: "there's some hangs, especially at the start") | Motion from the first frame of every shot; no run over 0.6 s where the picture is nearly still except the end card, measured on the render with `analysis/hangs.py` |
 | Never number steps; plain captions | One short caption per point, 60 px, no numerals for order |

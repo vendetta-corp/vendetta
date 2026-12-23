@@ -1476,9 +1476,6 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
 
-The admin's Claude login, its expiry and each sandbox's and person's use of it, is the
-`claude-proxy` plugin's `settings` page (`claude-login`).
-
 ### Queue
 
 Each agent chat can hold up to 50 messages for after the agent's turn.

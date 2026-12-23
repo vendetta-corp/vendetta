@@ -10,7 +10,8 @@ extension MockSocket {
     nonisolated(unsafe) static var prompts: [String: String] = [:]
     /// The harness each chat runs, the same wherever the mock names it.
     static func provider(_ topic: String) -> String {
-        switch topic {
+        if let provider = MockDemo.provider(topic) { return provider }
+        return switch topic {
         case "t-approval", "t-docs", "t-payments": "codex"
         case "t-question", "t-banner", "t-notes": "omp"
         default: "claude"
@@ -19,6 +20,7 @@ extension MockSocket {
 
     /// Every conversation, as the server lists it: clean titles, live first, running leading.
     static func history(now: Double) -> [JSON] {
+        if MockDemo.world != nil { return [] }
         let entries: [JSON] = [
             ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "vendetta",
              "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running", "kept": false, "ephemeral": false],
@@ -81,7 +83,7 @@ extension MockSocket {
     nonisolated(unsafe) static var stoppedSandboxes = Set(
         (ProcessInfo.processInfo.environment["MUX_SANDBOX_DOWN"] ?? "").split(separator: ",").map(String.init))
     static let sandboxStopped = "groceries is stopped. Start it, or resume the conversation, which starts it."
-    static let projects = [
+    nonisolated(unsafe) static var projects = [
         "g-mux": "vendetta", "g-shop": "shop", "g-master": "Chats", "g-coach": "peak-coach", "g-groceries": "groceries",
     ]
     /// The newest prompt and reply each chat was sent since launch, as the worker's peek follows the chat.
@@ -107,6 +109,7 @@ extension MockSocket {
     }
 
     private static func basePeek(_ topic: String, now: Double) -> [JSON] {
+        if MockDemo.world != nil { return MockDemo.peek(topic) }
         func said(_ owner: Bool, _ text: String, _ minutes: Double, response: Bool = false) -> JSON {
             ["owner": .bool(owner), "response": .bool(response), "text": .string(text), "ts_ms": .number(now - minutes * 60_000)]
         }
@@ -139,16 +142,16 @@ extension MockSocket {
     // MARK: The overview
 
     /// What each live agent of the overview is doing, asks, or waits on.
-    static let details: [String: String] = [
+    nonisolated(unsafe) static var details: [String: String] = [
         "t-running": "Bash(cargo test -p scheduler -- --test-threads 1)", "t-thinking": "Thinking",
         "t-question": "Which storage backend should the cache use?", "t-approval": "git push origin main",
         "t-starting": "Starting", "t-boss": "Read(docs/team.md)", "t-notes": "Edit(docs/release-notes.md)",
         "t-checkout": "Bash(bun test checkout)", "t-payments": "Waiting for the retry run",
     ]
     /// How far each live agent is through its turn's todo list.
-    static let todos: [String: (done: Int, total: Int)] = ["t-running": (1, 3), "t-notes": (2, 5), "t-checkout": (4, 4)]
+    nonisolated(unsafe) static var todos: [String: (done: Int, total: Int)] = ["t-running": (1, 3), "t-notes": (2, 5), "t-checkout": (4, 4)]
     /// Live agents a schedule started.
-    static let started: [String: String] = ["t-starting": "nightly-index", "t-payments": "daily-retries"]
+    nonisolated(unsafe) static var started: [String: String] = ["t-starting": "nightly-index", "t-payments": "daily-retries"]
 
     /// Every project's colour: the one the owner chose, else one in turn by name.
     static func colors(_ names: [String]) -> [JSON] {
@@ -255,7 +258,7 @@ extension MockSocket {
         ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep).map(Self.withMuted)
         let ended = Self.sortByLastReply(baseEnded + endedExtras)
         let names = Set(topics.map(project).filter { !$0.isEmpty })
-        return [
+        return MockDemo.overview([
             "as_of_ms": .number(now), "attention": .array(attention), "running": .array(running), "ready": .array(ready),
             "ended": .array(ended),
             "colors": .array(Self.colors(Array(names) + ["peak-coach", "groceries", "dot"])),
@@ -283,7 +286,7 @@ extension MockSocket {
                      "all_day": false, "deadline": false, "overdue": false],
                 ],
             ],
-        ]
+        ])
     }
 }
 

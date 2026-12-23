@@ -1,0 +1,97 @@
+/*
+ * What vendetta.sh and docs.vendetta.sh share: the app's tokens (web/src/styles/tokens.css) and
+ * fonts, and over them a page's grounds, its corners, and the colour a part takes from data-tone.
+ * Colour means what it means in the app.
+ */
+@import "../../web/src/styles/tokens.css";
+
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/inter-latin-opsz-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/inter-cyrillic-opsz-normal.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-cyrillic-400-normal.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+:root {
+  --line-2: light-dark(rgb(16 20 28 / 0.2), rgb(255 255 255 / 0.17));
+  /* The page's ground, what lies on it, and what is set into that. */
+  --page: var(--bg);
+  --card: var(--panel);
+  --well: var(--rise);
+  --edge: var(--line);
+  --lift: var(--shadow-panel);
+  /* Long reading: between the ink and the second ink. */
+  --read: light-dark(#383d46, #c3c7ce);
+  --r-card: 14px;
+  --r-in: 10px;
+  --r-btn: 8px;
+
+  /* A part's own colour, and its words'. */
+  --tone: var(--tone-ready);
+  --tone-ink: var(--tone-ready-ink);
+  /* The logo's cursor. */
+  --cursor: light-dark(#d6293e, #ff4d5e);
+}
+:root,
+[data-tone] {
+  --tint: color-mix(in oklab, var(--tone) 11%, var(--card));
+  --tint-edge: color-mix(in oklab, var(--tone) 34%, transparent);
+}
+[data-tone="live"] {
+  --tone: var(--tone-live);
+  --tone-ink: var(--tone-live-ink);
+}
+[data-tone="ready"] {
+  --tone: var(--tone-ready);
+  --tone-ink: var(--tone-ready-ink);
+}
+[data-tone="ask"] {
+  --tone: var(--tone-ask);
+  --tone-ink: var(--tone-ask-ink);
+}
+[data-tone="limit"] {
+  --tone: var(--tone-limit);
+  --tone-ink: var(--tone-limit-ink);
+}
+[data-tone="alarm"] {
+  --tone: var(--tone-alarm);
+  --tone-ink: var(--tone-alarm-ink);
+}
+[data-tone="agent"] {
+  --tone: var(--kind-agent);
+  --tone-ink: light-dark(#a8305f, #ff8fbe);
+}
+[data-tone="think"] {
+  --tone: var(--kind-think);
+  --tone-ink: light-dark(#6540c4, #b69cff);
+}
+[data-tone="web"] {
+  --tone: var(--kind-web);
+  --tone-ink: light-dark(#0b6b78, #5cc9d9);
+}
+[data-tone="slate"] {
+  --tone: var(--bar-low);
+  --tone-ink: light-dark(#4d5f76, #a9bbd2);
+}

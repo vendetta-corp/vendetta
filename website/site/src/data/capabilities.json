@@ -9,11 +9,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Home screen: Master, Chats, then projects with state counts; tap a project for its chats"
+       "how": "The Inbox by state, or By project: Master, Chats, then projects with state counts"
       },
       "web": {
        "level": "full",
-       "how": "Sidebar chat list by project; Tree (U) or Projects (P) layout"
+       "how": "The chat list by state, or by project (Shift+U)"
       },
       "tui": {
        "level": "full",
@@ -39,7 +39,7 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Overview from the round button; lanes are pages you swipe; Coming up lists next runs and today's tasks"
+       "how": "Overview, under More; lanes are pages you swipe; Coming up lists next runs and today's tasks"
       },
       "web": {
        "level": "full",
@@ -69,7 +69,7 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Needs you lane; the round button shows how many agents need you"
+       "how": "Needs you, first in the Inbox; the Inbox tab counts them"
       },
       "web": {
        "level": "full",
@@ -99,11 +99,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Search field above the chat list, or Cmd+K: one search over Titles, Messages, All, and exited conversations; runs on the device"
+       "how": "Search button above the chat list, or Cmd+K: one search over Titles, Messages, All, and exited conversations; runs on the device"
       },
       "web": {
        "level": "full",
-       "how": "`/`, Ctrl+K (Cmd+K), or the list's search box: one search over Titles, Messages, All, and exited conversations"
+       "how": "`/`, Ctrl+K (Cmd+K), or the Search button above the list: one search over Titles, Messages, All, and exited conversations"
       },
       "tui": {
        "level": "full",
@@ -683,7 +683,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Queue up to 50; reorder, edit, remove; also in the column beside the chat"
+       "how": "Queue up to 50; reorder, edit, remove, from the line on the message box"
       },
       "tui": {
        "level": "full",
@@ -1228,7 +1228,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Same, plus a Plan section beside the chat on wide screens and a bar on overview cards"
+       "how": "Same, plus a Plan tab beside the chat on wide screens and a bar on overview cards"
       },
       "tui": {
        "level": "partial",
@@ -1284,11 +1284,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Settings → Chats → Show tool calls (Advanced)"
+       "how": "All, in the chat's view; Settings → Chats → Show tool calls"
       },
       "web": {
        "level": "full",
-       "how": "Settings → Chats → Show tool calls (Advanced)"
+       "how": "All, at the top of the chat; Settings → Chats → Show tool calls"
       },
       "tui": {
        "level": "full",
@@ -1344,11 +1344,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Settings → Chats → Show in-between responses, also in the chat's menu; always folded in Simple"
+       "how": "Reply, in the chat's view: prompts, final replies, questions, and approvals only"
       },
       "web": {
        "level": "full",
-       "how": "Same setting and menu item"
+       "how": "Reply, at the top of the chat"
       },
       "tui": {
        "level": "full",
@@ -1408,7 +1408,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Row, chat header, and detail column read the limit and its reset time, or Login expired"
+       "how": "Row, message box, and Usage tab read the limit and its reset time, or Login expired"
       },
       "tui": {
        "level": "full",
@@ -1528,7 +1528,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Column beside the chat on wide screens; a dialog on narrow ones"
+       "how": "Beside the chat on wide screens: Changes, Plan, Terminal, Team, Usage; from the chat's title on narrow ones"
       },
       "tui": {
        "level": "partial",
@@ -2163,16 +2163,16 @@
      "summary": "Instructions by role and team settings from a Git repository, for every agent they apply to.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Settings → Workflows: review, install, update, remove, your own text by role"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Settings → Workflows: review, install, update, remove, your own text by role"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "Settings → Workflows plugin page"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -2322,8 +2322,8 @@
        "how": "Settings → Talk over replies"
       },
       "web": {
-       "level": "full",
-       "how": "On by default; `vendetta.voiceBargeIn` in browser storage turns it off"
+       "level": "partial",
+       "how": "Off by default, as a reply through speakers can interrupt itself; `vendetta.voiceBargeIn` in browser storage turns it on"
       },
       "tui": {
        "level": "no",
@@ -2834,36 +2834,6 @@
      }
     },
     {
-     "name": "Home Screen pins",
-     "summary": "Put a page or app on the Home Screen, same on every device.",
-     "clients": {
-      "ios": {
-       "level": "full",
-       "how": "Add to Home Screen; Vendetta Pins widget for Home or Lock Screen with each app's glance line"
-      },
-      "web": {
-       "level": "full",
-       "how": "`/?pin=NAME` installs as its own web app; Settings → Home Screen"
-      },
-      "tui": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "chat": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "desktop": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "cli": {
-       "level": "no",
-       "how": "Not offered here."
-      }
-     }
-    },
-    {
      "name": "Browse the marketplace",
      "summary": "Ready-made apps (gym log, checklist, tracker…) agents use instead of writing a page.",
      "clients": {
@@ -2873,7 +2843,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Apps in the menu: In use, Marketplace, Sources; Preview"
+       "how": "Apps (J): In use, Marketplace, Sources; Preview"
       },
       "tui": {
        "level": "partial",
@@ -2998,7 +2968,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Changes in the sidebar (count of open comments); column beside a chat lists that agent's and its team's"
+       "how": "Changes in the rail (count of open comments); the Changes tab beside a chat lists that agent's and its team's"
       },
       "tui": {
        "level": "full",
@@ -3114,11 +3084,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Issues page from the round button; filters, search"
+       "how": "Issues page, under More; filters, search"
       },
       "web": {
        "level": "full",
-       "how": "Issues page in the sidebar; filters, search"
+       "how": "Issues page in the rail; filters, search"
       },
       "tui": {
        "level": "full",
@@ -3179,7 +3149,7 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Tasks from the round button; swipe right Done, left to snooze"
+       "how": "The Tasks tab; swipe right Done, left to snooze"
       },
       "web": {
        "level": "full",
@@ -3818,16 +3788,16 @@
      "summary": "See who may read what, revoke grants, and read every read, save, and decision.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Settings → Secrets: grants with Revoke, Activity"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Settings → Secrets: grants with Revoke, Activity"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "Settings page rows with Revoke"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -3848,16 +3818,16 @@
      "summary": "Turn on the password manager, name vaults agents see, confirm config references.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Sharing → Passwords: Turn on Proton Pass, vault switches, Confirm"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Sharing → Passwords: Turn on Proton Pass, vault switches, Confirm"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "partial",
-       "how": "Settings page switches; YOLO asks first by number"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4033,16 +4003,16 @@
      "summary": "A Vendetta of their own on your host, with their own Master and sandboxes.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "People → Add person, each step shown, Retry"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "People in the sidebar → Add person"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "People (`U`) → `a` → Add person, to its Connect card"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4063,16 +4033,16 @@
      "summary": "Give them an address, a pairing code, a QR, and an invite.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Connect a device on the person's screen"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Connect a device"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "Connect card; `c` copies the address, `i` the invite"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4093,16 +4063,16 @@
      "summary": "Share Claude, Codex, Antigravity, Git, Voice, skills, MCP tools, and passwords with everyone, a person, or a project.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Sharing list with switches; items from Everyone dimmed"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Sharing list with switches; MCP tool picker"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "Sharing switches via `a`: Claude login, skills, MCP servers, passwords"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4123,16 +4093,16 @@
      "summary": "Share a whole sandbox project; both of you prompt, answer, and start agents in it.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Share or stop sharing from the project"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Share or stop sharing from the project"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "`a` → share a project, stop sharing, leave one shared with you"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4183,16 +4153,16 @@
      "summary": "Their own Master, rename, update, remove with a plan first.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Person's settings: Their own Master, Update (when older), Remove"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Same"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "`a` actions: update, own Master, rename, remove"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4213,12 +4183,12 @@
      "summary": "Connect your own GitHub account for repos and git.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Settings → Connections"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Settings → Connections"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
        "level": "no",
@@ -4273,16 +4243,16 @@
      "summary": "Sandboxes and people's agents use your Claude and git logins through proxies; no token is copied to them.",
      "clients": {
       "ios": {
-       "level": "partial",
-       "how": "Sharing's Claude and Git switches; where a target's Claude login comes from"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "partial",
-       "how": "Sharing's Claude and Git switches; where a target's Claude login comes from"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "partial",
-       "how": "Sharing switches via `a`"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4308,16 +4278,16 @@
      "summary": "Run a project's agents in a container on a private clone; logins served through proxies.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Run in a Sandbox (project settings), New Sandbox Project; Remove lists what goes"
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "web": {
-       "level": "full",
-       "how": "Run in a Sandbox, New Sandbox Project"
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "tui": {
        "level": "partial",
-       "how": "Sandbox agents listed with a read-only screen; moving a project into a sandbox from People asks which host"
+       "how": "Its agents are listed, their terminals read-only"
       },
       "chat": {
        "level": "partial",
@@ -4339,11 +4309,11 @@
      "clients": {
       "ios": {
        "level": "no",
-       "how": "Sharing picks where a target's Claude login comes from; signing in needs the CLI"
+       "how": "Not offered here."
       },
       "web": {
        "level": "no",
-       "how": "Sharing picks where a target's Claude login comes from; signing in needs the CLI"
+       "how": "Not offered here."
       },
       "tui": {
        "level": "no",
@@ -4369,7 +4339,7 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Sees every worker's agents; 'Direct to NAME' when the coordinator is down; Settings → Fleet"
+       "how": "Sees every worker's agents; 'Direct to NAME' when the coordinator is down"
       },
       "web": {
        "level": "full",
@@ -4398,12 +4368,12 @@
      "summary": "Make full or micro VMs that join the coordinator as hosts.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Settings → Fleet → Hosts (admin's devices)"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Settings → Fleet → Hosts"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
        "level": "no",
@@ -4433,7 +4403,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Resources (F) with a live CPU figure in the sidebar"
+       "how": "Resources (F) in the rail, marked when a host has a warning"
       },
       "tui": {
        "level": "partial",
@@ -4459,11 +4429,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Pages from the round button; plugin items in a chat's menu"
+       "how": "Pages under More; plugin items in a chat's menu"
       },
       "web": {
        "level": "full",
-       "how": "Sidebar entries with a letter key; plugin items in a chat's menu"
+       "how": "Entries in the rail with a letter key; plugin items in a chat's menu"
       },
       "tui": {
        "level": "full",
@@ -4518,12 +4488,12 @@
      "summary": "Run a project's sandbox on another machine's Docker or Podman over SSH, or attach to another Vendetta's sandbox.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "New Sandbox Project offers each host"
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "web": {
-       "level": "full",
-       "how": "New Sandbox Project offers each host"
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "tui": {
        "level": "partial",
@@ -4548,12 +4518,12 @@
      "summary": "Run a sandbox in a full VM or a micro VM that boots in about 2 seconds, instead of a container.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "New Sandbox Project lists the runtimes this host runs"
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "web": {
-       "level": "full",
-       "how": "New Sandbox Project lists the runtimes this host runs"
+       "level": "partial",
+       "how": "Its agents are listed with their sandbox; New agent starts more in it"
       },
       "tui": {
        "level": "no",
@@ -4578,16 +4548,16 @@
      "summary": "The Tailscale plugin serves your app address, and each person's, on your tailnet at a name of its own.",
      "clients": {
       "ios": {
-       "level": "partial",
-       "how": "People rows read Address not live yet, with Fix steps"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "partial",
-       "how": "People rows read Address not live yet, with Fix steps"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "partial",
-       "how": "People list reads Address not live yet"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "partial",
@@ -4608,16 +4578,16 @@
      "summary": "Add plugins from a Git repository or the public index, after seeing what each asks for.",
      "clients": {
       "ios": {
-       "level": "full",
-       "how": "Settings → Plugins (Advanced): switch, Update, Remove; Review index plugins"
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "full",
-       "how": "Settings → Plugins (Advanced): switch, Update, Remove; Review index plugins"
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "full",
-       "how": "Settings tab → Plugins"
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4639,15 +4609,15 @@
      "clients": {
       "ios": {
        "level": "partial",
-       "how": "Draws its pages, settings, and menu items"
+       "how": "Draws its pages and menu items"
       },
       "web": {
        "level": "partial",
-       "how": "Draws its pages, settings, and menu items"
+       "how": "Draws its pages and menu items"
       },
       "tui": {
        "level": "partial",
-       "how": "Draws its pages, settings, and menu items"
+       "how": "Draws its pages and menu items"
       },
       "chat": {
        "level": "no",
@@ -4798,7 +4768,7 @@
       },
       "web": {
        "level": "full",
-       "how": "A letter per screen (O, C, T, R, E, S, M, L, H, U, P, N, X, V, K); rows 1–9, A1–A9; Alt+Up/Down; Backspace back"
+       "how": "A letter per screen (O, T, C, R, S, M, L, H, …); rows 1–9, A1–A9; Alt+Up/Down; Backspace back"
       },
       "tui": {
        "level": "full",
@@ -4824,7 +4794,7 @@
      "clients": {
       "ios": {
        "level": "partial",
-       "how": "Search field's Titles scope"
+       "how": "Search's Titles scope"
       },
       "web": {
        "level": "full",
@@ -4888,7 +4858,7 @@
       },
       "web": {
        "level": "full",
-       "how": "`?` outside a text box; shortcut hints column"
+       "how": "`?` outside a text box; hold Alt to see the keys on screen"
       },
       "tui": {
        "level": "full",
@@ -4914,11 +4884,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Projects view; iPad split view with list beside chat"
+       "how": "By state or by project; iPad split view with list beside chat"
       },
       "web": {
        "level": "full",
-       "how": "Tree (U) or Projects (P) layout; column beside the chat on wide screens"
+       "how": "The list by state or by project (Shift+U); tabs beside the chat on wide screens"
       },
       "tui": {
        "level": "full",
@@ -5030,19 +5000,19 @@
     },
     {
      "name": "Settings",
-     "summary": "Vendetta's and each plugin's settings.",
+     "summary": "How each app looks and notifies you, and Vendetta's own settings in one config file.",
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Settings from the round button"
+       "how": "Settings, under More: this device's look, chats, and notifications"
       },
       "web": {
        "level": "full",
-       "how": "Settings (S)"
+       "how": "Settings (S): this browser's look, chats, shortcuts, and notifications"
       },
       "tui": {
        "level": "full",
-       "how": "`,` Settings: Vendetta's and each plugin's; Enter flips switches"
+       "how": "`[tui]` in the config file"
       },
       "chat": {
        "level": "no",
@@ -5055,36 +5025,6 @@
       "cli": {
        "level": "full",
        "how": "`~/.config/vendetta/config.toml`; `vendetta config check`"
-      }
-     }
-    },
-    {
-     "name": "Simple and Advanced",
-     "summary": "Every device starts in Simple; one switch turns on Advanced.",
-     "clients": {
-      "ios": {
-       "level": "full",
-       "how": "Advanced switch, first row of Settings; Simple keeps Make ephemeral"
-      },
-      "web": {
-       "level": "full",
-       "how": "Advanced switch, first row of Settings; Simple hides Make ephemeral"
-      },
-      "tui": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "chat": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "desktop": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "cli": {
-       "level": "no",
-       "how": "Not offered here."
       }
      }
     },

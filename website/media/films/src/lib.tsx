@@ -2,7 +2,7 @@
 // its caption bar, and a timeline of shots joined by cuts. Nothing here draws product UI.
 import React from "react";
 import { AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import "../../../shared/product-tokens.css";
+import "../../../shared/look.css";
 import sources from "./sources.json";
 import { type Crop, type Item, type Kind, type Shot, type Title, FPS, clipTime } from "./shots";
 export * from "./shots";
@@ -11,8 +11,7 @@ export * from "./shots";
 // MARK: Fonts, from shared/fonts (copied to public/fonts by render.ts)
 
 const FACES: [string, string, string][] = [
-  ["IBM Plex Sans", "400", "ibm-plex-sans-latin-400-normal.woff2"],
-  ["IBM Plex Sans", "500", "ibm-plex-sans-latin-500-normal.woff2"],
+  ["Inter Variable", "100 900", "inter-latin-opsz-normal.woff2"],
   ["JetBrains Mono", "400", "jetbrains-mono-latin-400-normal.woff2"],
 ];
 if (typeof document !== "undefined") {
@@ -25,8 +24,10 @@ if (typeof document !== "undefined") {
     }),
   ).then(() => continueRender(handle));
 }
-export const SANS = '"IBM Plex Sans", sans-serif';
+export const SANS = '"Inter Variable", sans-serif';
 export const MONO = '"JetBrains Mono", monospace';
+/** The ground: the app's dark, lit from above. */
+const STAGE = "radial-gradient(85% 75% at 50% 0%, color-mix(in oklab, var(--tone-ready) 26%, #0b0c10), #0b0c10 76%)";
 
 // MARK: Captures
 
@@ -95,7 +96,7 @@ export function fitWidth(slug: string, maxW: number, maxH: number, kind?: Kind, 
 const Dots: React.FC<{ size: number }> = ({ size }) => (
   <div style={{ display: "flex", gap: size * 0.7, marginLeft: size * 1.4 }}>
     {[0, 1, 2].map((i) => (
-      <div key={i} style={{ width: size, height: size, borderRadius: size, background: "var(--color-rule-2)" }} />
+      <div key={i} style={{ width: size, height: size, borderRadius: size, background: "var(--line-2)" }} />
     ))}
   </div>
 );
@@ -109,7 +110,7 @@ export const Device: React.FC<{ slug: string; at: number; w: number; kind?: Kind
   const innerH = h - c.top - c.pad;
   const [cx, cy, cw, ch] = crop ?? [0, 0, 1, 1];
   const screen = (
-    <div style={{ width: innerW, height: innerH, overflow: "hidden", position: "relative", borderRadius: k === "phone" ? c.radius - c.pad : 0, background: "var(--color-terminal)" }}>
+    <div style={{ width: innerW, height: innerH, overflow: "hidden", position: "relative", borderRadius: k === "phone" ? c.radius - c.pad : 0, background: "var(--terminal)" }}>
       <div style={{ position: "absolute", width: innerW / cw, height: innerH / ch, left: (-cx * innerW) / cw, top: (-cy * innerH) / ch }}>
         <Media slug={slug} at={at} />
       </div>
@@ -117,17 +118,17 @@ export const Device: React.FC<{ slug: string; at: number; w: number; kind?: Kind
   );
   if (k === "phone")
     return (
-      <div style={{ width: w, height: h, boxSizing: "border-box", padding: c.pad, borderRadius: c.radius, background: s.surface === "iphone" ? "#000" : "var(--color-paper-3)", boxShadow: "inset 0 0 0 2px var(--color-rule-2)" }}>{screen}</div>
+      <div style={{ width: w, height: h, boxSizing: "border-box", padding: c.pad, borderRadius: c.radius, background: s.surface === "iphone" ? "#000" : "var(--fill)", boxShadow: "inset 0 0 0 2px var(--line-2)" }}>{screen}</div>
     );
   return (
-    <div style={{ width: w, height: h, borderRadius: c.radius, overflow: "hidden", background: k === "terminal" ? (s.edge ?? "var(--color-terminal)") : "var(--color-paper-2)", boxShadow: "0 0 0 1px var(--color-rule-2)", position: "relative" }}>
+    <div style={{ width: w, height: h, borderRadius: c.radius, overflow: "hidden", background: k === "terminal" ? (s.edge ?? "var(--terminal)") : "var(--card)", boxShadow: "0 0 0 1px var(--line-2)", position: "relative" }}>
       {c.top > 0 && (
-        <div style={{ height: c.top, display: "flex", alignItems: "center", gap: c.top * 0.5, borderBottom: "1px solid var(--color-rule)", boxSizing: "border-box" }}>
+        <div style={{ height: c.top, display: "flex", alignItems: "center", gap: c.top * 0.5, borderBottom: "1px solid var(--line)", boxSizing: "border-box" }}>
           <Dots size={Math.round(c.top * 0.26)} />
           {k === "browser" ? (
-            <div style={{ flex: 1, maxWidth: "46%", height: c.top * 0.52, margin: "0 auto", translate: `-${c.top}px 0`, borderRadius: 6, background: "var(--color-paper-3)" }} />
+            <div style={{ flex: 1, maxWidth: "46%", height: c.top * 0.52, margin: "0 auto", translate: `-${c.top}px 0`, borderRadius: 6, background: "var(--fill)" }} />
           ) : (
-            <div style={{ fontFamily: MONO, fontSize: c.top * 0.4, color: "var(--color-muted)" }}>{label ?? ""}</div>
+            <div style={{ fontFamily: MONO, fontSize: c.top * 0.4, color: "var(--ink-3)" }}>{label ?? ""}</div>
           )}
         </div>
       )}
@@ -152,11 +153,11 @@ const TitleCard: React.FC<{ title: Title; tall: boolean }> = ({ title, tall }) =
   return (
     <AbsoluteFill style={{ justifyContent: "center", padding: tall ? 80 : 200, gap: 36 }}>
       <Wordmark height={tall ? 110 : 120} />
-      <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.05, letterSpacing: "-0.02em", color: "var(--color-ink)", maxWidth: width * 0.8, whiteSpace: "pre-line" }}>{tall ? title.headline.replace("\n", " ") : title.headline}</div>
+      <div style={{ fontFamily: SANS, fontWeight: 640, fontSize: size, lineHeight: 1.05, letterSpacing: "-0.034em", color: "var(--ink)", maxWidth: width * 0.8, whiteSpace: "pre-line" }}>{tall ? title.headline.replace("\n", " ") : title.headline}</div>
       {title.lines?.map((line) => (
-        <div key={line} style={{ fontFamily: SANS, fontSize: 44, lineHeight: 1.3, color: "var(--color-ink-2)" }}>{line}</div>
+        <div key={line} style={{ fontFamily: SANS, fontSize: 44, lineHeight: 1.3, color: "var(--ink-2)" }}>{line}</div>
       ))}
-      {title.mono && <div style={{ fontFamily: MONO, fontSize: 40, color: "var(--color-muted)" }}>{title.mono}</div>}
+      {title.mono && <div style={{ fontFamily: MONO, fontSize: 40, color: "var(--ink-3)" }}>{title.mono}</div>}
     </AbsoluteFill>
   );
 };
@@ -171,7 +172,7 @@ export const CAPTION_BAR_TALL = 260;
 
 const Caption: React.FC<{ text: string; size: number; fresh: boolean }> = ({ text, size, fresh }) => {
   const frame = useCurrentFrame();
-  return <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.12, letterSpacing: "-0.015em", color: "var(--color-ink)", opacity: fresh ? Math.min(1, (frame + 1) / 6) : 1 }}>{text}</div>;
+  return <div style={{ fontFamily: SANS, fontWeight: 640, fontSize: size, lineHeight: 1.12, letterSpacing: "-0.03em", color: "var(--ink)", opacity: fresh ? Math.min(1, (frame + 1) / 6) : 1 }}>{text}</div>;
 };
 
 /** One shot: its captures laid out for the frame, pushed in slowly, with its caption. `fresh` is false when the shot before had the same caption. */
@@ -203,7 +204,7 @@ const ShotView: React.FC<{ shot: Shot; w: number; h: number; fresh: boolean }> =
           {shot.caption && <Caption text={shot.caption} size={68} fresh={fresh} />}
           {items[1] && dev(items[1], fitWidth(items[1].slug, columnW, phone.h - lines * 76 - 56, items[1].kind, items[1].crop))}
           {d && (
-            <div style={{ width: detailW, height: detailH, borderRadius: 10, overflow: "hidden", boxShadow: "0 0 0 1px var(--color-rule-2)", position: "relative", background: "var(--color-paper-2)" }}>
+            <div style={{ width: detailW, height: detailH, borderRadius: 10, overflow: "hidden", boxShadow: "0 0 0 1px var(--line-2)", position: "relative", background: "var(--card)" }}>
               <div style={{ position: "absolute", width: detailW / d[2], height: detailH / d[3], left: (-d[0] * detailW) / d[2], top: (-d[1] * detailH) / d[3], scale: String(scale), transformOrigin: `${(d[0] + d[2] / 2) * 100}% ${(d[1] + d[3] / 2) * 100}%` }}>
                 <Media slug={item.slug} at={clipTime(item, t)} />
               </div>
@@ -322,7 +323,7 @@ export const Timeline: React.FC<{ shots: Shot[]; loop?: boolean }> = ({ shots, l
   const TAIL = 10;
   let at = 0;
   return (
-    <AbsoluteFill style={{ background: "var(--color-paper)" }}>
+    <AbsoluteFill style={{ background: STAGE }}>
       {shots.map((shot, i) => {
         const from = Math.round(at * FPS);
         at += shot.dur;
@@ -333,7 +334,7 @@ export const Timeline: React.FC<{ shots: Shot[]; loop?: boolean }> = ({ shots, l
         );
       })}
       {loop && frame >= durationInFrames - TAIL && (
-        <AbsoluteFill style={{ background: "var(--color-paper)", opacity: (frame - (durationInFrames - TAIL) + 1) / (TAIL + 1) }}>
+        <AbsoluteFill style={{ background: STAGE, opacity: (frame - (durationInFrames - TAIL) + 1) / (TAIL + 1) }}>
           <Freeze frame={0}>
             <ShotView shot={shots[0]} w={width} h={height} fresh={false} />
           </Freeze>

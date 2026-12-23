@@ -4,7 +4,6 @@ summary: Sandboxes as rootless Podman containers
 category: People, sandboxes and hosts
 platforms: linux
 requires: Podman
-media: sandbox-project
 docs: running/sandboxes
 ---
 

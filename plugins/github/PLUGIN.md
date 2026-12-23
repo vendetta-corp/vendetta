@@ -1,6 +1,6 @@
 ---
 title: GitHub
-summary: Your GitHub account for new projects and git
+summary: Your GitHub account for git
 category: Integrations
 platforms: linux, macos
 requires: A GitHub OAuth app's client ID

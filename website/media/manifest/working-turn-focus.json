@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/working-turn-focus-dark.png",
   "srcLight": "/media/working-turn-focus-light.png",
-  "width": 1838,
+  "width": 1846,
   "height": 1400,
-  "alt": "A turn in progress: the agent's replies, its thinking set apart, the tool calls it made, the working line with how long it has worked, and three subagents with what each is doing",
+  "alt": "A turn in progress: the agent's replies, its thinking set apart, the files it read and changed counted, and the line on the message box with the step it is on, how long it has worked, and its three subagents",
   "frame": "browser"
 }

@@ -19,4 +19,8 @@
 *.part-*
 # media.mjs: large files without a media extension, kept in R2
 /media/films/promo/assets/textures/promo/page.png
+/site/public/media/screen-browser-full-dark.png
+/site/public/media/screen-browser-full-light.png
+/site/public/media/still-overview-full-dark.png
+/site/public/media/still-overview-full-light.png
 # media.mjs end

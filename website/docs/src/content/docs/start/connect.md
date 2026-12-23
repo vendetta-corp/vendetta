@@ -62,8 +62,8 @@ On the device, open `https://workstation.example.ts.net:8743/`. The page says **
 with Vendetta**. Type the code into **Pairing code or link** and press **Pair**. The
 server is the address you opened, so there is nothing else to fill in.
 
-Your agents appear as chats, grouped by project. Open one and send it a message; the
-same prompt shows in the agent's terminal.
+Your agents appear as chats, the ones that need you first. Open one and send it a
+message; the same prompt shows in the agent's terminal.
 
 ### Pair an iPhone
 
