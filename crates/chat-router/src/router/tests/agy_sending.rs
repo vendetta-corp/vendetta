@@ -723,8 +723,12 @@ fn held_behind_a_send(cancel: bool) {
 
     let cancelled = cancel.then_some(crate::app_wire::Receipt::Cancelled);
     if cancel {
-        press_cancel(&harness, 3, destination, 2);
+        press_cancel(&harness, 3, destination.clone(), 2);
+        // Too late for the one on its way.
+        press_cancel(&harness, 4, destination, 1);
         router.tick().unwrap();
+        let told = harness.lock().callbacks.last().unwrap().1.clone();
+        assert_eq!(told, "It already went to the agent.");
         assert_eq!(last_delivery(&harness, 1), waiting);
         assert_eq!(last_delivery(&harness, 2), cancelled);
     }

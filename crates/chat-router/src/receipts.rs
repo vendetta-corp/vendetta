@@ -249,7 +249,12 @@ impl Router {
             .waiting_prompt(&update.destination, &message)
             .map(str::to_owned)
         else {
-            self.callback_notice(update, "That message is no longer waiting.");
+            let why = if self.on_its_way(&update.destination, &message) {
+                "It already went to the agent."
+            } else {
+                "That message is no longer waiting."
+            };
+            self.callback_notice(update, why);
             return Ok(());
         };
         match self.call("cancel_prompt", json!({"prompt": prompt})) {

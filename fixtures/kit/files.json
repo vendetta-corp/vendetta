@@ -183,7 +183,7 @@
   {
    "failed": "start_uncertain",
    "idle_stopped": false,
-   "line": "Failed · start uncertain",
+   "line": "Failed · its start was not confirmed",
    "paused": true
   },
   {
@@ -221,7 +221,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -376,7 +376,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -552,7 +552,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -725,7 +725,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -893,7 +893,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -1049,7 +1049,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -1226,7 +1226,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -1400,7 +1400,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -1569,7 +1569,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -1724,7 +1724,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -1900,7 +1900,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -2073,7 +2073,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -2241,7 +2241,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -2397,7 +2397,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -2574,7 +2574,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -2748,7 +2748,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -2917,7 +2917,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -3072,7 +3072,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -3248,7 +3248,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -3421,7 +3421,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -3589,7 +3589,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -3745,7 +3745,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -3922,7 +3922,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -4096,7 +4096,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -4265,7 +4265,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -4420,7 +4420,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -4596,7 +4596,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -4769,7 +4769,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -4937,7 +4937,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -5093,7 +5093,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -5270,7 +5270,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -5444,7 +5444,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -5613,7 +5613,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -5768,7 +5768,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -5944,7 +5944,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -6117,7 +6117,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -6285,7 +6285,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -6441,7 +6441,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -6618,7 +6618,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",
@@ -6792,7 +6792,7 @@
      "title": "x"
     },
     {
-     "detail": "Paused · start uncertain",
+     "detail": "Paused · its start was not confirmed",
      "label": "Paused",
      "run": "claude",
      "setup": "claude",

@@ -198,7 +198,7 @@ final class ProjectFilesTests: XCTestCase {
         actions = ChatAction.menu(for: topic, interrupt: false).flatMap { $0 }
         XCTAssertTrue(actions.contains(.start))
         XCTAssertFalse(actions.contains(.pause))
-        XCTAssertEqual(topic.declared?.stateLabel, "Failed · start uncertain")
+        XCTAssertEqual(topic.declared?.stateLabel, "Failed · its start was not confirmed")
         XCTAssertEqual(StopWording(topic).verb, "Pause")
         topic = engineTopic("a", "API", "exited", ["manager": true, "managers": ["lead"]])
         XCTAssertEqual(StopWording(topic).button, "Stop agent")

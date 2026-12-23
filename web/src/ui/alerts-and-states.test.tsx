@@ -257,7 +257,7 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   const warning = "Failed to start: kept exiting";
   expect(within(chatHead("Ledger tests")).getByLabelText(warning)).toBeInTheDocument();
   await waitFor(() => expect(within(row("Ledger tests")).getByLabelText(warning)).toBeInTheDocument());
-  expect(tooltip("Ledger tests")).toEqual([warning, "Declared in the project's vendetta.toml: never deleted automatically"]);
+  expect(tooltip("Ledger tests")).toEqual([warning, "Muted: no notifications but its alerts", "Declared in the project's vendetta.toml: never deleted automatically"]);
 });
 
 test("a stopped conversation says when auto-delete removes it, a kept one never does, and History keeps entries with or without a chat", async () => {

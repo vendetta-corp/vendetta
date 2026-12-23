@@ -687,6 +687,20 @@ fn a_held_spoken_send_keeps_its_place_among_held_prompts() {
 
 #[test]
 fn a_message_behind_a_spoken_send_is_cancelled_and_never_sent() {
+    let sent = cancelled_while_transcribed(2);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].contains("Spoken note: \"slow down\""), "{sent:?}");
+    assert_eq!(sent[1], "third C");
+}
+
+#[test]
+fn a_spoken_send_cancelled_while_transcribed_is_never_sent() {
+    assert_eq!(cancelled_while_transcribed(1), ["second B", "third C"]);
+}
+
+/// What the agent gets once the owner cancels their message `on`: the first is
+/// being transcribed, and two wait behind it.
+fn cancelled_while_transcribed(on: i64) -> Vec<String> {
     let (_directory, harness, mut router) = idle_fixture();
     harness.lock().holds_behind_questions = true;
     let (gate, _) = gated_transcriber(&mut router);
@@ -696,10 +710,10 @@ fn a_message_behind_a_spoken_send_is_cancelled_and_never_sent() {
     update(&mut router, &harness, 2, "second B", false);
     update(&mut router, &harness, 3, "third C", false);
     let _ = router.tick();
-    super::question_menus::press_cancel(&harness, 4, destination, 2);
+    super::question_menus::press_cancel(&harness, 4, destination, on);
     let _ = router.tick();
     assert_eq!(
-        super::question_menus::last_delivery(&harness, 2),
+        super::question_menus::last_delivery(&harness, on),
         Some(crate::app_wire::Receipt::Cancelled)
     );
     gate.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -709,10 +723,11 @@ fn a_message_behind_a_spoken_send_is_cancelled_and_never_sent() {
         let _ = router.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let sent = mutations(&harness);
-    assert_eq!(sent.len(), 2, "{sent:?}");
-    assert_eq!(sent[1].1["text"], "third C");
-    assert!(router.state.held_inputs.is_empty());
+    assert!(router.state.held_inputs.is_empty() && router.state.spoken.is_empty());
+    mutations(&harness)
+        .iter()
+        .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 #[test]

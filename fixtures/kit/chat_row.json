@@ -49,7 +49,7 @@
     {
       "name": "a start not known to have worked warns in words too",
       "facts": { "state": "exited", "failed": "start_uncertain" },
-      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: start uncertain" }, "spoken": "Ended" }
+      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: its start was not confirmed" }, "spoken": "Ended" }
     },
     {
       "name": "deleting before stopping before restarting",

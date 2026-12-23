@@ -33,7 +33,7 @@ pub fn declared_state_label(state: DeclaredState) -> &'static str {
 pub fn reason_label(reason: &str) -> &str {
     match reason {
         "crash_loop" => "kept exiting",
-        "start_uncertain" => "start uncertain",
+        "start_uncertain" => "its start was not confirmed",
         other => other,
     }
 }

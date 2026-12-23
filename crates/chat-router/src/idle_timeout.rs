@@ -726,9 +726,25 @@ impl Router {
         Ok(true)
     }
 
-    /// [`Self::cancel_held`] for a message behind its chat's send, which is on
-    /// its way off this thread or being transcribed.
+    /// [`Self::cancel_held`] for a message being transcribed, whose
+    /// transcription stops, or one behind its chat's send, which is on its way
+    /// off this thread or being transcribed.
     fn cancel_behind(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let heard = self.spoken.iter_mut().find(|send| {
+            send.job.is_some()
+                && send.update.destination == *destination
+                && send.update.message_id.as_deref() == Some(message)
+        });
+        if let Some(send) = heard {
+            // It stays, settled, for the input that waits behind it.
+            send.job = None;
+            let sequence = send.update.sequence;
+            self.state.spoken.retain(|receipt| {
+                receipt.destination != *destination || receipt.sequence != sequence
+            });
+            self.save()?;
+            return Ok(true);
+        }
         let sending = self
             .sending
             .iter_mut()
