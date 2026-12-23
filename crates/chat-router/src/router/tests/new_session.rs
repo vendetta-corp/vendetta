@@ -439,6 +439,12 @@ fn master_reset_explicit_rejection_unblocks_without_changing_identity() {
             InputOutcome::Rejected,
         )]
     );
+    let why = vendetta_protocol::InputBlockReason::Unavailable.message();
+    assert!(
+        sent_texts(&harness).contains(&format!("The conversation was not reset. {why}")),
+        "{:?}",
+        sent_texts(&harness)
+    );
     assert!(router.state.topics[0].pending.is_none());
     assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
     harness.lock().reject_input = false;

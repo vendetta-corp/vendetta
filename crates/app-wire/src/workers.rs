@@ -14,16 +14,16 @@ pub const WORKER_ICONS: [&str; 7] = [
     "cloud",
 ];
 
-/// Whether `icon` is a built-in icon or one emoji: a short run of non-ASCII
-/// symbols with no letters, digits, spaces, or controls (joined and
-/// modified emoji are several characters).
+/// Whether `icon` is a built-in icon or one emoji: a single character as
+/// people count them (joined and modified emoji are several code points), of
+/// non-ASCII symbols with no letters, digits, spaces, or controls.
 pub fn worker_icon_valid(icon: &str) -> bool {
     if WORKER_ICONS.contains(&icon) {
         return true;
     }
-    !icon.is_empty()
-        && icon.len() <= 32
-        && icon.chars().count() <= 10
+    use unicode_segmentation::UnicodeSegmentation;
+    icon.len() <= 64
+        && icon.graphemes(true).count() == 1
         && icon
             .chars()
             .all(|c| !c.is_ascii() && !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control())
@@ -45,10 +45,22 @@ mod tests {
 
     #[test]
     fn a_worker_icon_is_a_built_in_one_or_one_emoji() {
-        for good in ["raspberry-pi", "🦀", "👩🏽‍💻", "🇧🇬", "❤️"] {
+        for good in ["raspberry-pi", "🦀", "👩🏽‍💻", "🇧🇬", "❤️", "👨‍👩‍👧‍👦"]
+        {
             assert!(worker_icon_valid(good), "{good}");
         }
-        for bad in ["", "rocket", "a🦀", "🦀 🦀", "Ж", "\u{7}", &"🦀".repeat(11)] {
+        let long = format!("🦀{}", "\u{200d}🦀".repeat(20));
+        for bad in [
+            "",
+            "rocket",
+            "a🦀",
+            "🦀 🦀",
+            "🦀🦀",
+            "🇧🇬🇬🇷",
+            "Ж",
+            "\u{7}",
+            &long,
+        ] {
             assert!(!worker_icon_valid(bad), "{bad}");
         }
         assert_eq!(worker_icon("macos", None), "apple");

@@ -614,11 +614,10 @@ pub(super) fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (St
     match worker.call("send_message", json!({"id": id, "text": text})) {
         Ok(reply) if reply["submitted"] == true => Ok(()),
         Ok(reply) => {
-            let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
-                reply["reason"].clone(),
-            )
-            .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
-            Err((format!("Not sent: {}", reason.message()), true))
+            use vendetta_protocol::InputBlockReason;
+            let why =
+                InputBlockReason::told(&reply).unwrap_or(InputBlockReason::Unavailable.message());
+            Err((format!("Not sent: {why}"), true))
         }
         Err(error) => Err((
             format!(

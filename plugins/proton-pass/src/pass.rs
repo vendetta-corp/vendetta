@@ -839,6 +839,7 @@ impl Provider {
         if !plain(id) || id.chars().any(char::is_whitespace) {
             return Err(UNKNOWN_SAVE);
         }
+        let mut note_missing = false;
         if let Some(note) = args.note.as_deref().filter(|note| !note.trim().is_empty()) {
             let noted = self.session.pass(
                 &dir,
@@ -858,9 +859,7 @@ impl Provider {
                 deadline,
                 stop,
             );
-            if !noted.is_ok_and(|output| output.success) {
-                eprintln!("vendetta-proton-pass: a saved item's note was not recorded");
-            }
+            note_missing = !noted.is_ok_and(|output| output.success);
         }
         let mut fields: Vec<String> = fields
             .keys()
@@ -886,6 +885,7 @@ impl Provider {
                 username: args.username,
                 urls: args.urls,
             },
+            note_missing,
         })
     }
 }

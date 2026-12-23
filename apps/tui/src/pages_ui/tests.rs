@@ -337,6 +337,47 @@ fn search_types_into_the_page_and_esc_clears_it_before_leaving() {
 }
 
 #[test]
+fn the_home_page_opens_once_its_plugin_comes_unless_a_key_was_pressed() {
+    let diff = json!({"plugin": "diff", "id": "diff", "slot": "nav", "label": "Diff",
+        "on": {"page": "changes"}});
+    let overview = json!({"plugin": "dashboard", "id": "overview", "slot": "nav",
+        "label": "Overview", "home": true, "on": {"page": "overview"}});
+    let shown = |screen: &Screen| screen.shown.as_ref().unwrap().page.clone();
+    for pressed in [false, true] {
+        let (sender, results) = mpsc::sync_channel(8);
+        let (refresh, _requests) = mpsc::sync_channel(8);
+        let mut screen = Screen::with(
+            results,
+            refresh,
+            Worker::Log(Log::default(), agents()),
+            false,
+        );
+        let offer = |screen: &mut Screen, pages: Value| {
+            let contributions = Some(json!({"version": 1, "contributions": pages}));
+            sender
+                .send(Read {
+                    contributions,
+                    ..Read::default()
+                })
+                .unwrap();
+            screen.poll();
+        };
+        offer(&mut screen, json!([diff]));
+        assert_eq!(shown(&screen), "changes", "the first there is");
+        if pressed {
+            press(&mut screen, KeyCode::Down);
+        }
+        offer(&mut screen, json!([diff, overview]));
+        assert_eq!(shown(&screen), if pressed { "changes" } else { "overview" });
+        // It came: another listing moves nothing.
+        press(&mut screen, KeyCode::Tab);
+        let moved = shown(&screen);
+        offer(&mut screen, json!([diff, overview]));
+        assert_eq!(shown(&screen), moved);
+    }
+}
+
+#[test]
 fn a_page_that_goes_away_says_so_and_none_offered_says_how() {
     let (mut screen, sender, _log) = screen();
     sender

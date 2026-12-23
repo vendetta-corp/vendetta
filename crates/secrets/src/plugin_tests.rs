@@ -47,7 +47,7 @@ impl Providers for Hosted {
         let answer = self.plugin_call(scheme, "reveal", serde_json::to_value(args)?, None, stop)?;
         Ok(serde_json::from_value::<vendetta_protocol::secrets::Revealed>(answer)?.value)
     }
-    fn save(&self, _: &str, _: &SaveArgs, _: &Asker, _: &AtomicBool) -> Result<Item> {
+    fn save(&self, _: &str, _: &SaveArgs, _: &Asker, _: &AtomicBool) -> Result<Saved> {
         Err(error(ErrorCode::Failed, "not used"))
     }
     fn plugin_provider(&self, scheme: &str) -> plugin_api::Provider {

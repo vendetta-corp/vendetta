@@ -4654,6 +4654,7 @@ dependencies = [
  "sha2",
  "typeshare",
  "typeshare-core",
+ "unicode-segmentation",
  "vendetta-instance",
 ]
 
