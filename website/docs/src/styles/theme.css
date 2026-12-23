@@ -571,7 +571,11 @@ site-search button[data-open-modal] svg {
   background: var(--card);
   box-shadow: var(--lift);
 }
-/* The front page's groups are cards themselves. */
+/* The front page has no list of its parts beside it and takes that width too. */
+:root:has(.vt-index) .main-pane {
+  --sl-content-width: 1150px;
+}
+/* Its groups are cards themselves. */
 :root:has(.vt-index) .main-pane main {
   --sl-content-pad-x: 8px;
   border-color: transparent;
@@ -694,7 +698,7 @@ site-search button[data-open-modal] svg {
     width: auto;
     max-width: none;
   }
-  [data-has-sidebar]:not([data-has-toc]) .main-pane {
+  [data-has-sidebar]:not([data-has-toc], :has(.vt-index)) .main-pane {
     margin-inline-end: var(--vt-toc-width);
   }
 }

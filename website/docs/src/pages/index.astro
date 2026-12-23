@@ -6,6 +6,9 @@ import { presentGroups } from "../sidebar";
 
 const titles = new Map((await getCollection("docs")).map((entry) => [entry.id, entry.data.title]));
 const groups = presentGroups([...titles.keys()]).filter((group) => group.listed.length + group.extra.length > 0);
+// Side by side on a wide screen, below each other elsewhere.
+const half = Math.ceil(groups.length / 2);
+const columns = [groups.slice(0, half), groups.slice(half)];
 ---
 
 <StarlightPage
@@ -18,23 +21,27 @@ const groups = presentGroups([...titles.keys()]).filter((group) => group.listed.
 >
   <div class="vt-index">
     {
-      groups.map((group) => (
-        <section data-group={group.dir}>
-          <h2>{group.label}</h2>
-          <p>{group.line}</p>
-          <ul>
-            {group.listed.map(([slug, label]) => (
-              <li>
-                <a href={`/${group.dir}/${slug}/`}>{label}</a>
-              </li>
-            ))}
-            {group.extra.map((slug) => (
-              <li>
-                <a href={`/${group.dir}/${slug}/`}>{titles.get(`${group.dir}/${slug}`) ?? slug}</a>
-              </li>
-            ))}
-          </ul>
-        </section>
+      columns.map((column) => (
+        <div>
+          {column.map((group) => (
+            <section data-group={group.dir}>
+              <h2>{group.label}</h2>
+              <p>{group.line}</p>
+              <ul>
+                {group.listed.map(([slug, label]) => (
+                  <li>
+                    <a href={`/${group.dir}/${slug}/`}>{label}</a>
+                  </li>
+                ))}
+                {group.extra.map((slug) => (
+                  <li>
+                    <a href={`/${group.dir}/${slug}/`}>{titles.get(`${group.dir}/${slug}`) ?? slug}</a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
       ))
     }
   </div>
