@@ -713,7 +713,7 @@ impl Managers {
                 .group
                 .as_ref()
                 .and_then(|g| model.chat.state.groups.get(g))
-                .map_or("Other".to_owned(), |g| g.name.clone());
+                .map_or("Other".to_owned(), |g| g.title());
             let style = if index == self.at {
                 Style::default().fg(BLUE).bold()
             } else {

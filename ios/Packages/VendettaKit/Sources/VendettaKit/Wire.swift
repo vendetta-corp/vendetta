@@ -2542,7 +2542,7 @@ public struct WireChatList: Codable, Equatable, Sendable {
 public struct WirePinned: Codable, Equatable, Sendable {
 	/// Pinned agents' chats, as topic IDs, in the order pinned.
 	public let agents: [String]?
-	/// Pinned projects by name, in pin order.
+	/// Pinned projects by title (`NAME · SHARER` for a shared one), in pin order.
 	public let projects: [String]?
 
 	public init(agents: [String]?, projects: [String]?) {

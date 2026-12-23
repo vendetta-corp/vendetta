@@ -411,6 +411,56 @@ fn the_view_hands_the_chooser_its_screens_and_new_agent() {
     );
 }
 
+/// A project with no chats has no group: its heading's id names it.
+#[test]
+fn new_agent_on_an_empty_projects_heading_starts_there() {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let sections = frames[0]["list"]["sections"].as_array_mut().unwrap();
+    let mut empty = sections[0].clone();
+    empty["id"] = json!("project:kit");
+    empty["title"] = json!("kit");
+    empty["rows"] = json!([]);
+    *sections = vec![empty];
+    let mut view = view(&frames);
+    view.selected = view.rows.len() - 1;
+    assert_eq!(
+        view.new_agent(),
+        Outcome::NewAgent {
+            project: "kit".into(),
+            cwd: String::new()
+        }
+    );
+}
+
+/// Another person's project may bear the name of one's own: its chats' New
+/// agent is theirs, and its heading says whose it is once.
+#[test]
+fn new_agent_in_a_shared_projects_chat_is_its_sharers() {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    for group in frames[0]["groups"].as_array_mut().unwrap() {
+        group["shared_by"] = json!("Ana");
+    }
+    for section in frames[0]["list"]["sections"].as_array_mut().unwrap() {
+        section["title"] = json!(format!("{} · Ana", section["title"].as_str().unwrap()));
+    }
+    let mut view = view(&frames);
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Down);
+    assert_eq!(
+        press(&mut view, KeyCode::Char('n')),
+        Outcome::NewSharedAgent {
+            project: "vendetta".into(),
+            by: "Ana".into()
+        }
+    );
+    let screen = drawn(&mut view, 120, 30);
+    let heading = screen
+        .iter()
+        .find(|line| line.contains("vendetta"))
+        .unwrap();
+    assert_eq!(heading.matches("Ana").count(), 1, "{screen:#?}");
+}
+
 #[test]
 fn an_agents_chat_is_found_by_its_conversation_hash() {
     let key = "conversation-key";

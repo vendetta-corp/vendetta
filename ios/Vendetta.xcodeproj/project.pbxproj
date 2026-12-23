@@ -75,6 +75,7 @@
 		4A0551E8E52229CD61486C84 /* ChatBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DCB2EAC83F5982D81CE8057 /* ChatBars.swift */; };
 		4B116F1514DBD6E336342CF2 /* MockStarts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0764B49C20EE831B31D3ED6 /* MockStarts.swift */; };
 		4B1EFB484205638DC01FB3C6 /* MockApprovals.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1264835B1A21F5CD66506A /* MockApprovals.swift */; };
+		4B78F4F423D63C43F2B8F1FC /* SharedProjectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7C2162590BD24C9923E988 /* SharedProjectTests.swift */; };
 		4DAA568A7FF0F71C68AFF074 /* VendettaShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BCD57E632A996A8FF88B9131 /* VendettaShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4EBB0E96EF315A787AC5C8BD /* PluginUIModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A8C8459F1F5E76A1122E327 /* PluginUIModel.swift */; };
 		4F300F15C3C94096455F9D0F /* CueSendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B317B14DA34E72F2FDFCA4 /* CueSendTests.swift */; };
@@ -198,6 +199,7 @@
 		C7462F0E30A1A04B7A572E03 /* PluginPageFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = C103CA04B44D64EF344ABFCE /* PluginPageFilters.swift */; };
 		C7BA8420AFDC4F87F66037A4 /* ProgressViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71CF36F2D75FBCBB1D129D14 /* ProgressViews.swift */; };
 		C88C03DD4BC5C6569C6C695A /* AppModel+Requests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17E56087BE03C6296A519E7F /* AppModel+Requests.swift */; };
+		CC0B47547E3393878D76269F /* ManyChatsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9563A162AE2B503E7A7ED33 /* ManyChatsTests.swift */; };
 		CC6EFCF0A04B0429D751D392 /* ComposerPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FD8C18DCBC58A1C0B28BF36 /* ComposerPickers.swift */; };
 		CDA517D8F400AA5351DE94F7 /* MockForges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 171497A7A712243CB32D9332 /* MockForges.swift */; };
 		CE8D42F89620292B66D87EBB /* QuietLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB87D36CAAD8383A83DBEAAF /* QuietLine.swift */; };
@@ -449,6 +451,7 @@
 		A66ABAFD2C3C092574005271 /* MockProjectFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockProjectFiles.swift; sourceTree = "<group>"; };
 		A69B89E75C1B80D56873E9F9 /* TopicListRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicListRows.swift; sourceTree = "<group>"; };
 		A7DBC6E424FB4A3C891D07FF /* LiveDiffsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveDiffsTests.swift; sourceTree = "<group>"; };
+		A9563A162AE2B503E7A7ED33 /* ManyChatsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManyChatsTests.swift; sourceTree = "<group>"; };
 		AA469B630FF3A1D8D78F38E4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		ACF310F8DD4E34A4B5DF452C /* tiny.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = tiny.mp3; sourceTree = "<group>"; };
 		ADA046F41B8E96D497E2A949 /* tiny.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = tiny.wav; sourceTree = "<group>"; };
@@ -473,6 +476,7 @@
 		BB4EC7073AA21DC435571DC5 /* HomeShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeShell.swift; sourceTree = "<group>"; };
 		BBA7A78355E321F697BE0658 /* MockAppPages+Forms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MockAppPages+Forms.swift"; sourceTree = "<group>"; };
 		BCD57E632A996A8FF88B9131 /* VendettaShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VendettaShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BE7C2162590BD24C9923E988 /* SharedProjectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedProjectTests.swift; sourceTree = "<group>"; };
 		BEB7F13682E2461335B9FE24 /* alert-ping.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "alert-ping.wav"; sourceTree = "<group>"; };
 		BEE2876A71C055C5FB8EC1BD /* UITestScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestScenario.swift; sourceTree = "<group>"; };
 		BFA4D226072BB1CD850ECC79 /* MockApps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockApps.swift; sourceTree = "<group>"; };
@@ -650,6 +654,7 @@
 				E0514CA3D90702F3395CE89F /* DraftAttachmentTests.swift */,
 				C5C53FC000552E086401AC0B /* EditorPlayerTests.swift */,
 				A7DBC6E424FB4A3C891D07FF /* LiveDiffsTests.swift */,
+				A9563A162AE2B503E7A7ED33 /* ManyChatsTests.swift */,
 				E989D8C0EEC085E952E9BD1B /* MarkCanvasTests.swift */,
 				8EA1964F0BD2F882A72784CC /* MarkedFrameTests.swift */,
 				2D9771614A691348BB8C670B /* MarkSendFlowTests.swift */,
@@ -670,6 +675,7 @@
 				3313BF5FACA3A3BE5C1245B8 /* RowSizeTests.swift */,
 				3BAC6DAD69B1516C9A8CC5B8 /* ScreenRowTests.swift */,
 				1293092465B20732280ECEC2 /* SecretCardTests.swift */,
+				BE7C2162590BD24C9923E988 /* SharedProjectTests.swift */,
 				14DF552EC0C2D71FCEB147D7 /* ShareTests.swift */,
 				3EEA7A3B3D7C2031DDC79CA1 /* StatePersistenceTests.swift */,
 				E658D94A083A98ED7ADB30F0 /* StreamCostTests.swift */,
@@ -1435,6 +1441,7 @@
 				62C28F9413A0E230017ACA27 /* DraftAttachmentTests.swift in Sources */,
 				EBEE731CD6C4B4A76BCC882D /* EditorPlayerTests.swift in Sources */,
 				BC1307F0E00BFAA7AC8F07F9 /* LiveDiffsTests.swift in Sources */,
+				CC0B47547E3393878D76269F /* ManyChatsTests.swift in Sources */,
 				10B044DA86BE9B2624C7F3C6 /* MarkCanvasTests.swift in Sources */,
 				4487BB9668622985D4C8001A /* MarkSendFlowTests.swift in Sources */,
 				37444F1342F85B655AA87195 /* MarkSessionMediaTests.swift in Sources */,
@@ -1456,6 +1463,7 @@
 				8DDB42AF78C4EE476583239F /* ScreenRowTests.swift in Sources */,
 				1D0B2B39049BF1AA65244935 /* SecretCardTests.swift in Sources */,
 				81900992A5806F69A4A53651 /* ShareTests.swift in Sources */,
+				4B78F4F423D63C43F2B8F1FC /* SharedProjectTests.swift in Sources */,
 				873381723D3B55E5490CB787 /* StatePersistenceTests.swift in Sources */,
 				02EB7908F35F943A0EA8FC7B /* StreamCostTests.swift in Sources */,
 				0407F86D503DEE410F4EB050 /* StyledTextTests.swift in Sources */,

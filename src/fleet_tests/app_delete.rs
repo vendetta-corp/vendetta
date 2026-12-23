@@ -319,7 +319,12 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
     let app = connect(&socket);
     let service = serve_bound_topics(&socket, APP);
     let requests = wait(
-        || "A's journal holds the app's chats of both deletions".into(),
+        || {
+            format!(
+                "A's journal holds the app's chats of both deletions, ready: {}",
+                app.call("deletions_list", json!({})).unwrap()
+            )
+        },
         || {
             answer_calls(&service, APP, &chats);
             let listed = app.call("deletions_list", json!({})).unwrap();
@@ -332,6 +337,7 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
                         .find(|request| {
                             request["conversation_key"] == conversation.as_str()
                                 && request["topics"][0].is_object()
+                                && request["state"] == "ready"
                         })
                         .cloned()
                 })
@@ -347,7 +353,6 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
             request["topics"][0]["destination"]["thread"], *thread,
             "{request}"
         );
-        assert_eq!(request["state"], "ready", "{request}");
     }
 }
 

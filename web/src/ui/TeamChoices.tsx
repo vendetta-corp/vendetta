@@ -218,10 +218,10 @@ function TeamProvider({ topic, provider, defaults, saved, onSaved }: { topic: st
 export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const name = useApp((s) => displayName(s.state, topic));
   const options = useApp((s) => s.launchOptions);
-  // Its project's workflows decide Default.
+  // Its project's workflows decide Default; a shared one's are its sharer's.
   const project = useApp((s) => {
-    const group = s.state.topics[topic]?.group;
-    return group ? s.state.groups[group]?.name : undefined;
+    const group = s.state.groups[s.state.topics[topic]?.group ?? ""];
+    return group?.sharedBy ? undefined : group?.name;
   });
   const online = useApp((s) => s.link.kind === "online");
   const [choices, setChoices] = useState<Record<string, Wire.LaunchChoice>>();

@@ -97,7 +97,7 @@ and its manager.
 ### Shared projects
 
 A sandbox project another [person](people.md) shares with you is listed under its own
-row, the project and the sharer (`groceries ⇄ Ana`). Its preview is read-only; **Alt+v**
+row, the project and the sharer (`groceries · Ana`). Its preview is read-only; **Alt+v**
 shows its chat. You can resume its conversations and start agents in it; stopping,
 deleting, renaming, keeping, teams, and schedules stay with the sharer. When the
 sharer's Vendetta can't be reached, its agents are dimmed and refuse input. People and

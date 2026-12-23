@@ -8,7 +8,9 @@
 //!   leaves it; once named, an empty list keeps them.
 //! - A server naming `self_worker` ([`Endpoints::serving`]) is a worker: the
 //!   app never leaves it, and every other worker's chat is read-only there.
-//!   A worker's list has no endpoints; it never takes the coordinator's away.
+//!   Only the coordinator's list says which workers have an endpoint: one it
+//!   lists without is not tried any more, and a worker's list neither takes
+//!   the coordinator's endpoints away nor names any.
 //! - Once the coordinator has not answered for [`Timers::fallback_ms`], the
 //!   app connects to a worker: the one that served last, else each in the
 //!   list's order until one answers. A move takes a fresh snapshot.
@@ -66,8 +68,9 @@ pub struct Target {
 struct Saved {
     #[serde(default)]
     coordinator: String,
+    /// The workers, each with its endpoint in the coordinator's last list.
     #[serde(default)]
-    workers: Vec<Worker>,
+    listed: Vec<Worker>,
     #[serde(default)]
     last_worker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,11 +129,13 @@ impl Endpoints {
         if workers.is_empty() {
             return;
         }
-        // A worker's list names no endpoints: those the coordinator gave stay.
+        // By the connection it came on: a worker's list names no endpoints,
+        // so those the coordinator gave stay, and no other is taken.
+        let direct = matches!(self.connected_to, Some(Some(_)));
         let workers = workers
             .into_iter()
             .map(|mut worker| {
-                if worker.url.is_none() {
+                if direct || self.paired_worker.is_some() {
                     worker.url = self.worker(&worker.id).and_then(|known| known.url.clone());
                 }
                 worker
@@ -334,7 +339,7 @@ impl Endpoints {
     pub fn save(&self) -> String {
         serde_json::to_string(&Saved {
             coordinator: self.coordinator.clone(),
-            workers: self.workers.clone(),
+            listed: self.workers.clone(),
             last_worker: self.last_worker.clone(),
             paired_worker: self.paired_worker.clone(),
         })
@@ -350,7 +355,7 @@ impl Endpoints {
         if saved.coordinator != self.coordinator {
             return false;
         }
-        self.workers = saved.workers;
+        self.workers = saved.listed;
         self.paired_worker = saved.paired_worker;
         self.last_worker = saved
             .last_worker
@@ -491,6 +496,15 @@ mod tests {
         assert!(endpoints.has_workers());
         endpoints.failed(1_000);
         assert_eq!(endpoints.target(11_000).url, "wss://a/v1");
+    }
+
+    #[test]
+    fn endpoints_saved_as_workers_are_not_tried() {
+        let mut endpoints = Endpoints::new("wss://c/v1", Timers::default());
+        let saved = serde_json::json!({"coordinator": "wss://c/v1", "workers": workers()});
+        assert!(endpoints.load(&saved.to_string()));
+        endpoints.failed(0);
+        assert_eq!(endpoints.target(11_000).url, "wss://c/v1");
     }
 
     #[test]

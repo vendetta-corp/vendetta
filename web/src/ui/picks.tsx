@@ -3,7 +3,7 @@
 import { Check, ChevronDown, Container } from "lucide-react";
 import { type ReactNode, useMemo, useRef } from "react";
 import type { PlacePart } from "../kit/lists";
-import type { LaunchProject, Login } from "../kit/launch";
+import { type LaunchProject, type Login, launchTitle } from "../kit/launch";
 import type { NewAgentForm, ProjectRow } from "../kit/newAgent";
 import type { Topic } from "../kit/models";
 import { HOST, placeName, picksPlace } from "../kit/places";
@@ -192,7 +192,7 @@ export function ProjectOption({ project, row, refused, query, live, busy, chosen
       onClick={onPick}
     >
       <span className="item__lead">
-        <ProjectSquare project={project.name} />
+        <ProjectSquare project={launchTitle(project)} />
       </span>
       <span className="item__body">
         <span className="item__line">

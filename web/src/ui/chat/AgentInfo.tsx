@@ -84,7 +84,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
     return [
       ...(here && !away ? [{ label: `New ${project} agent on ${where}`, icon: <Plus size={15} />, disabled: !!refused, detail: refused, onSelect: () => setStarting(true) }] : []),
       ...(here && !away && agents.length ? [separator] : []),
-      ...agents.map((t): MenuItem => ({ label: t.master ? "Master" : t.title, icon: <TopicGlyph topic={t} size={14} />, detail: t.group ? store.state.groups[t.group]?.name : undefined, onSelect: () => store.show({ kind: "topic", topic: t.id }) })),
+      ...agents.map((t): MenuItem => ({ label: t.master ? "Master" : t.title, icon: <TopicGlyph topic={t} size={14} />, detail: t.group && store.state.groups[t.group] ? groupTitle(store.state.groups[t.group]) : undefined, onSelect: () => store.show({ kind: "topic", topic: t.id }) })),
       ...(!agents.length && (!here || away) ? [{ label: `Nothing else runs on ${name}`, disabled: true }] : []),
     ];
   };

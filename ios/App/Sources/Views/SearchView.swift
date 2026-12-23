@@ -13,6 +13,8 @@ struct SearchSheet: View {
     @State private var scope = SearchScope.initial
     /// The messages found, once typing paused.
     @State private var found = MessageResults()
+    /// What it offers but the messages.
+    @State private var offered = WorkedOut<Asked, Offered>()
     /// The highlighted row, which Return opens.
     @State private var active = 0
     @State private var resuming: HistoryEntry?
@@ -40,34 +42,39 @@ struct SearchSheet: View {
     private var searching: Bool { ChatState.searchable(query) }
     private var titles: Bool { !searching || scope.findsTitles }
 
-    /// The chats and projects by name, ranked as the web ranks them.
-    private var named: [SearchChoice] {
-        guard titles else { return [] }
-        let listing = model.listing
-        let tree = listing.tree(filter: "", exited: true, starting: model.resumingTopics)
-        return Switcher.ranked(
-            Switcher.choices(tree, listing: listing), query: query, visits: model.visits, current: model.currentVisit)
+    private struct Asked: Equatable {
+        var chats: Listing.Shown, resuming: Set<String>, history: [HistoryEntry]
+        var visits: [String: Int64], current: String?
+        var query: String, titles: Bool, searching: Bool
+    }
+
+    private struct Offered {
+        /// The chats and projects by name, ranked as the web ranks them.
+        var named: [Option] = []
+        /// Ended conversations without a chat, ready to resume; one whose chat is listed is found as its chat.
+        var ended: [Option] = []
+
+        init(_ asked: Asked) {
+            guard asked.titles else { return }
+            let listing = asked.chats.listing
+            let choices = Switcher.choices(listing.tree(starting: asked.resuming), listing: listing)
+            named = Switcher.ranked(choices, query: asked.query, visits: asked.visits, current: asked.current).map(Option.choice)
+            guard asked.searching else { return }
+            ended = Switcher.resumable(asked.history, query: asked.query) { listing.topics[$0] != nil }.map(Option.resume)
+        }
     }
 
     private var hits: [SearchHit] {
         searching && scope.findsMessages ? found.hits : []
     }
 
-    /// Ended conversations without a chat, ready to resume; one whose chat is listed is found as its chat.
-    private var exited: [HistoryEntry] {
-        guard searching && titles else { return [] }
-        return Switcher.resumable(model.history, query: query) { model.listing.topics[$0] != nil }
-    }
-
-    private var options: [Option] {
-        named.map(Option.choice) + hits.map(Option.hit) + exited.map(Option.resume)
-    }
-
     var body: some View {
-        let options = options
-        let named = options.filter { if case .choice = $0 { true } else { false } }
-        let hits = options.filter { if case .hit = $0 { true } else { false } }
-        let exited = options.filter { if case .resume = $0 { true } else { false } }
+        let asked = Asked(
+            chats: model.listing.shown, resuming: model.resumingTopics, history: model.history, visits: model.visits,
+            current: model.currentVisit, query: query, titles: titles, searching: searching)
+        let offered = offered(asked, Offered.init)
+        let (named, hits, exited) = (offered.named, hits.map(Option.hit), offered.ended)
+        let options = named + hits + exited
         NavigationStack {
             ScrollViewReader { scroller in
                 List {
@@ -166,7 +173,7 @@ struct SearchSheet: View {
                 }
             }
         } message: {
-            Text(model.resumeWording(resuming?.project))
+            Text(model.resumeWording(resuming?.projectTitle))
         }
     }
 

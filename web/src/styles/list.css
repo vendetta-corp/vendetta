@@ -487,7 +487,7 @@ span.row__delete {
   transform: rotate(-90deg);
 }
 .project__open {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -553,6 +553,21 @@ span.row__delete {
 .project__mark.is-live {
   color: var(--tone-live-ink);
 }
+/* The first to give way: a link shows whole or, its line folded out of sight, not at all. */
+.project__links {
+  flex: 0 1000000 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  height: 24px;
+  overflow: hidden;
+}
+/* The first link folds away too where it does not fit whole. */
+.project__links::before {
+  content: "";
+  height: 24px;
+}
 .project__link {
   display: inline-flex;
   align-items: center;
@@ -563,6 +578,9 @@ span.row__delete {
   color: var(--ink-3);
   font-size: var(--text-xs);
   text-decoration: none;
+}
+.project__link:focus-visible {
+  outline-offset: -2px;
 }
 .project__link:hover {
   background: var(--press);

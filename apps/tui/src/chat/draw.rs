@@ -575,7 +575,7 @@ impl ChatView {
             .group
             .as_ref()
             .and_then(|id| self.model.chat.state.groups.get(id))
-            .map(|group| group.name.as_str());
+            .map(|group| group.title());
         // The worker by its icon and name; a tag standing in for the icon is its name.
         let worker = topic.worker.as_ref().map(|w| {
             match self
@@ -602,7 +602,7 @@ impl ChatView {
                         sandbox: Some(sandbox.name.clone()),
                         sandbox_state: sandbox.state,
                         sandbox_host: Some(on),
-                        project: project.map(str::to_owned),
+                        project,
                         ..Default::default()
                     }),
                     room: usize::from(width).saturating_sub(used) as f64,
@@ -613,7 +613,7 @@ impl ChatView {
                 .map(|part| part.text)
                 .collect()
             }
-            None => [project.map(str::to_owned), worker]
+            None => [project, worker]
                 .into_iter()
                 .flatten()
                 .filter(|part| !part.is_empty())
