@@ -14,7 +14,16 @@ repeat() { # repeat N NAME: that check N times, one after another
   done
 }
 world='test(world::team_relay) + test(world::sandbox_project_file) + test(a_sandbox_projects_trusted_file) + test(the_admin_shares_vaults)'
+side() { # side N NAME...: those checks at once, N times each
+  build && build -p vendetta-provision-fake
+  n=$1; shift
+  for name in "$@"; do repeat "$n" "$name" > "/tmp/side-$name" & done; wait; cat /tmp/side-*
+}
 case $1 in
+  slow) slow=$(python3 -c "import re; t=open('.config/nextest.toml').read(); print(' + '.join(re.findall(r'\(binary_id\(=\S+?\) & test\(=\S+?\)\)', t)))")
+    cargo nextest run --locked -p vendetta -p vendetta-agents -p vendetta-app -p vendetta-chat-router -p vendetta-claude-proxy -p vendetta-discord -p vendetta-harness -p vendetta-harness-claude -p vendetta-people -p vendetta-socket-proxy -p vendetta-telegram -p vendetta-tools -p vendetta-transcription -p vendetta-voice -E "$slow" --stress-count 3 --no-fail-fast ;;
+  quar1) side 6 app_media coordinator_apps claude_slash tmux_control ;;
+  quar2) side 6 project_file project_file_idle tmux_chats tmux_telegram_lifecycle ;;
   world) cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
   load) NEXTEST_TEST_THREADS=16 cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
   claude) build && build -p vendetta-provision-fake; for i in 1 2 3; do repeat 6 claude_deploy > "/tmp/set-$i" & done; wait; cat /tmp/set-* ;;
