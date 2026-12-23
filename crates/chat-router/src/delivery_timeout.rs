@@ -5,6 +5,40 @@ use super::*;
 const PENDING_REPLY_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 
 impl Router {
+    /// What an earlier process was showing when it ended, where the chats live
+    /// in memory (`Capabilities::shows_from_memory`): nothing of it is left to
+    /// repeat, and a reply is in the history the chat reads again. It settles
+    /// at the first look, so the chat isn't held until the timeout.
+    pub(crate) fn settle_earlier_deliveries(&mut self) -> Result<()> {
+        if std::mem::replace(&mut self.earlier_settled, true)
+            || !self.transport.capabilities().shows_from_memory
+        {
+            return Ok(());
+        }
+        self.active()?;
+        let mut changed = !self.state.notices.is_empty();
+        self.state.notices.clear();
+        for topic in &mut self.state.topics {
+            let Some(Pending::Reply { message_id, .. }) = &topic.pending else {
+                continue;
+            };
+            let progress = topic
+                .progress
+                .iter_mut()
+                .find(|progress| progress.message_id == *message_id)
+                .context("An earlier reply lacks its durable chunk checkpoint")?;
+            progress.chunks = progress.total_chunks;
+            topic.pending = None;
+            self.state.idle_observations.remove(&topic.conversation_key);
+            changed = true;
+        }
+        if changed {
+            // No reconciliation or transport call may precede this checkpoint.
+            self.save()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()> {
         self.active()?;
         let mut changed = false;
