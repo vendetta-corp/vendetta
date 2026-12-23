@@ -1,7 +1,7 @@
 //! An agent that takes its time to exit after /stop or /delete: what waits, and how it ends.
 
 use super::expiry::backdate_fences;
-use super::question_menus::sent_prompts;
+use super::question_menus::{last_delivery, sent_prompts};
 use super::*;
 
 /// A chat whose agent was told to exit by `command` and still runs.
@@ -98,6 +98,26 @@ fn messages_sent_while_it_stops_restore_the_conversation_in_order() {
     );
     assert!(router.state.held_inputs.is_empty());
     assert!(router.held_prompts.is_empty());
+}
+
+#[test]
+fn a_message_shown_waiting_for_the_exit_stops_waiting_once_it_went() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    let mut message = rich_update(11, router.state.topics[0].destination.clone().unwrap());
+    message.text = Some("waiting".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    assert_eq!(
+        last_delivery(&harness, 11),
+        Some(crate::app_wire::Receipt::Waiting)
+    );
+    exit(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent_prompts(&harness), ["waiting"]);
+    assert_eq!(last_delivery(&harness, 11), None);
 }
 
 #[test]

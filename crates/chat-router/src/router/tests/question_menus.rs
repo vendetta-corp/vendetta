@@ -1139,7 +1139,10 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
 }
 
 /// What the owner's message `sequence` last showed of its delivery.
-fn last_delivery(harness: &Arc<Mutex<Harness>>, sequence: i64) -> Option<crate::app_wire::Receipt> {
+pub(super) fn last_delivery(
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+) -> Option<crate::app_wire::Receipt> {
     let id = format!("owner-message-{sequence}");
     let harness = harness.lock();
     let shown = harness.input_deliveries.iter().rev();
