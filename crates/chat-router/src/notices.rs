@@ -174,27 +174,31 @@ impl Router {
         text: &str,
         stands: Stands,
     ) -> Result<()> {
-        // Owed before it is sent: its mark stays until it is confirmed, so no
-        // restart in between passes in silence.
-        let same = |one: &Owed| one.destination == *destination && one.text == text;
-        if !self.owed.iter().any(same) {
-            if self.owed.len() >= MAX_OWED {
-                let dropped = self.owed.remove(0);
-                self.unmark_notice(&dropped.destination);
+        // Owed and marked before it is sent, until it is confirmed: neither a
+        // stop nor a restart in between passes in silence.
+        self.owed
+            .retain(|one| one.destination != *destination || one.text != text);
+        if self.owed.len() >= MAX_OWED {
+            let dropped = self.owed.remove(0);
+            self.unmark_notice(&dropped.destination);
+        }
+        self.owed.push(Owed {
+            destination: destination.clone(),
+            text: text.to_owned(),
+            stands,
+            since: Instant::now(),
+            again: Again::after(0, self.again_after),
+        });
+        self.mark_notice(destination, 0);
+        match self.tell(destination, text) {
+            Ok(true) => self.settle_owed(destination, text),
+            Ok(false) => Ok(()),
+            Err(error) => {
+                self.save()?;
+                self.commit_or_skip();
+                Err(error)
             }
-            self.owed.push(Owed {
-                destination: destination.clone(),
-                text: text.to_owned(),
-                stands,
-                since: Instant::now(),
-                again: Again::after(0, self.again_after),
-            });
         }
-        let told = self.tell(destination, text);
-        if !matches!(told, Ok(false)) {
-            self.settle_owed(destination, text)?;
-        }
-        told.map(|_| ())
     }
 
     /// The text is owed no more.
@@ -215,13 +219,6 @@ impl Router {
         self.state
             .notices
             .retain(|one| one.destination != *destination);
-    }
-
-    /// What is owed follows its chat, as `moved` gives its new place.
-    pub(super) fn move_owed(&mut self, moved: impl Fn(&mut Destination)) {
-        for one in &mut self.owed {
-            moved(&mut one.destination);
-        }
     }
 
     /// Whether the chat is still there to be told.
@@ -330,22 +327,21 @@ impl Router {
     /// Shows again what the owner must know and may not have seen, and says what
     /// a restart cut off.
     pub(super) fn show_owed(&mut self) -> Result<()> {
-        let kept = |owed: &[Owed], one: &NoticeIntent| {
-            owed.iter().any(|owed| owed.destination == one.destination)
-        };
-        let lost: Vec<_> = self
+        while let Some(destination) = self
             .state
             .notices
-            .extract_if(.., |one| !kept(&self.owed, one))
-            .collect();
-        if !lost.is_empty() {
-            self.save()?;
-        }
-        for NoticeIntent { destination, .. } in lost {
+            .iter()
+            .map(|one| &one.destination)
+            .find(|lost| !self.owed.iter().any(|one| one.destination == **lost))
+            .cloned()
+        {
             let caller = std::panic::Location::caller();
             delivery_diagnostics::notice_unconfirmed(&destination, None, caller);
             if self.reachable(&destination) {
                 self.insist(&destination, LOST)?;
+            } else {
+                self.unmark_notice(&destination);
+                self.save()?;
             }
         }
         // What was not asked again closed without a word.
@@ -369,13 +365,13 @@ impl Router {
                 Stands::Approval(key) => self.handles.get(key).cloned(),
                 _ => None,
             };
-            let parts = self.transport.render(&again, Format::Plain)?;
-            let said = match agent {
+            let parts = self.transport.render(&again, Format::Plain);
+            let said = parts.and_then(|parts| match agent {
                 Some(agent) => {
                     self.approval_send(&agent, |router| router.tell_parts(&destination, &parts))
                 }
                 None => self.tell_parts(&destination, &parts),
-            };
+            });
             // Nothing else was owed or settled meanwhile.
             let one = &mut self.owed[index];
             one.again = Again::after(one.again.tries + 1, self.again_after);

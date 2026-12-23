@@ -83,6 +83,7 @@ impl Router {
         };
         let menus = std::mem::take(&mut self.state.topics[index].question_menus);
         let approvals = std::mem::take(&mut self.state.topics[index].approvals);
+        self.approvals_confirmed(index);
         if menus.is_empty() && approvals.is_empty() {
             return Ok(());
         }

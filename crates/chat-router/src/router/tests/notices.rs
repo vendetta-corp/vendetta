@@ -1,6 +1,7 @@
 //! Vendetta's own messages whose send can't be confirmed: they hold no chat,
 //! and only what the owner must see is shown again.
 
+use super::super::notices::{Ask, Stands};
 use super::question_menus::{approval_calls, open_approval};
 use super::*;
 
@@ -401,6 +402,80 @@ fn what_is_owed_and_what_waits_follow_a_chat_to_another_group() {
     reopen(&directory, &harness).tick().unwrap();
 }
 
+/// A voice note being heard as its chat moves goes to the agent all the same,
+/// with what was sent after it.
+#[test]
+fn a_voice_note_and_what_waits_behind_it_follow_a_chat_to_another_group() {
+    let (_directory, harness, mut router) = grouped();
+    let (gate, _, transcriber) = voice_notes::gated("spoken first", 10, false);
+    router.transcriber = Some(transcriber);
+    crate::router::harness::record_voice(&harness);
+    queue_voice(&router, &harness, 1);
+    router.tick().unwrap();
+    update(&mut router, &harness, 2, "behind it", false);
+    router.tick().unwrap();
+    assert_eq!(router.spoken.len(), 1);
+    let before = router.state.topics[0].destination.clone().unwrap();
+    {
+        let mut h = harness.lock();
+        for key in ["project_id", "project_name", "project"] {
+            h.agents[0][key] = json!("two");
+        }
+    }
+    router.tick().unwrap();
+    assert_ne!(router.state.topics[0].destination, Some(before));
+    gate.store(true, Ordering::SeqCst);
+    settle_voice(&mut router).unwrap();
+    assert!(said(&harness, "Vendetta restarted").is_empty());
+    let sent = mutations(&harness);
+    assert_eq!(sent.len(), 2, "{sent:?} {:?}", sent_text(&harness));
+    assert_eq!(sent[1].1["text"], "behind it");
+}
+
+/// Stopped before it could be sent, what the owner must know is told of after
+/// the restart, and so is one a restart already cut off.
+#[test]
+fn a_stop_before_a_notice_goes_is_told_after_the_restart() {
+    for lost in [false, true] {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        if lost {
+            router.state.notices.push(NoticeIntent {
+                destination: destination.clone(),
+                chunk: 0,
+            });
+        }
+        router.stop.store(true, Ordering::Release);
+        if lost {
+            assert!(router.show_owed().is_err());
+        } else {
+            assert!(router.insist(&destination, "Nothing was sent.").is_err());
+        }
+        drop(router);
+        reopen(&directory, &harness).tick().unwrap();
+        let shown = said(&harness, "restarted before it could confirm");
+        assert_eq!(shown.len(), 1, "{lost} {shown:?}");
+    }
+}
+
+/// Said again for another reason, a text stands as long as that one.
+#[test]
+fn a_text_owed_twice_stands_for_its_newest_reason() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    for stands in [Stands::Session("closed".into()), Stands::Always] {
+        lose_next(&harness);
+        router
+            .insist_while(&destination, "Use its buttons.", stands)
+            .unwrap();
+    }
+    router.notices_due();
+    router.tick().unwrap();
+    assert_eq!(said(&harness, "Use its buttons.").len(), 1);
+}
+
 /// A chat that is gone is told nothing, and its mark keeps nothing from loading.
 #[test]
 fn a_chat_that_is_gone_is_owed_nothing() {
@@ -430,7 +505,7 @@ fn a_chat_that_is_gone_is_owed_nothing() {
 /// and one confirmed leaves another's repeat alone.
 #[test]
 fn what_is_settled_is_not_due_again() {
-    for closes in [true, false] {
+    for ends in ["closed", "restarted", "pressed"] {
         let (_directory, harness, mut router) = fixture("idle");
         harness.lock().approval_buttons = true;
         router.tick().unwrap();
@@ -446,9 +521,12 @@ fn what_is_settled_is_not_due_again() {
         router.tick().unwrap();
         assert_eq!(harness.lock().tracked.len(), 1, "the second's card");
         assert_eq!(router.asks_again.len(), 1, "the first is still to come");
-        if closes {
+        if ends != "pressed" {
             let mut h = harness.lock();
             h.approvals.clear();
+            if ends == "restarted" {
+                h.agents[0]["process_key"] = json!("process-b");
+            }
             h.agents[0]["state"] = json!("idle");
             h.agents[0]["updated_ms"] = json!(now + 1);
         } else {
@@ -458,7 +536,7 @@ fn what_is_settled_is_not_due_again() {
             click(&harness, 1, destination, data.as_str().unwrap());
         }
         router.tick().unwrap();
-        assert!(router.asks_again.is_empty(), "{closes}");
+        assert!(router.asks_again.is_empty(), "{ends}");
     }
 }
 
@@ -521,11 +599,11 @@ fn what_is_owed_follows_a_conversation_to_its_new_key() {
     let destination = router.state.topics[0].destination.clone().unwrap();
     let old = router.state.topics[0].conversation_key.clone();
     lose_next(&harness);
-    let stands = notices::Stands::Approval(old.clone());
+    let stands = Stands::Approval(old.clone());
     router
         .insist_while(&destination, "It waits.", stands)
         .unwrap();
-    router.asked(notices::Ask::Approval, &old, false);
+    router.asked(Ask::Approval, &old, false);
     router.rekey_notices(&old, "new");
     router.state.topics[0].conversation_key = "new".into();
     router.notices_due();

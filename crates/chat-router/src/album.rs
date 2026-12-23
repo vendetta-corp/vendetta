@@ -118,6 +118,15 @@ impl Router {
             .chain(behind.map(|input| &mut input.update.album_target))
     }
 
+    /// Every message of an album being collected, or behind one.
+    pub(super) fn album_inputs(&mut self) -> impl Iterator<Item = &mut Incoming> {
+        let behind = self.deferred_inputs.iter_mut();
+        let albums = self.albums.iter_mut();
+        albums
+            .flat_map(|album| &mut album.members)
+            .chain(behind.map(|input| &mut input.update))
+    }
+
     fn album_binding(&mut self, destination: &Destination) -> Result<Option<(String, String)>> {
         if let Some(topic) = self
             .state

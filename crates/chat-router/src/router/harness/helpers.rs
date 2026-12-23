@@ -42,17 +42,22 @@ pub fn agent(state: &str) -> Value {
 pub fn voice_fixture(state: &str, text: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let (directory, harness, mut router) = fixture(state);
     router.tick().unwrap();
+    record_voice(&harness);
+    router.transcriber = Some(Arc::new(FakeTranscriber {
+        harness: harness.clone(),
+        text: text.into(),
+    }));
+    (directory, harness, router)
+}
+
+/// The file of the voice note [`queue_voice`] sends.
+pub fn record_voice(harness: &Arc<Mutex<Harness>>) {
     harness.lock().voices.insert(
         "private-voice-file".into(),
         STANDARD
             .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
             .unwrap(),
     );
-    router.transcriber = Some(Arc::new(FakeTranscriber {
-        harness: harness.clone(),
-        text: text.into(),
-    }));
-    (directory, harness, router)
 }
 
 pub fn retry_button(harness: &Arc<Mutex<Harness>>) -> Option<String> {

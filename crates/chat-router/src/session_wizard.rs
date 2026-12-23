@@ -259,6 +259,14 @@ impl Router {
         Ok(())
     }
 
+    /// The chats of the open menu and of the first messages kept for one.
+    pub(super) fn session_chats(&mut self) -> impl Iterator<Item = &mut Destination> {
+        let menu = self.session_wizard.iter_mut();
+        let first = self.initial_sessions.iter_mut();
+        menu.map(|menu| &mut menu.destination)
+            .chain(first.map(|initial| &mut initial.update.destination))
+    }
+
     /// Whether the session menu, or the question about a first message, with
     /// this token is open.
     pub(super) fn session_token_open(&self, token: &str) -> bool {

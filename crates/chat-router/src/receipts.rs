@@ -39,6 +39,15 @@ struct Tracked {
     cancellable: bool,
 }
 
+impl Receipts {
+    /// The chat of each prompt followed.
+    pub(super) fn chats(&mut self) -> impl Iterator<Item = &mut Destination> {
+        self.tracked
+            .values_mut()
+            .map(|tracked| &mut tracked.destination)
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Listed {
     prompt: String,
