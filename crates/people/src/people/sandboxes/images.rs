@@ -584,7 +584,7 @@ mod tests {
             )
             .unwrap();
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let runtime = stand_in_at(program);
+            let runtime = on_a_host(stand_in_at(program), "other");
             match runtime.pulls() {
                 Ok(repository) => assert!(good && repository.as_deref() == Some(said), "{said}"),
                 Err(error) => {
@@ -597,6 +597,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `runtime` as a host's, which calls its own `name`.
+    fn on_a_host(mut runtime: Runtime, name: &str) -> Runtime {
+        runtime.driver.name = super::super::provisioner::SSH_HOSTS.into();
+        runtime.driver.settings = Some(serde_json::json!({"ssh": "lab", "runtime": name}));
+        runtime
+    }
+
+    /// Docker's and Podman's `describe` can take minutes and fail: nobody asks
+    /// them for a registry, here or on a host, nor any other of this host's
+    /// that did not answer before.
+    #[test]
+    fn docker_and_podman_are_never_asked_for_a_registry() {
+        let folder = tempfile::tempdir().unwrap();
+        let named = |name: &str| {
+            let mut runtime = stand_in(folder.path(), "");
+            runtime.driver.name = name.into();
+            runtime
+        };
+        for runtime in [
+            named("docker"),
+            named("podman"),
+            named("never-answered"),
+            on_a_host(named("ssh"), "docker"),
+            on_a_host(named("ssh"), "podman"),
+        ] {
+            assert_eq!(runtime.pulls().unwrap(), None, "{runtime:?}");
+        }
+        assert!(!folder.path().join("calls").exists(), "one was asked");
+        // Another's on a host is, and no answer is no "it does not".
+        on_a_host(named("ssh"), "other").pulls().unwrap_err();
+        assert!(folder.path().join("calls").exists());
     }
 
     #[test]
@@ -639,15 +672,7 @@ mod tests {
     #[test]
     fn this_hosts_own_runtime_that_pulls_is_refused() {
         let folder = tempfile::tempdir().unwrap();
-        let program = folder.path().join("says-pulls");
-        std::fs::write(
-            &program,
-            format!(
-                "#!/bin/sh\necho '{{\"ok\":{{\"os\":\"linux\",\"arch\":\"amd64\",\"pulls\":\"{REPOSITORY}\"}}}}'\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::super::provisioner::set_pulls("stand", "me:secret@registry.example/me");
         let mut settings = super::super::Settings {
             runtime: "stand".into(),
             ..Default::default()
@@ -660,7 +685,7 @@ mod tests {
             },
         );
         let context = super::super::cli::Sandboxes {
-            runtime: stand_in_at(program),
+            runtime: stand_in(folder.path(), ""),
             state: folder.path().into(),
             instance: "abc".into(),
             built: folder.path().join("image.json"),
@@ -673,5 +698,7 @@ mod tests {
             error.contains("stand") && error.contains("[hosts]"),
             "{error}"
         );
+        assert!(!error.contains("secret"), "{error}");
+        assert!(!folder.path().join("calls").exists(), "it was asked again");
     }
 }

@@ -10,6 +10,7 @@ pushes with a real runtime to a real registry.
 Usage: tests/sandbox_push.py [--keep]
 """
 import argparse
+import contextlib
 import errno
 import json
 import os
@@ -106,6 +107,31 @@ listen = "{self.relay}"
         built = json.loads((self.state / 'sandboxes/image.json').read_text())
         return f'{self.repository}:{built["tag"].rsplit(":", 1)[1]}-{built["id"].removeprefix("sha256:")[:12]}'
 
+    @contextlib.contextmanager
+    def pushing(self, *words):
+        """While `words` push: the push goes on once this ends. Yields a list that then has how they ended."""
+        refuses = self.registry / 'refuses'
+        os.mkfifo(refuses)
+        ended = []
+        slow = threading.Thread(target=lambda: ended.append(self.sandbox(*words, check=False)))
+        slow.start()
+
+        def reads():
+            assert slow.is_alive(), ended
+            try:
+                return os.fdopen(os.open(refuses, os.O_WRONLY | os.O_NONBLOCK), 'w')
+            except OSError as error:
+                assert error.errno == errno.ENXIO, error
+                return None
+        # From then on the push waits to be told why it is refused.
+        with wait(reads, 'the push to begin', timeout=60):
+            yield ended
+            assert slow.is_alive(), ended
+            # Nothing to tell: it goes on.
+            refuses.unlink()
+        slow.join(timeout=120)
+        assert ended, f'{words} did not end'
+
     def crossed(self):
         """The commands the remote ran."""
         return (self.remote.root / 'commands').read_text().splitlines()
@@ -162,31 +188,36 @@ def a_push_holds_nothing(world, demo):
     """While a recreate pushes, the sandbox stops and starts; and the recreate goes by what it finds after."""
     world.sandbox('stop', demo.name)
     old = demo.made()['image']
-    refuses = world.registry / 'refuses'
-    os.mkfifo(refuses)
-    ended = []
-    slow = threading.Thread(target=lambda: ended.append(world.sandbox('recreate', demo.name, check=False)))
-    slow.start()
-
-    def reads():
-        assert slow.is_alive(), ended
-        try:
-            return os.fdopen(os.open(refuses, os.O_WRONLY | os.O_NONBLOCK), 'w')
-        except OSError as error:
-            assert error.errno == errno.ENXIO, error
-            return None
-    # From then on the push waits to be told why it is refused.
-    with wait(reads, 'the push to begin', timeout=60):
+    with world.pushing('recreate', demo.name) as ended:
         world.sandbox('start', demo.name)
         world.sandbox('stop', demo.name)
         world.sandbox('start', demo.name)
-        assert slow.is_alive(), ended
-        # Nothing to tell: it goes on.
-        refuses.unlink()
-    slow.join(timeout=120)
     [ran] = ended
     assert ran.returncode != 0 and 'runs: stop it first' in ran.stderr, ran
     assert demo.running() and demo.made()['image'] == old, demo.made()
+    demo.assert_work()
+
+
+def what_runs_is_read_after_the_push(world, demo):
+    """One started while its new image is pushed counts as running, for its agents and for what moves all."""
+    world.sandbox('stop', demo.name)
+    world.sandbox('image', 'build', '--local', '--claude', '9.9.7')
+    with world.pushing('recreate', demo.name, '--stop') as ended:
+        world.sandbox('start', demo.name)
+    [ran] = ended
+    # No worker runs to ask them of, which is said only of one that runs.
+    assert ran.returncode == 0 and 'its agents are not resumed' in ran.stdout, ran
+    assert demo.made()['image'] == world.image(), demo.made()
+
+    for number, words in ((8, ('update-all',)), (9, ('image', 'refresh'))):
+        world.sandbox('stop', demo.name)
+        old = demo.made()['image']
+        world.sandbox('image', 'build', '--local', '--claude', f'9.9.7{number}')
+        with world.pushing(*words) as ended:
+            world.sandbox('start', demo.name)
+        [ran] = ended
+        assert ran.returncode == 0 and f'{demo.name} runs' in ran.stdout, ran
+        assert demo.running() and demo.made()['image'] == old, demo.made()
     demo.assert_work()
 
 
@@ -249,6 +280,15 @@ def a_worker_creates_lists_and_updates(world, demo):
         assert demo.made_at() == kept, 'update-all made the current one again'
         wait(lambda: currency() == both, lambda: f'both to be listed as current again: {currency()}', timeout=60)
         assert second.inside('cat a.txt') == 'a'
+
+        # Stopped when an update of all finds it old, and started while that pushes: it is moved as a running one.
+        world.sandbox('stop', second.name)
+        world.sandbox('image', 'build', '--local', '--claude', '9.9.12')
+        with world.pushing('update-all', '--wait') as ended:
+            world.sandbox('start', second.name)
+        assert ended[0].returncode == 0, ended
+        for project in (demo, second):
+            assert project.running() and project.made()['image'] == world.image(), (project.name, project.made())
     demo.assert_work()
 
 
@@ -279,8 +319,9 @@ def no_image_was_asked_about(world, _):
 
 
 CHECKS = [an_add_pushes_and_runs_by_reference, a_look_starts_nothing, a_refused_push_changes_nothing,
-          a_push_holds_nothing, a_host_that_cannot_pull_keeps_what_it_has, a_recreate_moves_to_the_new_one,
-          a_worker_creates_lists_and_updates, a_purge_reads_a_stopped_clone, no_image_was_asked_about]
+          a_push_holds_nothing, what_runs_is_read_after_the_push, a_host_that_cannot_pull_keeps_what_it_has,
+          a_recreate_moves_to_the_new_one, a_worker_creates_lists_and_updates, a_purge_reads_a_stopped_clone,
+          no_image_was_asked_about]
 
 
 def main():

@@ -461,20 +461,30 @@ pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
                 continue;
             }
         }
-        match container.status {
-            Status::Stopped => {
-                if let Err(error) = recreate(context, &sandbox, false) {
-                    eprintln!("{name}: {error:#}");
-                    failed.push(name.clone());
-                }
+        // One that runs is left alone, so nothing is pushed for it.
+        let found = match container.status {
+            Status::Stopped => context.pushed_since(&sandbox, container),
+            _ => Ok(Some(container)),
+        };
+        let moved = match found {
+            // Removed meanwhile.
+            Ok(None) => continue,
+            Ok(Some(container)) if container.status == Status::Stopped => {
+                recreate(context, &sandbox, false)
             }
-            _ => {
+            Ok(Some(_)) => {
                 println!(
                     "{name} runs on an old image: recreate it once its agents are done \
                      (vendetta sandbox recreate {name} --stop)"
                 );
                 old.push(name.clone());
+                continue;
             }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = moved {
+            eprintln!("{name}: {error:#}");
+            failed.push(name.clone());
         }
     }
     let person = vendetta_base::settings::person::is_person();
