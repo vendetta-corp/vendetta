@@ -380,6 +380,10 @@ impl Link {
                     failed: None,
                 }
             }
+            // An older build, which has no members: nothing to end there.
+            Err(error) if format!("{error:#}").contains("Unknown tool: group_leave") => {
+                told.kept = leave.kept;
+            }
             Err(error) => {
                 if told.failed.replace(Instant::now()).is_none() {
                     eprintln!(

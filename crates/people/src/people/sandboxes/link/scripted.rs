@@ -493,3 +493,26 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
         });
     }
 }
+
+#[test]
+fn a_sandbox_is_told_of_its_group_members_once_also_one_too_old_to_have_any() {
+    for (answer, told) in [
+        (Ok(json!({})), true),
+        (Err("Unknown tool: group_leave".to_owned()), true),
+        (
+            Err("Saved group memberships are unreadable".to_owned()),
+            false,
+        ),
+    ] {
+        let linked = linked(&[("group_leave", answer.clone())]);
+        running(&linked);
+        let kept = || linked.link.group_members.lock().unwrap().kept.clone();
+        assert_eq!(linked.sandbox.asked("group_leave")[0], json!({"kept": []}));
+        assert_eq!(kept(), told.then(Vec::new), "{answer:?}");
+        // The one that failed is told again once its retry is due.
+        linked.link.group_members.lock().unwrap().failed = None;
+        linked.link.sync_group_members();
+        let asked = linked.sandbox.asked("group_leave").len();
+        assert_eq!(asked, if told { 1 } else { 2 }, "{answer:?}");
+    }
+}
