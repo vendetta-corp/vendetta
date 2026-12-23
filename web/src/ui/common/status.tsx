@@ -2,6 +2,8 @@
 import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
 import type { AgentSandbox, Avatar as ChatAvatar, SandboxState, Topic } from "../../kit/models";
+import type { Declared } from "../../kit/wire";
+import { DECLARED_LABEL } from "../../kit/projectFiles";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import { useApp } from "../../model/store";
@@ -28,10 +30,18 @@ export function ChatPicture({ avatar, size = 18, className }: { avatar?: ChatAva
   );
 }
 
+/** What each mark means, as its tooltip says it. */
+const MARK_SAYS = {
+  muted: "Muted: no notifications but its alerts",
+  declared: "Declared in the project's vendetta.toml: never deleted automatically",
+  kept: "Kept: never deleted automatically",
+  ephemeral: "Ephemeral: deleted after a while idle",
+};
+
 /** A muted agent's mark beside its name: nothing about it notifies the owner, but for its alerts. */
 export function MutedMark({ className }: { className?: string }) {
   return (
-    <span className={cx("muted-mark", className)} role="img" aria-label="Muted" title="Muted: no notifications but its alerts">
+    <span className={cx("muted-mark", className)} role="img" aria-label="Muted" title={MARK_SAYS.muted}>
       <BellOff size={12} aria-hidden />
     </span>
   );
@@ -40,7 +50,7 @@ export function MutedMark({ className }: { className?: string }) {
 /** A kept conversation's mark beside its name: auto-delete never removes it. */
 export function KeptMark({ className }: { className?: string }) {
   return (
-    <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title="Kept: never deleted automatically">
+    <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title={MARK_SAYS.kept}>
       <Bookmark size={12} aria-hidden />
     </span>
   );
@@ -49,27 +59,40 @@ export function KeptMark({ className }: { className?: string }) {
 /** An ephemeral conversation's mark beside its name: it goes once idle for the server's time. */
 export function EphemeralMark({ className }: { className?: string }) {
   return (
-    <span className={cx("ephemeral-mark", className)} role="img" aria-label="Ephemeral" title="Ephemeral: deleted after a while idle">
+    <span className={cx("ephemeral-mark", className)} role="img" aria-label="Ephemeral" title={MARK_SAYS.ephemeral}>
       <Flame size={12} aria-hidden />
     </span>
   );
 }
 
-/** The mark of an agent its project's vendetta.toml declares: auto-delete leaves it alone. */
-export function DeclaredMark() {
+/**
+ * The mark of an agent its project's vendetta.toml declares: auto-delete leaves it alone. Its label adds why it is
+ * stopped, where `declared` is given; a failed start has a warning of its own, which says so.
+ */
+export function DeclaredMark({ declared }: { declared?: Declared }) {
+  const state = !declared || declared.failed ? undefined : declared.paused ? DECLARED_LABEL.paused : declared.idle_stopped ? DECLARED_LABEL.idle_stopped : undefined;
   return (
-    <span className="from-file-mark" role="img" aria-label="Declared in vendetta.toml" title="Declared in the project's vendetta.toml: never deleted automatically">
+    <span className="from-file-mark" role="img" aria-label={["Declared in vendetta.toml", state].filter(Boolean).join(", ")} title={MARK_SAYS.declared}>
       <FileCog size={12} aria-hidden />
     </span>
   );
 }
 
+type Marked = Pick<Topic, "muted" | "declared" | "kept" | "ephemeral">;
+
+/** What a chat's marks mean, for a tooltip where something lies over them: each on a line of its own. */
+export const marksSay = (topic: Marked): string[] => [
+  ...(topic.muted ? [MARK_SAYS.muted] : []),
+  ...(topic.declared ? [MARK_SAYS.declared] : []),
+  ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
+];
+
 /** What stays true of a chat, after its name on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral. */
-export function ChatMarks({ topic }: { topic: Pick<Topic, "muted" | "declared" | "kept" | "ephemeral"> }) {
+export function ChatMarks({ topic }: { topic: Marked }) {
   return (
     <>
       {topic.muted && <MutedMark />}
-      {topic.declared && <DeclaredMark />}
+      {topic.declared && <DeclaredMark declared={topic.declared} />}
       {topic.kept ? <KeptMark /> : topic.ephemeral && <EphemeralMark />}
     </>
   );

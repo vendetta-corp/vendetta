@@ -6,7 +6,7 @@ import { type Topic, startable } from "../../kit/models";
 import { type ChatAction as ShareAction } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store } from "../../model/store";
-import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
 import { AgentInfoWindow } from "./AgentInfo";
 
 export function ChatHeader({
@@ -81,8 +81,8 @@ export function ChatHeader({
               <>
                 <ChatPicture avatar={info.avatar} />
                 <h1>
-                  {/* The button's own area is the whole block, its state and place included. */}
-                  <button ref={title} type="button" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={`${name}: host, model, usage, team`} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
+                  {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says what the marks mean. */}
+                  <button ref={title} type="button" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
                     {name}
                   </button>
                 </h1>

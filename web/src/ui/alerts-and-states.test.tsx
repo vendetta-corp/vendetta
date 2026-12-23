@@ -230,6 +230,9 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   await pick(user, "Make ephemeral");
   await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Ephemeral"]));
   expect(marks(chatHead("Training coach"))).toEqual(["Ephemeral"]);
+  // The title's button lies over the header's marks, so its tooltip is the one that shows.
+  const tooltip = (name: string) => within(chatHead(name)).getByRole("button", { name }).title.split("\n").slice(1);
+  expect(tooltip("Training coach")).toEqual(["Ephemeral: deleted after a while idle"]);
   await rightClick(user, row("Training coach"));
   await pick(user, "Keep");
   await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Kept"]));
@@ -239,7 +242,15 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   await screen.findByRole("main", { name: "Billing lead" });
   expect(marks(chatHead("Billing lead"))).toEqual(["Declared in vendetta.toml"]);
   await waitFor(() => expect(marks(top("Billing lead"))).toEqual(["Declared in vendetta.toml"]));
-  expect(within(chatHead("Billing lead")).getByRole("img", { name: "Declared in vendetta.toml" })).toHaveAttribute("title", "Declared in the project's vendetta.toml: never deleted automatically");
+  expect(tooltip("Billing lead")).toEqual(["Declared in the project's vendetta.toml: never deleted automatically"]);
+  // Why it is stopped is in the mark's name; a failed start is left to its warning.
+  go("#/topic/t17");
+  await screen.findByRole("main", { name: "Invoice API" });
+  expect(marks(chatHead("Invoice API"))).toEqual(["Declared in vendetta.toml, Paused"]);
+  expect(tooltip("Invoice API")).toHaveLength(2);
+  go("#/topic/t18");
+  await screen.findByRole("main", { name: "Ledger tests" });
+  expect(marks(chatHead("Ledger tests"))).toEqual(["Declared in vendetta.toml"]);
 });
 
 test("a stopped conversation says when auto-delete removes it, a kept one never does, and History keeps entries with or without a chat", async () => {

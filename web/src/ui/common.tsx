@@ -18,6 +18,7 @@ export {
 export {
   ChatMarks,
   ChatPicture,
+  DeclaredMark,
   DeletesIn,
   EphemeralMark,
   KeptMark,
@@ -26,6 +27,7 @@ export {
   TeamTags,
   UnreadBadge,
   WorkerGlyph,
+  marksSay,
 } from "./common/status";
 export {
   ProviderIcon,

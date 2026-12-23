@@ -263,6 +263,7 @@ export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFi
           <span className="row__title">{name}</span>
           {name !== agent.id && <DeclaredId id={agent.id} />}
           {topic?.muted && <MutedMark />}
+          <DeclaredMark />
         </span>
         {why && <span className={cx("row__says", agent.state === "failed" && "is-alarm")}>{why}</span>}
         <span className="row__bottom">

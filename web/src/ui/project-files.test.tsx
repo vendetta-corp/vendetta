@@ -60,6 +60,7 @@ test("places a declared agent no chat shows among the project's agents, in its d
   await waitFor(() => expect(within(main()).queryByRole("region", { name: "Ended" })).toBeNull());
   expect($(".declared-row", card())).toBeNull();
   expect(card()).toHaveTextContent("2 to approve");
+  expect(within(declaredRow(agents(), "docs")).getByRole("img", { name: "Declared in vendetta.toml" })).toBeInTheDocument();
   await user.click(within(declaredRow(agents(), "docs")).getByRole("button", { name: "Approve" }));
   const confirm = await screen.findByRole("dialog", { name: "Approve docs?" });
   await waitFor(() => expect(texts("li", confirm)).toEqual(["Agent API docs: omp · low · in Billing lead's team"]));
