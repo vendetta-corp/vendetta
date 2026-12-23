@@ -18,6 +18,7 @@ extension AppModel {
         return id
     }
 
+    /// The lock screen's answers run here, even when iOS started the app only for
     /// one: installed at launch, before any window, and connecting on demand.
     func installLiveAnswers() {
         LiveAnswer.handler = { [weak self] topic, message, data in

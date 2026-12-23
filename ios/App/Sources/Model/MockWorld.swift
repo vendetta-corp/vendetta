@@ -608,6 +608,11 @@ extension MockSocket {
         if !Self.windowed.isEmpty {
             all = all.filter { Self.windowed[$0["topic"].string ?? ""] == nil } + Self.windowed.values.flatMap { $0 }
         }
+        for topic in Self.unsent {
+            Self.olderHeld[topic] = all.filter { $0["topic"].string == topic }
+                .sorted { (UInt64($0["id"].string ?? "") ?? 0) < (UInt64($1["id"].string ?? "") ?? 0) }
+            all.removeAll { $0["topic"].string == topic }
+        }
         // A chat whose history could not be read has only its newest few.
         for topic in Self.historyFailed.keys {
             let held = all.filter { $0["topic"].string == topic }.sorted { ($0["ts"].number ?? 0) < ($1["ts"].number ?? 0) }

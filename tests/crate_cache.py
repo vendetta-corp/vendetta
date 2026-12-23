@@ -9,6 +9,7 @@ tests/fixtures/rustc-wrapper:
   a third-party one built to other bytes too;
 - a variable naming the checkout (CARGO_MANIFEST_DIR) is any checkout's in a check, and this
   checkout's own in a build;
+- a compile whose source was edited while it ran is not kept;
 - a compile another checkout holds the lock of waits for it and copies its result;
 - past its size or short of free disk, entries go;
 - with VENDETTA_CRATE_CACHE=0 nothing is kept;
@@ -64,6 +65,8 @@ def main():
         for name in ('VENDETTA_SCCACHE', 'VENDETTA_SCCACHE_PORT', 'CC_TEST', 'VENDETTA_CRATE_CACHE',
                      'VENDETTA_CRATE_CACHE_WAIT'):
             env.pop(name, None)
+        # A nearly full disk drops no entry here before the part about that.
+        env['VENDETTA_CRATE_CACHE_FREE'] = '0'
 
         def command(where, name, emit='dep-info,metadata', test=False):
             out = where / 'target' / (name + ('-test' if test else ''))
@@ -172,6 +175,17 @@ def main():
         assert not hit()
         compile(b, 'uses')
         assert not hit()
+
+        # A source edited while its compile ran: what came out may be of the old one, so nothing
+        # is kept under the new one's contents.
+        (temp / 'editing').mkdir()
+        (temp / 'editing/rustc').write_text(f'#!/bin/sh\n"{shutil.which("rustc")}" "$@" || exit\n'
+                                            'case "$*" in *--crate-name*) echo "// edited" >> dep/src/lib.rs;; esac\n')
+        (temp / 'editing/rustc').chmod(0o755)
+        compile(b, 'dep', build, PATH=f"{temp / 'editing'}:{os.environ['PATH']}")
+        assert not hit() and not log()[-1]['kept'], log()[-1]
+        assert '// edited' in (b / 'dep/src/lib.rs').read_text()
+        (b / 'dep/src/lib.rs').write_text(LIB)
 
         # Past its size, or short of free disk, the least recently used entries go.
         (store / 'pruned').unlink()

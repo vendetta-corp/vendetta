@@ -81,11 +81,12 @@ final class StatePersistence: @unchecked Sendable {
             let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             var chats: [String: String] = [:]
             for file in files {
-                guard let key = Self.key(of: file), let data = try? Data(contentsOf: file) else {
+                guard let key = Self.key(of: file) else {
                     try? FileManager.default.removeItem(at: file)
                     continue
                 }
-                chats[key] = String(decoding: data, as: UTF8.self)
+                // One that can't be read is no less a chat: the engine has Vendetta asked for it.
+                chats[key] = (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } ?? ""
             }
             // The engine reads them all at once; a state saved in another format starts over.
             guard let data = try? Data(contentsOf: url),
@@ -95,7 +96,8 @@ final class StatePersistence: @unchecked Sendable {
                 try? FileManager.default.removeItem(at: directory)
                 return nil
             }
-            written = state.messages
+            // What was not read is written anew, or its file goes, with the next save.
+            written = chats.mapValues { _ in [] }.merging(state.messages) { $1 }
             return state
         }
     }

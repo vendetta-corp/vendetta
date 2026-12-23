@@ -62,7 +62,7 @@ const ringers = new Map<string, () => void>();
 
 function reset() {
   ringers.clear();
-  windowing.size = 0;
+  Object.assign(windowing, { size: 0, unsent: "" });
   Object.assign(olderDelay, { ms: 0, hold: false, held: [] });
   olderRequests.length = 0;
   Object.assign(historyRetry, { ms: 600, fails: false });
@@ -638,6 +638,10 @@ const served = Bun.serve<J>({
       olderDelay.ms = Number(url.searchParams.get("delay") ?? 0);
       olderDelay.hold = url.searchParams.has("hold");
       return new Response("windowed");
+    }
+    if (url.pathname === "/unsent") {
+      windowing.unsent = url.searchParams.get("topic") ?? "";
+      return new Response("unsent");
     }
     if (url.pathname === "/older-release") {
       // The held `older` replies go, and the next ones answer as `/window` said, unheld.
