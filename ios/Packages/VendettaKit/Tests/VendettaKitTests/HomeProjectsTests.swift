@@ -11,7 +11,7 @@ final class HomeProjectsTests: XCTestCase {
         let groups = ["g-shop": ProjectGroup(id: "g-shop", name: "shop", sandbox: WireAgentSandbox(name: "shop", state: .stopped, host: nil, reason: nil))]
         let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: []), TreeSection(id: "g-dot", title: "dot", rows: [])])
             .withStatuses(groups: groups)
-        XCTAssertEqual(home.sections.map(\.status), [.stopped, nil])
+        XCTAssertEqual(home.sections.map(\.sandbox?.state), [.stopped, nil])
     }
 
     /// Home with only an empty Chats still says nothing is there yet.

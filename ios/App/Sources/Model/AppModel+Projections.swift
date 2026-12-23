@@ -235,7 +235,7 @@ extension AppModel {
             place.host = away?.name ?? hostName(topic)
             place.away = away != nil
             place.sandbox = topic.sandbox?.name
-            place.sandboxDown = topic.sandbox?.stateLabel
+            place.sandboxState = topic.sandbox?.state.rawValue
             place.sandboxHost = topic.sandbox?.host
             let project = topic.group.flatMap { listing.groups[$0] }
             place.project = project?.name
@@ -243,7 +243,8 @@ extension AppModel {
             place.branch = topic.checkout?.branch
             // The Master manages everyone: it goes unsaid.
             place.manager = topic.managers.lazy.compactMap { [listing] in listing.topics[$0] }.first { !$0.master }?.title
-            let shown = feed.look.state
+            // While its sandbox is on its way it still says what it asked, or said last.
+            let shown = topic.sandbox?.onItsWay == true ? state : feed.look.state
             let asks = shown == .question || shown == .approval
             let asking = asks ? chat.asking(id, state: shown) : nil
             feed.asks(asking)
@@ -258,7 +259,8 @@ extension AppModel {
             var strip = StripLine.Facts(state: state)
             strip.away = away?.name
             strip.sandbox = topic.sandbox?.name
-            strip.sandboxDown = topic.sandbox?.stateLabel
+            strip.sandboxState = topic.sandbox?.state.rawValue
+            strip.sandboxReason = topic.sandbox?.reason
             strip.asked = asking?.message != nil
             strip.sharer = topic.shared?.by
             strip.step = feed.plan?.stepStatus == .running ? feed.plan?.step : nil

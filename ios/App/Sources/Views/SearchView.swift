@@ -281,7 +281,8 @@ struct SearchChoiceRow: View {
                 let state = model.headState(topic)
                 AgentRow(topic: topic, title: choice.title, state: state, provider: provider.isEmpty ? nil : provider) {
                     if topic.muted { MutedMark(topic: topic.id) }
-                    Text(state.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.toneInk(state)).lineLimit(1).fixedSize()
+                    // Out of reach, its place says why.
+                    if state != .unknown { Text(state.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.toneInk(state)).lineLimit(1).fixedSize() }
                 } detail: {}
             case .project(let agents):
                 HStack(spacing: Quiet.Metrics.iconGap) {

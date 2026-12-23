@@ -2,23 +2,20 @@ import Foundation
 
 /// How clients show the sandbox an agent runs in (docs/sandboxes.md).
 extension WireAgentSandbox {
-    /// A sandbox that is not running, nor on its way up: its agents are shown dimmed, with the state.
-    public var dimmed: Bool { state != .running && state != .starting }
+    /// It will run without anyone's help: starting, or being updated.
+    public var onItsWay: Bool { state != .running && sandboxOnItsWay(state: state.rawValue) }
+
+    /// A sandbox that is not running, nor on its way: its agents are shown dimmed, with the state.
+    public var dimmed: Bool { state != .running && !onItsWay }
 
     /// The sandbox's state in a word, only when it is not running.
-    public var stateLabel: String? {
-        switch state {
-        case .running: nil
-        case .stopped: "stopped"
-        case .unreachable: "unreachable"
-        case .unavailable: "unavailable"
-        case .updating: "updating"
-        case .starting: "starting"
-        }
-    }
+    public var stateLabel: String? { state == .running ? nil : sandboxWord(state: state.rawValue) }
 
-    /// Its name, and the host it is on where that is not its computer: "groceries on lab".
-    public var named: String { host.map { "\(name) on \($0)" } ?? name }
+    /// Whether it keeps a chat read-only: an ended one's message starts a stopped sandbox again, and what
+    /// is written to a new agent waits for one on its way.
+    public func holds(exited: Bool, new: Bool) -> Bool {
+        state != .running && sandboxHolds(state: state.rawValue, exited: exited, fresh: new)
+    }
 }
 
 extension WireRefusal {

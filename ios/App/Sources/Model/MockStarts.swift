@@ -57,7 +57,7 @@ extension MockSocket {
         if manager { return [StartStep(after: 3, phase: "ready")] }
         switch name {
         case "starting": return []
-        case "sandbox_failed": return [StartStep(after: 1, phase: "failed", reason: "Its sandbox was not made: \(MockHosts.lab) does not answer.", retry: true)]
+        case "sandbox_failed": return [StartStep(after: 1, phase: "failed", reason: "Its sandbox wasn't made: \(MockHosts.lab) doesn't answer.", retry: true)]
         case "needs_you":
             return [StartStep(after: 2, phase: "waiting"), StartStep(after: 4, phase: "needs_you", reason: trustReason)]
         case "failed":
@@ -116,7 +116,7 @@ extension MockSocket {
         let made = (args["place"].string ?? "").split(separator: "@").map(String.init)
         if made.count == 2, let name = made[0].split(separator: "/").last.map({ JSON.string(String($0)) }) {
             let host = made[1]
-            let reason = JSON.string("\(host) is pulling its image, 2.1 of 3.4 GB")
+            let reason = JSON.string("\(host) is pulling the sandbox's image, 2.1 of 3.4 GB")
             Self.starts[id] = ["phase": "sandbox", "since_ms": .number(Self.nowMs()), "reason": reason]
             Self.startSandboxes[id] = ["name": name, "state": "starting", "host": .string(host), "reason": reason]
         }

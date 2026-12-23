@@ -3585,7 +3585,7 @@ extension AppModelTests {
         let model = try await sharedModel()
         func gone(_ id: String) throws -> OutOfReach? { model.outOfReach(try XCTUnwrap(model.state.topics[id])) }
         let stopped = try XCTUnwrap(gone("t-approval"))
-        XCTAssertEqual(stopped, .sandbox(name: "home", reason: nil))
+        XCTAssertEqual(stopped, .sandbox(WireAgentSandbox(name: "home", state: .stopped, host: nil, reason: nil)))
         XCTAssertEqual(model.note(stopped), "This chat is read-only until home runs again.")
         // Read-only in its row's menu too: nothing its agent would have to do.
         func offers(_ id: String) -> Set<ChatAction> { Set(model.feed(id).menu.sections(under: nil).joined().map(\.action)) }
@@ -3599,7 +3599,7 @@ extension AppModelTests {
         XCTAssertEqual(try gone("ts3"), .share(note: "Boris's Vendetta is not reachable. What shows is the last it sent."))
         XCTAssertNil(try gone("ts1"), "Ana's answers")
         XCTAssertNil(try gone("t-question"))
-        // An ended one runs nowhere: a message starts it again, whatever its sandbox does.
+        // An ended one runs nowhere: a message starts it and its stopped sandbox again.
         XCTAssertEqual(model.state.topics["t-pantry"]?.sandbox?.state, .stopped)
         XCTAssertNil(try gone("t-pantry"))
     }
@@ -3737,7 +3737,7 @@ extension AppModelTests {
         _ = await wait { model.feed("ts2").place.count > 1 }
         XCTAssertEqual(model.feed("ts2").place.map(\.text), ["recipes", "Ana"])
         let ended = PlacePart.of(
-            sandbox: WireAgentSandbox(name: "recipes", state: .running), project: "recipes", shared: WireSharedFrom(by: "Ana", state: .linked))
+            sandbox: WireAgentSandbox(name: "recipes", state: .running, host: nil, reason: nil), project: "recipes", shared: WireSharedFrom(by: "Ana", state: .linked))
         XCTAssertEqual(ended.map(\.text), ["recipes", "Ana"])
     }
 

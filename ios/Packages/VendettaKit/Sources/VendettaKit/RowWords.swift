@@ -2,8 +2,8 @@ import Foundation
 
 /// One piece of where an agent runs and on what, in the order it reads
 /// (`place::Part`): "arch", "home", "vendetta", "fix-login", "under Docs lead".
-public struct PlacePart: Decodable, Hashable, Sendable {
-    public enum Kind: String, Decodable, Sendable { case host, sandbox, project, branch, manager }
+public struct PlacePart: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable { case host, sandbox, project, branch, manager }
     public var kind: Kind
     /// All of it: "garden stopped on lab".
     public var text: String
@@ -14,17 +14,16 @@ public struct PlacePart: Decodable, Hashable, Sendable {
     /// It says something is wrong: an unreachable host, a stopped sandbox.
     public var down = false
 
-    public init(kind: Kind, text: String, down: Bool = false) {
+    public init(kind: Kind, text: String, name: String? = nil, on: String? = nil, down: Bool = false) {
         self.kind = kind
         self.text = text
-        name = text
+        self.name = name ?? text
+        self.on = on
         self.down = down
     }
 
-    private enum Key: String, CodingKey { case kind, text, name, word, on, down }
-
     public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: Key.self)
+        let values = try decoder.container(keyedBy: CodingKeys.self)
         kind = try values.decode(Kind.self, forKey: .kind)
         text = try values.decode(String.self, forKey: .text)
         name = try values.decode(String.self, forKey: .name)
@@ -39,8 +38,7 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         /// The host can't be reached.
         public var away = false
         public var sandbox: String?
-        /// Its state in a word while it is not running: "stopped", "starting".
-        public var sandboxDown: String?
+        public var sandboxState: String?
         /// The computer or cluster the sandbox is on, where that is not the host.
         public var sandboxHost: String?
         public var project: String?
@@ -57,12 +55,42 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         RowWords.ask(facts) { placeLine(json: $0) } ?? []
     }
 
+    /// A line and the room for it (`place_fit::Fit`).
+    public struct Fit: Encodable, Hashable, Sendable {
+        public var parts: [PlacePart]
+        public var room: Double
+        /// How wide each letter is; without any, all are 1.
+        public var advances: [String: Double]
+        /// How wide a sandbox's box is, with the gap after it.
+        public var box: Double
+        public var between: String
+        /// A chat's title, over a message box that says the state too.
+        public var title: Bool
+
+        public init(parts: [PlacePart], room: Double, advances: [String: Double] = [:], box: Double = 0, between: String = " · ", title: Bool = false) {
+            self.parts = parts
+            self.room = room
+            self.advances = advances
+            self.box = box
+            self.between = between
+            self.title = title
+        }
+
+        /// The line cut to that room.
+        public var cut: [PlacePart] { RowWords.ask(self) { placeFit(json: $0) } ?? parts }
+    }
+
+    /// A computer's name in at most `letters`, cut in its middle: "rack-2-e…-node-a".
+    public static func computer(_ name: String, letters: Int) -> String {
+        Fit(parts: [PlacePart(kind: .host, text: name)], room: Double(letters)).cut.first?.text ?? name
+    }
+
     /// Where a conversation with no chat here ran: its sandbox and its project. A row asks while it draws,
     /// so each place is worded once.
     @MainActor public static func of(sandbox: WireAgentSandbox?, project: String, shared: WireSharedFrom?) -> [PlacePart] {
         var facts = Facts()
         facts.sandbox = sandbox?.name
-        facts.sandboxDown = sandbox?.stateLabel
+        facts.sandboxState = sandbox?.state.rawValue
         facts.sandboxHost = sandbox?.host
         facts.project = project
         facts.sharedBy = shared?.by
@@ -136,12 +164,15 @@ public struct RowWords: Decodable, Equatable, Sendable {
 public struct StripLine: Equatable, Sendable {
     public var state: AgentState
     public var text: String
+    /// Under it, on lines of its own: why its sandbox stopped, and what starts it.
+    public var why: String?
     /// The app counts up from here beside the text; nil where the text says the time.
     public var sinceMs: Int64?
 
-    public init(state: AgentState, text: String, sinceMs: Int64? = nil) {
+    public init(state: AgentState, text: String, why: String? = nil, sinceMs: Int64? = nil) {
         self.state = state
         self.text = text
+        self.why = why
         self.sinceMs = sinceMs
     }
 
@@ -160,7 +191,9 @@ public struct StripLine: Equatable, Sendable {
         /// Its host's name, when it can't be reached.
         public var away: String?
         public var sandbox: String?
-        public var sandboxDown: String?
+        public var sandboxState: String?
+        /// Why it does not run, in the worker's words.
+        public var sandboxReason: String?
         /// A card in the chat takes the answer it waits for: the card says so.
         public var asked = false
         /// Who shares it: an approval of its agent is theirs to give.
@@ -186,11 +219,12 @@ public struct StripLine: Equatable, Sendable {
     private struct Shown: Decodable {
         var state: String
         var text: String
+        var why: String?
         var sinceMs: Int64?
     }
 
     public static func of(_ facts: Facts) -> StripLine? {
         let shown: Shown? = RowWords.ask(facts) { stripLine(json: $0) }
-        return shown.map { StripLine(state: AgentState(rawValue: $0.state) ?? .unknown, text: $0.text, sinceMs: $0.sinceMs) }
+        return shown.map { StripLine(state: AgentState(rawValue: $0.state) ?? .unknown, text: $0.text, why: $0.why, sinceMs: $0.sinceMs) }
     }
 }

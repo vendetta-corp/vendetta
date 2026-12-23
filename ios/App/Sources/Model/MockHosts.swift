@@ -8,12 +8,26 @@ import VendettaKit
 /// `MUX_HOSTS=1` serves this world in place of the mock's own: two computers, desk and attic, whose
 /// sandboxes run on the hosts lab and garage. `MUX_HOSTS=long` names them all at 25 characters and
 /// more, the hosts and the computers alike but for their last letters. Two chats differ only in
-/// their host, and two only in their computer.
+/// their host, and two only in their computer. `MUX_HOSTS=alone` has no hosts: every sandbox is on its
+/// own computer.
 enum MockHosts {
     nonisolated(unsafe) static let mode = ProcessInfo.processInfo.environment["MUX_HOSTS"]
     static var on: Bool { mode != nil }
     static var long: Bool { mode == "long" }
+    static var alone: Bool { mode == "alone" }
     static var away: Bool { ProcessInfo.processInfo.environment["MUX_HOST_AWAY"] == "1" }
+    /// Its sandboxes are made on lab, and offered in place of the hosts.
+    static var made: Bool { ProcessInfo.processInfo.environment["MUX_HOST_MADE"] == "1" }
+    /// `stopped` with its chat ended, or `unavailable`, `unreachable`, `updating` under it.
+    static let gardenState = ProcessInfo.processInfo.environment["MUX_GARDEN"] ?? "stopped"
+    static var gardenWhy: String? {
+        switch gardenState {
+        case "unavailable": "podman isn't running on \(lab)"
+        case "unreachable": "\(lab) doesn't answer"
+        case "stopped": "\(garden) ran out of its 8 GB of memory"
+        default: nil
+        }
+    }
 
     static var desk: String { long ? "workshop-downstairs-linux-01" : "desk" }
     static var attic: String { long ? "workshop-downstairs-linux-02" : "attic" }
@@ -56,12 +70,12 @@ enum MockHosts {
                 id: "h-stock", title: "Count the pantry", project: groceries, attic: true, host: lab,
                 asked: "What is running low?", told: "Rice, olive oil and coffee.", minutes: 25),
             Chat(
-                id: "h-garden", title: "Water the seedlings", project: garden, host: lab, sandboxState: "stopped",
-                why: "\(lab) ran out of memory and stopped it",
+                id: "h-garden", title: "Water the seedlings", state: gardenState == "stopped" ? "exited" : "idle", project: garden, host: lab,
+                sandboxState: gardenState, why: gardenWhy,
                 asked: "Water the seedlings every other day.", told: "The timer runs every other day at 07:00.", minutes: 48),
             Chat(
-                id: "h-recipes", title: "Scan the recipe cards", project: recipes, host: garage, sandboxState: "starting",
-                why: "\(garage) is pulling its image, 2.1 of 3.4 GB",
+                id: "h-recipes", title: "Scan the recipe cards", project: recipes, host: garage, sandboxState: alone ? "unreachable" : "starting",
+                why: "\(garage) is pulling the sandbox's image, 2.1 of 3.4 GB",
                 asked: "Read the cards I photographed.", told: "Twelve cards read, three are blurred.", minutes: 61),
             Chat(
                 id: "h-receipts", title: "Sort the receipts", project: receipts,
@@ -78,8 +92,8 @@ enum MockHosts {
     static func sandbox(_ id: String) -> JSON? {
         guard let chat = chat(id), let state = chat.sandboxState else { return nil }
         var sandbox: [String: JSON] = ["name": .string(chat.project), "state": .string(state)]
-        if let host = chat.host { sandbox["host"] = .string(host) }
-        if let why = chat.why { sandbox["reason"] = .string(why) }
+        if let host = chat.host, !alone { sandbox["host"] = .string(host) }
+        if let why = chat.why, !alone { sandbox["reason"] = .string(why) }
         return .object(sandbox)
     }
 
@@ -98,7 +112,13 @@ enum MockHosts {
 
     static func groups() -> [JSON] {
         [["id": "g-master", "name": "Chats"]]
-            + [groceries, garden, recipes, receipts, notes].map { ["id": .string("g-x-\($0)"), "name": .string($0)] }
+            + [groceries, garden, recipes, receipts, notes].map { project in
+                var group: [String: JSON] = ["id": .string("g-x-\(project)"), "name": .string(project)]
+                // A project's group says how its sandbox is; one whose chats run in several says none.
+                let own = chats.filter { $0.project == project }
+                if let first = own.first, alone || own.count == 1 { group["sandbox"] = sandbox(first.id) }
+                return .object(group)
+            }
     }
 
     static func messages(_ message: (Int, String?, String, Double, String, [String: JSON]) -> JSON) -> [JSON] {
@@ -140,19 +160,28 @@ enum MockHosts {
         }
         return [
             record("chats", Kit.constants.chats, 0, "host", [MockSocket.MockPlace(place: "host", checkout: "/home/me/.local/share/vendetta/chats")]),
-            record(
+            made
+                ? record(
+                    "git:https://forge.example/me/\(groceries)", groceries, 2, "host",
+                    [
+                        MockSocket.MockPlace(place: "host", checkout: folder(groceries)),
+                        MockSocket.MockPlace(place: attic, kind: "host", clonable: true),
+                        MockSocket.MockPlace(place: groceries, kind: "sandbox", host: lab, checkout: folder(groceries)),
+                        MockSocket.MockPlace(place: "\(attic)/\(groceries)", kind: "sandbox", on: attic, host: lab, checkout: folder(groceries)),
+                    ])
+                : record(
                 "git:https://forge.example/me/\(groceries)", groceries, 2, "host",
                 [
                     MockSocket.MockPlace(place: "host", checkout: folder(groceries)),
                     MockSocket.MockPlace(place: attic, kind: "host", clonable: true),
-                    MockSocket.MockPlace(place: groceries, kind: "sandbox", besideHosts: true, clonable: true),
-                    // MUX_HOST_AWAY=1: lab does not answer.
+                    MockSocket.MockPlace(place: groceries, kind: "sandbox", besideHosts: !alone, clonable: true),
+                    // MUX_HOST_AWAY=1: lab doesn't answer.
                     away
-                        ? MockSocket.MockPlace(place: "\(groceries)@\(lab)", kind: "sandbox", host: lab, refused: "worker_unreachable", reason: "\(lab) does not answer")
+                        ? MockSocket.MockPlace(place: "\(groceries)@\(lab)", kind: "sandbox", host: lab, refused: "worker_unreachable", reason: "\(lab) doesn't answer")
                         : MockSocket.MockPlace(place: "\(groceries)@\(lab)", kind: "sandbox", host: lab, clonable: true),
                     MockSocket.MockPlace(place: "\(groceries)@\(garage)", kind: "sandbox", host: garage, clonable: true),
-                ]),
-            record("local:\(garden):/work", garden, 7, garden, [MockSocket.MockPlace(place: garden, kind: "sandbox", host: lab, checkout: folder(garden))]),
+                ].filter { !alone || $0.host == nil }),
+            record("local:\(garden):/work", garden, 7, garden, [MockSocket.MockPlace(place: garden, kind: "sandbox", host: alone ? nil : lab, checkout: folder(garden))]),
             record("local:\(folder(notes))", notes, 5, "host", [MockSocket.MockPlace(place: "host", checkout: folder(notes))]),
         ]
     }

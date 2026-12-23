@@ -212,8 +212,9 @@ struct AgentInfoSheet: View {
                     FactRow(label: "Sandbox") {
                         VStack(alignment: .leading, spacing: 2) {
                             // Whole, on as many lines as it takes: here is where a name cut elsewhere is read.
-                            (Text(info.sandbox?.named ?? sandbox.text) + Text(verbatim: " ")
-                                + Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted))
+                            (Text(verbatim: "\(sandbox.name) ")
+                                + Text(sandbox.word ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                                + Text(verbatim: sandbox.on.map { " on \($0)" } ?? ""))
                                 .fixedSize(horizontal: false, vertical: true)
                             if let reason = info.sandbox?.reason {
                                 Text(reason).foregroundStyle(Quiet.ink2).fixedSize(horizontal: false, vertical: true)

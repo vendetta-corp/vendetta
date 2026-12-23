@@ -20,22 +20,24 @@ struct FileNeedTag: View {
     }
 }
 
-/// How a sandbox project with no agents yet is, beside its name: its
-/// sandbox being made, failed, or as it runs.
+/// How a project's sandbox is, beside its name: "running", "starting on lab".
 struct ProjectStatusTag: View {
-    var status: ProjectStatus
+    var sandbox: WireAgentSandbox
+    /// The computer it is on, where nothing beneath says so.
+    var host: String?
 
     var body: some View {
+        let state = sandbox.stateLabel ?? "running"
         HStack(spacing: 3) {
             Image(systemName: "shippingbox")
-            Text(status.label)
+            Text(state + (host.map { " on \(PlacePart.computer($0, letters: 16))" } ?? ""))
         }
         .font(Quiet.Fonts.chip)
-        .foregroundStyle(status == .unreachable || status == .unavailable ? Quiet.alarmInk : Quiet.muted)
+        .foregroundStyle(sandbox.state == .unreachable || sandbox.state == .unavailable ? Quiet.alarmInk : Quiet.muted)
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Sandbox \(status.label)")
+        .accessibilityLabel("Sandbox \(state)" + (host.map { " on \($0)" } ?? ""))
         .accessibilityIdentifier("project-status")
     }
 }

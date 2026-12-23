@@ -37,12 +37,13 @@ final class SandboxTests: XCTestCase {
         let running = WireAgentSandbox(name: "groceries", state: .running, host: nil, reason: nil)
         XCTAssertFalse(running.dimmed)
         XCTAssertNil(running.stateLabel)
-        XCTAssertEqual(running.accessibilityLabel, "In the groceries sandbox")
-        for (state, label) in [(WireSandboxState.stopped, "stopped"), (.unreachable, "unreachable"), (.unavailable, "unavailable"), (.updating, "updating")] {
+        for (state, label, dimmed) in [
+            (WireSandboxState.stopped, "stopped", true), (.unreachable, "unreachable", true), (.unavailable, "not running", true),
+            (.updating, "updating", false), (.starting, "starting", false),
+        ] {
             let sandbox = WireAgentSandbox(name: "groceries", state: state, host: nil, reason: nil)
-            XCTAssertTrue(sandbox.dimmed)
+            XCTAssertEqual(sandbox.dimmed, dimmed)
             XCTAssertEqual(sandbox.stateLabel, label)
-            XCTAssertEqual(sandbox.accessibilityLabel, "In the groceries sandbox, \(label)")
         }
     }
 

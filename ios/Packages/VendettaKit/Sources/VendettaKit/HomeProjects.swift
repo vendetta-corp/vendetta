@@ -1,10 +1,12 @@
 import Foundation
 
-/// A sandbox project's sandbox as home shows it.
-public enum ProjectStatus: String, Equatable, Sendable {
-    case running, stopped, unreachable, unavailable, updating
-
-    public var label: String { rawValue }
+extension TreeSection {
+    /// The host its sandbox is on, where that is another computer and no row beneath says so: one put away or
+    /// ended and read is only its title.
+    public func sandboxHost(folded: Bool, unread: (String) -> Bool) -> String? {
+        let said = !folded && topics.contains { $0.sandbox?.host != nil && $0.settled == nil && ($0.state != .exited || unread($0.id)) }
+        return said ? nil : sandbox?.host
+    }
 }
 
 extension Tree {
@@ -14,7 +16,7 @@ extension Tree {
         var tree = self
         for index in tree.sections.indices {
             if let group = groups[tree.sections[index].id], group.sharedBy == nil, let sandbox = group.sandbox {
-                tree.sections[index].status = ProjectStatus(rawValue: sandbox.state.rawValue)
+                tree.sections[index].sandbox = sandbox
             }
         }
         return tree

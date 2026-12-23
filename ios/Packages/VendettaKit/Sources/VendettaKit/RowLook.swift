@@ -24,7 +24,7 @@ public struct RowLook: Equatable, Sendable {
         public var state: AgentState
         public var away = false
         public var sandboxDown = false
-        /// Its sandbox is on its way up.
+        /// Its sandbox is on its way: starting, or being updated.
         public var sandboxStarting = false
         public var unlinked = false
         public var muted = false
@@ -52,7 +52,7 @@ public struct RowLook: Equatable, Sendable {
         /// A chat's own facts; the app adds its worker's reach, the unread count and what is on its way.
         public init(_ topic: Topic) {
             state = topic.state
-            sandboxStarting = topic.sandbox?.state == .starting
+            sandboxStarting = topic.sandbox?.onItsWay == true
             sandboxDown = topic.sandbox?.dimmed == true
             unlinked = !topic.access.reachable
             muted = topic.muted

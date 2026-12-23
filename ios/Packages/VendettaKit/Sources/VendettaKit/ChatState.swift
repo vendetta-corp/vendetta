@@ -112,16 +112,16 @@ public struct TreeSection: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
     public var rows: [TreeRow]
-    /// A sandbox project listed with no agents yet: how its sandbox is.
-    public var status: ProjectStatus?
+    /// A sandbox project's own sandbox, as home shows it.
+    public var sandbox: WireAgentSandbox?
     /// Its managers' team strips, by manager, as the kit words them (`withTeams`).
     public var teams: [String: TeamFoldWords.Pair] = [:]
 
-    public init(id: String, title: String, rows: [TreeRow], status: ProjectStatus? = nil) {
+    public init(id: String, title: String, rows: [TreeRow], sandbox: WireAgentSandbox? = nil) {
         self.id = id
         self.title = title
         self.rows = rows
-        self.status = status
+        self.sandbox = sandbox
     }
 
     /// A section where no chat manages another.

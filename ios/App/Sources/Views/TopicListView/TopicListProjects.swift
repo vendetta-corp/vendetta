@@ -212,7 +212,8 @@ struct ProjectHeading: View {
         Button(action: open) {
             ProjectHeader(
                 section: section, summary: model.summaries[section.title], pinned: model.homeListing.pins.pinned(project: section.title),
-                folded: folded, need: model.projectFiles.need(project: section.title))
+                folded: folded, need: model.projectFiles.need(project: section.title),
+                host: section.sandboxHost(folded: folded) { model.state.unread($0) > 0 })
                 .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
@@ -257,6 +258,8 @@ struct ProjectHeader: View {
     var folded = false
     /// What its vendetta.toml needs from the owner.
     var need: FileNeed? = nil
+    /// The host its sandbox is on, where it is for the heading to say.
+    var host: String? = nil
     /// The least of a name that shares its line with its marks.
     static let leastName: CGFloat = 120
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -322,7 +325,7 @@ struct ProjectHeader: View {
             .accessibilityLabel(summary?.spoken ?? "\(section.topics.count) agents")
             .accessibilityIdentifier("project-counts-\(section.title)")
         }
-        if let status = section.status { ProjectStatusTag(status: status) }
+        if let sandbox = section.sandbox { ProjectStatusTag(sandbox: sandbox, host: host) }
         GroupMark(group: section.id)
     }
 }

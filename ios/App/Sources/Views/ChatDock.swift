@@ -159,9 +159,12 @@ struct ChatStrip: View {
                     Image(systemName: "chevron.up").symbolSize(11, .semibold).foregroundStyle(Quiet.muted)
                 }
             }
+            if let why = head.why {
+                Text(why).secondFont().foregroundStyle(Quiet.ink2).fixedSize(horizontal: false, vertical: true).padding(.leading, 22)
+            }
             if two { waiting(feed, subagents: subagents, queued: queued).padding(.leading, 22) }
         }
-        .padding(.vertical, two || large ? 8 : 0)
+        .padding(.vertical, two || large || head.why != nil ? 10 : 0)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }

@@ -722,6 +722,7 @@ extension AppModel {
 /// A computer's icon and name, then its sandbox's; a shared project's agent starts in its sharer's sandbox.
 struct HostLabel: View {
     @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 14
     var form: NewAgentForm
 
     var body: some View {
@@ -731,18 +732,11 @@ struct HostLabel: View {
             Text(host.host)
         } else {
             WorkerGlyph(icon: model.hostIcon(form), size: 13).accessibilityHidden(true)
-            if let on = host.sandboxHost {
-                // Computers give way in their middle, as those alike differ at their ends; "new sandbox" stays whole.
-                Text(host.host).truncationMode(.middle)
-                Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
-                // Beside each other, never in a stack of their own: the row would give that too little.
-                if form.shown.place?.newSandbox == true {
-                    Text(verbatim: "\(host.sandbox ?? "") on").fixedSize()
-                } else {
-                    Text(host.sandbox ?? "").truncationMode(.tail)
-                    Text(verbatim: "on").fixedSize()
-                }
-                Text(on).truncationMode(.middle)
+            if let on = host.sandboxHost, let box = host.sandbox {
+                // A sandbox on another computer: both, as a chat's own line has them.
+                FittedPlace(
+                    parts: [PlacePart(kind: .host, text: host.host), PlacePart(kind: .sandbox, text: "\(box) on \(on)", name: box, on: on)],
+                    size: size, ink: form.blocked ? Quiet.alarmInk : Quiet.ink2)
             } else {
                 Text(host.host).layoutPriority(1)
                 if let box = host.sandbox {
@@ -892,6 +886,7 @@ struct PlacePickerSheet: View {
 /// why it cannot be picked.
 struct PlaceRow: View {
     @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 16
     /// The place as its project words it (`ProjectSession.view`).
     var view: PlaceView
     var isDefault: Bool
@@ -952,7 +947,7 @@ struct PlaceRow: View {
         if view.newSandbox, let host = view.sandboxHost ?? view.host, text.hasSuffix(" \(host)") {
             HStack(spacing: 0) {
                 Text(verbatim: String(text.dropLast(host.count))).fixedSize()
-                Text(verbatim: host)
+                FittedPlace(parts: [PlacePart(kind: .host, text: host)], size: size, weight: .medium, ink: view.starts ? Quiet.ink : Quiet.muted)
             }
             .accessibilityElement(children: .combine)
         } else {

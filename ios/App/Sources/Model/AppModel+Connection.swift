@@ -243,15 +243,14 @@ extension AppModel {
     }
 
     /// Why a chat's agent hears nothing from here; none in reach. As its shown state (`headState`): an ended
-    /// one runs nowhere, so its sandbox down says nothing of it, and a message starts it again. A new agent
-    /// whose sandbox is still on its way is in reach: what is written waits for its start.
+    /// one runs nowhere, and a message starts it and its stopped sandbox again. A new agent whose sandbox is
+    /// still on its way is in reach: what is written waits for its start.
     func outOfReach(_ topic: Topic?) -> OutOfReach? {
         guard let topic else { return nil }
         if let host = unreachableWorker(topic) { return .host(host) }
         if let note = topic.access.composerNote { return .share(note: note) }
-        if let sandbox = topic.sandbox, sandbox.stateLabel != nil, shownState(topic) != .exited,
-            topic.start == nil || sandbox.state != .starting {
-            return .sandbox(name: sandbox.name, reason: sandbox.reason)
+        if let sandbox = topic.sandbox, sandbox.holds(exited: shownState(topic) == .exited, new: topic.start != nil) {
+            return .sandbox(sandbox)
         }
         return nil
     }
@@ -291,7 +290,7 @@ extension AppModel {
         switch gone {
         case .host(let worker): unreachableNote(worker.name)
         case .share(let note): note
-        case .sandbox(let name, let reason): sandboxDownNote(name: name, reason: reason)
+        case .sandbox(let sandbox): sandboxDownNote(name: sandbox.name, state: sandbox.state.rawValue, reason: sandbox.reason)
         }
     }
 
@@ -843,7 +842,7 @@ extension AppModel {
 enum OutOfReach: Equatable {
     case host(WireTopicWorker)
     case share(note: String)
-    case sandbox(name: String, reason: String?)
+    case sandbox(WireAgentSandbox)
 
     var host: WireTopicWorker? {
         if case .host(let worker) = self { worker } else { nil }

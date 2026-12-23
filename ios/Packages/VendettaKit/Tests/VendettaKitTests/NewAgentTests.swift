@@ -327,7 +327,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(shown(shop.places[0]).status, "Clones it there first")
         XCTAssertEqual(shown(shop.places[1]).status, "In ~/work/shop")
         XCTAssertEqual(shown(shop.places[2]).status, "forge.test does not answer from mac")
-        XCTAssertEqual(shown(list[2].places[1]).status, "No checkout there, and it cannot be cloned")
+        XCTAssertEqual(shown(list[2].places[1]).status, "No checkout there, and it can't be cloned")
         XCTAssertEqual(shop.places.map { shop.view($0).starts }, [true, true, false])
         // Only one's own record with more than one place asks where.
         XCTAssertEqual(list.map(\.offersPlaces), [false, true, true])
