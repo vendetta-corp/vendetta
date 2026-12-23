@@ -54,22 +54,22 @@ impl Sandboxed {
 
     /// Answers `method`'s held requests, and those to come, with `result`.
     fn release(&self, method: &str, result: Value) {
+        self.release_as(method, Ok(result));
+    }
+
+    fn release_as(&self, method: &str, answer: Answer) {
         let mut answers = self.answers.lock().unwrap();
-        answers.insert(method.into(), Ok(result.clone()));
+        answers.insert(method.into(), answer.clone());
         let (held, other) = std::mem::take(&mut *self.held.lock().unwrap())
             .into_iter()
             .partition(|(held, ..)| held == method);
         *self.held.lock().unwrap() = other;
         for (_, c, id) in held {
-            let result = Some(result.clone());
-            self.frame(
-                c,
-                &Frame::Response {
-                    id,
-                    result,
-                    error: None,
-                },
-            );
+            let (result, error) = match answer.clone() {
+                Ok(result) => (Some(result), None),
+                Err(error) => (None, Some(error)),
+            };
+            self.frame(c, &Frame::Response { id, result, error });
         }
     }
 
@@ -635,6 +635,11 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
     }
 }
 
+/// A sandbox's conversation, by its worker's key.
+fn chat(session: &str) -> String {
+    vendetta_protocol::conversation_key("", "claude", 0, "", session)
+}
+
 /// A turn of the group member `inner` names in sandbox `m`, as its keeper
 /// calls it: with `resume`, and with its text when `text`.
 fn turn(inner: &str, turn: u64, text: bool, resume: Option<Resume>) -> GroupTurnStart {
@@ -692,7 +697,7 @@ fn only_its_sandbox_says_of_a_turn_that_was_passed_on_that_nothing_was_sent() {
         let runs = Ok(json!({"agent": {"process_key": "p"}}));
         let linked = linked(&[("agent_known", runs), ("group_turn_start", taken())]);
         running(&linked);
-        let ask = |n, text| passes(&linked, &turn("c1", n, text, None), unstarted);
+        let ask = |n, text| passes(&linked, &turn(&chat("s1"), n, text, None), unstarted);
         let asked = || linked.sandbox.asked("group_turn_start");
         let noted = |n: u64| {
             let groups = group_members::current();
@@ -721,18 +726,36 @@ fn only_its_sandbox_says_of_a_turn_that_was_passed_on_that_nothing_was_sent() {
         // It answered that it did nothing: sent later under the same ID.
         ask(3, true).unwrap_err();
         assert_eq!(noted(3), None);
+        // Stopped while its call was on its way, which failed: it never goes.
+        answers(Err(HELD.into()));
+        let sent = asked().len();
+        let (link, args) = (linked.link.clone(), turn(&chat("s1"), 6, true, None));
+        let call =
+            vendetta_instance::spawn(move || groups::turn_on(&link, &args, &args, true, unstarted));
+        wait("the call is on its way", || asked().len() > sent);
+        group_members::update(|groups| {
+            groups.turn_mut(&format!("{:016x}", 6)).unwrap().stopped = true;
+            Ok(())
+        })
+        .unwrap();
+        linked
+            .sandbox
+            .release_as("group_turn_start", Err("sandbox says no".into()));
+        call.join().unwrap().unwrap_err();
+        assert_eq!(ask(6, true).unwrap().reason, Some(Why::Stopped));
+        assert_eq!(asked().len(), sent + 1);
         // Asked about alone, and out of reach: nothing is recorded.
         ask(4, false).unwrap_err();
         assert_eq!(noted(4), None);
         answers(taken());
         assert!(ask(3, true).unwrap().taken);
         // One that left gets no more, whatever its sandbox still has.
-        let args = turn("c1", 5, true, None);
+        let args = turn(&chat("s1"), 5, true, None);
         let left = groups::turn_on(&linked.link, &args, &args, false, unstarted).unwrap();
         assert_eq!(left.reason, Some(Why::NotMember));
         assert!(asked().iter().all(|call| call["turn"] != args.turn));
         // Another member's call learns nothing.
-        let mut other = turn("c1", 1, false, None);
+        let mut other = turn(&chat("s1"), 1, false, None);
         other.member.no = 2;
         passes(&linked, &other, unstarted).unwrap_err();
     });
@@ -743,7 +766,7 @@ fn a_sandboxes_agent_starts_only_by_a_word_its_host_claims_the_start_with() {
     with_state("sandbox-resume", || {
         let linked = linked(&[("group_turn_start", refused(Why::Exited))]);
         running(&linked);
-        let inner = vendetta_protocol::conversation_key("", "claude", 0, "", "s1");
+        let inner = chat("s1");
         let bound = |change: &dyn Fn(&mut Declared)| {
             let mut agent = Declared {
                 folder: "/p".into(),
@@ -821,10 +844,10 @@ fn a_stopped_sandbox_starts_only_for_a_word() {
             linked.link.known.lock().unwrap().state = Some(SandboxState::Stopped);
         };
         stops();
-        let agents = passes(&linked, &turn("c1", 1, true, None), unstarted).unwrap();
+        let agents = passes(&linked, &turn(&chat("s1"), 1, true, None), unstarted).unwrap();
         assert_eq!(agents.reason, Some(Why::Exited));
         let fails = || -> Result<()> { bail!("no container runtime") };
-        let args = turn("c1", 2, true, Some(Resume::Person));
+        let args = turn(&chat("s1"), 2, true, Some(Resume::Person));
         assert_eq!(
             passes(&linked, &args, fails).unwrap().reason,
             Some(Why::Exited)
@@ -833,7 +856,7 @@ fn a_stopped_sandbox_starts_only_for_a_word() {
             *linked.link.known.lock().unwrap() = known.clone();
             Ok(())
         };
-        let args = turn("c1", 3, true, Some(Resume::Person));
+        let args = turn(&chat("s1"), 3, true, Some(Resume::Person));
         assert!(passes(&linked, &args, starts).unwrap().taken);
         let last = linked.sandbox.asked("group_turn_start").pop().unwrap();
         assert_eq!(last["resume"], json!("person"));

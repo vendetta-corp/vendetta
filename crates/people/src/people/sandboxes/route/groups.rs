@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use vendetta_agents::agents::{
     bindings::{self, Claim},
-    group_members::{self, Claimed, Membership, State, Turn},
+    group_members::{self, Claimed, Groups, Membership, State, Turn},
 };
 use vendetta_protocol::{
     SandboxState,
@@ -143,7 +143,7 @@ pub(in crate::people::sandboxes) fn turn_on(
     if !member {
         return group_members::refuse(args, TurnStarted::refused(Why::NotMember));
     }
-    let (claim, resume) = match startable(link, args, within, start)? {
+    let Start { claim, resume } = match startable(link, args, within, start)? {
         Ok(start) => start,
         Err(why) => return group_members::refuse(args, TurnStarted::refused(why)),
     };
@@ -191,11 +191,16 @@ pub(in crate::people::sandboxes) fn turn_on(
                 )));
             }
         }
-        // It has not: what is asked again under this ID is sent then.
+        // It has not: what is asked again under this ID is sent then, unless
+        // it was stopped meanwhile.
         Err(_) => {
             undo(claim);
             group_members::update(|groups| {
-                groups.turns.retain(|turn| turn.id != args.turn);
+                if groups.turn(&args.turn).is_some_and(|turn| turn.stopped) {
+                    reject(groups, &args.turn, TurnStarted::refused(Why::Stopped));
+                } else {
+                    groups.turns.retain(|turn| turn.id != args.turn);
+                }
                 Ok(())
             })?;
         }
@@ -211,22 +216,31 @@ const fn started_nothing(why: Why) -> bool {
     )
 }
 
-/// Whether the agent `args` is for may take a turn: the start this claimed
-/// of one a project file of the host's declares, and what the sandbox's
-/// worker may start; or why not. The host keeps those agents' pauses, of
+/// What a turn may be sent with.
+struct Start {
+    /// The start this claimed of an agent a project file of the host's declares.
+    claim: Option<Claim>,
+    /// Who lets the sandbox's worker start its agent.
+    resume: Option<Resume>,
+}
+
+/// Whether the agent `args` is for may take a turn, and how; or why not. The host keeps those agents' pauses, of
 /// which the sandbox knows nothing: it starts one only once claimed here.
 fn startable(
     link: &Link,
     args: &GroupTurnStart,
     within: &GroupTurnStart,
     start: impl FnOnce() -> Result<()>,
-) -> Result<Result<(Option<Claim>, Option<Resume>), Why>> {
+) -> Result<Result<Start, Why>> {
     let stopped = link.known().state == Some(SandboxState::Stopped);
     let keys = [args.agent.as_str()];
     let declared = bindings::managed(&keys)?;
     if !stopped && runs(link, &within.agent)? {
         let resume = args.resume.filter(|_| declared.is_none());
-        return Ok(Ok((None, resume)));
+        return Ok(Ok(Start {
+            claim: None,
+            resume,
+        }));
     }
     if let Some(declared) = &declared {
         if declared.starting.is_some() {
@@ -247,15 +261,29 @@ fn startable(
     }
     // Its own worker knows whether it is started already.
     if declared.is_none() {
-        return Ok(Ok((None, args.resume)));
+        return Ok(Ok(Start {
+            claim: None,
+            resume: args.resume,
+        }));
     }
     let claimed = bindings::claim_start(&keys, args.resume)?;
-    Ok(claimed.map(|claim| (claim, args.resume)))
+    Ok(claimed.map(|claim| Start {
+        claim,
+        resume: args.resume,
+    }))
 }
 
 /// Whether the sandbox's agent `key` names runs, by its own worker's word.
 fn runs(link: &Link, key: &str) -> Result<bool> {
     Ok(!on(link, "agent_known", &json!({"key": key}))?["agent"].is_null())
+}
+
+/// Turn `id` is refused for good, answered with `answer`.
+fn reject(groups: &mut Groups, id: &str, answer: TurnStarted) {
+    if let Some(turn) = groups.turn_mut(id) {
+        turn.state = State::Rejected;
+        turn.answer = Some(answer);
+    }
 }
 
 /// A turn its sandbox refused for good is known here too, and kept no longer
@@ -265,10 +293,7 @@ fn settle(turn: &str, answer: &TurnStarted) {
         return;
     }
     let saved = group_members::update(|groups| {
-        if let Some(turn) = groups.turn_mut(turn) {
-            turn.state = State::Rejected;
-            turn.answer = Some(answer.clone());
-        }
+        reject(groups, turn, answer.clone());
         Ok(())
     });
     if let Err(error) = saved {
