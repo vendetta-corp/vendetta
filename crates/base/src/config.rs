@@ -565,6 +565,17 @@ mod tests {
         assert!(parse("[broken\n").is_err());
     }
 
+    /// The runtime knows where a name without a host is: only what a
+    /// provisioner's `pulls` says has to name one.
+    #[test]
+    fn the_images_registry_may_leave_out_its_host() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "[sandboxes]\nregistry = \"me/sandbox\"\n").unwrap();
+        let config = Config::load(Some(file.path().into())).unwrap();
+        assert_eq!(config.sandboxes.registry, "me/sandbox");
+        assert!(!crate::settings::sandboxes::valid_repository("me/sandbox"));
+    }
+
     #[test]
     fn example_config_is_valid_and_tui_settings_live_under_tui() {
         let file = tempfile::NamedTempFile::new().unwrap();

@@ -347,7 +347,7 @@ impl Runtime {
             // It becomes an argument and a record; what is wrong is not repeated, as
             // it may be a login.
             anyhow::ensure!(
-                vendetta_base::settings::sandboxes::valid_registry(repository),
+                vendetta_base::settings::sandboxes::valid_repository(repository),
                 "The host's registry must be the registry's host and a lower-case name, with no \
                  tag and no login, as registry.example/me/sandbox"
             );
