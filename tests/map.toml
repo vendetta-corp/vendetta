@@ -1488,10 +1488,10 @@ note = "service_call at a sandbox: remote methods only, as host, uncertain on a 
 [[test]]
 run = "python3 tests/sandbox_link_cut.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "src/control/requests.rs", "crates/protocol-rt/src/retried.rs", "plugins/provision-fake/**", "tests/fixtures/cut_link.py", "tests/fixtures/boxes.py", "crates/chat-router/src/backend.rs", "plugins/app/src/app_server/agents.rs", "tests/sandbox_link_cut.py"]
+paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "src/control/requests.rs", "crates/protocol-rt/src/retried.rs", "plugins/provision-fake/**", "tests/fixtures/cut_link.py", "tests/fixtures/boxes.py", "crates/chat-router/src/backend.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/starting.rs", "tests/sandbox_link_cut.py"]
 before = ["itest"]
 needs = "bwrap, and Claude Code installed here (against a stand-in model: no login)"
-note = "A sandbox's link killed, frozen and half closed before, during and after a prompt: each reaches the agent once, its turn goes on, and no reporter or shell is left behind. With a link that stays away, a chat's message and an app's Restart hold up nothing else, and a Stop answers at once."
+note = "A sandbox's link killed, frozen and half closed before, during and after a prompt: each reaches the agent once, its turn goes on, and no reporter or shell is left behind. With a link that stays away, a chat's message and an app's launch hold up nothing else, and a Stop answers at once."
 
 [[test]]
 run = "python3 tests/sandbox_projects.py"

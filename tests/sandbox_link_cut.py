@@ -10,8 +10,9 @@ second link is cut as well; an agent created over a cut link is made once; a tur
 goes on once the link is back; a reporter nothing told of its link's end ends by itself, and the
 next one's sockets stay; a shell whose command here died is hung up with what is on its terminal,
 one still open and what runs under nohup are not; with a link that does not come back, a message
-in a chat and the apps' Restart are uncertain in time, the chats' router and the app's connection
-outlive them, and other requests are answered meanwhile; a close or a Stop waits for no link.
+in a chat and a launch from the app are uncertain in time, the chats' router and the app's
+connection outlive them, and other requests are answered meanwhile; a close or a Stop waits for
+no link.
 Everything it creates is removed by exact name; nothing is pruned.
 
 Usage: tests/sandbox_link_cut.py [--keep]
@@ -99,19 +100,27 @@ def apps(owner, cuts, plugin, port, env):
     wait(linked, 'the link after the chat\'s message', timeout=60)
     print('PASS the chats\' router outlives a message whose sandbox is out of reach, and goes on')
 
-    # A launch waits for the link: what every device asks meanwhile is answered first.
-    cuts.plan('restart_agent', 'before', 'kill', down=True)
-    ask('held', 'restart', {'topic': chat})
-    wait(lambda: cuts.left() == [], 'the app\'s Restart to be cut')
+    # A launch waits for the link: what every device asks meanwhile is answered first. The check
+    # before it defers no prompt.
+    cuts.plan('create_agent', 'before', 'kill', 'defer_prompt', down=True)
+    ask('held', 'create', {'project': NAME, 'provider': 'claude'})
+    made = answer()
+    assert made.get('request') == 'held' and made['ok'], made
+    wait(lambda: cuts.left() == [], 'the app\'s launch to be cut')
     history('meanwhile')
-    held = answer()
-    assert held.get('request') == 'held' and not held['ok'] and held['uncertain'], held
+
+    def failed(frame):
+        """The held launch's chat, which says that nobody knows whether it started."""
+        topics = [event['topic'] for event in frame.get('events', [frame]) if event.get('type') == 'topic']
+        return any(topic['id'] == made['value']['topic'] and (topic.get('start') or {}).get('phase') == 'failed'
+                   and 'could not tell' in topic['start']['reason'] for topic in topics)
+    client.until(failed, 'the held launch to be given up as uncertain', timeout=60)
     cuts.up()
-    wait(lambda: linked() and [a for a in sandbox_agents(owner) if a['process_key'] == agent['process_key']],
-         'the agent the lost Restart never reached', timeout=60)
+    wait(linked, 'the link after the app\'s launch', timeout=60)
+    assert [a['process_key'] for a in sandbox_agents(owner)] == [agent['process_key']], sandbox_agents(owner)
     messages = owner.call('read_agent_history', {'id': agent['id']})['messages']
     assert len([m for m in messages if m['owner'] and text in m['text']]) <= 1, messages
-    print('PASS an app\'s Restart whose sandbox is out of reach is uncertain, and holds up no other request')
+    print('PASS an app\'s launch whose sandbox is out of reach is uncertain, and holds up no other request')
 
     # Stop waits for no link.
     cuts.plan('close_agent', 'after', 'kill', down=True)

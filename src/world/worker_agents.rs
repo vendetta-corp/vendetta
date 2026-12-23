@@ -325,6 +325,18 @@ impl Worker {
         method: &str,
         params: Value,
     ) -> anyhow::Result<Value> {
+        let answer = self.ask_as(agent, method, params);
+        wait(&format!("the agent calls {method}"), || answer.exists());
+        let answered: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
+        std::fs::remove_file(answer).unwrap();
+        match answered["error"].as_str() {
+            Some(error) => Err(anyhow::anyhow!("{error}")),
+            None => Ok(answered["result"].clone()),
+        }
+    }
+
+    /// As [`Self::as_agent`], waiting for nothing: where its answer will be.
+    pub(crate) fn ask_as(&self, agent: &Agent, method: &str, params: Value) -> PathBuf {
         let answer = agent.dir.join(format!("called-{}", agent.pid));
         let _ = std::fs::remove_file(&answer);
         let request = agent.dir.join(format!("call-{}", agent.pid));
@@ -335,13 +347,7 @@ impl Worker {
         )
         .unwrap();
         std::fs::rename(partial, request).unwrap();
-        wait(&format!("the agent calls {method}"), || answer.exists());
-        let answered: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
-        std::fs::remove_file(answer).unwrap();
-        match answered["error"].as_str() {
-            Some(error) => Err(anyhow::anyhow!("{error}")),
-            None => Ok(answered["result"].clone()),
-        }
+        answer
     }
 
     /// A connection to its control socket subscribed to `topics`.

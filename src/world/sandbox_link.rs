@@ -6,8 +6,9 @@
 //!   `sandbox_unreachable`, and the caller's connection stays;
 //! - a reporter that ends is restarted, and only the new one runs; one slow to
 //!   start holds up no call;
-//! - a message, an answer or a launch whose link is cut runs once, whether or
-//!   not it had arrived, and any other command ends with its link;
+//! - a message or a launch whose link is cut runs once, whether or not it
+//!   had arrived and its caller is still there, and any other command ends
+//!   with its link;
 //! - one that no link brings back in time is uncertain, and never holds up
 //!   the project files' loop past its heartbeat.
 
@@ -212,14 +213,30 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         assert_eq!(typed.matches(&prompt).count(), 1, "{prompt} in {typed}");
     }
 
+    // Its caller goes, as a chooser that is quit does, while a message waits
+    // for a link: it is sent all the same.
+    let caller = host.worker.owner();
+    host.boxes.cut(&container, "send_message", At::Good);
+    let params = json!({"id": prompted, "text": "caller gone."});
+    host.worker.ask_as(&caller, "send_message", params);
+    wait("the message cut", || host.boxes.cuts_left(&container) == 0);
+    caller.kill();
+    wait("its caller gone", || !caller.alive_as_started());
+    host.boxes.relink(&container);
+    wait("the message whose caller is gone", || {
+        typed = std::fs::read_to_string(&log).unwrap_or_default();
+        typed.contains("caller gone.")
+    });
+
     // A close ends with its link, though it ran.
     let other = &idle[1]["conversation_key"];
     host.boxes.cut(&container, "close_agent", At::Answer);
     let closed = host
         .worker
         .as_agent(&owner, "close_agent", json!({"id": other}));
-    let error = closed.unwrap_err();
-    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    // Its caller's own words, not an answer of the worker's.
+    let error = closed.unwrap_err().to_string();
+    assert!(error.starts_with("Control request close_agent "), "{error}");
     wait(
         "the other agent alone",
         || matches!(&host.agents(NAME)[..], [left] if left["conversation_key"] == *prompted),
