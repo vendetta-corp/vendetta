@@ -1,7 +1,8 @@
 //! Where an install is (`VENDETTA_INSTALL_PREFIX`, else `~/.local`) and what it
 //! holds: `integrations/binaries.txt`, compiled in, as units a release places
 //! whole: an executable in its bin folder, or a folder under its data folder.
-//! Its `unit` lines, services install.sh places, are no release's.
+//! Its `unit` lines, services install.sh places, and its `gone` lines, old
+//! executables install.sh removes, are no release's.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Component, Path, PathBuf};
@@ -82,11 +83,12 @@ fn parse(text: &str) -> Result<Vec<Entry>> {
         let mut words = line.split_whitespace();
         let (kind, name) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
         ensure!(plain(name), "binaries.txt: {line:?} names no plain path");
-        // A service install.sh places outside the install; a release carries none.
-        if kind == "unit" {
+        // A service install.sh places outside the install, or an executable it
+        // removes; a release carries neither.
+        if matches!(kind, "unit" | "gone") {
             ensure!(
                 !name.contains('/') && words.next().is_none(),
-                "binaries.txt: {line:?} is `unit FILE`"
+                "binaries.txt: {line:?} is `unit FILE` or `gone NAME`"
             );
             continue;
         }
@@ -103,7 +105,9 @@ fn parse(text: &str) -> Result<Vec<Entry>> {
                 install: false,
                 optional: false,
             },
-            _ => bail!("binaries.txt: {line:?} is not `bin NAME`, `data PATH`, or `unit FILE`"),
+            _ => bail!(
+                "binaries.txt: {line:?} is not `bin NAME`, `data PATH`, `unit FILE`, or `gone NAME`"
+            ),
         };
         for flag in words {
             match flag {

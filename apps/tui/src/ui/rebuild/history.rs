@@ -19,10 +19,9 @@ impl App {
         mut entries: Vec<vendetta_protocol::history::Entry>,
         keep_order: bool,
     ) {
-        let key = self
-            .selected_history()
-            .filter(|_| keep_order || self.history_selected > 0)
-            .map(|e| e.agent_key());
+        if !keep_order && self.history_selected == 0 {
+            self.history_keys.clear();
+        }
         entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
         if keep_order {
             let order: HashMap<_, _> = self
@@ -38,13 +37,6 @@ impl App {
         }
         self.history = entries;
         self.rebuild();
-        if let Some(index) = key.and_then(|key| {
-            self.history_rows
-                .iter()
-                .position(|i| self.history[*i].agent_key() == key)
-        }) {
-            self.history_selected = index;
-        }
         self.keep_visible();
     }
 
@@ -130,6 +122,8 @@ impl App {
         }
     }
 
+    /// The history's rows anew. The selected agent stays selected wherever its
+    /// row went; with it gone, the row now in its place is.
     pub(in crate::ui) fn rebuild_history(&mut self) {
         let query = self.query.folded();
         self.history_rows = self
@@ -184,8 +178,19 @@ impl App {
             .collect();
         let unmuted = muted.iter().filter(|muted| !**muted).count();
         self.history_muted_from = (unmuted > 0 && unmuted < muted.len()).then_some(unmuted);
-        self.history_selected =
-            crate::select::within(self.history_selected, self.history_rows.len());
+        let keys: Vec<_> = self
+            .history_rows
+            .iter()
+            .map(|i| self.history[*i].agent_key())
+            .collect();
+        let at = self.history_selected;
+        let moved = self
+            .history_keys
+            .get(at)
+            .filter(|key| keys.get(at) != Some(key))
+            .and_then(|key| keys.iter().position(|other| other == key));
+        self.history_selected = crate::select::within(moved.unwrap_or(at), keys.len());
+        self.history_keys = keys;
     }
 
     /// A project's rows in the projects view: its schedules, then its live

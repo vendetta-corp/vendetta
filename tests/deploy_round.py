@@ -299,7 +299,7 @@ class Remote:
         parts = re.findall(r"^\w+\(\) \{\n(?:.*\n)*?\}\n|^.*DEPLOY_AGENT=\"\$\{DEPLOY_AGENT:-.*\n", text, re.M)
         rel = self.base / "wt" / "integrations"
         rel.mkdir(parents=True, exist_ok=True)
-        (rel / "binaries.txt").write_text("bin vendetta -\n")
+        (rel / "binaries.txt").write_text("bin vendetta -\ngone vendetta-old\n")
         env = {k: v for k, v in self.env.items() if k != "DEPLOY_AGENT"}
         env |= {"cfg_json": json.dumps(cfg), "SCRIPT_DIR": str(SCRIPTS), "STATE_DIR": str(self.state), "tag": "t1",
                 "LOG_DIR": str(self.state / "logs"), "COMMIT": self.second, "LAST": self.first, "dry_run": "0",
@@ -502,6 +502,28 @@ def the_round_reaches_every_host(r: Remote) -> None:
     assert not re.search(r"^[^#\n]*\bwhile\b.*\bread\b", (SCRIPTS / "round.sh").read_text(), re.M)
 
 
+def a_push_fails_only_for_a_commit_the_branch_lacks(r: Remote) -> None:
+    origin = r.base / "origin.git"
+    git(r.base, "clone", "-q", "--bare", "--template=", str(r.repo), str(origin))
+    git(r.repo, "remote", "add", "origin", str(origin))
+    step = f'WORKTREE={r.repo}; REMOTE_BRANCH=refs/heads/main; step_push'
+    git(r.repo, "push", "-q", "origin", f"+{r.first}:refs/heads/main")
+    res = r.round_step(step, {})
+    assert res.returncode == 0 and f"pushed {r.second}" in res.stdout, res.stdout + res.stderr
+    # Main moved on from the round's commit: it is there already.
+    third = r.commit("third")
+    git(r.repo, "push", "-q", "origin", f"{third}:refs/heads/main")
+    res = r.round_step(step, {})
+    assert res.returncode == 0 and "nothing to push" in res.stdout, res.stdout + res.stderr
+    assert git(origin, "rev-parse", "refs/heads/main") == third
+    # Main has another history: the commit is not in it.
+    git(r.repo, "checkout", "-q", "-B", "other", r.first)
+    other = r.commit("other")
+    git(r.repo, "push", "-q", "origin", f"+{other}:refs/heads/main")
+    res = r.round_step(step, {})
+    assert res.returncode == 1 and "FAIL [push]" in res.stderr, res.stdout + res.stderr
+
+
 def every_connection_has_the_shared_options(r: Remote) -> None:
     # A connection that drops is noticed only with the shared options.
     calls = [f"{p.name}: {line}" for p in SCRIPTS.glob("*.sh") for line in p.read_text().splitlines()
@@ -544,6 +566,16 @@ def the_round_verifies_every_host(r: Remote) -> None:
     assert "no route to host" in error and "differ" not in error, error
     r.clear("ssh.fails")
     assert not verify()
+
+
+def a_rollback_brings_back_what_the_install_removed(r: Remote) -> None:
+    r.write("bin/vendetta-old", "old")
+    res = r.round_step("step_stage_rollback", {"hosts": {}})
+    assert res.returncode == 0, res.stdout + res.stderr
+    # The round's install.sh removes a binary the new version no longer has.
+    r.clear("bin/vendetta-old")
+    res = r.round_step("step_rollback t1", {"hosts": {}})
+    assert "rollback-done" in res.stdout and r.read("bin/vendetta-old") == "old", res.stdout + res.stderr
 
 
 def a_rollback_names_what_failed(r: Remote) -> None:
@@ -604,6 +636,7 @@ def an_update_installs_only_over_a_worker_that_is_down(r: Remote) -> None:
         # An install comes at the last look but one, not sooner or later.
         assert left == (["busy"] if installs else []), f"{system}: ended after {done!r}"
         expect(log, "agent-done 0" if installs else "agent-done 1", *texts)
+        assert installs or "is not linked at" not in log[0], f"{system}: says it installed: {log[0]}"
 
     for system in ("Linux", "Darwin"):
         r.stand_in("uname", f"echo {system}")
@@ -785,9 +818,11 @@ REMOTE_TESTS = [
     a_failed_testflight_build_is_made_up_for,
     the_round_says_what_did_not_start,
     the_round_reaches_every_host,
+    a_push_fails_only_for_a_commit_the_branch_lacks,
     every_connection_has_the_shared_options,
     a_host_without_a_target_builds_there,
     the_round_verifies_every_host,
+    a_rollback_brings_back_what_the_install_removed,
     a_rollback_names_what_failed,
     a_check_that_reads_nothing_fails,
     an_unreadable_proxy_is_not_quiet,

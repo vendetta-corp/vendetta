@@ -318,15 +318,30 @@ impl Router {
                     &format!("The agent waits on an approval, so it was not ended. {dropped}"),
                 ));
             }
-            if self.terminate_topic(index, update.sequence, true)? {
-                let dropped = self.drop_held(&key)?;
+            let ended = self.terminate_topic(index, update.sequence, true)?;
+            let exited = matches!(ended, reset::Terminated::Exited { .. });
+            let (said, continues) = match ended {
+                reset::Terminated::Refused => return Ok(None),
+                reset::Terminated::Exited { continues } => (
+                    "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it.",
+                    continues,
+                ),
+                reset::Terminated::Stopping { continues } => (
+                    "The agent was told to stop and is still stopping; it is not told again. The conversation and topic are preserved, and this chat is paused for up to 15 minutes.",
+                    continues,
+                ),
+            };
+            let dropped = self.drop_held(&key)?;
+            // Archived before anything is said: a notice left uncertain holds
+            // the topic back.
+            if exited {
                 self.archive(index)?;
-                if let Some(dropped) = dropped {
-                    self.notice(&update.destination, &dropped)?;
-                }
-                return done(self.notice(&update.destination, "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it."));
             }
-            return Ok(None);
+            if let Some(dropped) = dropped {
+                self.notice(&update.destination, &dropped)?;
+            }
+            let why = continues.map_or(String::new(), |why| format!(" {why}"));
+            return done(self.notice(&update.destination, &format!("{said}{why}")));
         }
         Ok(Some(Target {
             root,

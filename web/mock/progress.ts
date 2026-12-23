@@ -75,7 +75,7 @@ export function progressItemOf(frame: J): { item?: J; failed?: string } {
   if (!target) return {};
   if (frame.reply_to) return { failed: "Reply to a message or a Progress item, not both" };
   const plan = frame.topic ? progress[frame.topic] : undefined;
-  const item = plan?.id === target.plan ? plan.phases.flatMap((p: J) => p.items).find((i: J) => i.id === target.item) : undefined;
+  const item = plan && plan.id === target.plan ? plan.phases.flatMap((p: J) => p.items).find((i: J) => i.id === target.item) : undefined;
   if (!item) return { failed: "That Progress item is no longer in the plan" };
   return { item: { plan: target.plan, item: target.item, text: item.text } };
 }

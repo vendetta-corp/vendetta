@@ -47,8 +47,7 @@ pub fn harness(plugin: &'static dyn Plugin) -> &'static dyn Harness {
         .entry(id.to_string())
         .or_insert_with(|| {
             let served: &'static Served = Box::leak(Box::new(Served::new(plugin)));
-            let path = std::env::temp_dir()
-                .join(format!("vendetta-harness-tests-{}", std::process::id()))
+            let path = vendetta_protocol_rt::dirs::of_test_process("harness-tests")
                 .join(format!("{id}.sock"));
             let pid = std::process::id();
             crate::rpc::serve_at(&path, Arc::new(Served::new(plugin)), pid).unwrap();

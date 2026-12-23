@@ -76,7 +76,7 @@ export function createProviders() {
   const owns = (plugin: string) => providers.some((p) => p.plugin === plugin);
 
   /** An action of one of these plugins, as the worker passes it: `{ok, notice?, message?, items?, cursor?}`, or a promise of one. */
-  function act(plugin: string, pageId: string | undefined, action: string, args: J, context: J): J | Promise<J> {
+  function act(plugin: string, pageId: string | undefined, action: string, context: J): J | Promise<J> {
     const fail = (message: string) => ({ ok: false, message });
     if (plugin === "acme" && action === "list" && !pageId) {
       const query = String(context?.query ?? "").toLowerCase();

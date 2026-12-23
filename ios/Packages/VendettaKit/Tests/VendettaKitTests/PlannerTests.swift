@@ -390,11 +390,19 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(AgentDeletion.question([chat, coach]), "Delete 2 chats?")
         XCTAssertTrue(AgentDeletion.message([chat]).hasPrefix("This deletes the chat and its history"))
         XCTAssertTrue(AgentDeletion.message([chat, coach]).hasPrefix("This deletes the chats and their history"))
-        XCTAssertEqual(AgentDeletion.outcome(deleted: [chat], of: 1, error: nil), "Deleted Release lead")
-        XCTAssertEqual(AgentDeletion.outcome(deleted: [chat, coach], of: 2, error: nil), "Deleted 2 chats")
+        let gone = [chat.deleted(), coach.deleted()]
+        func said(_ deleted: [DeletedChat], of total: Int, error: String? = nil) -> [String] {
+            let toast = AgentDeletion.outcome(deleted: deleted, of: total, error: error)
+            return [toast.text, toast.tone]
+        }
+        XCTAssertEqual(said([gone[0]], of: 1), ["Deleted Release lead", "done"])
+        XCTAssertEqual(said(gone, of: 2), ["Deleted 2 chats", "done"])
         let refused = "It is kept; stop keeping it first. Nothing was deleted."
-        XCTAssertEqual(AgentDeletion.outcome(deleted: [], of: 1, error: refused), refused)
-        XCTAssertEqual(AgentDeletion.outcome(deleted: [chat], of: 2, error: refused), "Deleted 1 of 2; \(refused)")
-        XCTAssertEqual(AgentDeletion.outcome(deleted: [], of: 2, error: refused), refused)
+        XCTAssertEqual(said([], of: 1, error: refused), [refused, "error"])
+        XCTAssertEqual(said([gone[0]], of: 2, error: refused), ["Deleted 1 of 2; \(refused)", "error"])
+        XCTAssertEqual(said([], of: 2, error: refused), [refused, "error"])
+        let goesOn = chat.deleted(continues: "Its turn may go on.")
+        XCTAssertEqual(said([goesOn], of: 1), ["Deleted Release lead. Its turn may go on.", "warning"])
+        XCTAssertEqual(said([goesOn, gone[1]], of: 2), ["Deleted 2 chats. Release lead: Its turn may go on.", "warning"])
     }
 }

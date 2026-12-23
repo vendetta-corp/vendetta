@@ -24,35 +24,51 @@ while :; do
   [ "$above" != / ] || break
   above=$(dirname "$above")
 done
-# --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to Deploy
+# --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to nightly
 # (those of 2 s or more, scripts/build-speed/gate_slow_tests.py); then its budget: a test it ran
-# for 2 s or more that takes 3 s or more twice again alone fails it (tests/fixtures/gate_budget.py).
+# for 2 s or more that twice takes 3 s or more of its own time, load left out, fails it with exit
+# code 3 (tests/fixtures/gate_budget.py).
 # Without, the `whole` profile, whose JUnit report Deploy's trend reads (tests/fixtures/trend.py).
-gate=
+budget=$(dirname "$0")/fixtures/gate_budget.py
+gate= profile=${NEXTEST_PROFILE:-whole}
 if [ "${1:-}" = --gate ]; then
   shift
-  gate=1
-  export NEXTEST_PROFILE=gate
+  gate=1 profile=gate
 fi
-# --failed: only the tests that failed in the last whole run (Deploy's rerun of a failed round);
-# the whole run again when its report names none (a build error).
+export NEXTEST_PROFILE=$profile
+# --failed: only the tests that failed in the last such run (run.py's rerun of a failed check);
+# all of them again when it left no report (a build error).
+failed=
 if [ "${1:-}" = --failed ]; then
   shift
-  if filter=$(python3 "$(dirname "$0")/fixtures/gate_budget.py" --failed whole); then
-    exec cargo nextest run --workspace --locked --no-fail-fast --profile default -E "$filter" "$@"
-  fi
+  failed=1
 fi
 scope=--workspace
 for arg in "$@"; do
   case $arg in -p|--package|-p*|--package=*) scope= ;; esac
 done
 if cargo nextest --version >/dev/null 2>&1; then
-  [ -n "$gate" ] || export NEXTEST_PROFILE=${NEXTEST_PROFILE:-whole}
+  filter=()
+  if [ -n "$failed" ] && names=$(python3 "$budget" --failed "$profile"); then
+    filter=(-E "$names")
+    # The gate's under the profile of its budget's reruns, which has a report, for their times.
+    NEXTEST_PROFILE=default
+    [ -z "$gate" ] || NEXTEST_PROFILE=budget profile=budget
+  fi
+  # A run that ends before its report (a build error), or is stopped with part of its tests, leaves none:
+  # neither an earlier run's nor its own is the list of what failed.
+  stopped=
+  trap 'stopped=1' TERM INT HUP
+  [ "$NEXTEST_PROFILE" = default ] || python3 "$budget" --forget "$profile"
   since=$(date +%s)
   code=0
-  cargo nextest run $scope --locked --no-fail-fast "$@" || code=$?
+  cargo nextest run $scope --locked --no-fail-fast ${filter[@]+"${filter[@]}"} "$@" || code=$?
+  if [ -n "$stopped" ]; then
+    python3 "$budget" --forget "$profile"
+    exit 143
+  fi
   if [ -n "$gate" ]; then
-    python3 "$(dirname "$0")/fixtures/gate_budget.py" --since "$since" --code "$code" || { [ $code != 0 ] || code=1; }
+    python3 "$budget" --profile "$profile" --since "$since" --code "$code" "$@" || code=$?
   fi
   exit $code
 else
