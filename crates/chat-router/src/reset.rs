@@ -123,11 +123,12 @@ impl Router {
         // The provider's supported /new terminal command resets in-process.
         // The guarded idle submission may reject read-only preflight; every
         // other outcome stays durable and is never submitted a second time.
-        let receipt = self.call(
+        let receipt = self.command(
             "send_message",
             json!({
                 "id": agent.id, "text": "/new", "require_idle": true,
             }),
+            Some((&agent.conversation_key, &agent.process_key)),
         )?;
         if receipt["id"] == agent.id && receipt["submitted"] == false && receipt["rejected"] == true
         {

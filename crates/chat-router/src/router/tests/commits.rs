@@ -232,7 +232,7 @@ fn a_transport_showing_from_memory_queues_its_writes_and_a_worker_effect_waits_f
     router.state.topics[0].pending = Some(Pending::Blocked);
     router.save().unwrap();
     router
-        .call("send_message", json!({"id": "a", "text": "hi"}))
+        .command("send_message", json!({"id": "a", "text": "hi"}), None)
         .ok();
     let (_, disk) = StateFile::open(router.store.path.clone()).unwrap();
     assert!(matches!(
