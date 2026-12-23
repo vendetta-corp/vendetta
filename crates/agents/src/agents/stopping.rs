@@ -2,9 +2,10 @@
 //! show it as `stopping_ms`; `kill_agent` takes only a process that has one,
 //! so a Force stop never reaches another run. What a stopped agent's
 //! conversation leaves running is ended here too.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use vendetta_harness::wire::Process;
+use vendetta_protocol::rpc::agents::EndedBy;
 
 pub use super::discovery::{Ended, Looks};
 
@@ -19,6 +20,34 @@ struct Pending {
 
 vendetta_instance::instance_local! {
     static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
+}
+vendetta_instance::instance_local! {
+    /// The processes ended here, by key, the newest last; kept past their exit.
+    static ENDED: Mutex<VecDeque<(String, EndedBy)>> = Mutex::new(VecDeque::new());
+}
+
+/// Process `key` is about to be ended `by` that; none when it was not after all.
+pub fn set_ended(key: &str, by: Option<EndedBy>) {
+    let mut ended = ENDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ended.retain(|(other, _)| other != key);
+    if let Some(by) = by {
+        if ended.len() >= MOST {
+            ended.pop_front();
+        }
+        ended.push_back((key.to_owned(), by));
+    }
+}
+
+/// How process `key` was ended here, or is being ended.
+pub fn ended(key: &str) -> Option<EndedBy> {
+    ENDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|(other, _)| other == key)
+        .map(|(_, by)| *by)
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
@@ -150,6 +179,23 @@ mod tests {
         assert_eq!(since("never-stopped"), None);
         forget("own-process");
         assert_eq!(since("own-process"), None);
+    }
+
+    #[test]
+    fn how_a_process_ended_is_kept_past_its_exit_and_bounded() {
+        set_ended("stopped", Some(EndedBy::Stopped));
+        set_ended("not after all", Some(EndedBy::Stopped));
+        set_ended("not after all", None);
+        assert_eq!(ended("stopped"), Some(EndedBy::Stopped));
+        assert_eq!(ended("not after all"), None);
+        // Force restarted while it stopped: the last one counts.
+        set_ended("stopped", Some(EndedBy::Restarted));
+        assert_eq!(ended("stopped"), Some(EndedBy::Restarted));
+        for number in 0..MOST {
+            set_ended(&number.to_string(), Some(EndedBy::Stopped));
+        }
+        assert_eq!(ended("stopped"), None, "the oldest goes first");
+        assert_eq!(ended("0"), Some(EndedBy::Stopped));
     }
 
     /// A process of its own, ended with the test.
