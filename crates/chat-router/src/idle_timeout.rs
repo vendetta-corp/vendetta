@@ -680,16 +680,7 @@ impl Router {
             .updates
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
-        if let Some(message) = update.message_id.as_deref() {
-            let _ = self.effect()?.input_delivery(
-                &update.destination,
-                message,
-                Some(crate::app_wire::Receipt::Waiting),
-            );
-            let _ = self
-                .effect()?
-                .input_cancellable(&update.destination, message);
-        }
+        self.show_held(update)?;
         Ok(())
     }
 
@@ -746,7 +737,7 @@ impl Router {
         self.save()?;
         for update in &held.updates {
             if let Some(message) = update.message_id.as_deref() {
-                let _ = self.effect()?.input_delivery(
+                self.end_held(
                     &update.destination,
                     message,
                     Some(crate::app_wire::Receipt::Cancelled),
@@ -815,6 +806,15 @@ impl Router {
                     .held_inputs
                     .retain(|receipt| receipt.conversation_key != key);
                 self.save()?;
+                for update in &held.updates {
+                    if let Some(message) = update.message_id.as_deref() {
+                        self.end_held(
+                            &update.destination,
+                            message,
+                            Some(crate::app_wire::Receipt::Dropped),
+                        );
+                    }
+                }
                 self.notice(&held.updates[0].destination, "The resumed process or conversation binding changed before readiness. The held prompts were not submitted and have been discarded. Inspect the terminal, then resend them in order to the intended conversation.")?;
                 continue;
             }
@@ -881,6 +881,20 @@ impl Router {
                 if self.release_unconfirmed(&update, error)? {
                     result = Ok(());
                 }
+            }
+            // Neither held again nor still on its way: settled here, so it
+            // waits no longer. One on its way settles with its receipt.
+            let again = self.held_prompts.get(&key).is_some_and(|held| {
+                held.updates
+                    .iter()
+                    .any(|held| held.sequence == update.sequence)
+            });
+            if !again
+                && !self.sending_pending_sequence(update.sequence)
+                && !self.spoken_pending(&update.destination)
+                && let Some(message) = update.message_id.as_deref()
+            {
+                self.end_held(&update.destination, message, None);
             }
             if !held.updates.is_empty() {
                 // Held again behind a new question: the rest wait after it.

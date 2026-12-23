@@ -456,21 +456,7 @@ impl Router {
         if self.held_prompts.get(&key).map_or(0, |held| held.len()) == before {
             return Ok(()); // Refused: the queue is full.
         }
-        let mut marked = false;
-        if let Some(message) = update.message_id.as_deref() {
-            marked = self
-                .effect()?
-                .input_delivery(
-                    &update.destination,
-                    message,
-                    Some(crate::app_wire::Receipt::Waiting),
-                )
-                .unwrap_or(false);
-            let _ = self
-                .effect()?
-                .input_cancellable(&update.destination, message);
-        }
-        if !marked {
+        if !self.show_held(update)? {
             self.notice(
                 &update.destination,
                 &if is_command(update) {

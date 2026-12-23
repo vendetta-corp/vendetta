@@ -413,9 +413,13 @@ impl Router {
         {
             self.notice(&update.destination, output)?;
         }
-        // A photo's batch has no read to follow.
-        if images_empty && let Some(message) = update.message_id.as_deref() {
-            self.follow_prompt(&update.destination, message, &receipt);
+        if let Some(message) = update.message_id.as_deref() {
+            if images_empty {
+                self.follow_prompt(&update.destination, message, &receipt);
+            } else {
+                // A photo's batch has no read to follow.
+                self.end_held(&update.destination, message, None);
+            }
         }
         if let Some(pending) = update
             .marks

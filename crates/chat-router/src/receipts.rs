@@ -21,6 +21,10 @@ pub struct Receipts {
     /// Each waiting prompt by the worker's id: its owner message, the order
     /// it was sent in, and its delivery as last shown.
     tracked: HashMap<String, Tracked>,
+    /// The owner messages this router shows waiting because it holds them
+    /// itself: the worker has no prompt for them, so what ends the hold also
+    /// ends their wait ([`Router::end_held`]).
+    held: Vec<(Destination, String)>,
     sent: u64,
     /// The worker reported a change since the last read.
     #[cfg(feature = "testing")]
@@ -237,11 +241,7 @@ impl Router {
         let callback = update.callback.as_ref().context("Missing Cancel press")?;
         let message = callback.message_id.clone();
         if self.cancel_held(&update.destination, &message)? {
-            let _ = self.effect()?.input_delivery(
-                &update.destination,
-                &message,
-                Some(Receipt::Cancelled),
-            );
+            self.end_held(&update.destination, &message, Some(Receipt::Cancelled));
             self.callback_notice(update, "Cancelled. It will not be sent.");
             return Ok(());
         }
@@ -278,8 +278,55 @@ impl Router {
         Ok(())
     }
 
+    /// Shows an owner's message waiting while this router holds it, with
+    /// Cancel; whether its chat can show that.
+    pub(super) fn show_held(&mut self, update: &Incoming) -> Result<bool> {
+        let Some(message) = update.message_id.as_deref() else {
+            return Ok(false);
+        };
+        let shown = self
+            .effect()?
+            .input_delivery(&update.destination, message, Some(Receipt::Waiting))
+            .unwrap_or(false);
+        let _ = self
+            .effect()?
+            .input_cancellable(&update.destination, message);
+        let held = (update.destination.clone(), message.to_owned());
+        if shown && !self.receipts.held.contains(&held) {
+            self.receipts.held.push(held);
+        }
+        Ok(shown)
+    }
+
+    /// Ends the wait [`Self::show_held`] showed on a message this router no
+    /// longer holds: `fate` where it never goes, `None` where it went and
+    /// nothing says when it is read, or its refusal says the rest.
+    pub(super) fn end_held(
+        &mut self,
+        destination: &Destination,
+        message: &str,
+        fate: Option<Receipt>,
+    ) {
+        let shown = self.forget_held(destination, message);
+        if (shown || fate.is_some()) && self.commit_or_skip() {
+            let _ = self
+                .transport
+                .unrecorded()
+                .input_delivery(destination, message, fate);
+        }
+    }
+
+    fn forget_held(&mut self, destination: &Destination, message: &str) -> bool {
+        let before = self.receipts.held.len();
+        self.receipts
+            .held
+            .retain(|(to, id)| !(to == destination && id == message));
+        self.receipts.held.len() != before
+    }
+
     /// Follows an accepted prompt whose receipt names it, showing its first
-    /// delivery on the owner's message.
+    /// delivery on the owner's message. One it does not name has no read to
+    /// show, so it waits no longer.
     pub(super) fn follow_prompt(
         &mut self,
         destination: &Destination,
@@ -290,8 +337,10 @@ impl Router {
             receipt["prompt"].as_str(),
             serde_json::from_value::<Receipt>(receipt["delivery"].clone()),
         ) else {
+            self.end_held(destination, message, None);
             return;
         };
+        self.forget_held(destination, message);
         if self.commit_or_skip() {
             let _ =
                 self.transport
@@ -308,8 +357,15 @@ impl Router {
                 .iter()
                 .min_by_key(|(_, tracked)| tracked.sent)
                 .map(|(prompt, _)| prompt.clone())
+            && let Some(oldest) = self.receipts.tracked.remove(&oldest)
+            && self.commit_or_skip()
         {
-            self.receipts.tracked.remove(&oldest);
+            // Nothing says its fate any more: unknown, not waiting.
+            let _ = self.transport.unrecorded().input_delivery(
+                &oldest.destination,
+                &oldest.message,
+                None,
+            );
         }
         self.receipts.sent += 1;
         self.receipts.tracked.insert(
