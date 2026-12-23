@@ -1,4 +1,4 @@
-//! Fences and notice intents that expire without replay.
+//! Fences that expire without replay.
 
 use super::*;
 
@@ -62,23 +62,4 @@ fn unconfirmed_input_settles_at_the_first_look_with_one_notice_and_is_never_rese
     );
     drop(router);
     reopen(&directory, &harness);
-}
-
-#[test]
-fn uncertain_notice_intents_expire_without_resending() {
-    let (_directory, harness, mut router) = platform_fixture("idle", true);
-    router.tick().unwrap();
-    let destination = router.state.topics[0].destination.clone().unwrap();
-    router.state.notices.push(NoticeIntent {
-        destination: destination.clone(),
-        chunk: 0,
-    });
-    router.persist().unwrap();
-    router.tick().ok();
-    assert!(router.notice_pending(&destination));
-    let sent = harness.lock().sent.len();
-    backdate_fences(&mut router);
-    router.tick().unwrap();
-    assert!(router.state.notices.is_empty());
-    assert_eq!(harness.lock().sent.len(), sent);
 }

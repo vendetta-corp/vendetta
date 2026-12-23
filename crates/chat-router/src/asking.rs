@@ -1118,9 +1118,8 @@ impl Router {
             return Ok(());
         };
         let menu = self.state.topics[index].approvals.remove(at);
-        // The copy pressed may be one whose send was not confirmed.
-        let pressed = &callback.message_id;
-        let other = menu.message.as_ref().filter(|message| *message != pressed);
+        // One whose send was not confirmed is known by its press.
+        let message = menu.message.as_ref().unwrap_or(&callback.message_id);
         let key = self.state.topics[index].conversation_key.clone();
         let current = self.target(&key, false).ok().filter(|agent| {
             agent.process_key == menu.process_key && agent.state == AgentState::Approval
@@ -1129,14 +1128,12 @@ impl Router {
         use crate::app_wire::ApprovalDecision;
         let Some(agent) = current else {
             let answerable = self.gone_as(&key, &menu.process_key);
-            for message in other.into_iter().chain([pressed]) {
-                let _ = self.effect()?.settle_approval(
-                    &update.destination,
-                    message,
-                    ApprovalDecision::Closed,
-                    Some(answerable.clone()),
-                );
-            }
+            let _ = self.effect()?.settle_approval(
+                &update.destination,
+                message,
+                ApprovalDecision::Closed,
+                Some(answerable.clone()),
+            );
             self.callback_refusal(update, unanswerable_notice(&answerable));
             return Ok(());
         };
@@ -1160,14 +1157,12 @@ impl Router {
             ),
             Err(_) => (ApprovalDecision::Closed, None),
         };
-        for message in other.into_iter().chain([pressed]) {
-            let _ = self.effect()?.settle_approval(
-                &update.destination,
-                message,
-                decision,
-                answerable.clone(),
-            );
-        }
+        let _ = self.effect()?.settle_approval(
+            &update.destination,
+            message,
+            decision,
+            answerable.clone(),
+        );
         match answer {
             Ok(receipt) if receipt["answered"] == true => {
                 // Another still open keeps the agent waiting.

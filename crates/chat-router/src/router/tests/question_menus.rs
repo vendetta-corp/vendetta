@@ -466,10 +466,9 @@ fn uncertain_answer_receipt_never_resubmits_or_persists_choices() {
     let next_send = harness.lock().send_attempts + 1;
     harness.lock().fail_send_at = Some(next_send);
     click(&harness, 1, destination, &data);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(native_answers(&harness).len(), 1);
     assert!(router.state.topics[0].pending.is_none());
-    assert_eq!(router.state.notices.len(), 1);
     let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
     assert!(!checkpoint.contains("sentinel"));
     let attempts = harness.lock().send_attempts;

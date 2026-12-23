@@ -844,4 +844,4 @@ fn wire_card(
 
 #[cfg(test)]
 #[path = "secrets/tests.rs"]
-mod tests;
+pub(super) mod tests;

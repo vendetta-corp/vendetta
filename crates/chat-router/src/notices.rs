@@ -379,6 +379,15 @@ impl Router {
             })
     }
 
+    /// The time to show things again has come.
+    #[cfg(test)]
+    pub(super) fn notices_due(&mut self) {
+        let asks = self.asks_again.values_mut();
+        for again in asks.chain(self.owed.iter_mut().map(|owed| &mut owed.again)) {
+            again.at = Instant::now();
+        }
+    }
+
     /// The conversation `from` goes on as `to`.
     pub(super) fn rekey_notices(&mut self, from: &str, to: &str) {
         for ask in [Ask::Question, Ask::Approval, Ask::Dialog] {

@@ -254,7 +254,7 @@ impl Router {
             wizard.receipt.is_none() && !self.just_asked(notices::Ask::Session, &wizard.token)
         });
         if lost {
-            self.show_session_wizard()?;
+            self.show_session_menu()?;
         }
         Ok(())
     }
@@ -265,6 +265,15 @@ impl Router {
             .as_mut()
             .context("Session menu expired")?;
         wizard.token = nonce()?;
+        self.show_session_menu()
+    }
+
+    /// The open menu, under the token it has.
+    fn show_session_menu(&mut self) -> Result<()> {
+        let wizard = self
+            .session_wizard
+            .as_mut()
+            .context("Session menu expired")?;
         wizard.receipt = None;
         let mut rows = Vec::new();
         let button = |text: String, action: String| json!([{"text":text,"callback_data":format!("w:{}:{action}", wizard.token)}]);

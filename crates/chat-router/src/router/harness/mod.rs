@@ -219,6 +219,8 @@ pub struct Harness {
     pub group_state_path: Option<PathBuf>,
     pub stop_after_group: Option<Arc<AtomicBool>>,
     pub fail_send_at: Option<usize>,
+    /// What that send held, which may have arrived all the same.
+    pub lost: Vec<Value>,
     pub refuse_send_at: Option<(usize, Option<Duration>)>,
     pub stop_on_read: Option<Arc<AtomicBool>>,
     /// What the agents become once the owner's next message was matched to

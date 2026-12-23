@@ -343,7 +343,7 @@ fn uncertain_root_notice_does_not_block_other_destinations() {
         harness.fail_send_at = Some(harness.send_attempts + 1);
     }
     update(&mut router, &harness, 1, "/help", true);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     let attempts = harness.lock().send_attempts;
     harness.lock().fail_send_at = None;
     update(&mut router, &harness, 2, "Independent worker prompt", false);

@@ -486,12 +486,21 @@ fn auto_session_lost_confirmation_receipt_and_lost_original_fail_closed() {
         if boundary == "lost-receipt" {
             let next = harness.lock().send_attempts + 1;
             harness.lock().fail_send_at = Some(next);
-            assert!(router.tick().is_err());
-            assert!(router.notice_pending(&starter.destination));
+            router.tick().unwrap();
             harness.lock().fail_send_at = None;
             let attempts = harness.lock().send_attempts;
-            let _ = router.tick();
-            assert_eq!(harness.lock().send_attempts, attempts);
+            router.tick().unwrap();
+            assert_eq!(harness.lock().send_attempts, attempts, "not at once");
+            router.notices_due();
+            router.tick().unwrap();
+            // The same question: the copy that may have arrived answers it too.
+            let sent = harness.lock().sent.last().cloned().unwrap();
+            let lost = harness.lock().lost.last().cloned().unwrap();
+            assert_eq!(sent, lost);
+            let attempts = harness.lock().send_attempts;
+            router.tick().unwrap();
+            assert_eq!(harness.lock().send_attempts, attempts, "confirmed");
+            assert!(mutations(&harness).is_empty());
         } else {
             // Model restart loss without replacing the synthetic launch backend.
             router.initial_sessions.clear();
@@ -1045,11 +1054,17 @@ fn session_wizard_media_and_uncertain_menu_delivery_fail_closed() {
     harness.lock().fail_send_at = Some(fail_at);
     let mut start = rich_update(3, dest.clone());
     start.text = Some("/session".into());
-    assert!(router.handle(&start).is_err());
+    router.handle(&start).unwrap();
+    // Its buttons count wherever it did arrive, and it is shown again.
+    let lost = harness.lock().lost.last().cloned().unwrap();
     let attempts = harness.lock().send_attempts;
-    assert!(router.handle(&start).is_err());
-    assert_eq!(harness.lock().send_attempts, attempts);
-    assert!(router.notice_pending(&dest));
+    router.show_session_again().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts, "not at once");
+    router.notices_due();
+    router.show_session_again().unwrap();
+    assert_eq!(harness.lock().sent.last(), Some(&lost));
+    router.show_session_again().unwrap();
+    assert_eq!(harness.lock().send_attempts, attempts + 1, "confirmed");
     assert!(harness.lock().acknowledgments.is_empty());
 }
 
