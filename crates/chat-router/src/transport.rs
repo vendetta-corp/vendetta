@@ -1028,6 +1028,11 @@ pub trait Transport: Send {
     fn shows_message(&self, _destination: &Destination, _id: &str) -> Option<bool> {
         None
     }
+    /// Whether the chat still shows any message this transport sent it, as
+    /// [`Transport::shows_message`] tells of one.
+    fn shows_any(&self, _destination: &Destination) -> Option<bool> {
+        None
+    }
     /// Whether a message this transport sent is still its chat's newest;
     /// `None` when it cannot tell.
     fn is_newest(&self, _destination: &Destination, _id: &str) -> Option<bool> {
