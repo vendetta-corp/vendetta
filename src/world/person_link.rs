@@ -28,10 +28,7 @@ fn a_persons_prompt_cut_off_on_its_way_is_uncertain_and_asked_again_runs_once() 
         "host",
         &[NAME],
         "",
-        &[
-            ("VENDETTA_TEST_LINK_REFRESH_MS", "200"),
-            ("VENDETTA_TEST_LINK_SILENCE_MS", "1000"),
-        ],
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "100")],
     );
     registry(
         &host.worker.run(vendetta_protocol_rt::state_directory),
@@ -78,18 +75,39 @@ fn a_persons_prompt_cut_off_on_its_way_is_uncertain_and_asked_again_runs_once() 
             .count()
     };
     let container = format!("{PREFIX}{NAME}");
+    // The link ends once the call was written to it, before it arrived.
+    let cut_off = |person: &mut Linked, ask: Value| {
+        host.boxes.freeze_at(&container, "send_message");
+        let answer = std::thread::scope(|scope| {
+            let asked = scope.spawn(|| person.answer("send_message", ask));
+            wait("the prompt on its way", || {
+                host.boxes.reporter_count(&container).1 == 1
+            });
+            host.boxes.end_reporters(&container);
+            asked.join().unwrap()
+        });
+        assert_eq!(answer["uncertain"], true, "{answer}");
+    };
+    // It arrives all the same: what the link passes on for ana.
+    let inside = host.inside(NAME);
+    let here = inside.call("list_agents", json!({})).unwrap()["agents"][0]["id"].clone();
+    let arrives = |mut ask: Value| {
+        let id = ask["request_id"].as_str().unwrap();
+        ask["request_id"] = json!(vendetta_protocol_rt::scoped_request_id("person:ana", id));
+        ask["id"] = here.clone();
+        let sent = inside.call("send_message", ask).unwrap();
+        assert_eq!(sent["submitted"], true, "{sent}");
+    };
 
     let mut ana = Linked::to_admin(&host.worker, "ana", "ana");
     let ask = json!({"id": listed(&mut ana), "text": "from ana", "request_id": "turn-1"});
-    host.boxes.freeze_at(&container, "send_message");
-    let cut_off = ana.answer("send_message", ask.clone());
-    assert_eq!(cut_off["uncertain"], true, "{cut_off}");
+    cut_off(&mut ana, ask.clone());
     let mut sent = Value::Null;
     wait("the prompt's result once the link is back", || {
         sent = ana.answer("send_message", ask.clone());
         sent["result"]["submitted"] == true
     });
-    host.boxes.freeze(&container, false);
+    arrives(ask.clone());
 
     // On another connection of theirs: the same result, and nothing runs.
     let mut other = Linked::to_admin(&host.worker, "ana", "ana");
@@ -110,18 +128,8 @@ fn a_persons_prompt_cut_off_on_its_way_is_uncertain_and_asked_again_runs_once() 
     let mut eve = Linked::to_admin(&host.worker, "eve", "eve");
     let ask = |id: Value| json!({"id": id, "text": "the last one", "request_id": "turn-2"});
     let (anas, others, eves) = (listed(&mut ana), listed(&mut other), listed(&mut eve));
-    host.boxes.freeze_at(&container, "send_message");
-    let cut_off = ana.answer("send_message", ask(anas.clone()));
-    assert_eq!(cut_off["uncertain"], true, "{cut_off}");
-    let inside = host.inside(NAME);
-    let here = inside.call("list_agents", json!({})).unwrap()["agents"][0]["id"].clone();
-    let mut arrives = ask(here.clone());
-    arrives["request_id"] = json!(vendetta_protocol_rt::scoped_request_id(
-        "person:ana",
-        "turn-2"
-    ));
-    let arrived = inside.call("send_message", arrives).unwrap();
-    assert_eq!(arrived["submitted"], true, "{arrived}");
+    cut_off(&mut ana, ask(anas.clone()));
+    arrives(ask(anas.clone()));
     wait("the agent to take it", || took("the last one") > 0);
     inside.call("close_agent", json!({"id": here})).unwrap();
     wait("the agent gone", || host.agents(NAME).is_empty());
