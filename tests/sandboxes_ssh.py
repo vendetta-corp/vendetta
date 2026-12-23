@@ -113,6 +113,7 @@ AuthorizedKeysFile {root / "authorized_keys"}
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
+MaxStartups 100
 StrictModes no
 PidFile {root / "sshd.pid"}
 ForceCommand {wrapper}
