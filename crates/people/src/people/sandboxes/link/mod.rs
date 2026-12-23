@@ -130,16 +130,17 @@ pub struct Link {
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
+/// Each is shared, never copied: every listing here reads them.
 #[derive(Clone, Default)]
 pub struct Snapshot {
-    pub agents: Vec<Value>,
-    pub history: Option<Vec<Value>>,
-    pub teams: Vec<Value>,
-    pub prompts: Vec<Value>,
-    pub overview: Option<Value>,
+    pub agents: Arc<Vec<Value>>,
+    pub history: Option<Arc<Vec<Value>>>,
+    pub teams: Arc<Vec<Value>>,
+    pub prompts: Arc<Vec<Value>>,
+    pub overview: Option<Arc<Value>>,
     /// Its projects as its own worker keeps them, its checkouts this
     /// sandbox's (`places`).
-    pub projects: Vec<vendetta_protocol::rpc::projects::ProjectRecord>,
+    pub projects: Arc<Vec<vendetta_protocol::rpc::projects::ProjectRecord>>,
     /// Its global Manager updates setting as last read; `None` before, and
     /// from an image that does not say.
     pub team_updates: Option<bool>,
@@ -235,7 +236,7 @@ impl Link {
     }
 
     /// Its agents and teams as last read, without the rest of its snapshot.
-    pub fn agents_and_teams(&self) -> (Vec<Value>, Vec<Value>) {
+    pub fn agents_and_teams(&self) -> (Arc<Vec<Value>>, Arc<Vec<Value>>) {
         let snapshot = self.snapshot.lock().unwrap();
         (snapshot.agents.clone(), snapshot.teams.clone())
     }
@@ -395,23 +396,23 @@ impl Link {
         if !(dirty.agents && history.is_none()) {
             let mut snapshot = self.snapshot.lock().unwrap();
             if let Some(agents) = agents
-                && snapshot.agents != agents
+                && *snapshot.agents != agents
             {
-                snapshot.agents = agents;
+                snapshot.agents = Arc::new(agents);
                 events.push(Event::Agents);
             }
             if let Some(history) = history
-                && snapshot.history.as_ref() != Some(&history)
+                && snapshot.history.as_deref() != Some(&history)
             {
                 super::route::save_history(&self.sandbox, &history);
-                snapshot.history = Some(history);
+                snapshot.history = Some(Arc::new(history));
                 events.push(Event::History);
             }
         }
         if (dirty.agents || dirty.history)
             && let Ok(overview) = self.call("overview", json!({}), REFRESH_CALL)
         {
-            self.snapshot.lock().unwrap().overview = Some(overview);
+            self.snapshot.lock().unwrap().overview = Some(Arc::new(overview));
         }
         if dirty.teams {
             // A failed read is made again with the next full refresh, which events never starve.
@@ -420,8 +421,8 @@ impl Link {
                 teams.truncate(MAX_AGENTS);
                 let mut snapshot = self.snapshot.lock().unwrap();
                 snapshot.team_updates = listing["team_updates"].as_bool();
-                if snapshot.teams != teams {
-                    snapshot.teams = teams;
+                if *snapshot.teams != teams {
+                    snapshot.teams = Arc::new(teams);
                     events.push(Event::Teams);
                 }
             }
@@ -430,8 +431,8 @@ impl Link {
             && let Some(prompts) = read("prompts", json!({}), "prompts", 256)
         {
             let mut snapshot = self.snapshot.lock().unwrap();
-            if snapshot.prompts != prompts {
-                snapshot.prompts = prompts;
+            if *snapshot.prompts != prompts {
+                snapshot.prompts = Arc::new(prompts);
                 events.push(Event::Prompts);
             }
         }
@@ -439,7 +440,7 @@ impl Link {
             && let Ok(listed) = self.call("list_projects", json!({}), REFRESH_CALL)
         {
             let records = super::places::records(self.own(), &listed);
-            self.snapshot.lock().unwrap().projects = records.clone();
+            self.snapshot.lock().unwrap().projects = Arc::new(records.clone());
             // The host's records keep its checkouts, as this sandbox's place: filed
             // on each read, since the host's sweep may have dropped them meanwhile;
             // written only when they differ.
@@ -549,7 +550,7 @@ impl Link {
             snapshot
                 .agents
                 .iter()
-                .chain(snapshot.history.iter().flatten())
+                .chain(snapshot.history.iter().flat_map(|entries| entries.iter()))
                 // A chat is keyed by its process until its provider names a conversation.
                 .flat_map(|entry| [&entry["conversation_key"], &entry["process_key"]])
                 .filter_map(|key| key.as_str().map(str::to_owned))

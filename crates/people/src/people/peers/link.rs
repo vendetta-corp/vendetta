@@ -96,21 +96,22 @@ pub enum State {
     Unreachable,
 }
 
-/// What a person's worker last listed of what it shares with this one.
+/// What a person's worker last listed of what it shares with this one. Each
+/// listing is shared, never copied: every listing here reads them.
 #[derive(Clone, Default)]
 pub struct Snapshot {
-    pub agents: Vec<Value>,
-    pub history: Vec<Value>,
+    pub agents: Arc<Vec<Value>>,
+    pub history: Arc<Vec<Value>>,
     /// Their display name, from this worker's directory.
     pub by: String,
     /// `shares_with_me`'s shares.
-    pub shares: Vec<Value>,
+    pub shares: Arc<Vec<Value>>,
     /// Their overview of what they share: attention, running, ready, ended.
-    pub overview: Option<Value>,
+    pub overview: Option<Arc<Value>>,
     /// Their own providers' state, for the admin: name, icon, status, account.
-    pub providers: Vec<Value>,
+    pub providers: Arc<Vec<Value>>,
     /// Their `teams` of what they share: `{teams, managers}`.
-    pub teams: Value,
+    pub teams: Arc<Value>,
 }
 
 pub struct Link {
@@ -560,36 +561,46 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
     let mut next = link.snapshot.lock().unwrap().clone();
     if due & AGENTS != 0 {
         proxy_targets(peers, link, client);
-        next.agents = bounded(list(&call("list_agents", json!({}))?, "agents"), MAX_AGENTS);
+        next.agents = Arc::new(bounded(
+            list(&call("list_agents", json!({}))?, "agents"),
+            MAX_AGENTS,
+        ));
     }
     if due & HISTORY != 0 {
         let history = call("list_history", json!({"limit": 2000}))?;
-        next.history = bounded(list(&history, "entries"), MAX_HISTORY);
+        next.history = Arc::new(bounded(list(&history, "entries"), MAX_HISTORY));
     }
     if due & SHARES != 0 {
         let shares = call("shares_with_me", json!({}))?;
         next.by = shown_by(&link.person.lock().unwrap(), &shares, hello);
-        next.shares = bounded(list(&shares, "shares"), 1024);
+        next.shares = Arc::new(bounded(list(&shares, "shares"), 1024));
     }
     // A teams reading that fails keeps the last one.
     if due & TEAMS != 0
         && let Ok(teams) = call("teams", json!({}))
     {
-        next.teams = teams
-            .is_object()
-            .then_some(teams)
-            .filter(|teams| serde_json::to_vec(teams).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64))
-            .unwrap_or_default();
+        next.teams = Arc::new(
+            teams
+                .is_object()
+                .then_some(teams)
+                .filter(|teams| {
+                    serde_json::to_vec(teams).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
+                })
+                .unwrap_or_default(),
+        );
     }
     let agents_moved = due & AGENTS != 0 && link.snapshot.lock().unwrap().agents != next.agents;
     if due & ALL == ALL || agents_moved || due & (HISTORY | PREVIEWS) != 0 {
-        next.overview = call("overview", json!({})).ok().filter(|overview| {
-            serde_json::to_vec(overview).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
-        });
+        next.overview = call("overview", json!({}))
+            .ok()
+            .filter(|overview| {
+                serde_json::to_vec(overview).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
+            })
+            .map(Arc::new);
     }
     // The admin keeps each person's own providers' state, for People.
     if due & PROVIDERS != 0 {
-        next.providers = if peers.directory().me.admin && !link.person.lock().unwrap().admin {
+        let providers = if peers.directory().me.admin && !link.person.lock().unwrap().admin {
             call("provider_summaries", json!({}))
                 .ok()
                 .and_then(|value| value["providers"].as_array().cloned())
@@ -601,6 +612,7 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
         } else {
             Vec::new()
         };
+        next.providers = Arc::new(providers);
     }
     let (agents_changed, history_changed, shares_changed, providers_changed, teams_changed) = {
         let snapshot = link.snapshot.lock().unwrap();

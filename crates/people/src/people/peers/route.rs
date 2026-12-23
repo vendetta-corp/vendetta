@@ -282,7 +282,7 @@ fn listed(peers: &Peers, person: &str, keys: &[&str]) -> bool {
     snapshot
         .agents
         .iter()
-        .chain(&snapshot.history)
+        .chain(snapshot.history.iter())
         .any(|entry| {
             keys.iter().any(|key| {
                 text(entry, "process_key") == *key || text(entry, "conversation_key") == *key
@@ -538,7 +538,8 @@ pub(crate) fn shared_entries(control: &mut dyn Handle, history: bool) -> Vec<Val
             // Unreachable: its agents keep their last state, refusing writes.
             snapshot.agents
         };
-        for entry in entries {
+        for entry in entries.iter() {
+            let entry = entry.clone();
             if let Some(entry) = peer_entry(control, &person, &snapshot.by, state, entry, history) {
                 added.push(entry);
             }
@@ -756,7 +757,7 @@ pub(crate) fn list_shares() -> wire::ShareList {
             let person = link.name();
             let snapshot = link.snapshot();
             let state = shared_state(link.state());
-            for share in &snapshot.shares {
+            for share in snapshot.shares.iter() {
                 received.push(wire::ReceivedShare {
                     id: text(share, "id").to_owned(),
                     project: text(share, "project").to_owned(),

@@ -37,7 +37,7 @@ pub trait Handle: crate::people::handle::Handle {
     fn creator(&mut self) -> Result<Option<String>>;
     fn team_creator(&mut self) -> Result<Option<String>>;
     fn tell_new_member(&mut self, manager: &str, key: &str, caller: Option<&str>);
-    fn host_panes(&mut self) -> Result<Vec<vendetta_agents::terminals::terminal::Pane>>;
+    fn host_panes(&mut self) -> Result<Arc<Vec<vendetta_agents::terminals::terminal::Pane>>>;
     fn scanned_processes(&self) -> Option<Arc<std::collections::HashMap<u32, (u32, String)>>>;
     fn is_sandboxes_only(&self) -> bool;
     fn sandbox_handle(&mut self, target: Target) -> String;

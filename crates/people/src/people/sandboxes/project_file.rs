@@ -150,11 +150,12 @@ impl View {
             let up = running(&link);
             if up && wanted(&clone) {
                 let (agents, teams) = link.agents_and_teams();
-                for mut entry in agents {
+                for entry in agents.iter() {
+                    let mut entry = entry.clone();
                     super::route::wrap(&link.sandbox.name, &mut entry);
                     view.live.push(entry);
                 }
-                let mut teams = json!({"teams": teams});
+                let mut teams = json!({"teams": *teams});
                 super::route::wrap(&link.sandbox.name, &mut teams);
                 view.add_teams(&teams["teams"]);
             }

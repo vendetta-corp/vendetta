@@ -159,7 +159,7 @@ pub fn serve(sandbox: &str, payload: &Value, stop: &AtomicBool) -> Result<Value>
 }
 
 /// The agents a sandbox's link lists now.
-fn listed(sandbox: &str) -> Vec<Value> {
+fn listed(sandbox: &str) -> std::sync::Arc<Vec<Value>> {
     super::link::links()
         .and_then(|links| links.get(sandbox))
         .map(|link| link.agents_and_teams().0)

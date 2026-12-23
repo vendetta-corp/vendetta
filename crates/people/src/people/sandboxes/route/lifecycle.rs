@@ -260,7 +260,7 @@ pub(super) fn create(
     // In the host manager's team from its start: until the sandbox answers,
     // an agent new there since now is the one joining.
     let joining = manager.as_deref().map(|manager| {
-        let mut before: Vec<Value> = link.snapshot().agents.clone();
+        let mut before = link.snapshot().agents.to_vec();
         for agent in &mut before {
             wrap(&name, agent);
         }

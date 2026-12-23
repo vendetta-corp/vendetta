@@ -254,7 +254,8 @@ fn sandbox_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) ->
             _ => continue,
         };
         let host_pane = attach_pane(control, &link).map(|pane| pane.id);
-        for entry in link.snapshot().agents {
+        for entry in link.snapshot().agents.iter() {
+            let entry = entry.clone();
             if let Some(entry) = agent_entry(control, &link, state, host_pane.as_deref(), entry) {
                 added.push(entry);
             }
@@ -357,6 +358,7 @@ fn marked(entries: &mut [Value]) {
 /// the link has read one or while the sandbox is stopped, when its
 /// conversations are all exited.
 pub(super) fn sandbox_history(link: &Link, limit: usize) -> (SandboxState, Vec<Value>) {
+    let newest = |entries: &[Value]| entries[..entries.len().min(limit)].to_vec();
     let cached = || -> Vec<Value> {
         std::fs::read(link.sandbox.history_cache())
             .ok()
@@ -369,7 +371,11 @@ pub(super) fn sandbox_history(link: &Link, limit: usize) -> (SandboxState, Vec<V
     };
     let (state, mut entries) = match link.known().state {
         Some(state @ (SandboxState::Running | SandboxState::Unreachable)) => {
-            (state, link.snapshot().history.unwrap_or_else(cached))
+            let history = link.snapshot().history;
+            (
+                state,
+                history.map_or_else(cached, |entries| newest(&entries)),
+            )
         }
         Some(state) => {
             let mut entries = cached();
@@ -644,7 +650,7 @@ pub(super) fn teams(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) 
             continue;
         }
         {
-            let mut theirs = json!({"teams": link.snapshot().teams});
+            let mut theirs = json!({"teams": *link.snapshot().teams});
             wrap(&link.sandbox.name, &mut theirs);
             if let (Some(ours), Some(theirs)) =
                 (listing["teams"].as_array_mut(), theirs["teams"].as_array())
@@ -686,7 +692,8 @@ pub fn sandbox_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
             continue;
         }
         let name = link.sandbox.name.clone();
-        for mut prompt in link.snapshot().prompts {
+        for prompt in link.snapshot().prompts.iter() {
+            let mut prompt = prompt.clone();
             if let Some(origin) = prompt.get_mut("origin").and_then(Value::as_object_mut) {
                 origin.remove("conversation_key");
             }

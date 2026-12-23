@@ -38,7 +38,7 @@ fn attach_panes(
     let lines = lines.get_or_insert_with(Lines::new);
     lines.retain(|pid, _| panes.iter().any(|pane| pane.pid == *pid));
     panes
-        .into_iter()
+        .iter()
         .filter(|pane| !pane.dead)
         .filter_map(|pane| {
             let name = processes
