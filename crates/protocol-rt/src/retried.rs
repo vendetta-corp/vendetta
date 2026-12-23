@@ -132,6 +132,7 @@ mod tests {
                 id,
                 result: Some(json!({"protocol":PROTOCOL,"tmux_socket":"/tmp/tmux"})),
                 error: None,
+                uncertain: false,
             },
         )
         .unwrap();
@@ -158,6 +159,7 @@ mod tests {
                     id,
                     result: Some(json!({"id":"a","submitted":true})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();

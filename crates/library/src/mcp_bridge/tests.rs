@@ -1362,6 +1362,7 @@ fn start_burst_with_tokens_after_first_wait_falls_back_to_list_changed() {
                                     .unwrap(),
                                 ),
                                 error: None,
+                                uncertain: false,
                             },
                             vendetta_protocol::secrets::SECRET_CALLER => {
                                 if discovered.load(Ordering::Acquire) {
@@ -1370,6 +1371,7 @@ fn start_burst_with_tokens_after_first_wait_falls_back_to_list_changed() {
                                         id,
                                         result: Some(json!({"token": format!("vc1.burst-{n}")})),
                                         error: None,
+                                        uncertain: false,
                                     }
                                 } else {
                                     Frame::Response {
@@ -1379,6 +1381,7 @@ fn start_burst_with_tokens_after_first_wait_falls_back_to_list_changed() {
                                             "secrets_denied: inside a sandbox, only its agents ask for secrets"
                                                 .into(),
                                         ),
+                                        uncertain: false,
                                     }
                                 }
                             }
@@ -1386,6 +1389,7 @@ fn start_burst_with_tokens_after_first_wait_falls_back_to_list_changed() {
                                 id,
                                 result: None,
                                 error: Some("unexpected".into()),
+                                uncertain: false,
                             },
                         };
                         if write_frame(&mut writer, &response).is_err() {

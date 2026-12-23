@@ -105,7 +105,7 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
         else {
             bail!("The reporter did not say hello first");
         };
-        if hello.protocol != LINK_PROTOCOL {
+        if hello.protocol < LINK_PROTOCOL {
             mismatched.store(true, Ordering::Release);
             bail!(
                 "{}",
@@ -173,9 +173,15 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                 Up::Other(FromSandbox::Hello(_)) => bail!("The reporter said hello twice"),
                 Up::Frame { c, frame } => {
                     match serde_json::from_str::<Frame>(frame.get()).context("Invalid link line")? {
-                        Frame::Response { id, result, error } => {
+                        Frame::Response {
+                            id,
+                            result,
+                            error,
+                            uncertain,
+                        } => {
                             if let Some(waiter) = conn.pending.lock().unwrap().remove(&(c, id)) {
                                 let reply = match (result, error) {
+                                    (_, Some(error)) if uncertain => Reply::Uncertain(error),
                                     (_, Some(error)) => Reply::Refused(error),
                                     (Some(result), None) => Reply::Done(result),
                                     (None, None) => Reply::Done(Value::Null),

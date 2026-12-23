@@ -218,6 +218,7 @@ mod tests {
                         id,
                         result: Some(json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"})),
                         error: None,
+                        uncertain: false,
                     },
                     "ui_take" if params["call"] == 1 => {
                         recorded.push((method, params));
@@ -225,6 +226,7 @@ mod tests {
                             id,
                             result: None,
                             error: Some("Unknown ui call".into()),
+                            uncertain: false,
                         }
                     }
                     "ui_take" => {
@@ -237,6 +239,7 @@ mod tests {
                                 "args": {"project": "web", "pinned": true},
                             })),
                             error: None,
+                            uncertain: false,
                         }
                     }
                     "set_pin" | "ui_reply" => {
@@ -245,6 +248,7 @@ mod tests {
                             id,
                             result: Some(json!({})),
                             error: None,
+                            uncertain: false,
                         }
                     }
                     other => panic!("unexpected method {other}"),

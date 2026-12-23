@@ -565,10 +565,16 @@ impl Link {
                 } else if self.channels.ours(c) && c != EVENTS {
                     let frame: Frame =
                         serde_json::from_str(frame.get()).context("Invalid frame")?;
-                    if let Frame::Response { id, result, error } = frame
+                    if let Frame::Response {
+                        id,
+                        result,
+                        error,
+                        uncertain,
+                    } = frame
                         && let Some(waiter) = self.pending.lock().unwrap().remove(&(c, id))
                     {
                         let _ = waiter.try_send(match (result, error) {
+                            (_, Some(error)) if uncertain => Reply::Uncertain(error),
                             (_, Some(error)) => Reply::Refused(error),
                             (result, None) => Reply::Done(result.unwrap_or(Value::Null)),
                         });

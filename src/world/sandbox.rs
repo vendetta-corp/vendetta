@@ -485,7 +485,8 @@ impl Boxes {
     }
 
     /// The reporter, on a thread of container `name`'s instance: the near
-    /// end of its stdio.
+    /// end of its stdio. It says it speaks `VENDETTA_TEST_WORLD_LINK_PROTOCOL`
+    /// when that is set, as another image's.
     fn reporter(&self, name: &str) -> Result<UnixStream> {
         let worker = self
             .worker(name)
@@ -498,6 +499,11 @@ impl Boxes {
         let (near, relay) = UnixStream::pair()?;
         let (inner, far) = UnixStream::pair()?;
         let output = far.try_clone()?;
+        let protocol = worker
+            .run(|| vendetta_instance::var("VENDETTA_TEST_WORLD_LINK_PROTOCOL"))
+            .ok()
+            .and_then(|protocol| protocol.parse().ok())
+            .unwrap_or(vendetta_people::people::sandboxes::report::LINK_PROTOCOL);
         let reporter = Reporter {
             far: far.try_clone()?,
             alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -524,6 +530,7 @@ impl Boxes {
                 .name(format!("reporter {name}"))
                 .spawn(move || {
                     if let Err(error) = vendetta_people::people::sandboxes::report::serve_with(
+                        protocol,
                         far,
                         Box::new(output),
                         connect,
@@ -888,6 +895,19 @@ impl Host {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// Builds its sandboxes' image again: another id, which each takes when
+    /// it is next made.
+    pub(crate) fn rebuild_image(&self) -> String {
+        let path = self
+            .worker
+            .run(|| vendetta_protocol_rt::state_directory().join("sandboxes/image.json"));
+        let mut image: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let id = self.boxes.record(image["tag"].as_str().unwrap());
+        image["id"] = json!(id);
+        private_file(&path, &image);
+        id
     }
 
     /// Sandbox `name`'s live agents, as the host lists them.

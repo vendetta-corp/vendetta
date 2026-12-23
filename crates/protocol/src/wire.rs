@@ -32,6 +32,10 @@ pub enum Frame {
         result: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// With `error`: the request may have run, so this is no refusal. Read
+        /// from a newer end; this one ends the connection instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        uncertain: bool,
     },
     Event {
         seq: u64,
@@ -319,11 +323,13 @@ impl Frame {
                 id,
                 result: Some(result),
                 error: None,
+                uncertain: false,
             },
             Err(error) => Self::Response {
                 id,
                 result: None,
                 error: Some(format!("{error:#}")),
+                uncertain: false,
             },
         };
         if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= MAX_FRAME) {
@@ -331,6 +337,7 @@ impl Frame {
                 id,
                 result: None,
                 error: Some(too_large.into()),
+                uncertain: false,
             };
         }
         frame
@@ -351,11 +358,13 @@ pub fn write_response(
             id,
             result: Some(result),
             error: None,
+            uncertain: false,
         },
         Err(error) => Frame::Response {
             id,
             result: None,
             error: Some(format!("{error:#}")),
+            uncertain: false,
         },
     };
     if serde_json::to_writer(&mut *buf, &frame).is_err() || buf.len() >= MAX_FRAME {
@@ -364,6 +373,7 @@ pub fn write_response(
             id,
             result: None,
             error: Some(too_large.into()),
+            uncertain: false,
         };
         serde_json::to_writer(&mut *buf, &fallback)?;
         ensure!(buf.len() < MAX_FRAME, "Control frame is too large");
@@ -473,11 +483,13 @@ mod tests {
                 id: 1,
                 result: Some(json!({"submitted":true})),
                 error: None,
+                uncertain: false,
             },
             Frame::Response {
                 id: 2,
                 result: None,
                 error: Some("Unknown agent".into()),
+                uncertain: false,
             },
             Frame::Event {
                 seq: 7,

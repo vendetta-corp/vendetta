@@ -40,13 +40,13 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 
 - `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when it waited for CI's image (`NOT_PUBLISHED`).
 - Stopped sandboxes are recreated at once; running ones one at a time once none of their agents is mid-turn, open conversations resumed after (`vendetta agent resume` inside, reading the sandbox's own history). Then unused images go, here and on SSH hosts.
-- An agent with no transcript yet is not history: name it as not restored. Declared agents resume too; the reconciler starts nothing of a file the host does not trust.
+- An agent with no transcript yet is named as not restored. Declared agents resume too.
 
 ## Link
 
 - One link per sandbox: `vendetta sandbox-report` inside, through the runtime's Engine API socket (no CLI process per sandbox) or else `exec_command`; JSON lines on `crates/link`'s envelope, the host dialing.
 - Each proxied connection is a pipe joined on the host to the socket of that name only, never a path the sandbox names.
 - Each pipe direction holds its window unacked at most.
-- Any change to the lines or to channel/pipe numbering bumps `LINK_PROTOCOL`.
+- A change to the lines or channel/pipe numbers bumps `LINK_PROTOCOL`. A host takes any newer one as its own, so a newer sandbox sends nothing a 4 refuses.
 - A relink's backoff resets only once its events are subscribed: a reporter that says hello and dies still backs off.
 - Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a silently refused connection's token and backs off 1 s, doubling to 30 s, when asking the worker for a caller token.

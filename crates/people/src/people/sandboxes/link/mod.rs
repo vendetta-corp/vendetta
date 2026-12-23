@@ -88,7 +88,7 @@ pub struct Known {
 impl Known {
     /// Whether the container is paused, restarting, or being removed: its
     /// link may still be open, but nothing it is sent is read.
-    fn paused(&self) -> bool {
+    pub(in crate::people::sandboxes) fn paused(&self) -> bool {
         self.state == Some(SandboxState::Unreachable)
             && self
                 .error

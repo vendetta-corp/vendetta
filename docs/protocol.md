@@ -106,9 +106,10 @@ A connection answers one request at a time, so give slow calls their own. A malf
 frame ends the connection without a response, as does a reply its client leaves unread
 for 30 s. `Client` gives up on a worker that has not welcomed it within 60 s.
 
-An error response means the core reports the outcome. A connection that ends,
-or a timeout, after a request was written is **uncertain**: the core may have
-acted. `Client` returns `Uncertain` for that case. Never repeat an uncertain
+An error response means the core reports the outcome, unless it says
+`uncertain: true`, as a newer core's may. That, a connection that ends, or a
+timeout after a request was written is **uncertain**: the core may have
+acted. `Client` returns `Uncertain` for each. Never repeat an uncertain
 mutation, except under its request ID (below).
 
 ### Retried commands

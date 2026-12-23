@@ -263,11 +263,13 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                 id,
                 result: Some(result),
                 error: None,
+                uncertain: false,
             },
             Err(error) => Frame::Response {
                 id,
                 result: None,
                 error: Some(error),
+                uncertain: false,
             },
         };
         if write_frame(&mut writer, &frame).is_err() {

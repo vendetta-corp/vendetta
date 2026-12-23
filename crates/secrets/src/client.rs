@@ -258,6 +258,7 @@ mod tests {
                         id,
                         result: Some(json!({})),
                         error: None,
+                        uncertain: false,
                     }
                 } else {
                     asked = json!({"method": method, "params": params});
@@ -266,11 +267,13 @@ mod tests {
                             id,
                             result: Some(value.clone()),
                             error: None,
+                            uncertain: false,
                         },
                         Err(text) => Frame::Response {
                             id,
                             result: None,
                             error: Some((*text).into()),
+                            uncertain: false,
                         },
                     }
                 };

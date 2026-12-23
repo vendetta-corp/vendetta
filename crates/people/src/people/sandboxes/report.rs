@@ -26,9 +26,10 @@ use std::{
 };
 use vendetta_link::{Channels, Line, Pipes, Side, read_line};
 
-/// The link's own protocol version; the host refuses a reporter that speaks
-/// another. 3: pipes numbered in each end's own range (`vendetta_link::Side`).
-/// 4: the hello names its `sandbox`.
+/// The link's own protocol version; the host refuses a reporter that speaks an
+/// older one. To a newer one it speaks as to this one: a sandbox's image may be
+/// ahead of its host. 3: pipes numbered in each end's own range
+/// (`vendetta_link::Side`). 4: the hello names its `sandbox`.
 pub const LINK_PROTOCOL: u32 = 4;
 
 /// A line host to reporter.
@@ -63,7 +64,6 @@ pub enum Op {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Hello {
     pub protocol: u32,
     pub version: String,
@@ -195,6 +195,7 @@ pub fn run() -> Result<()> {
     };
     let socket = vendetta_protocol_rt::socket_path()?;
     serve(
+        LINK_PROTOCOL,
         std::io::stdin().lock(),
         Box::new(std::io::stdout()),
         Box::new(move || UnixStream::connect(&socket)),
@@ -203,19 +204,25 @@ pub fn run() -> Result<()> {
     std::process::exit(0);
 }
 
-/// A test's reporter in this process, on `input` and `output`, reaching
-/// its worker through `connect`.
+/// A test's reporter in this process, on `input` and `output`, saying it
+/// speaks `protocol` and reaching its worker through `connect`.
 #[cfg(feature = "test-hooks")]
 pub fn serve_with(
+    protocol: u32,
     input: impl std::io::Read,
     output: Box<dyn Write + Send>,
     connect: Connect,
 ) -> Result<()> {
-    serve(input, output, connect)
+    serve(protocol, input, output, connect)
 }
 
 /// The reporter on `input` and `output`, until the host ends `input`.
-fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Connect) -> Result<()> {
+fn serve(
+    protocol: u32,
+    input: impl std::io::Read,
+    output: Box<dyn Write + Send>,
+    connect: Connect,
+) -> Result<()> {
     let sandbox =
         vendetta_instance::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
     let connect: Arc<Connect> = Arc::new(connect);
@@ -232,7 +239,7 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
     send_up(
         &out,
         &Up::Other(FromSandbox::Hello(Hello {
-            protocol: LINK_PROTOCOL,
+            protocol,
             version: env!("CARGO_PKG_VERSION").into(),
             sandbox,
             providers: providers(),

@@ -57,7 +57,8 @@ fn starting(error: &anyhow::Error) -> bool {
         .is_some_and(|Answered(text)| text.split(':').next() == Some(WORKER_STARTING))
 }
 
-type Reply = std::result::Result<Value, String>;
+/// A result, or the error and whether the request may have run all the same.
+type Reply = std::result::Result<Value, (String, bool)>;
 
 struct Shared {
     writer: Mutex<UnixStream>,
@@ -344,7 +345,8 @@ impl Client {
         };
         match reply {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(message)) => Err(Answered(message).into()),
+            Ok(Err((message, false))) => Err(Answered(message).into()),
+            Ok(Err((message, true))) => Err(Uncertain(message).into()),
             Err(reason) => {
                 self.forget(id);
                 Err(Uncertain(format!("Control request {method} {reason}")).into())
@@ -437,9 +439,14 @@ fn read_loop(
     let mut last_seq = 0;
     while let Ok(Some(frame)) = read_frame_within(&mut reader, max_frame) {
         match frame {
-            Frame::Response { id, result, error } => {
+            Frame::Response {
+                id,
+                result,
+                error,
+                uncertain,
+            } => {
                 let reply = match (result, error) {
-                    (_, Some(error)) => Err(error),
+                    (_, Some(error)) => Err((error, uncertain)),
                     (Some(result), None) => Ok(result),
                     (None, None) => Ok(Value::Null),
                 };
@@ -503,6 +510,7 @@ mod tests {
                     id,
                     result: Some(json!({"protocol":PROTOCOL,"tmux_socket":"/tmp/tmux"})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -527,7 +535,16 @@ mod tests {
                     assert_eq!(method, "secret_policy");
                     let result = error.is_none().then(|| json!({"asked": "again"}));
                     let error = error.map(str::to_owned);
-                    write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+                    write_frame(
+                        writer,
+                        &Frame::Response {
+                            id,
+                            result,
+                            error,
+                            uncertain: false,
+                        },
+                    )
+                    .unwrap();
                 }
             }
         };
@@ -553,7 +570,16 @@ mod tests {
             while began.elapsed() < Duration::from_millis(700) {
                 let (id, _) = request(reader);
                 let (result, error) = (None, error.clone());
-                write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+                write_frame(
+                    writer,
+                    &Frame::Response {
+                        id,
+                        result,
+                        error,
+                        uncertain: false,
+                    },
+                )
+                .unwrap();
             }
             // Then it answers nothing until the client leaves.
             let _ = std::io::copy(reader, &mut std::io::sink());
@@ -589,6 +615,7 @@ mod tests {
                     id,
                     result: Some(json!({})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -659,6 +686,7 @@ mod tests {
                     id,
                     result: Some(json!({"agents": []})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -689,6 +717,7 @@ mod tests {
                     id,
                     result: Some(json!({"big": "x".repeat(4096)})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -719,6 +748,7 @@ mod tests {
                     id,
                     result: Some(json!({"agents":[]})),
                     error: None,
+                    uncertain: false,
                 },
             )
             .unwrap();
@@ -729,6 +759,18 @@ mod tests {
                     id,
                     result: None,
                     error: Some("Unknown agent".into()),
+                    uncertain: false,
+                },
+            )
+            .unwrap();
+            let (id, _) = request(reader);
+            write_frame(
+                writer,
+                &Frame::Response {
+                    id,
+                    result: None,
+                    error: Some("it may have run".into()),
+                    uncertain: true,
                 },
             )
             .unwrap();
@@ -759,6 +801,11 @@ mod tests {
         let error = client.call("read_agent", json!({"id":"x"})).unwrap_err();
         assert!(!uncertain(&error));
         assert_eq!(error.to_string(), "Unknown agent");
+        // A newer core's error that says so is no refusal.
+        let error = client
+            .call("send_message", json!({"id":"x","text":"hi"}))
+            .unwrap_err();
+        assert!(uncertain(&error), "{error}");
         server.join().unwrap();
         let mut events = Vec::new();
         while let Some(event) = client.next_event(Duration::from_secs(2)).unwrap() {

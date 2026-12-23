@@ -224,16 +224,18 @@ fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
     });
     let link = Arc::new(Link::new(sandbox("m")));
     let mut waits = Vec::new();
-    for _ in 0..3 {
+    // Of this protocol, or of a newer one, whatever else it says.
+    for newer in 0..3 {
         let mut command = vendetta_instance::command("sh");
-        command.args([
-            "-c",
-            &format!(
-                r#"echo '{{"hello":{{"protocol":{LINK_PROTOCOL},"version":"1","sandbox":"m","providers":[]}}}}'"#
-            ),
-        ]);
+        let mut hello = json!({"protocol": LINK_PROTOCOL + newer, "version": "1",
+            "sandbox": "m", "providers": []});
+        if newer > 0 {
+            hello["later"] = json!(newer);
+        }
+        command.args(["-c", &format!("echo '{}'", json!({"hello": hello}))]);
         let (conn, stdout) = spawn_command(command).unwrap();
-        read(link.clone(), links.clone(), conn, stdout);
+        read(link.clone(), links.clone(), conn.clone(), stdout);
+        assert!(conn.hello.lock().unwrap().is_some(), "{newer}: refused");
         waits.push(link.retry.lock().unwrap().wait().as_secs());
     }
     // A hello alone is no working link: the wait keeps doubling.
