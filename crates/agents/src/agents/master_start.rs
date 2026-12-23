@@ -151,23 +151,31 @@ pub fn command(settings: &Settings, cwd: &Path, resume: Option<&Path>) -> Result
         crate::agents::harness::capabilities(&harness).master,
         "{harness} runs no Master: set master.start.harness to one that does, or master.start.command"
     );
-    from(settings, cwd, resume, Some((&harness, link.get())))
+    let policy = crate::agents::harnesses::policy(&harness)?;
+    from(settings, cwd, resume, Some((&harness, link.get(), &policy)))
 }
 
-/// [`command`] with its harness, when it has one, already found.
+/// [`command`] with its harness, when it has one, already found, and what
+/// `[harnesses.ID]` gives each of its launches: `[master.start] arguments`
+/// come after those, so they win where both name a flag.
 fn from(
     settings: &Settings,
     cwd: &Path,
     resume: Option<&Path>,
-    harness: Option<(&str, &dyn vendetta_harness::Harness)>,
+    harness: Option<(
+        &str,
+        &dyn vendetta_harness::Harness,
+        &crate::agents::harnesses::LaunchPolicy,
+    )>,
 ) -> Result<Vec<String>> {
     let directory = cwd.to_str().context("Invalid Master cwd")?;
-    let mut command = vec![format!("VENDETTA_MASTER_CWD={directory}")];
+    let mut command = harness.map_or_else(Vec::new, |(_, _, policy)| policy.environment.clone());
+    command.push(format!("VENDETTA_MASTER_CWD={directory}"));
     // It reaches no proxy: its own logins, whatever its terminal carries.
     command.extend(crate::agents::logins::own_markers(
-        harness.map(|(id, _)| id),
+        harness.map(|(id, _, _)| id),
     ));
-    let Some((id, harness)) = harness else {
+    let Some((id, harness, policy)) = harness else {
         command.extend(settings.command.iter().cloned());
         if let Some(resume) = resume {
             let resume = resume.to_str().context("Non-UTF8 master session path")?;
@@ -183,7 +191,7 @@ fn from(
     };
     let given = harness.master_command(&vendetta_harness::wire::MasterRequest {
         cwd: cwd.to_owned(),
-        arguments: settings.arguments.clone(),
+        arguments: [&policy.arguments[..], &settings.arguments[..]].concat(),
         resume: resume.map(Path::to_path_buf),
         program,
     })?;

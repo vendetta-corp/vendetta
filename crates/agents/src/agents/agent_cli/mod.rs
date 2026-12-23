@@ -110,6 +110,16 @@ const OUTPUTS: &[(&str, &str)] = {
     ]
 };
 
+/// `VENDETTA_AGENT`: the agent a detached script's alerts, timers, Live
+/// Activities, creates, and deletes belong to, when no agent runs it;
+/// `vendetta agent key` prints it.
+pub fn named_agent() -> Option<String> {
+    vendetta_instance::var("VENDETTA_AGENT")
+        .ok()
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+}
+
 /// Commands whose answers carry `link`s (`with_links`).
 const LINKED: &[&str] = &["list", "history", "team", "messages", "transcript"];
 
@@ -168,7 +178,8 @@ pub enum Command {
     /// Your own conversation_key, printed alone, for VENDETTA_AGENT.
     ///
     /// Pass it as VENDETTA_AGENT to a script you start detached, so its
-    /// `vendetta alert`, `timer`, and `live` are yours: systemd-run --user
+    /// `vendetta alert`, `timer`, and `live` are yours, and the agents it
+    /// creates join your team, where it may delete them: systemd-run --user
     /// --setenv=VENDETTA_AGENT="$(vendetta agent key)" ...
     Key,
     /// Real tmux project sessions, shell-only ones included; `create

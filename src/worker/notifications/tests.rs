@@ -29,6 +29,18 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
     }
 }
 
+/// A manager last seen by an older scan, which knew only its process, leaves
+/// the members saved under its conversation.
+#[test]
+fn an_exited_manager_known_by_its_process_alone_leaves_its_members() {
+    let _world = crate::world::World::new();
+    vendetta_agents::agents::teams::update(|teams| teams.assign("lead", &["member".to_owned()]))
+        .unwrap();
+    vendetta_agents::agents::joining::rename(&[("process".to_owned(), "lead".to_owned())]);
+    let keys = vendetta_agents::agents::joining::keys("process", "process");
+    assert_eq!(router::members_left(&keys), 1);
+}
+
 #[test]
 fn a_sandbox_sends_a_bounded_number_of_alerts() {
     let inner = vendetta_protocol::process_key("b", "fixture", 7, "9");

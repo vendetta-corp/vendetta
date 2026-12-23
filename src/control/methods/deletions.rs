@@ -1,11 +1,13 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
+use super::deletion_ops::Told;
 use super::*;
 use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
-    AutoDeletePlan, BoundChatsDeleted, DeleteBoundChats, DeleteHistory, DeleteSelection, Deletions,
-    DeletionsList, DeletionsRecoverPrepared, DeletionsTransition, HistoryDeletionPlan, HistoryPlan,
-    PlanHistoryDeletion, PlanSelection, PlannedSelection, Recovered, SelectionDeleted,
+    AutoDeletePlan, BoundChatsDeleted, DeleteBoundChats, DeleteHistory, DeleteSelection,
+    DeletedConversation, Deletions, DeletionsList, DeletionsRecoverPrepared, DeletionsTransition,
+    HistoryDeletionPlan, HistoryPlan, PlanHistoryDeletion, PlanSelection, PlannedSelection,
+    Recovered, SelectionDeleted,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -20,34 +22,118 @@ pub(super) const METHODS: &[Method] = &[
     ("delete_bound_chats", delete_bound_chats),
 ];
 
-/// Another worker deleted these conversations of its own (`{keys}`, wrapped):
-/// this worker's plugins' chats of them go as an exited conversation's, the
-/// coordinator's app's among them. Only the coordinator's link asks.
+/// How long one `delete_bound_chats` goes on to a next conversation: a slow
+/// plugin takes seconds for each, and the coordinator waits a minute.
+const BOUND_CHATS_TIME: Duration = Duration::from_secs(20);
+
+/// Workers of the fleet deleted these conversations of their own: this
+/// worker's plugins' chats of them go as an exited conversation's, the
+/// coordinator's app's among them. Only the coordinator's link asks, again
+/// until its app is connected and none is left.
 fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     ensure!(
         control.is_coordinator_link(),
         "{name} is the coordinator's link's"
     );
-    let DeleteBoundChats { keys } = serde_json::from_value(arguments)?;
-    ensure!(keys.len() <= 256, "At most 256 conversations");
-    let topics = each_deleted(&keys, |key| control.delete_orphaned_chats(key));
-    Ok(serde_json::to_value(BoundChatsDeleted { topics })?)
+    let DeleteBoundChats { deleted, app } = serde_json::from_value(arguments)?;
+    ensure!(deleted.len() <= 256, "At most 256 conversations");
+    ensure!(
+        !app || vendetta_agents::agents::lifecycle::binds_chats(&crate::worker::relay::name(
+            vendetta_plugins::APP
+        )),
+        "the coordinator's app is not connected"
+    );
+    let me = vendetta_base::enrollment::worker_id();
+    let own = crate::worker::fleet::running(&control.call_local("list_agents", json!({}))?);
+    let others = crate::worker::fleet::others_running();
+    let until = Instant::now() + BOUND_CHATS_TIME;
+    let answer = each_deleted(&deleted, until, |worker, key, processes| {
+        // Its own chats are bound by the plain key, as its own Delete asks.
+        let mine = me.as_deref() == Some(worker);
+        let listed = if mine {
+            Some(own.as_slice())
+        } else {
+            others.of(worker)
+        };
+        match fate(key, processes, listed) {
+            Fate::Resumed => Ok(Some(0)),
+            Fate::Unsure => Ok(None),
+            Fate::Gone if mine => Ok(Some(
+                control
+                    .delete_orphaned_chats(key, Told::Already)?
+                    .unwrap_or(0),
+            )),
+            Fate::Gone => {
+                let wrapped = vendetta_protocol::worker_key(worker, key).context("Invalid key")?;
+                let topics = control.delete_orphaned_chats(&wrapped, Told::Already)?;
+                Ok(Some(topics.unwrap_or(0)))
+            }
+        }
+    });
+    Ok(serde_json::to_value(answer)?)
 }
 
-/// The chats deleted of each other worker's conversation in `keys`: one that
-/// fails is logged, and the rest are still deleted.
-fn each_deleted(keys: &[String], mut delete: impl FnMut(&str) -> Result<Option<usize>>) -> usize {
-    let mut topics = 0;
-    for key in keys
+/// What a deleted conversation is by now, as its worker lists its agents.
+#[derive(Debug, PartialEq, Eq)]
+enum Fate {
+    Gone,
+    /// It runs again, in a process its deletion never knew: its chats and marks
+    /// are the new run's.
+    Resumed,
+    /// Its worker does not answer, or lists the deleted process still.
+    Unsure,
+}
+
+fn fate(key: &str, processes: &[String], listed: Option<&[(String, String)]>) -> Fate {
+    let Some(listed) = listed else {
+        return Fate::Unsure;
+    };
+    let mut runs = listed
         .iter()
-        .filter(|key| vendetta_protocol::worker_identity(key).is_some())
-    {
-        match delete(key) {
-            Ok(deleted) => topics += deleted.unwrap_or(0),
-            Err(error) => eprintln!("Deleting the chats of {key}: {error:#}"),
+        .filter(|(conversation, _)| conversation == key)
+        .map(|(_, process)| process)
+        .peekable();
+    if runs.peek().is_none() {
+        Fate::Gone
+    } else if runs.any(|process| !processes.contains(process)) {
+        Fate::Resumed
+    } else {
+        Fate::Unsure
+    }
+}
+
+/// The chats deleted of each conversation in `deleted`, given to `delete` as its
+/// worker, its key there, and its processes: one that fails, one it answers
+/// `None` for, and those not reached by `until` are left; the rest are still
+/// deleted. Each reason is logged once.
+fn each_deleted(
+    deleted: &[DeletedConversation],
+    until: Instant,
+    mut delete: impl FnMut(&str, &str, &[String]) -> Result<Option<usize>>,
+) -> BoundChatsDeleted {
+    let mut all = BoundChatsDeleted::default();
+    let mut reasons = std::collections::BTreeSet::new();
+    for one in deleted {
+        let Some((worker, key)) = vendetta_protocol::worker_identity(&one.conversation) else {
+            continue;
+        };
+        let topics = if Instant::now() < until {
+            delete(worker, key, &one.processes).unwrap_or_else(|error| {
+                reasons.insert(format!("{error:#}"));
+                None
+            })
+        } else {
+            None
+        };
+        match topics {
+            Some(topics) => all.topics += topics,
+            None => all.left.push(one.conversation.clone()),
         }
     }
-    topics
+    for reason in reasons {
+        eprintln!("Chats of conversations deleted in the fleet wait: {reason}");
+    }
+    all
 }
 
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -269,23 +355,67 @@ fn auto_delete_plan(control: &mut Control, _name: &str, arguments: Value) -> Res
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    const THEIRS: &str = "00112233aabbccdd";
+
+    fn conversation(session: &str) -> String {
+        vendetta_protocol::conversation_key("boot", "claude", 1, "1", session)
+    }
+
+    fn deleted(session: &str) -> DeletedConversation {
+        DeletedConversation {
+            conversation: vendetta_protocol::worker_key(THEIRS, &conversation(session)).unwrap(),
+            processes: vec!["p".into()],
+        }
+    }
+
     #[test]
     fn a_key_whose_chats_fail_to_delete_leaves_the_rest_deleted() {
-        let conversation =
-            |session: &str| vendetta_protocol::conversation_key("boot", "claude", 1, "1", session);
-        let theirs = |session: &str| {
-            vendetta_protocol::worker_key("00112233aabbccdd", &conversation(session)).unwrap()
+        let plain = DeletedConversation {
+            conversation: conversation("own"),
+            ..Default::default()
         };
-        let keys = [theirs("a"), conversation("own"), theirs("b"), theirs("c")];
+        let told = [
+            deleted("a"),
+            plain,
+            deleted("b"),
+            deleted("c"),
+            deleted("d"),
+        ];
         let mut asked = Vec::new();
-        let topics = super::each_deleted(&keys, |key| {
+        let later = Instant::now() + Duration::from_secs(600);
+        let answer = each_deleted(&told, later, |worker, key, processes| {
+            assert_eq!((worker, processes), (THEIRS, &["p".to_owned()][..]));
             asked.push(key.to_owned());
-            if key == theirs("b") {
-                anyhow::bail!("journal unreadable");
+            if key == conversation("b") {
+                bail!("journal unreadable");
             }
-            Ok((key == theirs("a")).then_some(2))
+            Ok((key != conversation("c")).then_some(2))
         });
-        assert_eq!(topics, 2);
-        assert_eq!(asked, [theirs("a"), theirs("b"), theirs("c")]);
+        assert_eq!(answer.topics, 4);
+        let left = [deleted("b"), deleted("c")].map(|one| one.conversation);
+        assert_eq!(answer.left, left, "they alone are asked again");
+        assert_eq!(asked, ["a", "b", "c", "d"].map(conversation));
+    }
+
+    #[test]
+    fn a_slow_plugins_conversations_past_the_time_are_left() {
+        let told = [deleted("a"), deleted("b")];
+        let answer = each_deleted(&told, Instant::now(), |_, _, _| panic!("asked"));
+        assert_eq!(answer.left.len(), 2);
+    }
+
+    #[test]
+    fn a_conversation_deleted_is_gone_resumed_or_not_known_yet() {
+        let listed = |process: &str| vec![("c".to_owned(), process.to_owned())];
+        let of = |listed: Option<&[(String, String)]>| fate("c", &["old".into()], listed);
+        assert_eq!(of(Some(&[])), Fate::Gone);
+        assert_eq!(of(Some(&[("x".into(), "old".into())])), Fate::Gone);
+        // Running again: its chat and marks are the new run's.
+        assert_eq!(of(Some(&listed("new"))), Fate::Resumed);
+        // A listing from before the deletion, and a worker that says nothing.
+        assert_eq!(of(Some(&listed("old"))), Fate::Unsure);
+        assert_eq!(of(None), Fate::Unsure);
     }
 }

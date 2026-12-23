@@ -89,9 +89,10 @@ restart_stale_when_idle = false
 # models: offered when creating an agent in the chooser and apps, replacing what the
 # provider's own picker offers (Claude's and Codex's); any other may be typed.
 # Agents Vendetta starts on this host ask for approval as their provider does,
-# and Codex keeps Codex's sandbox; agents in sandboxes never ask. args and env are passed
-# literally. command: the program this host runs for the harness, then leading
-# arguments, a name on PATH or an absolute path; unset, the harness's id on PATH.
+# and Codex keeps Codex's sandbox; sandboxes take no args, env, or command from here.
+# args and env are passed literally; a running agent takes a change at its next restart.
+# command: the program this host runs for the harness, then leading arguments, a name
+# on PATH or an absolute path; unset, the harness's id on PATH.
 # Its agents are the harness's, and a harness whose program is not found is not
 # offered. To run a provider's agents without asking (YOLO: tools auto-approved,
 # Codex without Codex's sandbox; only for projects you trust), uncomment its line:
@@ -104,6 +105,9 @@ restart_stale_when_idle = false
 [harnesses.claude]
 # command = ["claude1"]
 # args = ["--dangerously-skip-permissions"]
+# Claude still asks before an rm it finds dangerous. This runs those too, even `rm -rf ~`,
+# and lets it act in any Chrome connected to your Claude account without asking:
+# env = { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1" }
 # models = ["opus", "sonnet"]
 [harnesses.opencode]
 # env = { OPENCODE_PERMISSION = '"allow"' }
@@ -237,8 +241,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [master.start]
 # harness = "claude" # Its own launcher starts the Master; default the default harness.
 # Claude's runs its native UI with no MCP servers, resumes the newest allowed
-# conversation, and appends ~/.config/vendetta/master-prompt.md:
-# arguments = ["--dangerously-skip-permissions"]
+# conversation, and appends ~/.config/vendetta/master-prompt.md. It takes the args and env of
+# [harnesses.claude], then these:
+# arguments = ["--model=opus"]
 # command = ["/home/you/bin/my-master"] # Instead: your own launcher, as argv.
 # Provider-managed MCP policy can still override native CLI settings. No trust,
 # permission or authentication is granted. The Master controls agents with `vendetta agent`.

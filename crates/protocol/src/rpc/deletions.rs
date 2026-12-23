@@ -48,13 +48,25 @@ pub struct Recovered {
     pub recovered: bool,
 }
 
-/// Another worker deleted these conversations of its own, their keys
-/// wrapped: this worker deletes its plugins' chats of them. Only the
-/// coordinator's link asks.
+/// A conversation a worker of the fleet deleted, for the plugins' chats of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeletedConversation {
+    /// Its key: as its own worker names it from that worker, wrapped from the coordinator.
+    pub conversation: String,
+    /// The processes that ran it, as its own worker names them: one it runs
+    /// under besides is of its resumption, whose chats stay.
+    pub processes: Vec<String>,
+}
+
+/// Workers of the fleet deleted these conversations of their own: this worker
+/// deletes its plugins' chats of them. Only the coordinator's link asks.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteBoundChats {
-    pub keys: Vec<String>,
+    pub deleted: Vec<DeletedConversation>,
+    /// The coordinator runs an app: refused while it is not connected here.
+    pub app: bool,
 }
 
 request!(DeleteBoundChats = "delete_bound_chats" => BoundChatsDeleted);
@@ -63,6 +75,8 @@ request!(DeleteBoundChats = "delete_bound_chats" => BoundChatsDeleted);
 pub struct BoundChatsDeleted {
     /// The chats and topics deleted.
     pub topics: usize,
+    /// The conversations whose chats could not be deleted now, by key.
+    pub left: Vec<String>,
 }
 
 /// What the next auto-delete pass would delete, and why the rest stay;

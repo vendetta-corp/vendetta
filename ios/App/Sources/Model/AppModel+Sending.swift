@@ -595,7 +595,7 @@ extension AppModel {
         ]
         if let vault { frame["vault"] = .string(vault) }
         if let value { frame["value"] = .string(value) }
-        let task = send(.object(frame))
+        let task = send(.object(frame), saysLost: true)
         Task { [weak self] in
             if await task.value == false { self?.toast = Toast(text: "Offline. Choice not sent.", isError: true) }
         }
@@ -621,7 +621,7 @@ extension AppModel {
             "type": "press", "topic": .string(topic), "message": .string(id), "data": .string(data),
             "request": .string(UUID().uuidString),
         ])
-        guard await send(frame).value else { return "Not sent: Vendetta is offline" }
+        guard await send(frame, saysLost: true).value else { return "Not sent: Vendetta is offline" }
         for _ in 0..<50 {
             try? await Task.sleep(nanoseconds: 200_000_000)
             if closed() { return nil }
