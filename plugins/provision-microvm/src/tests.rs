@@ -637,6 +637,56 @@ fn a_run_without_network_has_no_nic_and_binds_are_refused() {
     assert!(error.to_string().starts_with("not_supported"), "{error}");
 }
 
+#[test]
+fn a_run_first_removes_the_vms_that_cut_runs_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    std::fs::write(folder.path().join("show.txt"), "").unwrap();
+    let ended = || {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        child.id()
+    };
+    let made = |name: String, kind| {
+        machine(&root, &name, kind).write(&layout, &name).unwrap();
+        layout.disks(&name)
+    };
+    let cut = made(format!("vendetta-once-{}", ended()), Kind::Once);
+    let without_record = layout.disks(&format!("vendetta-once-{}", ended()));
+    std::fs::create_dir_all(&without_record).unwrap();
+    let kept = [
+        made(format!("vendetta-once-{}", ended()), Kind::Host),
+        made(format!("vendetta-once-{}", ended()), Kind::Sandbox),
+        // Its provisioner runs: this host's first process always does.
+        made("vendetta-once-1".into(), Kind::Once),
+        made(format!("vendetta-once-0{}", ended()), Kind::Once),
+        made(format!("my-vendetta-once-{}", ended()), Kind::Once),
+    ];
+    let provisioner = CloudHypervisor {
+        tools: Some(tools(folder.path())),
+    };
+    let run = Request::RunOnce {
+        image: "x".into(),
+        entrypoint: "true".into(),
+        args: vec![],
+        binds: vec![],
+        volumes: vec![vendetta_provision::Volume {
+            volume: "v".into(),
+            path: "/v".into(),
+        }],
+        network: false,
+        user: None,
+    };
+    // There is no VMM here to run it.
+    call(&provisioner, folder.path(), run).unwrap_err();
+    assert!(!cut.exists());
+    assert!(!without_record.exists());
+    for kept in kept {
+        assert!(kept.join(machine::RECORD).is_file(), "{}", kept.display());
+    }
+}
+
 /// A stand-in image runtime: records each argv in `images.calls`, and
 /// answers `image inspect` with the id `sha256:abc`.
 fn stand_in_images(folder: &Path) -> PathBuf {

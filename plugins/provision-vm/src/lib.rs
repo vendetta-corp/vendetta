@@ -823,6 +823,9 @@ impl Backend for Vms {
         let user = user.unwrap_or_else(|| IMAGE_USER.into());
         self.exec_argv(&self.exec_args(name, Some(&user), workdir, terminal.as_ref(), &command))
     }
+    fn is_once(&self, name: &str) -> Result<bool> {
+        Ok(Record::read(&self.layout, name)?.is_none_or(|record| record.role == Role::Once))
+    }
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
         let base = self.base(image)?;
         let seed = Seed {

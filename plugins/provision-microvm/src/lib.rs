@@ -716,6 +716,9 @@ impl Backend for Vms<'_> {
         )?;
         Ok(exec.argv(&self.tools.this))
     }
+    fn is_once(&self, name: &str) -> Result<bool> {
+        Ok(Machine::find(&self.layout, name)?.is_none_or(|machine| machine.kind == Kind::Once))
+    }
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
         self.make(Made {
             name,

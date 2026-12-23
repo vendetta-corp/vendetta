@@ -4,7 +4,7 @@
 
 use crate::{
     budget::Budget,
-    image::{make_ext4, private_dir},
+    image::{PARTIAL, make_ext4, private_dir},
     layout::Layout,
     util::write_file,
 };
@@ -17,10 +17,14 @@ pub const DEFAULT_SIZE: u64 = 20 << 30;
 /// The disk serial of volume `name`: `vol-` and 8 hex digits of its name's
 /// FNV-1a hash (virtio serials hold 20 bytes).
 pub fn serial(name: &str) -> String {
-    let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+    format!("vol-{:08x}", hash(name))
+}
+
+/// FNV-1a.
+pub(crate) fn hash(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-    });
-    format!("vol-{hash:08x}")
+    })
 }
 
 /// Makes volume `name`: sparse ext4 of `size`, its root owned by `owner`.
@@ -73,7 +77,9 @@ pub fn labels(layout: &Layout, name: &str) -> Result<Option<BTreeMap<String, Str
 pub fn remove(layout: &Layout, name: &str) -> Result<()> {
     crate::disk::check_name(name)?;
     let _lock = crate::budget::lock(layout)?;
-    for path in [layout.volume(name), layout.volume_labels(name)] {
+    let volume = layout.volume(name);
+    let partial = volume.with_extension(PARTIAL);
+    for path in [volume, partial, layout.volume_labels(name)] {
         match std::fs::remove_file(&path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 return Err(error).with_context(|| format!("Removing {}", path.display()));

@@ -126,7 +126,6 @@ case "$1 $2" in
       {IMAGE_B}|guest:b) cat {r}/b.json ;;
       *) echo "[]"; exit 125 ;;
     esac ;;
-  create*) echo "container-$2" ;;
   export*) cp {r}/fixture.tar "$3" ;;
   rm*) ;;
 esac
@@ -217,8 +216,22 @@ fn a_base_keeps_owners_and_modes_and_is_made_once_per_image() {
 
     let again = image::base_for(&world.layout, &ROOMY, &world.images, IMAGE_A).unwrap();
     assert_eq!(again, base);
-    assert_eq!(world.calls("create"), 1);
-    assert_eq!(world.calls("rm"), 1);
+    // Its container has the base's name, and one that a cut call left goes first.
+    let calls = std::fs::read_to_string(world.root.join("calls")).unwrap();
+    let calls: Vec<Vec<&str>> = calls
+        .lines()
+        .map(|call| call.split(' ').collect())
+        .filter(|call: &Vec<&str>| call[0] != "image")
+        .collect();
+    let [removed, created, exported, last] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    let name = created[2];
+    assert!(name.starts_with("vendetta-base-"), "{name}");
+    assert_eq!(created[..], ["create", "--name", name, IMAGE_A]);
+    assert_eq!(removed[..], ["rm", "-f", name]);
+    assert_eq!((exported[0], exported[3]), ("export", name));
+    assert_eq!(last, removed);
     assert_eq!(image::base(&world.layout, IMAGE_A).unwrap(), Some(base));
     assert_eq!(image::base(&world.layout, IMAGE_B).unwrap(), None);
     assert!(image::base_for(&world.layout, &ROOMY, &world.images, "guest:none").is_err());
@@ -327,6 +340,27 @@ fn volumes_and_home_disks_are_sparse_ext4_owned_by_the_user() {
     )
     .unwrap();
     assert_eq!(stat(&path, "/"), (0o755, 1000, 1000));
+    // What a cut call left is no volume, and goes with the one of its name.
+    let partial = path.with_extension(image::PARTIAL);
+    std::fs::rename(&path, &partial).unwrap();
+    assert_eq!(
+        volume::labels(&world.layout, "groceries-claude").unwrap(),
+        None
+    );
+    let make = || {
+        volume::create(
+            &world.layout,
+            &ROOMY,
+            "groceries-claude",
+            &[],
+            (0, 0),
+            1 << 30,
+        )
+    };
+    make().unwrap();
+    assert!(!partial.exists());
+    assert_eq!(stat(&path, "/"), (0o755, 0, 0));
+    std::fs::write(&partial, "").unwrap();
     volume::remove(&world.layout, "groceries-claude").unwrap();
     assert_eq!(
         volume::labels(&world.layout, "groceries-claude").unwrap(),
