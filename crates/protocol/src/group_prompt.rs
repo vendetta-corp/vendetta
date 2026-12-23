@@ -482,6 +482,17 @@ pub fn find(record: &str) -> Vec<Found> {
     found
 }
 
+/// The title of the group whose prompt `text` is, also when it was cut short;
+/// not when a harness joined another prompt to it.
+pub fn title_of(text: &str) -> Option<String> {
+    let (title, turn) = opening(text.split(LINE_BREAKS).next()?)?;
+    if read_at(text, 0).is_some_and(|found| !text[found.at.end..].trim().is_empty()) {
+        return None;
+    }
+    let head = text.split(&format!("\n[{turn} ")).next()?;
+    Some(Marks::read(head).map_or_else(|| title.to_owned(), |marks| marks.undo(title)))
+}
+
 /// The turn whose first line `line` is.
 pub fn turn_of(line: &str) -> Option<&str> {
     opening(line).map(|(_, turn)| turn)
@@ -863,6 +874,7 @@ mod tests {
         let written = write(&all);
         assert_eq!(find(&written)[0].entries, ["hi", "there"]);
         assert_eq!(turn_of(written.lines().next().unwrap()), Some(TURN));
+        assert_eq!(title_of(&written), Some(find(&written)[0].title.clone()));
         assert!(!written.contains(['\u{202e}', '\u{2028}', '\u{61c}', '\u{180e}']));
         assert!(!written.contains("x\" (you)") && !written.contains(" @/etc"));
         assert_eq!(
@@ -888,6 +900,17 @@ mod tests {
             assert_eq!(found[0].entries, ["one", "two"]);
             assert_eq!(&record[..found[0].at.start], before);
             assert_eq!(&record[found[0].at.end..], after);
+        }
+        // Its sender is the group while it stands alone, also when it was cut.
+        for text in [&ours, &ours[..ours.len() - 30], &ours[..60]] {
+            assert_eq!(title_of(text).as_deref(), Some("Release plan"), "{text}");
+        }
+        for text in [
+            "private",
+            &format!("{ours}\n\nprivate last"),
+            &format!("> {ours}"),
+        ] {
+            assert_eq!(title_of(text), None, "{text}");
         }
         let both = find(&format!("{ours}\n{other}"));
         assert_eq!(

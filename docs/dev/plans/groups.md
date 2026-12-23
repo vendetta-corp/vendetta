@@ -144,7 +144,8 @@ The member's worker keeps `group-members.json`, ids only:
   the keeper is no longer one of the owner's workers. Auto-delete reads them; a `/clear` is followed by the process;
 - **turns** `{id, group, no, conversation, process, state, stopping, jobs}`, kept 90 days, rejected ones 2; a turn's Stop stays `stopping` until it is
   carried out, also over a restart; the agent's latest turn is quiet until it ends or another prompt reaches it, also woken by its `jobs`; after a
-  restart the harness's own id says whether what runs is still that turn, and a status that names none counts as a later one; `jobs`, by ID,
+  restart the harness's own id says whether what runs is still that turn, and until a status names one it is not known: it alerts, nothing
+  interrupts it, and a Stop waits for the name or the turn's end; `jobs`, by ID,
   the background calls it started while every prompt it had was the group's: one started after another prompt joined is not the group's, nor
   is its result. **A turn is recorded, synced, before it is submitted, and one with a
   record is never submitted again.** A second call for it waits for the first or gets the recorded answer. A record left `sending` by a

@@ -21,7 +21,6 @@ const MAX_BEFORE: usize = 32;
 
 /// An agent's part in one group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Membership {
     pub group: String,
     pub no: u32,
@@ -70,7 +69,6 @@ pub enum State {
 
 /// One turn a group gave a member.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Turn {
     pub id: String,
     pub group: String,
@@ -148,7 +146,7 @@ pub fn refuse(args: &GroupTurnStart, answer: TurnStarted) -> Result<TurnStarted>
 /// How an agent's latest turn stands, for the worker after this one
 /// ([`crate::agents::relay`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Latest {
     /// When the harness says its turn started, once a listing showed it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,6 +160,17 @@ pub struct Latest {
     /// Another prompt joined it while it ran: it alerts as any turn does.
     #[serde(skip_serializing_if = "is_false")]
     pub joined: bool,
+    /// Its worker restarted, and nothing said yet whether what runs is it or a
+    /// later turn: that alerts as any does, and no Stop ends it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unsure: bool,
+}
+
+impl Latest {
+    /// What runs answers another prompt too, or may.
+    pub const fn shared(&self) -> bool {
+        self.joined || self.unsure
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's own shape")]
@@ -170,7 +179,7 @@ const fn is_false(value: &bool) -> bool {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Groups {
     pub members: Vec<Membership>,
     pub turns: Vec<Turn>,
@@ -315,7 +324,7 @@ impl Groups {
     pub fn stopped(&self, conversation: &str) -> bool {
         self.turns.iter().any(|turn| {
             turn.stopped
-                && turn.latest.as_ref().is_some_and(|latest| !latest.joined)
+                && turn.latest.as_ref().is_some_and(|latest| !latest.shared())
                 && turn.conversation == conversation
         })
     }
@@ -499,6 +508,23 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_what_a_later_build_added_still_loads() {
+        let mut groups = Groups::default();
+        groups.join(membership("g", 1, "c1", "p1")).unwrap();
+        let latest = Some(Latest::default());
+        let first = Turn {
+            latest,
+            ..turn("a", 1, State::Taken)
+        };
+        groups.claim(first).unwrap();
+        let mut saved = serde_json::to_value(&groups).unwrap();
+        for place in ["", "/members/0", "/turns/0", "/turns/0/latest"] {
+            saved.pointer_mut(place).unwrap()["added_later"] = serde_json::json!(1);
+        }
+        assert_eq!(serde_json::from_value::<Groups>(saved).unwrap(), groups);
+    }
+
+    #[test]
     fn a_turn_with_a_record_is_claimed_once() {
         let mut groups = Groups::default();
         let first = turn("a", 1, State::Sending);
@@ -606,6 +632,11 @@ mod tests {
         assert!(groups.stopped("c1") && !groups.stopped("c2"));
         groups.turn_mut("b").unwrap().latest = Some(Latest {
             joined: true,
+            ..Latest::default()
+        });
+        assert!(!groups.stopped("c1"));
+        groups.turn_mut("b").unwrap().latest = Some(Latest {
+            unsure: true,
             ..Latest::default()
         });
         assert!(!groups.stopped("c1"));

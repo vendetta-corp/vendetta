@@ -46,9 +46,24 @@ struct Quiet {
     /// A group's only: another prompt joined it while it ran. It alerts as any
     /// turn does, and is kept so a Stop knows that it still runs.
     joined: bool,
+    /// Whether what runs is this turn.
+    told: Told,
     /// The mark it took the place of, the agent's again if its prompt does not
     /// go out.
     before: Option<Box<Quiet>>,
+}
+
+/// Whether what runs is the turn of a mark. One worker's listings tell by when
+/// it started; the next worker takes a turn it finds running to have started
+/// later than it did, so only the harness's id, or the same start, tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    Known,
+    /// The mark is a group's, from the worker before, and nothing ran since.
+    Restored,
+    /// Something runs since, by this worker from that time, and it is not known
+    /// yet: it alerts as any turn does, and a Stop waits.
+    Unsure(Option<i64>),
 }
 
 impl Quiet {
@@ -63,6 +78,7 @@ impl Quiet {
             ended_seen_ms: 0,
             by,
             joined: false,
+            told: Told::Known,
             before: None,
         }
     }
@@ -73,6 +89,41 @@ impl Quiet {
             By::Group(id) => Some(id),
             By::Update | By::Schedule(_) | By::Resume => None,
         }
+    }
+
+    const fn unsure(&self) -> bool {
+        matches!(self.told, Told::Unsure(_))
+    }
+
+    /// What runs answers someone else too, or may: it is nobody's to quiet or
+    /// to end.
+    const fn shared(&self) -> bool {
+        self.joined || self.unsure()
+    }
+
+    /// Takes in a listing that shows its agent running since `started_ms`, in
+    /// the turn the harness calls `named`. Returns whether that is this turn, or
+    /// may be.
+    fn runs(&mut self, started_ms: Option<i64>, named: Option<String>) -> bool {
+        let same = match (&self.harness_turn, &named) {
+            (Some(known), Some(named)) if known != named => return false,
+            (Some(_), Some(_)) => true,
+            _ => started_ms.is_some() && started_ms == self.started_ms,
+        };
+        // By one worker's listings a later start is the next turn's.
+        let next = |since: Option<i64>| since.is_some() && started_ms > since;
+        self.told = match self.told {
+            _ if same => Told::Known,
+            Told::Known if !next(self.started_ms) => Told::Known,
+            Told::Unsure(since) if !next(since) => Told::Unsure(since.max(started_ms)),
+            Told::Restored => Told::Unsure(started_ms),
+            Told::Known | Told::Unsure(_) => return false,
+        };
+        if self.told == Told::Known {
+            self.started_ms = self.started_ms.filter(|_| !same).or(started_ms);
+            self.harness_turn = named.or_else(|| self.harness_turn.take());
+        }
+        true
     }
 
     /// Another prompt went to its agent. Returns whether it joined a group's
@@ -159,19 +210,10 @@ impl Quiet {
             }
         } else if running {
             let named = turn_started_ms.and_then(|at| named(agent, at));
-            let next = match (&self.harness_turn, &named) {
-                // Whatever its start: a worker that started in the middle of
-                // a turn takes it to have started later than it did.
-                (Some(known), Some(named)) => known != named,
-                // A later start than the quiet turn's own.
-                _ => self.started_ms.is_some() && later.is_some(),
-            };
-            if next {
+            if !self.runs(turn_started_ms, named) {
                 return false;
             }
             self.ran = true;
-            self.started_ms = later.or(self.started_ms);
-            self.harness_turn = named.or_else(|| self.harness_turn.take());
         } else if paused(agent) {
             // An approval or a question holds the turn, never ends it.
         } else if self.ran || changed {
@@ -180,7 +222,7 @@ impl Quiet {
             // The update never started a turn.
             return false;
         }
-        !(self.joined && self.ended)
+        !(self.shared() && self.ended)
     }
 }
 
@@ -219,11 +261,22 @@ fn recorded() -> Turns {
             ended: latest.ended_ms.is_some(),
             ended_ms: latest.ended_ms.unwrap_or(0),
             joined: latest.joined,
+            told: if latest.unsure {
+                Told::Unsure(None)
+            } else {
+                Told::Restored
+            },
             ..Quiet::new(turn.at_ms, By::Group(turn.id.clone()))
         };
         Some((turn.conversation.clone(), quiet))
     });
     turns.collect()
+}
+
+/// Forgets every turn, as a restart does.
+#[cfg(test)]
+pub(super) fn restarted() {
+    *QUIET.lock().unwrap() = None;
 }
 
 /// Each group turn in `turns`, and how it stands.
@@ -234,6 +287,7 @@ fn groups_of(turns: &Turns) -> HashMap<String, Latest> {
             harness_turn: turn.harness_turn.clone(),
             ended_ms: turn.ended.then_some(turn.ended_ms),
             joined: turn.joined,
+            unsure: turn.unsure(),
         };
         Some((turn.group()?.to_owned(), latest))
     };
@@ -364,6 +418,11 @@ pub fn prompted(agent: &str, by: Option<&By>) {
             *turn = Quiet {
                 ran: true,
                 joined: turn.joined,
+                told: if turn.unsure() {
+                    Told::Unsure(None)
+                } else {
+                    Told::Known
+                },
                 ..Quiet::new(turn.sent_ms.max(turn.ended_ms), turn.by.clone())
             };
         } else if !turn.joins() {
@@ -416,7 +475,7 @@ pub fn quiet(agent: &str, now_ms: i64) -> bool {
             }
             false
         }
-        turn => turn.is_some_and(|turn| !turn.joined),
+        turn => turn.is_some_and(|turn| !turn.shared()),
     })
 }
 
@@ -446,8 +505,9 @@ pub fn group_turn(agent: &str, now_ms: i64) -> bool {
 pub enum Standing {
     /// It runs, or is about to.
     Runs,
-    /// It runs, and answers another prompt too: not a group's to end.
-    Joined,
+    /// It runs, and answers another prompt too, or what runs may be a later
+    /// turn: not a group's to end.
+    Shared,
     /// A listing showed it over, but for background work, or a later turn
     /// took its place.
     Over,
@@ -457,7 +517,7 @@ pub enum Standing {
 pub fn standing(agent: &str, turn: &str) -> Standing {
     quiet_turns(|quiet| match quiet.get(agent) {
         Some(now) if now.ended || now.group() != Some(turn) => Standing::Over,
-        Some(now) if now.joined => Standing::Joined,
+        Some(now) if now.shared() => Standing::Shared,
         Some(_) => Standing::Runs,
         None => Standing::Over,
     })
@@ -510,9 +570,9 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
         }
         // An agent that exited, or is started again, still has its latest turn.
         quiet.retain(|key, turn| {
-            listed.contains(key.as_str()) || turn.group().is_some() && !turn.joined
+            listed.contains(key.as_str()) || turn.group().is_some() && !turn.shared()
         });
-        let shown = quiet.iter().filter(|(_, turn)| !turn.joined);
+        let shown = quiet.iter().filter(|(_, turn)| !turn.shared());
         shown
             .map(|(key, turn)| (key.clone(), turn.by.clone()))
             .collect()

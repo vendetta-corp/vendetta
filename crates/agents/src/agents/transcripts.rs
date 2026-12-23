@@ -130,8 +130,8 @@ impl From<wire::HistoryEntry> for HistoryEntry {
     }
 }
 
-/// Who sent a prompt whose text says so: the worker's team update or command feed, or a
-/// plugin schedule's marked run.
+/// Who sent a prompt whose text says so: the worker's team update or command feed, a
+/// group, or a plugin schedule's marked run.
 fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
     use crate::agents::prompts::{Origin, OriginKind};
     if crate::agents::relay::is_notice(text) {
@@ -145,6 +145,9 @@ fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
             OriginKind::Worker,
             Some("Usage limit reset".into()),
         ));
+    }
+    if let Some(title) = vendetta_protocol::group_prompt::title_of(text) {
+        return Some(Origin::of(OriginKind::Group, Some(title)));
     }
     vendetta_protocol::schedule_run::parse(text)
         .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))

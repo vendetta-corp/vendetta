@@ -125,8 +125,9 @@ impl Control {
                 self.interrupt_turn(&agent)?;
                 Ok(Ended::Runs)
             }
-            // At a card, or answering another prompt too: it ends by itself.
-            relay::Standing::Runs | relay::Standing::Joined => Ok(Ended::Waits),
+            // At a card, or perhaps answering another prompt: it ends by itself,
+            // or a later listing tells.
+            relay::Standing::Runs | relay::Standing::Shared => Ok(Ended::Waits),
         }
     }
 

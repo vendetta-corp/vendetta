@@ -852,7 +852,7 @@ fn a_groups_turn_that_runs_over_a_restart_goes_on_by_its_harnesss_id() {
                     started_ms: Some(1_100),
                     harness_turn: Some("h1".into()),
                     ended_ms,
-                    joined: false,
+                    ..group_members::Latest::default()
                 });
                 Ok(())
             })
@@ -876,10 +876,9 @@ fn a_groups_turn_that_runs_over_a_restart_goes_on_by_its_harnesss_id() {
         assert!(runs(Some("h1"), 5_000, 5_100));
         assert_eq!(standing("m", "t"), Standing::Runs);
     });
-    // Another turn, one that may be, and one after its end.
+    // Another turn, and one after its end.
     for (ended_ms, id) in [
         (None, Some("h2")),
-        (None, None),
         (Some(2_000), Some("h1")),
         (Some(2_000), Some("h2")),
     ] {
@@ -902,6 +901,90 @@ fn a_groups_turn_that_runs_over_a_restart_goes_on_by_its_harnesss_id() {
         assert!(runs(Some("h2"), 2_000, 2_100));
         assert_eq!(kept().unwrap().harness_turn.as_deref(), Some("h2"));
     });
+}
+
+#[test]
+fn what_runs_after_a_restart_is_nobodys_to_quiet_or_stop_until_it_is_known() {
+    use crate::agents::{discovery::saw_running, group_members};
+    let process = vendetta_protocol::process_key("boot", "codex", 42, "9");
+    let runs = |id: Option<&str>, updated_ms: i64| {
+        let started_ms = saw_running((42, "9".into(), "s".into()), id, updated_ms);
+        let agent = serde_json::json!({"state": "running", "updated_ms": updated_ms,
+            "turn_started_ms": started_ms, "process_key": process, "session_id": "s"});
+        listed(agent, updated_ms + 100)
+    };
+    let unsure = || {
+        assert_eq!(standing("m", "t"), Standing::Shared);
+        assert!(!quiet("m", 5_000) && !group_turn("m", 5_000));
+        let latest = kept().unwrap();
+        assert!(latest.unsure && !latest.joined, "{latest:?}");
+    };
+    // The worker before knew when it started and its harness's id, or neither:
+    // it ended after the submit, before any listing. The next one's first
+    // listing names no turn.
+    let restarted = |known: bool, test: &dyn Fn()| {
+        member(|| {
+            group_members::update(|groups| {
+                groups.turn_mut("t").unwrap().latest = Some(group_members::Latest {
+                    started_ms: known.then_some(1_100),
+                    harness_turn: known.then(|| "h1".into()),
+                    ..group_members::Latest::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+            assert!(!runs(None, 4_000));
+            unsure();
+            // Nor does its next record tell.
+            assert!(!runs(None, 4_100));
+            unsure();
+            test();
+        });
+    };
+    // Named later, it is the group's again, or the next one's.
+    restarted(true, &|| {
+        assert!(runs(Some("h1"), 4_200));
+        assert_eq!(standing("m", "t"), Standing::Runs);
+        assert!(!kept().unwrap().unsure);
+        assert!(listed_as("idle", None, 6_000));
+        assert_eq!(standing("m", "t"), Standing::Over);
+    });
+    restarted(true, &|| {
+        assert!(!runs(Some("h2"), 4_200));
+        assert_eq!(standing("m", "t"), Standing::Over);
+        assert_eq!(kept(), None);
+    });
+    // Named, it is still not known to be the one before was not.
+    restarted(false, &|| {
+        assert!(!runs(Some("h1"), 4_200));
+        unsure();
+    });
+    for known in [true, false] {
+        // At rest it is over, and so it is once another turn starts.
+        restarted(known, &|| {
+            assert!(!listed_as("idle", None, 5_000));
+            assert_eq!(standing("m", "t"), Standing::Over);
+            assert_eq!(kept(), None);
+        });
+        restarted(known, &|| {
+            assert!(!listed_as("running", Some(4_500), 5_000));
+            assert_eq!(standing("m", "t"), Standing::Over);
+        });
+        // Nor does the worker after that one know.
+        restarted(known, &|| {
+            super::quiet::restarted();
+            unsure();
+            assert!(!runs(None, 5_000));
+            unsure();
+        });
+        // What joins it stays joined, whatever it is.
+        restarted(known, &|| {
+            prompted("m", None);
+            assert!(!runs(Some("h1"), 4_200));
+            assert_eq!(standing("m", "t"), Standing::Shared);
+            assert!(kept().unwrap().joined);
+        });
+    }
 }
 
 #[test]
@@ -967,7 +1050,7 @@ fn a_groups_turn_another_prompt_joined_alerts_and_is_not_over_until_it_ends() {
             }
             assert!(!quiet("m", 1_300) && !group_turn("m", 1_300));
             assert!(!listed_as("running", Some(1_100), 1_400));
-            assert_eq!(standing("m", "t"), Standing::Joined);
+            assert_eq!(standing("m", "t"), Standing::Shared);
             assert!(kept().unwrap().joined);
             assert!(!listed_as("idle", None, 1_500));
             assert_eq!(standing("m", "t"), Standing::Over);

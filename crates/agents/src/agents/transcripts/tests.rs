@@ -9,7 +9,7 @@ use serde_json::json;
 use std::io::Write;
 
 #[test]
-fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
+fn a_prompt_whose_text_names_its_sender_has_that_origin() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -23,6 +23,13 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
             json!({"type":"message","id":id,"message":{"role":"user","content":text}})
         )
     };
+    let group = vendetta_protocol::group_prompt::write(&vendetta_protocol::group_prompt::Prompt {
+        harness: "fixture".into(),
+        turn: "7c1f09ab52e6d344".into(),
+        title: "Plan @home".into(),
+        members: vec!["api".into()],
+        ..Default::default()
+    });
     write!(file, "{}", fixture_header("team-updates", dir.path())).unwrap();
     for (id, text) in [
         ("first", "PRIVATE_INPUT".to_owned()),
@@ -32,6 +39,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
             "run",
             vendetta_protocol::schedule_run::mark("hub-1", "Remind me"),
         ),
+        ("group", group.clone()),
         // The owner quoting an update is still the owner's.
         ("quote", format!("Why? {update}")),
     ] {
@@ -55,6 +63,11 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
                 true,
                 "[vendetta-schedule hub-1]\nRemind me",
                 Some(Origin::of(OriginKind::Schedule, Some("hub-1".into())))
+            ),
+            (
+                true,
+                group.as_str(),
+                Some(Origin::of(OriginKind::Group, Some("Plan @home".into())))
             ),
             (true, quoted.as_str(), None),
         ]

@@ -534,7 +534,18 @@ fn a_turn_that_runs_over_a_restart_is_stopped_whenever_that_was_asked() {
         );
         assert!(!interrupted.exists());
         if before {
-            team.set("api", json!({"state": "running", "detail": "Working"}));
+            // What runs may be a later turn until its status names it.
+            let runs = |detail: &str, turn: serde_json::Value| {
+                let status = json!({"state": "running", "detail": detail, "turn": turn});
+                team.set("api", status);
+            };
+            runs("Working", json!(null));
+            wait("what runs is not known", || {
+                team.state("api") == "running" && team.listed("api")["group_turn"].is_null()
+            });
+            assert!(!ask(&team.worker, &stop(&key, 1, n)).over);
+            assert!(!interrupted.exists());
+            runs("Tool: build", json!(format!("t{n}")));
         } else {
             assert!(!ask(&team.worker, &stop(&key, 1, n)).over);
         }

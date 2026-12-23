@@ -342,9 +342,7 @@ impl Prompts {
             origin: prompt.origin.clone(),
             changed_ms: now,
         };
-        if remembered.origin.kind != OriginKind::Owner {
-            self.remember(remembered);
-        }
+        self.remember(remembered);
         self.changed += 1;
         self.trim();
         true
@@ -360,14 +358,12 @@ impl Prompts {
         if self.epoch == 0 {
             self.epoch = prompt.changed_ms;
         }
-        if prompt.origin.kind != OriginKind::Owner {
-            self.remember(Remembered {
-                conversation_key: prompt.conversation_key.clone(),
-                text_hash: prompt.text_hash.clone(),
-                origin: prompt.origin.clone(),
-                changed_ms: prompt.changed_ms,
-            });
-        }
+        self.remember(Remembered {
+            conversation_key: prompt.conversation_key.clone(),
+            text_hash: prompt.text_hash.clone(),
+            origin: prompt.origin.clone(),
+            changed_ms: prompt.changed_ms,
+        });
         self.next += 1;
         prompt.id = format!("{:x}-{}", self.epoch, self.next);
         let id = prompt.id.clone();
@@ -406,7 +402,15 @@ impl Prompts {
         }
     }
 
+    /// Keeps who sent a prompt: not the owner, whose any other is, nor a group,
+    /// which its prompt names and an older worker reading the file would not know.
     fn remember(&mut self, remembered: Remembered) {
+        if matches!(
+            remembered.origin.kind,
+            OriginKind::Owner | OriginKind::Group
+        ) {
+            return;
+        }
         // The same prompt again is only newer.
         self.remembered.retain(|kept| {
             (&kept.conversation_key, &kept.text_hash, &kept.origin)
@@ -1182,11 +1186,15 @@ mod tests {
                 2,
             );
             prompts.record("other".into(), prompt_hash("Elsewhere"), update.clone(), 3);
+            let group = Origin::of(OriginKind::Group, Some("Plan".into()));
+            prompts.record("other".into(), prompt_hash("Asked"), group, 4);
+            assert_eq!(prompts.list_for("other").len(), 2);
         }
         crate::agents::prompts::save(&prompts);
         let file = state.join(REMEMBERED_FILE);
         let saved = std::fs::read_to_string(&file).unwrap();
         assert!(!saved.contains("SECRET_BRIEF") && saved.contains(&prompt_hash("SECRET_BRIEF")));
+        assert!(!saved.contains("group") && !saved.contains(&prompt_hash("Asked")));
         assert_eq!(
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600
