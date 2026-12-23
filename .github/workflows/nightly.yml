@@ -67,9 +67,10 @@ jobs:
         run: |
           all='[{"group":"other","shard":"1/4"},{"group":"other","shard":"2/4"},{"group":"other","shard":"3/4"},
             {"group":"other","shard":"4/4"},{"group":"web","shard":"1/2"},{"group":"web","shard":"2/2"},{"group":"containers","shard":"1/1"},
-            {"group":"vm","shard":"1/2"},{"group":"vm","shard":"2/2"},{"group":"desktop","shard":"1/1"}]'
+            {"group":"vm","shard":"1/2"},{"group":"vm","shard":"2/2"},{"group":"desktop","shard":"1/1"},
+            {"group":"stress","shard":"claude"},{"group":"stress","shard":"quar"},{"group":"stress","shard":"ssh"}]'
           pick='($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
-            | [.[] | select(($names | length) == 0
+            | [.[] | select((($names | length) == 0 and .group != "stress")
                 or (.group as $g | "\(.group) \(.shard)" as $n | $names | any(. == $g or . == $n)))]'
           echo "matrix=$(jq -c --arg only "$ONLY" "$pick" <<< "$all")" >> "$GITHUB_OUTPUT"
 
@@ -193,7 +194,11 @@ jobs:
           shared-key: nightly-itest
           cache-on-failure: true
           save-if: ${{ matrix.group == 'other' && matrix.shard == '1/4' }}
+      - name: Stress
+        if: matrix.group == 'stress'
+        run: bash .github/scripts/stress.sh "${{ matrix.shard }}"
       - name: Checks
+        if: matrix.group != 'stress'
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           # One container or web check at a time: on a runner's disk Podman's lock holds one for
@@ -206,6 +211,41 @@ jobs:
       - name: VM journals
         if: failure() && matrix.group == 'vm'
         run: journalctl --user --no-pager -n 300 -u 'vendetta-microvm@*' -u 'vendetta-vm*' || true
+
+  relay-stress:
+    if: contains(inputs.only, 'relay')
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:43
+      options: --init
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [world]
+    steps:
+      - run: dnf -y -q install git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fedora
+        with:
+          cache: gate-rust
+      - run: bash .github/scripts/stress.sh ${{ matrix.shard }}
+
+  mac-stress:
+    if: contains(inputs.only, 'mac')
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: brew install tmux
+      - run: bash .github/scripts/stress.sh mac
 
   # The iOS app: VendettaKit's tests, the unsigned IPA, and the unit and UI tests on a simulator.
   ios:
