@@ -9,7 +9,9 @@ Checks: each prompt is answered as sent and reaches the agent exactly once, also
 second link is cut as well; an agent created, and one closed, over a cut link is so once; a turn
 the cut catches goes on once the link is back; a reporter nothing told of its link's end ends by
 itself, and the next one's sockets stay; a shell whose command here died is hung up with what
-is on its terminal, one still open and what runs under nohup are not.
+is on its terminal, one still open and what runs under nohup are not; with a link that does not
+come back, `/stop` in a chat and the apps' Stop are uncertain in time, the chats' router and the
+app's connection outlive them, and other requests are answered meanwhile.
 Everything it creates is removed by exact name; nothing is pruned.
 
 Usage: tests/sandbox_link_cut.py [--keep]
@@ -21,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import shutil
 import signal
 import subprocess
@@ -32,6 +35,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import cut_link  # noqa: E402
 from fixtures.boxes import FAKE, Boxes, host_binary, remove_scratch  # noqa: E402
+from fixtures.waiting import free_port  # noqa: E402
+import app_transport  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import RELAY, Owner, proxy_fixture, run, sandbox_agents, wait  # noqa: E402
 
@@ -51,12 +56,69 @@ def shell(cli, env):
     return process, ours
 
 
+def apps(owner, cuts, plugin, port, env):
+    """The chats' router and the apps, while the one agent's sandbox stays out of reach."""
+    pairing = run([str(plugin), 'pair'], env=env).stdout
+    code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
+    # One connection throughout: the plugin's process ending would end it.
+    client = app_transport.Client(port)
+    client.send({'type': 'pair', 'code': code, 'device_name': 'Link cut test'})
+    client.until(lambda f: f['type'] == 'snapshot', 'snapshot', timeout=60)
+
+    def ask(request, action, args):
+        client.send({'type': 'agents', 'request': request, 'action': action, 'args': args})
+
+    def answer(timeout=60):
+        return client.until(lambda f: f['type'] in ('agents_result', 'error'), 'an answer', timeout=timeout)
+
+    def history(request):
+        ask(request, 'history', {})
+        listed = answer()
+        assert listed.get('request') == request and listed['ok'], listed
+        return listed['value']['entries']
+
+    def linked():
+        return any(s['state'] == 'running' for s in owner.call('list_sandboxes')['sandboxes'])
+
+    [agent] = sandbox_agents(owner)
+    chat = wait(lambda: next((e['topic'] for e in history('chat')
+                              if e['conversation_key'] == agent['conversation_key'] and e.get('topic')), None),
+                'the agent\'s chat', timeout=60)
+
+    # /stop in the chat runs on the router's own thread, which every chat waits on.
+    cuts.plan('close_agent', 'before', 'kill', down=True)
+    client.send({'type': 'send', 'client_id': 'stop', 'topic': chat, 'text': '/stop'})
+    wait(lambda: cuts.left() == [], 'the chat\'s /stop to be cut')
+    client.send({'type': 'send', 'client_id': 'after', 'topic': None, 'text': '/agents'})
+    client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent'
+                 and f['message'].get('topic') is None and f['message'].get('buttons'),
+                 'the router to go on after a /stop nothing answered', timeout=60)
+    cuts.up()
+    wait(lambda: linked() and [a for a in sandbox_agents(owner) if a['process_key'] == agent['process_key']],
+         'the agent the lost /stop never reached', timeout=60)
+    print('PASS the chats\' router outlives a /stop whose sandbox is out of reach, and goes on')
+
+    # Stop on its own connection: what every device asks meanwhile is answered first.
+    cuts.plan('close_agent', 'after', 'kill', down=True)
+    ask('stop', 'stop', {'topic': chat})
+    wait(lambda: cuts.left() == [], 'the app\'s Stop to be cut')
+    history('meanwhile')
+    stopped = answer()
+    assert stopped.get('request') == 'stop' and not stopped['ok'] and stopped['uncertain'], stopped
+    cuts.up()
+    wait(lambda: linked() and not sandbox_agents(owner),
+         lambda: f'the agent the Stop did reach to be gone: {sandbox_agents(owner)}', timeout=60)
+    print('PASS an app\'s Stop whose sandbox is out of reach is uncertain, and holds up no other request')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     binary = host_binary('fake', None)
-    assert binary.is_file() and FAKE.is_file(), f'Build the test binaries first: {binary}, {FAKE}'
+    plugin = binary.parent / 'vendetta-app'
+    for program in (binary, FAKE, plugin):
+        assert program.is_file(), f'Build the test binaries first: {program}'
     for program in ('bwrap', 'nsenter', 'claude'):
         assert shutil.which(program), f'{program} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
@@ -213,6 +275,18 @@ listen = "{relay_socket}"
             time.sleep(1.5)  # sleep-ok: three more of the 500 ms looks
             assert programs(9001) == 1 and programs(9004) == 1, (programs(9001), programs(9004))
             print('PASS a shell whose command here died is hung up; an open one and what nohup runs stay')
+
+        port = free_port()
+        config.write_text(config.read_text() + f'\n[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
+                          f'public_url = "wss://example.invalid:{port}/v1"\n')
+        # A router's call ends before its watch would, and before a wait without a link does.
+        env.update(VENDETTA_TEST_ROUTER_CALL_MS='10000', VENDETTA_TEST_ROUTER_WATCH_MS='15000',
+                   VENDETTA_TEST_LINKLESS_MS='20000')
+        with owned_worker.worker(binary, tmux_socket, config, env, scratch / 'worker.log'):
+            owner = Owner(relay_socket)
+            wait(lambda: any(s['state'] == 'running' for s in owner.call('list_sandboxes')['sandboxes'])
+                 and len(sandbox_agents(owner)) == 1, 'the sandbox and its agent after a restart', timeout=120)
+            apps(owner, cuts, plugin, port, env)
     finally:
         for process, terminal in shells:
             process.kill()

@@ -18,6 +18,8 @@ by what `how` does to the exec:
   close-in   its end toward the sandbox closes
   close-out  its end toward the host closes
   lost       it dies, and nothing tells the sandbox's reporter: its pipe stays open
+
+A plan with `down` keeps every later link from being made, until `Cuts.up`.
 """
 import fcntl
 import json
@@ -37,12 +39,16 @@ class Cuts:
     def __init__(self, folder):
         self.folder = Path(folder)
 
-    def plan(self, method, when, how, text=''):
+    def plan(self, method, when, how, text='', down=False):
         """Cuts the link at the next request of `method` holding `text`, once more for each plan."""
         with locked(self.folder) as path:
             plans = json.loads(path.read_text())
-            plans.append({'method': method, 'text': text, 'when': when, 'how': how})
+            plans.append({'method': method, 'text': text, 'when': when, 'how': how, 'down': down})
             path.write_text(json.dumps(plans))
+
+    def up(self):
+        """Lets links be made again."""
+        (self.folder / 'down').unlink()
 
     def left(self):
         with locked(self.folder) as path:
@@ -101,6 +107,8 @@ def write(fd, data):
 class Relay:
     def __init__(self, argv):
         self.folder = Path(os.environ['CUT_LINK_FOLDER'])
+        if (self.folder / 'down').exists():
+            sys.exit('the sandbox is out of reach')
         self.child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.inward = self.child.stdin.fileno()
         self.unanswered = {}
@@ -117,6 +125,8 @@ class Relay:
             for plan in plans:
                 if f'"{plan["method"]}"'.encode() in line and plan['text'].encode() in line:
                     plans.remove(plan)
+                    if plan['down']:
+                        (self.folder / 'down').touch()
                     path.write_text(json.dumps(plans))
                     return plan
         return None
