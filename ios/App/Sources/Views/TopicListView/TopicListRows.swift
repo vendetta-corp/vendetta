@@ -253,7 +253,8 @@ struct SelectionBar: View {
 
     var body: some View {
         // A manager joins a team as a sub-manager, keeping its own.
-        let joinable = !selected.isEmpty
+        // One chat whose team or end is its sharer's turns these off for the whole choice.
+        let joinable = !selected.isEmpty && selected.allow("team")
         let inTeams = selected.contains { $0.manager || !$0.managers.isEmpty }
         VStack(spacing: 6) {
             Text(status)
@@ -265,13 +266,13 @@ struct SelectionBar: View {
                 action("New manager", symbol: "person.2", id: "selection-new-manager", enabled: joinable, newManager)
                 action("Add to manager…", symbol: "person.badge.plus", id: "selection-add", enabled: joinable, addToManager)
                 if inTeams {
-                    action("Remove from manager", symbol: "person.badge.minus", id: "selection-remove", enabled: true, remove)
+                    action("Remove from manager", symbol: "person.badge.minus", id: "selection-remove", enabled: joinable, remove)
                 }
                 action("Read", symbol: "envelope.open", id: "selection-read", enabled: read != nil) { read?() }
                     .accessibilityLabel("Mark as read")
                 action(
                     "Delete", symbol: "trash", id: "selection-delete",
-                    enabled: joinable && selected.allSatisfy(\.access.manages), delete)
+                    enabled: !selected.isEmpty && selected.allow("delete"), delete)
             }
             // Five names side by side: like the tab bar's, they stop growing where they would no longer fit.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)

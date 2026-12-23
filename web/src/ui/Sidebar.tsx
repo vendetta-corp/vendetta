@@ -9,7 +9,7 @@ import { homeTree, projectSummaries } from "../kit/projects";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { groupTitle } from "../kit/sharing";
 import { type HistoryEntry, historyMatches, shownEntry, unmutedFirst } from "../kit/support";
-import { between, foldTeams, inTeams } from "../kit/teams";
+import { allAllow, between, foldTeams, inTeams } from "../kit/teams";
 import { relative } from "../kit/time";
 import { routePath, store, useApp, useVersion, voiceModeOn } from "../model/store";
 import { AddToManagerDialog } from "./AddToManagerDialog";
@@ -261,6 +261,8 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
   // Chats that went away are no longer chosen.
   const ids = chosen.filter((id) => state.topics[id]);
   const { members, managers } = inTeams(state, ids);
+  // One chat whose team or end is its sharer's turns these off for the whole choice.
+  const teams = allAllow(state, ids, "team");
   return (
     <div className="selection-bar" role="toolbar" aria-label="Selected agents">
       <div className="selection-bar__head">
@@ -272,14 +274,14 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
         </Button>
       </div>
       <div className="selection-bar__actions">
-        <Button size="sm" icon={<UsersRound size={14} />} onClick={() => onNewManager(ids)}>
+        <Button size="sm" icon={<UsersRound size={14} />} disabled={!teams} onClick={() => onNewManager(ids)}>
           New manager
         </Button>
-        <Button size="sm" icon={<UserRoundPlus size={14} />} disabled={!ids.length} onClick={() => onAddTo(ids)}>
+        <Button size="sm" icon={<UserRoundPlus size={14} />} disabled={!ids.length || !teams} onClick={() => onAddTo(ids)}>
           Add to manager…
         </Button>
         {(members.length > 0 || managers.length > 0) && (
-          <Button size="sm" icon={<UserRoundMinus size={14} />} onClick={() => removeFromManager(ids, onConfirm)}>
+          <Button size="sm" icon={<UserRoundMinus size={14} />} disabled={!teams} onClick={() => removeFromManager(ids, onConfirm)}>
             Remove from manager
           </Button>
         )}
@@ -287,7 +289,7 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
         <Button size="sm" icon={<MailOpen size={14} />} disabled={!store.hasUnread({ chats: ids })} onClick={() => store.markReadAll({ chats: ids }) > 0 && store.endSelecting()}>
           Mark as read
         </Button>
-        <Button size="sm" variant="danger" icon={<Trash2 size={14} />} disabled={!ids.length} onClick={() => onConfirm(deleteChosen(ids))}>
+        <Button size="sm" variant="danger" icon={<Trash2 size={14} />} disabled={!ids.length || !allAllow(state, ids, "delete")} onClick={() => onConfirm(deleteChosen(ids))}>
           Delete
         </Button>
       </div>

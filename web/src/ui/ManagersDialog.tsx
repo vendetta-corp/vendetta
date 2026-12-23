@@ -3,7 +3,7 @@ import { Check, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import type { Topic } from "../kit/models";
-import { above, count, managersOf, selectable, teamSize } from "../kit/teams";
+import { above, canManage, count, managersOf, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, SectionLabel, cx } from "./common";
 import { AgentPick } from "./picks";
@@ -11,8 +11,8 @@ import { finePointer } from "./viewport";
 
 /**
  * Chooses a chat's managers: those it has, checked, oldest first, then any other
- * agent but the Master and those in its own team at any depth, which would make
- * a cycle. Save sets exactly the ones checked (`managers`), those it had first;
+ * agent but the Master, another person's, and those in its own team at any depth,
+ * which would make a cycle. Save sets exactly the ones checked (`managers`), those it had first;
  * the server's refusal, such as a cycle only it knows, shows here and changes nothing.
  */
 export function ManagersDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
@@ -31,7 +31,7 @@ export function ManagersDialog({ topic, onClose }: { topic: string; onClose: () 
       .tree(state, query)
       .sections.flatMap((section) => section.topics)
       .filter((t) => !seen.has(t.id) && !!seen.add(t.id))
-      .filter((t) => selectable(t) && t.id !== topic && !current.includes(t.id) && !above(state, t.id).includes(topic));
+      .filter((t) => canManage(t) && t.id !== topic && !current.includes(t.id) && !above(state, t.id).includes(topic));
   }, [state, query, topic, current]);
   const changed = picked.length !== current.length || picked.some((id, i) => id !== current[i]);
   const toggle = (id: string) => setChosen(picked.includes(id) ? picked.filter((m) => m !== id) : [...picked, id]);

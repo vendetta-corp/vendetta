@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
-import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, managerChoices, memberTags, teamSize, toggleFold } from "./teams";
+import { MEMBER_TAG_LENGTH, above, allAllow, between, clip, foldTeams, inTeams, managerChoices, memberTags, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 import { served } from "../test/served";
@@ -266,6 +266,15 @@ describe("selecting agents for teams", () => {
     // boss above lead above a: lead may join a's team never, c's yes; boss manages it already.
     expect(managerChoices(nested(), ["lead"]).map((t) => t.id)).toEqual(["w", "c", "cart"]);
     expect(managerChoices(nested(), ["boss"]).map((t) => t.id)).toEqual(["c", "cart"]);
+  });
+
+  it("offers no chat of another person's as a manager, and lets a choice with one in it join no team", () => {
+    const state = world((topics) => topics.map((t) => (t.id === "c" ? { ...t, shared: { by: "Ana", state: "linked" } } : t)));
+    expect(managerChoices(state, ["a"]).map((t) => t.id)).toEqual(["x", "cart", "b"]);
+    for (const action of ["team", "delete"] as const) {
+      expect(allAllow(state, ["a", "cart"], action)).toBe(true);
+      expect(allAllow(state, ["a", "c"], action)).toBe(false);
+    }
   });
 
   it("tells the chosen members and managers apart: a sub-manager leaves its team and keeps its own", () => {

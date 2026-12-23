@@ -73,6 +73,39 @@ extension AppModelTests {
         XCTAssertEqual(titles?.filter { $0.hasPrefix("recipes") }, ["recipes · Ana"])
     }
 
+    /// A live chat and an ended conversation of hers name her as the host that is away, in the same words, while
+    /// her Vendetta is out of reach; reachable, neither says it.
+    func testBothLiveAndEndedRowsSayTheSharerIsOffline() async throws {
+        let model = try await bothRecipes(ana: "unreachable")
+        await model.refreshHistory()
+        let live = await wait { model.feed("ts1").place.first?.down == true }
+        XCTAssertTrue(live)
+        let ended = try XCTUnwrap(model.history.first { $0.title == "Freezer soups" }).place
+        XCTAssertEqual(ended.first, PlacePart(kind: .host, text: "Ana offline", down: true))
+        XCTAssertEqual(model.feed("ts1").place, ended)
+        let linked = PlacePart.of(
+            sandbox: WireAgentSandbox(name: "recipes", state: .running), project: "recipes", shared: WireSharedFrom(by: "Ana", state: .linked))
+        XCTAssertNil(linked.first { $0.kind == .host })
+    }
+
+    /// One of another person's chats among the chosen turns Delete and the team actions off, and none of theirs is
+    /// offered as a manager.
+    func testAnothersChatIsNeitherDeletedNorInATeam() async throws {
+        let model = try await bothRecipes()
+        let hers = try XCTUnwrap(model.listing.topics["ts1"])
+        let own = try XCTUnwrap(model.listing.topics["t-coach"])
+        for action in ["team", "delete"] {
+            XCTAssertTrue([own].allow(action))
+            XCTAssertFalse([hers].allow(action))
+            XCTAssertFalse([own, hers].allow(action))
+        }
+        let asked = ChatsAsked(chats: model.listing.shown, query: "")
+        XCTAssertTrue(asked.agents().contains { $0.id == "ts1" })
+        let managers = asked.managers(of: ["t-coach"])
+        XCTAssertFalse(managers.isEmpty)
+        XCTAssertFalse(managers.contains { $0.shared != nil || $0.master || $0.id == "t-coach" })
+    }
+
     /// Its screen is its own: its chats and record, and no New agent while Ana's Vendetta is out of reach.
     func testASharedProjectsScreenIsItsOwn() async throws {
         let model = try await bothRecipes(ana: "unreachable")

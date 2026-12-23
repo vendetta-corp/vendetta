@@ -1,6 +1,7 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
 import { type ChatState, tree } from "./chatState";
 import { type AgentState, type Topic } from "./models";
+import { type ChatAction, allows } from "./sharing";
 import { teamMemberNames, teamMemberSpoken, teamOrder as teamPlaces, teamShortened } from "./rust";
 
 /** How many chats a manager's team has, wherever they are listed. */
@@ -13,6 +14,16 @@ export function teamSize(state: Pick<ChatState, "topics">, manager: string): num
 /** Agents can be selected; the Master, the root over every team, never. */
 export function selectable(topic: Topic | undefined): topic is Topic {
   return !!topic && !topic.master;
+}
+
+/** Whether every chosen chat takes an action: one that another person shares may leave it to them. */
+export function allAllow(state: Pick<ChatState, "topics">, chosen: Iterable<string>, action: ChatAction): boolean {
+  return [...chosen].every((id) => allows(state.topics[id]?.shared, action));
+}
+
+/** Agents that can manage others: never the Master, nor one of another person's. */
+export function canManage(topic: Topic): boolean {
+  return selectable(topic) && allows(topic.shared, "team");
 }
 
 /** A team as its manager's window lists it: who waits on the owner first, then who works, by name. */
@@ -60,8 +71,8 @@ export function teamStates(state: Pick<ChatState, "topics">, manager: string): r
 
 /**
  * Agents that can take the chosen chats into their team, in list order, managers
- * first: neither the Master, one of the chosen, one already managing every one
- * of them, nor one in a chosen chat's team at any depth, which would make a loop.
+ * first: neither the Master, another person's, one of the chosen, one already managing
+ * every one of them, nor one in a chosen chat's team at any depth, which would make a loop.
  */
 export function managerChoices(state: ChatState, chosen: Iterable<string>): Topic[] {
   const taken = new Set(chosen);
@@ -69,7 +80,7 @@ export function managerChoices(state: ChatState, chosen: Iterable<string>): Topi
   // A member of several managers is listed beneath each: once here.
   const listed = tree(state).sections.flatMap((section) => section.topics).filter((t) => !seen.has(t.id) && !!seen.add(t.id));
   const managesAll = (id: string) => [...taken].every((member) => state.topics[member]?.managers?.includes(id));
-  const choices = listed.filter((topic) => selectable(topic) && !taken.has(topic.id) && !managesAll(topic.id) && !above(state, topic.id).some((id) => taken.has(id)));
+  const choices = listed.filter((topic) => canManage(topic) && !taken.has(topic.id) && !managesAll(topic.id) && !above(state, topic.id).some((id) => taken.has(id)));
   return [...choices.filter((t) => t.manager), ...choices.filter((t) => !t.manager)];
 }
 

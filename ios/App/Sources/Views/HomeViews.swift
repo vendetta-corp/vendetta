@@ -952,10 +952,15 @@ struct ChatsAsked: Equatable {
     func agents(exited: Bool = true, but left: Set<String> = []) -> [Topic] {
         listing.tree(filter: query, exited: exited).sections.flatMap(\.topics).filter { !left.contains($0.id) }
     }
+
+    /// Those of them that can manage `members`: never the Master, another person's, one of them, or
+    /// one in their teams at any depth, which would make a cycle.
+    func managers(of members: [String], but left: [String] = []) -> [Topic] {
+        agents(but: listing.roll.beneath(members).union(members).union(left)).filter { !$0.master && $0.access.allows("team") }
+    }
 }
 
-/// Chooses the agent to manage the chosen ones: any but the Master, one of
-/// them, or one in their teams at any depth, which would make a cycle. The
+/// Chooses the agent to manage the chosen ones (`ChatsAsked.managers`). The
 /// one chosen becomes a manager if it is not one; a member becomes a sub-manager.
 struct ManagerPicker: View {
     @Environment(AppModel.self) private var model
@@ -971,7 +976,7 @@ struct ManagerPicker: View {
     var body: some View {
         let state = model.listing
         let (managers, others) = worked(ChatsAsked(chats: state.shown, query: query)) { asked in
-            let candidates = asked.agents(but: state.roll.beneath(members).union(members))
+            let candidates = asked.managers(of: members)
             return (candidates.filter(\.manager), candidates.filter { !$0.manager })
         }
         let searched = !query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -1089,7 +1094,7 @@ struct ManagersSheet: View {
         let picked = chosen ?? current
         let theirs = current.compactMap { state.topics[$0] }
         let others = worked(ChatsAsked(chats: state.shown, query: query)) {
-            $0.agents(but: state.roll.beneath([topic]).union([topic]).union(current)).filter { !$0.master }
+            $0.managers(of: [topic], but: current)
         }
         let searched = !query.trimmingCharacters(in: .whitespaces).isEmpty
         NavigationStack {

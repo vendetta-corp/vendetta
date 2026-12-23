@@ -2,7 +2,7 @@
 // the Overview and its Resume dialog offer and say. Ana shares recipes with this person, who has a
 // project of that name too.
 import { afterEach, expect, test } from "vitest";
-import { agentsSent, all, mock, openApp, poll, screen, showHistory, waitFor, within } from "../test/app";
+import { agentsSent, all, mock, openApp, poll, screen, showHistory, startSelecting, waitFor, within } from "../test/app";
 
 const open = (route?: string) => openApp(route, { width: 1280, height: 800, before: () => mock("/sharing?on") });
 afterEach(() => mock("/sharing?off"));
@@ -56,4 +56,37 @@ test("a shared ended card resumes at its sharer's, starts an agent there, and of
 test("a shared card starts no agent while its sharer is out of reach", async () => {
   const { user } = await openApp("#/p/dashboard/overview", { width: 1280, height: 800, before: async () => { await mock("/sharing?on"); await mock("/sharing/peer?name=ana&state=unreachable"); } });
   expect(await menu(user, card, "Freezer soups")).toEqual(["Resume", "Open project"]);
+});
+
+test("an ended conversation says its sharer is out of reach as a live one does, and stops saying so once they are back", async () => {
+  const { user } = await open();
+  await showHistory(user);
+  const says = (title: string) => row(title).querySelector(".place")?.textContent;
+  await waitFor(() => row("Freezer soups"));
+  // Boris is out of reach from the start; Ana is not.
+  expect(says("Trip notes")).toMatch(/^Boris offline · .*trip/);
+  expect(says("Book the hostel")).toMatch(/^Boris offline · .*trip/);
+  expect(row("Book the hostel").querySelector(".place__part.is-down")).toHaveTextContent("Boris offline");
+  expect(says("Freezer soups")).not.toContain("offline");
+  await mock("/sharing/peer?name=ana&state=unreachable");
+  await waitFor(() => expect(says("Freezer soups")).toMatch(/^Ana offline · .*recipes/));
+  await mock("/sharing/peer?name=ana&state=linked");
+  await waitFor(() => expect(says("Freezer soups")).not.toContain("offline"));
+});
+
+test("choosing one of another person's chats turns Delete and the team actions off for the whole choice", async () => {
+  const { user } = await open("#/");
+  await startSelecting(user);
+  const bar = within(screen.getByRole("toolbar", { name: "Selected agents" }));
+  const offered = () => ["New manager", "Add to manager…", "Delete"].map((name) => !bar.getByRole<HTMLButtonElement>("button", { name }).disabled);
+  await user.click(screen.getByRole("checkbox", { name: "Select Checkout copy" }));
+  expect(offered()).toEqual([true, true, true]);
+  await user.click(screen.getByRole("checkbox", { name: "Select Meal plan" }));
+  expect(offered()).toEqual([false, false, false]);
+  // Hers alone too, and one's own again as before.
+  await user.click(screen.getByRole("checkbox", { name: "Select Checkout copy" }));
+  expect(offered()).toEqual([false, false, false]);
+  await user.click(screen.getByRole("checkbox", { name: "Select Meal plan" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select Checkout copy" }));
+  expect(offered()).toEqual([true, true, true]);
 });
