@@ -26,6 +26,8 @@ if (typeof document !== "undefined") {
 }
 export const SANS = '"Inter Variable", sans-serif';
 export const MONO = '"JetBrains Mono", monospace';
+/** The ground: the app's dark, lit from above. */
+const STAGE = "radial-gradient(85% 75% at 50% 0%, color-mix(in oklab, var(--tone-ready) 26%, #0b0c10), #0b0c10 76%)";
 
 // MARK: Captures
 
@@ -321,7 +323,7 @@ export const Timeline: React.FC<{ shots: Shot[]; loop?: boolean }> = ({ shots, l
   const TAIL = 10;
   let at = 0;
   return (
-    <AbsoluteFill style={{ background: "var(--page)" }}>
+    <AbsoluteFill style={{ background: STAGE }}>
       {shots.map((shot, i) => {
         const from = Math.round(at * FPS);
         at += shot.dur;
@@ -332,7 +334,7 @@ export const Timeline: React.FC<{ shots: Shot[]; loop?: boolean }> = ({ shots, l
         );
       })}
       {loop && frame >= durationInFrames - TAIL && (
-        <AbsoluteFill style={{ background: "var(--page)", opacity: (frame - (durationInFrames - TAIL) + 1) / (TAIL + 1) }}>
+        <AbsoluteFill style={{ background: STAGE, opacity: (frame - (durationInFrames - TAIL) + 1) / (TAIL + 1) }}>
           <Freeze frame={0}>
             <ShotView shot={shots[0]} w={width} h={height} fresh={false} />
           </Freeze>

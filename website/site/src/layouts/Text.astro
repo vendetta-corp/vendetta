@@ -1,11 +1,12 @@
 ---
 // A page of words: headline, lead, and the text on one sheet, each heading left of its part.
 import Base from "./Base.astro";
-interface Props { title: string; description: string; h1: string; lead?: string; noindex?: boolean }
-const { title, description, h1, lead, noindex } = Astro.props;
+import type { Tone } from "../lib/looks";
+interface Props { title: string; description: string; h1: string; lead?: string; noindex?: boolean; tone?: Tone }
+const { title, description, h1, lead, noindex, tone } = Astro.props;
 ---
 <Base title={title} description={description} noindex={noindex}>
-  <div class="wrap">
+  <div class="wrap" data-tone={tone}>
     <div class="page-head">
       <h1 class="rise">{h1}</h1>
       {lead && <p class="lead rise" style="--i:1">{lead}</p>}

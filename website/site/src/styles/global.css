@@ -7,6 +7,7 @@
   --s-h1: clamp(2.5rem, 1.5rem + 4.2vw, 4.5rem);
   --s-h1-page: clamp(2.25rem, 1.75rem + 2.1vw, 3.25rem);
   --s-h2: clamp(1.625rem, 1.35rem + 1.2vw, 2.25rem);
+  --s-h2-page: clamp(1.375rem, 1.3rem + 0.35vw, 1.625rem);
   --s-h3: 1.1875rem;
   --s-lead: clamp(1.0625rem, 1rem + 0.3vw, 1.25rem);
   --s-body: 1.0625rem;
@@ -244,7 +245,7 @@ main {
   grid-template-columns: minmax(0, 1fr);
 }
 .sec-head h2 {
-  font-size: 1.5rem;
+  font-size: var(--s-h2-page);
 }
 .sec-text {
   margin-top: 10px;
@@ -268,9 +269,6 @@ main {
     grid-template-columns: minmax(0, 1fr);
     padding: 28px 20px;
   }
-  .sheet {
-    margin-inline: calc(-1 * var(--s-gutter) + 8px);
-  }
 }
 
 /* Words set as a page: each heading stands left of what it heads. */
@@ -286,8 +284,8 @@ main {
 }
 .prose > h2 {
   grid-column: 1;
-  font-size: 1.375rem;
-  line-height: 1.25;
+  font-size: var(--s-h2-page);
+  line-height: 1.2;
 }
 .prose > h2:not(:first-child) {
   margin-top: 40px;
@@ -504,6 +502,7 @@ main {
 .nav-links a {
   padding: 7px 12px;
   border-radius: var(--r-btn);
+  white-space: nowrap;
   transition: color 150ms ease-out, background-color 150ms ease-out;
 }
 .nav-links a:hover {
@@ -614,10 +613,16 @@ main {
     display: block;
   }
   .nav-in {
-    gap: 10px;
+    gap: 8px;
+  }
+  .nav .btn,
+  .nav-menu summary {
+    height: 44px;
   }
   .nav-mode {
-    margin-right: -4px;
+    width: 44px;
+    height: 44px;
+    margin-right: -8px;
   }
 }
 
@@ -662,7 +667,10 @@ main {
 }
 @media (max-width: 760px) {
   .footer li a {
-    padding: 8px 0;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
   }
 }
 
@@ -939,6 +947,11 @@ html.zoom-open body {
   font: 500 0.8125rem / 1 var(--font-body);
   cursor: pointer;
   transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.code-copy::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 .code.has-file .code-copy {
   top: 5px;
@@ -1229,7 +1242,7 @@ table.pairs tr:first-child td {
   align-items: center;
   gap: 14px;
   margin-bottom: 20px;
-  font-size: 1.5rem;
+  font-size: var(--s-h2-page);
 }
 .cards {
   display: grid;
@@ -1289,14 +1302,14 @@ table.pairs tr:first-child td {
   border: 1px solid var(--line-2);
   border-bottom: 0;
   border-radius: 9px 9px 0 0;
-  background: var(--terminal);
-  color: var(--terminal-ink);
+  background: light-dark(var(--card), var(--terminal));
+  color: light-dark(var(--ink), var(--terminal-ink));
   font: 400 0.8125rem / 1.6 var(--font-mono);
   overflow-wrap: anywhere;
 }
 .tile .mark .dim {
   margin-right: 8px;
-  color: var(--s-film-muted);
+  color: var(--tone-ink);
 }
 .tile .mark .cur {
   display: inline-block;
@@ -1336,7 +1349,7 @@ table.pairs tr:first-child td {
 }
 .related h2 {
   margin-bottom: 16px;
-  font-size: 1.25rem;
+  font-size: var(--s-h3);
 }
 .related ul {
   border: 1px solid var(--edge);

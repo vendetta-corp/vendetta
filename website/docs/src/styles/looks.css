@@ -34,10 +34,10 @@
   position: absolute;
   z-index: -1;
   inset: 0 0 -18px;
-  background: color-mix(in oklab, var(--page) 62%, transparent);
-  backdrop-filter: blur(18px) saturate(1.5);
-  -webkit-mask: linear-gradient(#000 62%, transparent);
-  mask: linear-gradient(#000 62%, transparent);
+  background: color-mix(in oklab, var(--page) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-mask: linear-gradient(#000 70%, transparent);
+  mask: linear-gradient(#000 70%, transparent);
   pointer-events: none;
 }
 /* With "On this page" in a bar under it, the two are one ground. */
@@ -49,15 +49,12 @@
   }
   :root[data-look="b"] mobile-starlight-toc summary {
     border: 0;
-    background: color-mix(in oklab, var(--page) 62%, transparent);
-    backdrop-filter: blur(18px) saturate(1.5);
+    background: color-mix(in oklab, var(--page) 90%, transparent);
+    backdrop-filter: blur(10px);
   }
 }
 :root[data-look="b"] .content-panel h1 {
   font-size: clamp(2.25rem, 1.7rem + 2vw, 3.125rem);
-}
-:root[data-look="b"] .sl-markdown-content h2 {
-  font-size: 1.75rem;
 }
 :root[data-look="b"] .vt-install {
   height: 38px;
@@ -75,11 +72,14 @@
 }
 :root[data-look="b"] .vt-index section::before {
   border-radius: 13px;
-  background: linear-gradient(color-mix(in oklab, var(--tone) 76%, #fff), var(--tone));
+  background: linear-gradient(
+    light-dark(var(--tone), color-mix(in oklab, var(--tone) 76%, #fff)),
+    light-dark(color-mix(in oklab, var(--tone) 35%, var(--tone-ink)), var(--tone))
+  );
   box-shadow: 0 8px 18px -8px var(--tone);
 }
 :root[data-look="b"] .vt-index section::after {
-  background: #fff;
+  background: var(--on-tone);
 }
 :root[data-look="b"] .starlight-aside {
   border-color: transparent;
@@ -90,6 +90,44 @@
 }
 :root[data-look="b"] .vt-code pre {
   padding: 18px 22px;
+}
+
+/* The front page: a card per group, lit in its colour, as on the site. */
+:root[data-look="b"]:has(.vt-index) .main-pane main {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+:root[data-look="b"]:has(.vt-index) .main-pane main {
+  --sl-content-pad-x: 8px;
+}
+:root[data-look="b"] .vt-index section {
+  grid-template-columns: 52px minmax(0, 1fr);
+  column-gap: 20px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-card);
+  padding: 30px 34px 32px;
+  background:
+    radial-gradient(520px 240px at 0% 0%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%),
+    radial-gradient(420px 180px at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 76%),
+    var(--card);
+  box-shadow: var(--lift);
+}
+:root[data-look="b"] .sl-markdown-content .vt-index section + section {
+  margin-top: 16px;
+}
+:root[data-look="b"] .vt-index section::before {
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+}
+:root[data-look="b"] .vt-index section::after {
+  width: 26px;
+  height: 26px;
+  margin: 13px;
+}
+:root[data-look="b"] .sl-markdown-content .vt-index h2 {
+  font-size: 1.5rem;
 }
 
 /* C, colour: the head stands on a field of the group's colour; no lines, no shadows. */
@@ -152,8 +190,11 @@
 }
 @media (max-width: 49.99rem) {
   :root[data-look="b"] {
-    --sl-nav-height: 60px;
+    --sl-nav-height: 64px;
     --r-card: 22px;
+  }
+  :root[data-look="b"] .vt-install {
+    height: 44px;
   }
   :root[data-look="b"] .main-frame::before,
   :root[data-look="b"]:has(.vt-index) .main-frame::before {
@@ -164,5 +205,26 @@
   }
   :root[data-look="c"] .content-panel:first-child {
     padding-block: 28px;
+  }
+  :root[data-look="b"] .vt-index section {
+    grid-template-columns: 44px minmax(0, 1fr);
+    column-gap: 14px;
+    padding: 22px 20px 16px;
+  }
+  :root[data-look="b"] .vt-index section::before {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+  }
+  :root[data-look="b"] .vt-index section::after {
+    width: 22px;
+    height: 22px;
+    margin: 11px;
+  }
+  :root[data-look="b"] .sl-markdown-content .vt-index h2 {
+    font-size: 1.25rem;
+  }
+  :root[data-look="b"] .sl-markdown-content .vt-index section + section {
+    margin-top: 10px;
   }
 }

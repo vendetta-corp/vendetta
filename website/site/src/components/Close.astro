@@ -33,6 +33,9 @@ const { title, text, code = INSTALL_COMMANDS, lang = "sh", file } = Astro.props;
     background: var(--card);
     box-shadow: var(--lift);
   }
+  :global(main:has(.page-head)) h2 {
+    font-size: clamp(1.625rem, 1.45rem + 0.8vw, 2rem);
+  }
   p {
     margin-top: 16px;
     color: var(--ink-2);

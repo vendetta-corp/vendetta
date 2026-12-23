@@ -247,6 +247,13 @@ const where: Record<string, string> = {
       if (!narrow.matches) show(panel.querySelector<HTMLElement>("li[data-shot]"));
       else if (fig) fig.hidden = false, fig.remove();
       narrow.addEventListener("change", () => { if (!narrow.matches && fig && !fig.isConnected) home!.append(fig); });
+      // Beside the main list the stage keeps up: the group in the middle of the screen shows on it, in its colour.
+      const reading = new IntersectionObserver((entries) => {
+        const here = entries.find((e) => e.isIntersecting)?.target;
+        if (!here || narrow.matches || here.querySelector("li.on") || panel.querySelector("li:hover, li:focus-visible")) return;
+        show(here.querySelector<HTMLElement>("li[data-shot]"));
+      }, { rootMargin: "-45% 0px -54% 0px" });
+      for (const tg of panel.querySelectorAll("[data-tg]")) reading.observe(tg);
     }
   }
 </script>
@@ -380,7 +387,7 @@ const where: Record<string, string> = {
   li small {
     grid-column: 2;
     margin-top: 6px;
-    font-size: 0.75rem;
+    font-size: var(--s-xs);
     line-height: 1.4;
     color: var(--ink-3);
   }

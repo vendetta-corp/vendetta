@@ -25,7 +25,7 @@ const thumb = (p: (typeof plugins)[number]) => {
 };
 ---
 <Base title="Plugins: Vendetta" description="Every plugin that ships with Vendetta: what it does, what it needs, and how to install it.">
-  <section class="page-head">
+  <section class="page-head" data-tone="think">
     <div class="wrap">
       <h1 class="rise">Plugins</h1>
       <p class="lead rise" style="--i:1">
@@ -120,6 +120,11 @@ const thumb = (p: (typeof plugins)[number]) => {
   }
   .jump a:hover {
     border-color: var(--line-2);
+  }
+  @media (max-width: 760px) {
+    .jump a {
+      height: 44px;
+    }
   }
   .jump :global(svg) {
     width: 16px;

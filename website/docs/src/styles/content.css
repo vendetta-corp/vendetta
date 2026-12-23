@@ -10,6 +10,12 @@
   margin-top: var(--vt-gap);
 }
 
+/* Words keep to a line's length; tables, code, and pictures take the column. */
+.sl-markdown-content > :is(p:not(:has(> img)), ul, ol),
+.sl-markdown-content :is(.vt-stage, .vt-tabpanel) > :is(p:not(:has(> img)), ul, ol) {
+  max-width: 40em;
+}
+
 /* Headings */
 .sl-markdown-content :is(h1, h2, h3, h4, h5, h6) {
   color: var(--ink);
@@ -252,6 +258,11 @@
   opacity: 0;
   transition: opacity 150ms ease-out, background-color 150ms ease-out;
 }
+.vt-copy::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
 .vt-code-title ~ .vt-copy {
   top: 6px;
 }
@@ -278,6 +289,7 @@
 /* Tables. One wider than its page scrolls in its own box, which is shaded on the side with more. */
 .vt-table {
   --more: light-dark(rgb(16 20 28 / 0.13), rgb(0 0 0 / 0.55));
+  container-type: inline-size;
   border: 1px solid var(--line);
   border-radius: var(--r-in);
   background:
@@ -326,35 +338,112 @@
   overflow-wrap: normal;
 }
 /* A long value breaks rather than push what follows it out of the page; a name stays whole. */
-.sl-markdown-content td:not(:first-child) code {
+.sl-markdown-content td code.vt-words {
+  white-space: normal;
+}
+.sl-markdown-content td:not(:first-child) code:not(.vt-nowrap) {
   overflow-wrap: anywhere;
   white-space: normal;
 }
-/* Five columns take the page's margins too, and keep most of the room for the last. */
-@media (min-width: 72rem) {
-  .sl-markdown-content .vt-table:has(th:nth-child(5)) {
-    margin-inline: calc(24px - var(--sl-content-pad-x));
+/* Rows and cells laid out as boxes take no paragraph gap. */
+.sl-markdown-content .vt-table :is(thead, tbody, tr, th, td) {
+  margin: 0;
+}
+/* A table of settings: what a key sets stands under its row, across the table. */
+.sl-markdown-content .vt-settings :is(table, thead, tbody) {
+  display: block;
+}
+.sl-markdown-content .vt-settings tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9.5rem 9.5rem;
+}
+.sl-markdown-content .vt-settings:has(th:nth-child(5)) tr {
+  grid-template-columns: minmax(0, 1fr) 9.5rem 9.5rem 5.5rem;
+}
+.sl-markdown-content .vt-settings tbody tr:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+.sl-markdown-content .vt-settings th:last-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sl-markdown-content .vt-settings td {
+  border: 0;
+  padding-bottom: 2px;
+}
+.sl-markdown-content .vt-settings td:last-child {
+  grid-column: 1 / -1;
+  padding-top: 0;
+  padding-bottom: 12px;
+}
+/* Four columns and more stand closer. */
+.sl-markdown-content .vt-table:not(.vt-settings):has(th:nth-child(4)) :is(th, td) {
+  padding-inline: 13px;
+}
+/* Six columns share the width: their names wrap. */
+.sl-markdown-content .vt-table:has(th:nth-child(6)) :is(th, td) {
+  padding-inline: 12px;
+}
+.sl-markdown-content .vt-table:has(th:nth-child(6)) th {
+  vertical-align: bottom;
+  white-space: normal;
+}
+/* In a narrow box a row is a block: the first cell names it and the rest follow, each with its column's name. */
+@container (max-width: 599px) {
+  .sl-markdown-content .vt-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .sl-markdown-content .vt-table:has(th:nth-child(5)) :is(table, td code) {
-    font-size: 14px;
+  .sl-markdown-content .vt-table :is(table, tbody, td) {
+    display: block;
   }
-  .sl-markdown-content .vt-table:has(th:nth-child(5)) td code {
-    font-size: 12.5px;
+  .sl-markdown-content .vt-table tbody tr,
+  .sl-markdown-content .vt-settings tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    padding: 14px 16px 15px;
+    border-bottom: 1px solid var(--line);
+  }
+  .sl-markdown-content .vt-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .sl-markdown-content .vt-table td,
+  .sl-markdown-content .vt-settings td {
+    flex: 0 0 100%;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+  }
+  .sl-markdown-content .vt-table td:first-child {
+    font-weight: 600;
+  }
+  .sl-markdown-content .vt-table td code:not(.vt-nowrap) {
+    overflow-wrap: anywhere;
     white-space: normal;
   }
-  .sl-markdown-content .vt-table:has(th:nth-child(5)) :is(th, td) {
-    padding-inline: 12px;
+  .sl-markdown-content .vt-table td:empty {
+    display: none;
   }
-  .sl-markdown-content .vt-table:has(th:nth-child(5)) :is(th, td):last-child {
-    width: 40%;
+  .sl-markdown-content .vt-table td[data-label]::before {
+    content: attr(data-label) "\2002";
+    color: var(--ink-3);
+    font-size: 13.5px;
   }
-  .sl-markdown-content .vt-table th:nth-child(3):not(:last-child) {
-    width: 92px;
+  /* A setting's row: its name, what it sets, then its type, default, and sharing on one line. */
+  .sl-markdown-content .vt-settings td:nth-child(n + 2):not(:last-child) {
+    flex: 0 1 auto;
+    order: 2;
+    font-size: 14px;
   }
-}
-@media (max-width: 50rem) {
-  .sl-markdown-content table {
-    min-width: 560px;
+  .sl-markdown-content .vt-settings td:is(:nth-child(2), :last-child)::before {
+    content: none;
   }
 }
 
@@ -640,9 +729,28 @@
 .sl-markdown-content .vt-index li {
   margin: 0;
 }
-@media (max-width: 40rem) {
+.sl-markdown-content .vt-index li a {
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: color 150ms ease-out;
+}
+.sl-markdown-content .vt-index li a:hover {
+  color: var(--tone-ink);
+}
+@media (max-width: 49.99rem) {
   .vt-index section > ul {
     grid-column: 1 / -1;
+  }
+  .sl-markdown-content .vt-index ul {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 0 18px;
+    margin-top: 8px;
+  }
+  .sl-markdown-content .vt-index li a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    line-height: 1.3;
   }
 }
 

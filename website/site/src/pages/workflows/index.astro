@@ -11,7 +11,7 @@ const starts = (w: (typeof workflows)[number]) =>
   w.agents.length > 0 ? `Starts ${w.agents.map((a) => a.name).join(", ")}` : w.roles.length > 0 ? `Adds ${w.roles.map((r) => r.name).join(", ")}` : "Instructions only";
 ---
 <Base title="Workflows: Vendetta" description="Workflows tell your agents how to work: by role, with team settings, and agents and schedules of their own. Install one with a command.">
-  <section class="page-head">
+  <section class="page-head" data-tone="agent">
     <div class="wrap">
       <h1 class="rise">Workflows</h1>
       <p class="lead rise" style="--i:1">

@@ -284,8 +284,28 @@ site-search button[data-open-modal] svg {
 }
 
 @media (max-width: 49.99rem) {
+  :root,
+  :root[data-theme="light"] {
+    --sl-menu-button-size: 44px;
+  }
   .vt-nav .vt-mode {
     display: none;
+  }
+  .vt-logo,
+  .vt-docs {
+    min-height: 44px;
+    align-content: center;
+  }
+  .vt-install,
+  site-search button[data-open-modal] {
+    height: 44px;
+  }
+  site-search button[data-open-modal] {
+    width: 44px;
+  }
+  .sidebar-content a,
+  .sidebar-content a.large {
+    min-height: 44px;
   }
 }
 @media (min-width: 50rem) {
@@ -335,7 +355,14 @@ site-search button[data-open-modal] svg {
   background: var(--card) !important;
   color: var(--ink) !important;
   box-shadow: none !important;
-  padding: 8px !important;
+  padding: 0 !important;
+  display: grid;
+  place-items: center;
+}
+@media (min-width: 50rem) {
+  .sl-menu-button {
+    display: none;
+  }
 }
 .sl-menu-button:has(~ :popover-open) {
   background: var(--fill) !important;
@@ -412,7 +439,7 @@ site-search button[data-open-modal] svg {
 .sidebar-content a[aria-current="page"],
 .sidebar-content a[aria-current="page"]:hover {
   background: color-mix(in oklab, var(--tone) 15%, transparent);
-  color: var(--tone-ink);
+  color: color-mix(in oklab, var(--tone-ink) 72%, var(--ink));
   font-weight: 600;
 }
 .sidebar-content a:focus-visible,
@@ -599,6 +626,9 @@ site-search button[data-open-modal] svg {
     width: auto;
     max-width: none;
   }
+  [data-has-sidebar]:not([data-has-toc]) .main-pane {
+    margin-inline-end: var(--vt-toc-width);
+  }
 }
 @media (min-width: 72rem) and (max-width: 1159px) {
   .right-sidebar-container {
@@ -658,13 +688,19 @@ mobile-starlight-toc .display-current {
   color: var(--ink-2);
 }
 mobile-starlight-toc .dropdown {
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--card);
+  margin: 6px 8px 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-card);
+  padding: 6px;
+  background: var(--float);
   box-shadow: var(--shadow-card);
 }
 mobile-starlight-toc .dropdown a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   border-top: 0;
+  border-radius: var(--r-in);
   color: var(--ink-2);
   font-size: 15px;
 }

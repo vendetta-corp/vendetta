@@ -9,7 +9,7 @@
   --s-section: clamp(80px, 10vw, 144px);
 }
 :root[data-look="b"] :is(h1, h2) > span:first-child:not(.ic):not(:only-child) {
-  color: var(--ink-3);
+  color: color-mix(in oklab, var(--ink-3) 58%, var(--tone-ink));
 }
 :root[data-look="b"] .hero {
   margin-top: calc(-1 * var(--s-nav));
@@ -26,8 +26,31 @@
 :root[data-look="b"] .hero .map {
   text-align: left;
 }
-/* A page's head stands in a wash of its own colour, up behind the nav. */
+/* Each part stands in a wash of its own colour, from one side and then the other. */
+:root[data-look="b"] .part {
+  --from: 6%;
+  position: relative;
+}
+:root[data-look="b"] .part:nth-of-type(even) {
+  --from: 94%;
+}
+:root[data-look="b"] .part::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: calc(-0.7 * var(--s-section));
+  width: 100vw;
+  height: calc(100% + 1.4 * var(--s-section));
+  max-height: 1100px;
+  transform: translateX(-50%);
+  background: radial-gradient(52% 50% at var(--from) 42%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%);
+  pointer-events: none;
+}
+/* A page's head stands in a wash of its own colour, up behind the nav; one with none, in the front page's. */
 :root[data-look="b"] .page-head {
+  --wash-a: var(--tone-live);
+  --wash-b: var(--tone-ready);
   position: relative;
   padding-top: clamp(48px, 6vw, 92px);
 }
@@ -41,8 +64,12 @@
   height: 620px;
   transform: translateX(-50%);
   background:
-    radial-gradient(52% 78% at 10% 0%, color-mix(in oklab, var(--tone) 30%, transparent), transparent 74%),
-    radial-gradient(46% 66% at 96% 6%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 74%);
+    radial-gradient(52% 78% at 10% 0%, color-mix(in oklab, var(--wash-a) 28%, transparent), transparent 74%),
+    radial-gradient(46% 70% at 96% 4%, color-mix(in oklab, var(--wash-b) 22%, transparent), transparent 74%);
+}
+:root[data-look="b"] :is([data-tone] .page-head, .page-head[data-tone]) {
+  --wash-a: var(--tone);
+  --wash-b: var(--tone);
 }
 :root[data-look="b"] .nav,
 :root[data-look="b"] .nav.scrolled {
@@ -56,10 +83,10 @@
   position: absolute;
   z-index: -1;
   inset: 0 0 -18px;
-  background: color-mix(in oklab, var(--page) 62%, transparent);
-  backdrop-filter: blur(18px) saturate(1.5);
-  -webkit-mask: linear-gradient(#000 62%, transparent);
-  mask: linear-gradient(#000 62%, transparent);
+  background: color-mix(in oklab, var(--page) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-mask: linear-gradient(#000 70%, transparent);
+  mask: linear-gradient(#000 70%, transparent);
   pointer-events: none;
 }
 :root[data-look="b"] .nav-in {
@@ -68,6 +95,7 @@
 :root[data-look="b"] .nav-links {
   position: absolute;
   left: 50%;
+  width: max-content;
   transform: translateX(-50%);
   padding: 4px;
   border: 1px solid var(--edge);
@@ -78,9 +106,12 @@
 }
 :root[data-look="b"] .ic {
   border-radius: 12px;
-  background: linear-gradient(color-mix(in oklab, var(--tone) 76%, #fff), var(--tone));
+  background: linear-gradient(
+    light-dark(var(--tone), color-mix(in oklab, var(--tone) 76%, #fff)),
+    light-dark(color-mix(in oklab, var(--tone) 35%, var(--tone-ink)), var(--tone))
+  );
   box-shadow: 0 8px 18px -8px var(--tone);
-  color: #fff;
+  color: var(--on-tone);
 }
 :root[data-look="b"] .page-head .ic {
   width: 56px;
@@ -97,6 +128,56 @@
     radial-gradient(90% 80% at 0% 0%, color-mix(in oklab, var(--tone) 34%, var(--card)), transparent 75%),
     radial-gradient(90% 90% at 100% 100%, color-mix(in oklab, var(--tone) 14%, var(--card)), transparent 80%),
     var(--tint);
+}
+:root[data-look="b"] .tg {
+  padding: 32px 34px 24px;
+  background:
+    radial-gradient(520px 260px at 0% 0%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%),
+    radial-gradient(420px 200px at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 76%),
+    var(--card);
+}
+:root[data-look="b"] .tg-head {
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+:root[data-look="b"] .tg .ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+}
+:root[data-look="b"] .tg .ic svg {
+  width: 26px;
+  height: 26px;
+}
+:root[data-look="b"] .tg h3 {
+  font-size: 1.5rem;
+  letter-spacing: -0.024em;
+  line-height: 1.2;
+}
+:root[data-look="b"] .tg .blurb {
+  margin-top: 3px;
+  font-size: 1rem;
+}
+:root[data-look="b"] .tg li {
+  padding: 14px 16px 16px 14px;
+}
+:root[data-look="b"] .tg li b {
+  font-size: 1.0625rem;
+  letter-spacing: -0.014em;
+}
+:root[data-look="b"] .tg li.on {
+  background: color-mix(in oklab, var(--tone) 13%, transparent);
+  box-shadow: none;
+}
+/* The page closes in the light it opened with. */
+:root[data-look="b"] .close-in {
+  border-color: transparent;
+  background:
+    radial-gradient(60% 90% at 0% 0%, color-mix(in oklab, var(--tone-live) 26%, transparent), transparent 74%),
+    radial-gradient(66% 100% at 100% 0%, color-mix(in oklab, var(--tone-ready) 32%, transparent), transparent 74%),
+    radial-gradient(60% 70% at 46% 116%, color-mix(in oklab, var(--tone-ask) 26%, transparent), transparent 76%),
+    var(--card);
 }
 :root[data-look="b"] .btn {
   height: 48px;
@@ -235,14 +316,19 @@
   :root[data-look="b"] .hero {
     background:
       radial-gradient(120% 42% at 0% 0%, color-mix(in oklab, var(--tone-live) 26%, transparent), transparent 76%),
-      radial-gradient(120% 46% at 100% 2%, color-mix(in oklab, var(--tone-ready) 34%, transparent), transparent 76%),
-      radial-gradient(110% 30% at 50% 74%, color-mix(in oklab, var(--tone-ask) 20%, transparent), transparent 78%);
+      radial-gradient(120% 46% at 100% 2%, color-mix(in oklab, var(--tone-ready) 34%, transparent), transparent 76%);
   }
   :root[data-look="b"] .page-head::before {
     height: 520px;
     background:
-      radial-gradient(130% 78% at 0% 0%, color-mix(in oklab, var(--tone) 32%, transparent), transparent 76%),
-      radial-gradient(90% 60% at 100% 10%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 76%);
+      radial-gradient(130% 78% at 0% 0%, color-mix(in oklab, var(--wash-a) 30%, transparent), transparent 76%),
+      radial-gradient(110% 66% at 100% 6%, color-mix(in oklab, var(--wash-b) 22%, transparent), transparent 76%);
+  }
+  :root[data-look="b"] .part::before {
+    background: radial-gradient(120% 44% at var(--from) 40%, color-mix(in oklab, var(--tone) 20%, transparent), transparent 78%);
+  }
+  :root[data-look="b"] .nav .btn {
+    height: 44px;
   }
   :root[data-look="c"] .nav-menu summary {
     border-color: rgb(255 255 255 / 0.4);
@@ -254,5 +340,26 @@
   }
   :root[data-look="b"] {
     --r-card: 22px;
+  }
+}
+@media (max-width: 860px) {
+  :root[data-look="b"] .tg {
+    padding: 8px 16px;
+  }
+  :root[data-look="b"] .tg-head {
+    gap: 14px;
+    margin: 0;
+  }
+  :root[data-look="b"] .tg .ic {
+    width: 40px;
+    height: 40px;
+    border-radius: 13px;
+  }
+  :root[data-look="b"] .tg .ic svg {
+    width: 21px;
+    height: 21px;
+  }
+  :root[data-look="b"] .tg h3 {
+    font-size: 1.1875rem;
   }
 }
