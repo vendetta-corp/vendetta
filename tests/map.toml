@@ -1107,7 +1107,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_owner_note.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/**", "integrations/skills/vendetta/**"]
+paths = ["plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/**", "integrations/skills/vendetta/**", "plugins/tools/**"]
 before = ["itest"]
 needs = "claude"
 
