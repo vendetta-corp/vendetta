@@ -53,7 +53,7 @@ impl Brain {
         }
         let agent = self.focused(call)?;
         match action {
-            Action::Send(text) => self.link.prompt(&agent.id, &text),
+            Action::Send(text) => self.link.prompt(&agent, &text),
             Action::Stop => {
                 ensure!(agent.state == "running", "it is not running");
                 self.link.interrupt(&agent.id)

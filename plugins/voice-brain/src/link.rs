@@ -56,7 +56,7 @@ pub(crate) trait Link: Send + Sync {
     /// The agent's context, as [`View`] holds it.
     fn read(&self, agent: &Agent) -> Result<View>;
     /// Sends `text` to the agent as Voice's; an error says why not.
-    fn prompt(&self, id: &str, text: &str) -> Result<()>;
+    fn prompt(&self, agent: &Agent, text: &str) -> Result<()>;
     fn interrupt(&self, id: &str) -> Result<()>;
     /// The open question, read fresh.
     fn question(&self, id: &str) -> Result<Option<Asked>>;
@@ -78,6 +78,7 @@ pub(crate) trait Link: Send + Sync {
 
 /// The worker, over three connections: reads and actions, a provider's
 /// `say` (which must never wait behind a slow read), and the other peer calls.
+/// A prompt takes one more ([`Link::prompt`]).
 pub(crate) struct Worker {
     reads: Client,
     say: Client,
@@ -221,10 +222,19 @@ impl Link for Worker {
         })
     }
 
-    fn prompt(&self, id: &str, text: &str) -> Result<()> {
-        let answer = self.reads.call(
+    /// On a connection of its own, by the agent's handle there: the worker may
+    /// hold a message for a sandbox's link, and answers a connection's calls in
+    /// turn.
+    fn prompt(&self, agent: &Agent, text: &str) -> Result<()> {
+        let own = self.reads.open_sibling()?.context("no connection")?;
+        let agents = own.request(&ListAgents {})?.agents;
+        let here = agents
+            .into_iter()
+            .find(|one| one.process_key == agent.process_key)
+            .context("the agent is gone")?;
+        let answer = own.call(
             "plugin_prompt",
-            json!({"id": id, "text": text, "label": "Voice"}),
+            json!({"id": here.id, "text": text, "label": "Voice"}),
         )?;
         refused(&answer)
     }
@@ -310,6 +320,53 @@ impl Link for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io::BufReader, os::unix::net::UnixListener, sync::mpsc::channel, thread};
+    use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
+
+    /// The worker never answers the message, as one held for a sandbox's next
+    /// link, nor any later call of its connection.
+    #[test]
+    fn a_message_the_worker_holds_keeps_no_read_waiting() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (held, holds) = channel();
+        thread::spawn(move || {
+            for (connection, stream) in listener.incoming().flatten().enumerate() {
+                let held = held.clone();
+                thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    while let Ok(Some(Frame::Request { id, method, params })) =
+                        read_frame(&mut reader)
+                    {
+                        let result = Some(match method.as_str() {
+                            "hello" => json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"}),
+                            // Each connection's handles are its own.
+                            "list_agents" => json!({"agents": [{"id": format!("{connection}-a"),
+                                "provider": "claude", "pid": 7, "process_key": "p1"}]}),
+                            _ => {
+                                held.send((method, params["id"].clone(), reader)).unwrap();
+                                return;
+                            }
+                        });
+                        let error = None;
+                        write_frame(&mut writer, &Frame::Response { id, result, error }).unwrap();
+                    }
+                });
+            }
+        });
+        let worker = Worker::connect(&path).unwrap();
+        let agent = worker.agents().unwrap().remove(0);
+        thread::scope(|scope| {
+            let asking = scope.spawn(|| worker.prompt(&agent, "hi"));
+            let (method, id, connection) = holds.recv().unwrap();
+            assert_eq!(method, "plugin_prompt");
+            assert_ne!(id, json!(worker.agents().unwrap()[0].id));
+            drop(connection);
+            asking.join().unwrap().unwrap_err();
+        });
+    }
 
     #[test]
     fn a_refusal_is_said_in_words() {
