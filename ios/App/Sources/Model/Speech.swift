@@ -39,7 +39,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// it arrives with the whole reading's estimated length; true once every
     /// piece arrived. Nil without a voice service.
     @ObservationIgnored var narrate: ((String, @escaping @MainActor (Data, TimeInterval?) -> Void) async -> Bool)?
-    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
+    /// The phone's voice; tests put a silent one here.
+    @ObservationIgnored var synthesizer = AVSpeechSynthesizer() {
+        didSet { synthesizer.delegate = self }
+    }
+    /// What the phone's voice reads now: one it was stopped for may still report its end.
+    @ObservationIgnored private var utterance: AVSpeechUtterance?
     /// The server's reading, one player per piece in order, as they arrive.
     @ObservationIgnored private var players: [AVAudioPlayer] = []
     @ObservationIgnored private var pieces: [Data] = []
@@ -200,6 +205,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         paused = false
         progress = 0
         duration = nil
+        self.utterance = utterance
         synthesizer.speak(utterance)
     }
 
@@ -267,6 +273,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         players = []
         pieces = []
         timeline = ReadTimeline()
+        utterance = nil
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         SoundFocus.release(self)
         if wasSpeaking { finished(notify: notify) }
@@ -358,8 +365,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let ended = ObjectIdentifier(utterance)
         Task { @MainActor in
-            guard self.current != nil, self.players.isEmpty, !synthesizer.isSpeaking else { return }
+            guard self.current != nil, let reading = self.utterance, ObjectIdentifier(reading) == ended else { return }
+            self.utterance = nil
             self.current = nil
             self.progress = 0
             self.finished(notify: true)

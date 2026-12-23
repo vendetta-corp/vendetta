@@ -140,6 +140,12 @@ extension AppModelTests {
         XCTAssertTrue(front)
     }
 
+    /// The phone's voice, reading nothing aloud and never done by itself: a simulator's may end at once.
+    private final class SilentVoice: AVSpeechSynthesizer {
+        var asked: [String] = []
+        override func speak(_ utterance: AVSpeechUtterance) { asked.append(utterance.speechString) }
+    }
+
     /// A reading a call stops is read again once the call has ended, not as the owner opens the app
     /// during it; one that stops with the headphones is read again at once.
     func testAReadingTheCallStoppedIsReadAfterIt() async throws {
@@ -165,9 +171,15 @@ extension AppModelTests {
         let again = await wait { voice.read.count == first.count + 1 && model.speaker.speaking }
         XCTAssertTrue(again, "read again on the speaker")
         // A player that fails with no call about: the phone's voice reads on, and the line is not muted.
+        let phone = SilentVoice()
+        model.speaker.synthesizer = phone
         free = true
         model.speaker.refused()
-        try await Task.sleep(for: .milliseconds(100))
+        let on = await wait { phone.asked.count == 1 }
+        XCTAssertTrue(on)
+        // The end of something it read before is not this reading's.
+        model.speaker.speechSynthesizer(phone, didFinish: AVSpeechUtterance(string: "Before."))
+        try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(voice.phase, .speaking)
         XCTAssertTrue(model.speaker.speaking)
         XCTAssertFalse(model.speaker.seekable)
