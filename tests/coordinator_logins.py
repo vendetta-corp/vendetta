@@ -395,18 +395,18 @@ codex_auth = "{codex_auth}"
 codex = "{no_refresh}"
 codex_upstream = "http://127.0.0.1:{ports['chatgpt']}"
 '''
+        # Named also where there is none: left out, the proxy looks in the desktop's keyring, the owner's.
+        agy_auth = temp / 'c/agy/antigravity-oauth-token'
+        coordinator_toml += f'agy_auth = "{agy_auth}"\nagy = "{no_refresh}"\n'
         if 'agy' in harnesses:
             # Only in agy's namespace: the worker writes the placeholder into agy's token file.
-            agy_auth = temp / 'c/agy/antigravity-oauth-token'
             agy_auth.parent.mkdir(parents=True)
             agy_auth.write_text(json.dumps({'auth_method': 'consumer', 'token': {
                 'access_token': AGY_TOKEN, 'token_type': 'Bearer', 'refresh_token': 'SYNTHETIC-refresh',
                 'expiry': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 8 * 3600))}}))
             agy_auth.chmod(0o600)
             origin = f'http://127.0.0.1:{ports["google"]}'
-            coordinator_toml += f'''agy_auth = "{agy_auth}"
-agy = "{no_refresh}"
-agy_upstream = "{origin}"
+            coordinator_toml += f'''agy_upstream = "{origin}"
 agy_userinfo_upstream = "{origin}"
 '''
         (temp / 'c/config/vendetta/coordinator.toml').write_text(coordinator_toml)
