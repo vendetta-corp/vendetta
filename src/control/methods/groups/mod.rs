@@ -3,6 +3,8 @@
 //! recorded, synced, before its prompt is submitted, and submitted once.
 
 mod stops;
+#[cfg(test)]
+mod tests;
 mod turns;
 
 use super::{
