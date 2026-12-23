@@ -608,6 +608,7 @@ pub fn confirm(
         ConfirmTiming {
             typing_lock,
             wait: TYPED_WAIT,
+            unsent: UNSENT_GRACE,
             poll: POLL,
         },
     )
@@ -616,6 +617,8 @@ pub fn confirm(
 struct ConfirmTiming<'a> {
     typing_lock: Option<&'a TypingLock>,
     wait: Duration,
+    /// How long it stands in the prompt before it is submitted once more.
+    unsent: Duration,
     poll: Duration,
 }
 
@@ -630,6 +633,7 @@ fn confirm_with(
     let ConfirmTiming {
         typing_lock,
         wait,
+        unsent,
         poll,
     } = timing;
     let command = text.trim_start().starts_with('/');
@@ -672,7 +676,7 @@ fn confirm_with(
             Typed::InPrompt => {
                 let since = *unsent_since.get_or_insert_with(Instant::now);
                 if !entered
-                    && since.elapsed() >= UNSENT_GRACE
+                    && since.elapsed() >= unsent
                     && !typing_lock.is_some_and(TypingLock::preempted)
                 {
                     reenter().map_err(unknown)?;
@@ -793,7 +797,8 @@ mod tests {
                 enter,
                 ConfirmTiming {
                     typing_lock: None,
-                    wait: UNSENT_GRACE + Duration::from_millis(200),
+                    wait: Duration::from_millis(100),
+                    unsent: Duration::from_millis(20),
                     poll: Duration::from_millis(1),
                 },
             )
@@ -1108,6 +1113,7 @@ mod tests {
                         ConfirmTiming {
                             typing_lock: Some(&_lock),
                             wait: Duration::from_secs(30),
+                            unsent: UNSENT_GRACE,
                             poll: Duration::from_millis(2),
                         },
                     );
