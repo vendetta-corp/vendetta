@@ -370,22 +370,26 @@ pub fn place_from_files(top: &Path, branch: Option<String>) -> Result<Place> {
     })
 }
 
-/// The repo's `origin` remote's URL, from its config file alone.
-pub fn origin_url(common: &Path) -> Option<String> {
+/// The web page of the repo's `origin` remote, from its config file alone;
+/// empty for a remote with none, as a folder.
+pub fn origin_page(common: &Path) -> Option<String> {
     let (ok, out) = run(
         None,
         &[
             "config",
             "--file",
             &common.join("config").to_string_lossy(),
-            "--get",
+            "--get-all",
             "remote.origin.url",
         ],
         None,
     )
     .ok()?;
-    ok.then(|| text(out).trim().to_owned())
-        .filter(|url| !url.is_empty())
+    // The URL git fetches from, where it has several: the first after the last
+    // empty one, which clears those before it.
+    let out = ok.then(|| text(out))?;
+    let url = out.lines().rev().take_while(|url| !url.is_empty()).last();
+    url.map(|url| web_base(url).unwrap_or_default())
 }
 
 /// The branch `origin/HEAD` names in the repo, read from the ref's file.
@@ -1270,6 +1274,29 @@ mod tests {
         );
         assert_eq!(web_base("/srv/repos/app"), None);
         assert_eq!(web_base("https://h/../x"), None);
+    }
+
+    #[test]
+    fn a_changes_remote_is_its_origins_page_without_user_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = |url: &str| {
+            let text = format!("[remote \"origin\"]\n\turl = {url}\n");
+            std::fs::write(dir.path().join("config"), text).unwrap();
+            origin_page(dir.path())
+        };
+        let page = config("https://me:pw@git.example.dev/me/app.git").unwrap();
+        assert_eq!(page, "https://git.example.dev/me/app");
+        // Read again from a change's record.
+        assert_eq!(web_base(&page), Some(page));
+        assert_eq!(config("http://me:pw@h.dev/me/app").as_deref(), Some(""));
+        // Another to push to as well: git fetches from the first.
+        let two = config("https://h.dev/me/app\n\turl = https://h.dev/mirror/app");
+        assert_eq!(two.as_deref(), Some("https://h.dev/me/app"));
+        // An empty one clears those before it.
+        let new = config("https://h.dev/me/old\n\turl =\n\turl = https://h.dev/me/new");
+        assert_eq!(new.as_deref(), Some("https://h.dev/me/new"));
+        std::fs::write(dir.path().join("config"), "").unwrap();
+        assert_eq!(origin_page(dir.path()), None);
     }
 
     #[test]

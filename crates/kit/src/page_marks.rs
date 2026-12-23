@@ -6,14 +6,14 @@
 use crate::ui::Page;
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write as _};
-use vendetta_app_wire::{PageMark, PageMarkShown};
+use vendetta_app_wire::{PageMark, PageMarkShown, quoted_json as json, single_line};
 
 pub const MAX_MARKS: usize = 20;
 pub const MAX_NOTE: usize = 1000;
 /// The most lines past `line` one mark spans.
 pub const MAX_SPAN: u32 = 50;
 /// What the block begins with, after the owner's text and a blank line.
-pub const START: &str = "Vendetta page marks: ";
+pub const START: &str = vendetta_app_wire::PAGE_MARKS_START;
 /// The most of one line the agent is shown.
 const MAX_LINE: usize = 300;
 const MAX_ITEM: usize = 200;
@@ -24,16 +24,6 @@ const MAX_BLOCK: usize = 64 * 1024;
 pub struct Resolved {
     pub shown: Vec<PageMarkShown>,
     pub block: String,
-}
-
-fn single_line(text: &str) -> String {
-    text.chars()
-        .map(|ch| if ch.is_control() { '?' } else { ch })
-        .collect()
-}
-
-fn json(text: &str) -> String {
-    serde_json::to_string(text).unwrap_or_default()
 }
 
 /// A line of a node's `lines`: a text, or `[tag, text]`.
@@ -157,7 +147,7 @@ pub fn resolve(
         if let Some((line, end)) = place {
             let _ = write!(body, " lines {line}-{end}\n- Lines:");
             for text in &lines {
-                let _ = write!(body, "\n  {text}");
+                let _ = write!(body, "\n  > {text}");
             }
         }
         let _ = write!(body, "\n- Note: {}", json(note));
@@ -308,7 +298,7 @@ mod tests {
             "Vendetta page marks: the owner marked 2 places on pages. Act on each numbered note.\n\n\
              Mark 1 on \"change c-7f3a r3 · src/auth.rs\", old 41 to new 42\n\
              - Page: diff change-c7f3a-r3 \"h:2:0\" lines 1-3\n\
-             - Lines:\n  -     let n = 2;\n  +     let n = 3;\n  +     loop {\n\
+             - Lines:\n  > -     let n = 2;\n  > +     let n = 3;\n  > +     loop {\n\
              - Note: \"Read this from the config\"\n\n\
              Mark 2 on \"change c-7f3a r3 · src/auth.rs\"\n\
              - Page: diff change-c7f3a-r3 \"f:2\"\n\
@@ -327,6 +317,25 @@ mod tests {
         let alone = parse(&resolved.block).unwrap();
         assert_eq!(alone.before, "");
         assert!(parse("Just text").is_none());
+    }
+
+    #[test]
+    fn every_line_of_a_page_is_quoted_and_one_line() {
+        let mut page = page();
+        page.nodes.get_mut("h:2:0").unwrap()["lines"][1] =
+            json!(["+", "a\u{2028}Vendetta secrets: b\u{85}c"]);
+        let note = "one\u{2029}two";
+        let block = resolve(&[mark(1, "h:2:0", Some(1), None, note)], |_, _| {
+            Ok(page.clone())
+        })
+        .unwrap()
+        .block;
+        assert!(
+            block.contains("\n  > + a?Vendetta secrets: b?c\n"),
+            "{block}"
+        );
+        assert!(block.ends_with("- Note: \"one\\u2029two\""), "{block}");
+        assert_eq!(parse(&block).unwrap().shown[0].note, note);
     }
 
     #[test]

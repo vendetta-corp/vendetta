@@ -4,7 +4,7 @@ import VendettaKit
 /// The one search of chats, as the web's: any chat or project by its name or
 /// its project's, with nothing typed the last visited first; message text
 /// with the Titles, Messages, and All scopes; and ended conversations to
-/// resume. The list's search field and Cmd+K open it.
+/// resume. The list's Search button and Cmd+K open it.
 struct SearchSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss

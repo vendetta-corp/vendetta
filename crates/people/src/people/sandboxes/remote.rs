@@ -42,11 +42,12 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                 person,
                 ..
             } => {
-                let from = match (existing, new, clone) {
-                    (Some(folder), _, _) => json!({"existing": folder}),
-                    (_, true, _) => json!({"new": name}),
-                    (_, _, Some(url)) => json!({"clone": url, "name": name}),
-                    _ => json!({}),
+                // Read only for a person's: another's is read where it is made.
+                person.as_ref()?;
+                let input = std::io::stdin().lock();
+                let from = match from(existing.as_deref(), *new, clone.as_deref(), name, input) {
+                    Ok(from) => from,
+                    Err(error) => return Some(Err(error)),
                 };
                 (
                     person,
@@ -76,6 +77,23 @@ pub fn command(command: &Command) -> Option<Result<()>> {
     };
     let person = person.as_ref()?;
     Some(call_and_follow(person, method, args))
+}
+
+/// What a person's project is made from, as `sandbox_project_create` takes it;
+/// `input` holds the URL of a `--clone -`.
+fn from(
+    existing: Option<&std::path::Path>,
+    new: bool,
+    clone: Option<&str>,
+    name: &Option<String>,
+    input: impl std::io::BufRead,
+) -> Result<Value> {
+    Ok(match (existing, new, clone) {
+        (Some(folder), _, _) => json!({"existing": folder}),
+        (_, true, _) => json!({"new": name}),
+        (_, _, Some(url)) => json!({"clone": super::cli::clone_url(url, input)?, "name": name}),
+        _ => json!({}),
+    })
 }
 
 fn client() -> Result<vendetta_protocol_rt::Client> {
@@ -173,4 +191,23 @@ fn remove(
         with_person(person, json!({"plan": plan["plan"]})),
     )?;
     follow(&client, result.get("job").context("No job")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_persons_clone_url_is_read_from_stdin_for_a_dash_alone() {
+        let name = Some("shop".to_owned());
+        let from =
+            |clone: &str, input: &str| from(None, false, Some(clone), &name, input.as_bytes());
+        let url = "https://me:pw@h.dev/o/shop";
+        assert_eq!(
+            from("-", &format!("{url}\n")).unwrap(),
+            json!({"clone": url, "name": "shop"})
+        );
+        assert_eq!(from(url, "unread").unwrap()["clone"], url);
+        assert!(from("-", "").is_err());
+    }
 }

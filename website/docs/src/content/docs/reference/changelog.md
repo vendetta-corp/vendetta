@@ -46,7 +46,6 @@ It contains:
 - Pages an agent writes, shown in the chat, which send to the agent and keep their state. Pinned pages.
 - Alerts and timers that sound with notifications muted, and Live Activities on the iPhone's lock screen.
 - New agents and managers from the phone, a queue for after the agent's turn, schedules, tasks, and settings.
-- Simple and Advanced modes.
 - Web Push in the browser and push on the iPhone.
 
 ### Telegram and Discord
@@ -58,7 +57,7 @@ It contains:
 
 - `vendetta agent`: list, read, prompt, answer, start, resume, restart, and rename agents. It never answers an approval.
 - A Master agent, and managers that lead teams. Teams nest, and members start muted while their manager relays what matters. An agent started in a team (**New Agent in Team**, `--in-team`) is in it from its start.
-- Workflows: instructions by role and team settings, installed from a Git repository (`vendetta workflow`) or reviewed and installed in Settings → Workflows. The `vendetta` workflow runs a project's issues as reviewed pull requests.
+- Workflows: instructions by role and team settings, installed from a Git repository (`vendetta workflow`). The `vendetta` workflow runs a project's issues as reviewed pull requests.
 - `vendetta.toml`: always-running agents, teams, and schedules declared per project, run only once you trust the folder.
 
 ### Schedules and webhooks

@@ -43,9 +43,15 @@ fn entry(name: &str) -> Result<WorkflowEntry> {
         .with_context(|| format!("No workflow {name}"))
 }
 
+/// `source`. One given without a login, as a listing shows it, has that of the
+/// workflow it names.
+fn given(source: &str, git_ref: Option<&str>) -> Result<Source> {
+    Ok(Source::parse(source, git_ref)?.signed_in(resolve::sources()))
+}
+
 /// A fetched workflow, whole: anyone may read one before the owner decides.
 pub(crate) fn review(source: &str, git_ref: Option<&str>) -> Result<Reviewed> {
-    let source = Source::parse(source, git_ref)?;
+    let source = given(source, git_ref)?;
     let review = store::review(&source)?;
     let workflow = &review.workflow;
     let name = workflow.manifest.name.clone();
@@ -60,7 +66,7 @@ pub(crate) fn review(source: &str, git_ref: Option<&str>) -> Result<Reviewed> {
         name,
         version: workflow.manifest.version.clone(),
         description: workflow.manifest.description.clone(),
-        source: source.text.clone(),
+        source: source.text,
         git_ref: source.git_ref.clone(),
         commit: review.staged.commit.clone(),
         instructions: workflow.texts.clone(),
@@ -109,7 +115,7 @@ pub(crate) fn install(args: &WorkflowInstall) -> Result<WorkflowEntry> {
         .commit
         .as_deref()
         .context("Name the commit you reviewed (`commit`)")?;
-    let source = Source::parse(&args.source, args.git_ref.as_deref())?;
+    let source = given(&args.source, args.git_ref.as_deref())?;
     let review = store::review(&source)?;
     let record = store::install(&review, Some(commit), args.projects.clone(), &path)?;
     refresh(&record.name, &path);
@@ -122,11 +128,11 @@ pub(crate) fn update(name: &str, commit: &str) -> Result<WorkflowEntry> {
     let record = store::record(name)?
         .with_context(|| format!("{name} is not installed from a repository: nothing to update"))?;
     let mut source = record.source.clone();
-    if let Some(table) = vendetta_base::install::config::table_in(store::SECTION, &path, name)? {
-        source.git_ref = table
-            .get("ref")
-            .and_then(toml::Value::as_str)
-            .map(str::to_owned);
+    if let Some(table) = vendetta_base::install::config::table_in(store::SECTION, &path, name)?
+        && let Some(given) = table.get("source").and_then(toml::Value::as_str)
+    {
+        // The one a listing shows and a review fetched.
+        source = Source::parse(given, table.get("ref").and_then(toml::Value::as_str))?;
     }
     let review = store::review(&source)?;
     ensure!(

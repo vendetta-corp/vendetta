@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/chat-menu-focus-dark.png",
   "srcLight": "/media/chat-menu-focus-light.png",
-  "width": 1838,
+  "width": 1846,
   "height": 1560,
-  "alt": "A chat's menu: Interrupt, voice mode, search, rename, picture, mute, keep or make ephemeral, the terminal and changes, restart, stop, and delete",
+  "alt": "A chat's menu: Interrupt, voice mode, the terminal, search, usage, pin, snooze, settle, unmute, changes, keep or make ephemeral, rename, managers, picture, restart, and stop",
   "frame": "browser"
 }

@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/collapse-focus-dark.png",
   "srcLight": "/media/collapse-focus-light.png",
-  "width": 1838,
+  "width": 1846,
   "height": 1400,
-  "alt": "In-between responses folded: the turn so far is one row saying how many there were and what the agent is on now",
+  "alt": "A turn's steps folded: one row for each run of them, counting the thoughts, reads, edits, and commands in it",
   "frame": "browser"
 }

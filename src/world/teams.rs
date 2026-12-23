@@ -1111,6 +1111,8 @@ fn a_deferred_managers_brief_goes_with_its_request_and_photos() {
     ] {
         assert!(brief.contains(text), "{text}: {brief}");
     }
+    let line = vendetta_protocol::prompt_lines::Own::ManagerBrief.line();
+    assert!(brief.trim_start().starts_with(line), "{brief}");
     // Named by its words, not the files with them.
     assert_eq!(world.agents()[&manager.key()]["title"], "Ship the release");
     // Briefed already, it takes the next as a plain message.

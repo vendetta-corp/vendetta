@@ -6,7 +6,7 @@
   "srcLight": "/media/still-schedules-light.png",
   "width": 2880,
   "height": 1800,
-  "alt": "Schedules: a nightly audit, a weekly review, and a smoke test that failed this morning and stays paused until it is acknowledged, with its run history",
+  "alt": "Schedules: a nightly audit, a weekly review, and a smoke test that failed this morning and stays paused until the owner checks it, with its run history",
   "frame": "browser",
   "phone": "schedule-history-web"
 }

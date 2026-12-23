@@ -179,8 +179,8 @@ struct GroupTurn {
     submitted: bool,
     replied: bool,
     started_ms: u64,
-    /// `prompt_hash`es the group's prompt can show as in a transcript, once submitted.
-    prompt_hashes: Vec<String>,
+    /// The `prompt_hash` of the group's prompt as a transcript shows it, once submitted.
+    prompt_hash: Option<String>,
     /// The newest prompt the transcript showed just before the group's: none known, read by time.
     prompt_before: Option<PromptBefore>,
     /// The group's prompt's id in the worker's `prompts` listing, and the newest id listed
@@ -248,7 +248,7 @@ enum ActionOutcome {
         message_id: i64,
         conversation_key: String,
         baseline_cursor: Option<String>,
-        prompt_hashes: Vec<String>,
+        prompt_hash: Option<String>,
         prompt_before: Option<PromptBefore>,
         listed: Listed,
     },
@@ -625,7 +625,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         message_id,
                         conversation_key,
                         baseline_cursor,
-                        prompt_hashes,
+                        prompt_hash,
                         prompt_before,
                         listed,
                     } => {
@@ -651,7 +651,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         if let Some(turn) = active_turns.get_mut(&conversation_key) {
                             turn.last_typing_at = Some(Instant::now());
                             turn.submitted = true;
-                            turn.prompt_hashes = prompt_hashes;
+                            turn.prompt_hash = prompt_hash;
                             turn.prompt_before = prompt_before;
                             turn.listed = listed;
                         }
@@ -906,7 +906,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             ActionOutcome::Submitted {
                 conversation_key,
                 baseline_cursor,
-                prompt_hashes,
+                prompt_hash,
                 prompt_before,
                 listed,
                 ..
@@ -917,7 +917,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                 }
                 if let Some(turn) = active_turns.get_mut(&conversation_key) {
                     turn.submitted = true;
-                    turn.prompt_hashes = prompt_hashes;
+                    turn.prompt_hash = prompt_hash;
                     turn.prompt_before = prompt_before;
                     turn.listed = listed;
                 }

@@ -4,7 +4,7 @@ summary: Your Proton Pass vaults for secrets
 category: Integrations
 platforms: linux, macos
 requires: pass-cli and a Proton Pass token
-media: secrets-settings
+media: secret-request
 docs: running/plugins#proton-pass
 turn-on: `[plugins.proton-pass]`
 ---

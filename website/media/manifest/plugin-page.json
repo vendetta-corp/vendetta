@@ -5,7 +5,7 @@
   "src": "/media/plugin-page.mp4",
   "poster": "/media/plugin-page.jpg",
   "width": 1840,
-  "height": 1240,
+  "height": 1320,
   "seconds": 9.5,
   "alt": "A plugin starts and its page appears in the web client's navigation; opening it lists the week's deploys, drawn by the app from what the plugin published",
   "frame": "browser",

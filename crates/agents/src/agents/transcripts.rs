@@ -110,7 +110,7 @@ impl HistoryEntry {
 impl From<wire::HistoryEntry> for HistoryEntry {
     fn from(entry: wire::HistoryEntry) -> Self {
         let origin = (entry.owner && !entry.response && !entry.thinking && !entry.hidden)
-            .then(|| prompt_origin(&entry.text))
+            .then(|| vendetta_protocol::prompt_lines::read(&entry.text))
             .flatten();
         Self {
             owner: entry.owner,
@@ -128,26 +128,6 @@ impl From<wire::HistoryEntry> for HistoryEntry {
             joined: entry.joined,
         }
     }
-}
-
-/// Who sent a prompt whose text says so: the worker's team update or command feed, or a
-/// plugin schedule's marked run.
-fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
-    use crate::agents::prompts::{Origin, OriginKind};
-    if crate::agents::relay::is_notice(text) {
-        return Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
-    }
-    if crate::agents::command_feed::is_prompt(text) {
-        return Some(Origin::of(OriginKind::Worker, Some("Command feed".into())));
-    }
-    if crate::agents::limit_resume::is_prompt(text) {
-        return Some(Origin::of(
-            OriginKind::Worker,
-            Some("Usage limit reset".into()),
-        ));
-    }
-    vendetta_protocol::schedule_run::parse(text)
-        .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))
 }
 
 fn keeps_transcripts(provider: &str) -> bool {

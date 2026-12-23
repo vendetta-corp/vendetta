@@ -4,15 +4,16 @@
   mac.py build [--kit]     the scratch app (scratch_patch.py without symbol swaps) and its UI tests
   mac.py device            the capture simulator's UDID, made and booted if needed
 
-Each shot runs CaptureTests (copied into the scratch app's UI tests) through xcodebuild
+Each shot runs CaptureTests (added to the scratch app's UI tests) through xcodebuild
 test-without-building, on a simulator of its own ("Vendetta Capture", an iPhone 17 Pro), with the
 status bar at 9:41 and the theme set through simctl. Everything is written under $S."""
-import json, os, re, shutil, subprocess, sys
+import json, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAPTURE = os.path.dirname(HERE)
-S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
-WT = os.environ.get("WT", os.path.expanduser("~/projects/vendetta-wt/site-ios"))
+sys.path.insert(0, CAPTURE)
+from play import REPO, S  # noqa: E402
+
 APP = os.path.join(S, "mac-app")
 DERIVED = os.path.join(S, "mac-DerivedData")
 DEVICE = "Vendetta Capture"
@@ -50,7 +51,7 @@ def device():
 
 
 def build(kit=False):
-    ios = os.path.join(WT, "ios")
+    ios = os.path.join(REPO, "ios")
     if kit or not os.path.isdir(os.path.join(ios, "Packages/VendettaKit/FFI/VendettaKitFFI.xcframework")):
         sh(os.path.join(ios, "scripts/kit.sh"), "apple", cwd=ios,
            env=dict(os.environ, KIT_TRIPLES="aarch64-apple-ios aarch64-apple-ios-sim"))
@@ -58,8 +59,9 @@ def build(kit=False):
     sh("rsync", "-a", "--delete", "--exclude", "DerivedData", "--exclude", "build", "--exclude", "ci-out", "--exclude", ".build",
        ios + "/", APP + "/")
     sh(sys.executable, os.path.join(CAPTURE, "scratch_patch.py"), APP, "--no-swaps")
-    shutil.copy(os.path.join(HERE, "CaptureTests.swift"), os.path.join(APP, "App/UITests/CaptureTests.swift"))
-    sh("xcodegen", "generate", "--quiet", cwd=APP)
+    # Into a file the project already builds, so it needs no new project.
+    with open(os.path.join(APP, "App/UITests/VendettaUITests.swift"), "a") as tests, open(os.path.join(HERE, "CaptureTests.swift")) as own:
+        tests.write("\n" + own.read())
     log = os.path.join(S, "mac-build.log")
     with open(log, "w") as out:
         code = subprocess.run(["xcodebuild", "build-for-testing", "-project", "Vendetta.xcodeproj", "-scheme", "Vendetta",

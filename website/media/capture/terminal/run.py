@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -36,8 +37,8 @@ KEYS = '[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\nover
 CLIP_COLS, CLIP_PAD = 108, 21
 
 # What no frame may show: the machine's own names and the capture's scratch paths.
-LEAKS = re.compile(r'gngeorgiev|claude-1000|/tmp/|/home/|\barch\b|bombay|ts\.net|vendetta-wt|mxs|vtc-|vtcap|scratchpad'
-                   r'|[\w.+-]+@[\w-]+\.[a-z]{2,}|gh[pousr]_\w{20}|sk-\w{20}|vendetta/?\s*$', re.M)
+LEAKS = re.compile(r'gngeorgiev|claude-1000|/tmp/|/home/|\barch\b|bombay|(?<!example\.)ts\.net|vendetta-wt|mxs|vtc-|vtcap|scratchpad'
+                   r'|[\w.+-]+@(?![\w-]+\.service\b)[\w-]+\.[a-z]{2,}|gh[pousr]_\w{20}|sk-\w{20}|vendetta/?\s*$', re.M)
 SGR = re.compile(r'\x1b\[[0-9;:]*m')
 # Fixture panes run in scratch directories, which the preview's header names. Each
 # shows as the demo's project path, in the same cells; the world's runtime folder,
@@ -365,7 +366,7 @@ def chooser_compact(cols=46, rows=26):
         clip('chooser-compact', rec, cols, rows,
              'The chooser\'s compact layout in a 46-column terminal: the projects list with state counts above the '
              'activity history; the selection moves down, opens a project\'s agents, steps through them, and returns',
-             poster, pad=24)
+             poster, pad=0)
         w.close_chooser()
     finally:
         w.close()
@@ -642,6 +643,34 @@ SCREENS = {
 }
 
 
+def people_add(slug, person, called, cols=106, rows=48):
+    """`vendetta people add`, run for real against the test's stand-ins for systemctl and tailscale."""
+    sys.path.insert(0, str(W.REPO / 'tests'))
+    import people_cli
+    W.SCRATCH.mkdir(parents=True, exist_ok=True)
+    scratch = tempfile.TemporaryDirectory(prefix='people-', dir=W.SCRATCH)
+    fixture = people_cli.Fixture(Path(scratch.name), W.BINARY.resolve())
+    try:
+        typed = f'vendetta people add {person} --display-name {called}'
+        said = fixture.run('add', person, '--display-name', called, '--tailnet-host', 'desk.example.ts.net').stdout
+        said = said.replace(str(fixture.xdg_config), '~/.config').replace(str(fixture.state), '~/.local/state')
+        # The Tailscale plugin serves the address; the stand-ins have none, which `add` notes.
+        lines = [line for line in said.rstrip().split('\n') if not line.startswith('Nothing serves their endpoint')]
+        wrapped = []
+        for line in lines:
+            while '\x1b' not in line and len(line) > cols:
+                wrapped.append(line[:cols])
+                line = line[cols:]
+            wrapped.append(line)
+        text = '\n'.join([f'\x1b[32m~\x1b[0m $ {typed}', *wrapped])
+        still(slug, text, cols, max(rows, text.count('\n') + 1),
+              f'vendetta people add {person} in a terminal: each step it takes, the QR code and pairing code {called} '
+              f'scans in the app, and the address where {called}\'s Vendetta is ready')
+    finally:
+        fixture.close()
+        scratch.cleanup()
+
+
 ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_chooser('still-chooser-full', 172, 46),
           'screen-terminal': screen_terminal,
           'screen-terminal-full': lambda: screen_terminal('screen-terminal-full', 140, 22),
@@ -650,6 +679,8 @@ ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_ch
           'still-agent-terminal-phone': lambda: still_agent_terminal('still-agent-terminal-phone', 50, 30),
           'tab-labels-phone': lambda: tab_labels('tab-labels-phone', 54, 20, ('auth', 'rate'), 24, False, 24),
           'chooser-preview-phone': lambda: chooser_typing(),
+          'people-add': lambda: people_add('people-add', 'tom', 'Tom'),
+          'people-add-family': lambda: people_add('people-add-family', 'ani', 'Ani'),
           'restore': restore, 'chooser-question': chooser_question, 'agent-question': agent_question,
           **{slug: (lambda slug=slug: chooser_screen(slug, *SCREENS[slug])) for slug in SCREENS}}
 

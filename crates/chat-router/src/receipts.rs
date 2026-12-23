@@ -502,13 +502,21 @@ impl Router {
         // Which entries a sender line named: the line, not a listing found by
         // its text, says which person sent it.
         let mut named = vec![false; entries.len()];
+        // The worker's listing names each by its whole text.
+        let hashes: Vec<String> = entries
+            .iter()
+            .map(|entry| vendetta_protocol::reference::prompt_hash(&entry.text))
+            .collect();
         for (entry, named) in entries.iter_mut().zip(&mut named) {
             if !entry.owner {
                 continue;
             }
             if let Some((sender, rest)) = vendetta_protocol::sharing::read_sender(&entry.text) {
                 let rest = rest.to_owned();
-                entry.origin = line_origin(sender, me.as_deref());
+                // One of the worker's own lines after it says who sent it.
+                if entry.origin.is_none() {
+                    entry.origin = line_origin(sender, me.as_deref());
+                }
                 entry.text = rest;
                 *named = true;
             }
@@ -523,11 +531,10 @@ impl Router {
         else {
             return;
         };
-        for (entry, named) in entries.iter_mut().zip(named) {
+        for ((entry, named), hash) in entries.iter_mut().zip(named).zip(hashes) {
             if !entry.owner || named && entry.origin.is_some() {
                 continue;
             }
-            let hash = vendetta_protocol::reference::prompt_hash(&entry.text);
             // The newest first: the latest prompt with this text says who sent it.
             let found = listed.iter().find(|listed| {
                 listed.conversation_key == conversation_key && listed.text_hash == hash
@@ -567,6 +574,7 @@ impl Router {
 mod line_tests {
     use super::*;
     use crate::app_wire::{OriginKind, OriginViaKind};
+    use vendetta_protocol::rpc::conversation::Origin;
     use vendetta_protocol::sharing::{Sender, read_sender, with_sender};
 
     #[test]
@@ -575,7 +583,7 @@ mod line_tests {
             name: "Ana".into(),
             agent: None,
         };
-        let prompt = with_sender(&ana, "Buy milk").unwrap();
+        let prompt = with_sender(&ana, &Origin::owner(), "Buy milk").unwrap();
         let (sender, rest) = read_sender(&prompt).unwrap();
         assert_eq!(rest, "Buy milk");
         // To Georgi, Ana's prompt is hers: a card with her name.
@@ -597,7 +605,7 @@ mod line_tests {
             (own.kind, own.name.as_deref()),
             (OriginKind::Agent, Some("Shopper"))
         );
-        // A lookalike line inside the text never reads as a sender.
+        // Only the first line names a sender.
         assert!(read_sender("Buy milk\nVendetta: from \"Ana\".").is_none());
     }
 }

@@ -4,9 +4,9 @@
   "surface": "web",
   "src": "/media/schedule-history.mp4",
   "poster": "/media/schedule-history.jpg",
-  "width": 1838,
+  "width": 1846,
   "height": 1280,
-  "seconds": 14.6,
+  "seconds": 17.4,
   "alt": "A schedule that failed this morning is paused; its run history is read, the failure acknowledged, and it is due again",
   "frame": "browser",
   "phone": "schedule-history-web"

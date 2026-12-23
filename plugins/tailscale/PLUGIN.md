@@ -4,7 +4,7 @@ summary: Your app endpoints on your tailnet
 category: Integrations
 platforms: linux, macos
 requires: Tailscale
-media: tailnet-focus
+media: pair-focus
 docs: running/plugins#tailscale
 turn-on: `[plugins.tailscale]`
 ---

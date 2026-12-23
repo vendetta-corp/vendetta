@@ -100,11 +100,11 @@ pub(crate) fn confirm(question: &str, yes: bool) -> Result<bool> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-fn show(reviewed: &Reviewed, before: Option<&Record>) {
+/// `reviewed` as the owner reads it before confirming.
+fn shown(reviewed: &Reviewed, before: Option<&Record>) -> String {
     let manifest = &reviewed.manifest;
-    eprintln!();
-    match before {
-        Some(record) => eprintln!(
+    let named = match before {
+        Some(record) => format!(
             "{} {} → {} ({} → {})",
             manifest.name,
             record.version,
@@ -112,21 +112,20 @@ fn show(reviewed: &Reviewed, before: Option<&Record>) {
             record.short_commit(),
             reviewed.short_commit()
         ),
-        None => eprintln!(
+        None => format!(
             "{} {}: {}",
             manifest.name, manifest.version, manifest.description
         ),
-    }
-    eprintln!(
-        "From {} at {}",
+    };
+    let mut text = format!(
+        "\n{named}\nFrom {} at {}\nIt asks for:\n",
         reviewed.source.text,
         reviewed.short_commit()
     );
-    eprintln!("It asks for:");
     for ask in reviewed.asks_against(before) {
-        eprintln!("  {ask}");
+        text.push_str(&format!("  {ask}\n"));
     }
-    eprintln!();
+    text
 }
 
 pub fn run(command: Option<Command>, config: Option<PathBuf>) -> Result<()> {
@@ -244,11 +243,11 @@ fn install(source: &str, git_ref: Option<&str>, yes: bool, config_path: &Path) -
             names.join(", ")
         );
     }
-    let source = Source::parse(source, git_ref)?;
+    let source = Source::parse(source, git_ref)?.signed_in(super::sources(config_path));
     eprintln!("Fetching {}", source.url);
     let reviewed = super::review(&source, false)?;
     let before = super::record(&reviewed.manifest.name)?;
-    show(&reviewed, before.as_ref());
+    eprintln!("{}", shown(&reviewed, before.as_ref()));
     if !confirm(&format!("Install {}?", reviewed.manifest.name), yes)? {
         bail!("Not installed");
     }
@@ -279,7 +278,14 @@ fn update(name: Option<&str>, check: bool, yes: bool, config_path: &Path) -> Res
     }
     let mut failed = false;
     for record in records {
-        let reviewed = match super::review(&record.source, true) {
+        // Its login is its config's where that names the same folder, else its
+        // record's.
+        let source = Source {
+            login: None,
+            ..record.source.clone()
+        };
+        let source = source.signed_in(super::sources(config_path));
+        let reviewed = match super::review(&source, true) {
             Ok(reviewed) => reviewed,
             Err(error) => {
                 eprintln!("{}: {error:#}", record.name);
@@ -310,7 +316,7 @@ fn update(name: Option<&str>, check: bool, yes: bool, config_path: &Path) -> Res
             );
             continue;
         }
-        show(&reviewed, Some(&record));
+        eprintln!("{}", shown(&reviewed, Some(&record)));
         if !confirm(&format!("Update {}?", record.name), yes)? {
             println!("{}: not updated", record.name);
             continue;
@@ -364,4 +370,83 @@ pub(crate) fn install_own(name: &str, yes: bool) -> Result<()> {
         names.join(", ")
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{ELSEWHERE, RENEWED, SHOWN, WRITTEN, commit, reviewed, with_notes};
+    use super::*;
+
+    /// Has `config` name the installed plugin `name`'s source.
+    fn configure(config: &Path, name: &str, source: &str) {
+        use super::super::config as edits;
+        let mut table = edits::table(config, name).unwrap().unwrap();
+        table.insert("source".into(), source.into());
+        edits::edit(config, |text| edits::set_text(text, name, &table)).unwrap();
+    }
+
+    /// Git finds a plugin by a URL with a login alone, so each update and install
+    /// here and below fetched with one.
+    #[test]
+    fn an_update_has_nothing_of_another_plugin_from_the_same_repository() {
+        with_notes(|config| {
+            let install = |url: &str| super::super::install(reviewed(url), config, true).unwrap();
+            install(&format!("{WRITTEN}//a"));
+            install(&format!("{WRITTEN}//b"));
+            // Only `b` is installed again, with another login.
+            let renewed = format!("{RENEWED}//b");
+            install(&renewed);
+            let updated = |message: &str| {
+                commit(config, message);
+                let before = super::super::record("b").unwrap().unwrap();
+                update(Some("b"), false, true, config).unwrap();
+                let after = super::super::record("b").unwrap().unwrap();
+                assert_ne!(after.commit, before.commit);
+                after.source.given()
+            };
+            assert_eq!(updated("one"), renewed);
+            // `a`'s source in the config has none.
+            configure(config, "a", &format!("{SHOWN}//a"));
+            assert_eq!(updated("two"), renewed);
+        });
+    }
+
+    #[test]
+    fn an_update_and_an_install_as_listed_fetch_with_the_configs_login_else_the_records() {
+        with_notes(|config| {
+            let kept = || super::super::record("notes").unwrap().unwrap();
+            super::super::install(reviewed(WRITTEN), config, true).unwrap();
+            // No config names it: the record's.
+            for again in ["one", "two"] {
+                commit(config, again);
+                let before = kept();
+                match again {
+                    "one" => update(Some("notes"), false, true, config).unwrap(),
+                    _ => install(SHOWN, None, true, config).unwrap(),
+                }
+                assert_ne!(kept().commit, before.commit);
+                assert_eq!(kept().source.given(), WRITTEN);
+            }
+            // The config's own, renewed: that one, and the record follows.
+            configure(config, "notes", RENEWED);
+            commit(config, "three");
+            update(Some("notes"), false, true, config).unwrap();
+            assert_eq!(kept().source.given(), RENEWED);
+            // One for another repository says nothing of this one's.
+            configure(config, "notes", ELSEWHERE);
+            commit(config, "four");
+            update(None, false, true, config).unwrap();
+            assert_eq!(kept().source.given(), RENEWED);
+        });
+    }
+
+    #[test]
+    fn what_an_install_says_names_its_source_without_user_info() {
+        with_notes(|_| {
+            let text = shown(&reviewed(WRITTEN), None);
+            assert!(text.contains(&format!("\nFrom {SHOWN} at ")), "{text}");
+            assert!(text.contains("\nIt asks for:\n  "), "{text}");
+            assert!(!text.contains("invented-pw"), "{text}");
+        });
+    }
 }

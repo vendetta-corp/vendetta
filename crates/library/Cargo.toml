@@ -20,3 +20,4 @@ vendetta-protocol-rt = { path = "../protocol-rt" }
 
 [dev-dependencies]
 tempfile.workspace = true
+vendetta-instance = { path = "../instance" }

@@ -18,6 +18,7 @@ pub mod plan;
 pub mod plugin_settings;
 pub mod plugin_shared_keys;
 pub mod project_file;
+pub mod prompt_lines;
 mod questions;
 pub mod reference;
 pub mod relayed;

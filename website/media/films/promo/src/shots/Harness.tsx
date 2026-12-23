@@ -160,7 +160,7 @@ const Names: React.FC = () => {
     <div style={{ position: "absolute", left: 0, right: 0, bottom: tall ? 300 : 26, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
       <div
         style={{
-          fontFamily: SANS, fontWeight: 500, fontSize: tall ? 68 : 60, lineHeight: 1.16, letterSpacing: "-0.015em", color: C.ink, padding: tall ? "16px 40px 22px" : "13px 34px 17px", borderRadius: 8, textAlign: tall ? "center" : undefined,
+          fontFamily: SANS, fontWeight: 640, fontSize: tall ? 68 : 60, lineHeight: 1.16, letterSpacing: "-0.03em", color: C.ink, padding: tall ? "16px 40px 22px" : "13px 34px 17px", borderRadius: 8, textAlign: tall ? "center" : undefined,
           background: `rgba(11,11,13,${0.86 * band})`, boxShadow: `0 0 0 1px rgba(255,255,255,${0.08 * band})`,
         }}
       >

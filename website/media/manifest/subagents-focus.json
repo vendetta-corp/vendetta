@@ -1,0 +1,11 @@
+{
+  "slug": "subagents-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/subagents-focus-dark.png",
+  "srcLight": "/media/subagents-focus-light.png",
+  "width": 1846,
+  "height": 1560,
+  "alt": "What an agent is at, opened above the message box: its plan, and three subagents with their models and what each is doing",
+  "frame": "browser"
+}

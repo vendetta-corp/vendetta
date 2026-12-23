@@ -66,7 +66,7 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 - Their Chats: a sandbox project, `chats`, that holds their Master and every agent they
   start without a project, each in a folder of its own. Their apps show it as Chats, with
   the Master as its own row. It is never shared and does not count against their projects.
-- Claude, Git, and Voice on their Sharing list. Codex, Antigravity, skills, MCP servers,
+- Your Claude, Git, and Voice ([sharing](#sharing)). Codex, Antigravity, skills, MCP servers,
   and passwords are off until you turn them on.
 
 Then `people connect ana` gives their address, a pairing code, a QR, and an invite to send
@@ -130,9 +130,10 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
 
 - **Claude** on or off reaches a running project when it is next recreated; the list says
   "Applies when PROJECT restarts". A project without Claude uses its own login
-  (`vendetta sandbox login NAME`). A consumer Claude
-  subscription is for one person: serving another person's Claude from yours is account
-  sharing under Anthropic's terms.
+  (`vendetta sandbox login PROJECT`; for a person's project,
+  `vendetta person NAME sandbox login PROJECT`). A consumer Claude subscription is for one
+  person: serving another person's Claude from yours is account sharing under Anthropic's
+  terms.
 - **Codex**, **Antigravity**, **Git**, **Voice**, skills, and passwords apply at once.
   A sandbox gets Codex's and Antigravity's sockets; the sandbox image runs neither CLI yet.
 - **MCP tools**: `--mcp NAME` for a whole server and `--tool SERVER/TOOL` for one tool
@@ -203,7 +204,7 @@ your proxy. They can read every repo your login can and, unless a host has
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
 terminal; `--plan` prints the list as JSON and removes nothing): their tailnet port, each project's sandbox and volumes, their workers, their
-Sharing list, and their folder with their conversations, chats, paired devices, and
+list of what you share, and their folder with their conversations, chats, paired devices, and
 clones. `--keep-state` keeps the folder as `people/.removed/NAME-DATE`, with each
 project's volumes exported beside it (`NAME-DATE.volumes/*.tar`).
 

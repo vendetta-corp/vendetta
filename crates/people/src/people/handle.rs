@@ -7,6 +7,17 @@ use std::sync::{Arc, OnceLock};
 use vendetta_agents::agents::handle::Open;
 use vendetta_agents::terminals::terminal::Terminals;
 
+/// Writes the words `args` has in `field` as this call's sender's
+/// (`prompt_lines::written`), for an end that is not told who sends them.
+pub fn write_words(control: &mut dyn Handle, args: &mut Value, field: &str) -> Result<()> {
+    let Some(words) = args[field].as_str().filter(|words| !words.is_empty()) else {
+        return Ok(());
+    };
+    let origin = serde_json::from_value(control.origin_for_sandbox(None)?)?;
+    args[field] = vendetta_protocol::prompt_lines::written(&origin, words).into();
+    Ok(())
+}
+
 /// What people's areas share of a control handle: the caller's standing,
 /// and calls on this host alone. The sandbox and peer routes ask more
 /// (`people::sandboxes::route::Handle`, `people::peers::route::Handle`).

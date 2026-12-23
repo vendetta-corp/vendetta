@@ -559,7 +559,7 @@ fn marks_on_a_diff_are_picked_written_and_sent_to_its_agent_as_the_apps_send_the
         text.starts_with(
             "Two things\n\nVendetta page marks: the owner marked 1 place on pages. Act on each numbered note.\n\n\
              Mark 1 on \"change 1 r2 · src/auth.rs\", old 41 to new 41\n\
-             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  -     let n = 2;\n  + ?let n = 3;"
+             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  > -     let n = 2;\n  > + ?let n = 3;"
         ),
         "{text}"
     );

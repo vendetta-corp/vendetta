@@ -5,15 +5,15 @@ import path from "node:path";
 import { srcset } from "./media";
 
 const shots: Record<string, Partial<Record<string, string>>> = {
-  "See every agent by project": { ios: "screen-iphone-still", web: "screen-browser", tui: "tui-projects" },
+  "See every agent by project": { ios: "beat-company", web: "projects-layout-focus", tui: "tui-projects" },
   "Overview dashboard": { web: "still-overview", tui: "tui-overview" },
-  "Find agents that need you": { web: "overview-answer", tui: "tui-needs-you" },
+  "Find agents that need you": { ios: "screen-iphone-still", web: "overview-answer", tui: "tui-needs-you" },
   "Search agents and chats": { web: "search", tui: "tui-search" },
   "Answer an agent's question": { ios: "question-buttons-still", web: "still-question-focus", tui: "tui-chat-question" },
   "Approve or deny a permission request": { ios: "approval-still", web: "still-approval-focus", tui: "tui-chat-approval" },
   "Send a prompt": { ios: "still-ios-chat", web: "still-chat-focus", tui: "still-agent-terminal" },
   "Queue messages for after the turn": { web: "queue" },
-  "Working line": { ios: "working-line-still", web: "working-turn-focus", tui: "tui-chat-turn" },
+  "Working line": { ios: "working-line", web: "working-turn-focus", tui: "tui-chat-turn" },
   "Usage and context": { web: "usage", tui: "tui-chat-usage" },
   "See the agent's terminal": { web: "terminal-view-focus", tui: "chooser-preview" },
   "Start a new agent": { ios: "new-agent-still", web: "new-agent-focus", tui: "tui-new-agent" },
@@ -42,12 +42,13 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Desktop HUD": { desktop: "hud" },
   "Agent titles in tmux tabs": { desktop: "tab-labels" },
   "Approve a secret request": { web: "secret-request", tui: "tui-secret-request" },
+  "Settings": { web: "settings-focus" },
   "Keyboard navigation": { web: "shortcuts-focus", tui: "chooser-jump" },
   "Profiles and compact mode": { tui: "chooser-compact" },
   "Pick where it runs": { web: "pick-place-focus", tui: "tui-new-agent" },
-  "Tool calls": { web: "working-turn-focus", tui: "tui-chat-turn" },
+  "Tool calls": { web: "tool-calls-focus", tui: "tui-chat-turn" },
   "Thinking": { web: "working-turn-focus" },
-  "Subagents": { web: "working-turn-focus" },
+  "Subagents": { web: "subagents-focus" },
   "Replies as they stream": { web: "working-turn-focus", tui: "tui-chat-turn" },
   "Progress plan (todos)": { web: "plan-focus" },
   "Usage limits and expired logins": { web: "limits-focus" },
@@ -168,11 +169,13 @@ export const main: [string, string, [string, string, string?][]][] = [
     ["Mark up an agent's photo", "ios"], ["Mark frames and segments of a video", "ios"],
   ]],
   ["Pages, apps, and plugins", "Pages agents make for you, apps from a marketplace, and plugins that add their own pages.", [
-    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Your own plugins", "web"],
+    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Give an app to an agent", "web"], ["Your own plugins", "web"],
   ]],
-  ["Secrets and machines", "Approve each use of a password, and pick the host or sandbox an agent runs in.", [
+  ["Secrets, people, machines", "Approve each use of a password, work in projects shared with you, and pick the host or sandbox an agent runs in.", [
     ["Approve a secret request", "web", "Proton Pass, or another password manager through a plugin"],
-    ["Pick where it runs", "web", "Sandboxes in Docker, Podman, or a VM"],
+    ["Work in a project shared with you", "web"],
+    ["Pick where it runs", "web", "Your computer, another host, or a sandbox in Docker, Podman, or a VM"],
+    ["Resources page", "web"],
   ]],
 ];
 

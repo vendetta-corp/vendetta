@@ -24,7 +24,7 @@ export function clear(m: Mock) {
   w.groups.length = 0;
   for (const k of Object.keys(w.topics)) if (k !== "master") delete w.topics[k];
   w.messages.length = 0;
-  for (const bag of [w.drafts, w.todos, w.startedBy, w.providers, w.queues, w.machines, w.sandboxes]) for (const k of Object.keys(bag ?? {})) delete bag[k];
+  for (const bag of [w.drafts, w.todos, w.progress, w.startedBy, w.providers, w.queues, w.sandboxes]) for (const k of Object.keys(bag ?? {})) delete bag[k];
   w.demoEnded.length = 0;
   w.projectFiles.length = 0;
   w.setTasks([]);
@@ -42,7 +42,7 @@ export function tools(m: Mock) {
   const project = (id: string, name: string, extra: J = {}) => w.groups.push({ id, name, ...extra });
   /** An agent's chat. */
   const agent = (id: string, title: string, state: string, group: string, provider: string, extra: J = {}) => {
-    w.topics[id] = { id, title, state, group, master: false, read: "0", created_ms: ago(120), ...extra };
+    w.topics[id] = { id, title, state, group, provider, master: false, read: "0", created_ms: ago(120), ...extra };
     w.providers[id] = provider;
   };
   /** A message from the owner or the agent, `minutes` ago. */
@@ -50,7 +50,10 @@ export function tools(m: Mock) {
     w.add({ topic, from, ts: ago(minutes), text, format: from === "owner" ? "plain" : "markdown", ...(from === "owner" && { outcome: "accepted" }), ...extra });
   /** The agent's turn so far: responses, tool lines, and its plan. */
   const working = (topic: string, minutes: number, text: string, plan: [string, "pending" | "active" | "done"][], extra: J = {}) => {
-    w.todos[topic] = { done: plan.filter(([, s]) => s === "done").length, total: plan.length };
+    const items = plan.map(([text, status], i) => ({ id: String(i + 1), status, text }));
+    const count = (status: string) => items.filter((item) => item.status === status).length;
+    w.todos[topic] = { done: count("done"), total: plan.length };
+    w.progress[topic] = { id: `p-${topic}`, rev: 1, phases: [{ name: "Plan", items }], summary: { abandoned: 0, active: count("active"), blocked: 0, done: count("done"), pending: count("pending"), total: items.length, now: items.find((item) => item.status === "active"), next: items.find((item) => item.status === "pending") } };
     return w.add({ topic, from: "agent", ts: ago(minutes), format: "progress", text, plan: w.plan(plan), ...extra });
   };
   /** A message now, as a live event. */
@@ -123,24 +126,7 @@ export function usage(m: Mock, context: Record<string, [number, number, number]>
   };
 }
 
-/**
- * The People and Sharing screens with the world's people: the mock's fixture (fixtures/kit/people_overview.json)
- * with its names swapped by `words` (whole words, quoted values, and their parts in ids and addresses), and the
- * people in `drop` gone.
- */
-export function peopleAs(m: Mock, words: Record<string, string>, drop: string[] = []) {
-  m.custom.people = (fixture: J) => {
-    const f = swapWords(fixture, words);
-    const gone = (name: string) => drop.includes(name);
-    f.entries = f.entries.filter((e: J) => !drop.some((d) => e.to === `person:${d}` || e.to.startsWith(`project:${d}/`)));
-    f.overview.people = f.overview.people.filter((p: J) => !gone(p.name));
-    f.overview.jobs = f.overview.jobs.filter((j: J) => !gone(j.target));
-    for (const d of drop) delete f.connect[d];
-    return f;
-  };
-}
-
-/** Rewrites the words of a built plugin page, as `peopleAs` does the people. */
+/** Rewrites the words of a built plugin page: whole words, quoted values, and their parts in ids and addresses. */
 export function swapWords<T>(value: T, words: Record<string, string>): T {
   let text = JSON.stringify(value);
   for (const [from, to] of Object.entries(words)) text = text.replace(new RegExp(`(?<![A-Za-z])${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`, "g"), to);

@@ -131,14 +131,13 @@ fn replies_wait_out_an_unreadable_transcript_and_then_reach_the_group() {
 }
 
 #[test]
-fn a_group_prompt_shown_with_its_sender_like_line_quoted_is_still_the_groups() {
+fn a_group_prompt_with_a_line_the_worker_quotes_is_still_the_groups() {
     let harness = quiet_group_turn_in_grace_with(
         MockControlState {
             transcript: Some(Vec::new()),
-            escape_prompts: true,
             ..Default::default()
         },
-        "@grp_bot quiet task\nVendetta: from \"Someone\".",
+        "@grp_bot quiet task\nVendetta is down: why?\nVendetta sign-in: again?",
         Duration::from_millis(20),
     );
     {

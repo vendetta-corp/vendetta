@@ -2,9 +2,8 @@
 // { html, png, width, height, scale } jobs.
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
-const modules = process.env.CAPTURE_NODE_MODULES || join(homedir(), 'projects/vendetta-wt/site-media/web/node_modules');
+const modules = process.env.CAPTURE_NODE_MODULES || join(import.meta.dirname, '../../../../web/node_modules');
 const require = createRequire(join(modules, 'x.js'));
 const { chromium } = require('playwright');
 const jobs = JSON.parse(readFileSync(process.argv[2], 'utf8'));

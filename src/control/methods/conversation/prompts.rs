@@ -55,11 +55,15 @@ fn send_once(
     arguments: Value,
     typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
 ) -> Result<Value> {
-    let args: SendMessage = serde_json::from_value(arguments)?;
+    let mut args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
         && !control.relays_decided_origins()
     {
         claimed_origin(origin)?;
+    }
+    let origin = control.prompt_origin(args.origin.clone())?;
+    if !control.already_written() {
+        args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
     // An agent quitting a declared agent would only have it resumed,
     // and five quits read as a crash loop: only the owner stops one.
@@ -112,13 +116,9 @@ fn send_once(
         .as_ref()
         .filter(|_| control.prompts.is_some() && !slash)
         .and_then(|target| vendetta_agents::agents::prompts::Watch::transcript(target, &args.text));
-    // Only a prompt someone records needs its sender found.
-    let tracked = match tracked {
-        Some(target) if control.prompts.is_some() || args.origin.is_some() => {
-            Some((target, control.prompt_origin(args.origin.clone())?))
-        }
-        _ => None,
-    };
+    let tracked = tracked
+        .filter(|_| control.prompts.is_some() || args.origin.is_some())
+        .map(|target| (target, origin));
     let Some(target) = target else {
         let start = &control
             .agents

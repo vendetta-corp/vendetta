@@ -1,5 +1,6 @@
 // Frames of one composition in a single pass, and a contact sheet of them:
 //   cd media/films && nice -n 15 node promo/qa.mjs shot-hero 0,30,60,90 [scale=0.5]
+//   FILMS_ENTRY=src/index.ts draws the other kit's films (hero, tour), after `bun render.ts --prepare`.
 //   frames may be a list (0,30,60) or a range with a step (0-220:10). Output: out/qa/COMP/fNNNN.jpg and sheet.jpg
 import { bundle } from "@remotion/bundler";
 import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
@@ -36,7 +37,7 @@ const frames = spec.includes("-")
   : spec.split(",").map(Number);
 const dir = join(films, "out/qa", id);
 mkdirSync(dir, { recursive: true });
-const serveUrl = await bundle({ entryPoint: join(here, "src/index.ts"), publicDir: join(films, "public"), onProgress: () => {} });
+const serveUrl = await bundle({ entryPoint: resolve(films, process.env.FILMS_ENTRY ?? "promo/src/index.ts"), publicDir: join(films, "public"), onProgress: () => {} });
 const composition = await selectComposition({ serveUrl, id, inputProps: {}, chromiumOptions: { gl: "swangle" } });
 const browser = await openBrowser("chrome", { chromiumOptions: { gl: "swangle" } });
 const files = [];

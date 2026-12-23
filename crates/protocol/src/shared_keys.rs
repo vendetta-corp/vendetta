@@ -431,7 +431,7 @@ impl Registry {
                 "{key} holds a credential: share a pass:// reference, never its value"
             ));
         }
-        if user_info(value) {
+        if has_user_info(value) {
             return Some(format!(
                 "{key} names a URL with user info, which may hold a credential: it is never shared"
             ));
@@ -579,17 +579,28 @@ pub fn secret(path: &[&str]) -> bool {
         .any(|word| SECRET_WORDS.contains(&word))
 }
 
+/// Where the user info ends in `after`, what follows a URL's `://`: at its `@`.
+/// A password typed with a plain `/` in it counts too: what then reads as the
+/// port is none.
+pub fn user_info(after: &str) -> Option<usize> {
+    let host = after.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some(at) = host.rfind('@') {
+        return Some(at);
+    }
+    let (_, port) = host.split_once(':').filter(|_| !host.starts_with('['))?;
+    let is_port = port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok();
+    if is_port { None } else { after.rfind('@') }
+}
+
 /// Whether `value`, or a string in it, names a URL with user info
 /// (`https://user:pass@host`), which may hold a credential.
-fn user_info(value: &toml::Value) -> bool {
+fn has_user_info(value: &toml::Value) -> bool {
     match value {
-        toml::Value::String(text) => text.match_indices("://").any(|(at, _)| {
-            let rest = &text[at + 3..];
-            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-            authority.contains('@')
-        }),
-        toml::Value::Array(values) => values.iter().any(user_info),
-        toml::Value::Table(table) => table.values().any(user_info),
+        toml::Value::String(text) => text
+            .match_indices("://")
+            .any(|(at, _)| user_info(&text[at + 3..]).is_some()),
+        toml::Value::Array(values) => values.iter().any(has_user_info),
+        toml::Value::Table(table) => table.values().any(has_user_info),
         _ => false,
     }
 }
@@ -856,6 +867,7 @@ mod tests {
         for value in [
             "https://user:pass@host/topic",
             "https://token@host",
+            "https://user:pa/ss@host/topic",
             "see ssh://me@host/x",
         ] {
             assert!(
@@ -865,7 +877,13 @@ mod tests {
                 "{value}"
             );
         }
-        for value in ["https://host/topic", "https://host/a@b", "me@host"] {
+        for value in [
+            "https://host/topic",
+            "https://host/a@b",
+            "https://host:8443/a@b",
+            "https://host?to=a@b",
+            "me@host",
+        ] {
             assert_eq!(
                 registry.refusal(&path("plugins.other.url"), &value.into()),
                 None,
