@@ -58,9 +58,9 @@ def shell(cli, env):
     return process, ours
 
 
-def apps(owner, cuts, plugin, port, env):
+def apps(owner, cuts, app, port, env):
     """The chats' router and the apps, while the one agent's sandbox stays out of reach."""
-    pairing = run([str(plugin), 'pair'], env=env).stdout
+    pairing = run([*app, 'pair'], env=env).stdout
     code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
     # One connection throughout: the plugin's process ending would end it.
     client = app_transport.Client(port)
@@ -310,7 +310,7 @@ listen = "{relay_socket}"
             owner = Owner(relay_socket)
             wait(lambda: any(s['state'] == 'running' for s in owner.call('list_sandboxes')['sandboxes'])
                  and len(sandbox_agents(owner)) == 1, 'the sandbox and its agent after a restart', timeout=120)
-            apps(owner, cuts, plugin, port, env)
+            apps(owner, cuts, [str(plugin), '--config', str(config)], port, env)
     finally:
         for process, terminal in shells:
             process.kill()
