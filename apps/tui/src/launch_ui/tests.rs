@@ -2,6 +2,7 @@
 
 use super::*;
 use crossterm::event::KeyModifiers;
+use vendetta_app_wire::ProjectRefusal;
 use vendetta_protocol::rpc::projects::PlaceChoice;
 
 #[test]
@@ -998,18 +999,18 @@ fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
     let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap().wire();
     let mac = choice(serde_json::json!({"place": "mac", "os": "macos", "clonable": true}));
     assert_eq!(
-        place_words(&mac, mac.on.as_deref(), false),
+        place_words(&mac, mac.on.as_deref(), false).join(" · "),
         "mac · macOS · clones it there"
     );
     let edge = choice(serde_json::json!({"place": "edge", "os": "linux",
         "reason": "worker_unreachable: Not linked to the coordinator now"}));
     assert_eq!(
-        place_words(&edge, edge.on.as_deref(), false),
+        place_words(&edge, edge.on.as_deref(), false).join(" · "),
         "edge · can't start"
     );
     let bare = choice(serde_json::json!({"place": "edge", "reason": "worker_unreachable"}));
     assert_eq!(
-        place_words(&bare, bare.on.as_deref(), false),
+        place_words(&bare, bare.on.as_deref(), false).join(" · "),
         "edge · can't start"
     );
 }
@@ -1021,7 +1022,7 @@ fn a_sandbox_reads_as_one_never_as_a_host() {
         serde_json::json!({"place": "shop", "kind": "sandbox", "os": "linux", "clonable": true}),
     );
     assert_eq!(
-        place_words(&fresh, fresh.on.as_deref(), false),
+        place_words(&fresh, fresh.on.as_deref(), false).join(" · "),
         "new sandbox on this host · made first, with its own clone"
     );
     let made = choice(
@@ -1029,8 +1030,58 @@ fn a_sandbox_reads_as_one_never_as_a_host() {
         "os": "linux", "checkout": "/src/shop"}),
     );
     assert_eq!(
-        place_words(&made, made.on.as_deref(), false),
+        place_words(&made, made.on.as_deref(), false).join(" · "),
         "sandbox mac/shop on mac · Linux · /src/shop"
+    );
+}
+
+#[test]
+fn a_sandbox_on_a_host_keeps_what_tells_the_computers_apart() {
+    let place = |name: &str, on: &str, made: bool| -> ProjectPlace {
+        serde_json::from_value::<PlaceChoice>(serde_json::json!({
+            "place": name, "kind": "sandbox", "on": on, "host": "rack-2-east-basement-node-a",
+            "os": "linux", "clonable": !made, "checkout": made.then_some("/src/planner")}))
+        .unwrap()
+        .wire()
+    };
+    let line = |place: &ProjectPlace, room| {
+        let mut words = place_words(place, place.host.as_deref(), false);
+        words.push("default".into());
+        place_line(place, words, room)
+    };
+    let here = place("groceries-planner", "", true);
+    let whole = "sandbox groceries-planner on rack-2-east-basement-node-a";
+    // Folder says its path: the line never does.
+    for (room, reads) in [
+        (80, format!("{whole} · Linux · default")),
+        (73, format!("{whole} · Linux")),
+        (63, whole.to_owned()),
+        (
+            52,
+            "sandbox groceries-pl… on rack-2-east-basement-node-a".into(),
+        ),
+        (40, "sandbox groce… on rack-2-east-bas…-node-a".into()),
+    ] {
+        assert_eq!(line(&here, room), reads, "{room}");
+    }
+    let through = place(
+        "workshop-linux-01/groceries-planner",
+        "workshop-linux-01",
+        true,
+    );
+    assert_eq!(
+        line(&through, 52),
+        "sandbox workshop…-01/groce… on rack-2-e…-node-a"
+    );
+    let mut away = here;
+    away.refused = Some(ProjectRefusal::WorkerUnreachable);
+    assert_eq!(
+        line(&away, 52),
+        "sandbox groce… on rack-2-eas…-node-a · can't start"
+    );
+    let fresh = place("groceries-planner@rack-2-east-basement-node-a", "", false);
+    assert!(
+        line(&fresh, 52).starts_with("new sandbox on rack-2-east-basement-node-a · made first")
     );
 }
 

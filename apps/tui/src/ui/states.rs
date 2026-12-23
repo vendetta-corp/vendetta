@@ -52,7 +52,8 @@ pub(super) struct Entry {
     pub(super) group: Group,
     title: String,
     project: String,
-    shown: Shown,
+    /// Its state's icon, or its sandbox's while that is down.
+    mark: Span<'static>,
     detail: String,
     since_ms: i64,
     /// Its lines added and removed, and its pull request, when the chat knows them.
@@ -211,7 +212,7 @@ impl App {
                 group: if master { Group::Master } else { NEEDS_YOU },
                 title: title.split_whitespace().collect::<Vec<_>>().join(" "),
                 project,
-                shown: self.teams.shown(agent),
+                mark: state_span(agent, &self.icons, &self.teams, ""),
                 detail: agent
                     .detail
                     .split_whitespace()
@@ -288,7 +289,7 @@ impl App {
                     group,
                     title: section.title.clone(),
                     project: String::new(),
-                    shown: Shown::Idle,
+                    mark: Span::default(),
                     detail: section.count.to_string(),
                     since_ms: 0,
                     git: None,
@@ -628,19 +629,17 @@ impl App {
             let tagged = self
                 .entry_row(&entry.id)
                 .is_some_and(|row| self.tags.contains(&self.rows[row].key));
-            let mark = format!(
-                "{}{} ",
-                if tagged { "+" } else { " " },
-                entry.shown.icon(&self.icons)
+            let mark = Span::styled(
+                format!("{}{}", if tagged { "+" } else { " " }, entry.mark.content),
+                entry.mark.style,
             );
             let (git, waited) = right_column(entry.since_ms, entry.git.as_ref(), now);
             let right = format!("{git}{waited}");
-            let room = width
-                .saturating_sub(crate::dialog::width(&mark) + crate::dialog::width(&right) + 3);
+            let room = width.saturating_sub(mark.width() + crate::dialog::width(&right) + 3);
             let name = crate::dialog::head(&entry.title, room);
             let gap = room.saturating_sub(crate::dialog::width(&name));
             let first = Line::from(vec![
-                Span::styled(mark, Style::default().fg(entry.shown.color())),
+                mark,
                 Span::styled(name, Style::default().fg(FG)),
                 Span::raw(" ".repeat(gap + 3)),
                 Span::styled(git, Style::default().fg(FAINT)),

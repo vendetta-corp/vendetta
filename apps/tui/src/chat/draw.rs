@@ -12,7 +12,7 @@ use unicode_width::UnicodeWidthStr;
 use vendetta_app_wire::TopicHistory;
 use vendetta_kit::mentions;
 use vendetta_kit::models::{AgentState, Topic};
-use vendetta_ui_common::icons::{Icon, IconSet};
+use vendetta_ui_common::icons::IconSet;
 
 pub(super) fn hyperlinks(
     buffer: &mut ratatui::buffer::Buffer,
@@ -549,13 +549,8 @@ impl ChatView {
         now: i64,
         width: u16,
     ) -> Line<'static> {
-        let state = list::shown(self.model.state_of(topic));
-        let glyph = state.map_or(icons.get(Icon::Exited), |s| s.icon(icons));
         let mut spans = vec![
-            Span::styled(
-                format!("{glyph} "),
-                Style::default().fg(crate::plugin_page::state_color(state)),
-            ),
+            list::mark(&self.model, topic, icons),
             Span::styled(
                 topic.title.clone(),
                 Style::default().fg(FG).add_modifier(Modifier::BOLD),
@@ -565,13 +560,16 @@ impl ChatView {
         let interrupting = self.model.interrupting(&topic.id);
         let doing = match list::doing(topic, unreachable, now) {
             // Until Vendetta answers the interrupt, as the apps' Stop reads.
-            Some(_) if interrupting && topic.state == AgentState::Running => "Stopping…".into(),
-            doing => doing.unwrap_or_else(|| topic.state.label().to_owned()),
+            Some(_) if interrupting && topic.state == AgentState::Running => {
+                Some("Stopping…".into())
+            }
+            // Beside a sandbox that isn't running, only what ended says so.
+            None if list::sandbox_down(topic) && topic.state != AgentState::Exited => None,
+            doing => Some(doing.unwrap_or_else(|| topic.state.label().to_owned())),
         };
-        spans.push(Span::styled(
-            format!("  {doing}"),
-            Style::default().fg(MUTED),
-        ));
+        spans.extend(
+            doing.map(|doing| Span::styled(format!("  {doing}"), Style::default().fg(MUTED))),
+        );
         // Where it runs: its project, then its worker.
         let project = topic
             .group

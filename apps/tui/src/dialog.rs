@@ -318,6 +318,17 @@ impl<'a> Field<'a> {
     }
 }
 
+/// The columns `fields`' labels leave their values.
+fn value_width(fields: &[Field], columns: u16) -> usize {
+    let label_width = fields.iter().map(|f| width(f.label)).max().unwrap_or(0);
+    usize::from(columns).saturating_sub(label_width + 3)
+}
+
+/// What a choice has of them between its arrows.
+pub fn choice_width(fields: &[Field], columns: u16) -> usize {
+    value_width(fields, columns).saturating_sub(4)
+}
+
 /// One line per field: a right-aligned label column and its value. The focused
 /// field is highlighted; `editing` false shows it without a cursor, as in review.
 pub fn fields(
@@ -327,7 +338,7 @@ pub fn fields(
     columns: u16,
 ) -> Vec<Line<'static>> {
     let label_width = fields.iter().map(|f| width(f.label)).max().unwrap_or(0);
-    let available = usize::from(columns).saturating_sub(label_width + 3);
+    let available = value_width(fields, columns);
     fields
         .iter()
         .enumerate()

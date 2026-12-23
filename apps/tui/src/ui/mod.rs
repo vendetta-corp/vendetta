@@ -1212,7 +1212,7 @@ pub(crate) use teams::{remember, remember_value, remembered, remembered_value};
 
 pub(in crate::ui) use format::{
     SANDBOX, STATES, clean, fit, process_label, provider_span, row_agents, sandbox_state,
-    sandbox_typing, share_spans, states, summary, team_lead, team_trail, titles,
+    sandbox_typing, share_spans, state_span, states, summary, team_lead, team_trail, titles,
 };
 pub(in crate::ui) use keys::Flow;
 #[cfg(test)]

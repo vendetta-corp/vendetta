@@ -16,14 +16,16 @@ impl Dialog {
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
             format!("{} · {}'s sandbox", shared.project, shared.by)
         });
-        let place = self.place().map_or_else(String::new, |(record, choice)| {
-            let words = place_words(&choice, self.computer(&choice).as_deref(), self.by_folder());
+        let place = self.place().map(|(record, choice)| {
+            let on = self.computer(&choice);
+            let mut words = place_words(&choice, on.as_deref(), self.by_folder());
             if choice.place == record.record.default_place {
-                format!("{words} · default")
-            } else {
-                words
+                words.push("default".into());
             }
+            (choice, words)
         });
+        // Filled in once the labels beside it say its room.
+        let place_text;
         let refused = self
             .place()
             .is_some_and(|(_, choice)| !launch::starts(&choice, false));
@@ -93,7 +95,7 @@ impl Dialog {
         } else {
             "First message"
         };
-        let fields: Vec<_> = inputs
+        let mut fields: Vec<_> = inputs
             .iter()
             .enumerate()
             .map(|(index, input)| match input {
@@ -118,7 +120,7 @@ impl Dialog {
                     dialog::Field::fixed("Project", "Chats · or type a project")
                 }
                 Input::Project => dialog::Field::text("Project", &self.project),
-                Input::Place => dialog::Field::choice("Place", &place).muted(refused),
+                Input::Place => dialog::Field::choice("Place", "").muted(refused),
                 Input::Folder if elsewhere.is_some() => {
                     dialog::Field::fixed("Folder", elsewhere.as_deref().unwrap_or_default())
                 }
@@ -156,6 +158,14 @@ impl Dialog {
                 Input::Request => dialog::Field::text(request, &self.task),
             })
             .collect();
+        let width = dialog::width_for(frame.area().width, 76);
+        if let Some((choice, words)) = place
+            && let Some(index) = inputs.iter().position(|input| *input == Input::Place)
+        {
+            let room = dialog::choice_width(&fields, width.saturating_sub(4));
+            place_text = place_line(&choice, words, room);
+            fields[index].value = dialog::Value::Choice(&place_text);
+        }
         let mut members = Vec::new();
         if !self.members.is_empty() {
             members.push(dialog::heading("Manages"));
@@ -216,7 +226,6 @@ impl Dialog {
         } else {
             None
         };
-        let width = dialog::width_for(frame.area().width, 76);
         let status = status.map(|(text, tone)| dialog::status(&text, tone));
         let status_height = status.as_ref().map_or(0, |status| {
             status.line_count(width.saturating_sub(4)) as u16

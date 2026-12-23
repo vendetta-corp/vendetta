@@ -89,6 +89,50 @@ fn a_chat_names_the_computer_of_a_sandbox_elsewhere_before_its_project() {
     assert!(short.contains("desk · groce… not running on "), "{short}");
 }
 
+/// While its sandbox isn't running a chat has that sandbox's mark, as in the
+/// project list, and nothing calls it ready. On a host its row names both
+/// computers; the title gives way to them.
+#[test]
+fn a_chat_has_its_sandboxs_mark_while_that_is_down_and_names_its_host() {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let mut drawn_as = |sandbox: Value| {
+        let topic = &mut frames[0]["topics"][1];
+        topic["state"] = json!("idle");
+        topic["title"] = json!("Plan the week's dinners from what is left");
+        topic["worker"] = json!({"id": "00112233aabbccdd", "name": "workshop-linux-01"});
+        topic["sandbox"] = sandbox;
+        let mut view = view(&frames);
+        let topic = view.model.chat.state.topics["t1"].clone();
+        let row = drawn(&mut view, 160, 30)
+            .into_iter()
+            .find(|line| line.contains("Plan the "))
+            .unwrap();
+        // The list alone, without the chat beside it.
+        let row: String = row.chars().take(57).collect();
+        (view.header(&topic, &icons, 0, 200).to_string(), row)
+    };
+    let (header, row) = drawn_as(json!({"name": "groceries", "state": "running"}));
+    assert!(header.contains("  Ready  "), "{header}");
+    assert!(!row.contains("groceries"), "{row}");
+    for (state, icon) in [
+        ("starting", Icon::Clock),
+        ("stopped", Icon::Stopped),
+        ("unreachable", Icon::Unreachable),
+    ] {
+        let mark = format!("{} Plan the ", icons.get(icon));
+        let (header, row) = drawn_as(json!({"name": "groceries", "state": state}));
+        assert!(header.starts_with(&mark), "{header}");
+        assert!(!header.contains("Ready"), "{header}");
+        assert!(row.contains(&mark) && !row.contains("groceries"), "{row}");
+        let host = json!({"name": "groceries", "state": state, "host": "rack-2-east-node-a"});
+        let (_, row) = drawn_as(host);
+        let names = format!("{} work…-01/groce… on rack…-a", icons.get(Icon::Sandbox));
+        assert!(row.contains(&mark) && row.contains(&names), "{row}");
+        assert!(row.contains("Plan the week'…"), "{row}");
+    }
+}
+
 #[test]
 fn search_filters_by_title_and_enter_opens_the_first_match() {
     let mut view = view(&fixture("sync.json")[..1]);

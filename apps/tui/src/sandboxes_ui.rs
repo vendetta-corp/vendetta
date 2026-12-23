@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use vendetta_protocol::SandboxState;
+use vendetta_ui_common::icons::Icon;
 
 /// Every handle has this bit, which no Linux PID has (`pid_max` is at most 2^22).
 const HANDLE: u32 = 1 << 31;
@@ -60,6 +61,17 @@ pub(crate) fn sandbox_of(key: &str) -> Option<(&str, Option<&str>)> {
             Some((vendetta_protocol::sandbox_identity(inner)?.0, Some(person)))
         }
         None => Some((vendetta_protocol::sandbox_identity(key)?.0, None)),
+    }
+}
+
+/// The icon an agent shows in place of its state while its sandbox takes
+/// nothing: stopped, on its way, or its link or runtime down.
+pub(crate) fn state_icon(state: SandboxState) -> Option<Icon> {
+    match state {
+        SandboxState::Running => None,
+        SandboxState::Stopped => Some(Icon::Stopped),
+        state if vendetta_kit::place::on_its_way(state) => Some(Icon::Clock),
+        _ => Some(Icon::Unreachable),
     }
 }
 

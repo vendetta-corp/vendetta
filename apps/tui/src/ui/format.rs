@@ -193,15 +193,9 @@ pub(in crate::ui) fn sandbox_typing(keys: &crate::keys::Keys) -> String {
 /// A sandbox's badge.
 pub(in crate::ui) use crate::dialog::SANDBOX;
 
-/// The icon a sandbox agent shows in place of its state while its sandbox
-/// takes nothing: stopped, on its way, or its link or runtime down.
+/// The icon a sandbox agent shows in place of its state.
 pub(in crate::ui) fn sandbox_state(sandbox: &crate::sandboxes_ui::SandboxAgent) -> Option<Icon> {
-    match sandbox.state {
-        vendetta_protocol::SandboxState::Running => None,
-        vendetta_protocol::SandboxState::Stopped => Some(Icon::Stopped),
-        state if vendetta_kit::place::on_its_way(state) => Some(Icon::Clock),
-        _ => Some(Icon::Unreachable),
-    }
+    crate::sandboxes_ui::state_icon(sandbox.state)
 }
 
 /// A share's marks.

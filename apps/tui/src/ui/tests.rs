@@ -5456,6 +5456,11 @@ fn a_sandbox_on_another_host_is_searched_by_it_and_says_whole_why_it_is_not_runn
     let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains(" not running on rack-2-east-"), "{screen}");
     assert!(words.contains("has no room for it"), "{screen}");
+    // By state too has the sandbox's mark, where it would read as ready.
+    app.open_states();
+    let screen = rendered(&mut app, 160, 36);
+    let row = format!("{} Sandbox task 170", app.icons.get(Icon::Unreachable));
+    assert!(screen.contains(&row), "{screen}");
 }
 
 /// A stopped sandbox's conversations have ended: the preview says why it

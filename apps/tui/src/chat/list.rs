@@ -199,6 +199,27 @@ pub(crate) fn shown(state: Option<AgentState>) -> Option<Shown> {
     })
 }
 
+/// A chat's mark, as the project list has it: its state's, or its sandbox's
+/// while that is down.
+pub(crate) fn mark(model: &Model, topic: &Topic, icons: &IconSet) -> Span<'static> {
+    let state = shown(model.state_of(topic));
+    let sandbox = topic.sandbox.as_ref().filter(|_| state.is_some());
+    let (icon, color) = match sandbox.and_then(|s| crate::sandboxes_ui::state_icon(s.state)) {
+        Some(down) => (icons.get(down), MUTED),
+        None => (
+            state.map_or(icons.get(Icon::Exited), |s| s.icon(icons)),
+            crate::plugin_page::state_color(state),
+        ),
+    };
+    Span::styled(format!("{icon} "), Style::default().fg(color))
+}
+
+/// Whether a chat's sandbox, where it has one, is not running.
+pub(crate) fn sandbox_down(topic: &Topic) -> bool {
+    let sandbox = topic.sandbox.as_ref();
+    sandbox.is_some_and(|s| crate::sandboxes_ui::state_icon(s.state).is_some())
+}
+
 /// What a chat's row says it is doing, in words; none when nothing.
 pub(crate) fn doing(topic: &Topic, unreachable: bool, now_ms: i64) -> Option<String> {
     use vendetta_kit::words;
@@ -212,6 +233,7 @@ pub(crate) fn doing(topic: &Topic, unreachable: bool, now_ms: i64) -> Option<Str
         return Some(vendetta_kit::stop::stop_control(topic.stopping_ms, now_ms).label);
     }
     match topic.state {
+        AgentState::Running | AgentState::TeamWorking if sandbox_down(topic) => None,
         AgentState::Running => {
             if let Some(jobs) = topic.background_jobs {
                 return Some(words::background(jobs, topic.background_since_ms, now_ms));
@@ -259,7 +281,8 @@ fn marks(topic: &Topic, pinned: bool, icons: &IconSet) -> String {
     if topic.ephemeral {
         marks.push(icons.get(Icon::Ephemeral));
     }
-    if topic.sandbox.is_some() {
+    // One on a host stands before its names.
+    if topic.sandbox.as_ref().is_some_and(|s| s.host.is_none()) {
         marks.push(icons.get(Icon::Sandbox));
     }
     if topic.shared.is_some() {
@@ -279,7 +302,8 @@ const ALARM: Color = crate::dialog::RED;
 
 /// One chat row's line, `key` its open key, and which of its spans is the
 /// one to cut when the row is narrow: the draft, the kit's mark, or what it
-/// is doing.
+/// is doing. One in a sandbox on a host names both computers in `width`, half
+/// of it at least: that mark, then the title, gives way to them.
 pub(crate) fn chat_line(
     model: &Model,
     topic: &Topic,
@@ -287,18 +311,17 @@ pub(crate) fn chat_line(
     key: Option<&str>,
     icons: &IconSet,
     now_ms: i64,
+    width: usize,
 ) -> (Line<'static>, Option<usize>) {
     let unreachable = model.unreachable(topic).is_some();
     let state = shown(model.state_of(topic));
-    let glyph = state.map_or(icons.get(Icon::Exited), |s| s.icon(icons));
-    let color = crate::plugin_page::state_color(state);
     let mut spans = vec![
         Span::styled(
             format!("{:>2} ", key.unwrap_or("")),
             Style::default().fg(MUTED),
         ),
         Span::raw("  ".repeat(depth as usize)),
-        Span::styled(format!("{glyph} "), Style::default().fg(color)),
+        mark(model, topic, icons),
         Span::styled(
             if topic.title.is_empty() {
                 "Untitled".to_owned()
@@ -333,6 +356,7 @@ pub(crate) fn chat_line(
         busy: model.busy(&topic.id),
         ..chat_row::RowFacts::default()
     });
+    let title = spans.len() - 1;
     let mut flexible = None;
     if let Some(draft) = draft {
         spans.push(Span::styled("  Draft: ", Style::default().fg(DRAFT)));
@@ -377,7 +401,30 @@ pub(crate) fn chat_line(
             Style::default().fg(MUTED),
         ));
     }
-    if let Some(worker) = worker_tag(model, topic, icons) {
+    if let Some((sandbox, on)) = topic
+        .sandbox
+        .as_ref()
+        .and_then(|s| Some((s, s.host.clone()?)))
+    {
+        let muted = Style::default().fg(MUTED);
+        spans.push(Span::styled(
+            format!("  {} ", icons.get(Icon::Sandbox)),
+            muted,
+        ));
+        let used = Line::from(spans.clone()).width();
+        let place = vendetta_kit::place::short(
+            topic.worker.as_ref().map(|worker| worker.name.clone()),
+            Some(sandbox.name.clone()),
+            Some(on),
+            width.saturating_sub(used).max(width / 2),
+        );
+        let place = Span::styled(place.unwrap_or_default(), muted);
+        let mut over = (used + place.width()).saturating_sub(width);
+        for at in flexible.into_iter().chain([title]) {
+            over = give_way(&mut spans[at], over);
+        }
+        spans.push(place);
+    } else if let Some(worker) = worker_tag(model, topic, icons) {
         spans.push(Span::styled(
             format!("  {worker}"),
             Style::default().fg(MUTED),
@@ -466,6 +513,22 @@ fn clip(text: &str, width: usize) -> String {
     out
 }
 
+/// Cuts `span` by `over` cells, to nothing where no letter of it would show;
+/// how many are left to cut.
+fn give_way(span: &mut Span<'static>, over: usize) -> usize {
+    let whole = span.width();
+    if over > 0 {
+        let room = whole.saturating_sub(over);
+        let lead = span.content.len() - span.content.trim_start().len();
+        span.content = if room > lead + 1 {
+            clip(&span.content, room).into()
+        } else {
+            "".into()
+        };
+    }
+    over.saturating_sub(whole - span.width())
+}
+
 /// A chat's row: its line, then its age at the right edge, and its last words, beneath it in `two` lines, else after it where there is room.
 fn chat_item(
     mut line: Line<'static>,
@@ -487,16 +550,8 @@ fn chat_item(
     let age_width = if age.is_empty() { 0 } else { age.len() + 1 };
     // The age always shows: a long mark or draft is cut with "…" first.
     let over = (line.width() + age_width).saturating_sub(width);
-    if over > 0
-        && let Some(span) = flexible.and_then(|at| line.spans.get_mut(at))
-    {
-        let room = span.width().saturating_sub(over);
-        let lead = span.content.len() - span.content.trim_start().len();
-        span.content = if room > lead + 1 {
-            clip(&span.content, room).into()
-        } else {
-            "".into()
-        };
+    if let Some(span) = flexible.and_then(|at| line.spans.get_mut(at)) {
+        give_way(span, over);
     }
     let used = line.width();
     if !two && let Some(words) = &words {
@@ -572,9 +627,13 @@ pub(crate) fn draw(
                 chat_index += 1;
                 match model.topic(topic) {
                     Some(chat) => {
+                        let age = vendetta_kit::words::ago(model.chat.activity(chat), now_ms);
+                        let picked = picked.contains(topic);
+                        let beside = age.len() + 1 + if picked { 2 } else { 0 };
+                        let room = width.saturating_sub(beside);
                         let (mut line, mut flexible) =
-                            chat_line(model, chat, *depth, key.as_deref(), icons, now_ms);
-                        if picked.contains(topic) {
+                            chat_line(model, chat, *depth, key.as_deref(), icons, now_ms, room);
+                        if picked {
                             flexible = flexible.map(|at| at + 1);
                             line.spans.insert(
                                 1,
@@ -588,7 +647,6 @@ pub(crate) fn draw(
                             line = line.style(Style::default().add_modifier(Modifier::BOLD));
                         }
                         let words = subtitle(model, chat);
-                        let age = vendetta_kit::words::ago(model.chat.activity(chat), now_ms);
                         chat_item(line, flexible, words, age, *depth, width, two)
                     }
                     None => ListItem::new(""),

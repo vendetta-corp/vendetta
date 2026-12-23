@@ -299,11 +299,11 @@ struct PickedPlace {
     seen: ProjectPlace,
 }
 
-/// What a place offers a launch, in words: its os and tags, then its
+/// What a place offers a launch, in words: its name, its os and tags, then its
 /// checkout or a clone, unless it starts `by_folder`. One it cannot start on
 /// says only that: the status line says why, whole. `on` is the computer a
 /// sandbox is on, none for this one.
-fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> String {
+fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> Vec<String> {
     let on = on.unwrap_or("this host");
     let sandbox = place.kind == Some(PlaceKind::Sandbox);
     let mut words = vec![match (sandbox, &place.checkout) {
@@ -313,7 +313,7 @@ fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> Strin
     }];
     if !launch::starts(place, false) {
         words.push("can't start".into());
-        return words.join(" · ");
+        return words;
     }
     // One to be made is always on Linux: the room is for what happens first.
     let made = !sandbox || place.checkout.is_some();
@@ -324,11 +324,42 @@ fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> Strin
         words.push(place.tags.join(", "));
     }
     if !by_folder {
-        words.push(match &place.checkout {
-            Some(path) => path.clone(),
-            None if sandbox => "made first, with its own clone".into(),
-            None => "clones it there".into(),
+        words.extend(match &place.checkout {
+            // Its names want the room, and Folder has the path.
+            Some(_) if place.host.is_some() => None,
+            Some(path) => Some(path.clone()),
+            None if sandbox => Some("made first, with its own clone".into()),
+            None => Some("clones it there".into()),
         });
+    }
+    words
+}
+
+/// `place`'s `words` on a line of `room` columns. The names of one on a host
+/// are cut as every client cuts them, and beside one that is made stands only
+/// what fits whole.
+fn place_line(place: &ProjectPlace, mut words: Vec<String>, room: usize) -> String {
+    let view = launch::place_view(place, "", false);
+    let lead = if view.new_sandbox { "" } else { "sandbox " };
+    let refused = words.get(1).filter(|_| !view.starts);
+    let beside = |word: &String| dialog::width(word) + 3;
+    if view.sandbox_host.is_some() {
+        let names = vendetta_kit::place::short(
+            view.host.filter(|_| !view.new_sandbox),
+            view.sandbox_name,
+            view.sandbox_host,
+            room.saturating_sub(lead.len() + refused.map_or(0, beside)),
+        );
+        words[0] = format!("{lead}{}", names.unwrap_or_default());
+        if !view.new_sandbox {
+            let mut used = dialog::width(&words[0]);
+            let fits = |word: &&String| {
+                used += beside(word);
+                used <= room
+            };
+            let whole = words[1..].iter().take_while(fits).count();
+            words.truncate(1 + whole);
+        }
     }
     words.join(" · ")
 }
