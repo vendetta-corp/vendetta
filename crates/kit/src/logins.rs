@@ -25,6 +25,9 @@ pub struct KitLoginEntry {
     /// The one to preselect: the place's default, else the harness's, else
     /// the first allowed.
     pub selected: bool,
+    /// That there is no such login to start on, and where to sign in: a note
+    /// while it is the selected one, which still may be picked.
+    pub missing: Option<String>,
 }
 
 impl KitLoginEntry {
@@ -37,29 +40,21 @@ impl KitLoginEntry {
 /// The place an app passes for "no place chosen": this worker's host.
 const HOST: &str = "host";
 
-/// Why there is no `login` to start on at `place`: known of this worker's
-/// host alone, as another's own logins are not.
-pub(crate) fn missing<'a>(login: &'a LaunchLogin, place: &str) -> Option<&'a str> {
-    login
-        .missing
-        .as_deref()
-        .filter(|_| place.is_empty() || place == HOST)
-}
-
-/// [`missing`] for the `picked` entry of `provider`'s row.
-pub(crate) fn missing_words(
-    options: &LaunchOptions,
-    place: &str,
-    provider: &str,
-    picked: &KitLoginEntry,
-) -> Option<String> {
-    let login = listed(options, provider)?.logins.iter().find(|login| {
-        picked.is(&AgentLogin {
-            provider: login.provider,
-            source: login.source,
-        })
-    })?;
-    missing(login, place).map(str::to_owned)
+/// That there is no `login` to start on at `place`, on the computer `host`
+/// names: known of this worker's host alone, as another's own logins are not.
+fn missing(login: &LaunchLogin, place: &str, host: Option<&str>) -> Option<String> {
+    (login.missing && (place.is_empty() || place == HOST)).then(|| {
+        let name = login.provider.label();
+        match login.source {
+            LoginSource::Coordinator => {
+                format!("No {name} login on the coordinator: sign in there")
+            }
+            LoginSource::Own => format!(
+                "No {name} login on {} or the coordinator: sign in on either one",
+                host.unwrap_or("this computer")
+            ),
+        }
+    })
 }
 
 pub(crate) fn verdict_of<'a>(
@@ -116,15 +111,17 @@ pub fn row(
             let reason = harness_denied.clone().or_else(|| denial(login));
             let provider = login.provider.name().to_owned();
             let source = wire_name(login.source);
+            let missing = missing(login, place, host);
             KitLoginEntry {
                 // The server names the harness whose own login it is.
                 label: if login.provider == LoginProvider::Native {
                     login.label.clone()
                 } else {
                     let label = crate::words::login(&provider, &source, host.map(str::to_owned));
-                    match missing(login, place) {
-                        Some(_) => format!("{label} (not signed in)"),
-                        None => label,
+                    if missing.is_some() {
+                        format!("{label} (not signed in)")
+                    } else {
+                        label
                     }
                 },
                 provider,
@@ -132,6 +129,7 @@ pub fn row(
                 allowed: reason.is_none(),
                 reason,
                 selected: false,
+                missing,
             }
         })
         .collect();

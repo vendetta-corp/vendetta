@@ -198,6 +198,24 @@ test("a tap on a project's row starts it on its own place, not the one chosen be
   expect(sent()).toEqual({ project_id: "till", place: "vm/till", provider: "claude" });
 });
 
+test("the dialog says there is no such login under Harness and Login, whichever project is picked", async () => {
+  const { user, store } = await world(record("shop", "host", host("host")));
+  const { launchOptions } = store;
+  const own = { provider: "claude", source: "own" } as const;
+  store.launchOptions = {
+    ...launchOptions!,
+    providers: launchOptions!.providers.map((p) => (p.provider === "claude" ? { ...p, logins: [{ ...own, label: "Claude · This worker", missing: true }], default_login: own } : p)),
+  };
+  store.changed();
+  const chat = await dialog(user);
+  const note = await chat.findByTestId("new-agent-placement");
+  expect(note).toHaveTextContent(/^No Claude login on .+ or the coordinator: sign in on either one$/);
+  // One login left shows no Login row; the note is the picks' own, after them.
+  expect(chat.queryByRole("button", { name: /^Login: / })).toBeNull();
+  expect(note.parentElement).toHaveClass("picks");
+  expect(chat.getByRole("button", { name: /^Harness: / }).compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("the manager's dialog asks for the project, its host, what it runs on, the request, then the team; Ctrl+Enter waits as Start does", async () => {
   const { user, create, list } = await world(record("shop", "vm", host("vm", { refused: "worker_unreachable" }), host("desk")));
   const chat = await dialog(user);

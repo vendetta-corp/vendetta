@@ -846,10 +846,11 @@ export interface LaunchLogin {
 	 */
 	label: string;
 	/**
-	 * Neither this worker nor its coordinator has this login, in words: an
-	 * agent started on it would wait at its sign-in.
+	 * There is no such login: a `coordinator` one the coordinator does not
+	 * have, an `own` one neither it nor this worker has. An agent started on
+	 * it would wait at its sign-in.
 	 */
-	missing?: string;
+	missing?: boolean;
 }
 
 /** A login a placement rule denies, and why. */

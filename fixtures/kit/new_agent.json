@@ -45,7 +45,7 @@
       "provider": "codex",
       "source": "own",
       "label": "Codex",
-      "missing": "No Codex login here or on the coordinator: sign in on one of them"
+      "missing": true
      }
     ],
     "default_login": {
@@ -398,7 +398,7 @@
    "form": {
     "logins": "Codex on desk (not signed in)",
     "notes": [
-     "No Codex login here or on the coordinator: sign in on one of them"
+     "No Codex login on desk or the coordinator: sign in on either one"
     ],
     "said": "desk",
     "refused": "Choose a project first"

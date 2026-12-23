@@ -499,10 +499,34 @@ fn sharing_that_cannot_be_read_serves_no_login_it_may_have_taken_away() {
     serving(&worker, &sockets, [true; 4]);
 }
 
+const ROUTED_CONFIG: &str = "[harnesses.routed]\ncommand = [\"/bin/true\"]\n";
+
+/// Worker `w`, joined to a coordinator whose proxy serves its logins.
+fn routing() -> (Coordinator, Worker) {
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
+    let coordinator = Coordinator::start(SILENT);
+    let worker = Worker::start("w", ROUTED_CONFIG);
+    worker.join(&coordinator, "w");
+    served(&worker);
+    (coordinator, worker)
+}
+
+fn served(worker: &Worker) {
+    wait(
+        || {
+            format!(
+                "the coordinator does not serve its logins: {}",
+                worker.status()
+            )
+        },
+        || (worker.status()["proxies"]["claude"] == true).then_some(()),
+    );
+}
+
 /// [`ROUTED`](vendetta_layers_testing::ROUTED)'s entry in `launch_options`:
-/// its default sources and the logins it offers, `codex/own` each, and what
-/// is said missing.
-fn routed(worker: &Worker) -> (Value, Vec<String>, Vec<String>) {
+/// its default login's source, the logins it offers, and those of them said
+/// missing, each `codex/own`.
+fn routed(worker: &Worker) -> (String, Vec<String>, Vec<String>) {
     let options = worker.call("launch_options", json!({}));
     let entry = options["providers"]
         .as_array()
@@ -516,13 +540,44 @@ fn routed(worker: &Worker) -> (Value, Vec<String>, Vec<String>) {
         format!("{}/{}", part("provider"), part("source"))
     };
     (
-        entry["default_login"].clone(),
+        name(&entry["default_login"]),
         logins.iter().map(name).collect(),
         logins
             .iter()
-            .filter_map(|login| login["missing"].as_str().map(str::to_owned))
+            .filter(|login| login["missing"] == true)
+            .map(name)
             .collect(),
     )
+}
+
+/// What [`routed`] gives.
+fn row(default: &str, offered: &[&str], missing: &[&str]) -> (String, Vec<String>, Vec<String>) {
+    let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    (default.to_owned(), owned(offered), owned(missing))
+}
+
+const ALL: [&str; 4] = [
+    "codex/own",
+    "codex/coordinator",
+    "google/own",
+    "google/coordinator",
+];
+
+/// Neither side has a Codex login.
+fn no_codex() -> (String, Vec<String>, Vec<String>) {
+    row(
+        "codex/own",
+        &["codex/own", "google/own", "google/coordinator"],
+        &["codex/own"],
+    )
+}
+
+/// The logins its agents take unless a start names others.
+fn taken(worker: &Worker) -> Value {
+    let taken = worker
+        .0
+        .run(|| vendetta_agents::agents::logins::defaults(vendetta_layers_testing::ROUTED));
+    serde_json::to_value(taken).unwrap()
 }
 
 /// The coordinator's Claude proxy says which logins it has.
@@ -535,67 +590,29 @@ fn says(worker: &Worker, source: Value) {
         .unwrap();
 }
 
+/// It has Claude's and Google's, and Codex's as `codex` says.
+fn has(codex: bool) -> Value {
+    json!({"present": true, "codex": {"present": codex}, "agy": {"present": true}})
+}
+
+/// It has not looked for its Codex and Google logins.
+fn unasked() -> Value {
+    json!({"present": true, "codex": null, "agy": null})
+}
+
 /// #736: `auto` takes from the coordinator only a login it has, or may have.
 #[test]
 fn a_login_the_coordinator_says_it_has_none_of_is_this_workers_own() {
-    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
-    let coordinator = Coordinator::start(SILENT);
-    let routed_config = "[harnesses.routed]\ncommand = [\"/bin/true\"]\n";
-    let worker = Worker::start("w", routed_config);
-    worker.join(&coordinator, "w");
-    let linked = |worker: &Worker| {
-        wait(
-            || {
-                format!(
-                    "the coordinator does not serve its logins: {}",
-                    worker.status()
-                )
-            },
-            || (worker.status()["proxies"]["claude"] == true).then_some(()),
-        );
-    };
-    linked(&worker);
-    let codex = |source: &str| json!({"provider": "codex", "source": source});
-    let all = [
-        "codex/own",
-        "codex/coordinator",
-        "google/own",
-        "google/coordinator",
-    ];
-
+    let (_coordinator, worker) = routing();
     // Not known yet, then not asked for yet: the coordinator's.
-    assert_eq!(routed(&worker).0, codex("coordinator"));
-    says(
-        &worker,
-        json!({"present": true, "codex": null, "agy": null}),
-    );
-    let with = (
-        codex("coordinator"),
-        all.map(str::to_owned).to_vec(),
-        Vec::<String>::new(),
-    );
+    assert_eq!(routed(&worker).0, "codex/coordinator");
+    let with = row("codex/coordinator", &ALL, &[]);
+    says(&worker, unasked());
     assert_eq!(routed(&worker), with);
 
     // It looked, and has no Codex login; nor has the harness, which says so.
-    let google = json!({"present": true});
-    says(
-        &worker,
-        json!({"present": true, "codex": {"present": false}, "agy": google}),
-    );
-    let without = (
-        codex("own"),
-        ["codex/own", "google/own", "google/coordinator"]
-            .map(str::to_owned)
-            .to_vec(),
-        vec!["No Codex login here or on the coordinator: sign in on one of them".to_owned()],
-    );
-    assert_eq!(routed(&worker), without);
-    let taken = |worker: &Worker| {
-        let taken = worker
-            .0
-            .run(|| vendetta_agents::agents::logins::defaults(vendetta_layers_testing::ROUTED));
-        serde_json::to_value(taken).unwrap()
-    };
+    says(&worker, has(false));
+    assert_eq!(routed(&worker), no_codex());
     assert_eq!(
         taken(&worker),
         json!({"codex": "own", "google": "coordinator"})
@@ -603,7 +620,8 @@ fn a_login_the_coordinator_says_it_has_none_of_is_this_workers_own() {
     let refused = worker
         .try_call(
             "create_agent",
-            json!({"cwd": worker.state(), "provider": "routed", "login": codex("coordinator")}),
+            json!({"cwd": worker.state(), "provider": "routed",
+                "login": {"provider": "codex", "source": "coordinator"}}),
         )
         .unwrap_err()
         .to_string();
@@ -612,24 +630,36 @@ fn a_login_the_coordinator_says_it_has_none_of_is_this_workers_own() {
         "{refused}"
     );
 
-    // Kept over a restart, and by a report that says nothing of it.
+    // Signed in there since.
+    says(&worker, has(true));
+    assert_eq!(routed(&worker), with);
+}
+
+/// Kept over a restart, and by a report that says nothing of it.
+#[test]
+fn the_logins_the_coordinator_said_it_has_none_of_outlast_a_restart() {
+    let (_coordinator, worker) = routing();
+    says(&worker, has(false));
     let worker = worker.restart();
     assert_eq!(taken(&worker)["codex"], "own");
-    linked(&worker);
-    says(
-        &worker,
-        json!({"present": true, "codex": null, "agy": null}),
-    );
+    served(&worker);
+    says(&worker, unasked());
     wait(
         || format!("linked again: {:?}", routed(&worker)),
-        || (routed(&worker) == without).then_some(()),
+        || (routed(&worker) == no_codex()).then_some(()),
     );
+}
 
-    // A source named in the config stays as named.
+/// A source named in the config stays as named: listed, and said missing,
+/// as the worker's own is.
+#[test]
+fn a_coordinators_login_the_config_names_is_never_swapped() {
+    let (_coordinator, worker) = routing();
+    says(&worker, has(false));
     let config = std::fs::read_to_string(worker.0.config()).unwrap();
     let named = config.replace(
-        routed_config,
-        &format!("{routed_config}logins = {{ codex = \"coordinator\" }}\n"),
+        ROUTED_CONFIG,
+        &format!("{ROUTED_CONFIG}logins = {{ codex = \"coordinator\" }}\n"),
     );
     assert_ne!(named, config);
     std::fs::write(worker.0.config(), named).unwrap();
@@ -637,42 +667,27 @@ fn a_login_the_coordinator_says_it_has_none_of_is_this_workers_own() {
         || format!("the config's source is not taken: {}", taken(&worker)),
         || (taken(&worker)["codex"] == "coordinator").then_some(()),
     );
-    // Listed still, and said missing; so is the worker's own.
     assert_eq!(
         routed(&worker),
-        (
-            codex("coordinator"),
-            all.map(str::to_owned).to_vec(),
-            vec![
-                "No Codex login here or on the coordinator: sign in on one of them".to_owned(),
-                "No Codex login on the coordinator: sign in there, or pick another login"
-                    .to_owned(),
-            ],
+        row(
+            "codex/coordinator",
+            &ALL,
+            &["codex/own", "codex/coordinator"]
         )
     );
-    std::fs::write(worker.0.config(), config).unwrap();
-    wait(
-        || "the config's source stayed".into(),
-        || (taken(&worker)["codex"] == "own").then_some(()),
-    );
+}
 
-    // Sharing says where this worker's own agents take Claude's.
-    let sharing = |worker: &Worker| {
+/// Sharing says where this worker's own agents take Claude's.
+#[test]
+fn sharing_says_this_workers_claude_where_the_coordinator_has_none() {
+    let (_coordinator, worker) = routing();
+    let sharing = || {
         let overview = worker.owner("people_overview", json!({}));
         let login = &overview["host"]["sharing"][0]["login"];
         (login["uses"].clone(), login["default"].clone())
     };
-    assert_eq!(
-        sharing(&worker),
-        (json!("coordinator"), json!("coordinator"))
-    );
+    let both = |source: &str| (json!(source), json!(source));
+    assert_eq!(sharing(), both("coordinator"));
     says(&worker, json!({"present": false}));
-    assert_eq!(sharing(&worker), (json!("own"), json!("own")));
-
-    // Signed in there since.
-    says(
-        &worker,
-        json!({"present": true, "codex": {"present": true}, "agy": google}),
-    );
-    assert_eq!(routed(&worker), with);
+    assert_eq!(sharing(), both("own"));
 }

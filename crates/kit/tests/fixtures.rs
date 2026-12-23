@@ -345,6 +345,8 @@ fn the_login_row_and_placement_read_as_every_app_shows_them() {
             assert_eq!(entry.reason.as_deref(), denied, "{case} {}", key(entry));
             assert_eq!(entry.allowed, denied.is_none());
             assert!(!entry.label.is_empty());
+            let missing = case["missing"][key(entry)].as_str();
+            assert_eq!(entry.missing.as_deref(), missing, "{case} {}", key(entry));
         }
     }
     for case in cases["models"].as_array().unwrap() {

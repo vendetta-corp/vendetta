@@ -1655,7 +1655,7 @@ with `changes_model_live` takes `set_choice`. `logins` is every login a new agen
 provider can start on here (`provider` `claude`, `codex`, `google`, or `native`, the
 harness's own; `source` `own` or `coordinator`, coordinator ones only while joined and
 served, and not those it said it has none of unless the config or Sharing names it; `label` what the Login row calls a `native` one,
-the others worded by their computer; `missing` says, in words, that there is no such login: a
+the others worded by their computer; `missing` (`true`) that there is no such login: a
 `coordinator` one the coordinator doesn't have, an `own` one neither has, where its harness
 can tell (Codex, and Claude but on macOS)),
 `default_login` the one a create naming none takes;

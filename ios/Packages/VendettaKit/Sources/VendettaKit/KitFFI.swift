@@ -9951,6 +9951,11 @@ public struct KitLoginEntry {
      * the first allowed.
      */
     public var selected: Bool
+    /**
+     * That there is no such login to start on, and where to sign in: a note
+     * while it is the selected one, which still may be picked.
+     */
+    public var missing: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9973,13 +9978,18 @@ public struct KitLoginEntry {
         /**
          * The one to preselect: the place's default, else the harness's, else
          * the first allowed.
-         */selected: Bool) {
+         */selected: Bool, 
+        /**
+         * That there is no such login to start on, and where to sign in: a note
+         * while it is the selected one, which still may be picked.
+         */missing: String?) {
         self.provider = provider
         self.source = source
         self.label = label
         self.allowed = allowed
         self.reason = reason
         self.selected = selected
+        self.missing = missing
     }
 }
 
@@ -10008,6 +10018,9 @@ extension KitLoginEntry: Equatable, Hashable {
         if lhs.selected != rhs.selected {
             return false
         }
+        if lhs.missing != rhs.missing {
+            return false
+        }
         return true
     }
 
@@ -10018,6 +10031,7 @@ extension KitLoginEntry: Equatable, Hashable {
         hasher.combine(allowed)
         hasher.combine(reason)
         hasher.combine(selected)
+        hasher.combine(missing)
     }
 }
 
@@ -10035,7 +10049,8 @@ public struct FfiConverterTypeKitLoginEntry: FfiConverterRustBuffer {
                 label: FfiConverterString.read(from: &buf), 
                 allowed: FfiConverterBool.read(from: &buf), 
                 reason: FfiConverterOptionString.read(from: &buf), 
-                selected: FfiConverterBool.read(from: &buf)
+                selected: FfiConverterBool.read(from: &buf), 
+                missing: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -10046,6 +10061,7 @@ public struct FfiConverterTypeKitLoginEntry: FfiConverterRustBuffer {
         FfiConverterBool.write(value.allowed, into: &buf)
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterBool.write(value.selected, into: &buf)
+        FfiConverterOptionString.write(value.missing, into: &buf)
     }
 }
 

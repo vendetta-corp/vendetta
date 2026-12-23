@@ -1068,6 +1068,55 @@ fn placed_logins() -> Vec<ListedProject> {
     .unwrap()
 }
 
+/// The selected login's own note, in the status area while nothing else is
+/// said there; a denied login's reason stays in its row.
+#[test]
+fn a_login_neither_side_has_says_where_to_sign_in() {
+    crate::launch_options::tests::placed(serde_json::json!({
+        "providers": [{"provider": "codex",
+            "logins": [{"provider": "codex", "source": "own",
+                        "label": "Codex · This worker", "missing": true},
+                       {"provider": "codex", "source": "coordinator",
+                        "label": "Codex · Coordinator"}],
+            "default_login": {"provider": "codex", "source": "own"}}]
+    }));
+    let projects = serde_json::from_value(serde_json::json!([
+        {"id": "git:repo", "name": "repo", "default_place": "host",
+         "checkouts": [{"place": "host", "path": "/tmp"}],
+         "places": [{"place": "host", "os": "linux", "checkout": "/tmp"}]}
+    ]))
+    .unwrap();
+    let mut dialog = Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(projects);
+    dialog.seed_provider("codex");
+    let shown = |dialog: &Dialog| {
+        let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        let words: Vec<_> = text
+            .split_whitespace()
+            .filter(|word| *word != "│")
+            .collect();
+        words.join(" ")
+    };
+    let note = "or the coordinator: sign in on either one";
+    let text = shown(&dialog);
+    assert!(
+        text.contains("(not signed in)")
+            && text.contains("No Codex login on ")
+            && text.contains(note),
+        "{text}"
+    );
+    dialog.error = "Try again".into();
+    let text = shown(&dialog);
+    assert!(text.contains("Try again") && !text.contains(note), "{text}");
+    dialog.error.clear();
+    dialog.field = at(&dialog, Input::Login);
+    press(&mut dialog, KeyCode::Right);
+    let text = shown(&dialog);
+    assert!(
+        text.contains("Codex on the coordinator") && !text.contains(note),
+        "{text}"
+    );
+}
+
 #[test]
 fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     let mut dialog =

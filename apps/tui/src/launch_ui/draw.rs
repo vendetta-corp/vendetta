@@ -201,7 +201,9 @@ impl Dialog {
                 .clone()
                 .map(|refused| (refused, dialog::Tone::Bad))
         } else {
-            None
+            login
+                .and_then(|login| login.missing.clone())
+                .map(|missing| (missing, dialog::Tone::Info))
         };
         let width = dialog::width_for(frame.area().width, 76);
         let status = status.map(|(text, tone)| dialog::status(&text, tone));

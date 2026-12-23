@@ -159,30 +159,19 @@ pub fn label(provider: &str, login: LoginProvider, source: Login) -> String {
     format!("{} · {from}", login.label())
 }
 
-/// Why a start of `provider` on `login` from `source` has none to run on:
+/// Whether a start of `provider` on `login` from `source` has none to run on:
 /// the coordinator's while it has none; this worker's own where the
 /// coordinator said it has none either, and nothing while the harness
 /// cannot tell.
-fn missing(provider: &str, login: LoginProvider, source: Login) -> Option<String> {
+fn missing(provider: &str, login: LoginProvider, source: Login) -> bool {
     if login == LoginProvider::Native || vendetta_base::settings::sandboxes::inside() {
-        return None;
+        return false;
     }
     if source == Login::Coordinator {
-        return (!coordinator_has(login)).then(|| {
-            format!(
-                "No {} login on the coordinator: sign in there, or pick another login",
-                login.label()
-            )
-        });
+        return !coordinator_has(login);
     }
-    let none = crate::agents::above::above().coordinator_has(login) == Some(false)
-        && crate::agents::harnesses::signed_out(provider, login);
-    none.then(|| {
-        format!(
-            "No {} login here or on the coordinator: sign in on one of them",
-            login.label()
-        )
-    })
+    crate::agents::above::above().coordinator_has(login) == Some(false)
+        && crate::agents::harnesses::signed_out(provider, login)
 }
 
 /// `provider`'s logins in `launch_options`: every one a start may pick here,

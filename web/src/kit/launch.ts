@@ -71,8 +71,7 @@ function parseLogins(value: unknown): Wire.LaunchLogin[] {
     const login = parseLogin(entry);
     const { label: named, missing: none } = (entry ?? {}) as Record<string, unknown>;
     const label = optional(named);
-    const missing = optional(none);
-    return login && label ? [{ ...login, label, ...(missing ? { missing } : {}) }] : [];
+    return login && label ? [{ ...login, label, ...(none === true ? { missing: true } : {}) }] : [];
   });
 }
 
