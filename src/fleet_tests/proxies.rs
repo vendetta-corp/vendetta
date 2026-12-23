@@ -677,6 +677,21 @@ fn a_coordinators_login_the_config_names_is_never_swapped() {
     );
 }
 
+/// Nor is one no coordinator serves it, as where the worker joined none:
+/// said so, as signing in there would not help.
+#[test]
+fn a_named_coordinators_login_nothing_serves_is_said_unserved() {
+    let config = format!("{ROUTED_CONFIG}logins = {{ codex = \"coordinator\" }}\n");
+    let worker = Worker::start("w", &config);
+    let offered = ["codex/own", "codex/coordinator", "google/own"];
+    assert_eq!(routed(&worker), row("codex/coordinator", &offered, &[]));
+    let (logins, _) = worker
+        .0
+        .run(|| vendetta_agents::agents::logins::offered(vendetta_layers_testing::ROUTED));
+    let unserved: Vec<bool> = logins.iter().map(|login| login.unserved).collect();
+    assert_eq!(unserved, [false, true, false]);
+}
+
 /// Sharing says where this worker's own agents take Claude's.
 #[test]
 fn sharing_says_this_workers_claude_where_the_coordinator_has_none() {
