@@ -104,6 +104,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     }))
 }
 

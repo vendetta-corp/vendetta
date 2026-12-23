@@ -625,7 +625,8 @@ prints one JSON answer on stdout, then exits:
 {"error":"Starting failed: no such container"}
 ```
 
-It finishes within `deadline_ms`; past it, the core kills its process group. Its stderr
+It finishes within `deadline_ms`; past it, the core kills it and every process that
+descends from it, whatever its process group; a daemon that detached stays. Its stderr
 goes to the caller's. Nothing is retried.
 
 | Method | Params | Answer |

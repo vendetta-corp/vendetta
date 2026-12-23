@@ -54,7 +54,8 @@ pub fn detail(id: &str, state: &str) -> String {
 }
 
 pub use vendetta_protocol::relayed::{
-    Approval, Delivery, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES, Subagent, SubagentStatus,
+    Approval, Delivery, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES, MAX_APPROVALS, Subagent,
+    SubagentStatus,
 };
 pub use vendetta_protocol::{Blocker, Dialog, DialogAnswer, DialogChoice, DialogKey, DialogOption};
 

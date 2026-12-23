@@ -134,7 +134,7 @@ pub fn start(
                         Ok(sent) if sent["submitted"] == true => {}
                         Ok(sent) => eprintln!(
                             "Limit resume: {id} not prompted: {}",
-                            sent["reason"].as_str().unwrap_or("refused")
+                            vendetta_protocol::InputBlockReason::told(&sent).unwrap_or("refused")
                         ),
                         Err(error) => eprintln!("Limit resume: {id} not prompted: {error:#}"),
                     }

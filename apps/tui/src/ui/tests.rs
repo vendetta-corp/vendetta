@@ -4397,7 +4397,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     };
     // The received agent is under its own project row, never this person's.
     let own_project = row_of(&app, "project");
-    let received = row_of(&app, "project ⇄ Georgi");
+    let received = row_of(&app, "project · Georgi");
     assert_eq!(app.rows[own_project].agents, vec![0]);
     assert_eq!(app.rows[received].agents, vec![1]);
     let badge = |app: &App, row: usize| {
@@ -4424,7 +4424,32 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     let theirs = badge(&app, agent_row(&app, 1));
     assert!(theirs.contains(received_glyph), "{theirs}");
     let screen = rendered(&mut app, 160, 30);
-    assert!(screen.contains("project ⇄ Georgi"), "{screen}");
+    assert!(screen.contains("project · Georgi"), "{screen}");
+
+    // A page's or the Chats view's New agent finds theirs by its title, agents or none.
+    app.teams.received = serde_json::from_value(serde_json::json!([
+        {"id": "s-1", "project": "project", "by": "Georgi", "person": "georgi", "state": "unreachable"}
+    ]))
+    .unwrap();
+    let theirs = app.teams.shared_project("project · Georgi").unwrap();
+    assert_eq!(
+        (theirs.person.as_str(), theirs.gone),
+        ("georgi", Some(crate::launch_ui::ShareGone::Unreachable))
+    );
+    assert!(app.teams.shared_project("project").is_none());
+    keys::new_agent_in(&mut app, &None, "project · Georgi".into(), None).unwrap();
+    let dialog = app.launch_dialog.take().unwrap();
+    assert_eq!(dialog.sharer(), Some(("georgi", "project")));
+    // One no longer listed starts nothing anywhere else.
+    app.teams.shares_read = false;
+    keys::new_agent_in(&mut app, &None, "gone · Georgi".into(), None).unwrap();
+    assert!(app.launch_dialog.is_none());
+    assert!(app.error.contains("is still being read"), "{}", app.error);
+    app.teams.shares_read = true;
+    keys::new_agent_in(&mut app, &None, "gone · Georgi".into(), None).unwrap();
+    assert!(app.launch_dialog.is_none());
+    assert_eq!(app.error, "gone · Georgi is no longer listed.");
+    app.error.clear();
 
     // The preview names the sharer.
     app.selected = agent_row(&app, 1);
@@ -4507,7 +4532,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
             person: shared.person.clone(),
             project: agent.sharer_project.clone(),
             by: shared.by.clone(),
-            gone: false,
+            gone: None,
         }
     });
     app.launch_dialog = Some(dialog);
@@ -4522,6 +4547,15 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     app.relist_launch();
     let screen = rendered(&mut app, 120, 40);
     assert!(!screen.contains("Vendetta is unreachable"), "{screen}");
+    // Its share ends with it open: nothing starts there.
+    let shared = std::mem::take(&mut app.teams.sandboxes);
+    app.teams.received.clear();
+    app.relist_launch();
+    assert!(!rendered(&mut app, 120, 40).contains("Vendetta is unreachable"));
+    app.teams.shares_read = true;
+    app.relist_launch();
+    assert!(rendered(&mut app, 120, 40).contains("is no longer shared with you"));
+    app.teams.sandboxes = shared;
     app.launch_dialog = None;
 
     // A share refusal from the worker shows its sentence.

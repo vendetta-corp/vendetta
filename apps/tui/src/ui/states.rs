@@ -13,6 +13,7 @@ use vendetta_kit::approval::ApprovalCard;
 use vendetta_kit::list_state::{self, Kind as Section, StateChat};
 use vendetta_kit::models::AgentState;
 use vendetta_protocol::Answer;
+use vendetta_protocol::relayed::Approval;
 use vendetta_protocol::rpc::agents::ListAgents;
 use vendetta_protocol::rpc::conversation::{
     AnswerAgentApproval, AnswerAgentQuestion, ReadAgentApproval, ReadAgentQuestion,
@@ -127,6 +128,8 @@ pub(super) struct Approving {
     pending: Vec<Pending>,
     /// The agents whose approval no line says all of: each is opened to answer it.
     left: Vec<String>,
+    /// The agents with one only their terminal answers.
+    terminal: Vec<String>,
     /// Every line has been on screen.
     read: bool,
 }
@@ -954,13 +957,20 @@ impl App {
             self.error = "None of the selected agents waits on an approval; select them with the select key.".into();
             return;
         }
-        let (mut pending, mut left) = (Vec::new(), Vec::new());
+        let (mut pending, mut left, mut terminal) = (Vec::new(), Vec::new(), Vec::new());
         for agent in &agents {
             let who = self.who(agent);
             let title = who.title.clone();
             match read_pending(socket, who) {
-                Ok(Some(item)) => pending.push(item),
-                Ok(None) => left.push(title),
+                Ok(read) => {
+                    pending.extend(read.said);
+                    if read.unsaid {
+                        left.push(title.clone());
+                    }
+                    if read.terminal {
+                        terminal.push(title);
+                    }
+                }
                 Err(error) => {
                     self.error = error;
                     return;
@@ -968,15 +978,13 @@ impl App {
             }
         }
         if pending.is_empty() {
-            self.error = format!(
-                "Open {} to answer: one line can't say all of what is asked.",
-                left.join(", ")
-            );
+            self.error = left_out(&left, &terminal).join(" ");
             return;
         }
         self.mode = Mode::Approve(Box::new(Approving {
             pending,
             left,
+            terminal,
             read: false,
         }));
     }
@@ -1016,12 +1024,10 @@ impl App {
         let mut approving = approving.clone();
         let mut lines = Vec::new();
         let muted = Style::default().fg(MUTED);
-        if !approving.left.is_empty() {
-            let left = approving.left.join(", ");
-            lines.push(Line::styled(
-                format!("Open {left} to answer: one line can't say all of what is asked."),
-                muted,
-            ));
+        for line in left_out(&approving.left, &approving.terminal) {
+            lines.push(Line::styled(line, muted));
+        }
+        if !lines.is_empty() {
             lines.push(Line::raw(""));
         }
         for item in &approving.pending {
@@ -1062,15 +1068,24 @@ fn keys_label(app: &App, action: Action) -> String {
     app.config.keys.label(action)
 }
 
-/// Reads the open question (`asks` false) or approval of `who`.
+/// The approvals `handle` has open, its subagents' too, oldest first.
+fn open_approvals(socket: &std::path::Path, handle: &str) -> Result<Vec<Approval>, String> {
+    let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
+    let read = worker
+        .request(&ReadAgentApproval { id: handle.into() })
+        .map_err(|error| format!("{error:#}"))?;
+    Ok(read.approvals)
+}
+
+/// Reads the open question (`asks` false) or approval of `who`: of several,
+/// the oldest that can be answered here.
 fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, String> {
     let handle = App::handle_for(socket, &who)?;
     let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
     if asks {
-        let read = worker
-            .request(&ReadAgentApproval { id: handle.clone() })
-            .map_err(|error| format!("{error:#}"))?;
-        let Some(approval) = read.approval else {
+        let open = open_approvals(socket, &handle)?;
+        let here = open.iter().find(|open| !open.terminal);
+        let Some(approval) = here.or(open.first()) else {
             return Ok(Peek {
                 who,
                 handle,
@@ -1080,9 +1095,14 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
                 read: false,
             });
         };
-        let request = Request::of(&approval);
+        let request = Request::of(approval);
         let mut lines = vec![format!("Approve {}?", request.call.tool)];
+        if let Some(more) = approvals::more_wait(open.iter().filter(|open| open.id != approval.id))
+        {
+            lines.push(more);
+        }
         let answers = match &request.call.partial {
+            _ if approval.terminal => Answers::Elsewhere,
             Some(partial) => {
                 lines.push(partial.note.clone());
                 Answers::Elsewhere
@@ -1140,26 +1160,62 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
     })
 }
 
-/// The approval `who` waits on, to be allowed with others; none when a line can't say all of it.
-fn read_pending(socket: &std::path::Path, who: Who) -> Result<Option<Pending>, String> {
+/// What to do about the approvals `B` can't allow, a line for each kind.
+fn left_out(unsaid: &[String], terminal: &[String]) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !unsaid.is_empty() {
+        lines.push(format!(
+            "Open {} to answer: one line can't say all of what is asked.",
+            unsaid.join(", ")
+        ));
+    }
+    lines.extend(
+        terminal
+            .iter()
+            .map(|title| format!("Answer {title}'s in its terminal.")),
+    );
+    lines
+}
+
+/// An agent's open approvals as `B` takes them.
+struct Read {
+    /// To be allowed with others.
+    said: Vec<Pending>,
+    /// Another one is open that no line says all of.
+    unsaid: bool,
+    /// Another one is open that only its terminal answers.
+    terminal: bool,
+}
+
+/// The approvals `who` waits on.
+fn read_pending(socket: &std::path::Path, who: Who) -> Result<Read, String> {
     let handle = App::handle_for(socket, &who)?;
-    let worker = crate::server::shared(socket).map_err(|error| format!("{error:#}"))?;
-    let read = worker
-        .request(&ReadAgentApproval { id: handle.clone() })
-        .map_err(|error| format!("{error:#}"))?;
-    let approval = read.approval.ok_or_else(|| {
-        format!(
+    let open = open_approvals(socket, &handle)?;
+    if open.is_empty() {
+        return Err(format!(
             "{} has no approval open that can be answered here.",
             who.title
-        )
-    })?;
-    let request = Request::of(&approval);
-    Ok(request.line.map(|line| Pending {
-        handle,
-        approval: request.id,
-        line,
-        who,
-    }))
+        ));
+    }
+    let here: Vec<&Approval> = open.iter().filter(|open| !open.terminal).collect();
+    let said: Vec<Pending> = here
+        .iter()
+        .copied()
+        .map(Request::of)
+        .filter_map(|request| {
+            Some(Pending {
+                who: who.clone(),
+                handle: handle.clone(),
+                approval: request.id,
+                line: request.line?,
+            })
+        })
+        .collect();
+    Ok(Read {
+        unsaid: said.len() < here.len(),
+        terminal: here.len() < open.len(),
+        said,
+    })
 }
 
 /// Sends the `n`th answer of a peek, once; never again when unconfirmed.
@@ -1207,11 +1263,18 @@ fn send_answer(socket: &std::path::Path, peek: &Peek, n: usize) -> Result<String
                 line: String::new(),
             };
             send_approval(socket, &item, allow)?;
-            Ok(if allow {
+            let mut done = if allow {
                 format!("Allowed once for {}.", peek.who.title)
             } else {
                 format!("Denied for {}.", peek.who.title)
-            })
+            };
+            // Another is never shown under a key that may be pressed twice.
+            let left = open_approvals(socket, &peek.handle).unwrap_or_default();
+            let left = left.iter().filter(|open| open.id != *approval);
+            if let Some(more) = approvals::more_wait(left) {
+                done.push_str(&format!(" {more}"));
+            }
+            Ok(done)
         }
         Answers::Elsewhere => Err("Open it to answer.".into()),
     }

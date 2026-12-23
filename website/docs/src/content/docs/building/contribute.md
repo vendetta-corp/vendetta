@@ -23,7 +23,7 @@ tests/slot cargo check -p vendetta
 tests/slot cargo build --profile itest --locked   # what the integration tests run
 ```
 
-`tests/slot` waits for a free build slot (`VENDETTA_SLOTS`, 2) and runs the command in `vendetta_tests.slice`, at a quarter of the CPU and IO weight of everything else and at most half the cores, so a host full of tests stays usable. The repository's hooks refuse a bare `cargo build`, `test`, or `clippy` in an agent's session.
+`tests/slot` waits for a free build slot (`VENDETTA_SLOTS`, 2) and runs the command in `vendetta_tests.slice`: at idle CPU priority, the lowest IO weight and at most a quarter of the cores, so a host full of tests stays usable. A free slot goes to whoever has waited longest. The repository's hooks refuse a bare `cargo build`, `test`, or `clippy` in an agent's session.
 
 `bash install.sh` builds and installs everything into `~/.local/bin`, which replaces the Vendetta you are running. While you work on a change, run the tests instead: they start their own workers on their own state.
 

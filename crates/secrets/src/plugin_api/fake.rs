@@ -11,6 +11,8 @@ pub(crate) type Entry = (Option<String>, BTreeMap<String, String>);
 #[derive(Default)]
 pub(crate) struct Fake {
     pub(crate) plain: bool,
+    /// Saves, then answers what no save answers.
+    pub(crate) garbled: bool,
     /// (vault, title) -> (owner, fields)
     pub(crate) items: Mutex<BTreeMap<(String, String), Entry>>,
 }
@@ -73,6 +75,9 @@ impl Provide for Fake {
                     .map(|(k, v)| (k.clone(), v.expose().to_owned()))
                     .collect();
                 items.insert(key, (on_behalf.map(str::to_owned), fields));
+                if self.garbled {
+                    return Ok(json!("saved"));
+                }
                 Ok(json!({"item": item(&call.vault, &call.title)}))
             }
             "update" => {

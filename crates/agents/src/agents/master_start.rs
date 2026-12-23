@@ -171,7 +171,8 @@ fn from(
     let directory = cwd.to_str().context("Invalid Master cwd")?;
     let mut command = harness.map_or_else(Vec::new, |(_, _, policy)| policy.environment.clone());
     command.push(format!("VENDETTA_MASTER_CWD={directory}"));
-    // It reaches no proxy: its own logins, whatever its terminal carries.
+    // Whatever its terminal carries: its own logins, as it reaches no proxy, or
+    // in a sandbox those its image's proxy serves.
     command.extend(crate::agents::logins::own_markers(
         harness.map(|(id, _, _)| id),
     ));

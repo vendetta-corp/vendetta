@@ -101,11 +101,18 @@ impl Worker {
 /// `send_message`-like receipts: an error when nothing went.
 fn refused(answer: &Value) -> Result<()> {
     if answer["rejected"] == true || answer["submitted"] == false {
-        let why = answer["message"]
-            .as_str()
-            .or(answer["reason"].as_str())
-            .unwrap_or("refused");
+        let why = InputBlockReason::told(answer).unwrap_or("refused");
         bail!("{}", context::one_line(why));
+    }
+    Ok(())
+}
+
+fn not_interrupted(answer: &Value) -> Result<()> {
+    if answer["rejected"] == true || answer["interrupt_sent"] == false {
+        let why = answer["reason"].as_str().map(|code| {
+            InputBlockReason::from_code(code).map_or(code, |reason| reason.stop_message())
+        });
+        bail!("{}", why.unwrap_or("it was not interrupted"));
     }
     Ok(())
 }
@@ -225,13 +232,7 @@ impl Link for Worker {
     fn interrupt(&self, id: &str) -> Result<()> {
         let params = vendetta_protocol_rt::with_request_id(json!({"id": id}))?;
         let answer = self.reads.call("interrupt_agent", params)?;
-        if answer["rejected"] == true || answer["interrupt_sent"] == false {
-            match serde_json::from_value::<InputBlockReason>(answer["reason"].clone()) {
-                Ok(reason) => bail!("{reason}"),
-                Err(_) => bail!("it was not interrupted"),
-            }
-        }
-        Ok(())
+        not_interrupted(&answer)
     }
 
     fn question(&self, id: &str) -> Result<Option<Asked>> {
@@ -303,5 +304,35 @@ impl Link for Worker {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
         Ok((argv, env))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_is_said_in_words() {
+        let said = |answer: Result<()>| answer.unwrap_err().to_string();
+        assert_eq!(
+            said(refused(
+                &json!({"submitted": false, "reason": "unknown_state"})
+            )),
+            InputBlockReason::UnknownState.message()
+        );
+        assert_eq!(
+            said(refused(
+                &json!({"rejected": true, "message": "It moved on."})
+            )),
+            "It moved on."
+        );
+        assert_eq!(
+            said(not_interrupted(
+                &json!({"interrupt_sent": false, "reason": "unavailable"})
+            )),
+            InputBlockReason::Unavailable.stop_message()
+        );
+        assert!(refused(&json!({"submitted": true})).is_ok());
+        assert!(not_interrupted(&json!({"interrupt_sent": true})).is_ok());
     }
 }

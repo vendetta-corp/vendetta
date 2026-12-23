@@ -337,6 +337,47 @@ fn search_types_into_the_page_and_esc_clears_it_before_leaving() {
 }
 
 #[test]
+fn the_home_page_opens_once_its_plugin_comes_unless_a_key_was_pressed() {
+    let diff = json!({"plugin": "diff", "id": "diff", "slot": "nav", "label": "Diff",
+        "on": {"page": "changes"}});
+    let overview = json!({"plugin": "dashboard", "id": "overview", "slot": "nav",
+        "label": "Overview", "home": true, "on": {"page": "overview"}});
+    let shown = |screen: &Screen| screen.shown.as_ref().unwrap().page.clone();
+    for pressed in [false, true] {
+        let (sender, results) = mpsc::sync_channel(8);
+        let (refresh, _requests) = mpsc::sync_channel(8);
+        let mut screen = Screen::with(
+            results,
+            refresh,
+            Worker::Log(Log::default(), agents()),
+            false,
+        );
+        let offer = |screen: &mut Screen, pages: Value| {
+            let contributions = Some(json!({"version": 1, "contributions": pages}));
+            sender
+                .send(Read {
+                    contributions,
+                    ..Read::default()
+                })
+                .unwrap();
+            screen.poll();
+        };
+        offer(&mut screen, json!([diff]));
+        assert_eq!(shown(&screen), "changes", "the first there is");
+        if pressed {
+            press(&mut screen, KeyCode::Down);
+        }
+        offer(&mut screen, json!([diff, overview]));
+        assert_eq!(shown(&screen), if pressed { "changes" } else { "overview" });
+        // It came: another listing moves nothing.
+        press(&mut screen, KeyCode::Tab);
+        let moved = shown(&screen);
+        offer(&mut screen, json!([diff, overview]));
+        assert_eq!(shown(&screen), moved);
+    }
+}
+
+#[test]
 fn a_page_that_goes_away_says_so_and_none_offered_says_how() {
     let (mut screen, sender, _log) = screen();
     sender
@@ -1155,9 +1196,13 @@ fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
     );
 }
 
-/// The overview with its asking agent waiting on an approval, this one when given.
-fn approving(approval: Option<Value>) -> (Screen, Log) {
-    let (mut screen, sender, log) = screen_with(json!({"approval": approval}));
+/// The overview with its asking agent waiting on this approval.
+fn approving(approval: Value) -> (Screen, Log) {
+    approving_several(vec![approval])
+}
+
+fn approving_several(approvals: Vec<Value>) -> (Screen, Log) {
+    let (mut screen, sender, log) = screen_with(json!({"approvals": approvals}));
     let mut page = crate::plugin_page::tests::dashboard();
     page.nodes.get_mut("agent:ask").unwrap()["agent"]["state"] = json!("approval");
     sender
@@ -1184,7 +1229,7 @@ fn an_approval_only_the_terminal_answers_offers_no_key_here() {
     let approval = json!({"id": "a9", "tool": "Bash", "input": {"command": "mkdir -p exp"},
         "full": {"command": "mkdir -p exp"}, "whole": true, "reason": null,
         "agent": "Review", "terminal": true});
-    let (screen, _log) = approving(Some(approval));
+    let (screen, _log) = approving(approval);
     let shown = draw(&screen, 140, 30);
     assert!(!shown.contains("Approve Bash"), "{shown}");
     assert!(matches!(
@@ -1199,7 +1244,7 @@ fn an_approval_its_card_cuts_is_read_in_full_before_it_is_allowed() {
     let approval = |tool: &str, full: Value| json!({"id": "a9", "tool": tool, "input": {}, "full": full, "whole": true, "reason": null});
     // An edit's lines, then a command longer than the screen.
     let edit = json!({"file_path": "/src/a.rs", "old_string": "a", "new_string": "b"});
-    let (mut screen, log) = approving(Some(approval("Edit", edit)));
+    let (mut screen, log) = approving(approval("Edit", edit));
     assert!(draw(&screen, 140, 30).contains("1 Approve Edit…"));
     press(&mut screen, KeyCode::Char('1'));
     // Nothing is allowed before it was drawn.
@@ -1214,7 +1259,7 @@ fn an_approval_its_card_cuts_is_read_in_full_before_it_is_allowed() {
 
     let steps: Vec<String> = (1..=40).map(|n| format!("step {n}")).collect();
     let long = approval("Bash", json!({"command": steps.join("\n")}));
-    let (mut screen, log) = approving(Some(long));
+    let (mut screen, log) = approving(long);
     assert!(draw(&screen, 140, 30).contains("1 Approve Bash…"));
     press(&mut screen, KeyCode::Char('1'));
     let shown = draw(&screen, 140, 30);
@@ -1234,10 +1279,164 @@ fn an_approval_its_card_cuts_is_read_in_full_before_it_is_allowed() {
 }
 
 #[test]
+fn a_card_takes_the_next_subagents_approval_and_no_key_before_it_is_read() {
+    let one = |id: &str, agent: &str, command: &str| {
+        json!({"id": id, "tool": "Bash", "input": {"command": command}, "agent": agent,
+            "full": {"command": command}, "whole": true, "reason": null})
+    };
+    let (mut screen, log) = approving_several(vec![
+        one("a1", "Release notes review", "rm -rf out"),
+        one("a2", "Review", "ls"),
+    ]);
+    let shown = draw(&screen, 140, 30);
+    for part in ["2 approvals · Subagent: Release", "Wants to run rm -rf out"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    press(&mut screen, KeyCode::Char('1'));
+    until(&mut screen, |screen| screen.answering.is_none());
+    let (said, failed) = screen.status.clone().unwrap();
+    assert!(
+        !failed && said.ends_with("1 more approval waits."),
+        "{said}"
+    );
+    // A second press just after answers nothing.
+    press(&mut screen, KeyCode::Char('1'));
+    let shown = draw(&screen, 140, 30);
+    assert!(shown.contains("card just changed"), "{shown}");
+    settled(&mut screen);
+    press(&mut screen, KeyCode::Char('2'));
+    until(&mut screen, |screen| screen.answering.is_none());
+    let answered: Vec<(Value, Value)> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "answer_agent_approval")
+        .map(|(_, params)| (params["approval_id"].clone(), params["allow"].clone()))
+        .collect();
+    assert_eq!(
+        answered,
+        [(json!("a1"), json!(true)), (json!("a2"), json!(false))]
+    );
+}
+
+#[test]
+fn a_focused_card_follows_an_approval_answered_elsewhere_and_holds_its_keys() {
+    let one = |id: &str, command: &str| {
+        json!({"id": id, "tool": "Bash", "input": {"command": command},
+            "full": {"command": command}, "whole": true, "reason": null})
+    };
+    let (mut screen, log) = approving_several(vec![one("a1", "make"), one("a2", "ls")]);
+    assert!(draw(&screen, 140, 30).contains("Wants to run make"));
+    // The first is answered on the phone.
+    let answered = json!({"approval_id": "a1", "allow": true});
+    log.lock()
+        .unwrap()
+        .push(("answer_agent_approval".into(), answered));
+    changed(&mut screen, |node| {
+        node["agent"]["updated_ms"] = json!(9_000)
+    });
+    until(&mut screen, |screen| {
+        draw(screen, 140, 30).contains("Wants to run ls")
+    });
+    assert!(!draw(&screen, 140, 30).contains("2 approvals"));
+    press(&mut screen, KeyCode::Char('1'));
+    assert!(screen.answering.is_none());
+    assert!(draw(&screen, 140, 30).contains("card just changed"));
+    // A read that fails takes nothing off the card, and is tried again in a while.
+    let reads = || {
+        let log = log.lock().unwrap();
+        log.iter()
+            .filter(|(method, _)| method == "read_agent_approval")
+            .count()
+    };
+    let (key, before) = (screen.answers.as_ref().unwrap().0.clone(), reads());
+    screen.take_answers(key.clone(), Err("The worker is slow".into()));
+    screen.poll();
+    assert!(draw(&screen, 140, 30).contains("Wants to run ls"));
+    assert!(screen.reading.is_none());
+    screen.read_failed = Some(Instant::now() - RETRY * 2);
+    until(&mut screen, |screen| {
+        screen.reading.is_none() && reads() > before
+    });
+    // A card whose first read failed offers nothing, and is tried again too; no key before it settles.
+    screen.answers = None;
+    screen.take_answers(key.clone(), Err("The worker is slow".into()));
+    screen.poll();
+    assert!(!draw(&screen, 140, 30).contains("Approve Bash"));
+    assert!(screen.reading.is_none());
+    screen.read_failed = Some(Instant::now() - RETRY * 2);
+    until(&mut screen, |screen| {
+        draw(screen, 140, 30).contains("Approve Bash")
+    });
+    press(&mut screen, KeyCode::Char('1'));
+    assert!(screen.answering.is_none());
+    // So is one that came while the card's request was read in full, once it is closed.
+    let Some((_, Ok(Answers::Approval(request)))) = &screen.answers else {
+        panic!("{:?}", screen.answers);
+    };
+    screen.allowing = Some(Allowing {
+        agent: screen.chosen().unwrap(),
+        reading: crate::approvals::Reading::new(&request.call),
+        request: crate::approvals::Request::clone(request),
+    });
+    let before = reads();
+    screen.take_answers(key, Ok(Answers::Elsewhere));
+    screen.poll();
+    assert!(matches!(
+        screen.answers,
+        Some((_, Ok(Answers::Approval(_))))
+    ));
+    assert!(screen.reading.is_none());
+    screen.allowing = None;
+    until(&mut screen, |screen| {
+        screen.reading.is_none() && reads() > before
+    });
+    // The last one is answered there too, and the agent asks a question instead.
+    changed(&mut screen, |node| {
+        node["agent"]["state"] = json!("question")
+    });
+    until(&mut screen, |screen| {
+        draw(screen, 140, 30).contains("1 Yes")
+    });
+    assert!(!draw(&screen, 140, 30).contains("Approve Bash"));
+    // Then it runs on, with nothing to answer.
+    changed(&mut screen, |node| {
+        node["agent"]["state"] = json!("running");
+        node["answers"] = json!(false);
+    });
+    assert!(!draw(&screen, 140, 30).contains("1 Yes"));
+    assert!(screen.answers.is_none());
+}
+
+/// The asking card's node, changed as the dashboard's page tells it.
+fn changed(screen: &mut Screen, change: impl FnOnce(&mut Value)) {
+    let mut page = screen.view.as_ref().unwrap().page.clone();
+    change(page.nodes.get_mut("agent:ask").unwrap());
+    screen.view.as_mut().unwrap().set_page(page);
+    screen.poll();
+}
+
+#[test]
+fn a_card_stays_while_an_approval_is_left_that_only_the_terminal_answers() {
+    let one = |id: &str, terminal: bool| {
+        json!({"id": id, "tool": "Bash", "input": {"command": "ls"}, "full": {"command": "ls"},
+            "whole": true, "reason": null, "terminal": terminal})
+    };
+    let (mut screen, _log) = approving_several(vec![one("a1", false), one("a2", true)]);
+    press(&mut screen, KeyCode::Char('2'));
+    until(&mut screen, |screen| screen.answering.is_none());
+    let (said, _) = screen.status.clone().unwrap();
+    assert!(said.ends_with("1 more waits in its terminal."), "{said}");
+    assert!(screen.answered.is_empty());
+    assert_eq!(screen.focus().as_deref(), Some("agent:ask"));
+    assert!(!draw(&screen, 140, 30).contains("Approve Bash"));
+}
+
+#[test]
 fn an_approval_not_all_known_is_answered_in_its_terminal() {
     let cut = json!({"id": "a9", "tool": "Bash", "input": {"command": "ls"}, "full": {},
         "whole": false, "reason": null});
-    let (mut screen, log) = approving(Some(cut));
+    let (mut screen, log) = approving(cut);
     let shown = draw(&screen, 140, 30);
     assert!(!shown.contains("Approve Bash"), "{shown}");
     press(&mut screen, KeyCode::Char('1'));

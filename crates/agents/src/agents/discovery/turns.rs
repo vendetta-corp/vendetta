@@ -74,6 +74,12 @@ pub fn events(process: &str, session: &str, updated_ms: i64) -> Option<Vec<Strin
         .map(|(_, _, ids)| ids.clone())
 }
 
+vendetta_instance::instance_local! {
+    /// When the newest approval of each process opened.
+    static OPENED: Mutex<std::collections::BTreeMap<(u32, String), i64>> =
+        const { Mutex::new(std::collections::BTreeMap::new()) };
+}
+
 /// Keeps the turn `signal` says ended on an error. A turn may start and fail
 /// between two scans: its id is what tells it from the failure before.
 pub(super) fn note_failed(pid: u32, start: &str, signal: &Signal) {
@@ -107,6 +113,32 @@ pub fn failed(process: &str) -> Option<(String, i64)> {
     let (_, _, pid, start) = vendetta_protocol::process_identity(process)?;
     let failed = FAILED.lock().unwrap();
     failed.get(&(pid, start.to_owned())).cloned()
+}
+
+/// Keeps when the newest approval `signal` waits on opened: beside another
+/// one its state stays the same.
+pub(super) fn note_approval(pid: u32, start: &str, signal: &Signal) {
+    let Some(at) = signal
+        .approval_ms
+        .filter(|_| signal.state == State::Approval)
+    else {
+        return;
+    };
+    let mut opened = OPENED.lock().unwrap();
+    // An older record, read by a slower scan, never takes a newer one's place.
+    let last = opened.entry((pid, start.to_owned())).or_insert(at);
+    *last = at.max(*last);
+    if opened.len() > LIMIT {
+        opened.retain(|(pid, start), _| !crate::agents::history::process_exited(*pid, start));
+    }
+}
+
+/// When the newest approval `process`, a process key, was seen waiting on
+/// opened, where its harness tells them apart.
+pub fn approval_opened(process: &str) -> Option<i64> {
+    let (_, _, pid, start) = vendetta_protocol::process_identity(process)?;
+    let opened = OPENED.lock().unwrap();
+    opened.get(&(pid, start.to_owned())).copied()
 }
 
 /// When the turn `signal` runs began, while it runs one: not while it runs

@@ -136,7 +136,10 @@ impl Router {
             self.refuse_input(update, Refusal::Worker(reason))?;
             return self.notice(
                 &update.destination,
-                "Reset was rejected before submission. Resolve the current provider state locally.",
+                &format!(
+                    "The conversation was not reset. {}",
+                    vendetta_protocol::InputBlockReason::told(&receipt).unwrap_or(reason.message())
+                ),
             );
         }
         ensure!(

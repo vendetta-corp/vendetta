@@ -185,6 +185,7 @@ impl Background {
                                 files: read.raw.files.clone(),
                                 projects: read.raw.projects.clone(),
                                 sandboxes: read.raw.sandboxes.clone(),
+                                shares: read.raw.shares.clone(),
                                 pins: read.raw.pins.clone(),
                                 list: read.raw.list.clone(),
                             });
@@ -361,7 +362,7 @@ struct WorkerRead {
 }
 
 /// The worker's replies as it gave them: agents, history, project files,
-/// projects, sandboxes, pins, and the list order.
+/// projects, sandboxes, shares, pins, and the list order.
 #[derive(Clone, Default)]
 struct Replies {
     agents: Vec<serde_json::Value>,
@@ -369,6 +370,7 @@ struct Replies {
     files: Option<serde_json::Value>,
     projects: Option<serde_json::Value>,
     sandboxes: Option<serde_json::Value>,
+    shares: Option<serde_json::Value>,
     pins: Option<serde_json::Value>,
     list: Option<serde_json::Value>,
 }
@@ -382,6 +384,7 @@ impl WorkerRead {
             files,
             projects,
             sandboxes: sandboxes_listed,
+            shares,
             pins,
             list,
         } = raw.clone();
@@ -395,6 +398,10 @@ impl WorkerRead {
         teams.sandbox_projects = sandboxes_listed
             .as_ref()
             .map(crate::sandboxes_ui::projects)
+            .unwrap_or_default();
+        teams.shares_read = shares.is_some();
+        teams.received = shares
+            .map(|shares| serde_json::from_value(shares["received"].clone()).unwrap_or_default())
             .unwrap_or_default();
         match files.clone().map(crate::project_file_ui::parse) {
             Some(Ok(listed)) => teams.files = listed,
@@ -449,6 +456,9 @@ pub(super) struct Snapshot {
     /// `list_sandboxes`, for the sandbox projects with no agents.
     #[serde(default)]
     sandboxes: Option<serde_json::Value>,
+    /// `shares`, for the names of projects other people share.
+    #[serde(default)]
+    shares: Option<serde_json::Value>,
     /// `pins` and `list_order`, so the first draw is in the worker's order.
     #[serde(default)]
     pins: Option<serde_json::Value>,
@@ -494,6 +504,7 @@ impl Snapshot {
             files: self.files.clone(),
             projects: self.projects.clone(),
             sandboxes: self.sandboxes.clone(),
+            shares: self.shares.clone(),
             pins: self.pins.clone(),
             list: self.list.clone(),
         })
@@ -572,6 +583,7 @@ fn read_worker(
                         vendetta_protocol::Topic::ProjectFiles,
                         vendetta_protocol::Topic::Projects,
                         vendetta_protocol::Topic::Sandboxes,
+                        vendetta_protocol::Topic::Shares,
                         vendetta_protocol::Topic::Harnesses,
                         vendetta_protocol::Topic::ListOrder,
                         vendetta_protocol::Topic::Pins,
@@ -637,6 +649,9 @@ fn read_worker(
                 // A worker that cannot list sandboxes keeps the last listing.
                 if let Ok(listing) = connection.call("list_sandboxes", serde_json::json!({})) {
                     raw.sandboxes = Some(listing);
+                }
+                if let Ok(listing) = connection.call("shares", serde_json::json!({})) {
+                    raw.shares = Some(listing);
                 }
                 publish(&raw, &files_error);
                 // The headers' names; a worker that cannot say keeps the last.

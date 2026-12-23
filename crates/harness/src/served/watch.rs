@@ -124,6 +124,7 @@ impl Reader {
             unseen: None,
             model_moved: None,
             events: Vec::new(),
+            approval_ms: None,
         };
         if record.outdated(directory) || record.write(directory).is_ok() {
             self.written = Some(status);

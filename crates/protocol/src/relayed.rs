@@ -82,6 +82,8 @@ pub struct Approval {
     pub terminal: bool,
 }
 
+/// Open approvals an agent's bridge tells of at most, its subagents' included.
+pub const MAX_APPROVALS: usize = 16;
 /// Arguments [`Approval::full`] holds at most.
 pub const MAX_APPROVAL_ARGUMENTS: usize = 32;
 /// Bytes their names and texts take together at most.

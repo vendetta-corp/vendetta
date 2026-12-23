@@ -102,7 +102,7 @@ describe("desktop", () => {
   test("each lane's title has its state's mark, and a long command opens to all of it", async () => {
     // Only its height tells a line that is cut: no layout here.
     const tall = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
-    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get() { return (this as Element).classList.contains("is-ask") && this.textContent.startsWith("Wants to run") ? 200 : 0; } });
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get() { return (this as Element).classList.contains("is-ask") && this.textContent.includes("Wants to run") ? 200 : 0; } });
     try {
       const { user } = await openDash();
       await waitFor(() => expect(cardEl("Release notes")).toBeInTheDocument());
@@ -116,6 +116,11 @@ describe("desktop", () => {
       expect(location.hash).toBe("#/p/dashboard/overview");
       await user.click(within(cardEl("Release notes")).getByRole("button", { name: "Show less" }));
       expect(cardEl("Release notes").querySelector(".dash-card__line")).not.toHaveClass("is-open");
+      // Another that comes to wait changes its words, not the request being read.
+      await user.click(within(cardEl("Release notes")).getByRole("button", { name: "Show all" }));
+      await mock("/command-approval?topic=t3");
+      await waitFor(() => expect(cardEl("Release notes").querySelector(".dash-card__line")).toHaveTextContent(/^2 approvals · /));
+      expect(cardEl("Release notes").querySelector(".dash-card__line")).toHaveClass("is-open");
     } finally {
       if (tall) Object.defineProperty(Element.prototype, "scrollHeight", tall);
     }
@@ -148,11 +153,24 @@ describe("desktop", () => {
     await mock(`/say?topic=t3&text=${encodeURIComponent("The changelog is tidy too.")}`);
     await waitFor(() => expect(cardEl("Release notes").querySelector(".dash-card__end")).toHaveTextContent("now"));
     expect(line()).toHaveTextContent(/^Wants to run git push origin main$/);
-    // A second request takes the card, buttons and all.
+    // A second request takes nothing from under a finger; it takes the card, buttons and all, once the first is answered.
     await mock("/command-approval?topic=t3");
+    await waitFor(() => expect(line()).toHaveTextContent(/^2 approvals · Wants to run git push origin main$/));
+    await user.click(all(".dash-answer", cardEl("Release notes"))[0]);
     await waitFor(() => expect(line()).toHaveTextContent(/^Wants to run \.\/deploy\.sh --env staging$/));
     await user.click(all(".dash-answer", cardEl("Release notes"))[0]);
-    await poll(() => presses.map((p) => p.data), (data) => expect(data).toEqual([expect.stringMatching(/^a:t3dialog\d+:allow$/)]));
+    await poll(() => presses.map((p) => p.data), (data) => expect(data).toEqual(["a:t3dialog:allow", expect.stringMatching(/^a:t3dialog\d+:allow$/)]));
+  });
+
+  test("a card answered comes back at once for an approval only the terminal answers", async () => {
+    const { user } = await openDash();
+    await waitFor(() => expect(texts(".dash-answer", cardEl("Release notes"))).toEqual(["Allow once", "Deny"]));
+    await mock("/command-approval?topic=t3&call=terminal");
+    const line = () => screen.queryByRole("group", { name: "Release notes" })?.querySelector(".dash-card__line");
+    await waitFor(() => expect(line()).toHaveTextContent(/^2 approvals · Wants to run git push/));
+    await user.click(all(".dash-answer", cardEl("Release notes"))[0]);
+    await waitFor(() => expect(line()).toHaveTextContent(/^Subagent “Release notes review” wants to run mkdir -p exp$/), { timeout: 4000 });
+    expect(texts(".dash-answer", cardEl("Release notes"))).not.toContain("Allow once");
   });
 
   test("an agent out of reach says so on its card, and takes no answer there", async () => {

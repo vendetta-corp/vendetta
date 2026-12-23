@@ -390,6 +390,9 @@ pub fn valid_local_vault(name: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Saved {
     pub item: Item,
+    /// The item is there without the `note` it was to have: adding it failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note_missing: bool,
 }
 
 /// What a call "on behalf of" a plugin names as `Caller::on_behalf`: the
@@ -863,6 +866,9 @@ pub struct SecretSaveAnswer {
     pub reference: SecretRef,
     pub item: Item,
     pub granted: GrantedBy,
+    /// As [`Saved::note_missing`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note_missing: bool,
 }
 
 /// An open request, as approval cards show it (`secret_requests {}`).

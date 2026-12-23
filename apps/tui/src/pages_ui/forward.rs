@@ -54,11 +54,13 @@ pub(super) fn targets(listed: &Value) -> Vec<Target> {
                         title => title.to_owned(),
                     },
                     // Its record's name, which a project's worktrees share.
-                    project: match text(&agent["project_name"]) {
-                        "" => text(&agent["project"]),
-                        name => name,
-                    }
-                    .to_owned(),
+                    project: vendetta_app_wire::project_title(
+                        match text(&agent["project_name"]) {
+                            "" => text(&agent["project"]),
+                            name => name,
+                        },
+                        agent["shared"]["by"].as_str(),
+                    ),
                     state: if agent["team_working"] == true {
                         "team_working".to_owned()
                     } else {

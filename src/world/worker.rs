@@ -136,6 +136,26 @@ impl Worker {
         Ok(worker)
     }
 
+    /// Journals here that the process of conversation `key` left another one
+    /// for it, as after `/clear`: the key of the one it left.
+    pub(crate) fn left_for(&self, key: &str) -> String {
+        use vendetta_agents::agents::history;
+        self.run(|| {
+            let mut now = None;
+            super::wait("the conversation journaled", || {
+                now = history::recorded(key).into_iter().next();
+                now.is_some()
+            });
+            let now = now.unwrap();
+            let mut left = now.clone();
+            left.session_id = "left-behind".into();
+            left.updated_ms -= 1;
+            let journal = history::directory().join("hook-left-behind.json");
+            std::fs::write(journal, serde_json::to_vec(&[&left, &now]).unwrap()).unwrap();
+            left.conversation()
+        })
+    }
+
     /// Runs `f` on this thread as this worker's code runs.
     pub(crate) fn run<R>(&self, f: impl FnOnce() -> R) -> R {
         self.instance.run(f)

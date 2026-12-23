@@ -87,8 +87,8 @@ impl ChatView {
                     .group
                     .as_ref()
                     .and_then(|g| state.groups.get(g))
-                    .map_or("Other", |g| g.name.as_str());
-                (chat.title.clone(), vec![project.to_owned()])
+                    .map_or("Other".to_owned(), |g| g.title());
+                (chat.title.clone(), vec![project])
             };
             if !name.trim().is_empty() {
                 found.push(composer::Mention {

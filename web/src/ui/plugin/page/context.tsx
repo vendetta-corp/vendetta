@@ -12,6 +12,12 @@ import { ForwardDialog, copyToClipboard } from "../Forward";
 /** A card answered here comes back if the page still asks for its answers this long after. */
 export const RESTORE_MS = 8000;
 
+/** What was answered on a card here, and when. */
+export interface Answered {
+  at: number;
+  message: string;
+}
+
 export const text = (v: unknown) => (typeof v === "string" ? v : "");
 /** A `page_preview` node's page and box, as the kit read it. */
 export const readPreview = (node: ReturnType<typeof shown> | undefined) => readOf(node).preview;
@@ -66,14 +72,14 @@ export interface PageContext {
   /** The `filter_bar`'s facets, for the header's sheet. */
   facets: Facet[];
   lanes: LaneCards[];
-  answered: ReadonlyMap<string, number>;
+  answered: ReadonlyMap<string, Answered>;
   focused?: string;
   onFocus: (key: string) => void;
   /** The cards whose team trees are open, by node key. */
   trees: ReadonlySet<string>;
   onTree: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
-  onAnswered: (key: string) => void;
+  onAnswered: (key: string, message: string) => void;
   /** Follows a node's `on`; `inPlace` opens a page in this one's place, as a picker's choice does. */
   follow: (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean, fields?: Record<string, string>) => void;
   openFilters: () => void;

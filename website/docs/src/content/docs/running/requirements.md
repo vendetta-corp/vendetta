@@ -68,7 +68,7 @@ Then follow [Install](/start/install/).
 Notes by platform and setup:
 
 - **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Antigravity CLI are typed into a terminal, so they need a terminal.
-- **Approvals from the apps:** Claude Code's and omp's permission dialogs show as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, a Claude subagent's, and omp's while it has more than one open, are answered at the terminal.
+- **Approvals from the apps:** Claude Code's permission dialogs, its subagents' too, and omp's show as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, and omp's while it has more than one open, are answered at the terminal.
 - **:term[Sandboxes]{id=sandbox}** run Claude Code and omp only, and have no Master.
 - **OpenCode 1 with `opencode attach`, and OpenCode 2's `opencode mini` and `opencode run`:** the plugin does not run in that terminal, so the pane shows as a process only.
 

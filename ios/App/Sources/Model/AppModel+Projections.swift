@@ -183,26 +183,17 @@ extension AppModel {
         refreshMenus(chats)
     }
 
-    private func membersByManager() -> [String: [String]] {
-        if let members { return members }
-        var members: [String: [String]] = [:]
-        for topic in listing.topics.values { for id in topic.managers { members[id, default: []].append(topic.id) } }
-        self.members = members
-        return members
-    }
-
     /// The agents `manager` manages directly, by id.
     func members(of manager: String) -> [Topic] {
-        // Read so a view redraws as the chats change, the index kept or not.
         let topics = listing.topics
-        return (membersByManager()[manager] ?? []).filter { $0 != manager }.compactMap { topics[$0] }.sorted { $0.id < $1.id }
+        return (listing.roll.members[manager] ?? []).filter { $0 != manager }.compactMap { topics[$0] }.sorted { $0.id < $1.id }
     }
 
     /// The states of everyone in `manager`'s team, at any depth; ended ones left out. It walks that
     /// team alone.
     func teamStates(_ manager: String) -> [String] {
         let topics = listing.topics
-        let members = membersByManager()
+        let members = listing.roll.members
         guard var below = members[manager] else { return [] }
         var seen: Set<String> = []
         var states: [String] = []
@@ -219,6 +210,7 @@ extension AppModel {
     func refreshWords(_ ids: some Sequence<String>) {
         // Only a limit's words count down, and by the minute.
         let minute = Int64(Date().timeIntervalSince1970) / 60 * 60_000
+        var asked = false
         for id in ids {
             guard let feed = feeds[id], let topic = feed.topic else { continue }
             let away = unreachableWorker(topic)
@@ -238,13 +230,13 @@ extension AppModel {
             let shown = feed.look.state
             let asks = shown == .question || shown == .approval
             let asking = asks ? chat.asking(id, state: shown) : nil
-            feed.asks(asking)
+            if feed.asks(asking) { asked = true }
             var words = RowWords.Facts(state: shown)
             words.master = topic.master
             words.unread = feed.look.unread
             words.starting = topic.starting || topic.declared?.failed != nil
             words.putAway = topic.settled != nil || (topic.snoozedUntilMs ?? 0) > Int64(Date().timeIntervalSince1970 * 1000)
-            words.preview = asks ? asking?.text : feed.lines.said
+            words.preview = asks ? asking?.row : feed.lines.said
             words.team = team
             words.subagents = feed.subagents.count
             var strip = StripLine.Facts(state: state)
@@ -267,6 +259,8 @@ extension AppModel {
             }
             feed.say(.init(place: place, words: words, strip: strip))
         }
+        // A card answered comes back at once for what its chat asks next.
+        if asked { settleAnswers() }
     }
 
     /// Works out the menus, swipes and Stop of chats `ids` and their managers
@@ -336,6 +330,12 @@ extension AppModel {
         if before != after { refreshLooks(before.symmetricDifference(after)) }
     }
 
+
+    /// Whether a chat of the home list can be marked read, for its menu.
+    func findUnread() {
+        let any = homeListing.topics.keys.contains { feeds[$0]?.homeMarkable == true }
+        if hasHomeUnreadChats != any { hasHomeUnreadChats = any }
+    }
 
     /// Counts the projects again, from the home list's chats and history's ended conversations.
     func summarize() {
@@ -413,10 +413,13 @@ extension AppModel {
         if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: chat) }
         let every = changes.queues || changes.dropped
         var updated: [String] = []
+        var marked = false
         for (key, feed) in feeds where every || changes.chats.contains(key) || changes.topics.contains(key) || key == ChatState.rootKey {
+            let before = feed.homeMarkable
             feed.update(
                 chat, messages: changes.chats.contains(key), home: !homeCovered || isViewing(feed.id),
                 deliversNow: deliversNow(key))
+            if feed.homeMarkable != before { marked = true }
             updated.append(key)
         }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
@@ -431,6 +434,7 @@ extension AppModel {
             let many = Self.onWorkers(chat.topics.values, worker: resolve)
             if many != onWorkers { onWorkers = many }
         }
+        if marked { findUnread() }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         if chat.epoch != goneEpoch { refreshGone() }
         // A pushed list replaces the one shown; a read sets it directly.

@@ -80,6 +80,11 @@ pub struct HookRecord {
     /// its last turn ran on, by no choice of the owner's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_moved: Option<ModelMoved>,
+    /// While [`State::Approval`], of a harness that tells its open approvals
+    /// apart: when the newest of them opened. A later one is news though the
+    /// state stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_ms: Option<i64>,
 }
 
 /// A resumed conversation's move to another provider's model. Models are
@@ -341,6 +346,7 @@ mod tests {
             unseen: None,
             model_moved: None,
             events: Vec::new(),
+            approval_ms: None,
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(
@@ -385,6 +391,7 @@ mod tests {
             unseen: None,
             model_moved: None,
             events: Vec::new(),
+            approval_ms: None,
         };
         let read = || -> HookRecord {
             serde_json::from_slice(&fs::read(dir.path().join("7-s.json")).unwrap()).unwrap()

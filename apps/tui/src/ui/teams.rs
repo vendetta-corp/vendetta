@@ -53,6 +53,10 @@ pub(in crate::ui) struct Teams {
     pub(super) sandbox_projects: Vec<crate::sandboxes_ui::Project>,
     /// The worker said which there are.
     pub(super) sandboxes_read: bool,
+    /// The projects other people share with this one, agents or none.
+    pub(super) received: Vec<vendetta_protocol::rpc::people::ReceivedShare>,
+    /// The worker said which they are.
+    pub(super) shares_read: bool,
     /// Conversations a project file declares, by conversation.
     pub(super) declared: HashMap<String, crate::project_file_ui::Mark>,
     /// Every project file and its declared agents, as `project_files` lists them.
@@ -83,6 +87,41 @@ pub(in crate::ui) struct Teams {
 }
 
 impl Teams {
+    /// Whether a project of one's own, a sandbox's included, goes by `name`.
+    pub(super) fn has_project(&self, name: &str) -> bool {
+        self.projects
+            .iter()
+            .any(|listed| listed.record.name == name)
+            || self
+                .sandbox_projects
+                .iter()
+                .any(|project| project.name == name)
+    }
+
+    /// What to say of the project `title`, of `by`'s if someone's, that nothing lists.
+    pub(super) fn unlisted(&self, title: &str, by: Option<&str>) -> String {
+        match by {
+            _ if !self.shares_read => {
+                "What others share with you is still being read. Try again in a moment.".into()
+            }
+            Some(by) => format!("{title} is not shared with you by {by}, or no longer."),
+            None => format!("{title} is no longer listed."),
+        }
+    }
+
+    /// The project another person shares that lists call `title`.
+    pub(super) fn shared_project(&self, title: &str) -> Option<crate::launch_ui::SharedProject> {
+        let share = self.received.iter().find(|share| {
+            vendetta_app_wire::project_title(&share.project, Some(&share.by)) == title
+        })?;
+        Some(crate::launch_ui::SharedProject {
+            person: share.person.clone(),
+            project: share.project.clone(),
+            by: share.by.clone(),
+            gone: crate::launch_ui::ShareGone::of(share.state),
+        })
+    }
+
     /// Takes `list_projects`'s records and indexes them.
     pub(super) fn set_projects(&mut self, projects: Vec<ListedProject>) {
         self.project_ids = projects

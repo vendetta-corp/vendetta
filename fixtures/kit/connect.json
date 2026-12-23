@@ -181,6 +181,45 @@
       ]
     },
     {
+      "name": "a worker the coordinator lists without its endpoint any more is never fallen back to, nor after a restart",
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 0, "do": "workers", "workers": [
+          {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
+          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
+        ]},
+        {"at": 1000, "do": "failed"},
+        {"at": 11000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
+        {"at": 11000, "do": "reload"},
+        {"at": 11000, "do": "failed"},
+        {"at": 21000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": false}},
+        {"at": 21000, "do": "failed"},
+        {"at": 21000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
+      ]
+    },
+    {
+      "name": "direct to a worker, an endpoint its list names is not taken, before or after it leaves itself out",
+      "workers": [
+        {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},
+        {"id": "ffeeddccbbaa9988", "name": "lab", "state": "linked"}
+      ],
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "failed"},
+        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
+        {"at": 10000, "do": "answered"},
+        {"at": 10000, "do": "workers", "workers": [
+          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://other.example/v1", "state": "linked"}
+        ]},
+        {"at": 10000, "do": "workers", "workers": [
+          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://other.example/v1", "state": "linked"}
+        ]},
+        {"at": 11000, "do": "failed"},
+        {"at": 30000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
+      ]
+    },
+    {
       "name": "on the coordinator, an unlinked worker's chat is out of reach with why",
       "workers": [
         {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},

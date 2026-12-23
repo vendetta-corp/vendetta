@@ -130,8 +130,7 @@ extension MockSocket {
             }
             if let attachments = frame["attachments"].array, !attachments.isEmpty {
                 let blobs: [JSON] = attachments.enumerated().map { index, attachment in
-                    if let upload = attachment["upload"].string, let blob = Self.uploads.blob(upload, attachment) { return blob }
-                    return ["id": .string("b\(id)x\(index)"), "mime": attachment["mime"], "size": 1, "duration": attachment["duration"]]
+                    Self.blob(of: attachment, id: "b\(id)x\(index)")
                 }
                 let kind = attachments.first?["kind"].string
                 message["kind"] = attachments.count > 1

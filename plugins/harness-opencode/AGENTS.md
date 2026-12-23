@@ -5,7 +5,6 @@ Rules for `plugins/harness-opencode`. `src/titles.rs` reads titles, read-only, f
 
 OpenCode 1 runs `integrations/opencode.ts`'s `server` in the terminal; 2 runs its `setup` in
 the background server its terminals share, and `vendetta/tui.ts` in each terminal.
-`interactive.ts` is shared with omp.
 
 ## Behavior to preserve
 
@@ -18,10 +17,9 @@ The owner's rules: change them only when asked; add new ones here.
 - A dialog in the terminal never holds a message (it goes natively); a slash command
   (typed; run natively in 2) is refused while one shows.
 - A root session's system prompt gets the owner's workflows; a subagent's gets none.
-- A launch's model is OpenCode 1's `--model`; 2's terminal exits on the flag, so the plugin
-  gives it to the first session (`src/flags.rs`).
+- OpenCode 2's terminal exits on `--model`: the plugin gives a launch's model to the first
+  session (`src/flags.rs`).
 - `opencode.ts` exports only its default: OpenCode 1 calls each export as a plugin.
-- OpenCode 1's first start after a plugin appears waits about a minute on npm.
 
 ## Validation
 

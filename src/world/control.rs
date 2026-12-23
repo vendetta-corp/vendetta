@@ -375,10 +375,15 @@ fn an_unknown_agent_says_why_it_takes_no_message_and_never_its_bridges_marker() 
         (sent["message"].clone(), held["reason"].clone())
     };
     let why = "Takes messages once its first prompt is typed";
-    assert_eq!(told(why), (json!(format!("{why}.")), json!(why)));
+    let yet = "The agent is not taking input yet.";
+    assert_eq!(
+        told(why),
+        (json!(format!("{why}.")), json!(format!("{yet} {why}.")))
+    );
     let (message, reason) = told("fixture-native-unknown");
     assert_eq!(message, Value::Null);
-    assert_eq!(reason, "The agent is not taking input yet (unknown_state)");
+    let unknown = vendetta_protocol::InputBlockReason::UnknownState.message();
+    assert_eq!(reason, format!("{yet} {unknown}"));
 }
 
 #[test]

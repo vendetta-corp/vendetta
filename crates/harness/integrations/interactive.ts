@@ -102,7 +102,7 @@ export type Approval = {
 };
 /** `replaced`: the integration on disk is no longer the one this process loaded,
  * and nothing is typed in its terminal; the worker restarts it once idle. */
-export type Inspection = { question: Question | null; images_supported: boolean; approval?: Approval | null; replaced?: boolean };
+export type Inspection = { question: Question | null; images_supported: boolean; approvals?: Approval[]; replaced?: boolean };
 /** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
 export type Subagent = {
   id: string; description: string; status: "pending" | "running" | "waiting";
@@ -509,10 +509,10 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         if (inspection.question !== null && !boundedQuestion(inspection.question)) throw rejection("invalid_question");
         const question = inspection.question;
         // An approval the worker would refuse is left out: the terminal still answers it.
-        const approval = adapter.approve && inspection.approval && boundedApproval(inspection.approval) ? inspection.approval : undefined;
+        const approvals = adapter.approve ? (inspection.approvals ?? []).filter(boundedApproval) : [];
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
           images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
-          ...(adapter.runsCommands ? { runs_commands: true } : {}), ...(adapter.choice ? { choice_supported: true } : {}), ...(approval ? { approval } : {}),
+          ...(adapter.runsCommands ? { runs_commands: true } : {}), ...(adapter.choice ? { choice_supported: true } : {}), ...(approvals.length ? { approvals } : {}),
           ...(inspection.replaced === true ? { replaced: true } : {}) }) + "\n");
       }
     } catch (error) {

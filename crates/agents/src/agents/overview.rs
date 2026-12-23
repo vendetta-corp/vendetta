@@ -199,6 +199,9 @@ fn shared(entry: &Value) -> OverviewAgent {
         declared: entry
             .get("declared")
             .and_then(|declared| serde_json::from_value::<DeclaredMark>(declared.clone()).ok()),
+        shared: entry
+            .get("shared")
+            .and_then(|shared| serde_json::from_value(shared.clone()).ok()),
         ..OverviewAgent::default()
     }
 }

@@ -33,6 +33,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     };
     let native = dir.path().join(format!(
         "bridged-native-{}-{}-{}-0.json",
@@ -88,6 +89,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     };
     let live_path = dir.path().join("live.json");
     fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
@@ -144,6 +146,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     };
     let native = dir
         .path()
@@ -195,6 +198,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     };
     let mut journaled = HashMap::new();
     let sessions = |records: Vec<(HookRecord, bool)>| -> Vec<(String, i64, bool)> {
@@ -258,6 +262,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     };
     let path = dir.path().join("omp.json");
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -321,6 +326,7 @@ fn native_records_are_read_only_from_the_runtime_records_folder() {
         unseen: None,
         model_moved: None,
         events: Vec::new(),
+        approval_ms: None,
     };
     let name = format!(
         "bridged-native-{}-{}-{}-0.json",

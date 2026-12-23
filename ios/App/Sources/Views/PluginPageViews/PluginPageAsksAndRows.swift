@@ -365,9 +365,12 @@ struct ForwardSheet: View {
     @Environment(\.dismiss) private var dismiss
     let draft: String
     @State private var query = ""
+    @State private var worked = WorkedOut<ChatsAsked, [Topic]>()
 
     var body: some View {
-        let live = model.listing.tree(filter: query, exited: false).sections.flatMap(\.topics).filter { $0.state != .exited }
+        let live = worked(ChatsAsked(chats: model.listing.shown, query: query)) { asked in
+            asked.agents(exited: false).filter { $0.state != .exited }
+        }
         NavigationStack {
             List {
                 Group {

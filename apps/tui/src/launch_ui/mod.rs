@@ -50,14 +50,14 @@ fn launched(
 ) -> anyhow::Result<Launched> {
     let warning = (value["briefed"] == false)
         .then(|| {
-            let reason = value["brief_error"].as_str().unwrap_or("no reason given");
+            let reason = value["brief_error"].as_str().unwrap_or("no reason given").trim_end_matches('.');
             format!(
                 "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
             )
         })
         .or_else(|| {
             (value["prompted"] == false).then(|| {
-                let reason = value["prompt_error"].as_str().unwrap_or("no reason given");
+                let reason = value["prompt_error"].as_str().unwrap_or("no reason given").trim_end_matches('.');
                 format!(
                     "The agent started, but your first message was not sent: {reason}. Send it from its terminal or chat; nothing was retried."
                 )
@@ -336,8 +336,23 @@ pub struct SharedProject {
     pub project: String,
     /// Their display name.
     pub by: String,
+    /// Why nothing starts there now.
+    pub gone: Option<ShareGone>,
+}
+
+/// Why another person's project starts nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareGone {
     /// Their Vendetta does not answer now.
-    pub gone: bool,
+    Unreachable,
+    /// They share it no more.
+    Ended,
+}
+
+impl ShareGone {
+    pub fn of(state: vendetta_protocol::SharedState) -> Option<Self> {
+        (state == vendetta_protocol::SharedState::Unreachable).then_some(Self::Unreachable)
+    }
 }
 
 mod draw;

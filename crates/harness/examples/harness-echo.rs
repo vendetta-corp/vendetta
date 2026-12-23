@@ -89,6 +89,7 @@ fn write_statuses(id: &ProviderId, agents: &[Watched]) {
             unseen: None,
             model_moved: None,
             events: Vec::new(),
+            approval_ms: None,
         }
         .write(&vendetta_protocol_rt::state_directory());
     }
