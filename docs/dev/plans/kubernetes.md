@@ -120,8 +120,8 @@ down. The tag is the local one and 12 digits of the image's id, so it names its 
 
 - A runtime that pulls is asked nothing about images; `containers` answers the reference as
   `image`. Docker pushes only what is tagged so here: the tag is taken off again after the push.
-- The push comes before the sandbox reads `updating` and before its agents are looked at: one that
-  is refused or takes long disturbs none of them.
+- The push comes before the sandbox reads `updating`: one that is refused or takes long disturbs no
+  agent. They are looked at before it, so a refusal costs no push, and again after it.
 - Nodes clean up their copies; a registry keeps every tag, so the docs say to set its retention, and
   to keep what a sandbox still runs.
 - A private registry's pull secret is the cluster's own, on the namespace's default service

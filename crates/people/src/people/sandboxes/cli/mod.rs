@@ -439,10 +439,11 @@ impl Sandboxes {
     /// What `sandbox`'s container is made of, in place and checked before
     /// anything of an earlier one goes: its image where it runs, with room
     /// there for a container, its proxies' folders and instructions, and its
-    /// volumes.
-    fn ready(&self, sandbox: &Sandbox) -> Result<Ready> {
+    /// volumes. `pulled` is what [`Self::pulled`] said, asked before anything
+    /// shows that the sandbox is being made.
+    fn ready(&self, sandbox: &Sandbox, pulled: Option<String>) -> Result<Ready> {
         let images = self.images_for(sandbox)?;
-        let (image, pulls) = match self.pulled(sandbox)? {
+        let (image, pulls) = match pulled {
             Some(reference) => (reference, true),
             None => (images.image()?.tag, false),
         };

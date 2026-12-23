@@ -475,11 +475,11 @@ pub(in crate::people::sandboxes) fn refresh(
             within,
             vendetta_protocol::timer("PERSON_IMAGE_POLL", PERSON_IMAGE_POLL),
             |names| {
-                names
-                    .iter()
-                    .filter(|name| !runs_current(context, &images, name))
-                    .cloned()
-                    .collect()
+                // One gone or unreadable is not on an old one.
+                let old = |name: &&String| {
+                    matches!(outdated(context, &images, name, |_| false), Ok(Some(_)))
+                };
+                names.iter().filter(old).cloned().collect()
             },
         );
     }
@@ -562,27 +562,6 @@ pub(super) fn wait_moved(
         std::thread::sleep(
             every.min(deadline.saturating_duration_since(std::time::Instant::now())),
         );
-    }
-}
-
-/// Whether `name`'s container runs this install's image now; one gone or
-/// unreadable is not on an old one.
-fn runs_current(
-    context: &Sandboxes,
-    images: &std::collections::BTreeMap<String, (Sandboxes, Built)>,
-    name: &str,
-) -> bool {
-    let Ok(sandbox) = context.sandbox(name) else {
-        return true;
-    };
-    let Some((_, built)) = images.get(&image_runtime(&context.settings, &sandbox)) else {
-        return true;
-    };
-    match context.owned(&sandbox) {
-        Ok(Some(container)) => context
-            .runs_built(&sandbox, &container, built)
-            .unwrap_or(true),
-        Ok(None) | Err(_) => true,
     }
 }
 

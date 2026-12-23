@@ -560,7 +560,10 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     // Ended, done or failed, it is no longer under way; cut off, it stays so.
     let result = super::images::starting_over(|_| create_steps(config.clone(), plan));
     projects::update(&state, |list| {
-        if let Some(entry) = list.get_mut(name) {
+        // Removed during a push, its name may be another project's by now.
+        if let Some(entry) = list.get_mut(name)
+            && entry.repo == plan.repo
+        {
             entry.creating = false;
         }
         Ok(())

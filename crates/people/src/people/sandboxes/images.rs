@@ -129,8 +129,8 @@ pub(crate) fn starting_over<T>(mut pass: impl FnMut(usize) -> Result<T>) -> Resu
         };
         ensure!(
             pushes < PUSHES,
-            "Another image was built during each of {PUSHES} pushes, and nothing was changed: \
-             try again once no image is being built"
+            "Another image was built during each of {PUSHES} pushes: try again once no image is \
+             being built"
         );
         push(
             &needed.locks,
@@ -749,7 +749,7 @@ mod tests {
             Err(needs(&format!("over-new-{pushes}")))
         });
         let error = error.unwrap_err().to_string();
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(error.contains("during each of"), "{error}");
         assert_eq!(passes.get(), 2 + PUSHES + 1);
         // Any other error is the command's own.
         let error = starting_over(|_| -> Result<()> { bail!("no such sandbox") });

@@ -483,7 +483,7 @@ fn finish(context: &Sandboxes, sandbox: &Sandbox) -> Result<bool> {
         proxies_ready(sandbox)?;
         clone(sandbox)?;
     }
-    let ready = context.ready(sandbox)?;
+    let ready = context.ready(sandbox, context.pulled(sandbox)?)?;
     if let Some(container) = &old {
         println!(
             "{} has no clone yet: making its container again",
@@ -635,10 +635,13 @@ pub(super) fn made_again(context: &Sandboxes, sandbox: &Sandbox, stop: bool) -> 
     if container.status == Status::Running && !stop {
         return Ok(false);
     }
+    // It may end here for a push: the worker drops the link of a sandbox that
+    // reads `updating`, and lists none of its agents, which the next pass asks for.
+    let pulled = context.pulled(sandbox)?;
     let _updating = Updating::begin(sandbox)?;
     // Before anything goes: what a create could fail for want of would leave
     // no container at all.
-    let ready = context.ready(sandbox)?;
+    let ready = context.ready(sandbox, pulled)?;
     take_down_box(context, sandbox, &container)?;
     context.run(ready)?;
     println!("Recreated {}", sandbox.name);

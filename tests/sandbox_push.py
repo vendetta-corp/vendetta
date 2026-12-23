@@ -4,8 +4,8 @@
 The sandboxes are the fake provisioner's behind an owned sshd on 127.0.0.1, with a folder of its own on
 each side: nothing of this host's runtime is there. The remote's says it pulls from a repository, and
 refuses every question about an image; a folder stands for the registry. The CLI does the work, then an
-owned worker its own: a create as a job, the listing, update-all. No agent. tests/sandbox_registry.py
-pushes with a real runtime to a real registry.
+owned worker its own: a create as a job, the listing, update-all, past an agent
+that a script poses as. tests/sandbox_registry.py pushes with a real runtime to a real registry.
 
 Usage: tests/sandbox_push.py [--keep]
 """
@@ -36,6 +36,21 @@ BINARY = build.BIN / 'vendetta'
 REPOSITORY = 'registry.test:5000/me/sandbox'
 # What a call about an image, or a copy of one, has in it as it crosses.
 ABOUT_IMAGES = re.compile(r'"method":"(image|image_\w+|images|(build|pull|push|save|load)_command)"| load(\s|$)')
+
+# Poses as an agent in the sandbox: its state is the line last read.
+AGENT = '''
+import ctypes, json, os, pathlib, sys, time
+ctypes.CDLL(None).prctl(15, b'omp', 0, 0, 0)
+pid = os.getpid()
+start = pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+state = pathlib.Path(os.environ.get('XDG_STATE_HOME') or os.environ['HOME'] + '/.local/state') / 'vendetta'
+state.mkdir(parents=True, exist_ok=True)
+for line in sys.stdin:
+    said = dict(provider='omp', pid=pid, process_start=start, session_id='pi-posed', state=line.strip(),
+                detail='Posed', question_pending=False, updated_ms=int(time.time() * 1000))
+    (state / f'{pid}.tmp').write_text(json.dumps(said))
+    (state / f'{pid}.tmp').replace(state / f'{pid}.json')
+'''
 
 
 class World:
@@ -228,6 +243,20 @@ def what_runs_is_read_after_the_push(world, demo):
     demo.assert_work()
 
 
+def nothing_shows_before_the_push(world, demo):
+    """Until its image is pushed nothing in a sandbox's folder changes, so it does not read as `updating`."""
+    folder = world.state / 'sandboxes' / demo.name
+    for number, words in ((1, ('recreate', demo.name, '--stop')), (2, ('update-all',))):
+        world.sandbox('stop', demo.name)
+        world.sandbox('image', 'build', '--local', '--claude', f'9.9.6{number}')
+        before = folder.stat().st_mtime_ns
+        with world.pushing(*words) as ended:
+            assert folder.stat().st_mtime_ns == before, f'{words} wrote there: {os.listdir(folder)}'
+        assert ended[0].returncode == 0 and demo.made()['image'] == world.image(), ended
+        assert folder.stat().st_mtime_ns != before, 'making it again wrote nothing there'
+    demo.assert_work()
+
+
 def a_refusal_comes_before_the_push(world, demo):
     """What a command refuses for what is there now, it refuses without a push."""
     for words, why in ((('recreate', demo.name), 'runs: stop it first'), (('create', demo.name), 'already exists')):
@@ -250,6 +279,41 @@ def a_project_removed_during_the_push_stays_gone(world, demo):
         gone.assert_gone()
         assert gone.name not in world.sandbox('project', 'list').stdout
         assert not gone.volumes(), gone.volumes()
+
+
+def a_name_taken_during_the_push_is_the_others(world, _):
+    """An add whose project was removed during its push leaves alone the one added under its name since."""
+    first = Project(world, 'twice')
+    other = world.scratch / 'other/twice'
+    run(['git', 'clone', '-q', str(first.repo), str(other)], env=world.env)
+    refuses, said = world.registry / 'refuses', world.scratch / 'twice.log'
+
+    def add(repo, out):
+        return subprocess.Popen([*world.cli, 'project', 'add', '--existing', str(repo), *first.where],
+                                env=world.env, stdout=out, stderr=out)
+
+    def alive(command):
+        assert command.poll() is None, (command.returncode, said.read_text())
+    os.mkfifo(refuses)
+    with open(world.scratch / 'first.log', 'w') as out, open(said, 'w') as others:
+        one = add(first.repo, out)
+        with world.held(refuses, lambda: alive(one)):
+            world.sandbox('project', 'remove', first.name, '--confirm', first.name)
+            two = add(other, others)
+            wait(lambda: 'Waiting for another push' in said.read_text(), said.read_text, timeout=60)
+            # The first goes on, and the second then waits in a push of its own.
+            refuses.unlink()
+            os.mkfifo(refuses)
+        with world.held(refuses, lambda: alive(two)):
+            assert one.wait(timeout=60) != 0
+            kept = json.loads((world.state / 'sandboxes/projects.json').read_text())
+            kept = kept.get('projects', kept)[first.name]
+            assert kept['repo'] == str(other) and kept.get('creating') is True, kept
+            refuses.unlink()
+        assert two.wait(timeout=120) == 0, said.read_text()
+    assert first.made()['image'] == world.image(), first.made()
+    world.sandbox('remove', first.name, '--purge')
+    world.sandbox('project', 'remove', first.name, '--confirm', first.name)
 
 
 def two_updates_move_one_sandbox_once(world, demo):
@@ -383,6 +447,46 @@ def a_worker_creates_lists_and_updates(world, demo):
     demo.assert_work()
 
 
+def a_busy_agent_holds_back_an_update_after_a_push(world, demo):
+    """An agent that began to work during the push is not stopped by the update, which moves it once it is idle."""
+    # An update that finds it busy looks no second time.
+    env = dict(world.env, VENDETTA_TEST_SANDBOX_UPDATE_MS='3600000', VENDETTA_TEST_SANDBOX_BUSY_WAIT_MS='1')
+    world.sandbox('image', 'build', '--local', '--claude', '9.9.13')
+    program = run([*world.boxes.enter(demo.container), 'sh', '-c', 'mkdir -p /tmp/posed && cat > /tmp/posed/omp '
+                   '&& echo /tmp/posed/omp'], env=world.env, input=AGENT).stdout.strip()
+    agent = subprocess.Popen([*world.boxes.enter(demo.container), 'sh', '-c',
+                              f'cd {demo.clone} && exec python3 {program}'],
+                             env=world.env, stdin=subprocess.PIPE, text=True)
+    old = demo.made_at()
+    try:
+        with owned_worker.worker(BINARY, world.relay.with_name('none.sock'), world.config, env,
+                                 world.scratch / 'worker.log'):
+            control = Owner(world.relay)
+
+            def listed():
+                return [a['state'] for a in control.call('list_agents')['agents']
+                        if (a.get('sandbox') or {}).get('name') == demo.name]
+
+            def turns(state):
+                agent.stdin.write(state + '\n')
+                agent.stdin.flush()
+                wait(lambda: listed() == [state], lambda: f'the agent to be listed as {state}: {listed()}', timeout=60)
+            turns('idle')
+            with world.pushing('update-all', '--wait') as ended:
+                turns('running')
+            assert ended[0].returncode == 0, ended
+            assert demo.running() and demo.made_at() == old and agent.poll() is None, 'its agent was stopped'
+            assert listed() == ['running'], listed()
+            turns('idle')
+            world.sandbox('update-all', '--wait')
+            assert demo.made_at() != old and demo.made()['image'] == world.image(), demo.made()
+            agent.wait(timeout=30)
+    finally:
+        agent.kill()
+        agent.wait()
+    demo.assert_work()
+
+
 def a_purge_reads_a_stopped_clone(world, demo):
     """remove --purge does start one to read the clone, and refuses for what only it has."""
     demo.commit()
@@ -410,11 +514,13 @@ def no_image_was_asked_about(world, _):
 
 
 CHECKS = [an_add_pushes_and_runs_by_reference, a_look_starts_nothing, a_refused_push_changes_nothing,
-          a_push_holds_nothing, what_runs_is_read_after_the_push, a_refusal_comes_before_the_push,
-          a_project_removed_during_the_push_stays_gone, two_updates_move_one_sandbox_once,
+          a_push_holds_nothing, what_runs_is_read_after_the_push, nothing_shows_before_the_push,
+          a_refusal_comes_before_the_push, a_project_removed_during_the_push_stays_gone,
+          a_name_taken_during_the_push_is_the_others, two_updates_move_one_sandbox_once,
           an_image_built_during_the_push_is_the_one_it_gets, a_push_ends_with_its_command,
           a_host_that_cannot_pull_keeps_what_it_has, a_recreate_moves_to_the_new_one,
-          a_worker_creates_lists_and_updates, a_purge_reads_a_stopped_clone, no_image_was_asked_about]
+          a_worker_creates_lists_and_updates, a_busy_agent_holds_back_an_update_after_a_push,
+          a_purge_reads_a_stopped_clone, no_image_was_asked_about]
 
 
 def main():
