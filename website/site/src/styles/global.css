@@ -529,7 +529,7 @@ main {
   position: absolute;
   z-index: -1;
   inset: 0 0 -18px;
-  background: color-mix(in oklab, var(--page) 90%, transparent);
+  background: color-mix(in oklab, var(--page) 94%, transparent);
   backdrop-filter: blur(10px);
   -webkit-mask: linear-gradient(#000 70%, transparent);
   mask: linear-gradient(#000 70%, transparent);
