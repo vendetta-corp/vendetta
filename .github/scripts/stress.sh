@@ -4,12 +4,13 @@ set -u
 build() {
   cargo build --profile itest --locked --features vendetta/test-hooks,vendetta-provision-ssh/test-hooks,vendetta-dictation/test-hooks,vendetta-dictation-plugin/test-hooks "$@"
 }
-fake() { cargo build --profile itest --locked -p vendetta-provision-fake; }
+fake() { cargo build --profile itest --locked -p vendetta-provision-fake && cargo build --profile itest --locked -p vendetta-harness --example harness-echo; }
 repeat() { # repeat N NAME: that check N times, one after another
   for i in $(seq "$1"); do
+    log=/tmp/$2-$i-$RANDOM.log
     echo "::group::$2 $i"
-    tests/slot --integration python3 "tests/$2.py" > "/tmp/$2-$i-$BASHPID.log" 2>&1; rc=$?
-    tail -c 12000 "/tmp/$2-$i-$BASHPID.log"
+    tests/slot --integration python3 "tests/$2.py" > "$log" 2>&1; rc=$?
+    tail -c 12000 "$log"
     echo "::endgroup::"
     echo "RESULT $2 $i exit $rc"
   done
@@ -39,5 +40,5 @@ case $1 in
   world) cargo nextest run --locked -p vendetta -E "$world + test(world::sandbox_team_updates)" --stress-count 10 --no-fail-fast; a=$?
     NEXTEST_TEST_THREADS=12 cargo nextest run --locked -p vendetta -E "$world + test(world::sandbox_team_updates)" --stress-count 15 --no-fail-fast; exit $((a + $?)) ;;
   ssh) build && fake; python3 tests/fixtures/sandbox_build.py && repeat 5 sandboxes_ssh; for i in 1 2 3; do tests/slot --integration python3 tests/sandboxes.py --runtime podman --people; echo "RESULT people $i exit $?"; done ;;
-  claude) side 6 claude_deploy claude_panels voice_brain; for i in 1 2 3; do repeat 3 claude_deploy > "/tmp/set-$i" & done; wait; cat /tmp/set-* ;;
+  again) side 12 tmux_chats voice_brain tmux_control ;;
 esac
