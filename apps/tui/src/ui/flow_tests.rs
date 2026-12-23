@@ -56,6 +56,19 @@ impl Flow {
         }
     }
 
+    /// Waits for what the last key answered or resumed: where it went.
+    fn waited(&self, app: &mut App) -> Option<TerminalRef> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.waiting.is_empty() {
+            assert!(Instant::now() < deadline, "it never ended");
+            if let Some(target) = app.poll_waiting() {
+                return Some(target);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
     /// The worker's `list_history`: `entries`, each with its id.
     pub(super) fn list_history(&self, entries: &[vendetta_protocol::history::Entry]) {
         let listed: Vec<Value> = entries
@@ -111,7 +124,8 @@ fn enter_on_an_exited_conversation_resumes_its_exact_entry_and_opens_the_receipt
     app.select_position(position);
     // Never the surviving shell's pane, never a preview of it.
     assert!(app.selected_pane().is_none());
-    let opened = app.open_selected(&flow.terminals);
+    assert!(app.open_selected(&flow.terminals).is_none());
+    let opened = flow.waited(&mut app);
     assert_eq!(
         opened.map(|target| target.target),
         Some("$7:@8.%9".to_owned()),
@@ -135,6 +149,7 @@ fn a_conversation_the_worker_no_longer_lists_or_refuses_is_said_and_nothing_open
     app.select_position(0);
     flow.list_history(&[]);
     assert!(app.open_selected(&flow.terminals).is_none());
+    assert!(flow.waited(&mut app).is_none());
     assert!(
         app.error.contains("no longer in the worker's history"),
         "{}",
@@ -148,6 +163,7 @@ fn a_conversation_the_worker_no_longer_lists_or_refuses_is_said_and_nothing_open
         Err("This conversation has no session file to resume".into())
     });
     assert!(app.open_selected(&flow.terminals).is_none());
+    assert!(flow.waited(&mut app).is_none());
     assert!(
         app.error.contains("no session file to resume"),
         "{}",
@@ -158,6 +174,90 @@ fn a_conversation_the_worker_no_longer_lists_or_refuses_is_said_and_nothing_open
         1,
         "never retried"
     );
+}
+
+/// The worker holds what it asks a sandbox whose link was cut, and answers a
+/// connection's calls in turn: the chooser's keys and its other calls go on.
+#[test]
+fn an_answer_or_a_resume_the_worker_holds_keeps_nothing_else_waiting() {
+    use std::sync::mpsc::channel;
+    let flow = Flow::new();
+    let mut app = waiting_app(&flow);
+    let exited = archived(&app.panes[1]);
+    flow.list_history(&[exited.clone()]);
+    let (asked, asks) = channel();
+    let (answer, answers) = channel::<()>();
+    let answers = Arc::new(std::sync::Mutex::new(answers));
+    for (method, reply) in [
+        (
+            "answer_agent_question",
+            json!({"id": "h1", "submitted": true}),
+        ),
+        (
+            "answer_agent_approval",
+            json!({"id": "h0", "answered": true, "allow": true}),
+        ),
+        (
+            "resume_agent",
+            json!({"target": "$7:@8.%9", "server_key": "/tmp/vendetta-test,100,1000",
+                   "launch_token": null, "next": ""}),
+        ),
+    ] {
+        let (asked, answers) = (asked.clone(), answers.clone());
+        flow.worker.answer(method, move |_| {
+            asked.send(method).unwrap();
+            let _ = answers.lock().unwrap().recv();
+            Ok(reply.clone())
+        });
+    }
+    let peek = |flow: &Flow, app: &mut App, pane: usize| {
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| row.pane == Some(pane) && row.kind != Kind::Session)
+            .unwrap();
+        flow.key_with(app, KeyCode::Char('K'), KeyModifiers::SHIFT);
+        rendered(app, 100, 24);
+        flow.key(app, KeyCode::Char('1'));
+    };
+    for held in ["question", "approval", "resume"] {
+        match held {
+            "question" => peek(&flow, &mut app, 1),
+            "approval" => peek(&flow, &mut app, 0),
+            _ => app.resume(flow.terminals.socket(), &exited),
+        }
+        let method = asks.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(method.contains(held), "{method}");
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(app.poll_waiting().is_none());
+        assert!(app.notice.ends_with('…'), "{}", app.notice);
+        crate::server::shared(flow.terminals.socket())
+            .unwrap()
+            .call("list_agents", json!({}))
+            .unwrap();
+        answer.send(()).unwrap();
+        let went = flow.waited(&mut app);
+        assert_eq!(went.is_some(), held == "resume", "{}", app.error);
+        assert!(app.error.is_empty(), "{}", app.error);
+    }
+}
+
+/// The owner went on to something else: it is not taken from under them.
+#[test]
+fn a_resume_done_once_the_owner_opened_something_else_goes_nowhere() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    let exited = archived(&app.panes[1]);
+    flow.list_history(&[exited.clone()]);
+    flow.worker.reply(
+        "resume_agent",
+        json!({"target": "$7:@8.%9", "server_key": "/tmp/vendetta-test,100,1000",
+               "launch_token": null, "next": ""}),
+    );
+    app.resume(flow.terminals.socket(), &exited);
+    app.mode = Mode::Help;
+    assert!(flow.waited(&mut app).is_none());
+    assert!(app.notice.contains("in the list"), "{}", app.notice);
 }
 
 #[test]
@@ -742,6 +842,7 @@ fn space_peeks_at_a_question_and_a_number_answers_it() {
     );
     flow.key(&mut app, KeyCode::Char('2'));
     assert!(matches!(app.mode, Mode::Normal));
+    flow.waited(&mut app);
     assert_eq!(
         flow.worker.calls_of("answer_agent_question"),
         vec![json!({"id": "h1", "question_id": "q1", "answers": [
@@ -842,6 +943,7 @@ fn a_peek_answers_an_approval_only_once_all_of_it_was_on_screen() {
         }
         assert_eq!(screen.contains("Allow once"), allowed, "{screen}");
         flow.key(&mut app, KeyCode::Char('1'));
+        flow.waited(&mut app);
         let calls = flow.worker.calls_of("answer_agent_approval");
         assert_eq!(calls.len(), usize::from(allowed));
     }
@@ -893,6 +995,7 @@ fn b_lists_the_tagged_approvals_and_enter_allows_each_once() {
     );
     assert!(flow.worker.calls_of("answer_agent_approval").is_empty());
     flow.key(&mut app, KeyCode::Enter);
+    flow.waited(&mut app);
     assert_eq!(
         flow.worker.calls_of("answer_agent_approval"),
         vec![json!({"id": "h0", "approval_id": "a1", "allow": true})]

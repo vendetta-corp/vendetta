@@ -251,17 +251,14 @@ impl Dialog {
                 if let Some(arguments) = self.reviewed.clone() {
                     let (sender, receiver) = mpsc::channel();
                     let terminals = terminals.clone();
-                    // A first message waits for the agent to take input too.
-                    let manager = self.manager || arguments.get("prompt").is_some();
                     let server = self.server.clone();
                     let cloning = self.cloning.clone();
                     let open: Weak<()> = Arc::downgrade(&self.open);
                     self.dispatched = true;
                     self.receiver = Some(receiver);
                     std::thread::spawn(move || {
-                        // A manager's launch waits for it to take its brief, on a
-                        // connection of its own so the chooser's calls never wait.
-                        // One on a place with no checkout clones it first: it
+                        // On a connection of its own, so the chooser's calls never
+                        // wait. One on a place with no checkout clones it first: it
                         // follows the clone's job, and the dialog may close.
                         let create = |server: &crate::server::Server| {
                             vendetta_protocol::rpc::projects::create_after_clone(
@@ -275,13 +272,8 @@ impl Dialog {
                                 CLONE_POLL,
                             )
                         };
-                        let value = if manager {
-                            crate::server::dedicated(terminals.socket())
-                                .and_then(|server| create(&server))
-                        } else {
-                            crate::server::shared(terminals.socket())
-                                .and_then(|server| create(&server))
-                        };
+                        let value = crate::server::dedicated(terminals.socket())
+                            .and_then(|server| create(&server));
                         let result = value
                             .and_then(|value| {
                                 launched(&value, |key| {

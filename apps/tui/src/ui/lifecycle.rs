@@ -110,6 +110,14 @@ pub(in crate::ui) enum Restarted {
     Failed(String),
 }
 
+/// What an answer or a resume came to ([`super::App::wait_for`]).
+pub(in crate::ui) enum Told {
+    /// Where it resumed, to go there.
+    Go(TerminalRef),
+    Said(String),
+    Failed(String),
+}
+
 /// How a confirmation names a planned topic: by its platform's word for it.
 pub(in crate::ui) fn topic_kind(
     deletion: &Deletion,
@@ -285,8 +293,6 @@ pub(in crate::ui) fn open_project(
         .context("The worker opened no session for this project")
 }
 
-/// Restores an exited conversation through the worker's `resume_agent`, which
-/// revalidates the exact entry and claims it once before launching.
 /// What deleting a sandbox conversation shows, and the plan that goes back:
 /// the worker's `plan_history_deletion` answer is `{sandbox, inner, host}`,
 /// the sandbox's own plan with the host's topics and chats as a [`Deletion`].
@@ -338,30 +344,15 @@ pub(in crate::ui) fn deletion_request(
     }
 }
 
+/// Restores an exited conversation through the worker's `resume_agent`, which
+/// revalidates the exact entry and claims it once before launching.
 pub(in crate::ui) fn restore(
     socket: &std::path::Path,
-    server_key: &str,
     entry: &vendetta_protocol::history::Entry,
-) -> Result<TerminalRef> {
-    let server = crate::server::shared(socket)?;
+) -> Result<vendetta_protocol::rpc::launch::Resumed> {
+    let server = crate::server::dedicated(socket)?;
     let id = history_id(&server, entry)?;
-    let receipt = server.request(&ResumeAgent { id })?;
-    restored(&receipt, |key| {
-        crate::sandboxes_ui::focus(socket, server_key, key)
-    })
-}
-
-/// Resumes a conversation another person shares, in their sandbox, through
-/// the worker, which forwards it to theirs. Nothing here shows it: it is
-/// listed once it starts.
-pub(in crate::ui) fn resume_shared(
-    socket: &std::path::Path,
-    entry: &vendetta_protocol::history::Entry,
-) -> Result<()> {
-    let server = crate::server::shared(socket)?;
-    let id = history_id(&server, entry)?;
-    server.request(&ResumeAgent { id })?;
-    Ok(())
+    server.request(&ResumeAgent { id })
 }
 
 /// The worker's id for a history entry on `server`'s connection.

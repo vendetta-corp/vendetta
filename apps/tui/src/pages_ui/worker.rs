@@ -3,12 +3,10 @@
 use super::text;
 use super::{Read, Shown, links, list};
 use serde_json::{Value, json};
-#[cfg(test)]
-use std::sync::Arc;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -21,6 +19,8 @@ use vendetta_ui_common::team;
 #[derive(Clone)]
 pub(super) enum Worker {
     Socket(PathBuf),
+    /// On a connection of its own ([`Worker::own`]).
+    Own(Arc<crate::server::Server>),
     /// Records calls instead, answering `list_agents` with its agents,
     /// `ui_page` with their `page`, and `bound_topics` with their `bound`
     /// chats by process.
@@ -29,10 +29,22 @@ pub(super) enum Worker {
 }
 
 impl Worker {
+    /// The worker for a message or an answer, on a connection of its own: it
+    /// may wait for a sandbox's link, and the shared one's calls would wait
+    /// behind it.
+    pub(super) fn own(&self) -> Result<Self, String> {
+        match self {
+            Self::Socket(socket) => crate::server::dedicated(socket)
+                .map(|server| Self::Own(Arc::new(server)))
+                .map_err(|error| format!("{error:#}")),
+            other => Ok(other.clone()),
+        }
+    }
+
     /// Puts `text` on the terminal's clipboard; the test worker records it.
     pub(super) fn copy(&self, text: &str) {
         match self {
-            Self::Socket(_) => crate::clipboard::copy(text),
+            Self::Socket(_) | Self::Own(_) => crate::clipboard::copy(text),
             #[cfg(test)]
             Self::Log(log, _) => log.lock().unwrap().push(("copy".into(), json!(text))),
         }
@@ -41,7 +53,7 @@ impl Worker {
     /// Opens a link with the system's opener; the test worker records it.
     pub(super) fn open(&self, link: &str) -> bool {
         match self {
-            Self::Socket(_) => links::open_link(link),
+            Self::Socket(_) | Self::Own(_) => links::open_link(link),
             #[cfg(test)]
             Self::Log(log, _) => {
                 log.lock().unwrap().push(("open".into(), json!(link)));
@@ -54,6 +66,9 @@ impl Worker {
         match self {
             Self::Socket(socket) => crate::server::shared(socket)
                 .and_then(|server| server.call(method, params))
+                .map_err(|error| format!("{error:#}")),
+            Self::Own(server) => server
+                .call(method, params)
                 .map_err(|error| format!("{error:#}")),
             #[cfg(test)]
             Self::Log(log, agents) => {

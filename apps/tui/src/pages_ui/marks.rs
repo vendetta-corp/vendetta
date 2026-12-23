@@ -445,9 +445,9 @@ pub(super) fn deliver_marks(
     let resolved = page_marks::resolve(&marks, |_, _| Ok(page.clone()))
         .map_err(|error| (format!("Not sent: {error}."), true))?;
     let prompt = page_marks::prompt(Some(message), &resolved.block);
-    let listed = worker
-        .call("list_agents", json!({}))
-        .map_err(|error| (format!("Nothing was sent: {error}"), true))?;
+    let nothing = |error: String| (format!("Nothing was sent: {error}"), true);
+    let worker = &worker.own().map_err(nothing)?;
+    let listed = worker.call("list_agents", json!({})).map_err(nothing)?;
     let agent = list(&listed["agents"])
         .iter()
         .find(|agent| agent["conversation_key"] == chat.as_str())

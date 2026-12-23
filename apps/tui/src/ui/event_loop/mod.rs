@@ -186,6 +186,9 @@ pub fn run(
                     Restarted::Failed(message) => app.error = message,
                 }
             }
+            if let Some(target) = app.poll_waiting() {
+                leave!(Some(target), false);
+            }
             app.poll_marks();
             app.poll_deletion();
             app.poll_team_change();
@@ -600,6 +603,10 @@ pub fn run(
     // After the navigation, which it never holds up.
     if let Some(snapshot) = bg.last_seen.lock().unwrap().take() {
         snapshot.save();
+    }
+    // An answer just given goes out before this process ends.
+    for waiting in app.waiting.drain(..) {
+        let _ = waiting.recv_timeout(Duration::from_secs(2));
     }
     shown
 }

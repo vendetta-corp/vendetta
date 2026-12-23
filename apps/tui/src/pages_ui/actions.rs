@@ -545,8 +545,9 @@ pub(super) fn send_answer(
     answers: &Answers,
     n: usize,
 ) -> Result<String, String> {
-    let id = handle(worker, &agent.process_key, agent.pid)
-        .map_err(|error| format!("Nothing was sent: {error}"))?;
+    let nothing = |error: String| format!("Nothing was sent: {error}");
+    let worker = &worker.own().map_err(nothing)?;
+    let id = handle(worker, &agent.process_key, agent.pid).map_err(nothing)?;
     let unconfirmed = |error: String| {
         format!(
             "The worker did not confirm the answer, so it may have arrived; it was not sent again: {error}"
@@ -603,6 +604,9 @@ pub(super) fn deliver(
     title: &str,
     text: &str,
 ) -> Result<String, (String, bool)> {
+    let worker = &worker
+        .own()
+        .map_err(|error| (format!("Nothing was sent: {error}"), true))?;
     let id = handle(worker, process, pid)
         .map_err(|_| (format!("{title} is gone; nothing was sent."), true))?;
     send_text(worker, &id, text).map(|_| format!("Sent to {title}."))
