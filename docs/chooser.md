@@ -116,7 +116,7 @@ sharing are managed with `vendetta people` and `vendetta share`.
 | f | Hint mode |
 | Ctrl+k | Jump to any agent, live or exited, or project by a few letters. Empty, the last ones you went to come first, so Ctrl+k Enter goes back |
 | / | Search names, paths, commands, providers, and states, ignoring case and accents |
-| Esc | Leave search; in a project's agents, back to the projects; else clear search and filters. It also closes a new agent's dialog while it starts, and a message's or marks' box while it sends: that goes on, and the status line says how it ended. What was refused is in its box again |
+| Esc | Leave search; in a project's agents, back to the projects; else clear search and filters |
 | c | Cycle the view: all, agents, each provider |
 | ! | Only agents that need you |
 | Alt+Shift+↓ / ↑ | The next / previous agent needing you, in any project: a question, an approval or a usage limit, then unread replies |

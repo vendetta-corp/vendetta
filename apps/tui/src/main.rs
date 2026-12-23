@@ -5,7 +5,6 @@ mod approvals;
 mod chat;
 mod chooser_layout;
 mod clipboard;
-mod closed;
 mod config;
 mod dialog;
 mod graphics;

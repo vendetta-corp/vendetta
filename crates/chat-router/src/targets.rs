@@ -384,6 +384,12 @@ impl Router {
             .discover()?
             .iter()
             .any(|agent| agent.conversation_key == key);
+        if !live && self.elsewhere(index) {
+            return Err(sandboxes::SandboxRefused::new(
+                "Which worker this chat's agent runs on can't be checked now. Send it again shortly",
+            )
+            .into());
+        }
         // History has it running, but this discovery did not name it: a scan
         // that briefly lost the agent's session. The running agent gets the
         // message; it is never resumed, nor the message refused.

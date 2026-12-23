@@ -69,7 +69,6 @@ pub fn run(
             terminals.clone(),
             true,
             app.wake.clone(),
-            app.closed.clone(),
         ));
     }
     if chats {
@@ -157,11 +156,6 @@ pub fn run(
                     overview_outcome(&mut app, outcome, &terminals, &launch_terminal)?
             {
                 leave!(target, false);
-            }
-            match app.closed.poll() {
-                Some(Ok(notice)) => app.notice = notice,
-                Some(Err(error)) => app.error = error,
-                None => {}
             }
             if let Some((clean, message)) = app.stopping.as_ref().and_then(|r| r.try_recv().ok()) {
                 if clean {

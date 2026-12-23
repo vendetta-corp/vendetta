@@ -209,6 +209,11 @@ pub enum InputBlockReason {
     Working,
     /// A dialog in the agent's terminal waits for an answer there.
     TerminalPrompt,
+    /// The message box of the agent's terminal has something else unsent in it.
+    TerminalDraft,
+    /// The agent's terminal shows neither its message box nor a dialog its
+    /// harness knows.
+    TerminalUnknown,
     /// The agent's terminal could not be read, so a dialog could be open there.
     ScreenUnread,
     /// The plugin that knows the agent's screens did not answer, so a dialog
@@ -258,6 +263,12 @@ impl InputBlockReason {
             Self::TerminalPrompt => {
                 "A dialog in the agent's terminal holds its input; answer it from its card here, or in the terminal."
             }
+            Self::TerminalDraft => {
+                "Something half written stands in the message box of the agent's terminal; send or clear it there."
+            }
+            Self::TerminalUnknown => {
+                "The agent's terminal shows something Vendetta does not recognise, and not its message box; look at the terminal."
+            }
             Self::ScreenUnread => {
                 "Vendetta could not read the agent's terminal, so it cannot tell whether a dialog is open there. Try again, or type it in the terminal."
             }
@@ -303,6 +314,15 @@ impl InputBlockReason {
             }
             why => why.message(),
         }
+    }
+
+    /// Whether what the agent's terminal shows holds its message box, which
+    /// takes messages again once that is gone.
+    pub fn holds_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::TerminalPrompt | Self::TerminalDraft | Self::TerminalUnknown
+        )
     }
 
     /// The reason a receipt's code names; `None` for a code that is none of them.

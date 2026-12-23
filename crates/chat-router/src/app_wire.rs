@@ -261,6 +261,16 @@ fn shown(message: &Message) -> Vec<&str> {
     vec![text]
 }
 
+/// The owner's `text` as their agent gets it: first in a chat of their own,
+/// then in one shared with them, where they are a person to its sharer's worker.
+pub fn as_sent(text: &str) -> [String; 2] {
+    use vendetta_protocol::{
+        prompt_lines::written,
+        rpc::conversation::{Origin, OriginKind},
+    };
+    [Origin::owner(), Origin::of(OriginKind::Person, None)].map(|from| written(&from, text))
+}
+
 /// Fills what the server derives from the content: links, references
 /// (without their chats, which the hub knows), and match keys.
 pub fn derive(message: &mut Message) {
@@ -303,6 +313,16 @@ pub fn derive(message: &mut Message) {
         .iter()
         .map(|text| text.trim())
         .filter(|text| !text.is_empty())
+        .flat_map(|text| {
+            // The owner's words match as their agent's transcript shows them.
+            let mut texts = if sender == "owner" {
+                as_sent(text).to_vec()
+            } else {
+                vec![text.to_owned()]
+            };
+            texts.dedup();
+            texts
+        })
         .map(|text| {
             let digest = Sha256::digest(format!("{sender}\n{text}"));
             digest[..8]

@@ -3676,7 +3676,7 @@ Arguments:
 Options:
       --existing <DIR>     A folder of yours: its git repository. Its sandbox takes the folder's name, folded the same way
       --new                An empty repository in ~/projects/NAME
-      --clone <URL>        Clone URL into ~/projects/NAME
+      --clone <URL>        Clone URL into ~/projects/NAME; "-" reads the URL from stdin
       --make-git           With --existing, make a folder that is not a git repository one first: git init and one commit of what is there
       --memory <MEMORY>    This sandbox's memory limit, as 512m or 2g
       --host <HOST>        Run it on this SSH host of [hosts], not this host

@@ -267,8 +267,7 @@ impl App {
     /// A plugin's page on the Overview, opening it over Chats if it is not.
     pub(super) fn open_plugin_page(&mut self, plugin: &str, page: &str, terminals: &Terminals) {
         let screen = self.overview.get_or_insert_with(|| {
-            let (wake, closed) = (self.wake.clone(), self.closed.clone());
-            crate::pages_ui::Screen::new(terminals.clone(), false, wake, closed)
+            crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone())
         });
         screen.open_plugin_page(plugin, page);
     }
@@ -461,7 +460,6 @@ impl App {
                     terminals.clone(),
                     false,
                     self.wake.clone(),
-                    self.closed.clone(),
                 ));
             }
             Outcome::Tasks => self.open_tasks(terminals.socket(), false),

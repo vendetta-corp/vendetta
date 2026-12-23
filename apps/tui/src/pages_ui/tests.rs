@@ -497,13 +497,12 @@ fn the_menu_offers_interrupt_only_while_it_runs_and_ended_ones_restore() {
     assert!(!view.hidden.contains("agent:a"));
 }
 
-/// A diff's page, whose agent answers a message with `sent`.
-fn diff(sent: Value) -> (Screen, mpsc::SyncSender<Read>, Log) {
+#[test]
+fn marks_on_a_diff_are_picked_written_and_sent_to_its_agent_as_the_apps_send_them() {
     let page = crate::plugin_page::tests::change();
     let mut agents = agents();
     agents["agents"][1]["conversation_key"] = json!("c:one");
     agents["agents"][1]["title"] = json!("Login fixer");
-    agents["sent"] = sent;
     agents["page"] = serde_json::to_value(&page).unwrap();
     let (sender, results) = mpsc::sync_channel(8);
     let (refresh, _requests) = mpsc::sync_channel(8);
@@ -522,93 +521,6 @@ fn diff(sent: Value) -> (Screen, mpsc::SyncSender<Read>, Log) {
         .unwrap();
     screen.poll();
     draw(&screen, 120, 50);
-    (screen, sender, log)
-}
-
-fn typed(screen: &mut Screen, text: &str) {
-    for character in text.chars() {
-        press(screen, KeyCode::Char(character));
-    }
-}
-
-/// Sends what the open box holds, and closes it before the worker answers.
-fn send_and_close(screen: &mut Screen, log: &Log, meanwhile: impl FnOnce(&mut Screen)) {
-    // The worker's next call waits for this.
-    let held = log.lock().unwrap();
-    press(screen, KeyCode::Enter);
-    let drawn = draw(screen, 120, 50).replace('\u{a0}', " ");
-    assert!(drawn.contains("close; sending goes on"), "{drawn}");
-    press(screen, KeyCode::Char('x'));
-    press(screen, KeyCode::Esc);
-    assert!(screen.prompt.is_none() && screen.sending.is_none());
-    meanwhile(screen);
-    assert_eq!(screen.closed.poll(), None);
-    drop(held);
-}
-
-#[test]
-fn a_message_box_closes_while_it_sends_and_keeps_what_was_refused() {
-    let refusal = json!({"submitted": false, "reason": "unknown_state"});
-    for (sent, kept) in [(refusal, "Hold on."), (Value::Null, "")] {
-        let (mut screen, _sender, log) = screen_with(json!({"sent": sent}));
-        let open = |screen: &mut Screen, card: &str| {
-            screen.view.as_mut().unwrap().focus = Some(card.into());
-            screen.act(Action::Prompt);
-        };
-        open(&mut screen, "agent:one");
-        typed(&mut screen, "Hold on.");
-        send_and_close(&mut screen, &log, |screen| {
-            open(screen, "agent:ask");
-            typed(screen, "Another");
-            assert_eq!(screen.prompt.as_ref().unwrap().text, "Another");
-            press(screen, KeyCode::Esc);
-        });
-        let told = screen.closed.told();
-        assert_eq!(told.is_err(), !kept.is_empty(), "{told:?}");
-        open(&mut screen, "agent:one");
-        assert_eq!(screen.prompt.as_ref().unwrap().text, kept);
-    }
-}
-
-#[test]
-fn a_marks_box_closes_while_it_sends_and_has_refused_marks_again() {
-    let mark = |screen: &mut Screen, line: usize, note: &str| {
-        let view = screen.view.as_mut().unwrap();
-        view.focus = Some("h:0:0".into());
-        view.cursor = Some(line);
-        press(screen, KeyCode::Char('m'));
-        press(screen, KeyCode::Char('m'));
-        typed(screen, note);
-        press(screen, KeyCode::Enter);
-    };
-    let refusal = json!({"submitted": false, "reason": "unknown_state"});
-    for (sent, kept) in [
-        (refusal, vec!["Sent", "Later"]),
-        (Value::Null, vec!["Later"]),
-    ] {
-        let (mut screen, _sender, log) = diff(sent);
-        mark(&mut screen, 1, "Sent");
-        press(&mut screen, KeyCode::Char('M'));
-        typed(&mut screen, "Look.");
-        send_and_close(&mut screen, &log, |screen| {
-            // Left on the page, they would go with the next ones too.
-            assert!(screen.view.as_ref().unwrap().drafts.is_empty());
-            mark(screen, 3, "Later");
-        });
-        let told = screen.closed.told();
-        assert_eq!(told.is_err(), kept.len() == 2, "{told:?}");
-        press(&mut screen, KeyCode::Char('M'));
-        let drafts = &screen.view.as_ref().unwrap().drafts;
-        let notes: Vec<&str> = drafts.iter().map(|draft| draft.note.as_str()).collect();
-        assert_eq!(notes, kept);
-        let message = &screen.sending.as_ref().unwrap().text;
-        assert_eq!(message, if kept.len() == 2 { "Look." } else { "" });
-    }
-}
-
-#[test]
-fn marks_on_a_diff_are_picked_written_and_sent_to_its_agent_as_the_apps_send_them() {
-    let (mut screen, _sender, log) = diff(Value::Null);
     // m on a line starts a pick, Down takes the next line, m writes the note.
     let view = screen.view.as_mut().unwrap();
     view.focus = Some("h:0:0".into());
@@ -647,7 +559,7 @@ fn marks_on_a_diff_are_picked_written_and_sent_to_its_agent_as_the_apps_send_the
         text.starts_with(
             "Two things\n\nVendetta page marks: the owner marked 1 place on pages. Act on each numbered note.\n\n\
              Mark 1 on \"change 1 r2 · src/auth.rs\", old 41 to new 41\n\
-             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  -     let n = 2;\n  + ?let n = 3;"
+             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  > -     let n = 2;\n  > + ?let n = 3;"
         ),
         "{text}"
     );

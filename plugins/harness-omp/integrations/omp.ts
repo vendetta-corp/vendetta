@@ -745,7 +745,8 @@ export function sourceOf(provider: string, env: Record<string, string | undefine
   return routed.provider === provider && env[routed.socket] ? "coordinator" : "own";
 }
 
-export type LoginModels = { default?: string; models: Array<{ id: string; name: string }> };
+/** `as_of_ms`: when omp last asked every provider for its models for this list. */
+export type LoginModels = { default?: string; as_of_ms?: number; models: Array<{ id: string; name: string }> };
 export type ModelsByLogin = Partial<Record<LoginName, Partial<Record<LoginSourceName, LoginModels>>>>;
 
 /** This session's models by login and source (`omp-models.json`), each with
@@ -776,7 +777,8 @@ export function modelsByLogin(listed: Array<{ provider?: unknown; id?: unknown; 
   return grouped;
 }
 
-/** `known` with this session's lists in their places. */
+/** `known` with this session's lists in their places. One that says no time of
+ * its own keeps the time of the list it replaces. */
 export function mergeModels(known: unknown, session: ModelsByLogin): ModelsByLogin {
   const merged: ModelsByLogin = {};
   const logins: LoginName[] = ["claude", "codex", "google", "native"];
@@ -792,7 +794,9 @@ export function mergeModels(known: unknown, session: ModelsByLogin): ModelsByLog
   }
   for (const login of logins) {
     for (const [source, list] of Object.entries(session[login] ?? {})) {
-      (merged[login] ??= {})[source as LoginSourceName] = list;
+      const sources = merged[login] ??= {};
+      const asOf = list.as_of_ms ?? sources[source as LoginSourceName]?.as_of_ms;
+      sources[source as LoginSourceName] = { ...list, ...(typeof asOf === "number" ? { as_of_ms: asOf } : {}) };
     }
   }
   return merged;
@@ -804,13 +808,28 @@ const builtinDefaults: Defaults = async () =>
   ((await import("@oh-my-pi/pi-catalog/provider-models")) as { DEFAULT_MODEL_PER_PROVIDER?: Record<string, string> })
     .DEFAULT_MODEL_PER_PROVIDER ?? {};
 
+/** Whether any provider of `listed` surely answered omp's last refresh, or none
+ * was there to ask: omp keeps the models of one that did not, and calls them
+ * stale. It says the same of one that did while its shared catalog did not. */
+export function providersReached(listed: Array<{ provider?: unknown }>, registry: unknown): boolean {
+  type State = { stale?: boolean; models?: unknown[] };
+  const states = registry as { getProviderDiscoveryState?: (provider: string) => State | undefined } | undefined;
+  const found = [...new Set(listed.map(model => String(model.provider)))]
+    .map(provider => states?.getProviderDiscoveryState?.(provider));
+  return found.some(state => state?.stale === false && !!state.models?.length) || !found.some(state => state?.stale);
+}
+
 /** Writes this session's models into `omp-models.json` in `dir`, by login
- * and source, beside what other sessions wrote there. */
+ * and source, beside what other sessions wrote there. `asOf` is given when omp
+ * just asked every provider for them. */
 export async function writeModels(dir: string, listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>,
-  env: Record<string, string | undefined> = process.env, defaults: Defaults = builtinDefaults) {
+  env: Record<string, string | undefined> = process.env, defaults: Defaults = builtinDefaults, asOf?: number) {
   let known: Record<string, string> = {};
   try { known = await defaults(); } catch { /* No default first. */ }
   const session = modelsByLogin(listed, known, env);
+  if (asOf !== undefined) for (const sources of Object.values(session)) {
+    for (const list of Object.values(sources)) list.as_of_ms = asOf;
+  }
   const path = join(dir, "omp-models.json");
   let kept: unknown;
   try { kept = JSON.parse(readFileSync(path, "utf8")); } catch { /* None yet. */ }
@@ -1470,8 +1489,13 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     registerAsk();
     startBridge();
     try { const open = ctx.getPendingPlanReview?.(); if (open) openReview(open, ctx); } catch { /* The terminal answers it. */ }
-    offerModels(ctx);
     void readLimits(ctx);
+    limitsTimer ??= setInterval(() => {
+      if (!context || Math.abs(Date.now() - limitsAsked) < limitsEvery || !limitsOld(context)) return;
+      limitsAsked = Date.now();
+      void readLimits(context);
+    }, limitsEvery / 5);
+    limitsTimer.unref?.();
   }
   // A deploy rewrote this file since omp loaded it, and nothing is typed: the
   // worker restarts the session once idle, so the new one loads.
@@ -1479,6 +1503,22 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     let typed: unknown;
     try { typed = context?.hasUI === true ? context.ui?.getEditorText?.() : undefined; } catch { typed = undefined; }
     return integrationReplaced(selfPath, loadedDigest, typed);
+  }
+  // The account's limits move while this session idles, by what else runs on
+  // it: they are read again once they are this old. Whichever session is first
+  // to find the provider's reading that old reads it for all of them. It looks
+  // more often than that, as a reading is made a little after the look that
+  // asked for it, but asks no more often, also when nothing answers.
+  const limitsEvery = Number(process.env.VENDETTA_TEST_OMP_LIMITS_MS) || 5 * 60_000;
+  let limitsAsked = 0;
+  let limitsTimer: ReturnType<typeof setInterval> | undefined;
+  function limitsOld(ctx: ExtensionContext): boolean {
+    const provider = ctx.model?.provider;
+    if (!provider) return false;
+    try {
+      const read = JSON.parse(readFileSync(join(dir, "omp-limits.json"), "utf8"))?.[provider]?.as_of_ms;
+      return !(typeof read === "number" && Math.abs(Date.now() - read) < limitsEvery);
+    } catch { return true; }
   }
   // The plan's limits of the session's account, from omp's usage reports
   // (cached by omp; `fresh` asks again), written for the apps to
@@ -1506,13 +1546,16 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       return report;
     } catch { /* The apps keep the last reading. */ }
   }
-  // What Vendetta's model picker offers for omp: this session's models, by
-  // the login and source each runs on.
-  function offerModels(ctx: ExtensionContext) {
+  // What Vendetta's model picker offers for omp: this process's models, by the
+  // login and source each runs on, once omp has renewed its own list, which it
+  // does behind a start. Never later: a process that runs for days still has
+  // the list it started with.
+  async function offerModels(ctx: ExtensionContext) {
     try {
+      const registry = ctx.modelRegistry as { awaitInitialBackgroundRefresh?: () => Promise<void> } | undefined;
+      await registry?.awaitInitialBackgroundRefresh?.();
       const listed = ctx.models?.list?.();
-      if (!Array.isArray(listed) || !listed.length) return;
-      void writeModels(dir, listed).catch(() => { /* The picker keeps the last list. */ });
+      if (Array.isArray(listed) && listed.length) await writeModels(dir, listed);
     } catch { /* The picker keeps the last list. */ }
   }
   function openReview(event: PlanReview & { sessionId?: string }, ctx: ExtensionContext) {
@@ -1535,6 +1578,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     const first = !session;
     if (first) {
       start(ctx);
+      if (root(ctx)) void offerModels(ctx);
       moveChecked = modelFlag(process.argv);
       if (root(ctx)) checkMove(ctx);
     }
@@ -1658,7 +1702,17 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     active = true; phase = "working"; detail = "Retrying provider request"; publish();
   });
-  pi.on("session_shutdown", (_event, ctx) => {
+  pi.on("session_shutdown", async (_event, ctx) => {
+    // Vendetta's `omp models refresh` ends without a session, its models just
+    // asked for: none at all is its answer too. Unless a provider surely
+    // answered the list keeps its time, and Vendetta soon asks again.
+    if (process.env.VENDETTA_OMP_RENEWS_MODELS && !session) {
+      const listed = ctx.models?.list?.();
+      if (!Array.isArray(listed)) return;
+      const asOf = providersReached(listed, ctx.modelRegistry) ? Date.now() : undefined;
+      await writeModels(dir, listed, process.env, builtinDefaults, asOf);
+      return;
+    }
     if (!root(ctx)) return;
     invalidate();
     bridge?.close(); bridge = undefined;
@@ -1669,6 +1723,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     const approving = approveHost[approveKey];
     if (approving?.claim === claimApproval) { approving.claim = undefined; approving.release = undefined; }
     if (backgroundTimer) { clearInterval(backgroundTimer); backgroundTimer = undefined; }
+    if (limitsTimer) { clearInterval(limitsTimer); limitsTimer = undefined; }
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";
     delete host[ownerKey];

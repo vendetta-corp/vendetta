@@ -2,7 +2,7 @@
 //! capture, typed input pinned to a pane's exact process, and the native
 //! panes Vendetta launches into each project's Agents window. It knows
 //! nothing about agents; a pane carries whatever its caller places in it.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -70,6 +70,35 @@ fn bounded(mut command: Command, limit: Duration) -> Result<Output> {
         stdout: out.join().unwrap_or_default(),
         stderr: err.join().unwrap_or_default(),
     })
+}
+
+/// tmux ran, exited and refused, in its own words: not a tmux that could not be
+/// started, did not answer, was killed or said nothing.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// What the tmux command `args` that did not succeed comes to. Lines
+/// `source-file` cannot parse are named on stdout; any other command's stdout
+/// may be a pane's text, which no error repeats.
+fn failure(args: &[&str], output: &Output) -> anyhow::Error {
+    let mut said = String::from_utf8_lossy(&output.stderr);
+    if said.trim().is_empty() && args.first() == Some(&"source-file") {
+        said = String::from_utf8_lossy(&output.stdout);
+    }
+    let said = said.trim();
+    match (output.status.code(), said) {
+        (_, "") => anyhow!("tmux ended with {} and said nothing", output.status),
+        (None, said) => anyhow!("tmux ended with {}: {said}", output.status),
+        (Some(_), said) => Refused(said.to_owned()).into(),
+    }
 }
 
 /// A window's name as a format, its tabs spaces: tmux 3.5 lets a new
@@ -245,6 +274,7 @@ impl Tmux {
     }
 
     /// Run one command queue, killed if tmux has not answered within [`CALL`].
+    /// What tmux itself said no to is [`Refused`].
     pub fn call(&self, args: &[&str]) -> Result<String> {
         self.call_within(args, Some(CALL))
     }
@@ -259,7 +289,7 @@ impl Tmux {
             None => command.stdin(Stdio::null()).output()?,
         };
         if !output.status.success() {
-            bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+            return Err(failure(args, &output));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
@@ -390,7 +420,7 @@ impl Tmux {
             "-p",
             "-t",
             pane,
-            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{cursor_flag}\t#{pane_tty}",
+            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{cursor_flag}\t#{pane_tty}\t#{pane_title}",
             ";",
             "capture-pane",
             "-e",
@@ -402,8 +432,8 @@ impl Tmux {
         let (metadata, text) = capture
             .split_once('\n')
             .context("Missing tmux preview metadata")?;
-        let fields: Vec<_> = metadata.split('\t').collect();
-        anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
+        let fields: Vec<_> = metadata.splitn(7, '\t').collect();
+        anyhow::ensure!(fields.len() == 7, "Invalid tmux preview metadata");
         if viewer_tty == Some(fields[5]) {
             bail!(
                 "This pane is running Vendetta.\nSelect another session, tab, or pane to preview it."
@@ -416,6 +446,7 @@ impl Tmux {
             cursor_x: fields[2].parse()?,
             cursor_y: fields[3].parse()?,
             cursor_visible: fields[4] == "1",
+            title: Some(fields[6].to_owned()),
         })
     }
 
@@ -1111,6 +1142,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_an_exit_with_words_is_a_refusal() {
+        let failed_as = |args: &[&str], script: &str| {
+            let mut command = vendetta_instance::command("sh");
+            command.args(["-c", script]);
+            failure(args, &bounded(command, Duration::from_secs(5)).unwrap())
+        };
+        let failed = |script: &str| failed_as(&["bind-key"], script);
+        let refused = failed("echo 'unknown key: x' >&2; exit 1");
+        assert!(refused.is::<Refused>());
+        assert_eq!(refused.to_string(), "unknown key: x");
+        for script in [
+            "kill -9 $$",
+            "echo 'unknown key: x' >&2; kill -9 $$",
+            "exit 1",
+            "echo >&2; exit 1",
+            "echo text of a pane; exit 1",
+        ] {
+            let error = failed(script);
+            assert!(!error.is::<Refused>(), "{script}: {error}");
+            assert!(error.to_string().starts_with("tmux ended with"), "{error}");
+            assert!(!error.to_string().contains("pane"), "{error}");
+        }
+        let unparsed = failed_as(
+            &["source-file", "k"],
+            "echo k:1: unknown command: x; exit 1",
+        );
+        assert!(unparsed.is::<Refused>());
+        assert_eq!(unparsed.to_string(), "k:1: unknown command: x");
+        let silent = failed_as(&["source-file", "k"], "exit 1");
+        assert!(!silent.is::<Refused>());
+    }
+
+    #[test]
     fn a_command_that_does_not_answer_is_killed() {
         let mut echo = vendetta_instance::command("sh");
         echo.args(["-c", "printf out; printf err >&2"]);
@@ -1369,6 +1433,25 @@ mod tests {
         assert_eq!(before.unwrap(), ";");
         assert_eq!(revised.unwrap().unwrap(), "7;");
         assert!(elsewhere.is_err());
+    }
+
+    #[test]
+    fn a_screen_is_read_with_the_title_drawn_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("titled.sock"),
+        };
+        let args = ["-f", "/dev/null", "new-session", "-d", "-s", "work", "cat"];
+        assert!(tmux.command().args(args).status().unwrap().success());
+        let titled = |title: &str| {
+            let args = ["select-pane", "-t", "work:0.0", "-T", title];
+            assert!(tmux.command().args(args).status().unwrap().success());
+            tmux.screen("work:0.0", None).map(|screen| screen.title)
+        };
+        let (asking, none) = (titled("[ ! ] a | b"), titled(""));
+        let _ = tmux.command().arg("kill-server").status();
+        assert_eq!(asking.unwrap().as_deref(), Some("[ ! ] a | b"));
+        assert_eq!(none.unwrap().as_deref(), Some(""));
     }
 
     #[test]

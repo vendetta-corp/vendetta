@@ -30,8 +30,3 @@ The owner's rules: change them only when asked; add new ones here.
 - The git and Claude proxies are independent: each runs, and targets get its folder and
   socket, without the other. A person's sandbox never fails to start because the git proxy is
   off: its folder is made empty and served once the plugin runs.
-
-## Validation
-
-Integration tests run at Deploy, not in the gate: `python3 tests/run.py --tier deploy
-FILE...` lists those a change needs; run them by hand through `tests/slot --integration`.

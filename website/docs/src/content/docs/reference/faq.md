@@ -73,7 +73,7 @@ Yes, on macOS 13 or newer, installed the same way as on Linux. See [Install](/st
 
 Not unless you say so. A person's agents use your Claude login through the Claude proxy by default, and count against your plan's limits. A consumer Claude subscription is for one person, so read [Sharing](/running/people/#sharing) first.
 
-To have a person sign in with their own account, turn Claude off for them (`vendetta share NAME --claude --off`); each project then uses its own login (`vendetta sandbox login PROJECT`). Each person connects their own GitHub from Settings → Connections.
+To have a person sign in with their own account, turn Claude off for them (`vendetta share NAME --claude --off`); each project then uses its own login (`vendetta sandbox login PROJECT`). To connect a person's own GitHub, run `vendetta person NAME providers connect github` and send them the address and code it prints.
 
 ## What happens if I message an agent while it's working?
 

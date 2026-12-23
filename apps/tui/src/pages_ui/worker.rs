@@ -3,10 +3,12 @@
 use super::text;
 use super::{Read, Shown, links, list};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::sync::Arc;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -19,10 +21,7 @@ use vendetta_ui_common::team;
 #[derive(Clone)]
 pub(super) enum Worker {
     Socket(PathBuf),
-    /// On a connection of its own ([`Worker::own`]).
-    Own(Arc<crate::server::Server>),
     /// Records calls instead, answering `list_agents` with its agents,
-    /// `send_message` with their `sent`,
     /// `ui_page` with their `page`, and `bound_topics` with their `bound`
     /// chats by process.
     #[cfg(test)]
@@ -30,21 +29,10 @@ pub(super) enum Worker {
 }
 
 impl Worker {
-    /// The worker on a connection of its own, for a message: it may wait for a
-    /// sandbox's next link, and the shared connection's calls behind it.
-    pub(super) fn own(&self) -> Result<Self, (String, bool)> {
-        let Self::Socket(socket) = self else {
-            return Ok(self.clone());
-        };
-        crate::server::dedicated(socket)
-            .map(|server| Self::Own(Arc::new(server)))
-            .map_err(|error| (format!("Nothing was sent: {error:#}"), true))
-    }
-
     /// Puts `text` on the terminal's clipboard; the test worker records it.
     pub(super) fn copy(&self, text: &str) {
         match self {
-            Self::Socket(_) | Self::Own(_) => crate::clipboard::copy(text),
+            Self::Socket(_) => crate::clipboard::copy(text),
             #[cfg(test)]
             Self::Log(log, _) => log.lock().unwrap().push(("copy".into(), json!(text))),
         }
@@ -53,7 +41,7 @@ impl Worker {
     /// Opens a link with the system's opener; the test worker records it.
     pub(super) fn open(&self, link: &str) -> bool {
         match self {
-            Self::Socket(_) | Self::Own(_) => links::open_link(link),
+            Self::Socket(_) => links::open_link(link),
             #[cfg(test)]
             Self::Log(log, _) => {
                 log.lock().unwrap().push(("open".into(), json!(link)));
@@ -63,15 +51,10 @@ impl Worker {
     }
 
     pub(super) fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.ask(method, params)
-            .map_err(|error| format!("{error:#}"))
-    }
-
-    /// As [`Self::call`], its error telling a refusal from an unknown outcome.
-    pub(super) fn ask(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         match self {
-            Self::Socket(socket) => crate::server::shared(socket)?.call(method, params),
-            Self::Own(server) => server.call(method, params),
+            Self::Socket(socket) => crate::server::shared(socket)
+                .and_then(|server| server.call(method, params))
+                .map_err(|error| format!("{error:#}")),
             #[cfg(test)]
             Self::Log(log, agents) => {
                 log.lock()
@@ -82,7 +65,6 @@ impl Worker {
                     "ui_page" => agents["page"].clone(),
                     "services" => agents["services"].clone(),
                     "service_call" => agents["bound"][text(&params["args"]["process_key"])].clone(),
-                    "send_message" if agents["sent"].is_object() => agents["sent"].clone(),
                     "send_message" => json!({"submitted": true}),
                     "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
                     "answer_agent_question" => json!({"id": params["id"], "submitted": true}),

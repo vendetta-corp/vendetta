@@ -102,13 +102,13 @@ pub(super) fn by_id(
             &target,
             &args["origin"],
             text(&args, "text")
-        ));
+        )?);
         return forward(links, &target, method, args).map(Some);
     }
     if method == "send_image" {
         let mut args = args.clone();
         let origin = control.origin_for_sandbox(None)?;
-        args["text"] = json!(attributed(links, &target, &origin, text(&args, "text")));
+        args["text"] = json!(attributed(links, &target, &origin, text(&args, "text"))?);
         return forward(links, &target, method, args).map(Some);
     }
     let result = forward(links, &target, method, args.clone())?;
@@ -278,17 +278,16 @@ fn declared_guard(
     }
 }
 
-/// A prompt for a sandbox agent as the agent gets it: no line of its own text
-/// can pass for the worker's sender line, and in a shared conversation the
-/// worker's line comes first, naming who sent it (docs/protocol.md, "Who
-/// sent a prompt"). A slash command's first line goes as typed, the rest
-/// escaped.
-fn attributed(links: &Links, target: &Target, origin: &Value, prompt: &str) -> String {
-    use vendetta_protocol::sharing::{Sender, escape_sender_lines, with_sender};
+/// A prompt for a sandbox agent as the agent gets it: as `prompt_lines` writes
+/// it, and in a shared conversation after the worker's line naming who sent it
+/// (docs/protocol.md, "Who sent a prompt"), but for a slash command.
+fn attributed(links: &Links, target: &Target, origin: &Value, prompt: &str) -> Result<String> {
+    use vendetta_protocol::sharing::{Sender, with_sender};
+    let from: vendetta_agents::agents::prompts::Origin = serde_json::from_value(origin.clone())?;
+    let written = vendetta_protocol::prompt_lines::written(&from, prompt);
     if prompt.trim_start().starts_with('/') {
-        return command_escaped(prompt);
+        return Ok(written);
     }
-    let escaped = escape_sender_lines(prompt);
     let conversation = links.get(&target.sandbox).and_then(|link| {
         link.snapshot()
             .agents
@@ -306,7 +305,7 @@ fn attributed(links: &Links, target: &Target, origin: &Value, prompt: &str) -> S
         .given(&keys)
         .is_empty()
     {
-        return escaped;
+        return Ok(written);
     }
     let me = crate::people::peers::peers()
         .map_or_else(crate::people::peers::identity::own_name, |peers| {
@@ -331,18 +330,5 @@ fn attributed(links: &Links, target: &Target, origin: &Value, prompt: &str) -> S
             agent: None,
         },
     };
-    with_sender(&sender, prompt).unwrap_or(escaped)
-}
-
-/// A slash command as typed on its first line, every line after escaped:
-/// no sender line goes before a command, so none may pass for one after it.
-pub(super) fn command_escaped(prompt: &str) -> String {
-    match prompt.find(vendetta_protocol::sharing::LINE_BREAKS) {
-        Some(at) => format!(
-            "{}{}",
-            &prompt[..at],
-            vendetta_protocol::sharing::escape_sender_lines(&prompt[at..])
-        ),
-        None => prompt.to_owned(),
-    }
+    Ok(with_sender(&sender, &from, prompt).unwrap_or(written))
 }

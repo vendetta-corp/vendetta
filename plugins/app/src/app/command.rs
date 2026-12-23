@@ -7,7 +7,7 @@ use super::*;
 /// How much of an agent's title the marker quotes.
 const TITLE_CHARS: usize = 80;
 /// How the command marker starts.
-const MARKER_LEAD: &str = "[Vendetta command mode: ";
+const MARKER_LEAD: &str = vendetta_protocol::prompt_lines::COMMAND_MODE;
 
 /// A prompt without the command marker line it starts with and the command
 /// feed's notice it ends with, as the chat shows the owner's words.

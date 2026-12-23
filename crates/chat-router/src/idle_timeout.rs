@@ -91,12 +91,19 @@ pub(super) struct IdleStatus {
 }
 
 impl State {
-    /// The inactivity stop and held prompts of the chat at `destination` follow
-    /// its topic from key `old` to `new`.
+    /// The time its agent has been idle, the inactivity stop and held prompts of
+    /// the chat at `destination` follow its topic from key `old` to `new`.
     pub(super) fn rekey_idle_records(&mut self, destination: &Destination, old: &str, new: &str) {
+        if let Some(mut observed) = self.idle_observations.remove(old) {
+            observed.process_key = topics::same_form(&observed.process_key, new);
+            self.idle_observations
+                .entry(new.to_owned())
+                .or_insert(observed);
+        }
         for stop in &mut self.idle_stops {
             if stop.conversation_key == old && stop.destination == *destination {
                 new.clone_into(&mut stop.conversation_key);
+                stop.process_key = topics::same_form(&stop.process_key, new);
             }
         }
         for receipt in &mut self.held_inputs {
@@ -777,6 +784,67 @@ impl Router {
         self.dropped(key, &dropped)
     }
 
+    /// All that waits in memory for conversation `old`, which goes by `key` now:
+    /// held messages, those behind a voice note, a send or an album, and the
+    /// dialog they wait on.
+    pub(super) fn rekey_waiting(&mut self, old: &str, key: &str) {
+        let rebind = |target: &mut Option<(String, String)>| {
+            if let Some((conversation, process)) = target
+                && conversation == old
+            {
+                key.clone_into(conversation);
+                *process = topics::same_form(process, key);
+            }
+        };
+        if let Some(mut held) = self.held_prompts.remove(old) {
+            held.process_key = topics::same_form(&held.process_key, key);
+            for update in &mut held.updates {
+                rebind(&mut update.album_target);
+            }
+            self.held_prompts.insert(key.to_owned(), held);
+        }
+        for send in self.spoken.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+            send.agent.1 = topics::same_form(&send.agent.1, key);
+            key.clone_into(&mut send.agent.2);
+            rebind(&mut send.update.album_target);
+            for update in &mut send.held {
+                rebind(&mut update.album_target);
+            }
+        }
+        for send in self.sending.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+            send.agent.process_key = topics::same_form(&send.agent.process_key, key);
+            key.clone_into(&mut send.agent.conversation_key);
+            rebind(&mut send.update.album_target);
+            for update in &mut send.held {
+                rebind(&mut update.album_target);
+            }
+        }
+        self.album_targets().for_each(rebind);
+        if let Some(dialog) = self.dialogs.remove(old) {
+            self.dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(dialog) = self.left_dialogs.remove(old) {
+            self.left_dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(since) = self.unread_held.remove(old) {
+            self.unread_held.insert(key.to_owned(), since);
+        }
+        if let Some(why) = self.uncarded.remove(old) {
+            self.uncarded.insert(key.to_owned(), why);
+        }
+        if let Some(retried) = self.retried.remove(old) {
+            self.retried.insert(key.to_owned(), retried);
+        }
+        if self.screen_held.remove(old) {
+            self.screen_held.insert(key.to_owned());
+        }
+        if self.last_master.as_deref() == Some(old) {
+            self.last_master = Some(key.to_owned());
+        }
+    }
+
     pub(super) fn recover_held_inputs(&mut self) -> Result<()> {
         for index in 0..self.state.held_inputs.len() {
             let receipt = &self.state.held_inputs[index];
@@ -860,9 +928,11 @@ impl Router {
                 _ => continue, // An uncertain submission blocks all following input.
             };
             let command = super::asking::is_command(update);
-            // What is typed waits for the card's own reading to show the
-            // dialog gone; its worker is not asked meanwhile.
-            if !resuming && self.terminal_holds(&key) && self.typed(agent, command) {
+            // What is typed, or was refused by the terminal, waits for the
+            // card's own reading to show it free; its worker is not asked
+            // meanwhile.
+            let refused = self.uncarded.contains_key(&key);
+            if !resuming && self.terminal_holds(&key) && (refused || self.typed(agent, command)) {
                 continue;
             }
             if agent.question_pending
@@ -909,6 +979,7 @@ impl Router {
             self.state.topics[index].closing = false;
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
+            self.retry(&key, &update);
             let mut result = self.handle_input(&update, Some(agent));
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),

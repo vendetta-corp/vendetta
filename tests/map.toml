@@ -795,7 +795,7 @@ paths = ["web/src/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-orde
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run test"
 before = ["web"]
-note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one at Deploy."
+note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one nightly."
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
@@ -1094,7 +1094,7 @@ tier = "nightly"
 paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/hooks.rs", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/**", "src/worker/notifications.rs", "crates/agents/src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
 before = ["itest"]
 needs = "claude"
-note = "Three real Claude sessions (idle, waiting on the model, running a tool) on a Mod from another release through a deploy in install.sh's order: states kept through helper and Mod replacement, turns that end while the worker is down told once, a send while down fails cleanly, prompts after. Then in the idle session: a Mod rewritten mid-turn reloads at the turn's end; the reloaded Mod's helper takes over within seconds while a background subagent's call holds the old one (#189); a helper stopped with requests waiting, and a replace while the transcript view shows, each leave it idle."
+note = "Three real Claude sessions (idle, waiting on the model, running a tool) on a Mod from another release through a deploy in install.sh's order: states kept through helper and Mod replacement, turns that end while the worker is down told once, a send while down fails cleanly, prompts after. Then in the idle session: a Mod rewritten mid-turn reloads at the turn's end; a helper stopped with requests waiting, and a replace while the transcript view shows, each leave it idle; after those a reloaded Mod's helper takes over while a background subagent's call holds the old one (#189, #407)."
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
@@ -1144,14 +1144,14 @@ note = "Real omp with the extension, an owned worker, and a loopback model: with
 [[test]]
 run = "python3 tests/codex_unblock.py"
 tier = "nightly"
-paths = ["plugins/harness-codex/src/blocker.rs", "plugins/harness-codex/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "tests/fixtures/codex_screen.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-codex/src/view.rs", "plugins/harness-codex/src/field.rs", "plugins/harness-codex/src/questions.rs", "plugins/harness-codex/src/composer.rs", "plugins/harness-codex/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/prompts.rs", "crates/agents/src/agents/screen_answers.rs", "crates/agents/src/agents/screen_input.rs", "crates/agents/src/agents/screen_prompts.rs", "src/control/methods.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation.rs", "src/control/methods/conversation/interaction.rs", "src/control/methods/conversation/prompts.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "tests/fixtures/codex_screen.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
-note = "A stand-in Codex on an owned worker, once in each form it draws its composer in: with its model picker open, the owner's message is refused, never typed into it; the picker is mirrored with its options and picked by digit; an unknown list is dismissed with Esc; each message then goes."
+note = "A stand-in Codex on an owned worker, once in each form it draws its composer in: with a menu of either version open, a question, an approval or the trust question no event tells of, the owner's message is refused, never typed into it; it is mirrored with its options and picked with the cursor, a field takes the owner's own words or says why not; an unknown list is dismissed with Esc; each message then goes. A stop under a menu and a message over a draft are refused, and a stop over a draft that did not end the turn. Messages a stopped turn had not read are dropped, and the next one goes alone. An image's path goes as text."
 
 [[test]]
 run = "python3 tests/terminal_dialogs.py"
 tier = "nightly"
-paths = ["crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/screen_input.rs", "crates/agents/src/agents/screen_prompts.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/interaction.rs", "src/control/methods/conversation/prompts.rs", "crates/terminal/src/rpc.rs", "plugins/harness-codex/src/blocker.rs", "plugins/harness-claude/src/blocker.rs", "tests/terminal_dialogs.py"]
+paths = ["crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/screen_answers.rs", "crates/agents/src/agents/screen_input.rs", "crates/agents/src/agents/screen_prompts.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/interaction.rs", "src/control/methods/conversation/prompts.rs", "crates/terminal/src/rpc.rs", "plugins/harness-codex/src/view.rs", "plugins/harness-codex/src/field.rs", "plugins/harness-codex/src/composer.rs", "plugins/harness-claude/src/blocker.rs", "tests/terminal_dialogs.py"]
 before = ["itest"]
 note = "A stand-in Codex in a stand-in terminal that is not tmux: its trust question and model picker hold the owner's message and are mirrored, the picker's pick is the owner's alone, a terminal that cannot be read is not typed into, and an answer counts only once a reading shows the dialog gone. A stand-in Claude with the Mod's helper: its model switch's question, which only the screen shows, holds messages while the terminal cannot be read."
 
@@ -1169,7 +1169,7 @@ run = "python3 tests/codex_server.py"
 tier = "nightly"
 paths = ["plugins/harness-codex/src/**", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/harness/**", "crates/agents/src/agents/owner.rs", "crates/harness/src/**", "crates/protocol/src/harness.rs", "crates/agents/src/agents/stopping.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods/auth.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/terminals/screen.rs", "tests/codex_server.py", "tests/fixtures/codex_screen.py"]
 before = ["itest"]
-note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws its composer in (ruled, shaded, bare): two terminals of one folder share a background server. Each is listed with its own state, conversation, and title, the server is not; a tool the server runs is its conversation's agent; after /new and /resume a terminal shows what its title names, and a message sent meanwhile goes to the one it was for or nowhere; an answered permission reads so; the last terminal closed ends its turn, one closed as another switches to its conversation leaves it; another home's hung server costs nothing; nothing outlives the server."
+note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws its composer in (ruled, shaded, bare): two terminals of one folder share a background server. Each is listed with its own state, conversation, and title, the server is not; a tool the server runs is its conversation's agent; after /new and /resume a terminal shows what its title names, and a message sent meanwhile goes to the one it was for or nowhere; one sent under a menu goes past it, and a command is refused; an answered permission reads so; the last terminal closed ends its turn, one closed as another switches to its conversation leaves it; another home's hung server costs nothing; nothing outlives the server."
 
 [[test]]
 run = "python3 tests/claude_unblock.py"
@@ -1182,7 +1182,7 @@ note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: w
 [[test]]
 run = "python3 tests/claude_slash.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_slash.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "tests/claude_slash.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1979,17 +1979,17 @@ run = "python3 tests/vms_host.py --kind microvm"
 tier = "nightly"
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager, a default route (skipped without them); builds the host image once"
+needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager (skipped without them); builds the host image once"
 exclusive = "kvm"
 dirs = "real"  # rootless Podman
-note = "A host made as a micro VM on an owned coordinator on loopback, reached from the VM through its gateway: refused unjoined, the parent joined with its code on stdin, host create's steps through linked, the host the parent's, an agent there answering through the coordinator's Claude proxy with no login inside, destroy refused while it runs, then destroy removing worker, VM, and record; the folder empty after vm prune."
+note = "A host made as a micro VM on an owned coordinator on loopback, reached from the VM at the address passt takes to this host's loopback: refused unjoined, the parent joined with its code on stdin, host create's steps through linked, the host the parent's, an agent there answering through the coordinator's Claude proxy with no login inside, destroy refused while it runs, then destroy removing worker, VM, and record; the folder empty after vm prune."
 
 [[test]]
 run = "python3 tests/vms_host.py --kind vm"
 tier = "nightly"
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman, a default route (skipped without them); builds the host image once"
+needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman (skipped without them); builds the host image once"
 exclusive = "kvm"
 dirs = "real"  # rootless Podman and the libvirt session
 note = "As vms_host.py --kind microvm, as a full VM of the libvirt session."
@@ -2047,6 +2047,13 @@ paths = ["plugins/harness-omp/src/talk.rs", "plugins/harness-omp/src/main.rs", "
 before = ["itest"]
 needs = "omp"
 note = "A voice call's model process on real omp in RPC mode: turns stream and end, a new turn ends the one answered, history carries, closing input ends omp."
+
+[[test]]
+run = "python3 tests/omp_models.py"
+tier = "nightly"
+paths = ["plugins/harness-omp/src/models.rs", "plugins/harness-omp/integrations/omp.ts", "tests/omp_models.py"]
+needs = "omp"
+note = "The models offered for omp, from real omp on a login and a model server of the test's own: a renewal writes what the server lists now and when, a session started on an old list writes the one omp then asked for, and with the server gone the models and their time stay."
 
 [[test]]
 run = "python3 tests/omp_reload.py"
@@ -2739,9 +2746,9 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"
 tier = "nightly"
-paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/protocol-rt/src/config.rs", "crates/plugin-rt/src/lib.rs", "crates/chat-router/src/plugin.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol-rt/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
+paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/protocol-rt/src/config.rs", "crates/terminal/src/keys.rs", "plugins/terminal-tmux/src/main.rs", "crates/plugin-rt/src/lib.rs", "crates/chat-router/src/plugin.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol-rt/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check; a shared source, commit, and secret_approvals start pictures and keep terminal-tmux running, both refusing unknown keys."
+note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check; a shared source, commit, and secret_approvals start pictures and keep terminal-tmux running, both refusing unknown keys. A shared key tmux does not have is left out alone and logged once, and a changed one is bound with no restart."
 
 [[test]]
 run = "python3 tests/plugin_fleet_install.py"

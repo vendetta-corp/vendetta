@@ -950,7 +950,9 @@ listen = "{relay_socket}"
             run(['git', 'clone', '-q', str(repo), str(second)], env=quiet)
             run(['git', '-C', str(second), 'push', '-q', str(bare), 'HEAD:refs/heads/main'], env=quiet)
             origin = f'https://{git_proxy.HOST}/owner/gitdemo.git'
-            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', origin], env=quiet)
+            # Written with user info, which stays in the repository here.
+            written = origin.replace('https://', 'https://owner:SYNTHETIC-remote-password@')
+            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', written], env=quiet)
             owned_worker.sandbox_projects(env, {name: repo, 'gitdemo': second})
             git_container = prefix + 'gitdemo'
             try:

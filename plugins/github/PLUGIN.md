@@ -8,4 +8,4 @@ docs: running/plugins#github
 turn-on: `[plugins.github] client_id`
 ---
 
-Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your sandboxes from your token.
+Your own GitHub account, connected with `vendetta providers connect github`: github.com git for you and your sandboxes from your token.

@@ -26,7 +26,3 @@ These rules are the owner's: change them only when asked.
   while sealed to the worker's current id: a copy from an earlier enrollment is ignored.
 - Sandboxes reach a synced credential only through the `synced` provider, under policy, grants,
   and approvals.
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).

@@ -99,7 +99,7 @@ secret = { env = "PR_HOOK_SECRET" }
 body = true
 ```
 
-`vendetta workflow check`, `review`, and Settings → Workflows list what a workflow starts.
+`vendetta workflow check` and `review` list what a workflow starts.
 
 ## How agents get it
 
@@ -134,16 +134,16 @@ manager = "Merge only after I say go."
 claude = { model = "opus", effort = "medium" }
 ```
 
-`vendetta workflow add default manager FILE`, `vendetta workflow disable default`, and
-Settings → Workflows do the same. It takes no `source` or `path`, and can't be removed.
+`vendetta workflow add default manager FILE` and `vendetta workflow disable default` do the
+same. It takes no `source` or `path`, and can't be removed.
 
 ## Installing and trust
 
 A workflow's text reaches your agents as your own instructions, so nothing applies before
 you have read it: `install` prints the whole of it and pins the commit you saw. `update`
 fetches it again, shows what changed, and moves to the new commit once you confirm; until
-then the old one applies. Only you install, update, change, or remove one, at your terminal
-or in the Vendetta app; agents may `review` and `show`.
+then the old one applies. Only you install, update, change, or remove one, at your terminal;
+agents may `review` and `show`.
 
 `vendetta workflow fork NAME DIR` copies an installed workflow into a folder of yours and
 reads it from there, live, to change any part of it.
@@ -170,9 +170,7 @@ review_rounds = 5
 claude = { effort = "high" }
 ```
 
-`vendetta workflow scope`, `add`, `param`, `enable`, and `disable` write these for you, as
-does Settings → Workflows in the Vendetta app: review and install, your text for each
-role, where each applies, Update, and Remove.
+`vendetta workflow scope`, `add`, `param`, `enable`, and `disable` write these for you.
 
 ### From a project's file
 

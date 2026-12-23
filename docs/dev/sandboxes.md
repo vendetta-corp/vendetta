@@ -37,7 +37,7 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 
 ## Updates
 
-- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when it waited for CI's image (`NOT_PUBLISHED`).
+- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when this install's image could not be pulled (`NOT_PUBLISHED`).
 - Stopped sandboxes are recreated at once; running ones one at a time once none of their agents is mid-turn, open conversations resumed after (`vendetta agent resume` inside, reading the sandbox's own history). Then unused images go, here and on SSH hosts.
 - An agent with no transcript yet is not history: name it as not restored. Declared agents resume too; the reconciler starts nothing of a file the host does not trust.
 

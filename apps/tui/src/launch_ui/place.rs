@@ -28,7 +28,6 @@ impl Dialog {
             task: String::new(),
             first: false,
             receiver: None,
-            closed: Default::default(),
             cloning: Arc::default(),
             open: Arc::default(),
             error: String::new(),

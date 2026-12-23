@@ -29,6 +29,7 @@ mod placement;
 mod plain_terminal;
 mod project_file;
 mod project_file_idle;
+mod prompt_lines;
 mod remote_services_people;
 pub(crate) mod sandbox;
 mod sandbox_agents;

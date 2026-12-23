@@ -153,11 +153,7 @@ worker's alerts the same way.
 
 Each chat shows its worker's icon on its row and in its header; hover it on the web, or
 long-press it on iOS, for the worker's name. A worker on macOS shows the Apple logo, any
-other the Linux one. To change one, open **Settings → Workers** on one of the admin's
-devices: it lists each worker with its name, OS, and icon. Pick linux, apple, desktop,
-laptop, server, raspberry-pi, or cloud, or type one emoji. The coordinator keeps the
-icons, so every device shows the same; a worker's own app shows the ones it last heard,
-and changes them only while its link is up.
+other the Linux one.
 
 ## See and remove workers
 
@@ -243,9 +239,7 @@ login = "auto"  # the coordinator's while joined to one that runs it, else this 
                 # "own": always this worker's; "coordinator": always the coordinator's
 ```
 
-Choose per target in the apps (People: the source under each Claude switch, This worker or
-Coordinator; Your agents here for this worker's own agents) or with
-`vendetta share TARGET --claude-login own|coordinator|default`. A project takes its own
+Choose per target with `vendetta share TARGET --claude-login own|coordinator|default`. A project takes its own
 choice, else its person's, else Everyone's, else the default; your own projects and agents
 take only their own. A worker can serve some targets itself and send the rest to the
 coordinator: while any target takes its own login, its Claude proxy keeps running, for
@@ -300,14 +294,14 @@ The agent's details show them (`vendetta agent info`). Sandbox projects' agents 
 Sharing grants their sandbox.
 
 People and sandbox projects get the Codex and Google logins only when you
-[share them](/running/people/#sharing) (`vendetta share TARGET --codex --agy`, or the switches
-in People), from the same source as their Claude login; sharing Claude doesn't include them.
+[share them](/running/people/#sharing) (`vendetta share TARGET --codex --agy`), from the same
+source as their Claude login; sharing Claude doesn't include them.
 
 While the coordinator is down, or this worker is not joined, or the coordinator runs no
 Claude proxy, a target that takes the coordinator's login gets an error from Claude saying
-which, and Claude retries; targets on this worker's login keep working. Settings, Logins
-shows the default, both sides' Claude, Codex, and Antigravity logins, and each target with where its login comes from;
-`vendetta claude-proxy status` prints the same.
+which, and Claude retries; targets on this worker's login keep working.
+`vendetta claude-proxy status` shows the default, both sides' logins, and each target with
+where its login comes from.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`
 and login (run `claude` there once and `/login`), and its sandboxes use its own Claude
@@ -476,11 +470,10 @@ links and whenever the file changes, and writes what applies to it to
 `~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down and
 deletes it when it leaves. Edits to `shared.toml` are overwritten.
 
-A worker's own `config.toml` wins over a shared value. Flipping a switch in a worker's
-Settings writes that worker's config, and the row says "Set here"; **Reset to shared**
-removes it again, and **Override here** copies a shared value into the worker's config.
-To change a value for every worker, edit `coordinator.toml`, or flip its switch in the
-Settings of an app paired with the coordinator.
+A worker's own `config.toml` wins over a shared value: `vendetta config set KEY VALUE` there
+overrides it, `vendetta config unset KEY` takes the shared one again, and `vendetta config
+show` says where each value comes from. To change a value for every worker, edit
+`coordinator.toml`.
 
 Only keys the Shared column of [Configuration keys](/running/configuration-keys/) marks can be
 shared; paths, sockets, devices, and `[coordinator]` stay each worker's. Of a plugin's
@@ -494,7 +487,11 @@ credential takes a `pass://` reference, never its value. `vendetta config check`
 coordinator refuses any other (for a plugin it doesn't ship, only the never-list's); a
 worker ignores one and logs it. A worker also leaves out,
 and logs, a value it can't take, such as a plugin or default harness not installed there,
-also when its own `config.toml` changes after the layer arrived; the rest applies.
+also when its own `config.toml` changes after the layer arrived; the rest applies. A plugin
+does the same with a shared value its own rules refuse, such as a key tmux doesn't have, a key
+the worker's own config gives another action, or `voice.provider` without `voice.brain`: it runs with the others and names the one it left
+out in the worker's log, while `config show` still lists it. A plugin you installed checks
+its own ([Write a plugin](/building/plugin-reference/)).
 
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.
@@ -513,7 +510,9 @@ vendetta plugin fleet retry 5       # have each worker that failed entry 5 try a
 ```
 
 `list` shows each entry's plugin, source, commit, what it asks for, and what each worker
-will do or why it can't ("mac: failed: no macOS build"); `--json` prints the entries.
+will do or why it can't ("mac: failed: no macOS build"); `--json` prints the entries. A
+source is shown without a login in its URL, and a shared one can't have any: a private plugin's
+login goes in each worker's own `[plugins.NAME] source` or its git credentials.
 `confirm` shows the same and asks at the terminal (`--yes` answers for you); run by an agent, it
 puts the same lines on a card in its chat and installs only if you allow it there. It installs the
 plugin on each of those workers, and on any worker that joins or turns it on later, without

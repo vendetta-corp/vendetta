@@ -239,12 +239,18 @@ with open(received, 'ab', buffering=0) as log:
     if provider == 'agy':
         rule = '\\u2500' * 40
         os.write(1, f'\\r\\n{rule}\\r\\n> \\r\\n{rule}\\r\\n'.encode())
+    # So does Codex's.
+    if provider == 'codex':
+        sys.path.append(FIXTURES)
+        from codex_screen import Box
+        os.write(1, b'\\r\\n')
+        Box().serve(log)
     while True:
         data = os.read(0, 4096)
         if not data:
             break
         log.write(data)
-'''
+'''.replace('FIXTURES', repr(str(Path(__file__).parent / 'fixtures')))
         # Claude status is accepted only from a native helper that is a direct
         # child of the provider process, so the Claude fixture runs a real one.
         native_claude = f'''
@@ -573,14 +579,15 @@ while True:
             assert logs['codex'].read_bytes() == b'', 'invalid prompts reached the terminal'
             message = 'literal ; $(never-run) "quotes" 界\nsecond line'
             call('send_message', {'id': handle, 'text': message})
-            expected = b'\x1b[200~' + message.encode() + b'\x1b[201~\r'
+            # The space ends what a list under the prompt would complete.
+            expected = b'\x1b[200~' + message.encode() + b' \x1b[201~\r'
             wait_for(lambda: logs['codex'].read_bytes() == expected, 'prompt or Enter was not delivered exactly')
             set_state('codex', 'input')
             snapshot = call('read_agent', {'id': handle, 'check_input': True})
             assert snapshot['input_ready'] is True and snapshot['input_blocked_reason'] is None, snapshot
             assert logs['codex'].read_bytes() == expected, 'waiting readiness inspection sent input'
             call('send_message', {'id': handle, 'text': 'answer'})
-            expected += b'\x1b[200~answer\x1b[201~\r'
+            expected += b'\x1b[200~answer \x1b[201~\r'
             wait_for(lambda: logs['codex'].read_bytes() == expected, 'waiting agent did not receive answer')
             for state_name in ('approval', 'unknown'):
                 set_state('codex', state_name)
@@ -607,7 +614,7 @@ while True:
             }
             assert logs['codex'].read_bytes() == expected, 'idle-only input reached a running agent'
             call('send_message', {'id': handle, 'text': 'while running'})
-            expected += b'\x1b[200~while running\x1b[201~\r'
+            expected += b'\x1b[200~while running \x1b[201~\r'
             wait_for(lambda: logs['codex'].read_bytes() == expected,
                      'running prompt was not delivered normally without an interrupt')
             call('interrupt_agent', {'id': handle})
@@ -735,7 +742,8 @@ while True:
                     assert len(launches()) == count + 1, 'removed placement field launched another process'
                     continue
                 assert sent['submitted'], sent
-                expected_native = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
+                ended = b' ' if provider == 'codex' else b''
+                expected_native = b'\x1b[200~' + text.encode() + ended + b'\x1b[201~\r'
                 wait_for(lambda: Path(launch['received']).read_bytes() == expected_native,
                          'Input did not reach the exact native terminal')
                 assert all(path.read_bytes() == public_input[name] for name, path in logs.items()), \

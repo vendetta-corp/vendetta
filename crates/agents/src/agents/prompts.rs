@@ -3,8 +3,9 @@
 //! read it; and who sent it. Ids, states, and origins with no text: a hash
 //! stands in for a prompt a transcript must show. Deliveries are kept in
 //! memory; who sent the newest prompts others sent is saved across restarts.
-//! A prompt a bridge still holds keeps its text, in memory only, until it
-//! settles: a restart (`restart_agent`) withdraws it and sends it again. The
+//! A prompt still waiting keeps its text, in memory only, until it settles: a
+//! restart (`restart_agent`) withdraws one a bridge holds and sends it again,
+//! and one whose turn was stopped may be back in its terminal's prompt. The
 //! newest one each process read keeps it too, for a restart after a refused
 //! login to send it again once.
 
@@ -23,11 +24,17 @@ const MAX_SETTLED: usize = 64;
 const MAX_UNTRACKED: usize = 64;
 /// Origins of prompts others sent, remembered across restarts.
 const MAX_REMEMBERED: usize = 1024;
+/// The most prompts whose turn was stopped that are looked for in a terminal's.
+const MAX_RETURNED: usize = 8;
+/// How long after a stopped turn a prompt it had not read may still show as
+/// read: its harness may go on with it at once. `VENDETTA_TEST_RETURNED_MS` in
+/// a test.
+const RETURNED: std::time::Duration = std::time::Duration::from_secs(5);
 /// The saved origins' file and its size limit.
 const REMEMBERED_FILE: &str = "prompt-origins.json";
 const MAX_REMEMBERED_BYTES: u64 = 2 * 1024 * 1024;
-/// Transcript bytes read past a waiting prompt's offset in one pass.
 pub use vendetta_harness::native::Delivery;
+use vendetta_harness::wire::{InputSeen, InputWatch};
 
 pub use vendetta_protocol::rpc::conversation::{Origin, OriginKind, Via};
 use vendetta_protocol::rpc::plugins::PromptState;
@@ -107,6 +114,9 @@ pub enum Watch {
         path: Option<PathBuf>,
         offset: u64,
         digest: u64,
+        lines: usize,
+        /// When a turn was seen stopped, before it read this.
+        stopped_ms: Option<i64>,
     },
 }
 
@@ -130,6 +140,8 @@ impl Watch {
             path,
             offset,
             digest: digest(text),
+            lines: lines(text),
+            stopped_ms: None,
         })
     }
 }
@@ -156,6 +168,10 @@ fn digest(text: &str) -> u64 {
     vendetta_harness::served::input_digest(text)
 }
 
+fn lines(text: &str) -> usize {
+    vendetta_harness::served::input_lines(text)
+}
+
 struct Prompt {
     id: String,
     conversation_key: String,
@@ -167,8 +183,8 @@ struct Prompt {
     watch: Option<Watch>,
     origin: Origin,
     text_hash: String,
-    /// Its text while its bridge holds it, and once read while it is its
-    /// process's newest read; never saved.
+    /// Its text while it waits, or was dropped with a stopped turn, and once
+    /// read from a bridge while it is its process's newest read; never saved.
     held: Option<String>,
 }
 
@@ -259,10 +275,8 @@ impl Prompts {
         let watch = (delivery == Some(Delivery::Waiting))
             .then_some(watch)
             .flatten();
-        // Held by a bridge, or read at once: its text is kept, in memory.
-        let held = (matches!(watch, Some(Watch::Bridge { .. }))
-            || delivery == Some(Delivery::Read))
-        .then(|| text.to_owned());
+        // Its text is kept, in memory.
+        let held = (watch.is_some() || delivery == Some(Delivery::Read)).then(|| text.to_owned());
         let id = self.add(Prompt {
             id: String::new(),
             conversation_key: target.conversation_key.clone(),
@@ -507,6 +521,50 @@ impl Prompts {
             .collect()
     }
 
+    /// What the process `pid` never read, or not yet, of the prompts typed to
+    /// it: with a stopped turn a harness may put the last of them back in its
+    /// prompt, a line after another. Each as it would stand there.
+    pub fn unread(&self, pid: u32) -> Vec<String> {
+        let start = crate::agents::discovery::process_start(pid);
+        let typed = |p: &&Prompt| {
+            p.target
+                .as_ref()
+                .is_some_and(|t| t.pid == pid && t.start == start)
+                && (p.delivery == Some(Delivery::Dropped)
+                    || matches!(p.watch, Some(Watch::Transcript { .. })))
+        };
+        let texts: Vec<&str> = self
+            .prompts
+            .iter()
+            .filter(typed)
+            .filter_map(|p| p.held.as_deref().map(str::trim))
+            .collect();
+        let from = texts.len().saturating_sub(MAX_RETURNED);
+        (from..texts.len())
+            .map(|from| texts[from..].join("\n"))
+            .collect()
+    }
+
+    /// The prompt of `pid` was seen empty: what a stopped turn never read is
+    /// not back in there any more, and the same text later is someone's own.
+    pub fn taken_out(&mut self, pid: u32) {
+        for prompt in &mut self.prompts {
+            if prompt.delivery == Some(Delivery::Dropped)
+                && prompt.target.as_ref().is_some_and(|t| t.pid == pid)
+            {
+                prompt.held = None;
+            }
+        }
+    }
+
+    /// Whether `pid` has a prompt typed to it that it did not read yet.
+    pub fn waits(&self, pid: u32) -> bool {
+        let typed = |p: &Prompt| p.waiting() && matches!(p.watch, Some(Watch::Transcript { .. }));
+        self.prompts
+            .iter()
+            .any(|p| typed(p) && p.target.as_ref().is_some_and(|t| t.pid == pid))
+    }
+
     fn waiting(&self) -> Vec<(String, Target, Option<Watch>)> {
         self.prompts
             .iter()
@@ -518,7 +576,8 @@ impl Prompts {
     /// Applies what one pass learned; true when a delivery changed.
     fn apply(&mut self, learned: Vec<Learned>, now: i64) -> bool {
         let mut changed = false;
-        for learned in learned {
+        let returned = vendetta_protocol::deadline("RETURNED", RETURNED).as_millis() as i64;
+        for mut learned in learned {
             let Some(prompt) = self
                 .prompts
                 .iter_mut()
@@ -531,21 +590,45 @@ impl Prompts {
                 Some(Watch::Transcript {
                     path: was,
                     offset: at,
+                    stopped_ms,
                     ..
                 }),
             ) = (learned.offset, prompt.watch.as_mut())
             {
                 *was = Some(path);
                 *at = offset;
+                if learned.stopped {
+                    stopped_ms.get_or_insert(now);
+                }
+                if stopped_ms.is_some_and(|stopped| now - stopped >= returned) {
+                    learned.delivery = learned.delivery.or(Some(Delivery::Dropped));
+                }
             }
             if let Some(delivery) = learned.delivery {
+                let typed = matches!(prompt.watch, Some(Watch::Transcript { .. }));
+                let ended = learned.ended;
                 prompt.delivery = Some(delivery);
                 prompt.changed_ms = now;
                 prompt.watch = None;
-                if delivery != Delivery::Read {
+                let keeps = if typed {
+                    // A stopped turn may have put it back in its prompt.
+                    delivery == Delivery::Dropped && !ended
+                } else {
+                    delivery == Delivery::Read
+                };
+                if !keeps {
                     prompt.held = None;
                 }
+                let target = prompt.target.clone();
                 changed = true;
+                // It read one: what was back in its prompt is gone from there.
+                if typed && delivery == Delivery::Read {
+                    for prompt in &mut self.prompts {
+                        if prompt.target == target && prompt.delivery == Some(Delivery::Dropped) {
+                            prompt.held = None;
+                        }
+                    }
+                }
             }
         }
         if changed {
@@ -600,6 +683,10 @@ struct Learned {
     delivery: Option<Delivery>,
     /// The transcript and how far it was read.
     offset: Option<(PathBuf, u64)>,
+    /// It shows a turn stopped before this was read.
+    stopped: bool,
+    /// Its process ended.
+    ended: bool,
 }
 
 /// One pass over the waiting prompts, reading outside the lock; true when a
@@ -626,6 +713,8 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                 id: id.clone(),
                 delivery: Some(Delivery::Dropped),
                 offset: None,
+                stopped: false,
+                ended: true,
             });
             continue;
         }
@@ -644,22 +733,38 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                     id: id.clone(),
                     delivery: delivery.filter(|d| *d != Delivery::Waiting),
                     offset: None,
+                    stopped: false,
+                    ended: false,
                 });
             }
             Some(Watch::Transcript {
                 path,
                 offset,
                 digest,
+                lines,
+                ..
             }) => {
                 let Some(path) = path.clone().or_else(|| session_file(target)) else {
                     continue;
                 };
-                let (read, offset) = transcript_shows(&target.provider, &path, *offset, *digest)
-                    .unwrap_or((false, *offset));
+                let watch = InputWatch {
+                    path: path.clone(),
+                    offset: *offset,
+                    digest: *digest,
+                    lines: *lines,
+                };
+                let seen = transcript_shows(&target.provider, &watch);
+                let seen = seen.unwrap_or(InputSeen {
+                    found: false,
+                    stopped: false,
+                    offset: *offset,
+                });
                 learned.push(Learned {
                     id: id.clone(),
-                    delivery: read.then_some(Delivery::Read),
-                    offset: Some((path, offset)),
+                    delivery: seen.found.then_some(Delivery::Read),
+                    offset: Some((path, seen.offset)),
+                    stopped: seen.stopped,
+                    ended: false,
                 });
             }
             None => {}
@@ -700,22 +805,12 @@ fn bridged(target: &Target) -> Agent {
     }
 }
 
-/// Whether the transcript past `offset` has a user-input record whose text
-/// has `digest`, and the offset past its last whole line read.
-fn transcript_shows(
-    provider: &str,
-    path: &std::path::Path,
-    offset: u64,
-    digest: u64,
-) -> Result<(bool, u64)> {
-    let seen = crate::agents::harness_link::link(provider)?
+/// Whether the transcript past its offset has what `watch` is for, or a turn
+/// stopped before it, and the offset past its last whole line read.
+fn transcript_shows(provider: &str, watch: &InputWatch) -> Result<InputSeen> {
+    crate::agents::harness_link::link(provider)?
         .get()
-        .user_input_since(&vendetta_harness::wire::InputWatch {
-            path: path.to_owned(),
-            offset,
-            digest,
-        })?;
-    Ok((seen.found, seen.offset))
+        .user_input_since(watch)
 }
 
 /// Saves the remembered origins when they changed and have a directory.
@@ -838,6 +933,8 @@ mod tests {
             path: Some(path.clone()),
             offset,
             digest: digest("look again"),
+            lines: 1,
+            stopped_ms: None,
         };
         let id = prompts.lock().unwrap().track(
             target,
@@ -869,6 +966,78 @@ mod tests {
         assert_eq!(list[0]["delivery"], "read");
         assert_eq!(list[0]["conversation_key"], "conversation");
         assert!(!refresh(&prompts));
+    }
+
+    /// A turn stopped before it read them drops them, and their texts are known
+    /// where the harness put them back, until it reads one again.
+    #[test]
+    fn what_a_stopped_turn_never_read_is_dropped_and_known_in_its_prompt() {
+        vendetta_layers_testing::serve();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.jsonl");
+        std::fs::write(&path, "").unwrap();
+        let (pid, start) = own();
+        let prompts = std::sync::Mutex::new(Prompts::default());
+        let send = |text: &str| {
+            let watch = Watch::Transcript {
+                path: Some(path.clone()),
+                offset: std::fs::metadata(&path).unwrap().len(),
+                digest: digest(text),
+                lines: lines(text),
+                stopped_ms: None,
+            };
+            prompts.lock().unwrap().track(
+                target(pid, &start, "fixture"),
+                Some(Delivery::Waiting),
+                Some(watch),
+                Origin::owner(),
+                text,
+                1,
+            )
+        };
+        let record = |value: serde_json::Value| {
+            let mut file = std::fs::OpenOptions::new();
+            writeln!(file.append(true).open(&path).unwrap(), "{value}").unwrap();
+        };
+        let read = |text: &str| {
+            record(json!({"type":"message","message":{"role":"user","content":text}}));
+        };
+        let delivery = |id: &str| {
+            let list = prompts.lock().unwrap().list();
+            list.into_iter().find(|p| p.prompt == id).unwrap().delivery
+        };
+        let instance = vendetta_instance::Instance::new("returned");
+        instance.set_var("VENDETTA_TEST_RETURNED_MS", "3600000");
+        let _entered = instance.enter();
+        let (one, two, three) = (send("one\nmore "), send("two"), send("three"));
+        record(json!({"type":"stopped"}));
+        // Its harness may go on with it at once.
+        assert!(!refresh(&prompts));
+        read("one\nmore");
+        assert!(refresh(&prompts));
+        assert_eq!(delivery(&one), Some(Delivery::Read));
+        assert_eq!(delivery(&two), Some(Delivery::Waiting));
+        assert!(prompts.lock().unwrap().waits(pid));
+        instance.set_var("VENDETTA_TEST_RETURNED_MS", "0");
+        assert!(refresh(&prompts));
+        for id in [&two, &three] {
+            assert_eq!(delivery(id), Some(Delivery::Dropped));
+        }
+        assert!(!prompts.lock().unwrap().waits(pid));
+        assert_eq!(prompts.lock().unwrap().unread(pid), ["two\nthree", "three"]);
+        // Seen empty since: the same text there is someone's own.
+        prompts.lock().unwrap().taken_out(pid);
+        assert!(prompts.lock().unwrap().unread(pid).is_empty());
+        let four = send("four");
+        record(json!({"type":"stopped"}));
+        assert!(refresh(&prompts));
+        assert_eq!(delivery(&four), Some(Delivery::Dropped));
+        assert_eq!(prompts.lock().unwrap().unread(pid), ["four"]);
+        let next = send("next");
+        read("next");
+        assert!(refresh(&prompts));
+        assert_eq!(delivery(&next), Some(Delivery::Read));
+        assert!(prompts.lock().unwrap().unread(pid).is_empty());
     }
 
     #[test]
@@ -920,6 +1089,8 @@ mod tests {
                 path: None,
                 offset: 0,
                 digest: 1,
+                lines: 1,
+                stopped_ms: None,
             }),
             Origin::owner(),
             "typed",

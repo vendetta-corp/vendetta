@@ -240,7 +240,6 @@ struct App {
     /// The By state view, shown in place of the lists.
     by_state: Option<states::StateView>,
     overview: Option<crate::pages_ui::Screen>,
-    closed: crate::closed::Closed,
     /// The Chats view, kept once opened so its link stays up.
     pub(crate) chats: Option<crate::chat::ChatView>,
     /// Whether the Chats view shows, in place of the agents.
@@ -391,7 +390,6 @@ impl App {
             tasks_screen: None,
             by_state: None,
             overview: None,
-            closed: Default::default(),
             chats: None,
             chats_shown: false,
             chat_panel: config.preview.show == crate::config::PreviewShow::Chat,

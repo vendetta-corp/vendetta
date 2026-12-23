@@ -70,10 +70,13 @@ impl Default for Settings {
     }
 }
 
-fn load(path: Option<&Path>) -> Result<Settings> {
-    Ok(vendetta_plugin_rt::plugin_table(path, "terminal-kitty")?
-        .settings
-        .unwrap_or_default())
+/// The settings, once `check` takes them.
+fn load(path: Option<&Path>, check: impl Fn(&Settings) -> Result<()>) -> Result<Settings> {
+    Ok(
+        vendetta_plugin_rt::checked_table(path, "terminal-kitty", check)?
+            .settings
+            .unwrap_or_default(),
+    )
 }
 
 /// The actions this plugin offers for desktop-wide keys: Vendetta's, always
@@ -142,7 +145,9 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let settings = load(cli.config.as_deref())?;
+    // The keys are checked where they are written: a bad one of this worker's
+    // own costs the keys, not the terminal.
+    let settings = load(cli.config.as_deref(), |_| Ok(()))?;
     vendetta_protocol_rt::supervise()?;
     let kitten = write_kitten()?;
     let backend = Arc::new(kitty::Kitty::new(settings.sockets, settings.popup, kitten));

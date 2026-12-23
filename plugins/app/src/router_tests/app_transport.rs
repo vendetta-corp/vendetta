@@ -4271,14 +4271,16 @@ fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
             json!({"owner":false,"text":"Hello Ana","ts_ms":1_700_000_000_500_i64,"key":8}),
             json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":1_700_000_001_000_i64,"key":9}),
         ];
-        // The worker lists his prompt as the newest with these words: her line
-        // still says hers is hers.
-        let hash = vendetta_protocol::reference::prompt_hash("hi");
+        // The worker lists hers as she reached it, another person: her line
+        // says it is hers here.
+        let hash = vendetta_protocol::reference::prompt_hash;
         h.prompts = vec![
             json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
-                "origin":{"kind":"person","name":"Georgi"},"text_hash":hash}),
+                "origin":{"kind":"person","name":"Georgi"},
+                "text_hash":hash("Vendetta: from \"Georgi\".\nhi")}),
             json!({"prompt":"p1","conversation_key":"conversation-a","changed_ms":1,
-                "origin":{"kind":"app"},"text_hash":hash}),
+                "origin":{"kind":"person","name":"Ana"},
+                "text_hash":hash("Vendetta: from \"Ana\".\nhi")}),
         ];
         h.batches.insert(
             Some("baseline".into()),
@@ -4305,5 +4307,174 @@ fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
     assert_eq!(
         theirs[0]["origin"],
         json!({"kind":"person","name":"Georgi"})
+    );
+}
+
+#[test]
+fn this_persons_message_in_a_chat_shared_with_them_shows_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let asked = "Vendetta: make the header smaller";
+    app_text(&hub, &topic, asked);
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        // As the sharer's worker writes a person's prompt.
+        h.transcript_history = vec![
+            json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n> {asked}"),
+                "ts_ms":1_700_000_000_000_i64,"key":7}),
+            json!({"owner":false,"text":"Done","ts_ms":1_700_000_000_500_i64,"key":8}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Smaller")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let owner: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .collect();
+    assert_eq!(owner.len(), 1, "{owner:?}");
+    assert_eq!(owner[0]["text"], asked);
+}
+
+#[test]
+fn a_mention_in_a_shared_chat_shows_to_both_without_its_references() {
+    use vendetta_protocol::{prompt_lines::written, rpc::conversation as rpc};
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let block = format!(
+        "{}\n- @Photo 1: the photo attached to this message",
+        crate::app_wire::REFERENCES_START
+    );
+    let (hers, his) = ("Circle @Photo 1", "Crop @Photo 1");
+    let message = |words: &str| format!("{words}\n\n{block}");
+    app_text(&hub, &topic, &message(hers));
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        // Each as the sharer's worker writes a person's from their app.
+        let entry = |name: &str, words: &str, ts: i64, key: u64| {
+            let origin = rpc::Origin {
+                via: Some(rpc::Via {
+                    kind: rpc::ViaKind::App,
+                    name: None,
+                }),
+                ..rpc::Origin::of(rpc::OriginKind::Person, Some(name.into()))
+            };
+            json!({"owner":true,"ts_ms":ts,"key":key,
+                "text":format!("Vendetta: from \"{name}\".\n{}", written(&origin, &message(words)))})
+        };
+        h.transcript_history = vec![
+            entry("Ana", hers, 1_700_000_000_000, 7),
+            json!({"owner":false,"text":"Done","ts_ms":1_700_000_000_500_i64,"key":8}),
+            entry("Georgi", his, 1_700_000_001_000, 9),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Cropped")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let mut shown: Vec<String> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .map(|message| {
+            let text = message["text"].as_str().unwrap();
+            let (words, links) = vendetta_kit::mentions::shown(text)
+                .unwrap_or_else(|| panic!("its references read back: {text}"));
+            assert_eq!(links.len(), 1, "{links:?}");
+            words
+        })
+        .collect();
+    shown.sort();
+    assert_eq!(shown, [hers, his]);
+}
+
+#[test]
+fn a_prompt_with_a_sender_line_takes_the_rest_of_its_sender_from_the_worker() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let hash = vendetta_protocol::reference::prompt_hash;
+    let daily = "Vendetta: from \"Ana\".\nWhat is new today?";
+    {
+        let mut h = harness.lock();
+        h.transcript_history =
+            vec![json!({"owner":true,"text":daily,"ts_ms":1_700_000_001_000_i64,"key":8})];
+        // The schedule, which its line does not name.
+        h.prompts = vec![
+            json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
+                "origin":{"kind":"schedule","name":"daily"},"text_hash":hash(daily)}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Done")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let origin = |text: &str| {
+        app_messages(&hub)
+            .into_iter()
+            .find(|message| message["from"] == "owner" && message["text"] == text)
+            .unwrap_or_else(|| panic!("{text}"))["origin"]
+            .clone()
+    };
+    assert_eq!(
+        origin("What is new today?"),
+        json!({"kind":"schedule","name":"daily"})
+    );
+}
+
+#[test]
+fn a_shared_chats_team_update_is_vendettas_and_the_owners_quoted_line_shows_once() {
+    use vendetta_protocol::prompt_lines::TEAM_UPDATE;
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let asked = TEAM_UPDATE;
+    app_text(&hub, &topic, asked);
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.transcript_history = vec![
+            json!({"owner":true,"text":format!("> {asked}"),"ts_ms":1_700_000_000_000_i64,"key":7}),
+            json!({"owner":false,"text":"News of your team","ts_ms":1_700_000_000_500_i64,"key":8}),
+            json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n{TEAM_UPDATE}\n\n- x"),
+                "ts_ms":1_700_000_001_000_i64,"key":9,
+                "origin":{"kind":"worker","name":"Team update"}}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Noted")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let owner: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .collect();
+    assert_eq!(owner.len(), 2, "{owner:?}");
+    let (update, own): (Vec<&Value>, Vec<&Value>) = owner
+        .iter()
+        .partition(|message| message.get("origin").is_some());
+    assert_eq!(own[0]["text"], asked);
+    assert_eq!(
+        update[0]["origin"],
+        json!({"kind":"worker","name":"Team update"})
+    );
+    assert!(
+        update[0]["text"].as_str().unwrap().starts_with(TEAM_UPDATE),
+        "{owner:?}"
     );
 }

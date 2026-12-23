@@ -969,7 +969,7 @@ impl ConfirmSubject {
 }
 
 /// What waits as `hash` names it, each change a line, in the worker's words:
-/// for config's secrets, what the Settings page's "Waiting for you" lists.
+/// for config's secrets, what `vendetta secret confirm` lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmTarget {

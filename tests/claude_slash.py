@@ -36,8 +36,9 @@ PROBE = 'SYNTHETIC SLASH PROBE BODY'
 MEANWHILE = 'SYNTHETIC PROMPT SENT AFTER THE COMMAND'
 IDLE_ARG = 'idle-argument'
 AFTER_COMPACT = 'SYNTHETIC PROMPT SENT WHILE COMPACTING'
-# Past the helper's 8 s deadline for a slash command: the summary request waits this long.
-COMPACT_SECONDS = 10
+# The helper's deadline for a slash command here, 8 s for the owner. The summary request takes longer.
+SLASH_MS = 4000
+COMPACT_SECONDS = 6
 BUSY_ARG = 'busy-argument'
 GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-slash-{os.getpid()}.gate'
 SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
@@ -175,7 +176,8 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
-                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                   VENDETTA_TEST_CLAUDE_SLASH_MS=str(SLASH_MS))
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}

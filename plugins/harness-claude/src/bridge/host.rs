@@ -528,11 +528,12 @@ impl Host {
                     self.expire();
                 }
                 let command = self.pending.as_mut().and_then(|pending| {
-                    let command = pending.command.take();
-                    if command.is_some() {
-                        pending.dispatched = true;
-                    }
-                    command
+                    let mut command = pending.command.take()?;
+                    pending.dispatched = true;
+                    // How long until this helper gives up on it.
+                    let left = pending.deadline.saturating_duration_since(Instant::now());
+                    command["left_ms"] = json!(left.as_millis() as u64);
+                    Some(command)
                 });
                 Ok(json!({"v":1,"command":command}))
             }
@@ -611,8 +612,9 @@ impl Host {
                 let queued = (submit && running)
                     .then(|| Queued::new(&self.identity.session_id))
                     .flatten();
+                // Running as this helper last heard, the turn may be over in
+                // the Mod by now, and the command then runs at once there too.
                 let slash = submit
-                    && !running
                     && command["text"]
                         .as_str()
                         .is_some_and(|text| text.trim_start().starts_with('/'));

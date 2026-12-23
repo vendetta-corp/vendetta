@@ -21,7 +21,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_plugin_rt::{control_socket, plugin_table};
+use vendetta_plugin_rt::{checked_table, control_socket};
 use vendetta_protocol::{Event, ServiceCall, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat};
 
@@ -109,10 +109,9 @@ fn run() -> Result<()> {
         "Voice calls' provider for Vendetta; started by the notification worker",
     );
     vendetta_protocol_rt::supervise()?;
-    let settings = plugin_table::<settings::Settings>(explicit.as_deref(), PLUGIN)?
+    let settings = checked_table(explicit.as_deref(), PLUGIN, settings::Settings::validate)?
         .settings
         .ok_or_else(|| anyhow::anyhow!("[plugins.{PLUGIN}] needs token and voice"))?;
-    settings.validate()?;
     let stop = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(call::Calls::new());
     let listen = upstream::start(settings.listen, calls.clone(), stop.clone())?;

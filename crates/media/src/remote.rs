@@ -1,8 +1,9 @@
 //! Remote media descriptors (photos, documents, voice notes) and document
 //! prompt formatting shared across Vendetta's chat transports and plugins.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::borrow::Cow;
+use vendetta_protocol::prompt_lines::quoted_json;
 
 /// Maximum document payload accepted by chat transports (20 MiB).
 pub const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
@@ -44,12 +45,13 @@ pub fn document_entry(
     caption: Option<&str>,
     path: &std::path::Path,
 ) -> Result<String> {
+    let named = |text: Option<&str>| text.map_or_else(|| "null".into(), quoted_json);
     Ok(format!(
         "{label}:\nOriginal filename (quoted): {}\nMIME type (quoted): {}\nCaption (quoted): {}\nPrivate local path (quoted): {}",
-        serde_json::to_string(&file_name)?,
-        serde_json::to_string(&mime_type)?,
-        serde_json::to_string(caption.unwrap_or_default())?,
-        serde_json::to_string(path)?,
+        named(file_name),
+        named(mime_type),
+        quoted_json(caption.unwrap_or_default()),
+        quoted_json(path.to_str().context("The file's path is not UTF-8")?),
     ))
 }
 
@@ -124,5 +126,25 @@ mod tests {
             said(&photo(&with_documents(&documents, "Read these"))),
             "Read these"
         );
+    }
+
+    #[test]
+    fn a_document_and_a_photo_name_their_files_on_one_line_each() {
+        use vendetta_protocol::prompt_lines::LINE_BREAKS;
+        let ends: String = LINE_BREAKS.iter().collect();
+        let name = format!("a{ends}b");
+        let path = std::path::PathBuf::from(format!("/tmp/{name}"));
+        let entry = document_entry(
+            "Current document",
+            Some(&name),
+            Some(&name),
+            Some(&name),
+            &path,
+        )
+        .unwrap();
+        assert_eq!(entry.split(LINE_BREAKS).count(), 5, "{entry:?}");
+        assert_eq!(said(&with_documents(&[entry], "")), name);
+        let photo = vendetta_protocol::with_photo_file("", &path);
+        assert_eq!(photo.split(LINE_BREAKS).count(), 2, "{photo:?}");
     }
 }

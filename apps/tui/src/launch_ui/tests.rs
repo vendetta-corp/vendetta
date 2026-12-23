@@ -506,10 +506,10 @@ fn a_sandbox_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     let mut asked = None;
     let opened = launched(&receipt, |key| {
         asked = Some(key.to_owned());
-        Ok(Some(crate::terminal::TerminalRef::new(
+        Ok(crate::terminal::TerminalRef::new(
             "host,1".into(),
             "$1:@2.%3".into(),
-        )))
+        ))
     })
     .unwrap();
     assert_eq!(asked.as_deref(), Some("vendetta:machine:v1/1:g/5:inner"));
@@ -813,7 +813,8 @@ fn a_launch_waiting_for_its_clone_lets_the_dialog_close() {
     let mut dialog = Dialog::new("repo".into(), "/nonexistent-u/repo".into(), vec![]);
     let (_sender, receiver) = mpsc::channel();
     dialog.set_pending_for_test(receiver);
-    assert!(dialog.busy());
+    // Waiting for its receipt: nothing closes it.
+    assert!(dialog.busy() && !press(&mut dialog, KeyCode::Esc));
     dialog
         .cloning
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -821,49 +822,6 @@ fn a_launch_waiting_for_its_clone_lets_the_dialog_close() {
     assert!(text.contains("Cloning it on"), "{text}");
     assert!(!dialog.busy() && !press(&mut dialog, KeyCode::Char('x')));
     assert!(press(&mut dialog, KeyCode::Esc));
-}
-
-/// The worker holds a launch for a sandbox's next link: it goes on without its
-/// dialog, says how it ended, and opens nothing by then.
-#[test]
-fn a_launch_goes_on_without_its_dialog_and_says_how_it_ended() {
-    let plain = |code| KeyEvent::new(code, KeyModifiers::empty());
-    let abort = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    let sandboxed = serde_json::json!({"sandbox": {"name": "g"}, "process_key": "k"});
-    for (key, answer, said) in [
-        (plain(KeyCode::Esc), Ok(sandboxed), "The new agent started."),
-        (
-            abort,
-            Err("sandbox_stopped: shop is stopped"),
-            "shop is stopped",
-        ),
-        (abort, Err("Lost"), "Launch may have started."),
-    ] {
-        let folder = tempfile::tempdir().unwrap();
-        let socket = folder.path().join("tmux");
-        let worker = crate::server::fake::Worker::serve(&socket);
-        let (give, given) = mpsc::channel::<Result<serde_json::Value, &str>>();
-        worker.answer("create_agent", move |_| {
-            given.recv().unwrap().map_err(str::to_owned)
-        });
-        let terminals = crate::terminal::tests::terminals(socket);
-        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
-        // The review, the launch, and one that launches nothing more.
-        for _ in 0..3 {
-            assert!(!dialog.key(plain(KeyCode::Enter), &Keys::default(), &terminals));
-        }
-        let text = rendered(|frame| dialog.draw(frame, &Keys::default())).replace('\u{a0}', " ");
-        assert!(text.contains("close; the launch goes on"), "{text}");
-        assert!(dialog.key(key, &Keys::default(), &terminals));
-        let closed = dialog.closed.clone();
-        drop(dialog);
-        assert_eq!(closed.poll(), None);
-        give.send(answer).unwrap();
-        let (Ok(told) | Err(told)) = closed.told();
-        assert!(told.contains(said), "{told}");
-        assert_eq!(worker.calls_of("create_agent").len(), 1);
-        assert!(worker.calls_of("focus_sandbox_agent").is_empty());
-    }
 }
 
 #[test]

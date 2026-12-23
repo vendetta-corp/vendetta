@@ -93,9 +93,4 @@ itself.
   who shared it.
 - **Get a timer or an alarm from an agent.** An agent here can't ring your phone.
 
-To leave a shared project, choose **Leave** in its menu.
-
-## More, if you want it
-
-The app starts in Simple. **Settings** has one switch, **Advanced**, that adds
-history, schedules, and model choices. You never need it.
+To leave a shared project, ask the person who shared it.

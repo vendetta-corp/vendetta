@@ -43,11 +43,10 @@ pub(crate) struct Launched {
 
 /// Where a `create_agent` receipt says the agent started. A sandbox agent's
 /// `server_key`, `target`, and `pane` are the sandbox's own, never a place
-/// here: it opens through `open_sandbox`, the worker's `focus_sandbox_agent`,
-/// or not at all.
+/// here: it opens through `open_sandbox`, the worker's `focus_sandbox_agent`.
 fn launched(
     value: &serde_json::Value,
-    open_sandbox: impl FnOnce(&str) -> anyhow::Result<Option<crate::terminal::TerminalRef>>,
+    open_sandbox: impl FnOnce(&str) -> anyhow::Result<crate::terminal::TerminalRef>,
 ) -> anyhow::Result<Launched> {
     let warning = (value["briefed"] == false)
         .then(|| {
@@ -87,7 +86,7 @@ fn launched(
         // It started; only opening it failed, which is said, never a reason to launch again.
         return Ok(match open_sandbox(key) {
             Ok(opened) => Launched {
-                receipt: opened.map(|opened| LaunchReceipt {
+                receipt: Some(LaunchReceipt {
                     target: opened.target,
                     server_key: opened.server,
                     launch_token: None,
@@ -117,24 +116,6 @@ fn launched(
         }),
         warning,
     })
-}
-
-/// How a launch that did not start, or may have, is said.
-fn failure(error: &str) -> String {
-    // A refusal started nothing: its message, without its code.
-    refused(error).map_or_else(
-        || format!("{error}\nLaunch may have started. Inspect before trying again."),
-        str::to_owned,
-    )
-}
-
-/// How a launch ended after its dialog closed.
-fn ended(manager: bool, result: Result<Launched, String>) -> crate::closed::Sent {
-    match result.map_err(|error| (failure(&error), false))?.warning {
-        Some(warning) => Err((warning, false)),
-        None if manager => Ok("The new manager has its brief.".into()),
-        None => Ok("The new agent started.".into()),
-    }
 }
 
 /// The dialog's fields, in order; which are shown depends on the launch.
@@ -278,7 +259,6 @@ pub struct Dialog {
     /// A page's draft opened it: an agent's first message is asked too.
     first: bool,
     receiver: Option<mpsc::Receiver<Result<Launched, String>>>,
-    pub(crate) closed: crate::closed::Closed,
     /// The launch waits for the clone it asked for: Esc closes the dialog
     /// and both go on.
     cloning: Arc<AtomicBool>,

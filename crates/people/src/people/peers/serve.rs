@@ -626,7 +626,7 @@ impl Session {
                 Ok(json!({"providers": crate::people::connections::summaries()}))
             }
             "proxy_target" => self.proxy_target(params),
-            // What the admin gives this person, for their own People screen.
+            // What the admin gives this person, for their own `people_overview`.
             "sharing_for" => {
                 ensure!(
                     self.directory().me.admin && !self.person.admin,

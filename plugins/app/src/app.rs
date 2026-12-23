@@ -734,7 +734,15 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
     };
     let mut raw = Vec::new();
     file.take(8 * 1024 * 1024).read_to_end(&mut raw)?;
-    let persisted: Persisted = serde_json::from_slice(&raw).context("Invalid app topic state")?;
+    let mut persisted: Persisted =
+        serde_json::from_slice(&raw).context("Invalid app topic state")?;
+    // A page whose name opens nothing is forgotten.
+    for topic in persisted.topics.values_mut() {
+        topic.pins.retain(|page| valid_page_name(page));
+    }
+    persisted
+        .page_chats
+        .retain(|chat| valid_page_name(&chat.page));
     ensure!(
         persisted.topics.len() <= MAX_TOPICS
             && persisted.topics.iter().all(|(id, topic)| {
@@ -742,14 +750,14 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
                     && valid_id(id)
                     && topic.avatar.as_ref().is_none_or(valid_avatar)
                     && topic.pins.len() <= MAX_PINS
-                    && topic.pins.iter().all(|page| valid_page_name(page))
                     && topic.unread.len() <= MAX_TOPIC_MESSAGES
             })
             && ledger::valid(&persisted.commands)
             && persisted.page_chats.len() <= MAX_PAGE_CHATS
-            && persisted.page_chats.iter().all(|chat| {
-                valid_page_name(&chat.page) && chat.topic.as_deref().is_none_or(valid_id)
-            }),
+            && persisted
+                .page_chats
+                .iter()
+                .all(|chat| chat.topic.as_deref().is_none_or(valid_id)),
         "Invalid app topic state"
     );
     Ok(persisted)

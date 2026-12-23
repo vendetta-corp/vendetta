@@ -20,7 +20,7 @@ The owner's rules: change only when asked; add new ones here.
 `apps/tui/src/launch_ui/`. The kit's form (`crates/kit/src/new_agent.rs`), which web and iOS ask too, decides what the dialog offers, preselects, refuses, and sends; only its layout, keys, and Folder are the chooser's.
 
 - Place shows for the record named as Project, else the one whose checkout here holds the folder, never Chats: `default_place` first. A refused place never reaches confirmation.
-- A place launches by `project_id`, `place`, and `subdir`. `host` with a folder outside every checkout here launches by folder, unless the record has no checkout here and the untyped folder is not here (another worker's): then by `project_id`, cloning first. A cloning launch follows the job (`create_after_clone`). Esc closes any launch's dialog: it goes on, opening nothing.
+- A place launches by `project_id`, `place`, and `subdir`. `host` with a folder outside every checkout here launches by folder, unless the record has no checkout here and the untyped folder is not here (another worker's): then by `project_id`, cloning first. A cloning launch follows the job (`create_after_clone`); Esc closes the dialog and the launch continues, opening nothing.
 - A launch by folder sends `place: host`: here, though a sandbox has the project's name. On `host`, an untyped folder outside the checkout here (a sandbox pane's) gives way to that checkout.
 - A focused field keeps the focus as rows come and go.
 - The open dialog follows the lists (`relist`): what is no longer listed stays, says why, and starts nothing; a review whose start changed returns to the form.
@@ -29,4 +29,6 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Validation
 
-tmux fixtures give each project its own `git init` folder and start other sessions outside every repository: a session in this checkout would join its record.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
+tmux fixtures give each project its own `git init` folder and start other sessions outside every repository: a session in this checkout would join its record. `tests/tmux_jump.py` covers the snapshot (`VENDETTA_TEST_CHOOSER_READ_MS` holds back the first read), the selected row, and Ctrl+K. `VENDETTA_TEST_CHOOSER_AGENTS_MS` holds back each agents listing, as a loaded host answers (`tests/tmux_teams.py`).
