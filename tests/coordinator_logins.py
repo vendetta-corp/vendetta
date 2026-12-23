@@ -682,11 +682,12 @@ def omp_codex(fleet):
         omp_choices, = [entry for entry in choices['providers'] if entry['provider'] == 'omp']
         return ([(login['provider'], login['source']) for login in omp_choices.get('logins', [])],
                 omp_choices.get('default_login'))
-    expected = ([(provider, source) for provider in ('claude', 'codex', 'google') for source in ('own', 'coordinator')]
-                + [('native', 'own')], {'provider': 'claude', 'source': 'own'})
+    # This coordinator has no Google login, and says so: only the host's own is offered.
+    expected = ([(provider, source) for provider in ('claude', 'codex') for source in ('own', 'coordinator')]
+                + [('google', 'own'), ('native', 'own')], {'provider': 'claude', 'source': 'own'})
     waiting.wait(lambda: offered() == expected, lambda: f'omp offers other logins: {offered()}', 30)
     print("PASS launch_options offers omp's logins from both sources while the coordinator serves them, "
-          'its own Claude login the default')
+          'no Google one from a coordinator without it, its own Claude login the default')
 
     def launch(login=None, mode='codex'):
         (fleet.temp / 'omp-mode').write_text(mode)
