@@ -516,6 +516,8 @@ pub(super) fn set_agent_choice(
     }
     let mut typing_lock = None;
     let mut unfinished = false;
+    // Held behind the running turn: its hooks, or the person, may refuse it.
+    let mut held_switch = false;
     for (index, command) in commands.iter().enumerate() {
         let first = index == 0;
         let target = match control.typing_preflight(
@@ -581,12 +583,20 @@ pub(super) fn set_agent_choice(
                         let at_once = submitted.prompt.is_none();
                         let under_way = match submitted.prompt {
                             Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
-                                (!queued).then_some(held)
+                                if queued {
+                                    held_switch |= first && choice.model.is_some();
+                                } else {
+                                    unfinished = true;
+                                }
+                                Some(held)
                             }
-                            _ => inspection.as_ref().and_then(running_switch),
+                            _ => {
+                                let running = inspection.as_ref().and_then(running_switch);
+                                unfinished |= running.is_some();
+                                running
+                            }
                         };
                         if let Some(command) = under_way {
-                            unfinished = true;
                             follow_switch(control, &id, &current, &choice, first, command);
                         }
                         // Sent already: a screen that cannot be read now is no
@@ -647,8 +657,8 @@ pub(super) fn set_agent_choice(
             }
         }
     }
-    if unfinished {
-        // Its effort is no switch to follow: saved now, as a queued one is.
+    if unfinished || held_switch {
+        // Its effort is no switch to follow: saved now.
         if choice.effort.is_some() {
             save_choice(
                 control,
@@ -663,10 +673,11 @@ pub(super) fn set_agent_choice(
         control.prompted(&id, None);
         return Ok(serde_json::to_value(ChoiceSet {
             id,
-            changed: false,
-            switching: true,
+            changed: !unfinished,
+            switching: unfinished,
             refused: None,
             applied: Some(ChoiceApplied {
+                queued: !unfinished,
                 model: choice.model,
                 effort: choice.effort,
                 ..ChoiceApplied::default()

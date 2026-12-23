@@ -156,10 +156,12 @@ def main():
                        '    time.sleep(0.1)\n'
                        f'if model in ("opus", "opusplan") and os.path.exists({str(deny)!r}):\n'
                        '    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreModelSwitch",'
-                       ' "permissionDecision": "deny", "permissionDecisionReason": "The fixture refuses"}}))\n'
+                       ' "permissionDecision": "deny", "permissionDecisionReason": "The fixture refuses opus"}}))\n'
                        f'if model == "haiku" and os.path.exists({str(refuse)!r}):\n'
+                       # Its text tells one refusal from an earlier one still on screen.
+                       f'    why = "The fixture refuses haiku " + open({str(refuse)!r}).read()\n'
                        '    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreModelSwitch",'
-                       ' "permissionDecision": "deny", "permissionDecisionReason": "The fixture refuses haiku"}}))\n'
+                       ' "permissionDecision": "deny", "permissionDecisionReason": why}}))\n'
                        'elif model == "haiku":\n'
                        '    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreModelSwitch",'
                        ' "permissionDecision": "ask", "permissionDecisionReason": "The fixture asks before haiku"}}))\n')
@@ -219,10 +221,10 @@ def main():
         print('PASS an idle agent moves to another model and effort, shown at once and kept for restores')
 
         # Refused at once: told as such, its effort not sent, and nothing saved.
-        refuse.touch()
+        refuse.write_text('at once')
         refused = call('set_agent_choice', {'id': found['id'], 'model': 'haiku', 'effort': 'high'}, timeout=30)
         assert refused.get('rejected') is True and refused['reason'] == 'refused' and refused['changed'] is False, refused
-        assert 'The fixture refuses haiku' in screen() and pair() == ('Sonnet', 'low'), f'{shown()}\n{screen()}'
+        assert 'The fixture refuses haiku at once' in screen() and pair() == ('Sonnet', 'low'), f'{shown()}\n{screen()}'
         assert not any('--model=haiku' in c or '--effort=high' in c for c in launches()), launches()
         refuse.unlink()
         # The one it runs on already is no refusal.
@@ -232,7 +234,7 @@ def main():
 
         # Slower than the worker waits: saved once Claude runs on it, never when it was refused.
         # A second one sent meanwhile and refused leaves the first's.
-        refuse.touch()
+        refuse.write_text('after opus')
         for denied in (True, False):
             slow.touch()
             if denied:
@@ -245,7 +247,7 @@ def main():
                 assert second.get('switching') is True and second['changed'] is False, second
             slow.unlink()
             if denied:
-                wait(lambda: 'The fixture refuses' in screen(), lambda: f'The switch was not refused:\n{screen()}')
+                wait(lambda: 'The fixture refuses opus' in screen(), lambda: f'The switch was not refused:\n{screen()}')
                 deny.unlink()
                 # The next choice is sent once the refused one is over.
                 wait(lambda: call('send_message', {'id': found['id'], 'text': 'SYNTHETIC AFTER THE REFUSAL'}).get('delivery') == 'read',
@@ -255,7 +257,7 @@ def main():
                 assert not any('--model=opus' in c for c in launches()), launches()
         wait(lambda: any('--model=opus' in c and '--effort=low' in c for c in launches()),
              lambda: f'The slow switch was never saved: {launches()}\n{screen()}')
-        wait(lambda: 'The fixture refuses haiku' in screen(), lambda: f'The second switch was not refused:\n{screen()}')
+        wait(lambda: 'The fixture refuses haiku after opus' in screen(), lambda: f'The second switch was not refused:\n{screen()}')
         refuse.unlink()
         assert any('--model=opus' in c for c in launches()) and not any('--model=haiku' in c for c in launches()), launches()
         back = call('set_agent_choice', {'id': found['id'], 'model': 'sonnet', 'effort': 'low'})
@@ -295,6 +297,12 @@ def main():
         sent = call('send_message', {'id': found['id'], 'text': HELD})
         assert sent.get('submitted') is True, sent
         running = wait(lambda: agent('running'), f'The turn did not start:\n{screen()}', timeout=30)
+        # Behind the turn, one switch that takes and one refused: saved only once one took.
+        refuse.write_text('mid-turn')
+        for model in ('opusplan', 'haiku'):
+            changed = call('set_agent_choice', {'id': running['id'], 'model': model})
+            assert changed['changed'] is True and changed['queued'] is True and changed['saved'] is False, changed
+        assert any('--model=sonnet' in c for c in launches()), launches()
         changed = call('set_agent_choice', {'id': running['id'], 'effort': 'max'})
         assert changed['changed'] is True and changed['queued'] is True, changed
         assert agent('running') is not None, f'The change interrupted the turn:\n{screen()}'
@@ -302,7 +310,11 @@ def main():
         release.set()
         wait(lambda: REPLY in screen(), f'The turn did not finish:\n{screen()}', timeout=60)
         wait(lambda: shown()[1] == 'max', lambda: f'The queued effort never applied: {shown()}\n{screen()}', timeout=30)
-        print('PASS a change sent mid-turn waits for the turn, then shows')
+        wait(lambda: any('--model=opusplan' in c for c in launches()),
+             lambda: f'The queued switch was never saved: {launches()}\n{screen()}')
+        assert not any('--model=haiku' in c for c in launches()), launches()
+        refuse.unlink()
+        print('PASS a change sent mid-turn waits for the turn, then shows, and is saved unless it was refused')
 
         # The reply warmed the cache: Claude would ask before re-reading it.
         idle = wait(agent, f'The agent did not settle idle:\n{screen()}', timeout=30)

@@ -1,7 +1,7 @@
 //! Model switches still under way when their caller was answered: Claude's
 //! hooks take their time, it asks the person first, or one waits behind
-//! another. Until the newest is over, the launch a restore repeats takes
-//! whichever took, whatever was refused after it.
+//! another or a running turn. Until the newest is over, the launch a restore
+//! repeats takes whichever took, whatever was refused after it.
 //! Kept in memory: a worker that restarts meanwhile saves none.
 
 use crate::agents::{discovery::Agent, harnesses::Choice, interactive, launch};
