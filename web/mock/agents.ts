@@ -54,8 +54,8 @@ export const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
-    // As the server: an entry without a chat carries the picture drawn for its conversation.
-    .map((e) => ({ ...(historyPictures[e.conversation_key] && !e.topic ? { avatar: historyPictures[e.conversation_key] } : {}), ...e, muted: e.muted === true || topics[e.topic]?.muted === true, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...sandboxOf(e.topic) }));
+    // As the server: an entry without a chat carries the picture drawn for its conversation, and another person's no deletion time.
+    .map((e) => ({ ...(historyPictures[e.conversation_key] && !e.topic ? { avatar: historyPictures[e.conversation_key] } : {}), ...e, muted: e.muted === true || topics[e.topic]?.muted === true, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...(e.shared ? {} : deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms)), ...sandboxOf(e.topic) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
@@ -324,7 +324,7 @@ export function overview(): J {
     // Those that exited in the last day: the fixtures' few, and any chat's agent that exited since.
     ended: sortByLastReply(
       entries
-        .filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.topic === "t10" || (e.state === "exited" && e.topic && stoppedMs[e.topic] > now))
+        .filter((e) => e.id === "history-coach" || e.id === "history-seed" || e.id === "history-peer-recipes" || e.topic === "t10" || (e.state === "exited" && e.topic && stoppedMs[e.topic] > now))
         .map((e) => {
           const updated_ms = e.topic && stoppedMs[e.topic] > now ? stoppedMs[e.topic] : now - 3 * 3_600_000;
           return { ...agent({ ...e, updated_ms }, peekOf(e)), updated_ms };
