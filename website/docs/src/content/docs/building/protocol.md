@@ -1280,7 +1280,7 @@ only these, with the caller's shares applied:
   `shares_with_me` `{by, person, shares: [{id, project, created_ms}]}`;
 - the agent methods a share allows (below), on handles those listings gave the same
   connection only, checked against what each names now; `read_final` on a reply of a
-  conversation shared with it when it asks, of those its history shows, its errors without
+  conversation shared with it when it asks, its errors without
   the sharer's reasons; `create_agent {project, provider?, name?, model?, effort?}` in a project
   shared with it;
 - `leave_share {id}`;
