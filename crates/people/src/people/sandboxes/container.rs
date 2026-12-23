@@ -558,7 +558,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
         Ok(())
     })?;
     // Ended, done or failed, it is no longer under way; cut off, it stays so.
-    let result = create_steps(config, plan);
+    let result = super::images::starting_over(|_| create_steps(config.clone(), plan));
     projects::update(&state, |list| {
         if let Some(entry) = list.get_mut(name) {
             entry.creating = false;
@@ -624,12 +624,15 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let context = Sandboxes::load(config)?;
     step(name, "image");
     let sandbox = context.sandbox(name)?;
+    ensure!(
+        sandbox.repo == plan.repo,
+        "{name} was made another project meanwhile"
+    );
     // A VM's is the `guest` image, through its runtime.
     let images = context.images_for(&sandbox)?;
     if !cli::image_current(&images)? {
         cli::obtain(&images, None)?;
     }
-    context.pushed(&sandbox)?;
     step(name, "clone");
     prepare(plan)?;
     // The Claude proxy's target for this sandbox: its folder, asked of the

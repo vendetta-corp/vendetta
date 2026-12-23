@@ -158,7 +158,6 @@ pub(crate) fn untouched(context: &Sandboxes, sandbox: &Sandbox) -> Result<bool> 
 /// Makes a listed project's sandbox, or what a create or recreate that failed
 /// left out of it.
 pub(in crate::people::sandboxes) fn create(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
-    context.pushed(sandbox)?;
     let _held = Held::take(&context.state, &sandbox.name)?;
     if let Some(container) = context.owned(sandbox)? {
         ensure!(
@@ -620,7 +619,6 @@ pub(in crate::people::sandboxes) fn recreate(
     sandbox: &Sandbox,
     stop: bool,
 ) -> Result<()> {
-    context.pushed(sandbox)?;
     let _held = Held::take(&context.state, &sandbox.name)?;
     let container = there(context, sandbox)?;
     ensure!(

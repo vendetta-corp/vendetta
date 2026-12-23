@@ -23,7 +23,7 @@ pub use image::{Built, ImageCommand, REVISION, image_current};
 pub(crate) use image::{
     GUEST_SUFFIX, SOURCES, binary_key, built_file, built_file_for, built_is_current,
     container_runtime, current_images, host_image, image_runtime, installed_exe, obtain,
-    obtain_for_people,
+    obtain_for_people, outdated,
 };
 #[cfg(test)]
 use image::{
@@ -394,12 +394,10 @@ impl Sandboxes {
         Ok(built)
     }
 
-    /// Pushes this install's image where `sandbox`'s host pulls it from, and
-    /// says as what: the name to make a container from. Nothing for a runtime
-    /// that has the image or gets a copy. It can take minutes and be refused,
-    /// and the sandbox is in use meanwhile: it comes before the sandbox is
-    /// held, and before anyone looks whether it runs and what its agents do.
-    pub(crate) fn pushed(&self, sandbox: &Sandbox) -> Result<Option<String>> {
+    /// What `sandbox`'s host pulls this install's image as, pushed there by
+    /// this process; [`images::NotPushed`] when it was not. Nothing for a
+    /// runtime that has the image or gets a copy.
+    pub(crate) fn pulled(&self, sandbox: &Sandbox) -> Result<Option<String>> {
         let runtime = self.on(sandbox)?;
         let Some(repository) = runtime.pulls()? else {
             return Ok(None);
@@ -413,26 +411,29 @@ impl Sandboxes {
         let images = self.images_for(sandbox)?;
         let built = images.image()?;
         let reference = images::named(&built, Via::Registry(&repository)).run;
-        images::push(
-            &images::locks(&self.state),
-            &images.runtime,
-            &built.id,
-            &reference,
-        )?;
-        Ok(Some(reference))
+        if images::pushed(&reference) {
+            return Ok(Some(reference));
+        }
+        Err(images::NotPushed {
+            locks: images::locks(&self.state),
+            runtime: images.runtime,
+            id: built.id,
+            reference,
+        }
+        .into())
     }
 
-    /// [`Self::pushed`], and the container `sandbox` has after it: `found` as
-    /// it was, read again only where something was pushed.
-    pub(crate) fn pushed_since(
+    /// `pass`, given this context, and after a push one read again
+    /// ([`images::starting_over`]).
+    pub(crate) fn starting_over<T>(
         &self,
-        sandbox: &Sandbox,
-        found: super::provisioner::Container,
-    ) -> Result<Option<super::provisioner::Container>> {
-        match self.pushed(sandbox)? {
-            Some(_) => self.owned(sandbox),
-            None => Ok(Some(found)),
-        }
+        config: &Option<PathBuf>,
+        mut pass: impl FnMut(&Self) -> Result<T>,
+    ) -> Result<T> {
+        images::starting_over(|pushes| match pushes {
+            0 => pass(self),
+            _ => pass(&Self::load(config.clone())?),
+        })
     }
 
     /// What `sandbox`'s container is made of, in place and checked before
@@ -441,8 +442,7 @@ impl Sandboxes {
     /// volumes.
     fn ready(&self, sandbox: &Sandbox) -> Result<Ready> {
         let images = self.images_for(sandbox)?;
-        let pushed = self.pushed(sandbox)?;
-        let (image, pulls) = match pushed {
+        let (image, pulls) = match self.pulled(sandbox)? {
             Some(reference) => (reference, true),
             None => (images.image()?.tag, false),
         };
@@ -568,7 +568,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         println!("{}", SOURCES.unwrap_or_default());
         return Ok(());
     }
-    let context = Sandboxes::load(config)?;
+    let context = Sandboxes::load(config.clone())?;
     if let Some(name) = named(&command)
         && !context.settings.projects.contains_key(name)
     {
@@ -586,17 +586,17 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::Image {
             command: ImageCommand::Refresh,
-        } => refresh(&context),
+        } => refresh(&config, &context),
         Command::Image {
             command: ImageCommand::Sources,
         } => unreachable!(),
-        Command::Create { name } => {
+        Command::Create { name } => context.starting_over(&config, |context| {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "made")?;
-            create(&context, &sandbox)?;
-            linked(&context, &sandbox);
+            create(context, &sandbox)?;
+            linked(context, &sandbox);
             Ok(())
-        }
+        }),
         Command::Start { name, .. } => {
             let sandbox = context.sandbox(&name)?;
             start(&context, &sandbox)?;
@@ -614,10 +614,9 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             println!("Stopped {name}");
             Ok(())
         }
-        Command::Recreate { name, stop, .. } => {
+        Command::Recreate { name, stop, .. } => context.starting_over(&config, |context| {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "updated")?;
-            context.pushed(&sandbox)?;
             let running = context
                 .owned(&sandbox)?
                 .is_some_and(|container| container.status == Status::Running);
@@ -627,11 +626,11 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             } else {
                 super::updates::Restore::default()
             };
-            recreate(&context, &sandbox, stop)?;
-            linked(&context, &sandbox);
-            super::updates::resume(&context, &sandbox, &restore);
+            recreate(context, &sandbox, stop)?;
+            linked(context, &sandbox);
+            super::updates::resume(context, &sandbox, &restore);
             Ok(())
-        }
+        }),
         Command::Remove { name, purge, force } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "removed")?;

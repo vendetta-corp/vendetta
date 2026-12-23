@@ -2,7 +2,7 @@
 
 use super::super::{
     Sandbox, Settings,
-    provisioner::{Runtime, Status},
+    provisioner::{Container, Runtime, Status},
 };
 use super::{
     Sandboxes,
@@ -430,7 +430,10 @@ pub(in crate::people::sandboxes) fn pinned_claude(tag: &str) -> Option<&str> {
 /// running one is named and left alone: its agents may be working, and only
 /// its owner recreates it. A person's left on an old image fails the
 /// refresh, so the admin's `people update` says so.
-pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
+pub(in crate::people::sandboxes) fn refresh(
+    config: &Option<PathBuf>,
+    context: &Sandboxes,
+) -> Result<()> {
     if context.settings.projects.is_empty() {
         println!("No sandboxes");
         return Ok(());
@@ -439,52 +442,28 @@ pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
     let mut failed = Vec::new();
     let mut old = Vec::new();
     for name in context.settings.projects.keys() {
-        let sandbox = context.sandbox(name)?;
-        let Some((_, built)) = images.get(&image_runtime(&context.settings, &sandbox)) else {
-            continue;
-        };
-        let container = match context.owned(&sandbox) {
-            Ok(Some(container)) => container,
-            Ok(None) => continue,
-            Err(error) => {
-                eprintln!("{name}: {error:#}");
-                failed.push(name.clone());
-                continue;
+        let runs = context.starting_over(config, |context| {
+            let Some((sandbox, container)) = outdated(context, &images, name, |_| false)? else {
+                return Ok(false);
+            };
+            if container.status != Status::Stopped {
+                return Ok(true);
             }
-        };
-        match context.runs_built(&sandbox, &container, built) {
-            Ok(true) => continue,
+            recreate(context, &sandbox, false).map(|()| false)
+        });
+        match runs {
             Ok(false) => {}
-            Err(error) => {
-                eprintln!("{name}: {error:#}");
-                failed.push(name.clone());
-                continue;
-            }
-        }
-        // One that runs is left alone, so nothing is pushed for it.
-        let found = match container.status {
-            Status::Stopped => context.pushed_since(&sandbox, container),
-            _ => Ok(Some(container)),
-        };
-        let moved = match found {
-            // Removed meanwhile.
-            Ok(None) => continue,
-            Ok(Some(container)) if container.status == Status::Stopped => {
-                recreate(context, &sandbox, false)
-            }
-            Ok(Some(_)) => {
+            Ok(true) => {
                 println!(
                     "{name} runs on an old image: recreate it once its agents are done \
                      (vendetta sandbox recreate {name} --stop)"
                 );
                 old.push(name.clone());
-                continue;
             }
-            Err(error) => Err(error),
-        };
-        if let Err(error) = moved {
-            eprintln!("{name}: {error:#}");
-            failed.push(name.clone());
+            Err(error) => {
+                eprintln!("{name}: {error:#}");
+                failed.push(name.clone());
+            }
         }
     }
     let person = vendetta_base::settings::person::is_person();
@@ -512,6 +491,37 @@ pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
     }
     super::super::updates::prune(context);
     refreshed(&failed, &old, person)
+}
+
+/// `name`'s sandbox and its container, when that runs another image than the
+/// one built last. None for a project that is gone, one attached, whose host's
+/// Vendetta keeps it on its own image, one with no container, and one to `skip`.
+pub(in crate::people::sandboxes) fn outdated(
+    context: &Sandboxes,
+    images: &std::collections::BTreeMap<String, (Sandboxes, Built)>,
+    name: &str,
+    skip: impl Fn(&Sandbox) -> bool,
+) -> Result<Option<(Sandbox, Container)>> {
+    if !context.settings.projects.contains_key(name) {
+        return Ok(None);
+    }
+    let sandbox = context.sandbox(name)?;
+    if sandbox.attached {
+        return Ok(None);
+    }
+    let Some(container) = context.owned(&sandbox)? else {
+        return Ok(None);
+    };
+    let Some((family, built)) = images.get(&image_runtime(&context.settings, &sandbox)) else {
+        return Ok(None);
+    };
+    if skip(&sandbox) {
+        return Ok(None);
+    }
+    // Another may have been built since, which is the one it would get.
+    let newer = family.built()?;
+    let current = context.runs_built(&sandbox, &container, newer.as_ref().unwrap_or(built))?;
+    Ok((!current).then_some((sandbox, container)))
 }
 
 /// How long a person's refresh waits for their worker to move its running

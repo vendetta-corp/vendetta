@@ -17,6 +17,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -107,6 +109,17 @@ listen = "{self.relay}"
         built = json.loads((self.state / 'sandboxes/image.json').read_text())
         return f'{self.repository}:{built["tag"].rsplit(":", 1)[1]}-{built["id"].removeprefix("sha256:")[:12]}'
 
+    def held(self, refuses, alive):
+        """The end of the pipe `refuses` that the next push reads from: it waits to be told why it is refused."""
+        def reads():
+            alive()
+            try:
+                return os.fdopen(os.open(refuses, os.O_WRONLY | os.O_NONBLOCK), 'w')
+            except OSError as error:
+                assert error.errno == errno.ENXIO, error
+                return None
+        return wait(reads, 'the push to begin', timeout=60)
+
     @contextlib.contextmanager
     def pushing(self, *words):
         """While `words` push: the push goes on once this ends. Yields a list that then has how they ended."""
@@ -116,15 +129,9 @@ listen = "{self.relay}"
         slow = threading.Thread(target=lambda: ended.append(self.sandbox(*words, check=False)))
         slow.start()
 
-        def reads():
+        def alive():
             assert slow.is_alive(), ended
-            try:
-                return os.fdopen(os.open(refuses, os.O_WRONLY | os.O_NONBLOCK), 'w')
-            except OSError as error:
-                assert error.errno == errno.ENXIO, error
-                return None
-        # From then on the push waits to be told why it is refused.
-        with wait(reads, 'the push to begin', timeout=60):
+        with self.held(refuses, alive):
             yield ended
             assert slow.is_alive(), ended
             # Nothing to tell: it goes on.
@@ -219,6 +226,87 @@ def what_runs_is_read_after_the_push(world, demo):
         assert ran.returncode == 0 and f'{demo.name} runs' in ran.stdout, ran
         assert demo.running() and demo.made()['image'] == old, demo.made()
     demo.assert_work()
+
+
+def a_refusal_comes_before_the_push(world, demo):
+    """What a command refuses for what is there now, it refuses without a push."""
+    for words, why in ((('recreate', demo.name), 'runs: stop it first'), (('create', demo.name), 'already exists')):
+        ran = world.sandbox(*words, check=False)
+        assert ran.returncode != 0 and why in ran.stderr, ran
+        assert 'Pushing' not in ran.stdout, ran
+
+
+def a_project_removed_during_the_push_stays_gone(world, demo):
+    """A project removed while its sandbox's image is pushed leaves nothing, whether a create or an add pushed."""
+    gone = Project(world, 'gone')
+    add = ('project', 'add', '--existing', str(gone.repo), *gone.where)
+    gone.add()
+    world.sandbox('remove', gone.name)
+    for words in (('create', gone.name), add):
+        with world.pushing(*words) as ended:
+            world.sandbox('project', 'remove', gone.name, '--confirm', gone.name)
+        [ran] = ended
+        assert ran.returncode != 0 and gone.name in ran.stderr, ran
+        gone.assert_gone()
+        assert gone.name not in world.sandbox('project', 'list').stdout
+        assert not gone.volumes(), gone.volumes()
+
+
+def two_updates_move_one_sandbox_once(world, demo):
+    """Of two updates of one old sandbox the second finds it moved, and does not fail."""
+    world.sandbox('stop', demo.name)
+    world.sandbox('image', 'build', '--local', '--claude', '9.9.31')
+    made = [line for line in world.crossed() if '"method":"create"' in line]
+    said = world.scratch / 'second'
+    with world.pushing('update-all') as ended, open(said, 'w') as out:
+        second = subprocess.Popen([*world.cli, 'update-all'], env=world.env, stdout=out, stderr=out)
+        wait(lambda: 'Waiting for another push' in said.read_text(), said.read_text, timeout=60)
+    assert ended[0].returncode == 0, ended
+    assert second.wait(timeout=120) == 0, said.read_text()
+    assert demo.made()['image'] == world.image(), demo.made()
+    since = [line for line in world.crossed() if '"method":"create"' in line][len(made):]
+    assert len(since) == 1, since
+    demo.assert_work()
+
+
+def an_image_built_during_the_push_is_the_one_it_gets(world, demo):
+    """A newer image built while one is pushed is pushed too, and the sandbox gets that."""
+    with world.pushing('recreate', demo.name, '--stop') as ended:
+        world.sandbox('image', 'build', '--local', '--claude', '9.9.32')
+    [ran] = ended
+    assert ran.returncode == 0 and ran.stdout.count('Pushing the image') == 2, ran
+    assert demo.made()['image'] == world.image(), demo.made()
+    demo.assert_work()
+
+
+def a_push_ends_with_its_command(world, demo):
+    """A command that is interrupted or killed takes its push along."""
+    def pushes():
+        found = []
+        for entry in Path('/proc').iterdir():
+            try:
+                argv = (entry / 'cmdline').read_bytes().decode(errors='replace').split('\0')
+            except OSError:
+                continue
+            if argv[1:3] == ['push', str(world.here.root)]:
+                found.append(int(entry.name))
+        return found
+    old = demo.made_at()
+    refuses = world.registry / 'refuses'
+    for ends in (signal.SIGINT, signal.SIGKILL):
+        os.mkfifo(refuses)
+        command = subprocess.Popen([*world.cli, 'recreate', demo.name, '--stop'], env=world.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def alive():
+            assert command.poll() is None, command.returncode
+        with world.held(refuses, alive):
+            assert pushes(), 'no push is seen'
+            command.send_signal(ends)
+            command.wait(timeout=30)
+            wait(lambda: not pushes(), lambda: f'the push to end with its command: {pushes()}', timeout=30)
+        refuses.unlink()
+    assert demo.running() and demo.made_at() == old
 
 
 def a_host_that_cannot_pull_keeps_what_it_has(world, demo):
@@ -319,9 +407,11 @@ def no_image_was_asked_about(world, _):
 
 
 CHECKS = [an_add_pushes_and_runs_by_reference, a_look_starts_nothing, a_refused_push_changes_nothing,
-          a_push_holds_nothing, what_runs_is_read_after_the_push, a_host_that_cannot_pull_keeps_what_it_has,
-          a_recreate_moves_to_the_new_one, a_worker_creates_lists_and_updates, a_purge_reads_a_stopped_clone,
-          no_image_was_asked_about]
+          a_push_holds_nothing, what_runs_is_read_after_the_push, a_refusal_comes_before_the_push,
+          a_project_removed_during_the_push_stays_gone, two_updates_move_one_sandbox_once,
+          an_image_built_during_the_push_is_the_one_it_gets, a_push_ends_with_its_command,
+          a_host_that_cannot_pull_keeps_what_it_has, a_recreate_moves_to_the_new_one,
+          a_worker_creates_lists_and_updates, a_purge_reads_a_stopped_clone, no_image_was_asked_about]
 
 
 def main():

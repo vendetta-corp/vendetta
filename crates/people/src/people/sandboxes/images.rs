@@ -14,7 +14,6 @@ use std::{
     collections::HashSet,
     fs::File,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -22,6 +21,9 @@ use std::{
 /// How long pushing the image may take, and waiting for another push: all of
 /// it goes up the first time.
 const PUSH_TIME: Duration = Duration::from_secs(30 * 60);
+/// How many pushes one command makes: only an image built during each needs
+/// another.
+const PUSHES: usize = 3;
 /// How long taking a tag off may take.
 const UNTAG_TIME: Duration = Duration::from_secs(60);
 
@@ -91,9 +93,64 @@ pub(crate) fn known(
     (copied.is_some() || described.is_some()).then(|| named(built, Via::Copy(copied)))
 }
 
+/// What a command ends with, having changed nothing, where a host is to pull
+/// an image that this process did not push yet ([`starting_over`]).
+#[derive(Clone, Debug)]
+pub(crate) struct NotPushed {
+    /// The runtime here that has the image, and its id there.
+    pub runtime: Runtime,
+    pub id: String,
+    /// What it is pulled as.
+    pub reference: String,
+    /// [`locks`]'s folder.
+    pub locks: PathBuf,
+}
+
+impl std::error::Error for NotPushed {}
+
+impl std::fmt::Display for NotPushed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The image {} was not pushed", self.reference)
+    }
+}
+
+/// Runs `pass`, a command from its first line, told how many pushes came
+/// before. One that ends as [`NotPushed`] holds nothing: the image is pushed
+/// and all of it starts over, since a push can take half an hour and what was
+/// read before it is old. So whatever changes something never waited for a push.
+pub(crate) fn starting_over<T>(mut pass: impl FnMut(usize) -> Result<T>) -> Result<T> {
+    for pushes in 0.. {
+        let error = match pass(pushes) {
+            Err(error) => error,
+            done => return done,
+        };
+        let Some(needed) = error.downcast_ref::<NotPushed>() else {
+            return Err(error);
+        };
+        ensure!(
+            pushes < PUSHES,
+            "Another image was built during each of {PUSHES} pushes, and nothing was changed: \
+             try again once no image is being built"
+        );
+        push(
+            &needed.locks,
+            &needed.runtime,
+            &needed.id,
+            &needed.reference,
+        )?;
+    }
+    unreachable!()
+}
+
 vendetta_instance::instance_local! {
     /// What this process pushed: an update of many sandboxes pushes once.
     static PUSHED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+}
+
+/// Whether this process pushed `reference`.
+pub(crate) fn pushed(reference: &str) -> bool {
+    let pushed = PUSHED.lock().unwrap();
+    pushed.as_ref().is_some_and(|all| all.contains(reference))
 }
 
 /// Pushes the image whose id here is `id` as `reference`, unless this process
@@ -101,13 +158,8 @@ vendetta_instance::instance_local! {
 /// The registry takes only the layers it lacks, so an image that is there
 /// already costs seconds, and one its registry deleted comes back. `locks` is
 /// [`locks`]'s folder.
-pub(crate) fn push(locks: &Path, local: &Runtime, id: &str, reference: &str) -> Result<()> {
-    if PUSHED
-        .lock()
-        .unwrap()
-        .get_or_insert_default()
-        .contains(reference)
-    {
+fn push(locks: &Path, local: &Runtime, id: &str, reference: &str) -> Result<()> {
+    if pushed(reference) {
         return Ok(());
     }
     let (repository, _) = reference.rsplit_once(':').context("No tag to push")?;
@@ -115,9 +167,9 @@ pub(crate) fn push(locks: &Path, local: &Runtime, id: &str, reference: &str) -> 
     untag_left(local, repository);
     println!("Pushing the image to {repository}: the first time takes minutes");
     local.image_tag(id, reference)?;
-    let ended = local.push_command(reference).and_then(|command| {
-        ssh_hosts::run(command, Stdio::null(), None, PUSH_TIME, "Pushing the image")
-    });
+    let ended = local
+        .push_command(reference)
+        .and_then(|command| ssh_hosts::run_told(command, PUSH_TIME, "Pushing the image"));
     // The name was only for the push: with it the image would outlive its use here.
     if let Err(error) = local.image_remove(reference, UNTAG_TIME) {
         println!("The image keeps the name {reference} here for now: {error:#}");
@@ -668,6 +720,42 @@ mod tests {
         assert_eq!(calls(), [whole, whole].concat());
     }
 
+    /// A command starts over after each push, and one whose image is another
+    /// each time ends.
+    #[test]
+    fn a_command_starts_over_after_a_push_and_not_for_ever() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = stand_in(folder.path(), "exit 0");
+        let needs = |name: &str| {
+            anyhow::Error::new(NotPushed {
+                runtime: runtime.clone(),
+                id: ID.into(),
+                reference: format!("{REPOSITORY}:{name}"),
+                locks: folder.path().into(),
+            })
+        };
+        let passes = std::cell::Cell::new(0);
+        let made = starting_over(|pushes| {
+            passes.set(passes.get() + 1);
+            if pushes == 0 {
+                return Err(needs("over-0").context("Making it"));
+            }
+            assert!(super::pushed(&format!("{REPOSITORY}:over-0")));
+            Ok(pushes)
+        });
+        assert_eq!((made.unwrap(), passes.get()), (1, 2));
+        let error = starting_over(|pushes| -> Result<()> {
+            passes.set(passes.get() + 1);
+            Err(needs(&format!("over-new-{pushes}")))
+        });
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(passes.get(), 2 + PUSHES + 1);
+        // Any other error is the command's own.
+        let error = starting_over(|_| -> Result<()> { bail!("no such sandbox") });
+        assert_eq!(error.unwrap_err().to_string(), "no such sandbox");
+    }
+
     /// Only a host's runtime may pull: this one's says so, and nothing is made.
     #[test]
     fn this_hosts_own_runtime_that_pulls_is_refused() {
@@ -692,7 +780,7 @@ mod tests {
             settings,
         };
         let sandbox = context.sandbox("groceries").unwrap();
-        let error = context.pushed(&sandbox).unwrap_err().to_string();
+        let error = context.pulled(&sandbox).unwrap_err().to_string();
         assert!(error.starts_with("sandbox_unsupported: "), "{error}");
         assert!(
             error.contains("stand") && error.contains("[hosts]"),

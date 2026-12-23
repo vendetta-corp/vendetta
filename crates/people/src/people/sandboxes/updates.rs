@@ -291,57 +291,30 @@ pub fn run(
         println!("No sandboxes");
         return Ok(());
     }
-    let context = Sandboxes::load(config)?;
+    let context = Sandboxes::load(config.clone())?;
     let images = super::cli::current_images(&context)?;
+    let outdated = |context: &Sandboxes, name: &str| {
+        super::cli::outdated(context, &images, name, super::cli::updating)
+    };
     println!("== all: sandboxes");
     let mut failed = Vec::new();
     let mut running = Vec::new();
     for name in context.settings.projects.keys() {
-        let sandbox = context.sandbox(name)?;
-        // Its host's Vendetta keeps it on its own image.
-        if sandbox.attached {
-            continue;
-        }
-        let container = match context.owned(&sandbox) {
-            Ok(Some(container)) => container,
-            Ok(None) => continue,
+        let runs = context.starting_over(&config, |context| {
+            let Some((sandbox, container)) = outdated(context, name)? else {
+                return Ok(None);
+            };
+            if container.status != Status::Stopped {
+                return Ok(Some(sandbox));
+            }
+            super::cli::recreate(context, &sandbox, false).map(|()| None)
+        });
+        match runs {
+            Ok(runs) => running.extend(runs),
             Err(error) => {
                 println!("{name}: {error:#}");
                 failed.push(name.clone());
-                continue;
             }
-        };
-        let Some((_, built)) = images.get(&super::cli::image_runtime(&context.settings, &sandbox))
-        else {
-            continue;
-        };
-        if super::cli::updating(&sandbox) {
-            continue;
-        }
-        match context.runs_built(&sandbox, &container, built) {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(error) => {
-                println!("{name}: {error:#}");
-                failed.push(name.clone());
-                continue;
-            }
-        }
-        let moved = match context.pushed_since(&sandbox, container) {
-            // Removed meanwhile.
-            Ok(None) => continue,
-            Ok(Some(container)) if container.status == Status::Stopped => {
-                super::cli::recreate(&context, &sandbox, false)
-            }
-            Ok(Some(_)) => {
-                running.push(sandbox);
-                continue;
-            }
-            Err(error) => Err(error),
-        };
-        if let Err(error) = moved {
-            println!("{name}: {error:#}");
-            failed.push(name.clone());
         }
     }
     // Running ones, one at a time, as each is idle.
@@ -359,34 +332,28 @@ pub fn run(
         };
         let mut index = 0;
         while index < running.len() {
-            let sandbox = &running[index];
-            let live = match agents(client, &sandbox.name) {
-                Ok(live) => live,
-                Err(error) => {
-                    println!("{}: listing its agents: {error:#}", sandbox.name);
-                    index += 1;
-                    continue;
+            let name = running[index].name.clone();
+            // After a push it is looked at again, as its agents are.
+            let mut seen = Some(running[index].clone());
+            let waits = context.starting_over(&config, |context| {
+                let looked = match seen.take() {
+                    Some(sandbox) => Some(sandbox),
+                    None => outdated(context, &name)?.map(|(sandbox, _)| sandbox),
+                };
+                let Some(sandbox) = looked else {
+                    return Ok(false);
+                };
+                move_idle(context, client, &sandbox)
+            });
+            match waits {
+                Ok(true) => index += 1,
+                Ok(false) => {
+                    running.remove(index);
                 }
-            };
-            if live.iter().any(busy) {
-                index += 1;
-                continue;
-            }
-            let restore = match transcribed(client, &live) {
-                Ok(transcribed) => Restore::of(&live, &transcribed),
                 Err(error) => {
-                    println!("{}: reading its history: {error:#}", sandbox.name);
-                    index += 1;
-                    continue;
-                }
-            };
-            let sandbox = running.remove(index);
-            println!("Updating {}", sandbox.name);
-            match super::cli::recreate(&context, &sandbox, true) {
-                Ok(()) => resume(&context, &sandbox, &restore),
-                Err(error) => {
-                    println!("{}: {error:#}", sandbox.name);
-                    failed.push(sandbox.name.clone());
+                    println!("{name}: {error:#}");
+                    failed.push(name);
+                    running.remove(index);
                 }
             }
         }
@@ -405,6 +372,36 @@ pub fn run(
     prune(&context);
     anyhow::ensure!(failed.is_empty(), "Not updated: {}", failed.join(", "));
     Ok(())
+}
+
+/// Makes `sandbox` again and resumes its agents, once none is mid-turn: whether
+/// it waits for one, or for the worker to say.
+fn move_idle(
+    context: &Sandboxes,
+    client: &vendetta_protocol_rt::Client,
+    sandbox: &super::Sandbox,
+) -> Result<bool> {
+    let live = match agents(client, &sandbox.name) {
+        Ok(live) => live,
+        Err(error) => {
+            println!("{}: listing its agents: {error:#}", sandbox.name);
+            return Ok(true);
+        }
+    };
+    if live.iter().any(busy) {
+        return Ok(true);
+    }
+    let restore = match transcribed(client, &live) {
+        Ok(transcribed) => Restore::of(&live, &transcribed),
+        Err(error) => {
+            println!("{}: reading its history: {error:#}", sandbox.name);
+            return Ok(true);
+        }
+    };
+    println!("Updating {}", sandbox.name);
+    super::cli::recreate(context, sandbox, true)?;
+    resume(context, sandbox, &restore);
+    Ok(false)
 }
 
 /// A local image's name as either runtime writes it: Podman prefixes one it
