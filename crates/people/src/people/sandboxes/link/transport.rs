@@ -324,6 +324,10 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
         }
         tried = true;
         let first = !conn.fresh.load(Ordering::Acquire);
+        if first && !link.read_baselines() {
+            // Read later, they would count what happens until then as old.
+            continue;
+        }
         let dirty = if first { Dirty::all() } else { dirty };
         let took = link.refresh(links, dirty);
         link.sync_team_updates();

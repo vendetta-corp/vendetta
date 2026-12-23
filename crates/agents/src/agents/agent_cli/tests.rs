@@ -2,7 +2,7 @@
 //! formatting, handle stripping, and resume matching.
 
 use super::format::{object, plan, with_denials, with_links, without_handles};
-use super::resolve::{in_team, resumed_by};
+use super::resolve::{in_team, named, resumed_by};
 use super::*;
 use serde_json::json;
 use vendetta_protocol::plan::TodoStatus;
@@ -270,4 +270,33 @@ fn absent_options_are_left_out() {
         ]),
         json!({"id": "a", "lines": 5})
     );
+}
+
+#[test]
+fn a_key_read_elsewhere_names_the_agent_as_its_own_worker_lists_it() {
+    use vendetta_protocol::{conversation_key, peer_key, sandbox_key, worker_key};
+    let own = &conversation_key("boot", "claude", 1, "2", "s-1");
+    let boxed = &sandbox_key("shop", own).unwrap();
+    let (here, there) = ("00112233aabbccdd", "ffeeddccbbaa0099");
+    let far = |key: &str| worker_key(here, key).unwrap();
+
+    // On a worker: its own agents', and its sandboxes', without its own id.
+    let host = |key: &str| named(key, Some(here), None).unwrap().to_owned();
+    assert_eq!(&host(&far(own)), own);
+    assert_eq!(&host(&far(boxed)), boxed);
+    for as_listed in [own, boxed, &worker_key(there, own).unwrap()] {
+        assert_eq!(&host(as_listed), as_listed);
+    }
+
+    // In a sandbox: what its host, a coordinator, or a person it is shared
+    // with names its own agents.
+    let inside = |key: &str| named(key, None, Some("shop")).map(str::to_owned);
+    for key in [own, boxed, &far(boxed), &peer_key("ana", boxed).unwrap()] {
+        assert_eq!(&inside(key).unwrap(), own, "{key}");
+    }
+    let other = sandbox_key("other", own).unwrap();
+    for outside in [far(own), far(&other), other, peer_key("ana", own).unwrap()] {
+        let error = inside(&outside).unwrap_err().to_string();
+        assert!(error.contains("outside this sandbox"), "{outside}: {error}");
+    }
 }

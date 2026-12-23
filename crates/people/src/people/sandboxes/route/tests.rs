@@ -2,7 +2,7 @@
 
 use super::forward::{command_escaped, read_anchors, read_member};
 use super::lifecycle::{chats_cwd, chats_target, refuse_in_sandbox};
-use super::listings::{cached_entry, history_metadata, marks};
+use super::listings::{cached_entry, history_metadata, in_host_teams, marks};
 use super::teams::{host_team_call_in, is_unknown_agent};
 use super::*;
 use crate::people::sandboxes::{CHATS_SANDBOX, in_chat_folder, master_folder};
@@ -52,6 +52,48 @@ fn a_host_managers_team_with_sandbox_members_is_the_hosts() {
         json!({"agent": other, "managers": []})
     ));
     assert!(!call("delete_agent", json!({"agent": member})));
+}
+
+/// A listing whose copy of the sandbox's agents is older than one that named
+/// a member's conversation, before that one's team is saved and after.
+#[test]
+fn an_older_copy_of_a_sandboxes_agent_still_lists_in_its_host_managers_team() {
+    let dir = tempfile::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("older copy");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    instance.run(|| {
+        std::fs::create_dir_all(vendetta_protocol_rt::state_directory()).unwrap();
+        let process = sandbox_key(
+            "demo",
+            &vendetta_protocol::process_key("inside", "claude", 20, "200"),
+        )
+        .unwrap();
+        let named = sandbox_key(
+            "demo",
+            &vendetta_protocol::conversation_key("inside", "claude", 20, "200", "s-1"),
+        )
+        .unwrap();
+        vendetta_agents::agents::teams::update(|teams| {
+            teams.assign("lead", std::slice::from_ref(&process))
+        })
+        .unwrap();
+        vendetta_agents::agents::mutes::update(|mutes| {
+            mutes.insert(process.clone());
+            Ok(())
+        })
+        .unwrap();
+        let listed = |conversation: &str, copy: &str| {
+            let mut added = [json!({"process_key": process, "conversation_key": conversation})];
+            in_host_teams(&mut json!({"agents": []}), &mut added);
+            assert_eq!(added[0]["managers"], json!(["lead"]), "{copy}");
+            assert_eq!(added[0]["muted"], true, "{copy}");
+        };
+        listed(&process, "the first copy");
+        vendetta_agents::agents::joining::rename(&[(process.clone(), named.clone())]);
+        listed(&process, "an older copy, the team not saved");
+        listed(&named, "the newer copy");
+        listed(&process, "an older copy, the team saved");
+    });
 }
 
 #[test]

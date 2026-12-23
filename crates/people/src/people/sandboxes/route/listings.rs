@@ -270,7 +270,7 @@ fn sandbox_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) ->
 /// follows its agent to the conversation its provider since named, each is
 /// listed with its host managers and mute too, and a host manager works for
 /// its team while they do (`team_working`).
-fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
+pub(super) fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
     let named: Vec<(String, String)> = added
         .iter()
         .filter_map(|agent| {
@@ -306,10 +306,8 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
         let joining = sandbox_identity(&process).and_then(|(sandbox, _)| {
             vendetta_agents::agents::joining::sandbox_member(sandbox, &process)
         });
-        let mut host = teams.managers_of(&conversation);
-        if host.is_empty() {
-            host = teams.managers_of(&process);
-        }
+        let keys = vendetta_agents::agents::joining::keys(&conversation, &process);
+        let mut host = teams.managers_of_any(&keys);
         if let Some(manager) = &joining {
             host = vec![manager.as_str()];
             agent["muted"] = json!(true);
@@ -325,7 +323,7 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
             }
         }
         agent["managers"] = Value::Array(managers);
-        if vendetta_agents::agents::mutes::muted(&mutes, &conversation, &process) {
+        if keys.iter().any(|key| mutes.contains(key)) {
             agent["muted"] = json!(true);
         }
     }
