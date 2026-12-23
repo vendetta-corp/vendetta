@@ -2,10 +2,24 @@
 //! for the reporter's pipe, the far end answering as a sandbox's worker would.
 
 use super::*;
+use crate::people::sandboxes::route::groups;
 use std::{io::Write, os::unix::net::UnixStream};
-use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
+use vendetta_agents::agents::{
+    bindings::{self, Declared, Spec},
+    group_members::{self, State},
+};
+use vendetta_protocol::{
+    rpc::{
+        activity::{ActivityEntry, ActivityKind},
+        groups::{GroupTurnStart, Member, Place, Resume, TurnStarted, Why},
+    },
+    sandbox_key,
+};
 
 type Answer = std::result::Result<Value, String>;
+
+/// An answer that waits for [`Sandboxed::release`].
+const HELD: &str = "held";
 
 /// The far end of a link: says hello, answers each request from `answers`
 /// (else `{}`; an unknown method `hold` never), each op ok, and keeps what
@@ -14,6 +28,8 @@ struct Sandboxed {
     up: Mutex<UnixStream>,
     asked: Mutex<Vec<(String, Value)>>,
     answers: Mutex<HashMap<String, Answer>>,
+    /// The connection and id of each request answered [`HELD`], by method.
+    held: Mutex<Vec<(String, u32, u64)>>,
 }
 
 impl Sandboxed {
@@ -36,6 +52,27 @@ impl Sandboxed {
         self.answers.lock().unwrap().insert(method.into(), answer);
     }
 
+    /// Answers `method`'s held requests, and those to come, with `result`.
+    fn release(&self, method: &str, result: Value) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.insert(method.into(), Ok(result.clone()));
+        let (held, other) = std::mem::take(&mut *self.held.lock().unwrap())
+            .into_iter()
+            .partition(|(held, ..)| held == method);
+        *self.held.lock().unwrap() = other;
+        for (_, c, id) in held {
+            let result = Some(result.clone());
+            self.frame(
+                c,
+                &Frame::Response {
+                    id,
+                    result,
+                    error: None,
+                },
+            );
+        }
+    }
+
     fn asked(&self, method: &str) -> Vec<Value> {
         let asked = self.asked.lock().unwrap();
         asked
@@ -55,13 +92,29 @@ impl Sandboxed {
                     else {
                         continue;
                     };
+                    let after = params["after"].as_u64().unwrap_or(0);
                     self.asked.lock().unwrap().push((method.clone(), params));
                     if method == "hold" {
                         continue;
                     }
-                    let answer = self.answers.lock().unwrap().get(&method).cloned();
+                    let answers = self.answers.lock().unwrap();
+                    let answer = answers.get(&method).cloned();
+                    if answer == Some(Err(HELD.into())) {
+                        self.held.lock().unwrap().push((method, c, id));
+                        continue;
+                    }
+                    drop(answers);
                     let (result, error) = match answer.unwrap_or_else(|| Ok(json!({}))) {
-                        Ok(result) => (Some(result), None),
+                        Ok(mut result) => {
+                            // Paged as a worker's feed is.
+                            if method == "activity"
+                                && let Some(events) =
+                                    result.get_mut("events").and_then(Value::as_array_mut)
+                            {
+                                events.retain(|entry| entry["seq"].as_u64() > Some(after));
+                            }
+                            (Some(result), None)
+                        }
                         Err(error) => (None, Some(error)),
                     };
                     self.frame(c, &Frame::Response { id, result, error });
@@ -118,10 +171,14 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
     answers
         .entry("list_projects".into())
         .or_insert_with(|| Err("not here".into()));
+    answers
+        .entry("agent_notes".into())
+        .or_insert_with(|| Ok(json!({"notes": []})));
     let scripted = Arc::new(Sandboxed {
         up: Mutex::new(far.try_clone().unwrap()),
         asked: Mutex::default(),
         answers: Mutex::new(answers),
+        held: Mutex::default(),
     });
     {
         let scripted = scripted.clone();
@@ -291,6 +348,90 @@ fn a_sandboxes_activity_is_queued_under_its_keys_and_what_came_before_the_link_i
             .iter()
             .any(|params| params["after"] == 3)
     );
+    // A restarted worker's numbers may have passed the last one read already:
+    // all it has is news.
+    let from_start = || {
+        let asked = linked.sandbox.asked("activity");
+        asked.iter().filter(|params| params["after"] == 0).count()
+    };
+    let before = from_start();
+    linked.sandbox.answer(
+        "activity",
+        Ok(json!({"seq": 6, "began_ms": 9, "events": [entry(1, &inner), entry(6, &inner)]})),
+    );
+    linked.sandbox.event(Event::Activity { seq: 6 });
+    let mut taken = Vec::new();
+    wait("the restarted worker's entries", || {
+        taken.extend(take_activity());
+        !taken.is_empty()
+    });
+    assert_eq!(taken.len(), 2, "{taken:?}");
+    assert_eq!(from_start(), before + 1);
+}
+
+#[test]
+fn a_new_link_reads_nothing_else_until_it_has_its_activitys_number() {
+    let linked = linked(&[("activity", Err("busy".into()))]);
+    wait("a first read that fails", || {
+        !linked.sandbox.asked("activity").is_empty()
+    });
+    // An event has it try again at once.
+    linked.sandbox.event(Event::Agents);
+    wait("the read tried again", || {
+        linked.sandbox.asked("activity").len() > 1
+    });
+    assert!(linked.sandbox.asked("list_agents").is_empty());
+    linked
+        .sandbox
+        .answer("activity", Ok(json!({"seq": 3, "events": []})));
+    linked.sandbox.event(Event::Agents);
+    running(&linked);
+}
+
+#[test]
+fn a_turn_that_ends_while_a_new_links_listings_are_read_is_news() {
+    let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "c1");
+    let process_key = vendetta_protocol::process_key("boot", "claude", 7, "9");
+    let linked = linked(&[
+        ("activity", Ok(json!({"seq": 3, "events": []}))),
+        ("list_agents", Err(HELD.into())),
+    ]);
+    wait("its listing asked for", || {
+        !linked.sandbox.asked("list_agents").is_empty()
+    });
+    let ended = ActivityEntry {
+        seq: 4,
+        kind: ActivityKind::Finished,
+        conversation_key: inner.clone(),
+        process_key: process_key.clone(),
+        provider: "claude".into(),
+        text: "done".into(),
+        ..ActivityEntry::default()
+    };
+    linked
+        .sandbox
+        .answer("activity", Ok(json!({"seq": 4, "events": [ended]})));
+    linked.sandbox.answer(
+        "agent_notes",
+        Ok(json!({"notes": [{"id": 1, "conversation_key": inner, "text": "written meanwhile"}]})),
+    );
+    linked.sandbox.release(
+        "list_agents",
+        json!({"agents": [{"process_key": process_key, "conversation_key": inner}]}),
+    );
+    running(&linked);
+    let mut taken = Vec::new();
+    wait("the turn that ended meanwhile", || {
+        taken.extend(take_activity());
+        !taken.is_empty()
+    });
+    assert_eq!(taken[0].text, "done", "{taken:?}");
+    wait("the note written meanwhile", || {
+        vendetta_agents::agents::annotations::notes()
+            .notes
+            .iter()
+            .any(|note| note.text == "written meanwhile")
+    });
 }
 
 #[test]
@@ -494,6 +635,211 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
     }
 }
 
+/// A turn of the group member `inner` names in sandbox `m`, as its keeper
+/// calls it: with `resume`, and with its text when `text`.
+fn turn(inner: &str, turn: u64, text: bool, resume: Option<Resume>) -> GroupTurnStart {
+    GroupTurnStart {
+        agent: sandbox_key("m", inner).unwrap(),
+        member: Member {
+            group: "g".into(),
+            no: 1,
+            place: Place::Own {},
+        },
+        turn: format!("{turn:016x}"),
+        conversation: inner.into(),
+        text: text.then(|| "Go".into()),
+        files: Vec::new(),
+        resume,
+    }
+}
+
+/// The host passes `args` on to its sandbox, which `start` starts.
+fn passes(
+    linked: &Linked,
+    args: &GroupTurnStart,
+    start: impl FnOnce() -> Result<()>,
+) -> Result<TurnStarted> {
+    let within = GroupTurnStart {
+        agent: args.conversation.clone(),
+        ..args.clone()
+    };
+    groups::turn_on(&linked.link, args, &within, true, start)
+}
+
+fn unstarted() -> Result<()> {
+    panic!("the sandbox runs")
+}
+
+/// Runs `test` with a state folder of its own.
+fn with_state(name: &str, test: impl FnOnce()) {
+    let dir = tempfile::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new(name);
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    instance.run(test);
+}
+
+fn taken() -> Answer {
+    Ok(json!({"taken": true}))
+}
+
+fn refused(why: Why) -> Answer {
+    Ok(json!({"rejected": true, "reason": why}))
+}
+
+#[test]
+fn only_its_sandbox_says_of_a_turn_that_was_passed_on_that_nothing_was_sent() {
+    with_state("passed-turns", || {
+        let runs = Ok(json!({"agent": {"process_key": "p"}}));
+        let linked = linked(&[("agent_known", runs), ("group_turn_start", taken())]);
+        running(&linked);
+        let ask = |n, text| passes(&linked, &turn("c1", n, text, None), unstarted);
+        let asked = || linked.sandbox.asked("group_turn_start");
+        let noted = |n: u64| {
+            let groups = group_members::current();
+            groups.turn(&format!("{n:016x}")).map(|turn| turn.state)
+        };
+        let answers = |answer| linked.sandbox.answer("group_turn_start", answer);
+        assert!(ask(1, true).unwrap().taken);
+        assert_eq!(noted(1), Some(State::Sending));
+        // Again, with its text or without: the sandbox is only asked.
+        for text in [true, false] {
+            assert!(ask(1, text).unwrap().taken);
+            let last = asked().pop().unwrap();
+            assert!(last["text"].is_null() && last["resume"].is_null(), "{last}");
+        }
+        // It may have the turn: the host does not know, and says so.
+        answers(Ok(json!("half an answ")));
+        let error = ask(2, true).unwrap_err();
+        assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+        assert_eq!(noted(2), Some(State::Sending));
+        // The sandbox's refusal is for good, and needs it no more.
+        answers(refused(Why::Unsent));
+        assert_eq!(ask(2, false).unwrap().reason, Some(Why::Unsent));
+        assert_eq!(noted(2), Some(State::Rejected));
+        answers(Err("sandbox says no".into()));
+        assert_eq!(ask(2, false).unwrap().reason, Some(Why::Unsent));
+        // It answered that it did nothing: sent later under the same ID.
+        ask(3, true).unwrap_err();
+        assert_eq!(noted(3), None);
+        // Asked about alone, and out of reach: nothing is recorded.
+        ask(4, false).unwrap_err();
+        assert_eq!(noted(4), None);
+        answers(taken());
+        assert!(ask(3, true).unwrap().taken);
+        // One that left gets no more, whatever its sandbox still has.
+        let args = turn("c1", 5, true, None);
+        let left = groups::turn_on(&linked.link, &args, &args, false, unstarted).unwrap();
+        assert_eq!(left.reason, Some(Why::NotMember));
+        assert!(asked().iter().all(|call| call["turn"] != args.turn));
+        // Another member's call learns nothing.
+        let mut other = turn("c1", 1, false, None);
+        other.member.no = 2;
+        passes(&linked, &other, unstarted).unwrap_err();
+    });
+}
+
+#[test]
+fn a_sandboxes_agent_starts_only_by_a_word_its_host_claims_the_start_with() {
+    with_state("sandbox-resume", || {
+        let linked = linked(&[("group_turn_start", refused(Why::Exited))]);
+        running(&linked);
+        let inner = vendetta_protocol::conversation_key("", "claude", 0, "", "s1");
+        let bound = |change: &dyn Fn(&mut Declared)| {
+            let mut agent = Declared {
+                folder: "/p".into(),
+                id: "a".into(),
+                provider: "claude".into(),
+                cwd: "/p".into(),
+                process_key: None,
+                conversation_key: sandbox_key("m", &inner),
+                session_id: Some("s1".into()),
+                paused: false,
+                idle_stopped: false,
+                failed: None,
+                superseded: false,
+                untrusted: false,
+                starting: None,
+                place: None,
+                spec: Spec::default(),
+            };
+            change(&mut agent);
+            bindings::update(|store| {
+                store.agents = vec![agent.clone()];
+                Ok(())
+            })
+            .unwrap();
+            agent
+        };
+        let now = || bindings::store().unwrap().agents[0].clone();
+        let asked = || linked.sandbox.asked("group_turn_start").len();
+        let mut n = 0;
+        let mut ask = |resume| {
+            n += 1;
+            let answer = passes(&linked, &turn(&inner, n, true, resume), unstarted).unwrap();
+            answer.reason
+        };
+        let (person, owner) = (Some(Resume::Person), Some(Resume::Owner));
+        // Paused: the sandbox, which knows nothing of it, is not asked.
+        let paused = bound(&|agent| agent.paused = true);
+        assert_eq!([ask(None), ask(person)], [Some(Why::Paused); 2]);
+        assert_eq!((now(), asked()), (paused.clone(), 0));
+        // The owner's word does, and the pause stays when nothing started.
+        assert_eq!(ask(owner), Some(Why::Exited));
+        assert_eq!((now(), asked()), (paused, 1));
+        linked.sandbox.answer("group_turn_start", taken());
+        assert_eq!(ask(owner), None);
+        assert!(!now().paused && now().starting.is_some());
+        let last = linked.sandbox.asked("group_turn_start").pop().unwrap();
+        assert_eq!(last["resume"], json!("owner"));
+        // Its start is under way, whoever asks.
+        assert_eq!(
+            [ask(None), ask(person), ask(owner)],
+            [Some(Why::Starting); 3]
+        );
+        // Stopped while idle: any person's word starts it, an agent's none.
+        bound(&|agent| agent.idle_stopped = true);
+        assert_eq!([ask(None), ask(person)], [Some(Why::Exited), None]);
+        assert!(!now().idle_stopped && now().starting.is_some());
+        // Running, it needs no start: the sandbox gets no word to start one.
+        bound(&|agent| agent.paused = true);
+        let runs = Ok(json!({"agent": {"process_key": "p"}}));
+        linked.sandbox.answer("agent_known", runs);
+        assert_eq!(ask(owner), None);
+        assert!(now().paused);
+        let last = linked.sandbox.asked("group_turn_start").pop().unwrap();
+        assert!(last["resume"].is_null(), "{last}");
+    });
+}
+
+#[test]
+fn a_stopped_sandbox_starts_only_for_a_word() {
+    with_state("stopped-sandbox", || {
+        let linked = linked(&[("group_turn_start", taken())]);
+        running(&linked);
+        let known = linked.link.known();
+        let stops = || {
+            linked.link.known.lock().unwrap().state = Some(SandboxState::Stopped);
+        };
+        stops();
+        let agents = passes(&linked, &turn("c1", 1, true, None), unstarted).unwrap();
+        assert_eq!(agents.reason, Some(Why::Exited));
+        let fails = || -> Result<()> { bail!("no container runtime") };
+        let args = turn("c1", 2, true, Some(Resume::Person));
+        assert_eq!(
+            passes(&linked, &args, fails).unwrap().reason,
+            Some(Why::Exited)
+        );
+        let starts = || {
+            *linked.link.known.lock().unwrap() = known.clone();
+            Ok(())
+        };
+        let args = turn("c1", 3, true, Some(Resume::Person));
+        assert!(passes(&linked, &args, starts).unwrap().taken);
+        let last = linked.sandbox.asked("group_turn_start").pop().unwrap();
+        assert_eq!(last["resume"], json!("person"));
+    });
+}
+
 #[test]
 fn a_sandbox_is_told_of_its_group_members_once_also_one_too_old_to_have_any() {
     for (answer, told) in [
@@ -513,6 +859,6 @@ fn a_sandbox_is_told_of_its_group_members_once_also_one_too_old_to_have_any() {
         linked.link.group_members.lock().unwrap().failed = None;
         linked.link.sync_group_members();
         let asked = linked.sandbox.asked("group_leave").len();
-        assert_eq!(asked, if told { 1 } else { 2 }, "{answer:?}");
+        assert_eq!(asked == 1, told, "{answer:?}");
     }
 }

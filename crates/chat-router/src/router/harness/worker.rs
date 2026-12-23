@@ -338,7 +338,13 @@ pub fn open_with(
                 "reason":if harness.idle_eligible { "safely idle" } else { "unsupported or unsafe" },
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
-            "list_history" => Ok(json!({"entries":harness.history})),
+            "list_history" => {
+                if let Some(left) = &mut harness.history_answers {
+                    ensure!(*left > 0, "History is busy");
+                    *left -= 1;
+                }
+                Ok(json!({"entries":harness.history}))
+            }
             "list_workers" => harness
                 .workers
                 .clone()
@@ -360,6 +366,12 @@ pub fn open_with(
                 Ok(json!({"plan": {"conversation_key": entry["conversation_key"]}}))
             }
             "delete_history" => {
+                if let Some(path) = &harness.fail_history_deletion {
+                    let state: State = on_disk(path)?;
+                    assert!(state.topics[0].pending.is_none() && state.update.is_some());
+                    harness.lifecycle.push("deletion failed");
+                    anyhow::bail!("Deletion journal is full");
+                }
                 harness.lifecycle.push("conversation deleted");
                 let key = args["plan"]["conversation_key"].clone();
                 harness
@@ -705,6 +717,13 @@ pub fn open_with(
                 if harness.reject_close {
                     return Ok(json!({"id":args["id"],"terminated":false,"rejected":true}));
                 }
+                if harness.close_stopping {
+                    let mut closed = json!({"id":args["id"],"terminated":false,"stopping":true});
+                    if let Some(why) = &harness.close_continues {
+                        closed["continues"] = json!(why);
+                    }
+                    return Ok(closed);
+                }
                 if let Some(mut entry) = harness
                     .agents
                     .iter()
@@ -717,7 +736,11 @@ pub fn open_with(
                 }
                 harness.agents.retain(|agent| agent["id"] != args["id"]);
                 harness.lifecycle.push("terminated");
-                Ok(json!({"id":args["id"],"terminated":true}))
+                let mut closed = json!({"id":args["id"],"terminated":true});
+                if let Some(why) = &harness.close_continues {
+                    closed["continues"] = json!(why);
+                }
+                Ok(closed)
             }
             _ => bail!("Unexpected control operation"),
         }

@@ -75,8 +75,9 @@ fn start(conversation: &str, no: u32, n: u64, text: &str) -> GroupTurnStart {
         member: member(no),
         turn: turn(n),
         conversation: conversation.into(),
-        text: prompt(n, text),
+        text: Some(prompt(n, text)),
         files: Vec::new(),
+        resume: None,
     }
 }
 
@@ -96,7 +97,6 @@ fn team(names: &[&str], tmux: bool, config: &str) -> Team {
         names,
         |worker, _| (worker.dir.join("work"), tmux.then_some("work")),
         &[
-            ("VENDETTA_TEST_GROUP_STOPS_MS", "50"),
             ("VENDETTA_TEST_LIMIT_RESUME_CHECK_MS", "50"),
             // Never in the test's time, so a resume that is due stays so.
             ("VENDETTA_TEST_LIMIT_RESUME_GRACE_MS", "600000"),
@@ -133,7 +133,7 @@ fn a_turn_is_sent_once_whatever_becomes_of_its_answer() {
     assert!(answers[0].taken, "{answers:?}");
     assert_eq!(answers[0], answers[1]);
     let agent = team.agent("api");
-    assert_eq!(group_prompts(agent), [first.text.clone()]);
+    assert_eq!(group_prompts(agent), [first.text.clone().unwrap()]);
     // Another member's call cannot take its answer.
     let other = GroupTurnStart {
         member: member(2),
@@ -142,10 +142,23 @@ fn a_turn_is_sent_once_whatever_becomes_of_its_answer() {
     try_ask(&team.worker, &other).unwrap_err();
     // Nor can a text that is not this turn's go under its ID.
     let another = GroupTurnStart {
-        text: prompt(2, "How far is the API?"),
+        text: Some(prompt(2, "How far is the API?")),
         ..first.clone()
     };
     try_ask(&team.worker, &another).unwrap_err();
+    // A keeper that lost the text asks with the ID alone: the same answer,
+    // and one that never came is refused for good.
+    let asks = |n: u64| GroupTurnStart {
+        text: None,
+        conversation: String::new(),
+        ..start(&key, 1, n, "")
+    };
+    assert_eq!(ask(&team.worker, &asks(1)), answers[0]);
+    team.set("api", json!({"state": "idle", "detail": "Done"}));
+    let unsent = ask(&team.worker, &asks(9));
+    assert_eq!(unsent.reason, Some(Why::Unsent), "{unsent:?}");
+    let late = start(&key, 1, 9, "Too late");
+    assert_eq!(ask(&team.worker, &late), unsent);
 
     // The next goes to a worker that stopped between its record and its
     // answer: what became of it only the transcript says, so not again.
@@ -175,7 +188,7 @@ fn a_turn_is_sent_once_whatever_becomes_of_its_answer() {
     assert_eq!(ask(&team.worker, &first), answers[0]);
     let unknown = ask(&team.worker, &second);
     assert!(unknown.not_confirmed && !unknown.taken, "{unknown:?}");
-    assert_eq!(group_prompts(team.agent("api")), [first.text]);
+    assert_eq!(group_prompts(team.agent("api")), [first.text.unwrap()]);
 }
 
 #[test]
@@ -255,7 +268,7 @@ fn an_agent_not_at_rest_is_sent_nothing_and_the_answer_says_why() {
     team.set("api", idle);
     let after = ask(&team.worker, &start(&key, 1, 101, "Still there?"));
     assert_eq!(after.reason, Some(Why::NotMember), "{after:?}");
-    assert_eq!(group_prompts(team.agent("api")), [last.text]);
+    assert_eq!(group_prompts(team.agent("api")), [last.text.unwrap()]);
 }
 
 #[test]
@@ -410,8 +423,26 @@ fn a_stop_ends_its_own_turn_and_one_not_seen_yet_never_starts() {
     wait("the turn is interrupted", || interrupted.exists());
     wait("its turn is over", || team.state("api") == "idle");
 
-    // One that ended, its agent on the owner's prompt now, is left alone.
+    // Only what it left in the background runs: over, and that goes on.
     std::fs::remove_file(&interrupted).unwrap();
+    assert!(ask(&team.worker, &start(&key, 1, 4, "Watch it")).taken);
+    team.worker.seen_running(team.agent("api"));
+    team.set(
+        "api",
+        json!({"state": "idle", "detail": "Done", "background": [{"id": "b1", "kind": "shell"}]}),
+    );
+    wait("its background work shows", || {
+        team.listed("api")["background"]["jobs"] == 1
+    });
+    assert!(ask(&team.worker, &stop(&key, 1, 4)).over);
+    assert!(!interrupted.exists());
+    team.set(
+        "api",
+        json!({"state": "idle", "detail": "Done", "background": []}),
+    );
+    wait("that ends too", || team.state("api") == "idle");
+
+    // One that ended, its agent on the owner's prompt now, is left alone.
     assert!(ask(&team.worker, &start(&key, 1, 3, "Again")).taken);
     team.set("api", json!({"state": "idle", "detail": "Done"}));
     wait("the turn ends", || team.state("api") == "idle");
@@ -466,7 +497,7 @@ fn a_cleared_member_is_asked_again_in_its_new_conversation() {
     };
     let answer = ask(&team.worker, &again);
     assert!(answer.taken, "{answer:?}");
-    assert_eq!(group_prompts(team.agent("api")), [again.text]);
+    assert_eq!(group_prompts(team.agent("api")), [again.text.unwrap()]);
     // Its first prompt names it: by the message, not by the group's lines.
     let listed = team.worker.call("list_agents", json!({})).unwrap();
     let listed = listed["agents"].as_array().unwrap();

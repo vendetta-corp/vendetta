@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -1839,29 +1839,31 @@ fetch it again after reconnecting. A `/read` and its answer, which starts `Termi
 (untrusted; read-only`, arrive as `message` events only: no snapshot or history holds them, and
 clients show the screen apart from the chat.
 
-`stop {topic}` ends the live agent behind a chat with the core's guarded
-shutdown (`close_agent`): one SIGTERM to its exact process, refused while a
-question or approval is open, then a confirmed exit. Nothing is typed into its
-terminal or added to the chat. It replies `{}` once the agent exited; the
-chat's `topic` event then shows `exited`, and a later prompt there resumes the
-conversation. `ok: false` means nothing was stopped (no live agent, several,
-or a question or approval to resolve in the agent's terminal first), unless it
-is `uncertain`. Typing `/stop` keeps working as before.
+`stop {topic}` ends the live agent behind a chat with the core's guarded shutdown
+(`close_agent`): one SIGTERM to its exact process, refused while a question or
+approval is open, then a confirmed exit. Nothing is typed into its terminal or added
+to the chat. It replies `{continues?}` once the agent exited; the chat's `topic`
+event then shows `exited`, and a later prompt there resumes the conversation.
+`continues` is a sentence to show: why what the agent was doing goes on, or may,
+without it, such as in another terminal that has its conversation open. `ok: false`
+means nothing was stopped (no live agent, several, or a question or approval to
+resolve in the agent's terminal first), unless it is `uncertain`. Typing `/stop`
+keeps working as before.
 
-An agent the SIGTERM does not end within 5 s is stopping: `stop` replies `{stopping:
-true}`, and the chat's `topic` carries `stopping_ms` until the process exits. Clients
-show the control as "Stopping 0:07", counting from `stopping_ms`, and once
+An agent the SIGTERM does not end within 5 s is stopping: `stop` replies `{stopping: true,
+continues?}`, and the chat's `topic` carries `stopping_ms` until the process exits.
+Clients show the control as "Stopping 0:07", counting from `stopping_ms`, and once
 `FORCE_STOP_AFTER_MS` (10 s) passed as Force stop (the kit's `stop_control`), which sends
-`force_stop {topic}`: SIGKILL to that same process (`kill_agent`), even with a question
-or approval open. It replies `{}` once the process exited; `ok: false` when the chat's
-agent is not the process the Stop reached, such as a new run of its conversation.
+`force_stop {topic}`: SIGKILL to that same process (`kill_agent`), even with a question or
+approval open. It replies `{}` once the process exited; `ok: false` when the chat's agent
+is not the process the Stop reached, such as a new run of its conversation.
 
 `restart {topic, force?}` stops the chat's agent and resumes its conversation in the same
-chat on the harness build a launch starts now (`restart_agent`); messages it still held are
-sent again once it takes input. It replies `{resending, continues?}`: how many, and
-why what it was doing goes on, or may, without it. Refused, `ok: false` with a message
-starting `busy:`, while it works or a question or approval is open: clients ask (the kit's
-`force_restart_prompt`) and send `restart {topic, force: true}`.
+chat on the harness build a launch starts now (`restart_agent`); messages it still held
+are sent again once it takes input. It replies `{resending, continues?}`: how many, and
+`continues` as `stop`'s. Refused, `ok: false` with a message starting `busy:`, while it
+works or a question or approval is open: clients ask (the kit's `force_restart_prompt`)
+and send `restart {topic, force: true}`.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its
 terminal (`interrupt_agent`); the agent keeps running and waits for the next
@@ -1888,13 +1890,13 @@ chat, or a `history` entry without one, once the owner confirmed it where they c
 Delete: it stops a live agent with one SIGTERM once it is idle, waits for its confirmed
 exit, then deletes the conversation with its app chat, Telegram topics, and Discord
 channels, with all their messages; its files stay. Nothing is sent into the chat. It
-replies `{conversation_key}`; the entry leaves `history`, the app chat goes with a
-`topic_deleted` event, and Telegram and Discord follow once their routers run. It is
-refused, changing nothing, for the Master, a kept conversation, a manager whose team
-still has members, an agent working, asking, or awaiting an approval, and another
-person's agent; show the `message` where Delete was chosen. Typing `/delete` in a chat
-still asks there; apps never send it. Auto-delete removes a conversation the same way,
-with the same `topic_deleted` event.
+replies `{conversation_key, continues?}`, `continues` as `stop`'s; the entry leaves
+`history`, the app chat goes with a `topic_deleted` event, and Telegram and Discord
+follow once their routers run. It is refused, changing nothing, for the Master, a kept
+conversation, a manager whose team still has members, an agent working, asking, or
+awaiting an approval, and another person's agent; show the `message` where Delete was
+chosen. Typing `/delete` in a chat still asks there; apps never send it. Auto-delete
+removes a conversation the same way, with the same `topic_deleted` event.
 
 `project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
 every project colour kept, each live project's among them (a live project gets one the first

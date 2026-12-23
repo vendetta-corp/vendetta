@@ -29,6 +29,18 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
     }
 }
 
+/// A manager last seen by an older scan, which knew only its process, leaves
+/// the members saved under its conversation.
+#[test]
+fn an_exited_manager_known_by_its_process_alone_leaves_its_members() {
+    let _world = crate::world::World::new();
+    vendetta_agents::agents::teams::update(|teams| teams.assign("lead", &["member".to_owned()]))
+        .unwrap();
+    vendetta_agents::agents::joining::rename(&[("process".to_owned(), "lead".to_owned())]);
+    let keys = vendetta_agents::agents::joining::keys("process", "process");
+    assert_eq!(router::members_left(&keys), 1);
+}
+
 #[test]
 fn a_sandbox_sends_a_bounded_number_of_alerts() {
     let inner = vendetta_protocol::process_key("b", "fixture", 7, "9");
@@ -1512,6 +1524,62 @@ fn a_quiet_turns_end_is_no_alert_and_the_next_question_or_approval_still_is() {
         assert!(route(next, true, &mut awaiting), "{next:?}");
     }
     assert_eq!(awaiting.held.len(), 2, "both alert the owner");
+}
+
+/// An older scan knows a member by its process alone: its team, its mute and the
+/// mark of its group's turn are found under the conversation all the same.
+#[test]
+fn a_groups_turn_an_older_scan_tells_of_is_the_owners_and_no_managers() {
+    let _world = crate::world::World::new();
+    vendetta_agents::agents::teams::update(|teams| teams.assign("lead", &["named".to_owned()]))
+        .unwrap();
+    vendetta_agents::agents::mutes::update(|mutes| {
+        mutes.insert("named".to_owned());
+        Ok(())
+    })
+    .unwrap();
+    vendetta_agents::agents::joining::rename(&[("process".to_owned(), "named".to_owned())]);
+    let settings = Settings::default();
+    let router = Router {
+        settings: &settings,
+        master: None,
+        control: None,
+        relay: None,
+        feed: None,
+    };
+    let mut awaiting = Awaiting::default();
+    let mut owner_hears = |activity: Activity| {
+        let before = awaiting.held.len();
+        router.route(
+            Happened {
+                process: "process".into(),
+                key: "process".into(),
+                provider: "fixture",
+                activity,
+                title: "Member",
+                project: "demo",
+                master: false,
+                pane: "",
+                session: "",
+                session_file: None,
+                detail: "",
+                updated_ms: 1,
+                expiry: EXPIRY,
+                turn_started_ms: None,
+                background: 0,
+                muted: false,
+                quiet: false,
+                group: false,
+            },
+            &mut awaiting,
+        );
+        awaiting.held.len() > before
+    };
+    assert!(!owner_hears(Activity::Approval), "its manager's to answer");
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    vendetta_agents::agents::relay::begin_group_quiet("named", now_ms, "turn");
+    assert!(!owner_hears(Activity::Completed), "the group shows it");
+    assert!(owner_hears(Activity::Approval), "it waits for the owner");
 }
 
 /// A quiet turn's end an event told leaves a listing's showing of the same

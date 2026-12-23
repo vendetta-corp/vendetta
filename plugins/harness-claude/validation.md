@@ -58,6 +58,9 @@ prompt sent while the model answers or a tool runs shows above Claude's prompt w
 second, and is read once, and `python3 tests/claude_slash.py`, which checks a slash command
 sent while a tool runs settles at once, leaves the session taking prompts, never joins the
 turn as text, and runs once after it ends.
+Claude Mod approval, launch-argument, and launch-environment changes also run
+`python3 tests/claude_safety_prompts.py`: removals ask in bypass mode, a restarted agent takes the
+variable that ends it, and a project's deny rule keeps both the rule and the owner's dialog.
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
 supervised stand-in for the app decline and approve a real Claude permission dialog.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,

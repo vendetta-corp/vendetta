@@ -181,6 +181,7 @@ impl Plugin for Claude {
                 services: None,
             },
             efforts: owned(&["low", "medium", "high", "xhigh", "max"]),
+            short_flags: Default::default(),
             profile_tools: owned(PROFILE_TOOLS),
             refusals: Refusals {
                 reset: Some(

@@ -283,3 +283,60 @@ fn names_are_peoples() {
     assert!(valid_name("ana") && valid_name("bo-2"));
     assert!(!valid_name("root") && !valid_name("Ana") && !valid_name("a.b"));
 }
+
+/// Linux: a replaced program's path reads "(deleted)" there alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn once_an_install_replaced_this_program_people_get_the_installed_one() {
+    let running = std::env::current_exe().unwrap();
+    // Beside it, so a hard link stands in for a copy.
+    let dir = tempfile::tempdir_in(running.parent().unwrap()).unwrap();
+    let program = dir.path().join("vendetta-0123456789abcdef");
+    std::fs::hard_link(&running, &program).unwrap();
+    let out = std::process::Command::new(&program)
+        .args([
+            "people::members::tests::child_replaced",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("VENDETTA_TEST_REPLACED_CHILD", dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && dir.path().join("ran").exists(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The test above's process, whose program is replaced while it runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn child_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(dir) = std::env::var_os("VENDETTA_TEST_REPLACED_CHILD") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let program = std::env::current_exe().unwrap();
+    let new = dir.join("new");
+    std::fs::write(&new, format!("#!/bin/sh\n: > {}/ran\n", dir.display())).unwrap();
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&new, &program).unwrap();
+    let start = format!("ExecStart={} person", program.display());
+    let units = unit_texts().unwrap();
+    assert!(units.iter().any(|(_, unit)| unit.contains(&start)));
+    for (name, unit) in units {
+        assert!(!unit.contains("(deleted)"), "{name}: {unit}");
+    }
+    super::system::System::from_environment()
+        .unwrap()
+        .run(&super::system::Cmd::Run {
+            program: super::system::Program::Vendetta,
+            args: vec!["person".into()],
+            tolerate: false,
+        })
+        .unwrap();
+}

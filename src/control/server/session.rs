@@ -292,7 +292,7 @@ impl Session {
                         })
                     })(),
                     "alert" => alert(hub, &mut *control, peer, params),
-                    "agent_key" => agent_key(&mut *control, peer.pid, params),
+                    "agent_key" => agent_key(&mut *control, params),
                     "cancel_alert" => cancel_alert(hub, params),
                     "alerts" => (|| -> Result<Value> {
                         let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;
@@ -559,5 +559,5 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     {
         return control.call("send_image", serde_json::to_value(&request)?);
     }
-    control.send_image(&request.id, &images, &request.text)
+    control.send_image(&request.id, &images, &request.text, false)
 }

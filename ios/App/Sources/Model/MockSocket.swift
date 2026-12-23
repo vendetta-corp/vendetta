@@ -106,6 +106,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var stoppingSince: [String: Double] = [:]
     /// The chat whose agent ignores Stop, as one stuck in a tool does.
     static let stubborn = "t-payments"
+    /// Why a deleted agent's turn goes on without it, by chat or conversation key.
+    nonisolated(unsafe) static var continues: [String: String] = [:]
     /// Chats whose agent runs an older build of its harness, until restarted.
     /// `MUX_STALE=t-lead,…` adds more chats with a pending update (for isim shots).
     static let staleBuilds: [String: JSON] = {

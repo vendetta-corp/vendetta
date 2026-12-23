@@ -390,7 +390,7 @@ impl Control {
         self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
-            vendetta_agents::agents::relay::end_quiet(&keyed);
+            vendetta_agents::agents::relay::undo_quiet(&keyed);
         }
         refused
     }
@@ -845,7 +845,7 @@ impl Control {
                     json!({"id": id, "text": prompt, "require_idle": false}),
                 )
             } else {
-                self.send_image(id, images, prompt)
+                self.send_image(id, images, prompt, false)
             }
         } else {
             vendetta_people::people::sandboxes::inside::photo_prompt(images, prompt).and_then(

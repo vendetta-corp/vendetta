@@ -12,9 +12,20 @@ use crate::sharing::{LINE_BREAKS, invisible};
 pub const OPENS: &str = "Vendetta group \"";
 /// Before each line of quoted text.
 const QUOTE: &str = "  > ";
-/// Before an `@` a harness would read a file for: none reads one there. A
+/// Put where a harness would act on quoted text ([`stands`]): none does then. A
 /// character that does not show would be dropped by a terminal it is typed in.
 const ESCAPE: char = '\\';
+/// Words a harness acts on wherever they stand in a prompt: Claude Code's and
+/// omp's, each changing how much the agent thinks or how many more it starts.
+const WORDS: [&str; 7] = [
+    "ultrathink",
+    "ultracode",
+    "ultraplan",
+    "ultrareview",
+    "orchestrate",
+    "workflowz",
+    "jevify",
+];
 /// The most characters of a name, a group's title, or a quoted first line.
 pub const MAX_NAME: usize = 80;
 
@@ -115,15 +126,59 @@ pub fn clean(text: &str) -> String {
     cleaned
 }
 
-/// `text` with [`ESCAPE`] before each `@`, also inside a word: which ones name
-/// a file is each harness's own. [`unescape`] undoes it exactly.
-fn escape(text: &str) -> String {
-    text.replace('@', &format!("{ESCAPE}@"))
+/// Whether [`ESCAPE`]s between `before` and `after` keep a harness from acting:
+/// before an `@`, for which it reads a file; behind a `$` that a name follows,
+/// for which Codex loads a skill; and behind the first letter of one of
+/// [`WORDS`]. Which names and words are its own no keeper knows, so all are.
+fn stands(before: Option<u8>, after: &[u8]) -> bool {
+    let name = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':');
+    match (before, after.first()) {
+        (_, Some(b'@')) => true,
+        (Some(b'$'), Some(next)) => name(next),
+        (Some(before), Some(_)) => WORDS.iter().any(|word| {
+            let (first, rest) = word.as_bytes().split_at(1);
+            before.eq_ignore_ascii_case(&first[0])
+                && after
+                    .get(..rest.len())
+                    .is_some_and(|after| after.eq_ignore_ascii_case(rest))
+        }),
+        _ => false,
+    }
 }
 
-/// The text [`escape`] escaped: its `@`s each lose the one mark they got.
+/// `text` with as many [`ESCAPE`]s in each place that [`stands`] as `change`
+/// makes of those there.
+fn escapes(text: &str, change: impl Fn(usize) -> usize) -> String {
+    let mut changed = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    let mut before = None;
+    loop {
+        let after = rest.trim_start_matches(ESCAPE);
+        let there = rest.len() - after.len();
+        let now = if stands(before, after.as_bytes()) {
+            change(there)
+        } else {
+            there
+        };
+        changed.extend(std::iter::repeat_n(ESCAPE, now));
+        let Some(character) = after.chars().next() else {
+            return changed;
+        };
+        changed.push(character);
+        before = u8::try_from(character).ok().filter(u8::is_ascii);
+        rest = &after[character.len_utf8()..];
+    }
+}
+
+/// `text` with one [`ESCAPE`] more wherever one [`stands`], also inside a word.
+/// [`unescape`] undoes it exactly.
+fn escape(text: &str) -> String {
+    escapes(text, |there| there + 1)
+}
+
+/// The text [`escape`] escaped: each place loses the one mark it got.
 fn unescape(escaped: &str) -> String {
-    escaped.replace(&format!("{ESCAPE}@"), "@")
+    escapes(escaped, |there| there.saturating_sub(1))
 }
 
 /// `text` quoted: escaped, and each of its lines behind [`QUOTE`]. For cleaned
@@ -181,8 +236,8 @@ pub fn cut_to(text: &str, most: usize) -> (String, bool) {
     (text[..fits].to_owned(), true)
 }
 
-/// A name as a prompt shows it, but for its `@`s' marks: one line without a
-/// quote of its own or anything that does not show.
+/// A name as a prompt shows it, but for the marks in it ([`escape`]): one line
+/// without a quote of its own or anything that does not show.
 pub fn plain_name(name: &str) -> String {
     let shown: String = name
         .chars()
@@ -240,6 +295,16 @@ pub fn write(prompt: &Prompt) -> String {
         name(&prompt.title),
         members.join(", "),
     );
+    let marked = |entry: &Entry| {
+        let body = clean(&entry.text);
+        !entry.owners_word() && escape(&body) != body
+    };
+    if prompt.entries.iter().any(marked) {
+        text.push_str(
+            "Vendetta put one \\ before each @ in quoted text, behind a $ and inside some words, so nothing acts on them: \
+             leave it out when you use the text.\n",
+        );
+    }
     let mut asking: Vec<&str> = Vec::new();
     for entry in prompt.entries.iter().filter(|entry| entry.to_you) {
         if let From::Agent(agent) = &entry.from
@@ -492,6 +557,9 @@ mod tests {
             "@/etc/passwd and @src/main.rs, a@b.example, (@x) @",
             "@@x",
             "\\@x, \\\\@y, @\u{2060}z, \"@q\", @\"a b\", \\ @",
+            "$plan, \\$plan, $\\plan, $\\\\plan, $$plan, a$b, $5, ${x}, $, $\\, $@x, $\\@x, $\u{e9}",
+            "ultrathink, Ultracode. \"ULTRAPLAN\" u\\ltrareview u\\\\ltracode \\ultracode ul\\tracode",
+            "`orchestrate`, orchestrated, $workflowz, o\\$rchestrate, @jevify, \u{e9}jevify, ultra",
             "tab\there:\n",
         ]
         .map(str::to_owned)
@@ -579,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn quoted_text_never_starts_a_line_and_names_no_file() {
+    fn quoted_text_never_starts_a_line_and_nothing_acts_on_it() {
         for text in hostile() {
             let written = write(&prompt(vec![agent(&text)]));
             let body = written
@@ -593,20 +661,38 @@ mod tests {
                 for (at, _) in line.match_indices('@') {
                     assert!(line[..at].ends_with('\\'), "{line:?}");
                 }
+                for (at, _) in line.match_indices('$') {
+                    let name = |next: char| next.is_ascii_alphanumeric() || "_-:".contains(next);
+                    assert!(!line[at + 1..].starts_with(name), "{line:?}");
+                }
+                let line = line.to_lowercase();
+                assert!(!WORDS.iter().any(|word| line.contains(word)), "{line:?}");
             }
         }
         // What the owner asks it stands as they typed it, files and all.
         let owner = write(&prompt(vec![entry(From::Owner, true, "See @src/main.rs")]));
         assert!(owner.contains(":\nSee @src/main.rs\n["));
-        // A terminal drops what does not show, so what stops a file shows, and
-        // stands before the `@`: checked with every harness.
-        let agents = write(&prompt(vec![agent(
-            "mail a@b.example, @src/x, \\@y, \"@z\"",
-        )]));
-        assert!(
-            agents.contains("  > mail a\\@b.example, \\@src/x, \\\\@y, \"\\@z\"\n"),
-            "{agents}"
-        );
+        // A terminal drops what does not show, so what stops a harness shows, and
+        // stands where each was seen to leave it alone.
+        for (text, quoted) in [
+            (
+                "mail a@b.example, @src/x, \\@y, \"@z\"",
+                "mail a\\@b.example, \\@src/x, \\\\@y, \"\\@z\"",
+            ),
+            ("use $plan or $5 or ${x}", "use $\\plan or $\\5 or ${x}"),
+            (
+                "Ultrathink, orchestrate it",
+                "U\\ltrathink, o\\rchestrate it",
+            ),
+        ] {
+            let written = write(&prompt(vec![agent(text)]));
+            assert!(written.contains(&format!("  > {quoted}\n")), "{written}");
+            assert!(written.contains("\nVendetta put one \\ before each @"));
+        }
+        // Said only where one was put.
+        for entry in [agent("plain \\ text"), entry(From::Owner, true, "@x $y")] {
+            assert!(!write(&prompt(vec![entry])).contains("Vendetta put one"));
+        }
     }
 
     #[test]
@@ -704,7 +790,12 @@ mod tests {
 
     #[test]
     fn text_is_cut_by_the_bytes_it_takes_quoted() {
-        for text in ["\n".repeat(300), "é".repeat(300), "@a ".repeat(100)] {
+        for text in [
+            "\n".repeat(300),
+            "é".repeat(300),
+            "@a ".repeat(100),
+            "$a ultracode ".repeat(30),
+        ] {
             for most in [0, 1, 7, 100, 101, 102, 103] {
                 let (short, cut) = cut_to(&text, most);
                 assert!(cut && quoted_len(&short) <= most, "{most}: {short:?}");

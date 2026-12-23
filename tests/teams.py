@@ -210,7 +210,8 @@ def main():
             assert '## default' in read['text'], read
             teams = rpc.call('teams')['teams']
             assert teams == [{'manager': lead, 'members': [key['a'], key['b']],
-                              'choices': {'omp': {'model': 'team-model'}}}], teams
+                              'choices': {'omp': {'model': 'team-model'}},
+                              'team_updates': False}], teams
             placed = {agent['conversation_key']: agent for agent in agents().values()}
             assert placed[lead]['manager'] is True and placed[lead]['managers'] == []
             assert placed[key['a']]['managers'] == [lead] and placed[key['b']]['managers'] == [lead]
@@ -406,6 +407,15 @@ def main():
                 assert ran['code'] == code, ran
                 return json.loads(ran['stdout']) if code == 0 else ran
 
+            def run_detached(*arguments):
+                # A script the manager started detached: no agent runs it, and
+                # VENDETTA_AGENT says whose it is.
+                done = subprocess.run([str(BINARY), 'agent', *arguments],
+                                      env=env | {'VENDETTA_AGENT': lead}, capture_output=True, text=True,
+                                      timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
+                assert done.returncode == 0, done
+                return json.loads(done.stdout)
+
             created = run_as_manager('create', '--provider', 'omp', '--project', 'work',
                                      '--cwd', str(workdir))
             assert created['muted'] is True, created
@@ -417,7 +427,7 @@ def main():
                 argv(joined['pid'])
             wait_for(lambda: rpc.call('teams')['teams'] == [
                 {'manager': lead, 'members': [key['a'], joined['conversation_key']],
-                 'choices': {'omp': {'model': 'team-model'}}}],
+                 'choices': {'omp': {'model': 'team-model'}}, 'team_updates': False}],
                 lambda: f'The created agent did not join: {rpc.call("teams")}')
             adopted = run_as_manager('adopt', key['c'])
             assert adopted['members'] == [key['c']] and adopted['notified'] is False, adopted
@@ -485,8 +495,8 @@ def main():
                 'manager': lead, 'provider': 'omp', 'model': 'team-model', 'effort': None}
             assert run_as_manager('team-defaults', '--provider', 'omp', '--effort', 'low') == {
                 'manager': lead, 'choices': {'omp': {'model': 'team-model', 'effort': 'low'}}}
-            relaunched = run_as_manager('create', '--provider', 'omp', '--project', 'work',
-                                        '--cwd', str(workdir))
+            relaunched = run_detached('create', '--provider', 'omp', '--project', 'work',
+                                      '--cwd', str(workdir))
             third = wait_for(lambda: next((agent for agent in agents().values()
                                            if agent['pane'] == relaunched['pane'] and agent['session_id']),
                                           None), 'The third created agent was not listed')
@@ -522,7 +532,7 @@ def main():
             refused = run_as_manager('delete', spare_key, code=1)
             assert 'keeps' in json.loads(refused['stdout'])['reason'], refused
             rpc.call('keep_agents', {'agents': [spare_key], 'kept': False})
-            deleted = run_as_manager('delete', spare_key)
+            deleted = run_detached('delete', spare_key)
             assert deleted['agent'] == spare_key and deleted['deleted'] is True, deleted
             assert spare['pid'] not in agents(), 'The deleted member still runs'
             wait_for(lambda: spare_key not in {entry['conversation_key'] for entry in
@@ -531,7 +541,8 @@ def main():
             assert [m['conversation_key'] for m in rpc.call('team', {'manager': lead})['members']] \
                 == [key['a'], new, key['c'], third['conversation_key']]
             print('PASS a manager deletes its idle member, stopping it and removing its '
-                  'conversation and team place; others, outsiders, and kept ones refuse')
+                  'conversation and team place; others, outsiders, and kept ones refuse; a '
+                  "detached script with the manager's key creates and deletes as it does")
 
             # A member whose process exited as the history observed it: that observation
             # read no start time, and its journal is the newest. The member reads exited
@@ -602,7 +613,7 @@ def main():
             assert "The owner's request" not in sub_brief, sub_brief
             teams = {team['manager']: team for team in rpc.call('teams')['teams']}
             assert teams[lead]['members'][-1] == sub and teams[sub] == {
-                'manager': sub, 'members': [], 'choices': {}}, teams
+                'manager': sub, 'members': [], 'choices': {}, 'team_updates': False}, teams
             team = json.loads(cli('team', lead).stdout)
             shown = {member['conversation_key']: member for member in team['members']}
             assert shown[sub]['manager'] is True and shown[sub]['managers'] == [lead], shown[sub]

@@ -657,3 +657,172 @@ fn a_reminder_names_its_member_to_its_manager_alone_until_acted_on() {
     acted(Some("names-lead"), &["names-left".into()]);
     assert!(!names("names-lead", "names-left"));
 }
+
+/// Runs `test` as a worker of its own, where agent `m` is a member of group `g`
+/// and has had turn `t`.
+fn member(test: impl FnOnce()) {
+    use crate::agents::group_members::{self, Membership, State, Turn};
+    let dir = tempfile::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("group-quiet");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    instance.run(|| {
+        group_members::update(|groups| {
+            groups.join(Membership {
+                group: "g".into(),
+                no: 1,
+                keeper: None,
+                place: vendetta_protocol::rpc::groups::Place::Own {},
+                sandbox: None,
+                conversation: "m".into(),
+                process: String::new(),
+                before: Vec::new(),
+            })?;
+            let member = vendetta_protocol::rpc::groups::Member {
+                group: "g".into(),
+                no: 1,
+                place: vendetta_protocol::rpc::groups::Place::Own {},
+            };
+            groups.claim(Turn {
+                conversation: "m".into(),
+                at_ms: 1_000,
+                ..Turn::new("t", &member, State::Taken)
+            })
+        })
+        .unwrap();
+        test();
+    });
+}
+
+/// Lists `m` in `state`, its turn started at `started_ms`, with `jobs` of its
+/// own in the background. Returns whether it is listed quiet, as the group's.
+fn listed_as(state: &str, started_ms: Option<i64>, jobs: u32, now_ms: i64) -> bool {
+    let mut agents = vec![serde_json::json!({"conversation_key": "m", "state": state,
+        "updated_ms": now_ms, "turn_started_ms": started_ms})];
+    if jobs > 0 {
+        agents[0]["background"] = serde_json::json!({"jobs": jobs});
+    }
+    observe_quiet(&mut agents, now_ms);
+    let groups = agents[0]["group_turn"] == serde_json::json!({"group": "g", "no": 1, "turn": "t"});
+    assert_eq!(agents[0]["quiet"] == true, groups);
+    groups
+}
+
+/// What the record says of `t` for the worker after this one.
+fn kept() -> Option<crate::agents::group_members::Latest> {
+    let groups = crate::agents::group_members::current();
+    groups.turn("t").unwrap().latest.clone()
+}
+
+#[test]
+fn a_groups_turn_goes_on_when_its_own_background_work_wakes_the_agent() {
+    member(|| {
+        begin_group_quiet("m", 1_000, "t");
+        prompted("m", Some(&By::Group("t".into())));
+        assert!(listed_as("running", Some(1_100), 0, 1_200));
+        assert_eq!(standing("m", "t"), Standing::Runs);
+        // "Tests are running": a Stop has nothing left to end, for an hour.
+        assert!(listed_as("running", None, 1, 2_000));
+        assert!(listed_as("running", None, 1, 3_600_000));
+        assert_eq!(standing("m", "t"), Standing::Over);
+        assert!(quiet("m", 3_600_000) && kept().unwrap().background);
+        // Woken at once, and after a moment idle.
+        assert!(listed_as("running", Some(3_601_000), 0, 3_601_100));
+        assert_eq!(standing("m", "t"), Standing::Runs);
+        assert!(listed_as("running", None, 1, 3_602_000));
+        assert!(listed_as("idle", None, 0, 3_700_000));
+        assert!(listed_as("running", Some(3_700_500), 0, 3_701_000));
+        assert_eq!(kept().unwrap().started_ms, Some(3_700_500));
+        // Not a prompt someone typed later.
+        assert!(listed_as("running", None, 1, 3_702_000));
+        assert!(listed_as("idle", None, 0, 3_800_000));
+        assert!(listed_as("idle", None, 0, 3_811_000));
+        assert!(!listed_as("running", Some(3_812_000), 0, 3_812_100));
+        assert_eq!(kept(), None);
+    });
+}
+
+#[test]
+fn a_groups_turn_goes_on_with_vendettas_word_after_a_limit_and_with_no_other() {
+    member(|| {
+        begin_group_quiet("m", 1_000, "t");
+        assert!(listed_as("running", Some(1_100), 0, 1_200));
+        assert!(listed_as("limited", None, 0, 2_000));
+        assert!(listed_as("idle", None, 0, 500_000));
+        prompted("m", Some(&By::Resume));
+        let now = vendetta_protocol::now_ms_i64();
+        assert!(listed_as("running", Some(now), 0, now + 10));
+        assert_eq!(standing("m", "t"), Standing::Runs);
+        // A model changed meanwhile asks it nothing.
+        commanded("m");
+        assert!(listed_as("idle", None, 0, now + 1_000));
+        prompted("m", None);
+        assert!(!listed_as("running", Some(now + 2_000), 0, now + 2_010));
+    });
+    // Any other quiet turn ends with it, as with any prompt.
+    begin_quiet("u", 1_000);
+    prompted("u", Some(&By::Resume));
+    assert!(!quiet("u", 1_100));
+}
+
+#[test]
+fn a_groups_turn_another_prompt_joined_alerts_and_is_not_over_until_it_ends() {
+    for updated_by_relay in [false, true] {
+        member(|| {
+            begin_group_quiet("m", 1_000, "t");
+            assert!(listed_as("running", Some(1_100), 0, 1_200));
+            if updated_by_relay {
+                updated("m");
+            } else {
+                prompted("m", None);
+            }
+            assert!(!quiet("m", 1_300) && !group_turn("m", 1_300));
+            assert!(!listed_as("running", Some(1_100), 0, 1_400));
+            assert_eq!(standing("m", "t"), Standing::Joined);
+            assert!(kept().unwrap().joined);
+            assert!(!listed_as("idle", None, 0, 1_500));
+            assert_eq!(standing("m", "t"), Standing::Over);
+            assert_eq!(kept(), None);
+        });
+    }
+}
+
+#[test]
+fn a_groups_turn_stays_the_latest_until_another_one_and_quiets_no_later_one() {
+    member(|| {
+        begin_group_quiet("m", 1_000, "t");
+        assert!(listed_as("running", Some(1_100), 0, 1_200));
+        assert!(listed_as("idle", None, 0, 2_000));
+        let day = 86_400_000;
+        assert!(listed_as("idle", None, 0, day));
+        // What completes with nothing listed since is a later turn.
+        assert!(!quiet("m", day) && !group_turn("m", day));
+        // Its agent exited, or is being started again.
+        observe_quiet(&mut [], day + 100);
+        assert!(listed_as("idle", None, 0, day + 200));
+        // Whatever its records' times say.
+        assert!(!listed_as("running", Some(1_050), 0, day + 300));
+        assert_eq!(kept(), None);
+    });
+}
+
+#[test]
+fn a_prompt_that_did_not_go_out_leaves_the_mark_before_it() {
+    member(|| {
+        begin_scheduled_quiet("m", 1_000, "nightly");
+        begin_group_quiet("m", 1_100, "t");
+        assert!(kept().is_some());
+        undo_group_quiet("m", "t");
+        assert_eq!(scheduled("m", 1_200), (true, true));
+        assert_eq!(kept(), None);
+        // And the group's own, when a team update was refused.
+        begin_group_quiet("m", 2_000, "t");
+        begin_quiet("m", 2_100);
+        assert_eq!(kept(), None);
+        undo_quiet("m");
+        assert!(kept().is_some() && group_turn("m", 2_200));
+        // One that ran is over, not undone.
+        assert!(listed_as("running", Some(2_300), 0, 2_400));
+        undo_group_quiet("m", "t");
+        assert!(kept().is_some());
+    });
+}

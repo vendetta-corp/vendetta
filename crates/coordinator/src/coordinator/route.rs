@@ -524,6 +524,48 @@ mod tests {
         assert!(unwrap_keys("00112233aabbccdd", &mut mixed).is_err());
     }
 
+    /// Only the owner's workers ask about a group's member, only what is
+    /// theirs to ask, and never of themselves.
+    #[test]
+    fn a_groups_calls_are_the_owners_workers_alone() {
+        let router = Router::default();
+        let ask = |caller: &str, owner, method: &str| {
+            let params = json!({"worker": "00112233aabbccdd", "method": method, "params": {}});
+            let error = router.handle(caller, owner, "fleet_group", params);
+            format!("{:#}", error.unwrap_err())
+        };
+        let keeper = "ffeeddccbbaa9988";
+        for method in GROUP_CALLS {
+            let refused = ask(keeper, false, method);
+            assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+            let itself = ask("00112233aabbccdd", true, method);
+            assert!(itself.contains("runs that agent itself"), "{itself}");
+            let allowed = ask(keeper, true, method);
+            assert!(allowed.starts_with("worker_unreachable:"), "{allowed}");
+        }
+        for method in ["send_message", "group_create", "stop_agent", ""] {
+            let other = ask(keeper, true, method);
+            assert!(other.contains("Not a call about a group's"), "{other}");
+        }
+    }
+
+    /// What a member's worker is told of its host is the coordinator's word,
+    /// and of one it does not know, the narrower.
+    #[test]
+    fn a_host_vendetta_made_is_said_to_be_one() {
+        let router = Router::default();
+        for (id, made) in [("own", false), ("made", true)] {
+            let accept = Box::new(|| anyhow::bail!("no calls here"));
+            let on_event = Box::new(|_| {});
+            let (link, _lines) =
+                vendetta_base::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
+            router.add(id, id, made, link);
+        }
+        assert!(!router.is_made("own"));
+        assert!(router.is_made("made"));
+        assert!(router.is_made("gone"));
+    }
+
     #[test]
     fn a_workers_answer_is_wrapped_as_its_own() {
         let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");

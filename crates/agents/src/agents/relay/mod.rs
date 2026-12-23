@@ -19,9 +19,9 @@ pub(in crate::agents) use notice::is_notice;
 pub(in crate::agents) use notice::notice;
 pub use notice::{limited, line, quoted};
 pub use quiet::{
-    By, begin_group_quiet, begin_quiet, begin_scheduled_quiet, end_quiet, end_scheduled_quiet,
-    flag, group_turn, members_left, observe_quiet, prompted, quiet, renamed, runs_group_turn,
-    update_alerts,
+    By, Standing, begin_group_quiet, begin_quiet, begin_scheduled_quiet, commanded, end_quiet,
+    end_scheduled_quiet, flag, group_turn, members_left, observe_quiet, prompted, quiet, renamed,
+    standing, undo_group_quiet, undo_quiet, update_alerts, updated,
 };
 pub use reminders::{acted, configure, hold_ms, names};
 

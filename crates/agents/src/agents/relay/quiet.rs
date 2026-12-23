@@ -1,7 +1,7 @@
 //! Quiet-turn tracking for manager team updates, quiet schedules, and turns
 //! a group chat started.
 
-use crate::agents::group_members;
+use crate::agents::group_members::{self, Latest};
 use std::{collections::HashMap, sync::Mutex};
 use vendetta_protocol::rpc::groups::ListedTurn;
 
@@ -14,6 +14,9 @@ pub enum By {
     Schedule(String),
     /// The group turn with this ID: its replies alert in the group.
     Group(String),
+    /// Vendetta's own word to go on once a usage limit reset: it starts no
+    /// turn of its own, a group's goes on with it.
+    Resume,
 }
 
 /// A turn that alerts nobody in its own chat, a manager's until it flags it.
@@ -34,7 +37,29 @@ struct Quiet {
     /// When a listing first showed it over, by the worker's clock.
     ended_seen_ms: i64,
     by: By,
+    /// A group's only: what it left running.
+    left: Left,
+    /// A group's only: another prompt joined it while it ran. It alerts as any
+    /// turn does, and is kept so a Stop knows that it still runs.
+    joined: bool,
+    /// The mark it took the place of, the agent's again if its prompt does not
+    /// go out.
+    before: Option<Box<Quiet>>,
 }
+
+/// The background work of a turn that is over: what its end wakes is still
+/// that turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    Nothing,
+    Runs,
+    /// A listing first showed it done, by the worker's clock.
+    Done(i64),
+}
+
+/// How long after its background work was done an agent may start anew for it:
+/// harnesses do at once.
+const WAKES_MS: i64 = 10_000;
 
 impl Quiet {
     fn new(sent_ms: i64, by: By) -> Self {
@@ -46,7 +71,131 @@ impl Quiet {
             started_ms: None,
             ended_seen_ms: 0,
             by,
+            left: Left::Nothing,
+            joined: false,
+            before: None,
         }
+    }
+
+    /// The group turn it is.
+    fn group(&self) -> Option<&str> {
+        match &self.by {
+            By::Group(id) => Some(id),
+            By::Update | By::Schedule(_) | By::Resume => None,
+        }
+    }
+
+    /// Another prompt went to its agent. Returns whether it joined a group's
+    /// turn that still runs.
+    fn joins(&mut self) -> bool {
+        self.joined |= self.group().is_some() && !self.ended;
+        self.joined
+    }
+
+    /// Over for more than a minute: what completes now, with nothing listed
+    /// since, is a later turn.
+    fn long_over(&self, now_ms: i64) -> bool {
+        self.ended && self.left == Left::Nothing && now_ms - self.ended_seen_ms > QUIET_START_MS
+    }
+
+    /// A listing shows it over.
+    fn over(&mut self, updated_ms: i64, now_ms: i64) {
+        if !self.ended {
+            self.ended_seen_ms = now_ms;
+        }
+        self.ended = true;
+        self.ended_ms = self.ended_ms.max(updated_ms);
+    }
+
+    /// Takes in how a listing shows its agent. Returns whether the agent's
+    /// current or latest turn is still this one.
+    fn observe(&mut self, agent: &serde_json::Value, now_ms: i64) -> bool {
+        let running = agent["state"] == "running";
+        let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
+        let turn_started_ms = agent["turn_started_ms"].as_i64();
+        let changed = updated_ms > self.sent_ms;
+        // Its start, when that is not the one known of this turn.
+        let later = turn_started_ms.filter(|at| self.started_ms.is_none_or(|bound| *at > bound));
+        if self.ended && now_ms < self.ended_seen_ms {
+            // The clock stepped back: count from now.
+            self.ended_seen_ms = now_ms;
+        }
+        if self.group().is_some() {
+            if running && agent["background"].is_object() {
+                self.ran = true;
+                self.over(updated_ms, now_ms);
+                self.left = Left::Runs;
+                return !self.joined;
+            }
+            match self.left {
+                Left::Nothing => {}
+                // A listing older than the one that showed the turn over.
+                _ if running && later.is_none() && turn_started_ms.is_some() => return true,
+                Left::Done(at) if running && later.unwrap_or(now_ms) > at + WAKES_MS => {
+                    return false;
+                }
+                // Its background work woke the agent: the same turn goes on.
+                _ if running => {
+                    self.left = Left::Nothing;
+                    self.ended = false;
+                    self.started_ms = later.or(self.started_ms);
+                    return true;
+                }
+                Left::Runs if !paused(agent) => self.left = Left::Done(now_ms),
+                Left::Done(at) if now_ms - at > WAKES_MS => {
+                    self.left = Left::Nothing;
+                    self.ended_seen_ms = now_ms;
+                }
+                Left::Runs | Left::Done(_) => {}
+            }
+        }
+        if self.long_over(now_ms) && (running || self.group().is_none()) {
+            // Long over: whatever runs now is a later turn, even when its
+            // records' times do not say so.
+            return false;
+        }
+        if running && self.ended {
+            // The next turn started, unless the listing is older than one
+            // that showed this turn over: each connection lists from its
+            // own scan, and a slow one's comes after a newer one's. A
+            // record time can repeat the end's (a Codex line without a
+            // timestamp, two records in one millisecond), so a later turn
+            // start says so too.
+            //
+            // With the quiet turn's own start known, only a later start is
+            // the next turn: a listing that showed the turn idle for a
+            // moment mid-turn (a long turn's tool calls) is not its end.
+            match self.started_ms {
+                Some(_) if later.is_some() => return false,
+                Some(bound) if turn_started_ms == Some(bound) => {
+                    // Still that turn, running again: its end is not yet seen.
+                    self.ended = false;
+                    self.ended_seen_ms = now_ms;
+                }
+                Some(_) => {}
+                None if updated_ms > self.ended_ms
+                    || turn_started_ms.is_some_and(|at| at > self.ended_ms) =>
+                {
+                    return false;
+                }
+                None => {}
+            }
+        } else if running {
+            if self.started_ms.is_some() && later.is_some() {
+                // A later start than the quiet turn's own: the next turn.
+                return false;
+            }
+            self.ran = true;
+            self.started_ms = later.or(self.started_ms);
+        } else if paused(agent) {
+            // An approval or a question holds the turn, never ends it.
+        } else if self.ran || changed {
+            self.over(updated_ms, now_ms);
+        } else if now_ms - self.sent_ms > QUIET_START_MS {
+            // The update never started a turn.
+            return false;
+        }
+        !(self.joined && self.ended)
     }
 }
 
@@ -73,42 +222,51 @@ fn quiet_turns<T>(change: impl FnOnce(&mut Turns) -> T) -> T {
     result
 }
 
-/// The groups' turns still quiet when this worker started.
+/// The groups' turns that were their agents' latest when this worker started.
 fn recorded() -> Turns {
     let groups = group_members::current();
-    let turns = groups.turns.iter().filter(|turn| turn.quiet).map(|turn| {
-        (
-            turn.conversation.clone(),
-            Quiet {
-                ran: turn.state == group_members::State::Taken,
-                started_ms: turn.started_ms,
-                ..Quiet::new(turn.at_ms, By::Group(turn.id.clone()))
+    let turns = groups.turns.iter().filter_map(|turn| {
+        let latest = turn.latest.as_ref()?;
+        let quiet = Quiet {
+            ran: turn.state == group_members::State::Taken,
+            started_ms: latest.started_ms,
+            left: if latest.background {
+                Left::Runs
+            } else {
+                Left::Nothing
             },
-        )
+            joined: latest.joined,
+            ..Quiet::new(turn.at_ms, By::Group(turn.id.clone()))
+        };
+        Some((turn.conversation.clone(), quiet))
     });
     turns.collect()
 }
 
-/// Each group turn in `turns`, and when it started.
-fn groups_of(turns: &Turns) -> HashMap<String, Option<i64>> {
-    let group = |turn: &Quiet| match &turn.by {
-        By::Group(id) => Some((id.clone(), turn.started_ms)),
-        By::Update | By::Schedule(_) => None,
+/// Each group turn in `turns`, and how it stands.
+fn groups_of(turns: &Turns) -> HashMap<String, Latest> {
+    let latest = |turn: &Quiet| {
+        let latest = Latest {
+            started_ms: turn.started_ms,
+            background: turn.left != Left::Nothing,
+            joined: turn.joined,
+        };
+        Some((turn.group()?.to_owned(), latest))
     };
-    turns.values().filter_map(group).collect()
+    turns.values().filter_map(latest).collect()
 }
 
 /// Writes what changed of the groups' turns to their records.
-fn record(before: &HashMap<String, Option<i64>>, now: &HashMap<String, Option<i64>>) {
+fn record(before: &HashMap<String, Latest>, now: &HashMap<String, Latest>) {
     let saved = group_members::update(|groups| {
         for id in before.keys().filter(|id| !now.contains_key(*id)) {
             if let Some(turn) = groups.turn_mut(id) {
-                turn.quiet = false;
+                turn.latest = None;
             }
         }
-        for (id, started_ms) in now {
+        for (id, latest) in now {
             if let Some(turn) = groups.turn_mut(id) {
-                turn.started_ms = started_ms.or(turn.started_ms);
+                turn.latest = Some(latest.clone());
             }
         }
         Ok(())
@@ -146,14 +304,52 @@ pub fn begin_scheduled_quiet(agent: &str, now_ms: i64, schedule: &str) {
     begin(agent, now_ms, By::Schedule(schedule.to_owned()));
 }
 
-/// Group turn `turn`, whose record says so ([`group_members::Groups::quiet`]),
+/// Group turn `turn`, whose record says so ([`group_members::Groups::latest`]),
 /// is about to go to `agent`: the turn it starts is quiet in its own chat.
 pub fn begin_group_quiet(agent: &str, now_ms: i64, turn: &str) {
     begin(agent, now_ms, By::Group(turn.to_owned()));
 }
 
 fn begin(agent: &str, now_ms: i64, by: By) {
-    quiet_turns(|quiet| quiet.insert(agent.to_owned(), Quiet::new(now_ms, by)));
+    quiet_turns(|quiet| {
+        let before = quiet.remove(agent).map(|before| {
+            Box::new(Quiet {
+                before: None,
+                ..before
+            })
+        });
+        let turn = Quiet {
+            before,
+            ..Quiet::new(now_ms, by)
+        };
+        quiet.insert(agent.to_owned(), turn);
+    });
+}
+
+/// The prompt of `agent`'s quiet turn that `by` says did not go out: its
+/// latest turn is the one before, as quiet as that was.
+fn undo(agent: &str, by: impl Fn(&By) -> bool) {
+    quiet_turns(|quiet| {
+        if quiet
+            .get(agent)
+            .is_none_or(|turn| turn.ran || !by(&turn.by))
+        {
+            return;
+        }
+        if let Some(before) = quiet.remove(agent).and_then(|turn| turn.before) {
+            quiet.insert(agent.to_owned(), *before);
+        }
+    });
+}
+
+/// A team update did not go to manager `agent`.
+pub fn undo_quiet(agent: &str) {
+    undo(agent, |by| *by == By::Update);
+}
+
+/// Group turn `turn` did not go to `agent`.
+pub fn undo_group_quiet(agent: &str, turn: &str) {
+    undo(agent, |by| matches!(by, By::Group(id) if id == turn));
 }
 
 /// Quiet turns under process keys go on under the conversations their
@@ -169,14 +365,42 @@ pub fn renamed(named: &[(String, String)]) {
 }
 
 /// Someone prompted `agent`: its turn is no quiet one, unless the prompt is
-/// `by` what started the turn, a quiet schedule or a group's turn.
+/// `by` what started the turn, a quiet schedule or a group's turn, or by
+/// Vendetta to go on with a group's.
 pub fn prompted(agent: &str, by: Option<&By>) {
     quiet_turns(|quiet| {
-        let own = quiet
-            .get(agent)
-            .zip(by)
-            .is_some_and(|(turn, by)| turn.by == *by && *by != By::Update);
-        if !own {
+        let Some(turn) = quiet.get_mut(agent) else {
+            return;
+        };
+        let group = turn.group().is_some();
+        if by.is_some_and(|by| turn.by == *by && *by != By::Update) {
+            // Its own prompt.
+        } else if group && by == Some(&By::Resume) {
+            *turn = Quiet {
+                joined: turn.joined,
+                ..Quiet::new(vendetta_protocol::now_ms_i64(), turn.by.clone())
+            };
+        } else if !turn.joins() {
+            quiet.remove(agent);
+        }
+    });
+}
+
+/// The relay told `agent`, a manager, of its members: a group's turn that runs
+/// answers that too, and any other quiet turn stays quiet.
+pub fn updated(agent: &str) {
+    quiet_turns(|quiet| {
+        if let Some(turn) = quiet.get_mut(agent) {
+            turn.joins();
+        }
+    });
+}
+
+/// A command of Vendetta's went to `agent`, such as a model change: it asks
+/// nothing, so a group's turn goes on, and any other quiet turn is no longer.
+pub fn commanded(agent: &str) {
+    quiet_turns(|quiet| {
+        if quiet.get(agent).is_some_and(|turn| turn.group().is_none()) {
             quiet.remove(agent);
         }
     });
@@ -185,32 +409,28 @@ pub fn prompted(agent: &str, by: Option<&By>) {
 /// A quiet schedule's prompt did not go out: its mark is undone, and any
 /// other quiet turn of `agent` is left as it was.
 pub fn end_scheduled_quiet(agent: &str) {
-    quiet_turns(|quiet| {
-        if quiet
-            .get(agent)
-            .is_some_and(|turn| matches!(turn.by, By::Schedule(_)))
-        {
-            quiet.remove(agent);
-        }
-    });
+    undo(agent, |by| matches!(by, By::Schedule(_)));
 }
 
-/// `agent`'s turn is not quiet: the update did not go out, someone else
-/// prompted it, or it was flagged.
+/// `agent`'s next turn is not quiet: someone else prompted it, or it was
+/// flagged.
 pub fn end_quiet(agent: &str) {
     quiet_turns(|quiet| quiet.remove(agent));
 }
 
-/// Whether `agent`'s current or latest turn is quiet at `now_ms`: a turn a
-/// listing showed over more than a minute ago is dropped, as a listing would,
-/// so a turn that completes while nothing lists is not taken for it.
+/// Whether a turn of `agent`'s that completes at `now_ms` is a quiet one: not
+/// one a listing showed over more than a minute ago, so a turn that completes
+/// while nothing lists is not taken for it. That one is dropped, as a listing
+/// would; a group's stays the latest until a listing shows a later one.
 pub fn quiet(agent: &str, now_ms: i64) -> bool {
     quiet_turns(|quiet| match quiet.get(agent) {
-        Some(turn) if turn.ended && now_ms - turn.ended_seen_ms > QUIET_START_MS => {
-            quiet.remove(agent);
+        Some(turn) if turn.long_over(now_ms) => {
+            if turn.group().is_none() {
+                quiet.remove(agent);
+            }
             false
         }
-        turn => turn.is_some(),
+        turn => turn.is_some_and(|turn| !turn.joined),
     })
 }
 
@@ -225,32 +445,35 @@ pub fn members_left() {
             groups.members.iter().any(member)
         })
     };
-    quiet_turns(|quiet| {
-        quiet.retain(|_, turn| match &turn.by {
-            By::Group(id) => stays(id),
-            By::Update | By::Schedule(_) => true,
-        });
-    });
+    quiet_turns(|quiet| quiet.retain(|_, turn| turn.group().is_none_or(stays)));
 }
 
-/// Whether `agent`'s current or latest turn is a group's: its managers hear
-/// nothing of it.
+/// Whether a turn of `agent`'s that completes at `now_ms` is a group's: its
+/// managers hear nothing of it.
 pub fn group_turn(agent: &str, now_ms: i64) -> bool {
     quiet(agent, now_ms)
-        && quiet_turns(|quiet| {
-            quiet
-                .get(agent)
-                .is_some_and(|turn| matches!(turn.by, By::Group(_)))
-        })
+        && quiet_turns(|quiet| quiet.get(agent).is_some_and(|turn| turn.group().is_some()))
 }
 
-/// Whether group turn `turn` still runs, or is about to: no later prompt's
-/// turn took its place, and no listing showed it over.
-pub fn runs_group_turn(agent: &str, turn: &str) -> bool {
-    quiet_turns(|quiet| {
-        quiet
-            .get(agent)
-            .is_some_and(|now| !now.ended && now.by == By::Group(turn.to_owned()))
+/// How a group's turn stands for a Stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// It runs, or is about to.
+    Runs,
+    /// It runs, and answers another prompt too: not a group's to end.
+    Joined,
+    /// A listing showed it over, but for background work, or a later turn
+    /// took its place.
+    Over,
+}
+
+/// How group turn `turn` of `agent` stands.
+pub fn standing(agent: &str, turn: &str) -> Standing {
+    quiet_turns(|quiet| match quiet.get(agent) {
+        Some(now) if now.ended || now.group() != Some(turn) => Standing::Over,
+        Some(now) if now.joined => Standing::Joined,
+        Some(_) => Standing::Runs,
+        None => Standing::Over,
     })
 }
 
@@ -259,7 +482,7 @@ pub fn runs_group_turn(agent: &str, turn: &str) -> bool {
 /// group's does, whose replies alert there.
 pub fn flag(agent: &str) -> bool {
     quiet_turns(|quiet| match quiet.get(agent) {
-        Some(turn) if !turn.ended && !matches!(turn.by, By::Group(_)) => {
+        Some(turn) if !turn.ended && turn.group().is_none() => {
             quiet.remove(agent);
             true
         }
@@ -278,106 +501,46 @@ fn paused(agent: &serde_json::Value) -> bool {
 /// every entry `quiet`: true from the update's sending until the agent's next
 /// turn starts, unless flagged or prompted by another.
 pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
-    quiet_turns(|quiet| {
-        let listed: std::collections::HashSet<&str> = agents
-            .iter()
-            .filter_map(|agent| agent["conversation_key"].as_str())
-            .collect();
-        quiet.retain(|key, _| listed.contains(key.as_str()));
+    let latest: HashMap<String, By> = quiet_turns(|quiet| {
+        let mut listed = std::collections::HashSet::new();
         for agent in agents.iter() {
             let Some(key) = agent["conversation_key"].as_str() else {
                 continue;
             };
-            let Some(turn) = quiet.get_mut(key) else {
-                continue;
-            };
-            let running = agent["state"] == "running";
-            let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
-            let turn_started_ms = agent["turn_started_ms"].as_i64();
-            let changed = updated_ms > turn.sent_ms;
-            if turn.ended && now_ms < turn.ended_seen_ms {
-                // The clock stepped back: count from now.
-                turn.ended_seen_ms = now_ms;
-            }
-            if turn.ended && now_ms - turn.ended_seen_ms > QUIET_START_MS {
-                // Long over: whatever runs now is a later turn, even when its
-                // records' times do not say so.
-                quiet.remove(key);
-            } else if running && turn.ended {
-                // The next turn started, unless the listing is older than one
-                // that showed this turn over: each connection lists from its
-                // own scan, and a slow one's comes after a newer one's. A
-                // record time can repeat the end's (a Codex line without a
-                // timestamp, two records in one millisecond), so a later turn
-                // start says so too.
-                //
-                // With the quiet turn's own start known, only a later start is
-                // the next turn: a listing that showed the turn idle for a
-                // moment mid-turn (a long turn's tool calls) is not its end.
-                match turn.started_ms {
-                    Some(bound) if turn_started_ms.is_some_and(|at| at > bound) => {
-                        quiet.remove(key);
-                    }
-                    Some(bound) if turn_started_ms == Some(bound) => {
-                        // Still that turn, running again: its end is not yet seen.
-                        turn.ended = false;
-                        turn.ended_seen_ms = now_ms;
-                    }
-                    Some(_) => {}
-                    None if updated_ms > turn.ended_ms
-                        || turn_started_ms.is_some_and(|at| at > turn.ended_ms) =>
-                    {
-                        quiet.remove(key);
-                    }
-                    None => {}
-                }
-            } else if running {
-                if turn_started_ms
-                    .zip(turn.started_ms)
-                    .is_some_and(|(at, bound)| at > bound)
-                {
-                    // A later start than the quiet turn's own: the next turn.
-                    quiet.remove(key);
-                    continue;
-                }
-                turn.ran = true;
-                if let Some(at) = turn_started_ms {
-                    turn.started_ms = Some(turn.started_ms.map_or(at, |known| known.max(at)));
-                }
-            } else if paused(agent) {
-                // An approval or a question holds the turn, never ends it.
-            } else if turn.ran || changed {
-                if !turn.ended {
-                    turn.ended_seen_ms = now_ms;
-                }
-                turn.ended = true;
-                turn.ended_ms = turn.ended_ms.max(updated_ms);
-            } else if now_ms - turn.sent_ms > QUIET_START_MS {
-                // The update never started a turn.
+            listed.insert(key);
+            if quiet
+                .get_mut(key)
+                .is_some_and(|turn| !turn.observe(agent, now_ms))
+            {
                 quiet.remove(key);
             }
         }
+        // An agent that exited, or is started again, still has its latest turn.
+        quiet.retain(|key, turn| {
+            listed.contains(key.as_str()) || turn.group().is_some() && !turn.joined
+        });
+        let shown = quiet.iter().filter(|(_, turn)| !turn.joined);
+        shown
+            .map(|(key, turn)| (key.clone(), turn.by.clone()))
+            .collect()
     });
     for agent in agents {
-        let key = agent["conversation_key"]
+        let by = agent["conversation_key"]
             .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let quiet = !key.is_empty() && quiet(&key, now_ms);
-        agent["quiet"] = serde_json::json!(quiet);
-        let by = quiet_turns(|turns| turns.get(&key).map(|turn| turn.by.clone()));
-        match by.filter(|_| quiet) {
+            .and_then(|key| latest.get(key));
+        agent["quiet"] = serde_json::json!(by.is_some());
+        match by {
             Some(By::Schedule(_)) => agent["quiet_schedule"] = serde_json::json!(true),
             Some(By::Group(id)) => {
-                if let Some(turn) = group_members::current().turn(&id) {
+                if let Some(turn) = group_members::current().turn(id) {
                     agent["group_turn"] = serde_json::json!(ListedTurn {
                         group: turn.group.clone(),
                         no: turn.no,
-                        turn: id,
+                        turn: id.clone(),
                     });
                 }
             }
-            Some(By::Update) | None => {}
+            Some(By::Update | By::Resume) | None => {}
         }
     }
 }

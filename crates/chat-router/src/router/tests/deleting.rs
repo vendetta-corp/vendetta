@@ -113,7 +113,20 @@ fn old_delete_confirmation_cannot_shutdown_replacement_or_ambiguous_agent() {
             pending_question(&harness);
             harness.lock().agents[0]["question_pending"] = json!(false);
         }
-        assert!(router.handle(&click).is_err(), "{change}");
+        // Refused with its reason, not as an outcome nobody knows.
+        router.handle(&click).unwrap();
+        let said = sent_text(&harness);
+        let why = said.last().unwrap();
+        assert!(
+            [
+                "so it was not ended",
+                "so none was ended",
+                "so this chat was kept"
+            ]
+            .iter()
+            .any(|kept| why.contains(kept)),
+            "{change} {why}"
+        );
         assert!(harness.lock().lifecycle.is_empty(), "{change}");
         assert!(router.state.topics[0].pending.is_none());
     }
@@ -135,6 +148,66 @@ fn telegram_stop_terminates_once_and_preserves_archived_topic() {
         update(&mut router, &harness, 2, "/stop", false);
         router.tick().unwrap();
         assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    }
+}
+
+#[test]
+fn stop_says_why_the_agents_turn_goes_on() {
+    for why in [None, Some("Its turn may go on.")] {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        harness.lock().close_continues = why.map(str::to_owned);
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        let sent = sent_text(&harness);
+        let said = sent
+            .iter()
+            .find(|text| text.starts_with("Agent exit confirmed."))
+            .unwrap_or_else(|| panic!("{sent:?}"));
+        match why {
+            Some(why) => assert!(said.ends_with(&format!("restore it. {why}")), "{said}"),
+            None => assert!(said.ends_with("restore it."), "{said}"),
+        }
+    }
+}
+
+#[test]
+fn stop_says_an_agent_is_still_stopping_and_why_its_turn_goes_on() {
+    for why in [None, Some("Its turn may go on.")] {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        harness.lock().close_stopping = true;
+        harness.lock().close_continues = why.map(str::to_owned);
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        let sent = sent_text(&harness);
+        let said = sent
+            .iter()
+            .find(|text| text.contains("is still stopping"))
+            .unwrap_or_else(|| panic!("{sent:?}"));
+        match why {
+            Some(why) => assert!(
+                said.ends_with(&format!("once it has exited. {why}")),
+                "{said}"
+            ),
+            None => assert!(said.ends_with("once it has exited."), "{said}"),
+        }
+        assert!(
+            !sent
+                .iter()
+                .any(|text| text.contains("could not be completed")),
+            "{sent:?}"
+        );
+        // Its exit is not confirmed: the topic waits, and nothing signals it again.
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Terminate { .. })
+        ));
+        update(&mut router, &harness, 2, "/stop", false);
+        let _ = router.tick();
+        let closes = harness.lock().calls.clone();
+        let closes = closes.iter().filter(|(name, _)| name == "close_agent");
+        assert_eq!(closes.count(), 1);
     }
 }
 
@@ -418,7 +491,14 @@ fn an_orphan_chat_whose_process_is_not_proven_gone_is_kept() {
     orphan(&harness, &mut router);
     update(&mut router, &harness, 1, "/delete", false);
     router.tick().unwrap();
-    assert!(router.handle(&delete_click(&router, true)).is_err());
+    router.handle(&delete_click(&router, true)).unwrap();
+    let said = sent_text(&harness);
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("nothing confirms that it exited"),
+        "{said:?}"
+    );
     assert!(harness.lock().deleted_topics.is_empty());
     assert!(!router.state.topics[0].deleted);
 }

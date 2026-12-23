@@ -226,13 +226,11 @@ fn an_agent_is_starting_until_its_provider_reports_for_a_few_minutes() {
     let start = process_start(std::process::id());
     assert!(starting(0, &start));
     assert!(!starting(1, &start));
-    // A process started at boot, or one the clock cannot place.
-    let old = if cfg!(target_os = "macos") {
-        "1000000"
-    } else {
-        "1"
-    };
-    assert!(!starting(0, old));
+    // A process started long ago (this host may have booted a minute ago: in
+    // ticks of 10 ms or in microseconds, 1000 s at least), or one the clock
+    // cannot place.
+    let old = start.parse::<i64>().unwrap() - 1_000_000_000;
+    assert!(!starting(0, &old.to_string()));
     assert!(!starting(0, ""));
 }
 

@@ -21,7 +21,7 @@ const GRACE: Duration = Duration::from_secs(60);
 const CHECK: Duration = Duration::from_secs(30);
 
 /// Whether a prompt's text is the one this sends.
-pub(crate) fn is_prompt(text: &str) -> bool {
+pub fn is_prompt(text: &str) -> bool {
     text.trim() == PROMPT
 }
 
@@ -153,7 +153,13 @@ pub fn start(
                 }) else {
                     continue;
                 };
-                let agents = listing["agents"].as_array().cloned().unwrap_or_default();
+                let mut agents = listing["agents"].as_array().cloned().unwrap_or_default();
+                // A group's stopped turn is not gone on with.
+                let groups = crate::agents::group_members::current();
+                agents.retain(|agent| {
+                    let conversation = agent["conversation_key"].as_str();
+                    !conversation.is_some_and(|key| groups.stopped(key))
+                });
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 let due = waiting.due(&agents, now_ms, grace_ms);
                 set_due(&waiting, &due);

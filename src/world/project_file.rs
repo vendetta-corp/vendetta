@@ -873,6 +873,48 @@ fn a_declared_agent_is_resumed_in_its_conversation_whatever_the_file() {
     assert_eq!(shop.starts().len(), before, "taking it back started one");
 }
 
+/// The same over the coordinator's link: `fleet_tests::group_members`.
+#[test]
+fn a_groups_ask_starts_a_paused_agent_by_the_owners_word_alone() {
+    use super::group_members::{prompt, turn};
+    let (shop, helper) = Shop::helper();
+    shop.world.history();
+    let key = helper["conversation_key"].as_str().unwrap();
+    let member = json!({"group": "g1", "no": 1, "place": {"kind": "own"}});
+    let joined = shop
+        .world
+        .call("group_member", json!({"agent": key, "join": member}))
+        .unwrap();
+    assert_eq!(joined["ok"], true, "{joined}");
+    shop.world
+        .call("close_agent", json!({"id": helper["id"]}))
+        .unwrap();
+    wait("closing pauses it", || {
+        shop.state("helper") == "paused" && shop.declared("helper").is_none()
+    });
+    let ask = |n: u64, resume: Value| {
+        let asked = json!({"agent": key, "member": member, "turn": turn(n), "conversation": key,
+            "text": prompt(n, "How far?"), "resume": resume});
+        shop.world.call("group_turn_start", asked).unwrap()
+    };
+    for (n, resume) in [(1, Value::Null), (2, json!("person"))] {
+        let answer = ask(n, resume);
+        assert_eq!(answer["reason"], "paused", "{answer}");
+    }
+    assert!(shop.declared("helper").is_none());
+    assert_eq!(shop.state("helper"), "paused");
+    let answer = ask(3, json!("owner"));
+    assert!(answer["reason"].is_null(), "{answer}");
+    let again = shop.wait_declared("helper", "the owner's ask starts it", None);
+    assert_eq!(again["conversation_key"], key);
+    wait("it takes the turn", || {
+        shop.typed(&again["pid"]).contains(&turn(3))
+    });
+    wait("it is no longer paused", || {
+        shop.state("helper") == "running"
+    });
+}
+
 #[test]
 fn closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh() {
     let (shop, helper) = Shop::helper();

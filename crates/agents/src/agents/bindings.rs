@@ -16,6 +16,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use vendetta_protocol::rpc::groups::{Resume, Why};
 
 pub const MAX_DECLARED: usize = 1024;
 const MAX_STATE: u64 = 2 * 1024 * 1024;
@@ -204,6 +205,25 @@ impl Declared {
     /// Managed: neither superseded nor left by an untrusted file.
     pub fn active(&self) -> bool {
         !self.superseded && !self.untrusted
+    }
+
+    /// Why a group's ask that brings `word` does not start it, exited; none
+    /// when it does. Its project file's own start, due or under way, comes
+    /// first.
+    pub fn refuses(&self, word: Option<Resume>) -> Option<Why> {
+        if self.starting.is_some() {
+            return Some(Why::Starting);
+        }
+        if word == Some(Resume::Owner) {
+            return None;
+        }
+        if self.paused || self.failed.is_some() {
+            return Some(Why::Paused);
+        }
+        if !self.idle_stopped {
+            return Some(Why::Starting);
+        }
+        word.is_none().then_some(Why::Exited)
     }
 
     /// Its recorded conversation and process keys.
@@ -578,6 +598,73 @@ pub fn settle_owner_resume(claim: &(String, String, i64), failed: Option<String>
     })
 }
 
+/// The managed binding any of `keys` names.
+pub fn managed(keys: &[&str]) -> Result<Option<Declared>> {
+    let store = current().map_err(anyhow::Error::msg)?;
+    let named = |agent: &&Declared| {
+        agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+    };
+    Ok(store.agents.iter().find(named).cloned())
+}
+
+/// A declared agent's start, claimed for a group's ask.
+#[derive(Debug)]
+pub struct Claim {
+    binding: (String, String, i64),
+    before: Declared,
+}
+
+impl Claim {
+    /// As [`settle_owner_resume`].
+    pub fn settle(&self, failed: Option<String>) -> Result<()> {
+        settle_owner_resume(&self.binding, failed)
+    }
+
+    /// Nothing was started: the binding is as it was, unless it changed since.
+    pub fn undo(self) -> Result<()> {
+        let (folder, id, at) = self.binding;
+        update(|store| {
+            if let Some(agent) = store.agents.iter_mut().find(|agent| {
+                agent.folder == folder && agent.id == id && agent.starting == Some(at)
+            }) {
+                agent.starting = None;
+                agent.paused = self.before.paused;
+                agent.idle_stopped = self.before.idle_stopped;
+                agent.failed = self.before.failed;
+            }
+            Ok(())
+        })?;
+        bump();
+        Ok(())
+    }
+}
+
+/// Claims the start of the exited agent `keys` name, for a group's ask that
+/// brings `word`: the owner's as their own resume, any other as a wake. The
+/// claim, none for an agent no project file declares, or why it is not
+/// started.
+pub fn claim_start(keys: &[&str], word: Option<Resume>) -> Result<Result<Option<Claim>, Why>> {
+    let Some(before) = managed(keys)? else {
+        return Ok(if word.is_some() {
+            Ok(None)
+        } else {
+            Err(Why::Exited)
+        });
+    };
+    if let Some(why) = before.refuses(word) {
+        return Ok(Err(why));
+    }
+    let binding = if word == Some(Resume::Owner) {
+        claim_owner_resume(keys)?
+    } else {
+        claim_wake(keys)?
+    };
+    // None: it changed since it was read, for another start.
+    Ok(binding
+        .map(|binding| Some(Claim { binding, before }))
+        .ok_or(Why::Starting))
+}
+
 vendetta_instance::instance_local! {
     /// Starts the owner asked for since the reconciler last looked: they reset
     /// an agent's backoff.
@@ -643,9 +730,8 @@ mod tests {
         assert!(!sandbox_declares(&["claude:abc"]));
     }
 
-    #[test]
-    fn an_idle_stop_marks_only_an_opted_in_agent_and_a_wake_claims_it_once() {
-        let bound = |id: &str, idle_stop: Option<u64>| Declared {
+    fn bound(id: &str, idle_stop: Option<u64>) -> Declared {
+        Declared {
             folder: "/p".into(),
             id: id.into(),
             provider: "claude".into(),
@@ -664,7 +750,92 @@ mod tests {
                 idle_stop,
                 ..Spec::default()
             },
+        }
+    }
+
+    #[test]
+    fn a_groups_ask_starts_what_its_word_may() {
+        let idle = Declared {
+            idle_stopped: true,
+            ..bound("a", None)
         };
+        let paused = Declared {
+            paused: true,
+            ..idle.clone()
+        };
+        let failed = Declared {
+            failed: Some(Failure::new("crash_loop", None)),
+            ..bound("a", None)
+        };
+        let starting = Declared {
+            starting: Some(1),
+            ..paused.clone()
+        };
+        let (person, owner) = (Some(Resume::Person), Some(Resume::Owner));
+        for (agent, asked) in [
+            (&idle, [Some(Why::Exited), None, None]),
+            (&paused, [Some(Why::Paused), Some(Why::Paused), None]),
+            (&failed, [Some(Why::Paused), Some(Why::Paused), None]),
+            // Under way, whoever asks and whatever it was before.
+            (&starting, [Some(Why::Starting); 3]),
+            // Its project file starts it, after a pause when it just exited.
+            (
+                &bound("a", None),
+                [Some(Why::Starting), Some(Why::Starting), None],
+            ),
+        ] {
+            let refuses = [None, person, owner].map(|word| agent.refuses(word));
+            assert_eq!(refuses, asked, "{agent:?}");
+        }
+    }
+
+    #[test]
+    fn a_claimed_start_is_undone_whole_and_only_while_it_is_the_claims() {
+        let dir = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("claimed-start");
+        instance.set_var("XDG_STATE_HOME", dir.path());
+        instance.run(|| {
+            let paused = Declared {
+                paused: true,
+                idle_stopped: true,
+                ..bound("a", None)
+            };
+            update(|store| {
+                store.agents = vec![paused.clone()];
+                Ok(())
+            })
+            .unwrap();
+            let keys = ["conversation-a"];
+            let now = || store().unwrap().agents[0].clone();
+            // Nothing changes for one who may not.
+            let refused = claim_start(&keys, Some(Resume::Person)).unwrap();
+            assert_eq!(refused.unwrap_err(), Why::Paused);
+            assert_eq!(now(), paused);
+            // The owner's word clears the pause, for one start.
+            let claim = claim_start(&keys, Some(Resume::Owner)).unwrap().unwrap();
+            assert!(!now().paused && now().starting.is_some());
+            let again = claim_start(&keys, Some(Resume::Owner)).unwrap();
+            assert_eq!(again.unwrap_err(), Why::Starting);
+            claim.unwrap().undo().unwrap();
+            assert_eq!(now(), paused);
+            // It started since: nothing to take back.
+            let claim = claim_start(&keys, Some(Resume::Owner)).unwrap().unwrap();
+            update(|store| {
+                store.agents[0].starting = None;
+                Ok(())
+            })
+            .unwrap();
+            claim.unwrap().undo().unwrap();
+            assert!(!now().paused);
+            // No project file declares it: whoever brings a word starts it.
+            let own = |word| claim_start(&["conversation-b"], word).unwrap();
+            assert!(own(Some(Resume::Person)).unwrap().is_none());
+            assert_eq!(own(None).unwrap_err(), Why::Exited);
+        });
+    }
+
+    #[test]
+    fn an_idle_stop_marks_only_an_opted_in_agent_and_a_wake_claims_it_once() {
         let mut store = Store {
             agents: vec![bound("always", None), bound("idle", Some(60))],
         };

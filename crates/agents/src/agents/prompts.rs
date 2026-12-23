@@ -132,6 +132,19 @@ impl Watch {
             digest: digest(text),
         })
     }
+
+    /// The same from the transcript's start, for a prompt sent before its
+    /// harness had named the conversation.
+    fn whole(target: &Target, text: &str) -> Option<Self> {
+        match Self::transcript(target, text)? {
+            Self::Transcript { path, digest, .. } => Some(Self::Transcript {
+                path,
+                offset: 0,
+                digest,
+            }),
+            bridge @ Self::Bridge { .. } => Some(bridge),
+        }
+    }
 }
 
 /// The session's transcript, by the file the lifecycle journal recorded for
@@ -240,8 +253,8 @@ pub struct Prompts {
     directory: Option<PathBuf>,
     /// They changed since they were last saved.
     unsaved: bool,
-    /// How many the owner withdrew.
-    cancelled: u64,
+    /// How many the owner withdrew, and how many were followed only later.
+    changed: u64,
 }
 
 impl Prompts {
@@ -303,10 +316,44 @@ impl Prompts {
         id
     }
 
-    /// What changes when a prompt is added or the owner withdraws one; a
-    /// pass's own changes are said by [`refresh`].
+    /// Follows prompt `text`, tracked under the process key `process` before
+    /// its harness named a conversation, in the one `target` says it is in
+    /// now. Returns whether its delivery is followed.
+    pub fn follow(&mut self, process: &str, target: Target, text: &str, now: i64) -> bool {
+        let Some(watch) = Watch::whole(&target, text) else {
+            return false;
+        };
+        let text_hash = vendetta_protocol::reference::prompt_hash(text);
+        let Some(prompt) = self.prompts.iter_mut().rev().find(|prompt| {
+            prompt.conversation_key == process
+                && prompt.text_hash == text_hash
+                && prompt.delivery.is_none()
+        }) else {
+            return false;
+        };
+        prompt.conversation_key.clone_from(&target.conversation_key);
+        prompt.target = Some(target);
+        prompt.delivery = Some(Delivery::Waiting);
+        prompt.watch = Some(watch);
+        prompt.changed_ms = now;
+        let remembered = Remembered {
+            conversation_key: prompt.conversation_key.clone(),
+            text_hash,
+            origin: prompt.origin.clone(),
+            changed_ms: now,
+        };
+        if remembered.origin.kind != OriginKind::Owner {
+            self.remember(remembered);
+        }
+        self.changed += 1;
+        self.trim();
+        true
+    }
+
+    /// What changes when a prompt is added, followed only later, or withdrawn
+    /// by the owner; a pass's own changes are said by [`refresh`].
     pub fn revision(&self) -> u64 {
-        self.next + self.cancelled
+        self.next + self.changed
     }
 
     fn add(&mut self, mut prompt: Prompt) -> String {
@@ -484,7 +531,7 @@ impl Prompts {
         prompt.changed_ms = now;
         prompt.watch = None;
         prompt.held = None;
-        self.cancelled += 1;
+        self.changed += 1;
         self.trim();
         true
     }
@@ -817,6 +864,35 @@ mod tests {
     fn own() -> (u32, String) {
         let pid = std::process::id();
         (pid, crate::agents::discovery::process_start(pid))
+    }
+
+    #[test]
+    fn a_first_prompt_is_followed_once_its_harness_named_the_conversation() {
+        vendetta_layers_testing::serve();
+        let (pid, start) = own();
+        let unnamed = Target {
+            session_id: String::new(),
+            conversation_key: "process".into(),
+            ..target(pid, &start, "fixture")
+        };
+        assert_eq!(Watch::transcript(&unnamed, "hello"), None);
+        let mut prompts = Prompts::default();
+        let group = Origin::of(OriginKind::Group, Some("Plan".into()));
+        prompts.track(unnamed, None, None, group.clone(), "hello", 1);
+        let named = || target(pid, &start, "fixture");
+        assert!(!prompts.follow("process", named(), "another", 2));
+        let before = prompts.revision();
+        assert!(prompts.follow("process", named(), "hello", 2));
+        assert_ne!(prompts.revision(), before);
+        let listed = prompts.list_for("conversation");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].delivery, Some(Delivery::Waiting));
+        assert_eq!(listed[0].origin, group);
+        // Read from its transcript's start: the prompt made it.
+        let watch = &prompts.waiting()[0].2;
+        assert!(matches!(watch, Some(Watch::Transcript { offset: 0, .. })));
+        // Once: it is followed already.
+        assert!(!prompts.follow("process", named(), "hello", 3));
     }
 
     #[test]

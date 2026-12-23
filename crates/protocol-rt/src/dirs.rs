@@ -45,6 +45,12 @@ pub fn var_os(name: &str) -> Option<OsString> {
     vendetta_instance::var_os(name)
 }
 
+/// This test process's own folder NAME, removed with its others as it ends:
+/// the same whichever of its instances asks.
+pub fn of_test_process(name: &str) -> PathBuf {
+    isolated::root().join(name)
+}
+
 mod isolated {
     use std::{ffi::OsString, os::unix::fs::DirBuilderExt, path::PathBuf, sync::OnceLock};
 
@@ -75,7 +81,7 @@ mod isolated {
     /// and removed as the process exits. One left by an earlier process of
     /// this pid, as a killed one leaves it, is removed first: a test never
     /// starts on another's state.
-    fn root() -> &'static PathBuf {
+    pub(super) fn root() -> &'static PathBuf {
         static ROOT: OnceLock<PathBuf> = OnceLock::new();
         extern "C" fn remove() {
             if let Some(root) = ROOT.get() {
@@ -222,5 +228,12 @@ mod tests {
         );
         assert!(crate::config_path(None).0.starts_with(std::env::temp_dir()));
         assert!(crate::data_directory().starts_with(std::env::temp_dir()));
+        // What the process removes as it ends holds its sockets too.
+        let root = std::path::PathBuf::from(var_os("HOME").unwrap());
+        assert_eq!(
+            of_test_process("loopback").parent(),
+            root.parent(),
+            "a folder outside the ones removed"
+        );
     }
 }

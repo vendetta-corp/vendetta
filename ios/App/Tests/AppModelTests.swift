@@ -1204,19 +1204,23 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(draw(), 0, "rows, headers, menus, swipes, Stop and starts come with the chats' models")
         XCTAssertEqual(draw(), 0)
         // Their clocks tick: a start is worded again every 2 s, and Stop counts each second, on a chat
-        // told only now to stop, as it counts for 10 s.
+        // told only now to stop, as it counts for 10 s; from 5 s on, so what the frame brought settles first.
         let stopping = MockSocket.stubborn
-        MockSocket.stoppingSince[stopping] = (Date().timeIntervalSince1970 * 1000).rounded()
+        MockSocket.stoppingSince[stopping] = (Date().timeIntervalSince1970 * 1000).rounded() + 5000
         let told = try XCTUnwrap(MockSocket().snapshot()["topics"].array?.first { $0["id"].string == stopping })
         model.change { $0.applying(["type": "topic", "seq": .number(Double($0.seq + 1)), "topic": told]).changes }
         let counts = await wait { model.feed(stopping).menu.stop?.phase == "stopping" }
         XCTAssertTrue(counts, "the frame reached the chat")
         try await settle(4)
-        let shown = model.feed(stopping).menu.stop?.label
+        // Three changes take 2 s at least. Awaited: a run loop run here would keep the main actor from counting.
+        var labels = Set<String?>()
         let before = KitCalls.count
-        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        let counted = await wait {
+            labels.insert(model.feed(stopping).menu.stop?.label)
+            return labels.count > 3
+        }
         XCTAssertEqual(KitCalls.count - before, 0, "ticking asked the kit: \(KitCalls.since(before))")
-        XCTAssertNotEqual(model.feed(stopping).menu.stop?.label, shown, "Stop counted meanwhile")
+        XCTAssertTrue(counted, "Stop counted meanwhile: \(labels)")
         // A row's menu is the kit's, as its chat's model holds it, its member's sections per manager.
         let lead = try XCTUnwrap(topics.first { $0.id == "t-lead" })
         XCTAssertEqual(model.feed(lead.id).menu.sections(under: nil), ChatAction.items(for: lead, voice: model.listing.transcription, voiceMode: model.voiceModeOn, unread: model.hasUnread(chats: [lead.id]), pinned: model.pins.pinned(agent: lead.id)))
@@ -2317,9 +2321,9 @@ final class AppModelTests: XCTestCase {
             MockSocket.startScale = nil
             MockSocket.startScenario = nil
         }
-        // It stays at the terminal's question until this test answers it.
-        MockSocket.startScale = 0.5
-        MockSocket.startScenario = "needs_you"
+        // Each phase holds until the test plays the next.
+        MockSocket.startScale = 0.05
+        MockSocket.startScenario = "starting"
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
@@ -2342,6 +2346,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(queued)
         XCTAssertFalse(model.state.messages[id]?.contains { $0.text == "Also check the docs" } ?? true, "no failed copy is left")
         // It needs the owner in its terminal, then becomes ready, the message read.
+        try XCTUnwrap(MockSocket.live).playStart(id, MockSocket.steps("needs_you", manager: false))
         let asked = await wait { model.state.topics[id]?.startView()?.phase == "needs_you" }
         XCTAssertTrue(asked)
         XCTAssertEqual(model.state.topics[id]?.startView()?.detail, MockSocket.trustReason)
@@ -2356,7 +2361,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(again)
         XCTAssertFalse(model.state.messages[id]?.contains { $0.text.contains("/read") || $0.text.hasPrefix(AppModel.terminalPrefix) } ?? false)
         model.inspection = nil
-        MockSocket.live?.playStart(id, [MockSocket.StartStep(after: 0, phase: "ready")])
+        try XCTUnwrap(MockSocket.live).playStart(id, [MockSocket.StartStep(after: 0, phase: "ready")])
+        MockSocket.startScale = 60  // Its first turn outlasts the test.
         let ready = await wait(10) { model.state.topics[id]?.start == nil && model.state.topics[id]?.state == .running }
         XCTAssertTrue(ready)
         let taken = await wait { model.state.messages[id]?.first { $0.from == .owner }?.receipt == .read }
@@ -2370,8 +2376,9 @@ final class AppModelTests: XCTestCase {
             MockSocket.startScale = nil
             MockSocket.startScenario = nil
         }
+        // Each phase holds until the test plays the next.
         MockSocket.startScale = 0.05
-        MockSocket.startScenario = "failed"
+        MockSocket.startScenario = "starting"
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
@@ -2389,6 +2396,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(waits)
         XCTAssertGreaterThan(Self.drawn(WorkEdge(topic: id).environment(model)).height, alone + 30)
         XCTAssertGreaterThan(Self.drawn(WorkEdge(topic: id, alone: true).environment(model)).height, alone + 30)
+        try XCTUnwrap(MockSocket.live).playStart(id, MockSocket.steps("failed", manager: false))
         let failed = await wait { model.state.topics[id]?.startView()?.failed == true }
         XCTAssertTrue(failed)
         let view = try XCTUnwrap(model.state.topics[id]?.startView())
@@ -2397,9 +2405,12 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(view.retry)
         XCTAssertEqual(model.state.topics[id]?.state, .exited)
         XCTAssertEqual(model.state.messages[id]?.first { $0.from == .owner }?.receipt, .waiting, "it waits for the retry")
+        MockSocket.startScale = 60
         await model.retryStart(topic: id)
         XCTAssertNil(model.toast)
         XCTAssertEqual(model.state.topics[id]?.startView()?.phase, "launching")
+        MockSocket.startScale = 0.05
+        try XCTUnwrap(MockSocket.live).playStart(id, MockSocket.steps("retried", manager: false))
         let ready = await wait(10) { model.state.topics[id]?.start == nil }
         XCTAssertTrue(ready)
         // The queue goes after its first turn.
@@ -3193,6 +3204,57 @@ final class AppModelTests: XCTestCase {
         let entry = await model.delete([AgentDeletion(entry: tesla)])
         XCTAssertTrue(entry)
         XCTAssertFalse(model.history.contains { $0.id == "h-4" })
+    }
+
+    /// A deleted agent's turn may go on in another terminal: the toast says why, as Restart's does.
+    func testDeleteSaysWhenItsTurnGoesOn() async throws {
+        let seeded = (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics)
+        defer {
+            (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics) = seeded
+            MockSocket.continues = [:]
+        }
+        MockSocket.continues = ["t-audit": "Its turn may go on.", "t-tax": "Its turn may go on."]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshHistory()
+        let deleted = await model.delete([.chat("t-audit", title: "Audit")])
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(model.toast?.text, "Deleted Audit. Its turn may go on.")
+        XCTAssertEqual(model.toast?.isWarning, true)
+        XCTAssertEqual(model.toast?.isError, false)
+        // Among several, the chat whose turn goes on is named.
+        let tesla = try XCTUnwrap(model.history.first { $0.id == "h-4" })
+        let several = await model.delete([.chat("t-tax", title: "Tax rules"), AgentDeletion(entry: tesla)])
+        XCTAssertTrue(several)
+        XCTAssertEqual(model.toast?.text, "Deleted 2 chats. Tax rules: Its turn may go on.")
+        XCTAssertEqual(model.toast?.isWarning, true)
+    }
+
+    /// A partly refused deletion keeps the error's colour, and stays as long as a warning when it
+    /// says whose turn goes on; one without a reason goes as soon as any error.
+    func testARefusalWithAReasonStaysAsLongAsAWarning() async throws {
+        let seeded = (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics)
+        defer {
+            (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics) = seeded
+            MockSocket.continues = [:]
+        }
+        let warning = AppModel.Toast(text: "", isWarning: true).shownFor
+        let error = AppModel.Toast(text: "", isError: true).shownFor
+        XCTAssertGreaterThan(warning, error)
+        MockSocket.continues = ["t-tax": "Its turn may go on."]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let refused = await model.delete([.chat("t-notes", title: "Release notes")])
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.shownFor, error)
+        let several = await model.delete([.chat("t-tax", title: "Tax rules"), .chat("t-notes", title: "Release notes")])
+        XCTAssertFalse(several)
+        XCTAssertEqual(model.toast?.text.hasSuffix(" Tax rules: Its turn may go on."), true, model.toast?.text ?? "")
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.shownFor, warning)
     }
 
     func testAMemberOfSeveralManagersShowsBeneathEachAndTheyChange() async throws {

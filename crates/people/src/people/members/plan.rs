@@ -102,7 +102,7 @@ pub(super) struct Seen {
 /// The template units of people's workers: what the admin's user manager
 /// runs for each person.
 pub(super) fn unit_texts() -> Result<Vec<(String, String)>> {
-    let exe = std::env::current_exe()?;
+    let exe = crate::people::sandboxes::cli::installed_exe()?;
     let exe = exe.display();
     let path =
         vendetta_instance::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());

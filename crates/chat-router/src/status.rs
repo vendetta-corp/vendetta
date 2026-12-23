@@ -399,8 +399,14 @@ impl Router {
                     Pending::Interrupt { .. } => {
                         "An interrupt is unconfirmed. It will not be repeated automatically."
                     }
-                    Pending::Terminate { .. } | Pending::DeleteTopic { .. } => {
-                        "Shutdown or channel deletion is unconfirmed. No automatic retry is allowed."
+                    Pending::Terminate { delete: true, .. } => {
+                        "The agent is still stopping. This channel is deleted once it has exited."
+                    }
+                    Pending::Terminate { .. } => {
+                        "The agent is still stopping. Messages sent here meanwhile wait."
+                    }
+                    Pending::DeleteTopic { .. } => {
+                        "Channel deletion is unconfirmed. No automatic retry is allowed."
                     }
                     Pending::Reply { .. } => {
                         "A reply delivery is unconfirmed. It will not be repeated automatically."

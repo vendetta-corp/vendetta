@@ -424,11 +424,10 @@ impl Happened<'_> {
     }
 }
 
-/// The members an exited manager leaves in its team.
-fn members_left(happened: &Happened) -> usize {
+/// The members an exited manager leaves in its team, saved under any of `keys`.
+pub(super) fn members_left(keys: &[String]) -> usize {
     let teams = vendetta_agents::agents::teams::current();
-    [&happened.key, &happened.process]
-        .iter()
+    keys.iter()
         .map(|key| teams.members(key).len())
         .max()
         .unwrap_or(0)
@@ -527,23 +526,20 @@ impl Router<'_> {
             );
         }
         let mutes = vendetta_agents::agents::mutes::current();
-        let mut muted = happened.muted
-            || vendetta_agents::agents::mutes::muted(&mutes, &happened.key, &happened.process);
+        let keys = vendetta_agents::agents::joining::keys(&happened.key, &happened.process);
+        let mut muted = happened.muted || keys.iter().any(|key| mutes.contains(key));
         let mut managers: Vec<String> = if muted {
             let teams = vendetta_agents::agents::teams::current();
-            let mut managers = teams.managers_of(&happened.key);
-            if managers.is_empty() {
-                managers = teams.managers_of(&happened.process);
-            }
+            let managers = teams.managers_of_any(&keys);
             managers.into_iter().map(str::to_owned).collect()
         } else {
             Vec::new()
         };
         // A group's turn is the owner's own talk with it: what it would have told
         // its managers, they hear of it instead.
-        let group = !exited
-            && (happened.group
-                || relay::group_turn(&happened.key, chrono::Utc::now().timestamp_millis()));
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let group =
+            !exited && (happened.group || keys.iter().any(|key| relay::group_turn(key, now_ms)));
         if group && !managers.is_empty() {
             managers.clear();
             muted = false;
@@ -560,10 +556,9 @@ impl Router<'_> {
         let devices = vendetta_agents::agents::command_feed::devices() > 0;
         let scope = (activity.is_some() || devices).then(|| {
             let teams = vendetta_agents::agents::teams::current();
-            let keys = [happened.key.as_str(), happened.process.as_str()];
             vendetta_agents::agents::command_feed::Scope {
                 master,
-                member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
+                member: !teams.managers_of_any(&keys).is_empty(),
                 manager: keys.iter().any(|key| teams.is_manager(key)),
                 muted,
             }
@@ -574,15 +569,11 @@ impl Router<'_> {
         });
         // A manager's reply to a team update alerts nobody unless it flagged it.
         let quiet = happened.activity == Activity::Completed
-            && (happened.quiet
-                || vendetta_agents::agents::relay::quiet(
-                    &happened.key,
-                    chrono::Utc::now().timestamp_millis(),
-                ));
+            && (happened.quiet || keys.iter().any(|key| relay::quiet(key, now_ms)));
         // A manager that exits with members left, in no team itself, tells
         // the owner: nobody else hears of them now.
         if exited && manager.is_none() && !muted && !master {
-            let left = members_left(&happened);
+            let left = members_left(&keys);
             if left > 0 {
                 self.alert_owner(manager_left(&happened, left, self.settings), awaiting);
             }
@@ -729,7 +720,7 @@ impl Router<'_> {
                         background: happened.background,
                         hold,
                         superseded: 0,
-                        members_left: if exited { members_left(&happened) } else { 0 },
+                        members_left: if exited { members_left(&keys) } else { 0 },
                         fallback: alert,
                     };
                     if let Some(alert) = relay.relay(event) {

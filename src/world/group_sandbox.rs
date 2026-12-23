@@ -116,8 +116,9 @@ fn a_sandbox_is_a_place_whose_agents_take_turns_inside_until_it_is_made_again() 
         },
         turn: turn(n),
         conversation: joined.conversation.clone(),
-        text: prompt(n, "How far?"),
+        text: Some(prompt(n, "How far?")),
         files: Vec::new(),
+        resume: None,
     };
     let taken = ask(&host.worker, &start(key, 1, &place));
     assert!(taken.taken, "{taken:?}");
