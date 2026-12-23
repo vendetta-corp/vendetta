@@ -56,8 +56,8 @@ impl Link for Stand {
         view.question = self.question.lock().unwrap().clone();
         Ok(view)
     }
-    fn prompt(&self, agent: &Agent, text: &str) -> Result<()> {
-        self.record("prompt", json!({"id": agent.id, "text": text}));
+    fn prompt(&self, id: &str, text: &str) -> Result<()> {
+        self.record("prompt", json!({"id": id, "text": text}));
         match self.refuse_prompt.lock().unwrap().clone() {
             Some(why) => Err(anyhow!(why)),
             None => Ok(()),
@@ -70,10 +70,10 @@ impl Link for Stand {
     fn question(&self, _id: &str) -> Result<Option<Asked>> {
         Ok(self.question.lock().unwrap().clone())
     }
-    fn answer(&self, agent: &Agent, question: &str, answers: Value) -> Result<()> {
+    fn answer(&self, id: &str, question: &str, answers: Value) -> Result<()> {
         self.record(
             "answer",
-            json!({"id": agent.id, "question": question, "answers": answers}),
+            json!({"id": id, "question": question, "answers": answers}),
         );
         Ok(())
     }
