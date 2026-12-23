@@ -164,6 +164,9 @@
 
 .menu-layer {
   position: fixed;
+  /* Its own width wherever it opens, never squeezed by the screen's edge: it is measured there, then moved in. */
+  width: max-content;
+  max-width: calc(100vw - 16px);
   z-index: var(--z-menu);
   display: flex;
   align-items: flex-start;
