@@ -38,7 +38,7 @@ try {
     localStorage.setItem("vendetta.simple", "false");
   }, [server, token]);
   await page.reload();
-  await page.locator(".link-dot.link-online").first().waitFor({ state: "attached", timeout: LINK_MS });
+  await page.locator('[data-link="online"]').first().waitFor({ state: "attached", timeout: LINK_MS });
   const sidebar = page.locator("nav.sidebar");
   await sidebar.locator("section.group").first().waitFor({ timeout: LINK_MS });
   if (action === "start") {
