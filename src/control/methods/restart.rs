@@ -38,7 +38,14 @@ impl Control {
     /// Why an agent that was not reached was not restarted: gone only once
     /// its process is proven to have ended.
     fn unreached(&self, id: &str) -> Restarted {
-        refused(id, if self.ended(id) { GONE } else { UNAVAILABLE })
+        refused(
+            id,
+            if self.agent_ended(id) {
+                GONE
+            } else {
+                UNAVAILABLE
+            },
+        )
     }
 
     /// Restarts agent `id`; with `force` mid-turn or with a question open.

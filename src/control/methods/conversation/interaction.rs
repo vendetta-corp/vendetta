@@ -227,7 +227,7 @@ pub(super) fn answer_agent_approval(
 
 /// Why an agent that was not reached was not answered.
 fn unreached(control: &Control, id: &str) -> &'static str {
-    if control.ended(id) {
+    if control.agent_ended(id) {
         "exited"
     } else {
         "unreachable"

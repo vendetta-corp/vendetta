@@ -2,8 +2,8 @@
 
 use super::{
     Agent, Arc, Context, Control, Duration, Identity, Input, InputBlockReason, Pane, Path, PathBuf,
-    Result, State, Terminal, ancestors, discovery, ensure, fs, history, io, process_gone,
-    process_key, recent_read, serialized_key,
+    Result, State, Terminal, ancestors, discovery, ensure, fs, history, io, process_key,
+    recent_read, serialized_key,
 };
 use serde_json::{Value, json};
 use vendetta_agents::agents::stopping;
@@ -52,14 +52,6 @@ fn unread(id: &str, pid: u32, start: &str, error: anyhow::Error) -> InputBlockRe
 }
 
 impl Control {
-    /// Whether the process the handle `id` names is proven to have ended: one
-    /// this connection does not know, or cannot reach now, may still run.
-    pub(super) fn ended(&self, id: &str) -> bool {
-        self.identity_keys(id)
-            .and_then(|(_, process)| process_gone(&process))
-            .is_ok_and(|(gone, _)| gone)
-    }
-
     pub(super) fn controllable(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         self.controllable_scan(id)
             .map(|(pane, agent, _)| (pane, agent))
@@ -453,7 +445,7 @@ impl Control {
             reason: Some(reason.to_owned()),
         };
         let unreached = |control: &Self| {
-            rejected(if control.ended(id) {
+            rejected(if control.agent_ended(id) {
                 "It is no longer running; nothing was force stopped."
             } else {
                 "unavailable: It can't be reached now; nothing was force stopped."
