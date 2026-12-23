@@ -1,4 +1,5 @@
 // Reading markers, pagination, foreground/idle presence, badges, notifications, alerts, web push, and toasts.
+import type { AgentToast } from "../../kit/agentToasts";
 import { type AlertSound } from "../../kit/alerts";
 import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
@@ -322,12 +323,17 @@ export class PresenceSlice {
   }
 
   showToast(this: AppStore, text: string, error = false) {
-    this.toastFor({ id: nextToastId(), text, error }, 2800);
+    this.showSaid({ text, tone: error ? "error" : "done", stays: false });
   }
 
   /** Something that worked, but not wholly, such as a manager that did not get its brief; it stays longer. */
   showWarning(this: AppStore, text: string) {
-    this.toastFor({ id: nextToastId(), text, error: false, warning: true }, 9000);
+    this.showSaid({ text, tone: "warning", stays: true });
+  }
+
+  /** A toast in the kit's words, tone and time. */
+  showSaid(this: AppStore, { text, tone, stays }: AgentToast) {
+    this.toastFor({ id: nextToastId(), text, error: tone === "error", ...(tone === "warning" && { warning: true }) }, stays ? 9000 : 2800);
   }
 
   toastFor(this: AppStore, toast: Toast, ms: number) {

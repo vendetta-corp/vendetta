@@ -4,7 +4,7 @@ and test files, Python under tests/, TS/JS test and e2e files) must not wait a f
 (`thread::sleep`, tokio's `sleep`, `time.sleep`, `waitForTimeout`, a `setTimeout` promise). A
 sleep inside a loop that checks a condition each step (a `while`, or a loop that breaks or returns)
 is polling, which is fine. A justified one carries `sleep-ok: WHY` on its line or the line above.
-Reads git alone; builds nothing.
+It does not see a sleep behind a helper of another name. Reads git alone; builds nothing.
 
 Run: python3 tests/sleeps.py [--base REV]   (default: the merge base with main)
 """

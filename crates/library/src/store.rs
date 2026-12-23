@@ -267,7 +267,9 @@ mod tests {
             files.sort_by(|a, b| a.path.cmp(&b.path));
             files
         });
-        assert!(std::fs::write(path.join("SKILL.md"), "x").is_err() || std::process::id() == 0);
+        // Root writes whatever the mode says.
+        let root = unsafe { libc::geteuid() } == 0;
+        assert!(root || std::fs::write(path.join("SKILL.md"), "x").is_err());
     }
 
     #[test]

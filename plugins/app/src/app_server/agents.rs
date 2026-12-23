@@ -319,7 +319,12 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
         bail!("{reason}. Nothing was deleted.");
     }
     ensure!(reply["deleted"] == true, "Invalid deletion receipt");
-    Ok(json!({"conversation_key": reply["agent"]}))
+    let mut deleted = json!({"conversation_key": reply["agent"]});
+    // Why what it was doing goes on without it.
+    if reply["continues"].is_string() {
+        deleted["continues"] = reply["continues"].clone();
+    }
+    Ok(deleted)
 }
 
 /// A new agent's first message, checked: its caption, its photos (also in

@@ -14,7 +14,7 @@ These rules are the owner's: change them only when asked.
   back (the coordinator first) if any fails its health check: one link protocol, never version skew.
 - Updates default to `notify`.
 - `integrations/binaries.txt` is the one list of what an install holds: install.sh installs from
-  it and a release packs it.
+  it and a release packs it. A binary taken off it gets a `gone NAME` line, so an install removes it.
 - An update places each unit by temp and rename and restarts only what ran before.
 - Sandboxes follow a healthy update through `vendetta sandbox update-all` alone, never code of
   the update's. A sandbox failure never rolls the update back; a sandbox on the old image reads `outdated`.

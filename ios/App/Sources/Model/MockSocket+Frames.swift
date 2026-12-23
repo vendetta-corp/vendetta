@@ -508,7 +508,9 @@ extension MockSocket {
                     for (manager, members) in Self.teams { Self.teams[manager] = members.filter { $0 != chat } }
                     event(["type": "topic_deleted", "topic": .string(chat)])
                 }
-                value = ["conversation_key": .string(key)]
+                var gone: [String: JSON] = ["conversation_key": .string(key)]
+                if let why = Self.continues[topic ?? key] { gone["continues"] = .string(why) }
+                value = .object(gone)
             case "create", "assign", "release", "managers":
                 team(frame)
                 return

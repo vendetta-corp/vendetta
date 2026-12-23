@@ -14,6 +14,7 @@ pub fn label(pending: &Pending) -> &'static str {
         Pending::Resume { .. } => "conversation resume",
         Pending::ConversationReset { .. } => "conversation reset",
         Pending::Interrupt { .. } => "interrupt",
+        Pending::Terminate { delete: true, .. } => "chat deletion",
         Pending::Terminate { .. } => "stop",
         Pending::DeleteTopic { .. } => "topic deletion",
         Pending::Close | Pending::Reopen => "archive change",

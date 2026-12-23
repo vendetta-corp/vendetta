@@ -152,7 +152,6 @@ function listPage(): { title: string; root: string; nodes: Record<string, J> } {
 }
 
 function itemPageOf(i: Item): { title: string; root: string; nodes: Record<string, J> } {
-  const project = PROJECTS[i.path];
   const meta = [`Opened by ${i.author}`, ...(i.assignees.length ? [`assigned to ${i.assignees.join(", ")}`] : []), ...(i.labels.length ? [i.labels.join(", ")] : [])];
   const draft = draftOf(i);
   return {
