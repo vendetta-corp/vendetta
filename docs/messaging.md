@@ -197,7 +197,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   A card already shown stays until the terminal shows its dialog closed. In omp and OpenCode your
   messages go past anything open in their terminal; only a slash command waits behind one of
   their selectors or dialogs, on a card with its text, Dismiss (Esc), and Leave it, and
-  messages you send after it wait behind it. If Vendetta cannot check the dialog while something
+  messages you send after it wait behind it. OpenCode 2's start screen with text in it refuses
+  your message, and the chat says so: send or clear the text there, then send again. If Vendetta cannot check the dialog while something
   waits, the chat says so once: cancel the message in the apps, or send `/stop`. Other MCP forms, such as one of
   several fields or a number, and Claude outside tmux and Kitty get a message instead,
   "Claude is asking in its terminal:", with the question and its choices; answer it there.
