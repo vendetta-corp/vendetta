@@ -22,6 +22,16 @@ side() { # side N NAME...: those checks at once, N times each
 case $1 in
   slow) slow=$(python3 -c "import re; t=open('.config/nextest.toml').read(); print(' + '.join(re.findall(r'\(binary_id\(=\S+?\) & test\(=\S+?\)\)', t)))")
     cargo nextest run --locked -p vendetta -p vendetta-agents -p vendetta-app -p vendetta-chat-router -p vendetta-claude-proxy -p vendetta-discord -p vendetta-harness -p vendetta-harness-claude -p vendetta-people -p vendetta-socket-proxy -p vendetta-telegram -p vendetta-tools -p vendetta-transcription -p vendetta-voice -E "$slow" --stress-count 3 --no-fail-fast ;;
+  mac)
+    mkdir -p /private/tmp/w; export TMPDIR=/private/tmp/w; ulimit -n 10240
+    cargo test --locked -p vendetta --no-run || exit 1
+    export VENDETTA_WORLD_TRACE=1
+    (for i in $(seq 60); do sleep 5; for s in $(find /private/tmp/w /private/tmp -maxdepth 6 -type s -name '*tmux*' 2>/dev/null | sort -u); do
+      tmux -S "$s" list-panes -a -F "$s #{pane_id} #{pane_pid} #{pane_current_command} #{pane_dead}" 2>/dev/null; tmux -S "$s" capture-pane -p 2>/dev/null | head -20; done
+      ps -axo pid,ppid,stat,comm | grep -i fixture | grep -v grep; echo "== $i"; done) > /tmp/mac-watch.log 2>&1 &
+    watch=$!
+    cargo test --locked -p vendetta -- --exact world::tests::the_worker_launches_fixture_agents_in_its_tmux_server --nocapture; rc=$?
+    kill $watch; echo "=== watch"; head -c 30000 /tmp/mac-watch.log; exit $rc ;;
   quar1) side 6 app_media coordinator_apps claude_slash tmux_control ;;
   quar2) side 6 project_file project_file_idle tmux_chats tmux_telegram_lifecycle ;;
   world) cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
