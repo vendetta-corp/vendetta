@@ -1,12 +1,15 @@
 # The project sandbox image (docs/sandboxes.md) and its VM images, guest and host
-# (docs/dev/plans/vms.md), built from each push to main that changes what they hold and
-# published to ghcr.io/vendetta-corp as the one tag :latest each, labeled with the commit and
-# its sources' hash (integrations/sandbox/sources.sh). It uses the run's own token alone. The build
-# cache is the tag :buildcache beside it: in the repository's Actions cache (10 GB) it would push out ci.yml's.
+# (docs/dev/plans/vms.md), built from each push to main that changes what they hold and from each
+# release tag, and published to ghcr.io/vendetta-corp under the hash of their sources
+# (integrations/sandbox/sources.sh), labeled with the commit: an install pulls its own commit's, so
+# no run cancels another. They stay for 14 days; a release's, tagged with its version too, for good.
+# It uses the run's own token alone. The build cache is the tag :buildcache beside them: in the
+# repository's Actions cache (10 GB) it would push out ci.yml's.
 name: sandbox-image
 on:
   push:
     branches: [main]
+    tags: ["v*"] # paths do not count for these
     # integrations/sandbox/sources.sh's paths, and the build's own files.
     paths:
       - src/**
@@ -34,59 +37,82 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A release pushes main and its tag together: the second run waits, then finds the images there.
 concurrency:
-  group: sandbox-image
-  cancel-in-progress: true
+  group: sandbox-image-${{ github.sha }}
 env:
   REGISTRY: ghcr.io/vendetta-corp
+  IMAGES: vendetta-sandbox vendetta-sandbox-guest vendetta-sandbox-host
+defaults:
+  run:
+    shell: bash
 jobs:
+  # One job, one builder: the programs are compiled once for the three images.
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: sandbox
-            image: vendetta-sandbox
-          - target: guest
-            image: vendetta-sandbox-guest
-          - target: host
-            image: vendetta-sandbox-host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Sources
-        id: sources
-        run: echo "hash=$(sh integrations/sandbox/sources.sh)" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: integrations/sandbox/Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64
-          build-args: |
-            REVISION=${{ github.sha }}
-            SOURCES=${{ steps.sources.outputs.hash }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ matrix.image }}:buildcache
-          # One manifest, not an index: the step below would delete an index's untagged parts.
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ matrix.image }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
-          push: true
-          provenance: false
-          tags: ${{ env.REGISTRY }}/${{ matrix.image }}:latest
-      # Each image keeps :latest and :buildcache alone.
-      - uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
-        with:
-          package-name: ${{ matrix.image }}
-          package-type: container
-          delete-only-untagged-versions: "true"
+      - name: Sources, and whether their images are there already
+        id: sources
+        run: |
+          hash=$(sh integrations/sandbox/sources.sh)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          for image in $IMAGES; do
+            docker manifest inspect "$REGISTRY/$image:$hash" > /dev/null || { echo "build=true" >> "$GITHUB_OUTPUT"; break; }
+          done
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.sources.outputs.build
+      - name: Build and publish
+        if: steps.sources.outputs.build
+        env:
+          HASH: ${{ steps.sources.outputs.hash }}
+        run: |
+          for image in $IMAGES; do
+            target=${image#vendetta-sandbox}
+            target=${target#-}
+            # The cache holds the image's own layers, not the compile, which every commit changes.
+            # One manifest, not an index: the last step would delete an index's untagged parts.
+            docker buildx build --file integrations/sandbox/Dockerfile --target "${target:-sandbox}" \
+              --platform linux/amd64 --provenance=false \
+              --build-arg "REVISION=$GITHUB_SHA" --build-arg "SOURCES=$HASH" \
+              --cache-from "type=registry,ref=$REGISTRY/$image:buildcache" \
+              --cache-to "type=registry,ref=$REGISTRY/$image:buildcache,mode=min,image-manifest=true,oci-mediatypes=true" \
+              --tag "$REGISTRY/$image:$HASH" --push .
+          done
+      # A copy of the manifest, not an index of it: the version keeps both tags.
+      - name: Name a release's images
+        if: github.ref_type == 'tag'
+        env:
+          HASH: ${{ steps.sources.outputs.hash }}
+        run: |
+          for image in $IMAGES; do
+            docker buildx imagetools create --prefer-index=false --tag "$REGISTRY/$image:$GITHUB_REF_NAME" "$REGISTRY/$image:$HASH"
+          done
+      - name: Remove images older than 14 days, but releases'
+        if: steps.sources.outputs.build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A version without a tag, such as a build cache just replaced, may still be read: a day more.
+          for image in $IMAGES; do
+            versions="/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/$image/versions"
+            gh api --paginate "$versions?per_page=100" \
+                --jq '.[] | ((now - (.updated_at | fromdate)) / 86400) as $days | .metadata.container.tags as $tags
+                  | select(if $tags == [] then $days > 1
+                      else $days > 14 and all($tags[]; . != "buildcache" and (startswith("v") | not)) end) | .id' > old
+            while read -r id; do
+              # Another run may have removed it meanwhile.
+              gh api -X DELETE "$versions/$id" 2> error || grep -q "HTTP 404" error || { cat error; exit 1; }
+            done < old
+          done

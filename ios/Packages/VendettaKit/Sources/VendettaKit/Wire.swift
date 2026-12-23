@@ -512,7 +512,7 @@ public enum WireSecretScope: String, Codable, Equatable, Sendable {
 	case once
 	/// Every agent of its project, for the time its choice's label names.
 	case project
-	/// Every agent of its project, until the owner removes it in Settings.
+	/// Every agent of its project, until the owner removes it from the allow list.
 	case always
 }
 

@@ -1,7 +1,7 @@
 ---
 title: "Voice"
 description: "The speech plugin transcribes voice notes and dictation and reads replies aloud."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -47,8 +47,8 @@ keeps audio or transcripts; dictation keeps a recording only until its text is d
 
 A [person](/running/people/) with Voice on their Sharing list whose own speech plugin lacks
 transcription or narration, or who runs none, uses yours, through your worker over its link to yours: your keys and tokens
-never leave your account. A new person has it; turn it off on their Sharing list in the
-apps, or with `vendetta share NAME --voice --off`. Their own
+never leave your account. A new person has it; turn it off
+with `vendetta share NAME --voice --off`. Their own
 `[plugins.speech]` transcription or narration, if they set one, wins. Their voice notes
 are transcribed by your service, and replies are read aloud in your narration voice,
 piece by piece. A [rewrite for listening](#reading-aloud) is their app plugin's own

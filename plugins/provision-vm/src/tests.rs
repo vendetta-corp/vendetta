@@ -543,6 +543,7 @@ fn a_vms_passt_keeps_it_off_this_hosts_loopback_unless_it_is_a_host_reaching_its
         "{exec}"
     );
     assert!(exec.contains("\"--no-map-gw\""), "{exec}");
+    assert!(!exec.contains("--map-host-loopback"), "{exec}");
     assert!(
         exec.ends_with(&format!("\"{}\"", net::socket("sandbox").display())),
         "{exec}"
@@ -550,7 +551,10 @@ fn a_vms_passt_keeps_it_off_this_hosts_loopback_unless_it_is_a_host_reaching_its
     assert!(text.contains("UMask=0077"), "{text}");
     net::start(passt, "host", true).unwrap();
     let host = std::fs::read_to_string(units.join("vendetta-vm-net@host.service")).unwrap();
-    assert!(!host.contains("--no-map-gw"), "{host}");
+    assert!(
+        host.contains("\"--map-host-loopback\" \"169.254.86.1\""),
+        "{host}"
+    );
     let log = std::fs::read_to_string(dir.path().join("systemctl.log")).unwrap();
     assert!(
         log.contains("--user enable vendetta-vm-net@sandbox.service"),
@@ -608,14 +612,14 @@ fn host_start_passes_its_coordinator_loopback_flag_even_for_legacy_records() {
     );
 
     let units = dir.path().join("units");
-    for (flag, expect_no_map_gw) in [(true, false), (false, true)] {
+    for flag in [true, false] {
         // `wait_ready` exits with timeout since no guest agent runs; network is already written.
         let _ = vms.host(HostRequest::Start {
             name: "lab".into(),
             host_loopback: flag,
         });
         let unit = std::fs::read_to_string(units.join("vendetta-vm-net@lab.service")).unwrap();
-        assert_eq!(unit.contains("--no-map-gw"), expect_no_map_gw, "{unit}");
+        assert_eq!(unit.contains("--map-host-loopback"), flag, "{unit}");
         assert_eq!(
             Record::read(&vms.layout, "lab")
                 .unwrap()

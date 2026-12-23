@@ -822,7 +822,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
                 .registry
                 .leave(&worker_id, &token)
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
-                .and_then(|()| coordinator.projects.drop_worker(&worker_id))
+                .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
             {
                 Ok(()) => Own::Left,
@@ -1131,9 +1131,18 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str) -> Result<()> {
         "No worker {id} is enrolled"
     );
     coordinator.leases.drop_worker(id)?;
-    coordinator.projects.drop_worker(id)?;
+    drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
+    Ok(())
+}
+
+/// Worker `id` is no place of any project any more: the others sync theirs,
+/// or they would go on offering it.
+fn drop_places(coordinator: &Coordinator, id: &str) -> Result<()> {
+    coordinator.projects.drop_worker(id)?;
+    let changed = vendetta_protocol::Event::Projects;
+    coordinator.router.event(id, changed);
     Ok(())
 }
 
