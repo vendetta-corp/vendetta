@@ -6,7 +6,7 @@ import { type Topic, startable } from "../../kit/models";
 import { type ChatAction as ShareAction } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store } from "../../model/store";
-import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
 import { AgentInfoWindow } from "./AgentInfo";
 
 export function ChatHeader({
@@ -71,6 +71,8 @@ export function ChatHeader({
     if (refocus) title.current?.focus({ preventScroll: true });
   }, []);
 
+  const failed = failedStart(info?.declared);
+
   return (
     <header className="chat__head">
       <div className={cx("chat__title", dimmed && "is-dimmed")} ref={block}>
@@ -87,8 +89,8 @@ export function ChatHeader({
                   </button>
                 </h1>
                 <ChatMarks topic={info} untitled />
-                {info.declared?.failed ? (
-                  <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={`Failed to start: ${info.declared.failed}`} />
+                {failed ? (
+                  <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={failed} />
                 ) : (
                   busy && <Spinner size={13} label={busy} className="chat__busy" />
                 )}

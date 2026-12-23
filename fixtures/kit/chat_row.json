@@ -44,7 +44,12 @@
     {
       "name": "a failed start warns",
       "facts": { "state": "exited", "failed": "crash_loop", "busy": { "deleting": true } },
-      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: crash_loop" }, "spoken": "Ended" }
+      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: kept exiting" }, "spoken": "Ended" }
+    },
+    {
+      "name": "a start not known to have worked warns in words too",
+      "facts": { "state": "exited", "failed": "start_uncertain" },
+      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: start uncertain" }, "spoken": "Ended" }
     },
     {
       "name": "deleting before stopping before restarting",

@@ -114,7 +114,7 @@ pub fn look(facts: &RowFacts) -> RowLook {
         Some(Mark::Start)
     } else if let Some(failed) = &facts.failed {
         Some(Mark::Failed {
-            label: format!("Failed to start: {failed}"),
+            label: format!("Failed to start: {}", crate::files::reason_label(failed)),
         })
     } else {
         let label = if busy.deleting {

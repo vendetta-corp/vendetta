@@ -332,8 +332,8 @@ final class ScreenRowTests: XCTestCase {
         defer { MockSocket.startFailed = seeded }
         MockSocket.startFailed = ["t-store"]
         let failed = await synced()
-        XCTAssertEqual(failed.feed("t-store").look.mark, .failed("Failed to start: crash_loop"))
-        XCTAssertEqual(failed.feed("t-store").headMark, .failed("Failed to start: crash_loop"))
+        XCTAssertEqual(failed.feed("t-store").look.mark, .failed("Failed to start: kept exiting"))
+        XCTAssertEqual(failed.feed("t-store").headMark, .failed("Failed to start: kept exiting"))
         XCTAssertGreaterThan(header(failed), header(started) + 10)
     }
 

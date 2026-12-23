@@ -3,7 +3,7 @@ import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop
 import { useState } from "react";
 import type { AgentSandbox, Avatar as ChatAvatar, SandboxState, Topic } from "../../kit/models";
 import type { Declared } from "../../kit/wire";
-import { DECLARED_LABEL } from "../../kit/projectFiles";
+import { DECLARED_LABEL, reasonText } from "../../kit/projectFiles";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import { useApp } from "../../model/store";
@@ -83,8 +83,12 @@ export function DeclaredMark({ declared, untitled }: Untitled & { declared?: Dec
 
 type Marked = Pick<Topic, "muted" | "declared" | "kept" | "ephemeral">;
 
+/** A declared agent's failed start and why, as its row's warning says it; none where it did not fail. */
+export const failedStart = (declared?: Declared): string | undefined => (declared?.failed ? `Failed to start: ${reasonText(declared.failed)}` : undefined);
+
 /** What a chat's marks mean, for a tooltip where something lies over them: each on a line of its own. */
 export const marksSay = (topic: Marked): string[] => [
+  ...(topic.declared?.failed ? [failedStart(topic.declared)!] : []),
   ...(topic.muted ? [MARK_SAYS.muted] : []),
   ...(topic.declared ? [MARK_SAYS.declared] : []),
   ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
