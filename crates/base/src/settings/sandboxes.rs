@@ -279,7 +279,7 @@ pub(crate) fn valid_prefix(prefix: &str) -> bool {
 }
 
 pub(crate) fn valid_image(image: &str) -> bool {
-    !image.is_empty()
+    image.starts_with(|first: char| first.is_ascii_alphanumeric())
         && image.len() <= 128
         && !image.contains(':')
         && image.bytes().all(|byte| {
@@ -288,7 +288,7 @@ pub(crate) fn valid_image(image: &str) -> bool {
 }
 
 /// An image name whose registry host may name a port (`host:5000/name`).
-pub(crate) fn valid_registry(registry: &str) -> bool {
+pub fn valid_registry(registry: &str) -> bool {
     let Some((host, name)) = registry.split_once('/') else {
         return false;
     };

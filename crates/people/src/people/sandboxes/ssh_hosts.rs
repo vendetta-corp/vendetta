@@ -12,6 +12,7 @@ use sha2::Digest;
 use std::{
     collections::HashSet,
     fs::File,
+    io::{Read, Write},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -32,6 +33,11 @@ pub(super) struct Ended {
 }
 
 impl Ended {
+    /// All it said, or its end.
+    pub(super) fn said(&self) -> &str {
+        &self.said
+    }
+
     pub(super) fn last(&self) -> &str {
         self.said.trim().lines().last().unwrap_or_default().trim()
     }
@@ -61,11 +67,50 @@ impl Ended {
 
 /// Runs `command` with these ends, killing its process group past `deadline`.
 pub(super) fn run(
+    command: Command,
+    stdin: Stdio,
+    stdout: Stdio,
+    deadline: Duration,
+    what: &str,
+) -> Result<Ended> {
+    run_with(command, stdin, stdout, deadline, what, false)
+}
+
+/// [`run`], what it says on stderr passed on as it comes: its progress.
+pub(super) fn run_told(
+    command: Command,
+    stdin: Stdio,
+    stdout: Stdio,
+    deadline: Duration,
+    what: &str,
+) -> Result<Ended> {
+    run_with(command, stdin, stdout, deadline, what, true)
+}
+
+/// A command's stderr, passed on to this one's when `told`.
+struct Said<R> {
+    from: R,
+    told: bool,
+}
+
+impl<R: Read> Read for Said<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.from.read(into)?;
+        if self.told {
+            // One nobody reads any more ends no command.
+            let _ = std::io::stderr().write_all(&into[..read]);
+        }
+        Ok(read)
+    }
+}
+
+fn run_with(
     mut command: Command,
     stdin: Stdio,
     stdout: Stdio,
     deadline: Duration,
     what: &str,
+    told: bool,
 ) -> Result<Ended> {
     let mut child = command
         .stdin(stdin)
@@ -75,8 +120,9 @@ pub(super) fn run(
         .spawn()
         .with_context(|| format!("{what}: starting"))?;
     let group = child.id() as libc::pid_t;
-    let mut stderr = child.stderr.take().context("No stderr")?;
+    let from = child.stderr.take().context("No stderr")?;
     let said = vendetta_instance::spawn(move || {
+        let mut stderr = Said { from, told };
         String::from_utf8_lossy(&vendetta_provision::tail(&mut stderr, 64 << 10)).into_owned()
     });
     let end = Instant::now() + deadline;
@@ -228,13 +274,13 @@ fn copy(local: &Runtime, remote: &Runtime, tag: &str, present: &HashSet<String>)
 }
 
 /// Copies `tag` from this host's runtime to `sandbox`'s host, unless it is
-/// there, and records the host's id of it.
+/// there, and records the host's id of it, which it returns.
 pub(crate) fn ensure_image(
     local: &Runtime,
     remote: &Runtime,
     sandbox: &Sandbox,
     tag: &str,
-) -> Result<()> {
+) -> Result<String> {
     let state = vendetta_protocol_rt::state_directory();
     let on_host = sandbox
         .on_host
@@ -242,7 +288,8 @@ pub(crate) fn ensure_image(
         .map(|(name, _)| name.as_str())
         .unwrap_or_default();
     if let Some(id) = remote.image_id(tag)? {
-        return record(&state, on_host, tag, &id);
+        record(&state, on_host, tag, &id)?;
+        return Ok(id);
     }
     // Layers the host holds under any image cross as empty files, found by
     // their files' names as the save streams by: one save, no reading first.
@@ -276,7 +323,8 @@ pub(crate) fn ensure_image(
     let id = remote
         .image_id(tag)?
         .with_context(|| format!("The host has no image {tag} after loading it"))?;
-    record(&state, on_host, tag, &id)
+    record(&state, on_host, tag, &id)?;
+    Ok(id)
 }
 
 /// The image's user owns its volumes: a host's sandbox runs in its runtime's

@@ -48,6 +48,7 @@ use project::set_size;
 
 use super::{
     Sandbox, Settings,
+    images::{self, Named, Via},
     provisioner::{Runtime, Status},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -356,24 +357,28 @@ impl Sandboxes {
         }
     }
 
-    /// Whether `container` runs the image last built: on a host, as the host
-    /// names its copy. A host that did not say is an error, never "another".
+    /// What `sandbox`'s runtime calls `built`: a host is asked, and one that
+    /// did not say is an error.
+    pub(crate) fn named(&self, sandbox: &Sandbox, built: &Built) -> Result<Named> {
+        if !sandbox.remote() {
+            return Ok(images::named(built, Via::Here));
+        }
+        let runtime = self.on(sandbox)?;
+        Ok(match runtime.pulls()? {
+            Some(repository) => images::named(built, Via::Registry(&repository)),
+            None => images::named(built, Via::Copy(runtime.image_id(&built.tag)?)),
+        })
+    }
+
+    /// Whether `container` runs the image last built, as its runtime names
+    /// it. A host that did not say is an error, never "another".
     pub(crate) fn runs_built(
         &self,
         sandbox: &Sandbox,
         container: &super::provisioner::Container,
         built: &Built,
     ) -> Result<bool> {
-        if !sandbox.remote() {
-            // The runtime's socket and its CLI may word one id with or
-            // without its digest's name.
-            let id = |id: &str| id.trim_start_matches("sha256:").to_owned();
-            return Ok(id(&container.image) == id(&built.id));
-        }
-        Ok(self
-            .on(sandbox)?
-            .image_id(&built.tag)?
-            .is_some_and(|id| super::ssh_hosts::same_image(&id, &container.image)))
+        Ok(self.named(sandbox, built)?.runs(&container.image))
     }
 
     /// The image new containers run, once it is known to exist.
@@ -389,13 +394,27 @@ impl Sandboxes {
         Ok(built)
     }
 
+    /// Pushes this install's image where `sandbox`'s host pulls it from, and
+    /// does nothing for any other host. It can take minutes and be refused, so
+    /// it comes while the sandbox is still in use.
+    pub(crate) fn pushed(&self, sandbox: &Sandbox) -> Result<()> {
+        if !sandbox.remote() || self.on(sandbox)?.pulls()?.is_none() {
+            return Ok(());
+        }
+        let images = self.images_for(sandbox)?;
+        let built = images.image()?;
+        let reference = self.named(sandbox, &built)?.run;
+        images::push(&self.state, &images.runtime, &built.tag, &reference)
+    }
+
     /// What `sandbox`'s container is made of, in place and checked before
     /// anything of an earlier one goes: its image where it runs, with room
     /// there for a container, its proxies' folders and instructions, and its
     /// volumes.
     fn ready(&self, sandbox: &Sandbox) -> Result<Ready> {
+        self.pushed(sandbox)?;
         let images = self.images_for(sandbox)?;
-        let image = images.image()?.tag;
+        let built = images.image()?;
         if super::is_vm(&sandbox.runtime) {
             super::container::runs_here(&self.settings, &sandbox.runtime)?;
         }
@@ -404,9 +423,13 @@ impl Sandboxes {
         sandbox.write_instructions(&self.settings.instructions)?;
         // A VM's OS disk is its project's size.
         let runtime = self.on(&sandbox)?.with_disk(sandbox.disk.as_deref());
-        if sandbox.remote() {
-            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &image)?;
-        }
+        let image = if sandbox.remote() && runtime.pulls()?.is_none() {
+            let copy =
+                super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &built.tag)?;
+            images::named(&built, Via::Copy(Some(copy))).run
+        } else {
+            self.named(&sandbox, &built)?.run
+        };
         runtime.prepare(&image, &sandbox.container)?;
         volumes_ready(self, &sandbox)?;
         make_mount_points(self, &sandbox, &image)?;

@@ -24,6 +24,9 @@ pub fn call(settings: &ssh::Settings, call: Call) -> Result<Value> {
         Request::BuildCommand { .. } => {
             bail!("A host's image is copied from this host's, never built there")
         }
+        Request::PushCommand { .. } => {
+            bail!("An image is pushed from this host, with its login, never from another")
+        }
         Request::ExecCommand { terminal, .. } => terminal.is_some(),
         _ => false,
     };

@@ -5,7 +5,7 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 ## Provisioners
 
 - Only `people::sandboxes::provisioner` in the core names Docker or Podman. The contract is `crates/provision` (docs/plugins.md, "Writing a provisioner").
-- `plugins/provision-fake` (`runtime = "fake"`) is tests only: bwrap namespaces over this host's read-only root. Only the `test-hooks` features take it, and only the itest build (`tests/fixtures/build.py`) enables them. Image, network, ownership, and limits are checked only on a real runtime.
+- `plugins/provision-fake` (`runtime = "fake"`) is tests only: bwrap namespaces over this host's read-only root. Only the `test-hooks` features take it, and only the itest build (`tests/fixtures/build.py`) enables them. Image, network, ownership, and limits are checked only on a real runtime. `VENDETTA_PROVISION_FAKE_PULLS` makes it one that pulls, from the folder `VENDETTA_PROVISION_FAKE_REGISTRY`.
 - `provision-ssh` writes nothing to `~/.ssh`: it uses the owner's agent and known hosts, its master connection in the runtime folder.
 
 ## Mounts and images
@@ -15,6 +15,8 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 - Three image families from one Dockerfile: `sandbox` (containers), `guest` (VM sandboxes), `host`, each with its own tags and registry suffix. Adding `guest`/`host` binaries must not change the sandbox image's files or tags.
 - Image currency is the install's, not the running worker's: a pulled image is judged by the installed `vendetta`'s sources, a person's build by the installed file's hash.
 - Where this host's home is the image's (`/home/agent`), clone and inbox land in the state volume; `make_mount_points` creates them as the image's user first, since the runtime would make them as root.
+
+- `images.rs` alone says what a sandbox's runtime calls this install's image. A host that `pulls` gets it by push, never `save`/`load`, before the sandbox reads `updating`: a refused push changes nothing. A `status` starts nothing there, so a stopped clone reads as not read.
 
 ## SSH hosts
 

@@ -33,6 +33,12 @@ use vendetta_provision::{
 /// `vendetta-provision-fake`.
 const ROOT_ENV: &str = "VENDETTA_PROVISION_FAKE_ROOT";
 const BWRAP: &str = "bwrap";
+/// The repository its images come from, for a host's runtime that pulls them;
+/// it is then asked about no image.
+const PULLS_ENV: &str = "VENDETTA_PROVISION_FAKE_PULLS";
+/// The folder that stands for every registry: `push` puts images in it. While
+/// it holds a file `refuses`, a push fails saying what that says.
+const REGISTRY_ENV: &str = "VENDETTA_PROVISION_FAKE_REGISTRY";
 /// Set, there is no room for one more container, as on a full disk.
 const FULL_ENV: &str = "VENDETTA_PROVISION_FAKE_FULL";
 
@@ -60,6 +66,7 @@ fn main() {
         }
         ["save", root, reference] => image::save(&Fake::at(root), reference),
         ["load", root] => image::load(&Fake::at(root)),
+        ["push", root, reference] => image::push(&Fake::at(root), reference),
         ["pause", root, name] => Fake::at(root).pause(name, true),
         ["unpause", root, name] => Fake::at(root).pause(name, false),
         ["pull", reference] => Err(anyhow::anyhow!(
@@ -80,8 +87,8 @@ pub struct Fake {
     pub root: PathBuf,
 }
 
-/// A container as created: its spec, the id of the image it runs, and the environment
-/// every process in it starts with.
+/// A container as created: its spec, the image it runs (its id, or the reference it was
+/// pulled by), and the environment every process in it starts with.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Made {
     spec: Spec,
@@ -152,6 +159,14 @@ impl Fake {
         }))
     }
 
+    /// The image `reference`, pulled first by a runtime that pulls.
+    fn image(&self, reference: &str) -> Result<image::Image> {
+        if let Some(repository) = pulls() {
+            image::pull(self, &repository, reference)?;
+        }
+        image::find(self, reference)?.with_context(|| format!("{reference}: image not known"))
+    }
+
     /// Fails where the disk is full, so nothing can be made.
     fn has_room(&self) -> Result<()> {
         ensure!(
@@ -169,8 +184,7 @@ impl Fake {
             "the container name {} is already in use",
             spec.name
         );
-        let image = image::find(self, &spec.image)?
-            .with_context(|| format!("{}: image not known", spec.image))?;
+        let image = self.image(&spec.image)?;
         let mut env = image.env.clone();
         env.extend(std::env::vars().filter(|(name, _)| name.starts_with("VENDETTA_TEST_")));
         env.push(("HOSTNAME".into(), spec.name.clone()));
@@ -182,7 +196,11 @@ impl Fake {
             fs::create_dir_all(folder.join(part))?;
         }
         let made = Made {
-            image: image.id.clone(),
+            // Pulled, it is known by its reference alone.
+            image: match pulls() {
+                Some(_) => spec.image.clone(),
+                None => image.id.clone(),
+            },
             spec,
             env: dedup(env),
         };
@@ -207,8 +225,7 @@ impl Fake {
         let made = self
             .made(name)?
             .with_context(|| format!("no such container: {name}"))?;
-        let image = image::find(self, &made.image)?
-            .with_context(|| format!("{}: image not known", made.image))?;
+        let image = self.image(&made.image)?;
         let folder = self.container(name);
         let mut command = Command::new(BWRAP);
         command.args(namespaces(Some(name)));
@@ -494,8 +511,7 @@ impl Fake {
             deadline,
         } = run;
         self.has_room()?;
-        let found =
-            image::find(self, image)?.with_context(|| format!("{image}: image not known"))?;
+        let found = self.image(image)?;
         let scratch = self.root.join("runs").join(std::process::id().to_string());
         for part in ["home", "tmp", "etc", "etc-work"] {
             fs::create_dir_all(scratch.join(part))?;
@@ -603,10 +619,37 @@ kill -KILL -1 2>/dev/null
 exit $code
 "#;
 
+fn pulls() -> Option<String> {
+    std::env::var(PULLS_ENV).ok()
+}
+
+/// Whether `request` is about images the runtime holds, which only the one
+/// that builds or loads them is asked.
+fn about_images(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Image { .. }
+            | Request::ImageLabel { .. }
+            | Request::ImageTag { .. }
+            | Request::ImageRemove { .. }
+            | Request::Images
+            | Request::BuildCommand { .. }
+            | Request::PullCommand { .. }
+            | Request::SaveCommand { .. }
+            | Request::LoadCommand
+            | Request::PushCommand { .. }
+    )
+}
+
 impl Provisioner for Fake {
     fn call(&self, call: Call) -> Result<Value> {
         let deadline = call.deadline();
         let null = || Value::Null;
+        ensure!(
+            pulls().is_none() || !about_images(&call.request),
+            "{}: a runtime that pulls its images is asked about none",
+            call.request.method()
+        );
         Ok(match call.request {
             Request::Setup { .. } => null(),
             // SAFETY: getuid and getgid read no memory.
@@ -617,6 +660,7 @@ impl Provisioner for Fake {
             Request::Describe => json!(Description {
                 os: "linux".into(),
                 arch: vendetta_provision::arch_name(std::env::consts::ARCH),
+                pulls: pulls(),
                 ..Default::default()
             }),
             Request::Containers { names } => {
@@ -761,6 +805,14 @@ impl Provisioner for Fake {
             }),
             Request::LoadCommand => json!(Argv {
                 argv: vec![self_path(), "load".into(), self.root.display().to_string()],
+            }),
+            Request::PushCommand { reference } => json!(Argv {
+                argv: vec![
+                    self_path(),
+                    "push".into(),
+                    self.root.display().to_string(),
+                    reference
+                ],
             }),
             Request::Endpoint => json!(Endpoint { socket: None }),
             Request::Stats { running, sized } => json!(self.stats(&running, &sized)),

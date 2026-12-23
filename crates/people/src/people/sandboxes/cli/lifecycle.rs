@@ -626,6 +626,9 @@ pub(in crate::people::sandboxes) fn recreate(
         "{} runs: stop it first, or pass --stop",
         sandbox.name
     );
+    // Before it reads updating: its agents work on through a push, and one
+    // that is refused changes nothing.
+    context.pushed(sandbox)?;
     let _updating = Updating::begin(sandbox)?;
     // Before anything goes: what a create could fail for want of would leave
     // no container at all.

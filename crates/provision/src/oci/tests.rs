@@ -630,3 +630,31 @@ fn podman_here_runs_outside_the_callers_service() {
         strings(&["/usr/bin/docker", "ps"])
     );
 }
+
+#[test]
+fn a_push_runs_here_with_the_reference_alone() {
+    let request = || Request::PushCommand {
+        reference: "registry.example:5000/me/sandbox:1-abc".into(),
+    };
+    let deadline = Duration::from_secs(1);
+    for kind in [Kind::Docker, Kind::Podman] {
+        let answer = runtime(kind).call(request(), deadline).unwrap();
+        let Argv { argv } = serde_json::from_value(answer).unwrap();
+        assert_eq!(
+            argv[argv.len() - 3..],
+            [
+                kind.program(),
+                "push",
+                "registry.example:5000/me/sandbox:1-abc"
+            ]
+        );
+    }
+    let mut far = runtime(Kind::Podman);
+    far.ssh = Some(Ssh {
+        destination: "box".into(),
+        config: None,
+        control: None,
+    });
+    let refused = far.call(request(), deadline).unwrap_err().to_string();
+    assert!(refused.contains("never from another"), "{refused}");
+}

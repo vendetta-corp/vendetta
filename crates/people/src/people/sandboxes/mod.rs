@@ -11,6 +11,7 @@ pub mod clone;
 pub mod container;
 pub mod engine;
 pub mod host_calls;
+pub(crate) mod images;
 pub mod inside;
 pub mod layers;
 pub mod link;

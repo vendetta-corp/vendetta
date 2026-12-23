@@ -379,6 +379,11 @@ pub enum Request {
     },
     /// Loads the image tar stream read on stdin.
     LoadCommand,
+    /// Pushes the image tagged `reference` here to the registry it names,
+    /// with the login this user has in the runtime.
+    PushCommand {
+        reference: String,
+    },
     ExecCommand {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -464,6 +469,7 @@ impl Request {
             Self::PullCommand { .. } => "pull_command",
             Self::SaveCommand { .. } => "save_command",
             Self::LoadCommand => "load_command",
+            Self::PushCommand { .. } => "push_command",
             Self::ExecCommand { .. } => "exec_command",
             Self::Endpoint => "endpoint",
             Self::Stats { .. } => "stats",
@@ -507,6 +513,12 @@ pub struct Description {
     /// while the image stays this host's. VM runtimes.
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_binds: bool,
+    /// A host's whose images come from a registry: the repository, with no
+    /// tag, it pulls them from (`registry.example/me/sandbox`). The core
+    /// pushes there and names each image by its whole reference, which
+    /// `containers` answers as `image`; it asks such a host about no image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulls: Option<String>,
     /// A VM runtime's: whether it can run VMs here now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm: Option<VmSupport>,

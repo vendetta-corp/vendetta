@@ -515,6 +515,15 @@ impl Runtime {
             Request::LoadCommand => json!(Argv {
                 argv: self.argv(strings(&["load"]), false)
             }),
+            Request::PushCommand { reference } => {
+                ensure!(
+                    self.ssh.is_none(),
+                    "An image is pushed from this host, with its login, never from another"
+                );
+                json!(Argv {
+                    argv: self.argv(strings(&["push", &reference]), false)
+                })
+            }
             Request::Endpoint => json!(Endpoint {
                 socket: self.endpoint(deadline),
             }),

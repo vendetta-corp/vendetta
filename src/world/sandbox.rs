@@ -713,7 +713,9 @@ impl Boxes {
                     argv: vec!["true".into()]
                 })
             }
-            Request::PullCommand { reference } | Request::SaveCommand { reference } => {
+            Request::PullCommand { reference }
+            | Request::SaveCommand { reference }
+            | Request::PushCommand { reference } => {
                 bail!("{reference}: a world sandbox's image is only built")
             }
             Request::LoadCommand => bail!("a world sandbox's image is only built"),

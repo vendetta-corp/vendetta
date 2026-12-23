@@ -129,6 +129,11 @@ vendetta_instance::instance_local! {
     static NO_BINDS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 }
 
+vendetta_instance::instance_local! {
+    /// What each host's runtime pulls its images from ([`Runtime::pulls`]).
+    static PULLS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+}
+
 /// Whether provisioner `runtime`'s sandboxes mount nothing of this host's
 /// (`describe`'s `no_binds`); false for one that cannot say, whose sandboxes
 /// then fail to be made rather than mount what they must not.
@@ -321,6 +326,37 @@ impl Runtime {
     /// What its sandboxes run: their OS and architecture.
     pub fn describe(&self) -> Result<vendetta_provision::Description> {
         self.call(Request::Describe)
+    }
+
+    /// The registry repository a host's runtime pulls its images from
+    /// (`describe`'s `pulls`), asked once per process; none for one whose
+    /// images are copied to it.
+    pub(crate) fn pulls(&self) -> Result<Option<String>> {
+        let key = self.engine_key();
+        if let Some(known) = PULLS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .get(&key)
+            .cloned()
+        {
+            return Ok(known);
+        }
+        let pulls = self.describe()?.pulls;
+        if let Some(repository) = &pulls {
+            // It becomes an argument and a record: no tag, and no login in it.
+            anyhow::ensure!(
+                vendetta_base::settings::sandboxes::valid_registry(repository),
+                "The host's registry must be an image name without a tag or a login, as \
+                 registry.example/me/sandbox"
+            );
+        }
+        PULLS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .insert(key, pulls.clone());
+        Ok(pulls)
     }
 
     /// The container, or `None` when there is none by that name.
@@ -586,6 +622,18 @@ impl Runtime {
             DEADLINE,
         )?;
         Ok(vendetta_instance::own_unit(command, "image-save"))
+    }
+
+    /// Pushes the image tagged `reference` here to its registry, in a scope
+    /// of its own.
+    pub fn push_command(&self, reference: &str) -> Result<Command> {
+        let command = self.driver.command(
+            Request::PushCommand {
+                reference: reference.into(),
+            },
+            DEADLINE,
+        )?;
+        Ok(vendetta_instance::own_unit(command, "image-push"))
     }
 
     /// Loads an image's tar stream from stdin, in a scope of its own.

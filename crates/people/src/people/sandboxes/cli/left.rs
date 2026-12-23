@@ -9,7 +9,7 @@ use super::super::{
     provisioner::{Container, Status},
 };
 use super::{Sandboxes, lifecycle::owns_volume};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 
 /// What the clone holds, all of it or its branches alone: read in the sandbox
@@ -39,12 +39,21 @@ pub(super) fn clone_holds(
         Some(container) => container.image.clone(),
         None => {
             let built = context.images_for(sandbox)?.built()?;
-            let tag = built.map(|built| built.tag).unwrap_or_default();
-            ensure!(
-                !tag.is_empty() && runtime.image_id(&tag)?.is_some(),
-                "it has no container, and no sandbox image is there to read its clone with"
-            );
-            tag
+            let named = built
+                .map(|built| context.named(sandbox, &built))
+                .transpose()?;
+            let there = match &named {
+                Some(named) if sandbox.remote() => named.there(),
+                // The record outlives the image.
+                Some(named) => runtime.image_id(&named.run)?.is_some(),
+                None => false,
+            };
+            named
+                .filter(|_| there)
+                .context(
+                    "it has no container, and no sandbox image is there to read its clone with",
+                )?
+                .run
         }
     };
     clone::read(&runtime, sandbox, At::Image(&image), all)
@@ -69,7 +78,8 @@ pub(crate) fn unfetched_here(sandbox: &Sandbox) -> Result<Vec<String>> {
 }
 
 /// The clone's branches whose commits the owner's repo lacks, wherever the
-/// clone is.
+/// clone is. A look starts nothing where an image is pulled: a sandbox that
+/// does not run there is one whose branches are not read.
 pub(super) fn unfetched(
     context: &Sandboxes,
     sandbox: &Sandbox,
@@ -77,6 +87,17 @@ pub(super) fn unfetched(
 ) -> Result<Vec<String>> {
     if sandbox.mounts() {
         return unfetched_here(sandbox);
+    }
+    let runs = container.is_some_and(|container| container.status == Status::Running);
+    if !runs && sandbox.remote() && context.on(sandbox)?.pulls()?.is_some() {
+        if container.is_none() && !owns_volume(context, sandbox, &sandbox.clone_volume)? {
+            return Ok(Vec::new());
+        }
+        bail!(
+            "it does not run, and reading them would start one for it: \
+             vendetta sandbox start {} first",
+            sandbox.name
+        );
     }
     match clone_holds(context, sandbox, container, false)? {
         Some(holds) => unknown_heads(&sandbox.repo, &holds.heads),

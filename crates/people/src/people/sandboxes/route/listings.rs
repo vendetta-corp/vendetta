@@ -6,7 +6,7 @@ use super::{Handle, Target, link, one_moment, state_name, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
 use crate::people::sandboxes::{
-    Sandbox, Settings, cli, is_chats, master_folder, places, provisioner, settings, ssh_hosts,
+    Sandbox, Settings, cli, images, is_chats, master_folder, places, provisioner, settings,
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -71,13 +71,11 @@ pub(super) fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
             // read yet has no image to call old.
             let current = link.sandbox.attached
                 || !link.read()
-                || built_for(&link.sandbox).as_ref().is_some_and(|built| {
-                    match &link.sandbox.on_host {
-                        // A host names its copy its own way.
-                        Some((on, _)) => ssh_hosts::recorded(&context.state, on, &built.tag)
-                            .is_some_and(|id| ssh_hosts::same_image(&id, &known.image)),
-                        None => built.id == known.image,
-                    }
+                || built_for(&link.sandbox).is_some_and(|built| {
+                    let described = link.platform();
+                    images::known(&context.state, &link.sandbox, described.as_ref(), &built)
+                        // A host that has not said yet has no image to call old.
+                        .is_none_or(|named| named.runs(&known.image))
                 });
             let made = matches!(
                 known.state,

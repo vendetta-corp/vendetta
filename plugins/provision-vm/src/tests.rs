@@ -294,6 +294,9 @@ fn images_never_leave_this_host() {
             reference: "x".into(),
         },
         Request::LoadCommand,
+        Request::PushCommand {
+            reference: "x".into(),
+        },
     ] {
         let error = vms.call(request).unwrap_err().to_string();
         assert!(error.starts_with(NOT_SUPPORTED), "{error}");

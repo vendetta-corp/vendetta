@@ -332,7 +332,12 @@ pub fn run(
                 println!("{name}: {error:#}");
                 failed.push(name.clone());
             }
+        } else if let Err(error) = context.pushed(&sandbox) {
+            println!("{name}: {error:#}");
+            failed.push(name.clone());
         } else {
+            // Its image is where it pulls it from before its agents are looked
+            // at: idle now, they may be at work again after a push.
             running.push(sandbox);
         }
     }
@@ -520,6 +525,10 @@ pub fn prune(context: &Sandboxes) {
         let Ok(runtime) = context.on(&sandbox) else {
             continue;
         };
+        // What a registry keeps is its own to clean up.
+        if !matches!(runtime.pulls(), Ok(None)) {
+            continue;
+        }
         let current: HashSet<String> = context
             .built()
             .ok()

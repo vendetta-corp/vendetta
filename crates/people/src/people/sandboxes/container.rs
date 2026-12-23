@@ -629,6 +629,7 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     if !cli::image_current(&images)? {
         cli::obtain(&images, None)?;
     }
+    context.pushed(&sandbox)?;
     step(name, "clone");
     prepare(plan)?;
     // The Claude proxy's target for this sandbox: its folder, asked of the

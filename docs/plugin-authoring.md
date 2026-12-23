@@ -623,7 +623,7 @@ goes to the caller's. Nothing is retried.
 |---|---|---|
 | `setup` | `person` | `null`: what the runtime needs once per project, such as Podman's restart unit (never for a person) |
 | `image_user` | | `{uid, gid}`, the image's user inside |
-| `describe` | | `{os, arch, no_binds?, vm?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}` |
+| `describe` | | `{os, arch, no_binds?, vm?, pulls?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}`. A host's runtime that gets its images from a registry says the repository as `pulls` (`registry.example/me/sandbox`, no tag and no login) |
 | `containers` | `names` | `{NAME: {status, image, labels, lost}}` for those that exist; `status` is `running`, `stopped`, or `busy`; `lost` is true when the runtime says running but this host proved its process gone, `status` then `stopped` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
 | `prepare` | `image`, `name` | `null`: makes what `create` needs besides the container, such as a VM's base disk, and fails when there is no room for the container `name`, counting an earlier one's as free. The core calls it before it takes that one down |
@@ -644,8 +644,15 @@ goes to the caller's. Nothing is retried.
 | `pull_command` | `reference` | `{argv}` |
 | `save_command` | `reference` | `{argv}`: the image as a tar stream on stdout |
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
+| `push_command` | `reference` | `{argv}`: pushes the image tagged so here, with the login this host's runtime has. Only a runtime on this host is asked |
 | `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
 | `endpoint` | | `{socket}`: the runtime's Engine API socket on this host, or `null` |
+
+When a host says `pulls`, the core pushes this install's image there from this host's own runtime
+and names it `PULLS:TAG-ID`, ID being the first 12 digits of its id: one name, one content. That is
+`spec.image` and `run_once`'s `image`, and `containers` answers it back as `image`. Such a runtime is
+asked nothing else about images: no `image*` call, no `build_command`, `pull_command`,
+`save_command`, or `load_command`.
 
 `exec` and `run_once` answer a `code` only for a command that ran to its end: its own.
 When the runtime could not run it (no such container, one that is stopped, a lost

@@ -104,8 +104,9 @@ It passes the `restricted` Pod Security Standard, which the docs' namespace enfo
   which no wrapper stands in.
 - `Status` gains `Starting`; `Starting` and `Busy` carry a `reason`, and `Starting` whether it is
   progress or something failing that is `retried` (decision 8).
-- `Description.pulls`: images come from a registry. The core then pushes instead of `save`/`load`,
-  and `status` says a stopped sandbox's branches were not read rather than start a pod for it.
+- `Description.pulls`: the registry repository images come from, so the core needs none of the
+  provisioner's settings. The core then pushes there instead of `save`/`load`, and `status` says a
+  stopped sandbox's branches were not read rather than start a pod for it.
 - `push_command`: the local runtimes push a reference with the owner's own login here.
 - `exec` answers an error when the runtime failed, and a code only for the command's own.
 - Volumes belong to the image's user once `create` returns; `own_volumes` stays the SSH hosts'.
@@ -117,8 +118,12 @@ down. The tag is the local one and 12 digits of the image's id, so it names its 
 `IfNotPresent` is right. One core function says what a host calls an image, and `run`,
 `runs_built`, listings and `heads` all use it.
 
-- `images` answers nothing and `image` the reference. Nodes clean up their copies; a registry keeps
-  every tag, so the docs say to set its retention, and to keep what a sandbox still runs.
+- A runtime that pulls is asked nothing about images; `containers` answers the reference as
+  `image`. Docker pushes only what is tagged so here: the tag is taken off again after the push.
+- The push comes before the sandbox reads `updating` and before its agents are looked at: one that
+  is refused or takes long disturbs none of them.
+- Nodes clean up their copies; a registry keeps every tag, so the docs say to set its retention, and
+  to keep what a sandbox still runs.
 - A private registry's pull secret is the cluster's own, on the namespace's default service
   account, with a read-only token. Vendetta never sees it.
 

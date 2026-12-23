@@ -202,6 +202,7 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             arch: arch_name(std::env::consts::ARCH),
             no_binds: true,
             vm: Some(vms.support()),
+            pulls: None,
         }),
         Request::Containers { names } => json!(vms.containers(&names)?),
         Request::Stats { running, sized } => json!(vms.stats(&running, &sized)?),
@@ -294,7 +295,7 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
         Request::BuildCommand { tag, context, args } => {
             build_command(&vms.images()?, GUEST_TARGET, &tag, &context, &args)
         }
-        Request::SaveCommand { .. } | Request::LoadCommand => {
+        Request::SaveCommand { .. } | Request::LoadCommand | Request::PushCommand { .. } => {
             bail!("{NOT_SUPPORTED}: {}", V::STAYS)
         }
         Request::Endpoint => json!(Endpoint { socket: None }),

@@ -311,6 +311,9 @@ fn images_never_move_and_binds_are_refused() {
             reference: "x".into(),
         },
         Request::LoadCommand,
+        Request::PushCommand {
+            reference: "x".into(),
+        },
     ] {
         let error = call(&provisioner, folder.path(), request).unwrap_err();
         assert!(error.to_string().starts_with("not_supported"), "{error}");

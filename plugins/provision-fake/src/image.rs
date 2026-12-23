@@ -392,6 +392,75 @@ pub fn load(fake: &Fake) -> Result<()> {
     Ok(())
 }
 
+/// The folder that stands for `reference` in the registry, holding one folder
+/// named by the image's id.
+fn pushed(reference: &str) -> Result<PathBuf> {
+    let registry = std::env::var_os(super::REGISTRY_ENV)
+        .with_context(|| format!("dial {reference}: connection refused"))?;
+    Ok(PathBuf::from(registry).join(super::safe(reference)))
+}
+
+/// Copies `source` whole to `target`, which is there only once it is.
+fn copy_tree(source: &Path, target: &Path) -> Result<()> {
+    let parent = target.parent().context("No parent")?;
+    fs::create_dir_all(parent)?;
+    let part = parent.join(format!(".part-{}", std::process::id()));
+    let status = std::process::Command::new("cp")
+        .args(["-a", "--reflink=auto"])
+        .args([source, &part])
+        .status()
+        .context("Run cp")?;
+    ensure!(status.success(), "cp failed");
+    // Another one may have put it there meanwhile.
+    if fs::rename(&part, target).is_err() {
+        remove_tree(&part)?;
+    }
+    ensure!(target.exists(), "{} was not copied", target.display());
+    Ok(())
+}
+
+/// `push ROOT REFERENCE`: the image tagged so here, in the registry's folder.
+pub fn push(fake: &Fake, reference: &str) -> Result<()> {
+    let found = find(fake, reference)?
+        .with_context(|| format!("An image does not exist locally with the tag: {reference}"))?;
+    let folder = pushed(reference)?;
+    let refuses = folder.parent().context("No parent")?.join("refuses");
+    if let Ok(why) = fs::read_to_string(refuses) {
+        bail!("{}", why.trim());
+    }
+    let target = folder.join(found.id.trim_start_matches("sha256:"));
+    if target.exists() {
+        println!("Layer already exists");
+        return Ok(());
+    }
+    copy_tree(&found.dir, &target)?;
+    println!("Pushed {reference}");
+    Ok(())
+}
+
+/// Has `reference` from the registry unless it is here: only from `repository`.
+pub fn pull(fake: &Fake, repository: &str, reference: &str) -> Result<()> {
+    ensure!(
+        reference.starts_with(&format!("{repository}:")),
+        "{reference} is not in {repository}, where this runtime pulls from"
+    );
+    if find(fake, reference)?.is_some() {
+        return Ok(());
+    }
+    let id = fs::read_dir(pushed(reference)?)
+        .ok()
+        .and_then(|mut found| found.next()?.ok())
+        .with_context(|| format!("{reference}: manifest unknown"))?;
+    let name = id.file_name().to_string_lossy().into_owned();
+    let dir = folder(fake, &name);
+    if !dir.exists() {
+        copy_tree(&id.path(), &dir)?;
+    }
+    let mut all = tags(fake)?;
+    all.insert(tag_name(reference), format!("sha256:{name}"));
+    set_tags(fake, &all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
