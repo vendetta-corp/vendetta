@@ -192,15 +192,15 @@ pub fn bases(layout: &Layout) -> Result<Vec<Base>> {
     Ok(found)
 }
 
-/// Removes every base no disk backs, and what a failed make left; the bytes
-/// freed.
+/// Removes every base no disk backs, and what a failed make left, of a base or a
+/// VM; the bytes freed.
 pub fn prune(layout: &Layout) -> Result<u64> {
     let _lock = budget::lock(layout)?;
+    let mut freed = crate::making::sweep(layout)?;
     let backed = crate::disk::backing_bases(layout)?;
-    let mut freed = 0;
     let entries = match std::fs::read_dir(layout.root().join("bases")) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(freed),
         Err(error) => return Err(error.into()),
     };
     for entry in entries {

@@ -124,3 +124,27 @@ fn recreate_stop_resumes_a_running_sandbox_that_does_not_answer() {
             && live[0]["process_key"] != before["process_key"]
     });
 }
+
+/// One cut after the old container went, before the new one was made.
+#[test]
+fn recreate_makes_the_container_that_a_cut_one_left_out() {
+    let host = Host::start("host", &["again"], "");
+    host.create("again");
+    host.sandbox(Command::Remove {
+        name: "again".into(),
+        purge: false,
+        force: false,
+    })
+    .unwrap();
+    host.sandbox(Command::Recreate {
+        name: "again".into(),
+        stop: false,
+        person: None,
+    })
+    .unwrap();
+    host.wait_state("again", "running");
+    create_agent(&host);
+    wait("an agent in it idle", || {
+        sessions(&host, &["idle"]).len() == 1
+    });
+}

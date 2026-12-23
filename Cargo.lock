@@ -6011,6 +6011,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vendetta-instance",
+ "vendetta-protocol-rt",
  "vendetta-provision",
  "vendetta-safe-fs",
 ]

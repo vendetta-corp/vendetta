@@ -35,6 +35,7 @@ use vendetta_vm::{
     disk,
     image::{self, Base, Images},
     layout::Layout,
+    making::Making,
     seed::{self, Seed, SeedVolume},
     support, volume,
 };
@@ -294,9 +295,11 @@ impl Vms {
     /// Powers `name` off through its guest, turned off past [`SHUTDOWN`];
     /// it stays off after a reboot.
     fn stop(&self, virsh: &Virsh, name: &str) -> Result<()> {
-        ensure!(virsh.state(name, self.left())?.is_some(), "No VM {name}");
-        virsh.autostart(name, false, self.left())?;
-        self.power_off(virsh, name)?;
+        // Without a domain it is off; its next start defines one.
+        if virsh.state(name, self.left())?.is_some() {
+            virsh.autostart(name, false, self.left())?;
+            self.power_off(virsh, name)?;
+        }
         net::stop(name)
     }
 
@@ -323,19 +326,20 @@ impl Vms {
         Ok(())
     }
 
-    /// Removes `name`'s domain and folder; the volumes stay.
+    /// Removes `name`'s domain and folder; the volumes stay, and so does a folder without
+    /// this provisioner's record, which may be a micro VM's.
     fn remove(&self, virsh: &Virsh, name: &str) -> Result<()> {
         virsh.destroy(name, self.left())?;
         virsh.undefine(name, self.left())?;
         net::remove(name)?;
-        if self.layout.disks(name).exists() {
+        if Record::path(&self.layout, name).exists() {
             disk::remove(&self.layout, name)?;
         }
         Ok(())
     }
 
     /// Makes `name`'s disks, seed, and record, then defines and starts it;
-    /// on failure before it runs, what was made is removed.
+    /// on failure before it is defined, what was made is removed.
     fn make(
         &self,
         name: &str,
@@ -346,22 +350,21 @@ impl Vms {
         let virsh = self.virsh()?;
         valid_name(name)?;
         ensure!(
-            virsh.state(name, self.left())?.is_none() && !self.layout.disks(name).exists(),
+            virsh.state(name, self.left())?.is_none(),
             "{name} already exists"
         );
-        let made = (|| -> Result<()> {
-            let base =
-                image::base(&self.layout, &record.image)?.context("The base was not made")?;
-            disk::os_disk(&self.layout, &self.budget, name, &base, record.disk)?;
-            if record.role == Role::Host {
-                disk::home_disk(&self.layout, &self.budget, name, (0, 0), record.disk)?;
-            }
-            seed::write(&self.layout.disks(name).join("seed.img"), seed)?;
-            disk::write_labels(&self.layout, name, labels)?;
-            record.write(&self.layout, name)?;
-            self.define(&virsh, name, &record)
-        })();
-        if let Err(error) = made {
+        let base = image::base(&self.layout, &record.image)?.context("The base was not made")?;
+        let making = Making::begin(&self.layout, name)?;
+        let aside = making.layout();
+        disk::os_disk(aside, &self.budget, name, &base, record.disk)?;
+        if record.role == Role::Host {
+            disk::home_disk(aside, &self.budget, name, (0, 0), record.disk)?;
+        }
+        seed::write(&aside.disks(name).join("seed.img"), seed)?;
+        disk::write_labels(aside, name, labels)?;
+        record.write(aside, name)?;
+        making.finish()?;
+        if let Err(error) = self.define(&virsh, name, &record) {
             let _ = self.remove(&virsh, name);
             return Err(error);
         }
@@ -437,9 +440,7 @@ impl Vms {
         }
         let states = self.virsh()?.list(self.left())?;
         for name in names {
-            let (Some(status), Some(record)) =
-                (states.get(name), Record::read(&self.layout, name)?)
-            else {
+            let Some(record) = Record::read(&self.layout, name)? else {
                 continue;
             };
             if record.role != Role::Sandbox {
@@ -448,7 +449,7 @@ impl Vms {
             found.insert(
                 name.clone(),
                 Container {
-                    status: *status,
+                    status: listed(&states, name),
                     image: record.image,
                     labels: disk::labels(&self.layout, name)?,
                     lost: false,
@@ -701,9 +702,7 @@ impl Vms {
             if record.role != Role::Host {
                 continue;
             }
-            let Some(status) = states.get(&name).copied() else {
-                continue;
-            };
+            let status = listed(&states, &name);
             hosts.insert(
                 name.clone(),
                 HostInfo {
@@ -823,6 +822,9 @@ impl Backend for Vms {
         let user = user.unwrap_or_else(|| IMAGE_USER.into());
         self.exec_argv(&self.exec_args(name, Some(&user), workdir, terminal.as_ref(), &command))
     }
+    fn is_once(&self, name: &str) -> Result<bool> {
+        Ok(Record::read(&self.layout, name)?.is_some_and(|record| record.role == Role::Once))
+    }
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
         let base = self.base(image)?;
         let seed = Seed {
@@ -868,6 +870,12 @@ impl Vms {
         }
         Ok(None)
     }
+}
+
+/// The state of a VM that has its record: off when it has no domain, which its next
+/// start defines.
+fn listed(states: &BTreeMap<String, Status>, name: &str) -> Status {
+    states.get(name).copied().unwrap_or(Status::Stopped)
 }
 
 fn seed_volumes(volumes: &[Volume]) -> Vec<SeedVolume> {

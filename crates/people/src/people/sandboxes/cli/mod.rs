@@ -505,9 +505,14 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Recreate { name, stop, .. } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "updated")?;
-            let running = context
-                .owned(&sandbox)?
-                .is_some_and(|container| container.status == Status::Running);
+            let Some(container) = context.owned(&sandbox)? else {
+                // An earlier one was cut after the old container went.
+                ensure_created(&context, &sandbox)?;
+                linked(&context, &sandbox);
+                println!("Recreated {name}");
+                return Ok(());
+            };
+            let running = container.status == Status::Running;
             // Its open conversations, resumed on the same conversations after.
             let restore = if running && stop {
                 super::updates::running_conversations(&name)

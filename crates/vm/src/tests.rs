@@ -8,6 +8,7 @@ use crate::{
     guest::{self, Frame, Hello, Tty},
     image::{self, Images},
     layout::Layout,
+    making::Making,
     seed::{self, Seed, SeedVolume},
     tar::{self, Entry},
     volume,
@@ -256,6 +257,13 @@ fn prune_keeps_the_bases_disks_back() {
     // A recreate replaces it in place.
     disk::os_disk(&world.layout, &ROOMY, "vm1", &a, 20 << 30).unwrap();
 
+    // Nor does the base of a VM being made go.
+    let making = Making::begin(&world.layout, "vm2").unwrap();
+    disk::os_disk(making.layout(), &ROOMY, "vm2", &b, 20 << 30).unwrap();
+    assert_eq!(image::prune(&world.layout).unwrap(), 0);
+    assert!(b.dir.exists());
+    drop(making);
+
     let freed = image::prune(&world.layout).unwrap();
     assert!(freed > 0);
     assert!(a.dir.exists());
@@ -279,6 +287,42 @@ fn prune_keeps_the_bases_disks_back() {
     assert!(image::bases(&world.layout).unwrap().is_empty());
     assert_eq!(disk::image_of(&world.layout, "vm1").unwrap(), None);
     assert!(disk::os_disk(&world.layout, &ROOMY, "../escape", &a, 1 << 30).is_err());
+}
+
+#[test]
+fn a_vm_is_in_its_place_only_when_whole() {
+    let folder = tempfile::tempdir().unwrap();
+    let layout = Layout::new(folder.path().join("vms"));
+    let write = |layout: &Layout, name: &str| {
+        std::fs::create_dir_all(layout.disks(name)).unwrap();
+        std::fs::write(layout.disks(name).join("vm.json"), name).unwrap();
+    };
+    let refused = || Making::begin(&layout, "lab").unwrap_err().to_string();
+
+    // One that fails leaves nothing, and until then the name is its own.
+    let failing = Making::begin(&layout, "lab").unwrap();
+    write(failing.layout(), "lab");
+    assert!(refused().contains("is being made"));
+    assert!(layout.making().disks("lab").join("vm.json").exists());
+    assert!(disk::names(&layout).unwrap().is_empty());
+    drop(failing);
+    assert_eq!(walk(layout.root()), ["vms.lock"]);
+
+    // What killed ones left goes with the next, whichever it is.
+    write(&layout.making(), "lab");
+    write(&layout.making(), "other");
+    let whole = Making::begin(&layout, "lab").unwrap();
+    assert_eq!(walk(layout.root()), ["vms.lock"]);
+    write(whole.layout(), "lab");
+    whole.finish().unwrap();
+    assert_eq!(disk::names(&layout).unwrap(), ["lab"]);
+    assert!(disk::names(&layout.making()).unwrap().is_empty());
+    assert!(refused().contains("already exists"));
+
+    // Removed the same way, past what a killed removal left.
+    write(&layout.making(), "lab");
+    disk::remove(&layout, "lab").unwrap();
+    assert_eq!(walk(layout.root()), ["vms.lock"]);
 }
 
 #[test]

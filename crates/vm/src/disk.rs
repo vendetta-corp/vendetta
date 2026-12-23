@@ -5,6 +5,7 @@ use crate::{
     budget::{self, Budget},
     image::{Base, make_ext4, private_dir},
     layout::Layout,
+    making::sweep,
     util::{QUICK, allocated as allocated_in, run, write_file},
 };
 use anyhow::{Context, Result, ensure};
@@ -140,20 +141,26 @@ pub fn allocated(layout: &Layout, name: &str) -> Result<u64> {
     allocated_in(&layout.disks(name))
 }
 
-/// Removes `name`'s folder and everything in it.
+/// Removes `name`'s folder and everything in it, aside first: whole, or not there.
 pub fn remove(layout: &Layout, name: &str) -> Result<()> {
     check_name(name)?;
     let _lock = budget::lock(layout)?;
-    match std::fs::remove_dir_all(layout.disks(name)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
+    let dir = layout.disks(name);
+    if !dir.exists() {
+        return Ok(());
     }
+    sweep(layout)?;
+    let aside = layout.making();
+    private_dir(&aside.vms())?;
+    let aside = aside.disks(name);
+    std::fs::rename(&dir, &aside).with_context(|| format!("Moving {} aside", dir.display()))?;
+    std::fs::remove_dir_all(&aside).with_context(|| format!("Removing {}", aside.display()))
 }
 
 /// Every VM with a folder, by name.
 pub fn names(layout: &Layout) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    match std::fs::read_dir(layout.root().join("disks")) {
+    match std::fs::read_dir(layout.vms()) {
         Ok(entries) => {
             for entry in entries {
                 let entry = entry?;
@@ -172,14 +179,16 @@ pub fn names(layout: &Layout) -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// The base folders some OS disk backs onto.
+/// The base folders some OS disk backs onto, one of a VM being made too.
 pub(crate) fn backing_bases(layout: &Layout) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    for name in names(layout)? {
-        if let Some(rootfs) = backing(&layout.disks(&name).join(OS))?
-            && let Some(dir) = rootfs.parent()
-        {
-            found.push(dir.to_path_buf());
+    for vms in [layout.clone(), layout.making()] {
+        for name in names(&vms)? {
+            if let Some(rootfs) = backing(&vms.disks(&name).join(OS))?
+                && let Some(dir) = rootfs.parent()
+            {
+                found.push(dir.to_path_buf());
+            }
         }
     }
     let bases = layout.root().join("bases");

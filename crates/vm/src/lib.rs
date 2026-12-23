@@ -13,6 +13,7 @@ pub mod disk;
 pub mod guest;
 pub mod image;
 pub mod layout;
+pub mod making;
 pub mod net;
 pub mod seed;
 pub mod support;

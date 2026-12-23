@@ -1,16 +1,33 @@
-//! The VM folder: `bases/ID/`, `disks/NAME/`, `volumes/VOLUME.{img,json}`,
-//! and `vms.lock`, which everything that allocates holds.
+//! The VM folder: `bases/ID/`, `disks/NAME/`, `making/NAME/`,
+//! `volumes/VOLUME.{img,json}`, and `vms.lock`, which everything that allocates holds.
 
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub root: PathBuf,
+    /// The folder of the VMs' folders.
+    vms: &'static str,
 }
 
 impl Layout {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            vms: "disks",
+        }
+    }
+
+    /// The same folder, its VMs those being made (`crate::making`).
+    pub fn making(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            vms: "making",
+        }
+    }
+
+    pub fn vms(&self) -> PathBuf {
+        self.root.join(self.vms)
     }
 
     /// A base's folder: `rootfs.raw`, `vmlinuz`, `initrd.img`, `meta.json`.
@@ -21,7 +38,7 @@ impl Layout {
     /// A VM's folder: `os.qcow2`, `seed.img`, `labels.json`, and a host's
     /// `home.img`.
     pub fn disks(&self, name: &str) -> PathBuf {
-        self.root.join("disks").join(name)
+        self.vms().join(name)
     }
 
     pub fn volume(&self, volume: &str) -> PathBuf {

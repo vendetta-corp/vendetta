@@ -24,7 +24,7 @@ case "$1" in
   list)
     printf ' Id   Name   State\n--------------------\n'
     if [ -f '{state}' ]; then printf ' 1    {name}   %s\n' "$(cat '{state}')"; fi ;;
-  destroy|undefine|autostart) exit 0 ;;
+  define|destroy|undefine|autostart) exit 0 ;;
   *) echo "unexpected $1" >&2; exit 1 ;;
 esac
 "#,
@@ -393,6 +393,133 @@ fn a_running_sandbox_is_removed_only_by_force() {
     assert!(error.contains("is running"), "{error}");
     let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
     assert_eq!(calls, "-c qemu:///session domstate vendetta-groceries\n");
+}
+
+#[test]
+fn a_run_first_removes_the_vms_that_cut_runs_left() {
+    let dir = tempfile::tempdir().unwrap();
+    virsh::TEST_PROGRAM.set(Some(stand_in(dir.path(), "lab")));
+    systemctl_stand_in(dir.path());
+    let mut settings = settings(&dir.path().join("vms"));
+    settings["images"] = json!(dir.path().join("no-podman"));
+    let vms = Vms::new(Some(&settings), Duration::from_secs(30)).unwrap();
+    let ended = || {
+        let mut child = Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        child.id()
+    };
+    let made = |name: String, role| {
+        record(role, &[]).write(&vms.layout, &name).unwrap();
+        Record::path(&vms.layout, &name)
+    };
+    let cut = made(format!("vendetta-once-{}", ended()), Role::Once);
+    // A micro VM, and one of nobody knows whom.
+    let not_ours = ["microvm.json", HOME_FILE].map(|file| {
+        let dir = vms.layout.disks(&format!("vendetta-once-{}", ended()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), "").unwrap();
+        dir.join(file)
+    });
+    let ours = [
+        made(format!("vendetta-once-{}", ended()), Role::Host),
+        made(format!("vendetta-once-{}", ended()), Role::Sandbox),
+        // The name that this run's own VM would have.
+        made(format!("vendetta-once-{}", std::process::id()), Role::Host),
+        // Its provisioner runs: this host's first process always does.
+        made("vendetta-once-1".into(), Role::Once),
+    ];
+    // There are no images here to run it from.
+    vms.call(Request::RunOnce {
+        image: "x".into(),
+        entrypoint: "true".into(),
+        args: vec![],
+        binds: vec![],
+        volumes: vec![Volume {
+            volume: "v".into(),
+            path: "/v".into(),
+        }],
+        network: false,
+        user: None,
+    })
+    .unwrap_err();
+    assert!(!cut.parent().unwrap().exists());
+    for kept in ours.iter().chain(&not_ours) {
+        assert!(kept.is_file(), "{}", kept.display());
+    }
+
+    // Nor does the removal of a sandbox take a micro VM's folder of its name.
+    let micro = not_ours[0].parent().unwrap().file_name().unwrap();
+    vms.call(Request::Remove {
+        name: micro.to_str().unwrap().into(),
+        force: true,
+    })
+    .unwrap();
+    assert!(not_ours[0].is_file());
+}
+
+/// The stand-in `virsh` keeps no domain, and starts none.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_cut_create_left_does_not_stop_the_next_and_one_without_a_domain_is_off() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    virsh::TEST_PROGRAM.set(Some(stand_in(dir.path(), "lab")));
+    systemctl_stand_in(dir.path());
+    let mut settings = settings(&dir.path().join("vms"));
+    settings["min_free"] = json!("0");
+    let vms = Vms::new(Some(&settings), Duration::from_secs(30)).unwrap();
+    let base = vms.layout.base("sha256:abc");
+    std::fs::create_dir_all(&base).unwrap();
+    let rootfs = std::fs::File::create(base.join(image::ROOTFS)).unwrap();
+    rootfs.set_len(1 << 20).unwrap();
+    let meta = json!({"image_id": "sha256:abc", "sources": "", "commit": "", "kernel": ""});
+    std::fs::write(base.join("meta.json"), meta.to_string()).unwrap();
+    // Cut after its OS disk.
+    let left = vms.layout.making().disks("lab");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join(disk::OS), "").unwrap();
+
+    let mut lab = record(Role::Host, &[]);
+    lab.network = false;
+    let seed = lab.seed.clone();
+    let unstarted = vms.make("lab", lab, &seed, &[]).unwrap_err();
+    assert!(
+        format!("{unstarted:#}").contains("unexpected start"),
+        "{unstarted:#}"
+    );
+    assert!(!left.exists());
+    let home = vms.layout.disks("lab").join(HOME_FILE);
+    let made = std::fs::metadata(&home).unwrap().ino();
+
+    // Off, though it has no domain; a start defines one, on the disks it has.
+    assert_eq!(vms.hosts().unwrap()["lab"].status, Status::Stopped);
+    let calls = dir.path().join("calls");
+    std::fs::write(&calls, "").unwrap();
+    vms.host(HostRequest::Start {
+        name: "lab".into(),
+        host_loopback: false,
+    })
+    .unwrap_err();
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    assert!(calls.contains(" define "), "{calls}");
+    assert_eq!(std::fs::metadata(&home).unwrap().ino(), made);
+    vms.host(HostRequest::Stop { name: "lab".into() }).unwrap();
+    vms.host(HostRequest::Destroy { name: "lab".into() })
+        .unwrap();
+    assert!(!vms.layout.disks("lab").exists());
+
+    record(Role::Sandbox, &[])
+        .write(&vms.layout, "vendetta-groceries")
+        .unwrap();
+    let listed = vms
+        .call(Request::Containers {
+            names: vec!["vendetta-groceries".into()],
+        })
+        .unwrap();
+    assert_eq!(
+        listed["vendetta-groceries"]["status"],
+        json!(Status::Stopped)
+    );
 }
 
 #[test]

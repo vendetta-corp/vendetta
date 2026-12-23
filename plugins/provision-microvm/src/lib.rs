@@ -35,6 +35,7 @@ use vendetta_vm::{
     disk,
     image::{self, Base, Images},
     layout::Layout,
+    making::Making,
     seed::{self, Seed, SeedVolume},
     support, volume,
 };
@@ -300,77 +301,77 @@ impl<'a> Vms<'a> {
             "The micro VM {name} exists"
         );
         self.supported()?;
-        let written = (|| {
-            let base = self.base(made.image)?;
-            let disk_size = bytes(&self.settings.disk)?;
-            let os = disk::os_disk(&self.layout, &self.budget, &name, &base, disk_size)?;
-            let mut disks = Vec::new();
-            let mut volumes = Vec::new();
-            for mount in made.volumes {
-                let path = self.layout.volume(&mount.volume);
-                ensure!(path.is_file(), "No volume {}", mount.volume);
-                let serial = volume::serial(&mount.volume);
-                volumes.push(SeedVolume {
-                    serial: serial.clone(),
-                    path: mount.path.clone(),
-                });
-                disks.push(Disk {
-                    path,
-                    serial,
-                    readonly: false,
-                });
-            }
-            let seed = Seed {
-                name: name.clone(),
-                hostname: name.clone(),
-                token: seed::token()?,
-                env: made.env,
-                workdir: made.workdir,
-                pids: made.pids,
-                volumes,
-                config: None,
-                enroll: None,
-            };
-            let seed_path = self.layout.disks(&name).join("seed.img");
-            seed::write(&seed_path, &seed)?;
-            disks.insert(
-                0,
-                Disk {
-                    path: seed_path,
-                    serial: seed::SERIAL.into(),
-                    readonly: true,
-                },
-            );
-            disk::write_labels(&self.layout, &name, made.labels)?;
-            Machine {
-                kind: made.kind,
-                cpus: self.cpus(made.cpus),
-                memory: made.memory,
-                disk: disk_size,
-                image: base.meta.image_id.clone(),
-                user: IMAGE_USER_NAME.into(),
-                kernel: base.kernel,
-                initrd: base.initrd,
-                rootfs: base.rootfs,
-                os,
-                disks,
-                runtime: self.tools.runtime.join(&name),
-                seed,
-                enrolled: false,
-                hypervisor: None,
-                passt: None,
-                network: made.network,
-                host_loopback: Some(false),
-            }
-            .write(&self.layout, &name)
-        })();
-        if let Err(error) = written {
-            let _ = disk::remove(&self.layout, &name);
-            return Err(error);
-        }
+        let base = self.base(made.image)?;
+        self.assemble(made, &base)?;
         self.start(&name).inspect_err(|_| {
             let _ = self.destroy(&name);
         })
+    }
+
+    /// Makes its disks, seed, and record on `base`: whole, or nothing.
+    fn assemble(&self, made: Made, base: &Base) -> Result<()> {
+        let name = made.name.to_owned();
+        let making = Making::begin(&self.layout, &name)?;
+        let aside = making.layout();
+        let disk_size = bytes(&self.settings.disk)?;
+        // Where it will be, as its record says.
+        let folder = self.layout.disks(&name);
+        let mut disks = vec![Disk {
+            path: folder.join("seed.img"),
+            serial: seed::SERIAL.into(),
+            readonly: true,
+        }];
+        let mut volumes = Vec::new();
+        for mount in made.volumes {
+            let path = self.layout.volume(&mount.volume);
+            ensure!(path.is_file(), "No volume {}", mount.volume);
+            let serial = volume::serial(&mount.volume);
+            volumes.push(SeedVolume {
+                serial: serial.clone(),
+                path: mount.path.clone(),
+            });
+            disks.push(Disk {
+                path,
+                serial,
+                readonly: false,
+            });
+        }
+        let seed = Seed {
+            name: name.clone(),
+            hostname: name.clone(),
+            token: seed::token()?,
+            env: made.env,
+            workdir: made.workdir,
+            pids: made.pids,
+            volumes,
+            config: None,
+            enroll: None,
+        };
+        let machine = Machine {
+            kind: made.kind,
+            cpus: self.cpus(made.cpus),
+            memory: made.memory,
+            disk: disk_size,
+            image: base.meta.image_id.clone(),
+            user: IMAGE_USER_NAME.into(),
+            kernel: base.kernel.clone(),
+            initrd: base.initrd.clone(),
+            rootfs: base.rootfs.clone(),
+            os: folder.join(disk::OS),
+            disks,
+            runtime: self.tools.runtime.join(&name),
+            seed,
+            enrolled: false,
+            hypervisor: None,
+            passt: None,
+            network: made.network,
+            host_loopback: Some(false),
+        };
+        disk::os_disk(aside, &self.budget, &name, base, disk_size)?;
+        seed::write(&aside.disks(&name).join("seed.img"), &machine.seed)?;
+        disk::write_labels(aside, &name, made.labels)?;
+        machine.write(aside, &name)?;
+        making.finish()
     }
 
     /// Every VM in the folder, of any kind, by name.
@@ -715,6 +716,9 @@ impl Backend for Vms<'_> {
             command,
         )?;
         Ok(exec.argv(&self.tools.this))
+    }
+    fn is_once(&self, name: &str) -> Result<bool> {
+        Ok(Machine::find(&self.layout, name)?.is_some_and(|machine| machine.kind == Kind::Once))
     }
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
         self.make(Made {
