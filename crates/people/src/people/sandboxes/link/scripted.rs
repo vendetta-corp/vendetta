@@ -370,6 +370,51 @@ fn a_sandboxs_note_for_its_own_chat_shows_on_the_host_and_one_for_another_agent_
 }
 
 #[test]
+fn a_sandboxs_note_for_an_agent_that_left_its_listings_shows_on_the_host() {
+    let inner = vendetta_protocol::process_key("boot", "claude", 7, "9");
+    let never = vendetta_protocol::process_key("boot", "claude", 8, "9");
+    let linked = linked(&[
+        (
+            "list_agents",
+            Ok(json!({"agents": [{"process_key": inner}]})),
+        ),
+        ("agent_notes", Ok(json!({"notes": []}))),
+    ]);
+    running(&linked);
+    wait("the first notes read", || {
+        !linked.sandbox.asked("agent_notes").is_empty()
+    });
+    // It exits before its provider recorded anything: in neither listing.
+    linked
+        .sandbox
+        .answer("list_agents", Ok(json!({"agents": []})));
+    linked.sandbox.event(Event::Agents);
+    wait("the agent gone", || {
+        linked.link.agents_and_teams().0.is_empty()
+    });
+    linked.sandbox.answer(
+        "agent_notes",
+        Ok(json!({"notes": [
+            {"id": 1, "conversation_key": never, "text": "of an agent never listed"},
+            {"id": 2, "conversation_key": inner, "text": "Its first message was not sent"}]})),
+    );
+    linked.sandbox.event(Event::Notes);
+    let wrapped = vendetta_protocol::sandbox_key("m", &inner).unwrap();
+    let told = || -> Vec<(String, String)> {
+        vendetta_agents::agents::annotations::notes()
+            .notes
+            .into_iter()
+            .map(|note| (note.conversation_key, note.text))
+            .collect()
+    };
+    wait("the note on the host", || !told().is_empty());
+    assert_eq!(
+        told(),
+        [(wrapped, "Its first message was not sent".to_owned())]
+    );
+}
+
+#[test]
 fn a_sandboxs_note_from_while_the_host_restarted_shows_on_the_host() {
     let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "c1");
     let dir = tempfile::tempdir().unwrap();

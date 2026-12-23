@@ -3,7 +3,7 @@
 //! note written after its first start, once, in the chat of the conversation
 //! or process it names, quietly: no sound, push, or unread. One whose chat is
 //! not open yet, as a new agent's or the first ones after a restart, waits
-//! [`WAIT`] for it, then goes nowhere.
+//! [`WAIT`] for it, over a restart of the router too, then goes nowhere.
 
 use super::{Destination, Router};
 use serde::Deserialize;
@@ -42,29 +42,51 @@ impl Router {
         if self.observed.inbox().is_none() {
             return;
         }
+        let before = (self.state.notes_seen, self.state.notes_waiting.clone());
         if !self.notes.read || self.notes.due {
             self.take_notes();
         }
-        if self.notes.waiting.is_empty() {
+        if !self.notes.read {
             return;
         }
         let wait = vendetta_protocol::timer("NOTE_WAIT", WAIT);
+        let mut ready = Vec::new();
         for (since, note) in std::mem::take(&mut self.notes.waiting) {
             if let Some(destination) = self.chat_noted(&note.conversation_key) {
-                // Never a sound, a push, or an unread (owner, 2026-12-05).
-                self.transport.unrecorded().set_quiet(true);
-                self.transport.unrecorded().set_note(true);
-                let _ = self.notice(&destination, &note.text);
-                self.transport.unrecorded().set_note(false);
-                self.transport.unrecorded().set_quiet(false);
+                ready.push((destination, since, note));
             } else if since.elapsed() < wait {
                 self.notes.waiting.push((since, note));
             }
         }
+        self.state.notes_waiting = self.notes.waiting.iter().map(|(_, note)| note.id).collect();
+        // Saved before any is handed on: none is ever handed on twice. Else
+        // all are taken again.
+        if (self.state.notes_seen, &self.state.notes_waiting) != (before.0, &before.1)
+            && (self.save().is_err() || !self.commit_or_skip())
+        {
+            (self.state.notes_seen, self.state.notes_waiting) = before;
+            let ready = ready.into_iter().map(|(_, since, note)| (since, note));
+            self.notes.waiting.extend(ready);
+            let kept = &self.state.notes_waiting;
+            self.notes
+                .waiting
+                .retain(|(_, note)| kept.contains(&note.id));
+            self.notes.waiting.sort_by_key(|(_, note)| note.id);
+            self.notes.read = false;
+            return;
+        }
+        for (destination, _, note) in ready {
+            // Never a sound, a push, or an unread (owner, 2026-12-05).
+            self.transport.unrecorded().set_quiet(true);
+            self.transport.unrecorded().set_note(true);
+            let _ = self.notice(&destination, &note.text);
+            self.transport.unrecorded().set_note(false);
+            self.transport.unrecorded().set_quiet(false);
+        }
     }
 
-    /// Takes the worker's new notes, the last one's number saved before any
-    /// is handed on: none is ever handed on twice.
+    /// Takes the worker's new notes, and those that waited for their chat as
+    /// this router last ended.
     fn take_notes(&mut self) {
         self.notes.due = true;
         let Ok(listed) = self.call("agent_notes", json!({})).and_then(|value| {
@@ -74,21 +96,28 @@ impl Router {
         }) else {
             return;
         };
-        let newest = listed.iter().map(|note| note.id).max().unwrap_or(0);
-        let before = self.state.notes_seen;
-        let after = notes_after(&mut self.state.notes_seen, newest);
-        if self.state.notes_seen != before && (self.save().is_err() || !self.commit_or_skip()) {
-            self.state.notes_seen = before;
-            return;
-        }
         self.notes.due = false;
         self.notes.read = true;
-        let Some(after) = after else { return };
+        let newest = listed.iter().map(|note| note.id).max().unwrap_or(0);
+        let Some(after) = notes_after(&mut self.state.notes_seen, newest) else {
+            return;
+        };
         let now = Instant::now();
-        let new = listed.into_iter().filter(|note| {
-            note.id > after && !note.text.is_empty() && note.text.chars().count() <= 400
-        });
-        self.notes.waiting.extend(new.map(|note| (now, note)));
+        let new: Vec<_> = listed
+            .into_iter()
+            .filter(|note| {
+                let held = || {
+                    self.notes
+                        .waiting
+                        .iter()
+                        .any(|(_, held)| held.id == note.id)
+                };
+                note.id > after || self.state.notes_waiting.contains(&note.id) && !held()
+            })
+            .filter(|note| !note.text.is_empty() && note.text.chars().count() <= 400)
+            .map(|note| (now, note))
+            .collect();
+        self.notes.waiting.extend(new);
         let over = self.notes.waiting.len().saturating_sub(WAITING);
         self.notes.waiting.drain(..over);
     }

@@ -83,6 +83,9 @@ pub struct State {
     /// written while the router restarts is still handed on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) notes_seen: Option<u64>,
+    /// The numbers of those taken that still wait for their chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) notes_waiting: Vec<u64>,
     /// Which write of this file it is: its cursors file applies only to the
     /// write it names (`cursors.rs`).
     #[serde(default)]

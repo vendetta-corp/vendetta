@@ -464,9 +464,9 @@ harness reports as failed, and why where it says), and publishes `notes`. `agent
 plugin?}`, `plugin` absent for the worker's own; `id` rises with every note, over the worker's
 restarts too. The messaging plugins post each note since the last one they read, before a
 restart too, once, as a quiet notice in the conversation's chat: no sound, push, or unread
-count. A note whose conversation has no chat waits two minutes for one, then goes nowhere. A
-linked worker's answer holds the other workers' notes too, under their agents' wrapped keys,
-from when it first read each.
+count. A note whose conversation has no chat waits two minutes for one, over a restart of the
+plugin too, then goes nowhere. A linked worker's answer holds the other workers' notes too,
+under their agents' wrapped keys, from when it first read each.
 
 ## Harnesses
 
@@ -2287,9 +2287,9 @@ revision. A tool that comes, changes, or goes needs no reload: the gateway tells
 `notifications/tools/list_changed`.
 
 A sandbox's notes and annotations reach the host's chats over the sandbox's link: its `Notes`
-event makes the host read `agent_notes` once, and only notes for chats of agents the sandbox lists
-are filed, under that sandbox's key, one line each (people (`docs/dev/people.md`)). Annotations arrive
-with its agent listing.
+event makes the host read `agent_notes` once, and only notes for chats of agents the sandbox lists,
+or listed until they ended, are filed, under that sandbox's key, one line each
+(people (`docs/dev/people.md`)). Annotations arrive with its agent listing.
 
 ## Tailscale
 

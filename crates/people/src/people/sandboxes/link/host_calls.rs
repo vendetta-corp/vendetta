@@ -30,8 +30,8 @@ pub fn take_activity() -> Vec<vendetta_protocol::rpc::activity::ActivityEntry> {
 }
 
 /// The notes a sandbox's worker wrote that the host shows, as `(host key,
-/// text)`: only for a chat of an agent the sandbox itself lists, under that
-/// sandbox's key (`sandbox_key`, which refuses a key already wrapped), and
+/// text)`: only for a chat of an agent the sandbox itself lists, or did, under
+/// that sandbox's key (`sandbox_key`, which refuses a key already wrapped), and
 /// only as the host's own notes are, one short line. A key naming any other
 /// agent, the host's included, is dropped.
 pub(super) fn accepted_notes(

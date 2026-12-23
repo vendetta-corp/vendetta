@@ -43,7 +43,7 @@ use super::{Sandbox, provisioner::Runtime, report::Op};
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -73,6 +73,8 @@ const REFRESH_GAP: Duration = Duration::from_millis(300);
 /// The most entries of a sandbox's listing the host keeps.
 const MAX_AGENTS: usize = 500;
 const MAX_HISTORY: usize = 2000;
+/// The most keys of agents that left its listing the host keeps.
+const MAX_LEFT: usize = 256;
 /// The most transcript events a sandbox passes on per refresh.
 const MAX_TRANSCRIPTS: usize = 64;
 
@@ -126,6 +128,9 @@ pub struct Link {
     activity_seq: Mutex<Option<u64>>,
     /// Held while its worker's notes are read (`read_notes`).
     notes: Mutex<()>,
+    /// The keys of its agents that left its listing, newest last: a note may
+    /// say why one ended.
+    left: Mutex<VecDeque<String>>,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -195,6 +200,15 @@ impl Dirty {
     }
 }
 
+/// The keys a chat of `entry` may be under: its process's until its provider
+/// names a conversation.
+fn keys(entry: &Value) -> impl Iterator<Item = &str> {
+    ["conversation_key", "process_key"]
+        .into_iter()
+        .filter_map(|field| entry[field].as_str())
+        .filter(|key| !key.is_empty())
+}
+
 impl Link {
     fn new(sandbox: Sandbox) -> Self {
         Self {
@@ -212,6 +226,7 @@ impl Link {
             team_updates_sync: Mutex::new((0, None)),
             activity_seq: Mutex::new(None),
             notes: Mutex::new(()),
+            left: Mutex::default(),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),
@@ -396,6 +411,7 @@ impl Link {
             if let Some(agents) = agents
                 && snapshot.agents != agents
             {
+                self.agents_left(&snapshot.agents, &agents);
                 snapshot.agents = agents;
                 events.push(Event::Agents);
             }
@@ -471,6 +487,20 @@ impl Link {
         took
     }
 
+    /// Keeps the keys of `before` that `now` no longer has, the newest
+    /// [`MAX_LEFT`].
+    fn agents_left(&self, before: &[Value], now: &[Value]) {
+        let now: BTreeSet<&str> = now.iter().flat_map(keys).collect();
+        let mut left = self.left.lock().unwrap();
+        for key in before.iter().flat_map(keys) {
+            if !now.contains(key) && !left.iter().any(|known| known == key) {
+                left.push_back(key.to_owned());
+            }
+        }
+        let over = left.len().saturating_sub(MAX_LEFT);
+        left.drain(..over);
+    }
+
     /// Queues its activity feed's new entries, keys wrapped, for the host's
     /// notifications to route as its own agents' (`take_activity`). The first
     /// read only takes the newest number: what happened before is not news.
@@ -533,9 +563,9 @@ impl Link {
                 .agents
                 .iter()
                 .chain(snapshot.history.iter().flatten())
-                // A chat is keyed by its process until its provider names a conversation.
-                .flat_map(|entry| [&entry["conversation_key"], &entry["process_key"]])
-                .filter_map(|key| key.as_str().map(str::to_owned))
+                .flat_map(keys)
+                .map(str::to_owned)
+                .chain(self.left.lock().unwrap().iter().cloned())
                 .collect()
         };
         let fresh: Vec<Note> = read
