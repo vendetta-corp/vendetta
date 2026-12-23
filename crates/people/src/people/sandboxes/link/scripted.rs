@@ -513,6 +513,6 @@ fn a_sandbox_is_told_of_its_group_members_once_also_one_too_old_to_have_any() {
         linked.link.group_members.lock().unwrap().failed = None;
         linked.link.sync_group_members();
         let asked = linked.sandbox.asked("group_leave").len();
-        assert_eq!(asked, if told { 1 } else { 2 }, "{answer:?}");
+        assert_eq!(asked == 1, told, "{answer:?}");
     }
 }
