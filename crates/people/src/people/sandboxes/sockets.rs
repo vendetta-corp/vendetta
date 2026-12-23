@@ -11,9 +11,13 @@ use super::report::{FromSandbox, Up};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, HashMap},
-    os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
+    net::Shutdown,
+    os::{
+        fd::OwnedFd,
+        unix::{
+            fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
+        },
     },
     path::PathBuf,
     sync::{
@@ -110,46 +114,9 @@ pub fn scan(folders: &Folders) -> BTreeMap<String, PathBuf> {
     found
 }
 
-/// In [`ROOT`], the reporter whose sockets are there.
-const CLAIM: &str = ".serving";
-
-/// One reporter process, as [`CLAIM`] names it.
-#[derive(Clone, Debug, PartialEq)]
-struct Claimant {
-    pid: u32,
-    start: String,
-}
-
-impl Claimant {
-    fn of(pid: u32) -> Self {
-        Self {
-            pid,
-            start: vendetta_protocol_rt::process::running_start(pid).unwrap_or_default(),
-        }
-    }
-
-    fn read(file: &std::path::Path) -> Option<Self> {
-        let text = std::fs::read_to_string(file).ok()?;
-        let (pid, start) = text.trim_end().split_once(' ')?;
-        Some(Self {
-            pid: pid.parse().ok()?,
-            start: start.to_owned(),
-        })
-    }
-
-    /// Whether it still runs, and started after `other`.
-    fn follows(&self, other: &Self) -> bool {
-        let order = |start: &str| start.parse::<u64>().unwrap_or(0);
-        !self.start.is_empty()
-            && Self::of(self.pid) == *self
-            && order(&self.start) > order(&other.start)
-    }
-}
-
 /// The reporter's side: what it serves now.
 pub struct Served {
     root: PathBuf,
-    me: Claimant,
     listening: HashMap<String, Listening>,
     pipes: Arc<Pipes>,
     up: Arc<dyn Fn(&Up) + Send + Sync>,
@@ -159,6 +126,7 @@ struct Listening {
     path: PathBuf,
     /// The socket's own file: another reporter's may be at its path by now.
     file: Option<(u64, u64)>,
+    listener: UnixListener,
     stop: Arc<AtomicBool>,
 }
 
@@ -166,6 +134,18 @@ impl Listening {
     /// Whether the socket at its path is still its own.
     fn there(&self) -> bool {
         self.file.is_some() && file_at(&self.path) == self.file
+    }
+
+    /// Ends its thread and removes its socket, but not another reporter's.
+    fn end(self) {
+        self.stop.store(true, Ordering::Release);
+        if self.there() {
+            // Wakes its accept, which then sees the stop.
+            let _ = UnixStream::connect(&self.path);
+            let _ = std::fs::remove_file(&self.path);
+        }
+        // Wakes it, too, where nobody reaches it by its path any more.
+        let _ = UnixStream::from(OwnedFd::from(self.listener)).shutdown(Shutdown::Both);
     }
 }
 
@@ -179,38 +159,15 @@ impl Served {
     pub fn new(root: PathBuf, pipes: Arc<Pipes>, up: Arc<dyn Fn(&Up) + Send + Sync>) -> Self {
         Self {
             root,
-            me: Claimant::of(std::process::id()),
             listening: HashMap::new(),
             pipes,
             up,
         }
     }
 
-    /// Makes the sockets here this reporter's, unless a later one serves
-    /// them: a host relinks while an earlier reporter, cut or frozen, still
-    /// has lines of its old link to read.
-    fn claim(&self) -> Result<bool> {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.root)
-            .with_context(|| format!("Make {}", self.root.display()))?;
-        std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
-        let file = self.root.join(CLAIM);
-        match Claimant::read(&file) {
-            Some(there) if there == self.me => return Ok(true),
-            Some(there) if there.follows(&self.me) => return Ok(false),
-            _ => {}
-        }
-        let text = format!("{} {}\n", self.me.pid, self.me.start);
-        vendetta_base::files::write_replacing(&file, &text, 0o600)?;
-        Ok(true)
-    }
-
-    /// Serves again what it served, where another reporter took a socket away:
-    /// one frozen after it asked whether the sockets are its own acts on that
-    /// once thawed. No lock is held over both, as one frozen with it would
-    /// keep every later reporter out.
+    /// Serves again what it served where another reporter took a socket away,
+    /// asked at each ping: one of an earlier link, cut or frozen, may still
+    /// read lines of it, but hears no ping after them.
     pub fn keep(&mut self) {
         if self.listening.values().all(Listening::there) {
             return;
@@ -222,11 +179,6 @@ impl Served {
     /// Serves exactly `names`: new ones bound, gone ones removed. A name
     /// that is no socket's, or fails to bind, is said on stderr and skipped.
     pub fn serve(&mut self, names: &[String]) {
-        match self.claim() {
-            Ok(true) => {}
-            Ok(false) => return eprintln!("sandbox-report: a later reporter serves the sockets"),
-            Err(error) => return eprintln!("sandbox-report: serving sockets: {error:#}"),
-        }
         let gone: Vec<String> = self
             .listening
             .keys()
@@ -235,12 +187,7 @@ impl Served {
             .collect();
         for name in gone {
             if let Some(listening) = self.listening.remove(&name) {
-                listening.stop.store(true, Ordering::Release);
-                if listening.there() {
-                    // Wakes its accept, which then sees the stop.
-                    let _ = UnixStream::connect(&listening.path);
-                    let _ = std::fs::remove_file(&listening.path);
-                }
+                listening.end();
             }
         }
         for name in names.iter().take(MAX_SOCKETS) {
@@ -249,7 +196,9 @@ impl Served {
             }
             match self.bind(name) {
                 Ok(listening) => {
-                    self.listening.insert(name.clone(), listening);
+                    if let Some(taken) = self.listening.insert(name.clone(), listening) {
+                        taken.end();
+                    }
                 }
                 Err(error) => eprintln!("sandbox-report: serving {name}: {error:#}"),
             }
@@ -265,6 +214,7 @@ impl Served {
             .mode(0o700)
             .create(parent)
             .with_context(|| format!("Make {}", parent.display()))?;
+        std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
         // A socket left by an earlier reporter, or anything else there.
         if let Ok(metadata) = std::fs::symlink_metadata(&path) {
             ensure!(!metadata.is_dir(), "{} is a folder", path.display());
@@ -276,7 +226,7 @@ impl Served {
         let stop = Arc::new(AtomicBool::new(false));
         let accepting = Accepting {
             name: name.to_owned(),
-            listener,
+            listener: listener.try_clone()?,
             stop: stop.clone(),
             pipes: self.pipes.clone(),
             up: self.up.clone(),
@@ -285,7 +235,12 @@ impl Served {
             .name(format!("serve {name}"))
             .spawn(move || accepting.run())
             .context("Start a socket's thread")?;
-        Ok(Listening { path, file, stop })
+        Ok(Listening {
+            path,
+            file,
+            listener,
+            stop,
+        })
     }
 }
 
@@ -456,73 +411,62 @@ mod tests {
         assert_eq!(mode, 0o700);
     }
 
-    /// A reporter whose link was cut may be told what to serve after the next
-    /// one serves the same paths: from lines its old link still held.
+    /// A reporter whose link was cut may read what that link still held after
+    /// the next one serves the same paths, but hears no ping after it.
     #[test]
-    fn an_earlier_reporter_leaves_a_later_ones_sockets_alone() {
+    fn a_later_reporter_has_its_sockets_back_by_its_next_ping() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("link");
         let socket = root.join("git/git.sock");
-        let reporter = |me: Claimant| {
+        let reporter = || {
             let connects = Arc::new(std::sync::Mutex::new(0));
             let seen = connects.clone();
-            let mut served = Served::new(
+            let pipes = Pipes::new(vendetta_link::Side::Listener, Box::new(|_| true));
+            let served = Served::new(
                 root.clone(),
-                Pipes::new(vendetta_link::Side::Listener, Box::new(|_| true)),
+                pipes.clone(),
                 Arc::new(move |_: &Up| *seen.lock().unwrap() += 1),
             );
-            served.me = me;
-            (served, connects)
+            (served, pipes, connects)
         };
-        let claimant = |start: &str| Claimant {
-            pid: std::process::id(),
-            start: start.into(),
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !done() {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
         };
-        // This process stands for the later one, as it runs.
-        let later = Claimant::of(std::process::id());
-        let (mut old, heard_old) = reporter(claimant("1"));
+        let (mut old, old_pipes, heard_old) = reporter();
         old.serve(&["git/git.sock".into()]);
-        let (mut new, heard_new) = reporter(later.clone());
+        let (mut new, new_pipes, heard_new) = reporter();
         new.serve(&["git/git.sock".into()]);
-        let served = file_at(&socket);
-        // Told of more sockets, of the same, and of none.
+        // The old link's last lines: more sockets, a ping, and none.
         old.serve(&["git/git.sock".into(), "claude/claude.sock".into()]);
+        old.keep();
+        new.keep();
+        let served = file_at(&socket);
+        assert!(new.listening["git/git.sock"].there());
         old.serve(&[]);
         assert!(!root.join("claude/claude.sock").exists());
         assert_eq!(file_at(&socket), served);
-        let _client = UnixStream::connect(&socket).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while *heard_new.lock().unwrap() == 0 {
-            assert!(std::time::Instant::now() < deadline);
-            thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(*heard_old.lock().unwrap(), 0);
-        // The old one, thawed between its look at the claim and what it did
-        // on it: the socket is gone, or its own. It is served again.
-        std::fs::remove_file(&socket).unwrap();
-        new.keep();
-        UnixStream::connect(&socket).unwrap();
-        std::fs::remove_file(&socket).unwrap();
-        let theirs = UnixListener::bind(&socket).unwrap();
-        theirs.set_nonblocking(true).unwrap();
-        std::fs::write(root.join(CLAIM), format!("{} 1\n", later.pid)).unwrap();
-        new.keep();
-        UnixStream::connect(&socket).unwrap();
-        assert!(theirs.accept().is_err());
-        assert_eq!(Claimant::read(&root.join(CLAIM)), Some(later.clone()));
-        let served = file_at(&socket);
         new.keep();
         assert_eq!(file_at(&socket), served, "bound once");
-        old.keep();
-        assert_eq!(file_at(&socket), served);
-        // One that ended claims nothing any more, whenever it started.
-        let ended = Claimant {
-            pid: later.pid,
-            start: u64::MAX.to_string(),
-        };
-        std::fs::write(root.join(CLAIM), format!("{} {}\n", ended.pid, ended.start)).unwrap();
+        // A socket taken away ends its thread too: this one, the reporter, and
+        // the thread of what it serves now hold the pipes.
+        if cfg!(target_os = "linux") {
+            let held = |pipes: &Arc<Pipes>| Arc::strong_count(pipes);
+            wait("the old sockets' threads", &|| held(&old_pipes) == 2);
+            wait("the taken socket's thread", &|| held(&new_pipes) == 3);
+        }
+        let _client = UnixStream::connect(&socket).unwrap();
+        wait("the connection", &|| *heard_new.lock().unwrap() > 0);
+        assert_eq!(*heard_old.lock().unwrap(), 0);
+        // The old one, thawed between its look at the path and what it did
+        // there: the socket is gone, and served again.
+        std::fs::remove_file(&socket).unwrap();
+        new.keep();
+        UnixStream::connect(&socket).unwrap();
         new.serve(&[]);
         assert!(!socket.exists());
-        assert_eq!(Claimant::read(&root.join(CLAIM)), Some(later));
     }
 }
