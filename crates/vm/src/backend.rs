@@ -175,8 +175,6 @@ pub trait Backend {
         terminal: Option<Terminal>,
         command: Vec<String>,
     ) -> Result<Vec<String>>;
-    /// Whether this provisioner's own record says that `name` is a one-off run's VM.
-    fn is_once(&self, name: &str) -> Result<bool>;
     /// Makes and starts `name`, a one-off run's VM.
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()>;
     /// Runs `command` in `name` as `user`, its output read.
@@ -321,38 +319,6 @@ struct RunOnceSpec<'a> {
     user: Option<String>,
 }
 
-/// The one-off VM of the provisioner `pid`.
-fn once_name(pid: u32) -> String {
-    format!("vendetta-once-{pid}")
-}
-
-/// Removes `name` if it is a one-off run's by this provisioner's own record. With none, or
-/// another's, it stays: both VM provisioners' VMs are in one folder, and a sandbox or a
-/// host may have such a name.
-fn remove_once<V: Backend>(vms: &V, name: &str) -> Result<()> {
-    if vms.is_once(name)? {
-        vms.destroy_once(name)?;
-    }
-    Ok(())
-}
-
-/// Removes the one-off VMs whose provisioner is gone, cut before it could: each keeps
-/// its base, and may hold volumes.
-fn remove_cut<V: Backend>(vms: &V) -> Result<()> {
-    for name in crate::disk::names(vms.layout())? {
-        let pid = name.rsplit('-').next().and_then(|pid| pid.parse().ok());
-        let Some(pid) = pid.filter(|pid| once_name(*pid) == name) else {
-            continue;
-        };
-        // One of this process's number is not its own: it has made none yet.
-        let gone = pid == std::process::id() || !vendetta_protocol_rt::process::alive(pid);
-        if gone && let Err(error) = remove_once(vms, &name) {
-            eprintln!("Removing {name}, which a cut run left: {error:#}");
-        }
-    }
-    Ok(())
-}
-
 /// `run_once` with volumes: in the running VM that has them at the same
 /// paths, else in a throwaway VM, synced and removed after. An ext4 volume is
 /// never attached to two running VMs.
@@ -374,11 +340,10 @@ fn run_once<V: Backend>(vms: &V, spec: RunOnceSpec<'_>) -> Result<Ran> {
     let mut command = vec![entrypoint];
     command.extend(args);
     let user = user.unwrap_or_else(|| IMAGE_USER.into());
-    remove_cut(vms)?;
     if let Some(name) = holder(vms.holdings()?, volumes)? {
         return vms.run_as(&name, &user, command);
     }
-    let name = once_name(std::process::id());
+    let name = format!("vendetta-once-{}", std::process::id());
     let ran = vms
         .make_once(&name, image, volumes, network)
         .and_then(|()| {
@@ -388,8 +353,7 @@ fn run_once<V: Backend>(vms: &V, spec: RunOnceSpec<'_>) -> Result<Ran> {
                 .checked("Syncing the volumes")?;
             Ok(ran)
         });
-    // Not made when there was one of its name, which may be anyone's.
-    let removed = remove_once(vms, &name);
+    let removed = vms.destroy_once(&name);
     let ran = ran?;
     removed?;
     Ok(ran)

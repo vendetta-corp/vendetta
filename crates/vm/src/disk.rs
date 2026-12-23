@@ -22,22 +22,6 @@ const LABELS: &str = "labels.json";
 /// What a new overlay allocates before the guest writes, at most.
 const OVERLAY: u64 = 1 << 20;
 
-/// Makes `name`'s folder and has `write` put its provisioner's record there, so that no
-/// disk is ever in a folder that does not say whose it is. The VMs of both provisioners
-/// are here: a folder with anything in it is refused, whoever's it is.
-pub fn claim(layout: &Layout, name: &str, write: impl FnOnce() -> Result<()>) -> Result<()> {
-    check_name(name)?;
-    let _lock = budget::lock(layout)?;
-    let dir = layout.disks(name);
-    // Goes only when empty.
-    let _ = std::fs::remove_dir(&dir);
-    ensure!(!dir.exists(), "{name} already exists: {}", dir.display());
-    private_dir(&dir)?;
-    write().inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&dir);
-    })
-}
-
 /// Makes `name`'s OS disk on `base`, replacing one there (a recreate).
 pub fn os_disk(
     layout: &Layout,
@@ -156,28 +140,14 @@ pub fn allocated(layout: &Layout, name: &str) -> Result<u64> {
     allocated_in(&layout.disks(name))
 }
 
-/// Removes `name`'s folder and everything in it, the records (`.json`) last: a removal
-/// cut before its end leaves no disk in a folder that does not say whose it is.
+/// Removes `name`'s folder and everything in it.
 pub fn remove(layout: &Layout, name: &str) -> Result<()> {
     check_name(name)?;
     let _lock = budget::lock(layout)?;
-    let dir = layout.disks(name);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        let record = path
-            .extension()
-            .is_some_and(|extension| extension == "json");
-        if !record && !entry.file_type()?.is_dir() {
-            std::fs::remove_file(&path)?;
-        }
+    match std::fs::remove_dir_all(layout.disks(name)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
     }
-    Ok(std::fs::remove_dir_all(&dir)?)
 }
 
 /// Every VM with a folder, by name.

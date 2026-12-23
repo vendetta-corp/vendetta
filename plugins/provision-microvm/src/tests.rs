@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_provision::{Call, Provisioner, Request, Status, host::HostCall};
-use vendetta_vm::{backend::Backend, disk, layout::Layout, seed::Seed};
+use vendetta_vm::{backend::Backend, layout::Layout, seed::Seed};
 
 /// A stand-in `systemctl`: records each argv in `calls`, answers `show`
 /// with `show.txt` (its `UnitPath` with `unitpath.txt`), and every other
@@ -635,63 +635,6 @@ fn a_run_without_network_has_no_nic_and_binds_are_refused() {
     )
     .unwrap_err();
     assert!(error.to_string().starts_with("not_supported"), "{error}");
-}
-
-#[test]
-fn a_run_first_removes_the_vms_that_cut_runs_left() {
-    let folder = tempfile::tempdir().unwrap();
-    let root = folder.path().join("vms");
-    let layout = Layout::new(&root);
-    std::fs::write(folder.path().join("show.txt"), "").unwrap();
-    let ended = || {
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        child.wait().unwrap();
-        child.id()
-    };
-    let made = |name: String, kind| {
-        machine(&root, &name, kind).write(&layout, &name).unwrap();
-        layout.disks(&name)
-    };
-    let cut = made(format!("vendetta-once-{}", ended()), Kind::Once);
-    // The libvirt provisioner's VM, and one of nobody knows whom.
-    let not_ours = ["vm.json", disk::HOME].map(|file| {
-        let dir = layout.disks(&format!("vendetta-once-{}", ended()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(file), "").unwrap();
-        dir.join(file)
-    });
-    let kept = [
-        // The name that this run's own VM would have.
-        made(format!("vendetta-once-{}", std::process::id()), Kind::Host),
-        made(format!("vendetta-once-{}", ended()), Kind::Host),
-        made(format!("vendetta-once-{}", ended()), Kind::Sandbox),
-        // Its provisioner runs: this host's first process always does.
-        made("vendetta-once-1".into(), Kind::Once),
-        made(format!("vendetta-once-0{}", ended()), Kind::Once),
-        made(format!("my-vendetta-once-{}", ended()), Kind::Once),
-    ];
-    let provisioner = CloudHypervisor {
-        tools: Some(tools(folder.path())),
-    };
-    let run = Request::RunOnce {
-        image: "x".into(),
-        entrypoint: "true".into(),
-        args: vec![],
-        binds: vec![],
-        volumes: vec![vendetta_provision::Volume {
-            volume: "v".into(),
-            path: "/v".into(),
-        }],
-        network: false,
-        user: None,
-    };
-    // There is no VMM here to run it.
-    call(&provisioner, folder.path(), run).unwrap_err();
-    assert!(!cut.exists());
-    let kept = kept.map(|dir| dir.join(machine::RECORD));
-    for kept in kept.iter().chain(&not_ours) {
-        assert!(kept.is_file(), "{}", kept.display());
-    }
 }
 
 /// A stand-in image runtime: records each argv in `images.calls`, and

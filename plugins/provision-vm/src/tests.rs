@@ -396,66 +396,6 @@ fn a_running_sandbox_is_removed_only_by_force() {
 }
 
 #[test]
-fn a_run_first_removes_the_vms_that_cut_runs_left() {
-    let dir = tempfile::tempdir().unwrap();
-    virsh::TEST_PROGRAM.set(Some(stand_in(dir.path(), "lab")));
-    let mut settings = settings(&dir.path().join("vms"));
-    settings["images"] = json!(dir.path().join("no-podman"));
-    let vms = Vms::new(Some(&settings), Duration::from_secs(30)).unwrap();
-    let ended = || {
-        let mut child = Command::new("true").spawn().unwrap();
-        child.wait().unwrap();
-        child.id()
-    };
-    let made = |name: String, role| {
-        record(role, &[]).write(&vms.layout, &name).unwrap();
-        Record::path(&vms.layout, &name)
-    };
-    let cut = made(format!("vendetta-once-{}", ended()), Role::Once);
-    // A micro VM, and one of nobody knows whom.
-    let not_ours = ["microvm.json", HOME_FILE].map(|file| {
-        let dir = vms.layout.disks(&format!("vendetta-once-{}", ended()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(file), "").unwrap();
-        dir.join(file)
-    });
-    let ours = [
-        made(format!("vendetta-once-{}", ended()), Role::Host),
-        made(format!("vendetta-once-{}", ended()), Role::Sandbox),
-        // The name that this run's own VM would have.
-        made(format!("vendetta-once-{}", std::process::id()), Role::Host),
-        // Its provisioner runs: this host's first process always does.
-        made("vendetta-once-1".into(), Role::Once),
-    ];
-    // There are no images here to run it from.
-    vms.call(Request::RunOnce {
-        image: "x".into(),
-        entrypoint: "true".into(),
-        args: vec![],
-        binds: vec![],
-        volumes: vec![Volume {
-            volume: "v".into(),
-            path: "/v".into(),
-        }],
-        network: false,
-        user: None,
-    })
-    .unwrap_err();
-    assert!(!cut.parent().unwrap().exists());
-    for kept in ours.iter().chain(&not_ours) {
-        assert!(kept.is_file(), "{}", kept.display());
-    }
-
-    // Nor does the removal of a sandbox take a micro VM's folder of its name.
-    let micro = not_ours[0].parent().unwrap().file_name().unwrap();
-    let _ = vms.call(Request::Remove {
-        name: micro.to_str().unwrap().into(),
-        force: true,
-    });
-    assert!(not_ours[0].is_file());
-}
-
-#[test]
 fn volumes_in_use_are_kept() {
     let dir = tempfile::tempdir().unwrap();
     let vms = vms(dir.path());
