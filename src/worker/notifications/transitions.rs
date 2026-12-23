@@ -53,9 +53,13 @@ pub(super) struct Transitions {
     pub(super) exited: Vec<Observed>,
     /// The turn each process last ended on an error, as a listing showed it.
     pub(super) failed: HashMap<String, String>,
+    /// When the newest approval each process waits on opened, as a listing showed it.
+    pub(super) opened: HashMap<String, i64>,
     /// What a test says discovery knows, its processes being names alone.
     #[cfg(test)]
     pub(super) failed_now: HashMap<String, (String, i64)>,
+    #[cfg(test)]
+    pub(super) opened_now: HashMap<String, i64>,
     pub(super) pending: Vec<(Instant, Observed)>,
     /// The latest alert by app link hash: when it was processed, and when
     /// its event happened (0 when unknown).
@@ -276,6 +280,22 @@ impl Transitions {
                 }
                 None => false,
             };
+            // Another approval opened beside one still open, a subagent's say: as
+            // above, news once the listing that shows it comes.
+            let opened = vendetta_agents::agents::discovery::approval_opened(process);
+            #[cfg(test)]
+            let opened = opened.or_else(|| self.opened_now.get(process).copied());
+            let another = opened
+                .filter(|at| {
+                    state == "approval"
+                        && agent["updated_ms"]
+                            .as_i64()
+                            .is_some_and(|shown| shown >= *at)
+                })
+                .is_some_and(|at| {
+                    let seen = self.opened.insert(process.to_owned(), at);
+                    seen.is_some_and(|seen| at > seen)
+                });
             // Unknown, as while a helper or the worker restarts, is no change:
             // the last known state holds, so a turn that ends meanwhile is told.
             if state == "unknown"
@@ -285,7 +305,7 @@ impl Transitions {
             } else if let Some((was, asked)) = previous {
                 let detail = agent["detail"].as_str().unwrap_or("");
                 let activity = match state.as_str() {
-                    "approval" if was != "approval" => Some(Activity::Approval),
+                    "approval" if was != "approval" || another => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
                     "input" if question && !(was == "input" && *asked) => Some(Activity::Input),
                     BACKGROUND if was == "running" => Some(Activity::Completed),
@@ -392,9 +412,11 @@ impl Transitions {
         self.states = Some(states);
         // One a listing missed keeps what was told of it while it still runs.
         let states = self.states.as_ref();
-        self.failed.retain(|process, _| {
+        let live = |process: &str| {
             states.is_some_and(|states| states.contains_key(process)) || !process_gone(process)
-        });
+        };
+        self.failed.retain(|process, _| live(process));
+        self.opened.retain(|process, _| live(process));
     }
 
     /// The agents that exited since the last call.

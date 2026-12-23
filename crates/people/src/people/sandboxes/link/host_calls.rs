@@ -10,7 +10,10 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
-use vendetta_protocol::{Event, rpc::ui::Note};
+use vendetta_protocol::{
+    Event,
+    rpc::{plugins::COMMAND_TIME, ui::Note},
+};
 
 pub(super) type ActivityRead = vendetta_protocol::rpc::activity::Activity;
 
@@ -146,7 +149,7 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
             call: inner,
             plugin,
         });
-        vendetta_plugins::ui::wait(inner, &answer, vendetta_plugins::ui::COMMAND_TIME)
+        vendetta_plugins::ui::wait(inner, &answer, COMMAND_TIME)
     })();
     let reply = match result {
         Ok(result) => json!({"call": call, "result": result}),

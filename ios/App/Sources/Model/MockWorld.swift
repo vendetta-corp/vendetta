@@ -345,7 +345,7 @@ extension MockSocket {
         messages.append(message(
             90, "t-approval", "owner", 5.5, "Push the release tag too",
             ["outcome": "rejected", "reason": "The agent is waiting on an approval. Nothing was sent; send it again once it is answered."]))
-        messages += (Self.dialogsInTerminal ? [] : Self.approvals).map { Self.approvalMessage($0, base: base) }
+        messages += (Self.dialogsInTerminal ? [] : Self.shownApprovals).map { Self.approvalMessage($0, base: base) }
         messages += Self.secretMessages(base: base)
         messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
         // Videos and photos an agent sent, an album mixing both, and the owner's marks on it.
@@ -607,6 +607,11 @@ extension MockSocket {
         }
         if !Self.windowed.isEmpty {
             all = all.filter { Self.windowed[$0["topic"].string ?? ""] == nil } + Self.windowed.values.flatMap { $0 }
+        }
+        for topic in Self.unsent {
+            Self.olderHeld[topic] = all.filter { $0["topic"].string == topic }
+                .sorted { (UInt64($0["id"].string ?? "") ?? 0) < (UInt64($1["id"].string ?? "") ?? 0) }
+            all.removeAll { $0["topic"].string == topic }
         }
         // A chat whose history could not be read has only its newest few.
         for topic in Self.historyFailed.keys {

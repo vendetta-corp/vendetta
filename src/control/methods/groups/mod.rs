@@ -285,6 +285,7 @@ impl Control {
             hint.as_deref(),
             None,
             None,
+            false,
         )?;
         Ok(((!read.cursor.is_empty()).then_some(read.cursor), new))
     }

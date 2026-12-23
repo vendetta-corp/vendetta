@@ -158,11 +158,10 @@ test("Command mode: nor is it allowed there, by its button, its key or its words
 
 test("Overview: a card whose line doesn't say all of the request only opens its chat", async () => {
   await openApp("#/p/dashboard/overview");
-  const answers = () => all(".dash-card").filter((el) => el.getAttribute("aria-label")?.startsWith("Checkout copy")).flatMap((el) => all(".dash-card__answers button", el).map((b) => b.textContent));
-  await mock("/command-approval?topic=t4");
-  await waitFor(() => expect(answers()).toEqual(["Allow once", "Deny"]));
-  for (const call of ["edit", "partial"]) {
-    await mock(`/command-approval?topic=t4&call=${call}`);
-    await waitFor(() => expect(answers()).toEqual(["Open"]));
+  const answers = (title: string) => all(".dash-card").filter((el) => el.getAttribute("aria-label")?.startsWith(title)).flatMap((el) => all(".dash-card__answers button", el).map((b) => b.textContent));
+  const chats = [["t4", "Checkout copy", "edit"], ["t5", "Product photos", "partial"], ["t9", "Pantry sync", "deploy"]];
+  for (const [topic, title, call] of chats) {
+    await mock(`/command-approval?topic=${topic}&call=${call}`);
+    await waitFor(() => expect(answers(title)).toEqual(call === "deploy" ? ["Allow once", "Deny"] : ["Open"]));
   }
 });

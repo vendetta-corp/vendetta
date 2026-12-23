@@ -446,6 +446,9 @@ impl Transport for FakeTransport {
     fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
         Some(self.0.lock().shown.as_ref()?.contains(id))
     }
+    fn shows_any(&self, _destination: &Destination) -> Option<bool> {
+        Some(!self.0.lock().shown.as_ref()?.is_empty())
+    }
     fn is_newest(&self, destination: &Destination, id: &str) -> Option<bool> {
         let harness = self.0.lock();
         let newest = harness

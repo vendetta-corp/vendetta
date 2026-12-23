@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use vendetta_protocol::InputBlockReason;
 use vendetta_protocol::rpc::{agents::LaunchOptions, projects::ListProjects};
 use vendetta_protocol_rt::Client;
 
@@ -233,7 +234,10 @@ pub(super) fn resume_for_input(
             if let Some(reason @ ("approval" | "question_pending")) =
                 checked["input_blocked_reason"].as_str()
             {
-                bail!("The resumed conversation is blocked ({reason}); the message was not sent");
+                bail!(
+                    "The resumed conversation is blocked; the message was not sent. {}",
+                    InputBlockReason::words(reason)
+                );
             }
         }
         ensure!(

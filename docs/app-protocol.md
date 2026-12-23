@@ -88,7 +88,7 @@ past those 20, by topic, `""` for the root chat. `older {request, topic?, before
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
 not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone; `more` says it holds older ones still. A client asks when the
+that connection alone, after the events of what it holds; `more` says it holds older ones still. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
 holding none of its messages, and when a snapshot's oldest
 message in an `older` chat is newer than the newest it held before: it asks
@@ -579,7 +579,7 @@ Once a switched-to endpoint's snapshot is in, a client moves its open
 chat and its drafts to the topics with the same `fleet_key` through the kit's
 `carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`). A just-started
 endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
-and its draft wait for that up to 30 s, then a chat with no counterpart closes, never
+and its draft wait for that up to 60 s, then a chat with no counterpart closes, never
 swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
 snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
@@ -911,8 +911,8 @@ holds its prompt.` Sends are refused meanwhile, `terminal_prompt`. Once it close
 message is edited to say so; once a newer card or notice tells what the terminal shows, to
 `See the newer message below for what Claude's terminal shows.`
 
-A Claude Code session's permission dialog comes as a message naming the
-call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
+Each permission dialog of a Claude Code session, its subagents' too, comes as a message
+naming the call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
 dialog of that process, and `approval`: `tool`, and when known `title` (what the call is
 for), `code` (the command or other text it acts on), `path`, `old` and `new` (an edit's
 text and its replacement, or a write's content as `new`), `args` (its other arguments,
@@ -922,8 +922,8 @@ beyond what its harness can say: a client shows that and asks before it allows o
 A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
-terminal can answer has `terminal: true` and no buttons, and a subagent's has `agent`,
-its task. When the dialog closes in
+terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
+task. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.

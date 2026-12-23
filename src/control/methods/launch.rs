@@ -977,6 +977,7 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
 
 #[cfg(test)]
 mod tests {
+    use super::Control;
     use vendetta_harness::{
         rpc::Request,
         wire::{ImportRequest, RegisterRequest, ReloadRequest},

@@ -406,7 +406,11 @@ struct ChatView: View {
             .onChange(of: pinsOpen, initial: true) { _, open in puller.covered = open }
             // Read in a view of its own: the chat's body never redraws as the reader scrolls.
             .background { NearTop(scroll: puller) { loadOlder() } }
-            .onChange(of: model.loadingOlder(topic)) { was, loading in
+            // With nothing to scroll, a chat Vendetta holds messages of asks at once, and again on a new connection.
+            .onChange(of: rows.isEmpty && model.isOnline && feed.hasOlder && !feed.loadingOlder, initial: true) { _, asks in
+                if asks { loadOlder() }
+            }
+            .onChange(of: feed.loadingOlder) { was, loading in
                 guard was, !loading else { return }
                 // A short page still at the top asks for the next.
                 Task { @MainActor in
@@ -450,9 +454,9 @@ struct ChatView: View {
         if let history = info?.history, !messages.isEmpty {
             items.append(ChatItem(id: "~history", look: .line("history \(history)")))
         }
-        if model.hasOlder(topic) || drawn.earlier {
+        if !messages.isEmpty, feed.hasOlder || drawn.earlier {
             // Earlier ones load as the reader reaches the top.
-            items.append(ChatItem(id: "~older", look: .line("older \(model.loadingOlder(topic) || drawn.earlier)")))
+            items.append(ChatItem(id: "~older", look: .line("older \(feed.loadingOlder || drawn.earlier)")))
         }
         if messages.isEmpty, let empty = emptyKind(away: gone?.host, starting: starting) {
             items.append(ChatItem(id: "~empty", look: .line(empty)))
@@ -516,9 +520,9 @@ struct ChatView: View {
         // Its start shows above the composer.
         if starting { return "starting" }
         if let info, model.shownState(info) == .starting { return "starting state" }
-        // Before the first sync, an empty chat is one not loaded yet.
-        if !model.isOnline && !model.synced { return "loading" }
-        if let away, !model.hasOlder(topic) {
+        // Before the first sync, an empty chat is one not loaded yet; one with older messages asks for them.
+        if (!model.isOnline && !model.synced) || feed.hasOlder { return "loading" }
+        if let away {
             return "away \(away.name) \(model.pairedWorker != nil) \(model.unreachableDirect)"
         }
         return "none \(info?.ended == nil)"
@@ -829,7 +833,7 @@ extension ChatView {
             withTransaction(transaction) { shown = min(total, window + Self.page) }
             return
         }
-        guard model.hasOlder(topic), !model.loadingOlder(topic) else { return }
+        guard feed.hasOlder, !feed.loadingOlder else { return }
         withTransaction(transaction) { shown = total + Self.page }
         model.loadOlder(topic)
     }

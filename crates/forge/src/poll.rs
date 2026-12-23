@@ -73,14 +73,16 @@ impl Repo {
         now_ms >= self.next_ms
     }
 
-    /// The owner's Refresh: read it at the next pass, unless it was read
-    /// within [`min_refresh_ms`] or is backing off.
-    pub fn hurry(&mut self, now_ms: u64) {
+    /// The owner's Refresh, asked at `asked_ms`: read it at the next pass,
+    /// unless it was read within [`min_refresh_ms`] before that or since, or
+    /// is backing off. A pass may take longer than that: judged when it is
+    /// over, a repo it read after the Refresh would be read twice.
+    pub fn hurry(&mut self, asked_ms: u64) {
         let recent = self
             .read_ms
-            .is_some_and(|read| now_ms.saturating_sub(read) < min_refresh_ms());
+            .is_some_and(|read| asked_ms.saturating_sub(read) < min_refresh_ms());
         if self.failures == 0 && !recent {
-            self.next_ms = now_ms;
+            self.next_ms = asked_ms;
         }
     }
 
@@ -187,6 +189,12 @@ mod tests {
         assert!(!repo.due(2_000), "read 1 s ago");
         repo.hurry(1_000 + MIN_REFRESH_MS);
         assert!(repo.due(1_000 + MIN_REFRESH_MS));
+
+        // Asked while a long pass went on, which read it since: read already.
+        let (asked, read) = (100_000, 101_000);
+        repo.record(read, Ok(Listing::NotModified));
+        repo.hurry(asked);
+        assert!(!repo.due(read + 2 * MIN_REFRESH_MS));
 
         repo.record(10_000, Err(ForgeError::Other("timeout".into())));
         assert_eq!(repo.next_ms, 10_000 + BACKOFF_MS);

@@ -94,11 +94,16 @@ const CALLS: Record<string, J> = {
   },
   /** A file whose path has 180 characters. */
   path: { tool: "Write", path: `/home/me/notes/${"archive-of-every-release-note-since-the-first/".repeat(3)}2026-december-draft-last.md`, new: "# Notes\n\nNothing yet.", reason: "Edits outside the project need approval." },
+  /** Two subagents' own. */
+  review: { tool: "Bash", title: "Clear the old draft", code: "rm -rf notes/draft && mkdir -p notes/draft", agent: "Release notes review", reason: "This command removes files outside what Claude can check." },
+  links: { tool: "Bash", title: "Check every link in the notes", code: "npx linkinator notes --recurse", agent: "Link check", reason: "Running a package from npm needs approval." },
+  /** One only its terminal answers. */
+  terminal: { tool: "Bash", title: "Make the notes folder", code: "mkdir -p exp", agent: "Release notes review", terminal: true },
   /** More than its harness can say. */
   partial: { tool: "Bash", title: "Import the customer list", code: numbered(8, (n) => `psql shop -c "insert into customers values (${n})" &&`), partial: true, reason: "Writing to the database needs approval." },
 };
 
-/** `/command-approval?topic=&call=`: the agent opens a permission dialog now, with Allow once and Deny bound to it. */
+/** `/command-approval?topic=&call=`: the agent opens a permission dialog now, with Allow once and Deny bound to it where they answer it. */
 export function commandApproval(topic: string, call = "deploy"): string {
   if (!topics[topic]) return "no such topic";
   if (!CALLS[call]) return "no such call";
@@ -113,7 +118,7 @@ export function commandApproval(topic: string, call = "deploy"): string {
       text: `Approval needed\n\n${CALLS[call].tool}: ${CALLS[call].code ?? CALLS[call].path ?? ""}\n${CALLS[call].title ?? ""}`,
       format: "plain",
       approval: CALLS[call],
-      buttons: [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],
+      buttons: CALLS[call].terminal ? [] : [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],
     }),
   });
   return "asked";
