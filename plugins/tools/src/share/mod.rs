@@ -439,13 +439,21 @@ mod tests {
             "{:?}",
             served.error
         );
-        std::fs::remove_dir_all(&holder).unwrap();
+        // Removed as a sandbox's folder is: moved aside first.
+        let aside = dir.path().join("removed");
+        std::fs::rename(&holder, &aside).unwrap();
         sync(&mut served);
         assert!(!holder.exists());
         std::fs::create_dir(&holder).unwrap();
         sync(&mut served);
         assert!(skill.exists(), "{:?}", served.error);
         Sharing::stop(served);
+        // Skills are delivered read-only: writable again, the test's folder goes.
+        let moved = aside.join(skill.strip_prefix(&holder).unwrap());
+        for copy in [&skill, &moved] {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+            std::fs::set_permissions(copy.parent().unwrap(), mode).unwrap();
+        }
     }
 
     #[test]
