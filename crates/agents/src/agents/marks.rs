@@ -6,22 +6,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 vendetta_instance::instance_local! {
-    /// Bumped by every change of a mark held in memory alone.
+    /// Bumped by [`changed`].
     static CHANGES: AtomicU64 = AtomicU64::new(0);
 }
 
-/// A mark held in memory that listings show changed: a stop under way, a
-/// quiet turn, a prompt that waits.
+/// What listings show, and no event or saved value here says at once, changed:
+/// a stop under way, a quiet turn, a prompt that waits, a recorded conversation.
 pub fn changed() {
     CHANGES.fetch_add(1, Ordering::AcqRel);
 }
 
 /// How often [`changed`] ran.
-fn changes() -> u64 {
+pub(super) fn changes() -> u64 {
     CHANGES.load(Ordering::Acquire)
 }
 
-/// Each saved value as its file has it, and the counts of what no file holds.
+/// Each saved value as its file has it, and the counts of the other changes.
 #[derive(Clone)]
 pub struct Marks {
     teams: Arc<teams::Teams>,

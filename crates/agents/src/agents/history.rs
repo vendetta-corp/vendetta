@@ -323,11 +323,6 @@ pub fn directory() -> PathBuf {
     crate::agents::hooks::directory().join("history")
 }
 
-/// When a journal was last written, each replaced whole in its folder.
-pub fn written() -> Option<std::time::SystemTime> {
-    fs::metadata(directory()).ok()?.modified().ok()
-}
-
 pub use vendetta_terminal::{server_namespace, server_parts};
 
 /// Whether an agent runs inside a host, and the tmux server it runs in, by
@@ -576,6 +571,10 @@ fn read_journal(path: &Path) -> Option<Vec<Entry>> {
         .and_then(|raw| serde_json::from_slice(&raw).ok())
 }
 
+/// Journals of what a listing itself saw of a live agent: they change no
+/// listing, which shows live agents as its scan does.
+const OBSERVED: &str = "observed";
+
 fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let temporary = dir.join(format!(".{name}-{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
@@ -587,6 +586,9 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     file.write_all(&serde_json::to_vec(value)?)?;
     file.sync_all()?;
     fs::rename(&temporary, dir.join(format!("{name}.json")))?;
+    if !name.starts_with(OBSERVED) {
+        super::marks::changed();
+    }
     Ok(())
 }
 
@@ -762,7 +764,7 @@ fn observe(dir: &Path, observation: &Entry) {
             std::sync::Mutex::new(None);
     }
     let name = format!(
-        "observed-{}-{}-{}",
+        "{OBSERVED}-{}-{}-{}",
         observation.provider, observation.pid, observation.process_start
     );
     let fingerprint = serde_json::to_string(observation).unwrap_or_default();
@@ -781,8 +783,7 @@ fn observe(dir: &Path, observation: &Entry) {
             return;
         }
     }
-    if let Ok(Appended::Written | Appended::Unchanged) = append_entry(dir, "observed", observation)
-    {
+    if let Ok(Appended::Written | Appended::Unchanged) = append_entry(dir, OBSERVED, observation) {
         let mut recorded = RECORDED
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -19,8 +19,46 @@ fn id_of(world: &World, agent: &Agent) -> Value {
     listed.unwrap()["id"].clone()
 }
 
+/// No scan gets too old to reuse, nor is one taken at a pace.
+fn never_too_old() {
+    // SAFETY: each test runs in a process of its own; no other thread reads it yet.
+    unsafe { std::env::set_var("VENDETTA_TEST_AGENT_SCAN_MS", "600000") };
+}
+
+#[test]
+fn a_change_ends_a_wait_at_once_though_no_client_listens() {
+    never_too_old();
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "watched");
+    world.status(&agent, json!({"state": "idle"}));
+    id_of(&world, &agent);
+    let (client, pid) = (world.client("waits"), agent.pid);
+    let waiting = vendetta_instance::spawn(move || {
+        let listing = client.call("list_agents", json!({})).unwrap();
+        let mut agents = listing["agents"].as_array().unwrap().iter();
+        let id = agents.find(|entry| entry["pid"] == pid).unwrap()["id"].clone();
+        let began = Instant::now();
+        let waited = client.call(
+            "wait_for_agent",
+            json!({"id": id, "state": "input", "timeout_seconds": 30}),
+        );
+        (waited.unwrap(), began.elapsed())
+    });
+    wait("the wait is under way", || {
+        crate::control::server::under_way()
+            .iter()
+            .any(|call| call.starts_with("wait_for_agent"))
+    });
+    world.status(&agent, json!({"state": "input"}));
+    let (waited, took) = waiting.join().unwrap();
+    assert_eq!(waited["agent"]["state"], "input", "{waited}");
+    // Its last look would see it too, after 30 s.
+    assert!(took < Duration::from_secs(20), "the wait took {took:?}");
+}
+
 #[test]
 fn waits_end_on_a_state_a_change_or_their_timeout() {
+    never_too_old();
     let world = World::new();
     let agent = world.spawn(&world.project("work"), "waits");
     let id = id_of(&world, &agent);
@@ -31,17 +69,16 @@ fn waits_end_on_a_state_a_change_or_their_timeout() {
     let result = world
         .call(
             "wait_for_agent",
-            json!({"id": id, "state": "running", "timeout_seconds": 2}),
+            json!({"id": id, "state": "running", "timeout_seconds": 1}),
         )
         .unwrap();
-    // A wait looks five times a second, on scans of now and then: its first,
-    // the watcher's as it begins to watch and at its next pace, and its last.
-    assert!(scanned() - before <= 5, "{} scans", scanned() - before);
+    // A wait looks many times, on its first scan until its last look.
+    assert!(scanned() - before <= 2, "{} scans", scanned() - before);
     assert_eq!(result["timed_out"], true, "{result}");
     assert_eq!(result["changed"], false, "{result}");
     assert_eq!(result["agent"]["state"], "idle", "{result}");
-    assert!(began.elapsed() >= Duration::from_millis(1800));
-    // A change while it waits ends it, in less than a scan is reused for.
+    assert!(began.elapsed() >= Duration::from_millis(800));
+    // Nothing watches here: the last look sees the change.
     let stop = std::sync::atomic::AtomicBool::new(false);
     let record = vendetta_agents::agents::hooks::directory().join(format!("{}.json", agent.pid));
     let changing = std::thread::scope(|scope| {

@@ -4,7 +4,7 @@
 
 use super::{Arc, Control, Result, state_generation};
 use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// What the listings are made of besides the scan: equal, nothing they show
 /// changed.
@@ -45,8 +45,6 @@ const KEPT: usize = 4;
 
 /// One kind of listing, as last built.
 pub(super) struct Built<T> {
-    /// When what the listing reads from files of its own last changed.
-    written: fn() -> Option<SystemTime>,
     state: Mutex<State<T>>,
     done: Condvar,
 }
@@ -60,15 +58,14 @@ struct State<T> {
 struct Entry<T> {
     scan: u64,
     limit: usize,
-    inputs: (Inputs, Option<SystemTime>),
+    inputs: Inputs,
     until: Instant,
     listing: Arc<T>,
 }
 
 impl<T> Built<T> {
-    pub(super) const fn new(written: fn() -> Option<SystemTime>) -> Self {
+    pub(super) const fn new() -> Self {
         Self {
-            written,
             state: Mutex::new(State {
                 kept: Vec::new(),
                 building: Vec::new(),
@@ -95,7 +92,7 @@ impl<T> Built<T> {
         let deadline = Instant::now() + WAIT;
         let mut state = self.lock();
         let inputs = loop {
-            let inputs = (Inputs::now(control), (self.written)());
+            let inputs = Inputs::now(control);
             if let Some(entry) = state.kept.iter().find(|entry| {
                 entry.scan == scan
                     && entry.limit == limit
@@ -118,7 +115,7 @@ impl<T> Built<T> {
         drop(state);
         let _building = Building(self, (scan, limit));
         let listing = Arc::new(build(control)?);
-        if (Inputs::now(control), (self.written)()) == inputs {
+        if Inputs::now(control) == inputs {
             let mut state = self.lock();
             state
                 .kept
@@ -254,7 +251,7 @@ mod tests {
     #[test]
     fn a_listing_too_old_to_answer_with_is_let_go() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new(|| None);
+        let listings = Built::<usize>::new();
         let mut control = on_scan(&open);
         listings.get(&mut control, 0, LONG, |_| Ok(1)).unwrap();
         let old = listings.get(&mut control, 5, Duration::ZERO, |_| Ok(2));
@@ -285,7 +282,7 @@ mod tests {
     #[test]
     fn connections_that_ask_together_share_one_build() {
         let (_dir, open) = connections();
-        let (listings, builds) = (Built::<usize>::new(|| None), AtomicUsize::new(0));
+        let (listings, builds) = (Built::<usize>::new(), AtomicUsize::new(0));
         let (started, building) = std::sync::mpsc::channel();
         let ask = |mut control: Control, started: Option<std::sync::mpsc::Sender<()>>| {
             *listings
@@ -312,7 +309,7 @@ mod tests {
     #[test]
     fn a_build_that_failed_is_kept_for_no_one() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new(|| None);
+        let listings = Built::<usize>::new();
         let mut control = on_scan(&open);
         let failed = listings.get(&mut control, 0, LONG, |_| anyhow::bail!("no"));
         assert!(failed.is_err());
@@ -324,7 +321,7 @@ mod tests {
     #[test]
     fn a_change_while_it_was_built_makes_it_stale() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new(|| None);
+        let listings = Built::<usize>::new();
         let mut control = on_scan(&open);
         listings
             .get(&mut control, 0, LONG, |_| {

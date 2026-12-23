@@ -284,19 +284,24 @@ impl World {
         world
     }
 
-    /// A connection to the worker's control socket subscribed to `topics`;
-    /// the socket's server starts with the first.
+    /// A connection to the worker's control socket subscribed to `topics`.
     pub(crate) fn events(
         &self,
         topics: &[vendetta_protocol::Topic],
     ) -> vendetta_protocol_rt::Client {
+        let client = self.client("world-events");
+        client.subscribe(topics).unwrap();
+        client
+    }
+
+    /// A connection to the worker's control socket as `name`, which hears no
+    /// events; the socket's server starts with the first.
+    pub(crate) fn client(&self, name: &str) -> vendetta_protocol_rt::Client {
         let server = self.server.get_or_init(|| {
             crate::control::server::Server::start(self.socket.clone(), self.supervision.clone())
                 .unwrap()
         });
-        let client = vendetta_protocol_rt::Client::connect(server.path(), "world-events").unwrap();
-        client.subscribe(topics).unwrap();
-        client
+        vendetta_protocol_rt::Client::connect(server.path(), name).unwrap()
     }
 
     /// A fixture agent the owner started in tmux session `session`'s new
