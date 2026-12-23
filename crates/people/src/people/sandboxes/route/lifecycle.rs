@@ -411,13 +411,10 @@ pub(super) fn resume(
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
     // The resumed process, once the sandbox lists it.
-    let deadline =
-        std::time::Instant::now() + vendetta_protocol_rt::deadline::within(Duration::from_secs(20));
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut process = None;
     while process.is_none() && std::time::Instant::now() < deadline {
-        let listing = super::link(links, &name)
-            .and_then(|link| link.call("list_agents", json!({}), Duration::from_secs(30)));
-        if let Ok(listing) = listing {
+        if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30)) {
             process = listing["agents"]
                 .as_array()
                 .into_iter()

@@ -117,6 +117,7 @@ const BOUNDS: Bounds = Bounds {
     wait_max: 600,
     slow: &[
         "create_agent",
+        "start_master",
         "resume_agent",
         "delete_agent",
         "close_agent",
@@ -135,7 +136,8 @@ pub(super) fn timeout(method: &str, args: &Value) -> Duration {
 /// Routes one call, or `None` for the host to answer alone. What waits for a
 /// sandbox takes no longer in all, the sandbox's start before it included.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
-    if super::link::WAITS.contains(&name) && deadline::left().is_none() {
+    let waits = name == "start_master" || super::link::WAITS.contains(&name);
+    if waits && deadline::left().is_none() {
         let end = Instant::now() + timeout(name, args);
         return deadline::by(end, || route(control, name, args));
     }

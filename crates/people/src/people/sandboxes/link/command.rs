@@ -1,13 +1,13 @@
-//! A command to a sandbox whose link may be cut under it. What a person can't
-//! simply do again ([`WAITS`]) then waits for the next link: the host makes its
-//! own request ID for each, under which the sandbox's worker runs it at most
-//! once, so it is asked again, as often as its time allows, and neither lost
-//! nor done twice. What is said to one agent stays in its order. Any other
+//! A command to a sandbox whose link may be cut under it. A message or a launch
+//! ([`WAITS`]) then waits for the next link: done twice it does harm, and lost
+//! nobody may see it. The host makes its own request ID for each, under which
+//! the sandbox's worker runs it at most once, so it is asked again, as often as
+//! its time allows. What is said to one agent stays in its order. Any other
 //! command ends with its link, as every call does.
 
 use super::{Lease, Link, Links, conn::Conn, conn::Unwritten};
 use crate::people::sandboxes::route;
-use anyhow::{Context, Result};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -16,18 +16,13 @@ use std::{
 };
 use vendetta_protocol_rt::{STILL_RUNNING, Uncertain, deadline, uncertain, with_request_id};
 
-/// Messages, answers and launches: each a retried command
+/// Messages and launches: each a retried command
 /// (`vendetta_protocol_rt::RETRIED`).
 pub(crate) const WAITS: &[&str] = &[
     "send_message",
     "send_image",
     "deliver_first",
-    "answer_agent_question",
-    "answer_agent_approval",
-    "answer_agent_dialog",
     "create_agent",
-    "resume_agent",
-    "restart_agent",
 ];
 
 /// How often a command whose link was cut looks for the next one.
@@ -139,10 +134,15 @@ impl Links {
         };
         deadline::by(waits.end, || {
             if waits.turn.as_ref().is_some_and(|turn| !turn.has_come()) {
-                lease = self.next(sandbox, &mut waits).context(
-                    "sandbox_busy: what this agent was told before still waits for its sandbox; \
-                     try again",
-                )?;
+                let Some(next) = self.next(sandbox, &mut waits) else {
+                    // Stopped, gone or without a link, it says so itself.
+                    route::link(self, sandbox)?.lease()?;
+                    bail!(
+                        "sandbox_busy: what this agent was told before still waits for its \
+                         sandbox; try again"
+                    );
+                };
+                lease = next;
             }
             match ask(&mut lease, method, &mut params, &waits, &mut find, false) {
                 Err(error) if uncertain(&error) => {
@@ -335,25 +335,26 @@ mod tests {
         assert!(!uncertain(&error), "{error:#}");
     }
 
-    /// A restart that ran ended the agent's process, so no handle is found for
-    /// it: the worker knows the request ID all the same.
+    /// Its agent ended after it read the message, so no handle is found for it:
+    /// the worker knows the request ID all the same.
     #[test]
     fn an_agent_no_longer_found_is_asked_about_under_its_last_handle() {
-        let linked = linked(&[("restart_agent", Ok(json!({"restarted": true})))]);
+        let linked = linked(&[("send_message", Ok(json!({"sent": true})))]);
         running(&linked);
         let _relinking = linked.relinking();
-        linked.sandbox.next("restart_agent", &[Next::CutRun]);
+        linked.sandbox.next("send_message", &[Next::CutRun]);
         let mut found = 0;
-        let restart = json!({"id": "outer"});
+        let message = json!({"id": "outer"});
         let answer = linked
             .links
-            .command_about("m", Some("p1"), "restart_agent", restart, LONG, |_| {
+            .command_about("m", Some("p1"), "send_message", message, LONG, |_| {
                 found += 1;
-                Ok((found == 1).then(|| "a7".into()))
+                anyhow::ensure!(found == 1, "not_found: agent closed");
+                Ok(Some("a7".into()))
             })
             .unwrap();
-        assert_eq!((answer, found), (json!({"restarted": true}), 2));
-        let asked = linked.sandbox.asked("restart_agent");
+        assert_eq!((answer, found), (json!({"sent": true}), 2));
+        let asked = linked.sandbox.asked("send_message");
         assert_eq!(asked.len(), 2);
         assert!(asked.iter().all(|params| params["id"] == "a7"), "{asked:?}");
     }
@@ -422,10 +423,7 @@ mod tests {
         let _relinking = linked.relinking();
         for (first, then) in [
             (("send_message", &process), ("send_image", &process)),
-            (
-                ("send_image", &process),
-                ("answer_agent_question", &process),
-            ),
+            (("send_image", &process), ("send_message", &process)),
             // A new agent's first message names its conversation.
             (("deliver_first", &conversation), ("send_message", &process)),
         ] {
@@ -490,14 +488,61 @@ mod tests {
             let busy = about("p1", "send_image", Duration::from_millis(20)).unwrap_err();
             assert!(!uncertain(&busy), "{busy:#}");
             assert!(format!("{busy:#}").starts_with("sandbox_busy"), "{busy:#}");
-            about("p1", "answer_agent_question", LONG).unwrap();
+            about("p1", "deliver_first", LONG).unwrap();
             let early = early.join().unwrap().unwrap_err();
             assert!(uncertain(&early), "{early:#}");
         });
         assert_eq!(linked.sandbox.asked("send_image").len(), 1);
         let methods = linked.sandbox.methods();
         let last = |method| methods.iter().rposition(|asked| asked == method).unwrap();
-        assert!(last("send_message") < last("answer_agent_question"));
+        assert!(last("send_message") < last("deliver_first"));
+    }
+
+    /// Not "try again": there is nothing to try it on.
+    #[test]
+    fn a_message_waiting_its_turn_says_that_its_sandbox_stopped_or_is_gone() {
+        // SAFETY: nextest runs each test in a process of its own; nothing else reads the environment here.
+        unsafe { std::env::set_var("VENDETTA_TEST_LINK_LOOK_MS", "5") };
+        let ends: [(fn(&Linked), &str); 2] = [
+            (
+                |linked| linked.state(SandboxState::Stopped),
+                "sandbox_stopped",
+            ),
+            (Linked::remove, "sandbox_unavailable"),
+        ];
+        for (end, refusal) in ends {
+            let linked = linked(&[]);
+            running(&linked);
+            let relinking = linked.relinking();
+            let still = Next::Answer(Err(format!("send_message {STILL_RUNNING}")));
+            linked.sandbox.next("send_message", &[Next::CutUnread]);
+            linked.sandbox.next("send_message", &vec![still; 1000]);
+            let about = |method| {
+                let (links, params) = (&linked.links, json!({"id": "a1"}));
+                links.command_about("m", Some("p1"), method, params, LONG, |_| Ok(None))
+            };
+            thread::scope(|scope| {
+                let early = scope.spawn(|| about("send_message"));
+                wait("its repeat", || {
+                    linked.sandbox.asked("send_message").len() > 1
+                });
+                let waiting = scope.spawn(|| about("send_image"));
+                wait("the second to wait its turn", || {
+                    linked.links.asked.lock().unwrap().len() == 2
+                });
+                drop(relinking);
+                linked.sandbox.cut();
+                wait("the link to end", || {
+                    linked.link.known().state == Some(SandboxState::Unreachable)
+                });
+                end(&linked);
+                assert!(uncertain(&early.join().unwrap().unwrap_err()));
+                let error = waiting.join().unwrap().unwrap_err();
+                assert!(!uncertain(&error), "{error:#}");
+                assert!(format!("{error:#}").starts_with(refusal), "{error:#}");
+            });
+            assert!(linked.sandbox.asked("send_image").is_empty());
+        }
     }
 
     #[test]
@@ -622,14 +667,18 @@ mod tests {
         });
     }
 
-    /// Whoever asked sees at once that it failed, and may do it again
-    /// (`service_call` may do anything: `docs/dev/people.md`).
+    /// Whoever asked sees at once that it failed, and what became of it: an
+    /// open question still shows, a second resume is refused (`service_call`
+    /// may do anything: `docs/dev/people.md`).
     #[test]
     fn any_other_command_ends_with_its_link_and_is_never_asked_again() {
         let linked = linked(&[]);
         for method in [
             "close_agent",
             "interrupt_agent",
+            "restart_agent",
+            "resume_agent",
+            "answer_agent_question",
             "mute_agents",
             "service_call",
         ] {

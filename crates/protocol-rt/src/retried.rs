@@ -15,7 +15,6 @@ pub const RETRIED: &[&str] = &[
     "send_image",
     "deliver_first",
     "create_agent",
-    "resume_agent",
     "interrupt_agent",
     "close_agent",
     "kill_agent",

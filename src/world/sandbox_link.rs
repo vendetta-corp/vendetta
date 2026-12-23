@@ -161,20 +161,10 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         for at in cuts {
             host.boxes.cut(&container, method, *at);
         }
-        // A history handle is the connection's that listed it.
-        let answer = if method == "resume_agent" {
-            host.worker.call(method, params)
-        } else {
-            host.worker.as_agent(&owner, method, params)
-        };
+        let answer = host.worker.as_agent(&owner, method, params);
         let answer = answer.unwrap_or_else(|error| panic!("{method} cut at {cuts:?}: {error:#}"));
         assert_eq!(host.boxes.cuts_left(&container), 0, "{method} at {cuts:?}");
         answer
-    };
-    let listed = |key: &Value| {
-        host.agents(NAME)
-            .into_iter()
-            .find(|agent| agent["conversation_key"] == *key)
     };
 
     // Two launches, each cut once: two agents.
@@ -222,32 +212,18 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         assert_eq!(typed.matches(&prompt).count(), 1, "{prompt} in {typed}");
     }
 
-    // A close ends with its link, though it ran; a resume that ran is
-    // asked about again when what it was about is no history any more.
-    let other = idle[1]["conversation_key"].clone();
+    // A close ends with its link, though it ran.
+    let other = &idle[1]["conversation_key"];
     host.boxes.cut(&container, "close_agent", At::Answer);
     let closed = host
         .worker
         .as_agent(&owner, "close_agent", json!({"id": other}));
     let error = closed.unwrap_err();
     assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
-    let mut exited = Value::Null;
-    wait("the closed conversation", || {
-        let history = host.worker.call("list_history", json!({})).unwrap();
-        exited = history["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|entry| entry["conversation_key"] == other && entry["exited"] == true)
-            .cloned()
-            .unwrap_or(Value::Null);
-        !exited.is_null()
-    });
-    cut(&[At::Answer], "resume_agent", json!({"id": exited["id"]}));
-    wait("the resumed agent idle", || {
-        listed(&other).is_some_and(|agent| agent["state"] == "idle")
-    });
-    assert_eq!(host.agents(NAME).len(), 2, "{:?}", host.agents(NAME));
+    wait(
+        "the other agent alone",
+        || matches!(&host.agents(NAME)[..], [left] if left["conversation_key"] == *prompted),
+    );
 }
 
 const FILE: &str = r#"
