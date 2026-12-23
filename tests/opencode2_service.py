@@ -323,6 +323,25 @@ def main():
             wait_for(lambda: 'PICKED for a message' in model.ran, lambda: f'It never reached a model: {agents()}')
             wait_for(lambda: made()['state'] == 'input', lambda: f'Its turn did not end: {made()}')
             types('PICKED for typing')
+            # An OpenCode an agent starts has its environment, and none of its model.
+            inner = ['tmux', '-S', str(directory / 'inner.sock')]
+            told = directory / 'told'
+            send_made = call('send_message', {'id': made()['id'], 'text': (
+                f'RUN printenv VENDETTA_OPENCODE_MODEL > {told}; tmux -S {inner[2]} -f /dev/null new-session -d -s inner '
+                f'-x 140 -y 40 -c {project} -e "VENDETTA_OPENCODE_MODEL=$VENDETTA_OPENCODE_MODEL" opencode')})
+            assert send_made.get('submitted') is True, send_made
+            try:
+                wait_for(lambda: told.exists() and subprocess.run([*inner, 'has-session', '-t', 'inner'], env=env, capture_output=True).returncode == 0,
+                         lambda: f'It started none: {made()}')
+                assert told.read_text().strip().endswith(':fixture/picked'), told.read_text()
+                wait_for(lambda: 'Ask anything' in screen('inner', inner), lambda: f'It is not on its start screen:\n{screen("inner", inner)}', 60)
+                pid = subprocess.check_output([*inner, 'display', '-p', '-t', 'inner', '#{pane_pid}'], env=env, text=True).strip()
+                records, = wait_for(lambda: list((directory / 'state/vendetta').glob(f'{pid}-*.json')),
+                                    lambda: f'Its plugin did not load:\n{screen("inner", inner)}')
+                assert json.loads(records.read_bytes())['session_id'] == '' and 'PICKED' not in screen('inner', inner), screen('inner', inner)
+            finally:
+                tmux_end.kill_server(inner, env)
+            wait_for(lambda: made()['state'] == 'input', lambda: f'Its turn did not end: {made()}')
             call('close_agent', {'id': made()['id']})
             wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
             call('create_agent', {'provider': 'opencode', 'cwd': str(project), 'model': 'fixture/picked'})

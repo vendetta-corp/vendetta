@@ -5,7 +5,10 @@
 //! stays the same file when the OpenCode behind it changes.
 
 use anyhow::{Result, ensure};
-use std::{process::Command, time::Duration};
+use std::{
+    process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use vendetta_harness::wire::Arguments;
 
 /// How long `--help` may take, within a launch call's own limit: OpenCode 1
@@ -13,7 +16,8 @@ use vendetta_harness::wire::Arguments;
 const RUN: Duration = Duration::from_secs(4);
 
 /// What tells OpenCode 2's plugin (`vendetta/tui.ts`) the model its terminal's
-/// first session runs.
+/// first session runs, after the launch's time in nanoseconds: whatever the
+/// terminal runs has the variable too, so one terminal takes each launch's.
 const MODEL: &str = "VENDETTA_OPENCODE_MODEL";
 
 /// Whether `program` (resolved, then its leading arguments) lists `--auto`;
@@ -59,9 +63,10 @@ pub fn given(program: &[String], given: &[String], repeats: bool) -> Result<Argu
             && !variant.is_empty(),
         "OpenCode's model is written provider/model or provider/model#variant, not {model}"
     );
+    let launch = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     Ok(Arguments {
         arguments: others,
-        environment: vec![format!("{MODEL}={model}")],
+        environment: vec![format!("{MODEL}={launch}:{model}")],
     })
 }
 

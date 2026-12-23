@@ -231,6 +231,7 @@ fn a_model_reaches_opencode_1_as_its_flag_and_2_as_its_plugins_variable() {
         "echo '  --continue, -c          Continue the last session'\n\
          echo '  models             List all available models'",
     );
+    let mut ids = std::collections::HashSet::new();
     for form in [
         &["--model=a/b/c#high"][..],
         &["--model", "a/b/c#high"],
@@ -239,14 +240,16 @@ fn a_model_reaches_opencode_1_as_its_flag_and_2_as_its_plugins_variable() {
         &["-m=x/y", "--model=a/b/c#high"],
     ] {
         let given = [form, &["--print-logs"]].concat();
-        assert_eq!(
-            launch(&given, false).unwrap(),
-            (
-                vec!["--print-logs".to_owned()],
-                vec!["VENDETTA_OPENCODE_MODEL=a/b/c#high".to_owned()]
-            ),
-            "{form:?}"
-        );
+        let (arguments, environment) = launch(&given, false).unwrap();
+        assert_eq!(arguments, ["--print-logs"], "{form:?}");
+        let [told] = &environment[..] else {
+            panic!("{form:?}: {environment:?}");
+        };
+        let told = told.strip_prefix("VENDETTA_OPENCODE_MODEL=").unwrap();
+        let (id, model) = told.split_once(':').unwrap();
+        assert_eq!(model, "a/b/c#high", "{form:?}");
+        // One launch's alone, for the plugin takes it once.
+        assert!(id.len() == 19 && ids.insert(id.to_owned()), "{id}");
         // A session keeps its own, which its owner may have changed since.
         assert_eq!(launch(&given, true).unwrap(), same(&["--print-logs"]));
     }

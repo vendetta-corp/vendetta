@@ -700,7 +700,15 @@ fn a_launch_is_written_as_the_installed_version_takes_it() {
     let launched = |configured: &[&str], program: &[String], own: &[String], repeats: bool| {
         let policy = policy(configured).with("opencode", program, own, repeats);
         let policy = policy.unwrap();
-        (policy.arguments, policy.environment)
+        // Told after the launch's time.
+        let told = |variable: &String| match variable.split_once(':') {
+            Some((_, model)) => format!("model {model}"),
+            None => variable.clone(),
+        };
+        (
+            policy.arguments,
+            policy.environment.iter().map(told).collect(),
+        )
     };
     let configured = ["--print-logs", "-m", "a/b"];
     for repeats in [false, true] {
@@ -712,7 +720,7 @@ fn a_launch_is_written_as_the_installed_version_takes_it() {
     let told = |model: &str| {
         (
             strings(&["--print-logs"]),
-            strings(&["A=1", &format!("VENDETTA_OPENCODE_MODEL={model}")]),
+            strings(&["A=1", &format!("model {model}")]),
         )
     };
     assert_eq!(launched(&configured, &two, &own, false), told("c/d"));

@@ -2,6 +2,9 @@
 // other terminals share, and this runs in the terminal's own process: the session it shows is
 // its route, so its state, questions, and prompts are never another terminal's.
 // API: `@opencode/plugin/tui` 2.6 (opencode.ai/docs/build/plugins/cli).
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 import type { FormInfo } from "@opencode/client";
@@ -20,12 +23,27 @@ const START_MS = 10_000;
 
 type Model = { providerID: string; id: string; variant?: string };
 
-/** The model its launch picked, as `provider/model` or `provider/model#variant`: this terminal has no
- * flag for one. Taken out, so neither this plugin loaded again nor what the terminal runs reads it. */
+/** How long after a launch its terminal may still take its model. */
+const LAUNCH_MS = 3_600_000;
+
+/** The model its launch picked, as `ID:provider/model` or `ID:provider/model#variant`: this terminal has
+ * no flag for one. Its sessions' tools and the server it starts have the variable too, and any OpenCode
+ * started there: the first terminal to take the ID, the launch's time in nanoseconds, is the launch's. */
 function picked(): Model | undefined {
-  const [, providerID, id, variant] = /^([^/#]+)\/([^#]+)(?:#(.+))?$/.exec(process.env.VENDETTA_OPENCODE_MODEL ?? "") ?? [];
-  delete process.env.VENDETTA_OPENCODE_MODEL;
-  return id ? { providerID, id, variant } : undefined;
+  const [, launch, providerID, id, variant] =
+    /^(\d{19}):([^/#]+)\/([^#]+)(?:#(.+))?$/.exec(process.env.VENDETTA_OPENCODE_MODEL ?? "") ?? [];
+  const old = (name: string) => Date.now() - Number(name) / 1e6 > LAUNCH_MS;
+  if (!launch || old(launch)) return;
+  try {
+    const taken = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta", "opencode-launches");
+    mkdirSync(taken, { recursive: true, mode: 0o700 });
+    writeFileSync(join(taken, launch), "", { flag: "wx", mode: 0o600 });
+    for (const name of readdirSync(taken)) if (old(name)) rmSync(join(taken, name), { force: true });
+  } catch (error) {
+    // Where nothing can be written it is taken for the launch's.
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+  }
+  return { providerID, id, variant };
 }
 
 /** Whether the terminal was started for a session it does not show at once. */

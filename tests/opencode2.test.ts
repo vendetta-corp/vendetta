@@ -71,6 +71,9 @@ async function terminal(dir: string, state: State, environment: Record<string, s
   };
 }
 
+/** The environment of a terminal launched on `model`, `age` ms ago. */
+const launched = (model: string, age = 0) => ({ VENDETTA_OPENCODE_MODEL: `${Date.now() - age}${String(++launches).padStart(6, "0")}:${model}` });
+let launches = 0;
 const showing = (sessionID: string, sessions: Record<string, Session>): State => ({ route: { type: "session", sessionID }, sessions });
 const user = (id: string) => ({ type: "user", id });
 /** An id as the server makes them. */
@@ -638,10 +641,10 @@ test("a message to a terminal that shows no session starts one there, which it s
 
 test("a terminal launched on a model starts its first session on it, and is told of with that", async () => {
   const model = { providerID: "a", id: "b/c", variant: "high" };
-  const on = { VENDETTA_OPENCODE_MODEL: "a/b/c#high" };
   const home: State = { route: { type: "home" }, sessions: {} };
   const created = { method: "create", input: { location: { directory: "/w/app" }, model } };
-  const at = await terminal(folder("model"), home, on);
+  const dir = folder("model"), on = launched("a/b/c#high");
+  const at = await terminal(dir, home, on);
   await at.send({});
   expect(at.calls).toEqual([created, { method: "navigate", input: { type: "session", sessionID: "ses_new" } }]);
   expect(at.signal()).toMatchObject({ session_id: "ses_new", state: "idle", detail: "Ready for a prompt" });
@@ -653,7 +656,7 @@ test("a terminal launched on a model starts its first session on it, and is told
 
   // One started for a session gives that the model, once it shows.
   for (const flag of ["--session=ses_a", "--continue"]) {
-    const resumed = await terminal(folder("model-resumed"), home, on, [flag]);
+    const resumed = await terminal(folder("model-resumed"), home, launched("a/b/c#high"), [flag]);
     await resumed.send({});
     expect(resumed.calls).toEqual([]);
     await resumed.show(showing("ses_a", { ses_a: {} }));
@@ -662,15 +665,28 @@ test("a terminal launched on a model starts its first session on it, and is told
     expect(resumed.signal()).toMatchObject({ session_id: "ses_a" });
   }
 
-  // Without a model it starts none.
-  const plain = await terminal(folder("model-none"), home);
-  await plain.send({});
-  expect(plain.calls).toEqual([]);
+  // Without a model it starts none, nor on one another terminal took, as an agent's tools inherit it,
+  // nor on one of a launch long over.
+  const old = launched("a/b/c#high", 7_200_000);
+  for (const environment of [{}, on, old]) {
+    const plain = await terminal(dir, home, environment);
+    await plain.send({});
+    const resumed = await terminal(dir, showing("ses_a", { ses_a: {} }), environment, ["--session", "ses_a"]);
+    await resumed.send({});
+    expect([plain.calls, resumed.calls]).toEqual([[], []]);
+  }
+  // Of what was taken only the late launches are kept.
+  const taken = join(dir, "vendetta/opencode-launches"), id = (from: typeof on) => from.VENDETTA_OPENCODE_MODEL.split(":")[0];
+  expect(readdirSync(taken)).toEqual([id(on)]);
+  writeFileSync(join(taken, id(old)), "");
+  const next = launched("a/b/c#high");
+  await terminal(dir, home, next);
+  expect(readdirSync(taken).sort()).toEqual([id(on), id(next)].sort());
 });
 
 test("a model no session could be started on is said on screen, and a first message still runs it", async () => {
   const home: State = { route: { type: "home" }, sessions: {} };
-  const at = await terminal(folder("model-refused"), { ...home, draft: true }, { VENDETTA_OPENCODE_MODEL: "a/b" });
+  const at = await terminal(folder("model-refused"), { ...home, draft: true }, launched("a/b"));
   await at.send({});
   // What is typed there stays.
   expect(at.calls).toMatchObject([{ method: "toast", input: { variant: "warning", message: expect.stringContaining("a/b") } }]);
@@ -685,7 +701,7 @@ test("a model no session could be started on is said on screen, and a first mess
   expect(await at.ask("text", { text: "second" })).toMatchObject({ ok: true });
   expect(at.calls[0].input.model).toMatchObject({ providerID: "p", id: "m" });
   // Nor over one picked since.
-  const other = await terminal(folder("model-picked"), { ...home, draft: true }, { VENDETTA_OPENCODE_MODEL: "a/b" });
+  const other = await terminal(folder("model-picked"), { ...home, draft: true }, launched("a/b"));
   await other.send({});
   await other.show({ ...home, model: "picked" });
   other.calls.length = 0;
