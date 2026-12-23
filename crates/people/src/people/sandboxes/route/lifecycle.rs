@@ -395,6 +395,56 @@ fn refuse_master_off(links: &Arc<Links>, target: &Target) -> Result<()> {
     Ok(())
 }
 
+/// The process a sandbox's history names last for `conversation`, one of its
+/// own keys, and whether that one exited.
+fn last_process(link: &Link, conversation: &str) -> Option<(String, bool)> {
+    let asked = json!({"conversation_key": conversation});
+    let history = link
+        .call("list_history", asked, Duration::from_secs(30))
+        .ok()?;
+    let entry = history["entries"]
+        .as_array()?
+        .iter()
+        .find(|entry| text(entry, "conversation_key") == conversation)?;
+    Some((
+        text(entry, "process_key").to_owned(),
+        entry["exited"] == true,
+    ))
+}
+
+/// The process that runs `conversation` after its resume, once the sandbox
+/// lists it, or its history has it as ended: one that ended between two
+/// listings, as one the owner stops at once does, is in none. `before` is the
+/// process that ran it until then.
+pub(in crate::people::sandboxes) fn resumed_process(
+    link: &Link,
+    conversation: &str,
+    before: Option<&str>,
+) -> Option<String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30))
+            && let Some(agent) = listing["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|agent| text(agent, "conversation_key") == conversation)
+        {
+            return Some(text(agent, "process_key").to_owned());
+        }
+        if let Some(before) = before
+            && let Some((process, true)) = last_process(link, conversation)
+            && process != before
+        {
+            return Some(process);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 pub(super) fn resume(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -411,24 +461,10 @@ pub(super) fn resume(
         crate::people::above::above().check_start(&target.sandbox, provider, None)?;
     }
     let link = links.start_sandbox(&target.sandbox)?;
+    let before = last_process(&link, &target.key).map(|(process, _)| process);
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
-    // The resumed process, once the sandbox lists it.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    let mut process = None;
-    while process.is_none() && std::time::Instant::now() < deadline {
-        if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30)) {
-            process = listing["agents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|agent| text(agent, "conversation_key") == target.key)
-                .map(|agent| text(agent, "process_key").to_owned());
-        }
-        if process.is_none() {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
+    let process = resumed_process(&link, &target.key, before.as_deref());
     host_receipt(control, links, &link, &mut receipt);
     receipt["process_key"] = match process.as_deref().and_then(|key| sandbox_key(&name, key)) {
         Some(key) => json!(key),

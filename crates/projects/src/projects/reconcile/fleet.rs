@@ -28,7 +28,10 @@ impl Reconciler {
         for (folder, name) in running {
             let keys = declared_in(&store, &folder, &name);
             let due = match self.told.get(&name) {
-                Some((sent, at)) => *sent != keys || now.duration_since(*at) >= TELL_AGAIN,
+                Some((sent, at)) => {
+                    *sent != keys
+                        || now.duration_since(*at) >= vendetta_protocol::scaled(TELL_AGAIN)
+                }
                 None => !keys.is_empty(),
             };
             if !due {

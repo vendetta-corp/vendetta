@@ -254,16 +254,26 @@ impl Router {
         unwrap_keys(id, &mut args)?;
         let link = self.link(id)?;
         let mut lease = link.lease_for_caller(owner_caller)?;
-        if args.get("id").is_some() {
-            let id = vendetta_people::people::remote::inner_handle(
-                |method, params| lease.call(method, params, Duration::from_secs(30)),
-                inner,
-                history,
-            )?;
-            args["id"] = json!(id);
-        }
         let timeout = BOUNDS.timeout(method, &args);
-        let mut result = lease.call(method, args, timeout)?;
+        let mut result = if args.get("id").is_some() {
+            vendetta_people::people::remote::ask_by_handle(
+                &mut lease,
+                |lease| {
+                    vendetta_people::people::remote::inner_handle(
+                        |method, params| lease.call(method, params, Duration::from_secs(30)),
+                        inner,
+                        history,
+                    )
+                },
+                |lease, id| {
+                    let mut args = args.clone();
+                    args["id"] = json!(id);
+                    lease.call(method, args, timeout)
+                },
+            )?
+        } else {
+            lease.call(method, args, timeout)?
+        };
         WRAPPING.wrap(id, &mut result);
         Ok(result)
     }

@@ -225,6 +225,29 @@ pub fn inner_handle(
         })
 }
 
+/// Asks the remote `on` about its agent by its own `handle` for it. The remote
+/// lists from a scan that may be a moment old, and judges a call by the agent
+/// as it is now: one that named its conversation in between has a new handle,
+/// and is asked by that one, though it never went away.
+pub fn ask_by_handle<C>(
+    on: &mut C,
+    handle: impl Fn(&mut C) -> anyhow::Result<String>,
+    ask: impl Fn(&mut C, &str) -> anyhow::Result<Value>,
+) -> anyhow::Result<Value> {
+    let mut id = handle(on)?;
+    for _ in 0..2 {
+        let answer = ask(on, &id);
+        if !vendetta_agents::agents::listed::moved(&answer) {
+            return answer;
+        }
+        match handle(on) {
+            Ok(next) if next != id => id = next,
+            _ => return answer,
+        }
+    }
+    ask(on, &id)
+}
+
 /// A forwarded answer's handle, the caller's again in place of the remote's.
 pub fn restore_id(result: &mut Value, host_id: Value) {
     if result.get("id").is_some() {
@@ -286,6 +309,48 @@ mod tests {
         assert_eq!(handles.handle("ns", Key("k", false)), id);
         assert_ne!(handles.handle("ns", Key("k", true)), id);
         assert_eq!(handles.get(&id), Some(&Key("k", false)));
+    }
+
+    #[test]
+    fn an_agent_that_moved_to_a_new_handle_is_asked_by_it() {
+        let stale = || anyhow::anyhow!("{}", vendetta_agents::agents::listed::Stale);
+        // Each listing gives the next handle; `answer` says what each is told.
+        let ask = |handles: &[&str], answer: &dyn Fn(&str) -> anyhow::Result<Value>| {
+            let mut on = (handles.iter(), Vec::new());
+            let answer = ask_by_handle(
+                &mut on,
+                |on| on.0.next().map(|id| (*id).to_owned()).ok_or_else(stale),
+                |on, id| {
+                    on.1.push(id.to_owned());
+                    answer(id)
+                },
+            );
+            (answer.map_err(|error| format!("{error:#}")), on.1)
+        };
+        let refused = |id: &str| match id {
+            "old" => Err(stale()),
+            id => Ok(json!({"id": id, "terminated": true})),
+        };
+        let (answer, asked) = ask(&["old", "new"], &refused);
+        assert_eq!(answer.unwrap()["terminated"], true);
+        assert_eq!(asked, ["old", "new"]);
+        // A prompt's refusal is an answer.
+        let unsent = |id: &str| match id {
+            "old" => Ok(json!({"submitted": false, "reason": stale().to_string()})),
+            _ => Ok(json!({"submitted": true})),
+        };
+        let (answer, asked) = ask(&["old", "new"], &unsent);
+        assert_eq!(answer.unwrap()["submitted"], true);
+        assert_eq!(asked, ["old", "new"]);
+        // Gone, or listed as it was: the refusal stands.
+        for handles in [&["old"][..], &["old", "old"]] {
+            let (answer, asked) = ask(handles, &refused);
+            assert_eq!(answer.unwrap_err(), stale().to_string());
+            assert_eq!(asked, ["old"]);
+        }
+        // Any other failure may have reached it: never asked again.
+        let failed = |_: &str| Err(anyhow::anyhow!("The sandbox's connection ended"));
+        assert_eq!(ask(&["old", "new"], &failed).1, ["old"]);
     }
 
     #[test]

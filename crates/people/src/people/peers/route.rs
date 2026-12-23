@@ -343,8 +343,15 @@ fn forward(
     }
     let host_id = args["id"].clone();
     let mut result = link.with(peers, |client| {
-        forwarded["id"] = json!(link::handle(client, &target.key, target.history)?);
-        client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
+        crate::people::remote::ask_by_handle(
+            &mut &*client,
+            |client| link::handle(client, &target.key, target.history),
+            |client, id| {
+                let mut forwarded = forwarded.clone();
+                forwarded["id"] = json!(id);
+                client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
+            },
+        )
     })?;
     wrap(&target.person, &mut result);
     crate::people::remote::restore_id(&mut result, host_id);

@@ -21,6 +21,23 @@ impl std::fmt::Display for Stale {
 
 impl std::error::Error for Stale {}
 
+/// Whether a call was refused before anything reached its agent because the
+/// agent may have moved to a new handle, as one naming its conversation does:
+/// it is found again by a new listing.
+pub fn moved(answer: &anyhow::Result<Value>) -> bool {
+    let stale = Stale.to_string();
+    match answer {
+        Ok(answer) => {
+            answer["submitted"] == false
+                && answer["prompt"].is_null()
+                && matches!(answer["reason"].as_str(), Some(reason) if reason == "unavailable" || reason == stale)
+        }
+        Err(error) => {
+            !vendetta_protocol_rt::uncertain(error) && format!("{error:#}").contains(&stale)
+        }
+    }
+}
+
 /// `idle_state` as a listing shows it, before the worker reads the Mod's
 /// records: idle or waiting with no question, or unknown because its Mod
 /// stopped reporting, which `idle_agent_status` judges by the state it last
