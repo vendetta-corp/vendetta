@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+pub(super) fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
     harness
         .lock()
         .calls
@@ -12,7 +12,7 @@ fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
         .collect()
 }
 
-fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
+pub(super) fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
     let mut harness = harness.lock();
     harness.agents[0]["state"] = json!("approval");
     harness.approvals = vec![json!({"id": id, "tool": "Bash",

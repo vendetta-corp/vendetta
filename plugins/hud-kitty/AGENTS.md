@@ -22,8 +22,3 @@ The owner's rules: change them only when asked; add new ones here.
   connection to subprocesses. Keep shell and tmux environments; never guess between desktops
   without a matching signature or display.
 - Test without changing the owner's focus.
-
-## Validation
-
-`tests/tmux_hud_kitty.py` runs at Deploy, not in the gate: run it by hand when you change
-this.

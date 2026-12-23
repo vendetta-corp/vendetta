@@ -273,6 +273,8 @@ pub struct Harness {
     pub linked: bool,
     /// This endpoint's worker id in its fleet, as `coordinator_status` answers.
     pub fleet_id: Option<String>,
+    /// `coordinator_status` fails.
+    pub fail_fleet: bool,
     /// `list_workers`' answer, where the coordinator answers it; refused if none.
     pub workers: Option<Value>,
     pub documents: HashMap<String, Vec<u8>>,

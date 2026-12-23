@@ -15,7 +15,7 @@ import { connections, features, topics } from "./world";
 import { custom } from "./custom";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
-import { backupsPage, resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
+import { answeredLengths } from "./secrets";
 import { appsAction, appsContributions, appsPageOf, resetApps } from "./apps";
 import { resetResources, resourcesContributions, resourcesHooks, resourcesOverview, resourcesPage, resourcesRoute } from "./resources";
 import { resetUsage, usageAction, usageContributions, usageHooks, usagePage, usageRoute } from "./usage";
@@ -53,7 +53,7 @@ export function resetUi() {
   held.clear();
   resetDiff();
   resetForges();
-  resetSecrets();
+  answeredLengths.length = 0;
   resetApps();
   resetResources();
   resetUsage();
@@ -295,7 +295,6 @@ function listed(): J[] {
     ...forgesContributions(),
     ...appsContributions(),
     ...connections.contributions(),
-    ...settingsContributions(),
     ...resourcesContributions(),
     ...usageContributions(),
     ...(custom.contributions?.() ?? []),
@@ -322,9 +321,6 @@ function builtPage(plugin: string, page: string) {
   if (plugin === "apps") return appsPageOf(page);
   if (plugin === "resources") return resourcesPage(page);
   if (plugin === "usage") return usagePage(page);
-  // The worker's own Settings page (mock/secrets.ts).
-  if (plugin === "vendetta" && page === "secrets") return secretsPage();
-  if (plugin === "backup" && page === "backups") return backupsPage();
   if (connections.owns(plugin)) return connections.page(plugin, page);
   if (plugin === "dashboard" && page === "projects" && uiWorld.dashboard) return projectsPage(overview());
   return plugin === "dashboard" && page === "overview" && uiWorld.dashboard ? dashboardPage(overview()) : undefined;
@@ -453,7 +449,6 @@ export function worldChanged() {
 emitted.add(worldChanged);
 diffHooks.changed = worldChanged;
 connections.hooks.changed = worldChanged;
-secretsHooks.changed = worldChanged;
 resourcesHooks.changed = worldChanged;
 usageHooks.changed = worldChanged;
 
@@ -510,14 +505,6 @@ export function handleUi(ws: any, frame: J): boolean {
         }, 100);
         return true;
       }
-      if (frame.plugin === "vendetta" && frame.page === "secrets") {
-        const on = publishedOn(frame);
-        const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
-        if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
-        const body = secretsAct(on.action, on.args ?? {});
-        setTimeout(() => reply(body), 100);
-        return true;
-      }
       if (connections.owns(frame.plugin)) {
         const on = publishedOn(frame);
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
@@ -540,10 +527,6 @@ export function handleUi(ws: any, frame: J): boolean {
         }
         return reply({ ok: false, message: "No such action" }), true;
       }
-      if (frame.plugin === "backup") {
-        out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ok: true, notice: "Saved" }));
-        return true;
-      }
       const known = frame.plugin === "notes" && frame.node === "note";
       if (known && typeof frame.context?.topic === "string" && !topics[frame.context.topic]) {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ok: false, message: "That chat is not yours" }));
@@ -562,8 +545,6 @@ export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
   if (url.pathname === "/ui-opened") return Response.json(uiOpened);
   if (url.pathname === "/ui-keys") return Response.json(uiKeys);
-  const secrets = secretsRoute(url);
-  if (secrets) return secrets;
   const diff = diffRoute(url);
   if (diff) return diff;
   if (resourcesRoute(url)) {

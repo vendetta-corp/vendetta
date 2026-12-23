@@ -6,7 +6,7 @@ import { type FileNeed, type ProjectSummary, COUNTED_STATES, fileNeedSpoken, fil
 import { countIn } from "../kit/tasks";
 import { routePath, store, useApp } from "../model/store";
 import { Menu, SandboxMark, StateGlyph, cx, projectColorItem, stateTone, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
-import { ProjectName, useSharedStart } from "./Sharing";
+import { GroupMark, useSharedStart } from "./Sharing";
 
 /**
  * How many live agents a project has, faint, and those that need the owner by state; folded, with its rows
@@ -134,11 +134,17 @@ export function ProjectHeader({ section, summary, collapsed, focus, pinned, onNe
           store.show({ kind: "project", project: section.title });
         }}
       >
-        <ProjectName title={section.title} group={section.group} className="project__name" />
-        {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
-        {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
-        {section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} className="project__sandbox" />}
-        <StateCounts summary={summary} className="project__counts" collapsed={collapsed} />
+        <span className="project__title">
+          {/* A shared one goes by its own name; `title` is its key in the list. */}
+          <span className="project__name">{section.group?.sharedBy ? section.group.name : section.title}</span>
+          {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
+        </span>
+        <span className="project__marks">
+          <GroupMark group={section.group} />
+          {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
+          {section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} />}
+          <StateCounts summary={summary} className="project__counts" collapsed={collapsed} />
+        </span>
       </button>
       <ProjectLinks project={section.title} />
       <NewHere project={section.title} group={section.group} onNewAgent={onNewAgent} />

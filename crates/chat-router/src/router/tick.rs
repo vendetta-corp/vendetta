@@ -60,6 +60,9 @@ impl Router {
         let discovery = self.discover_observed();
         crate::trace::phase("discovery");
         if let Ok(agents) = &discovery {
+            if let Err(error) = self.follow_relay(agents) {
+                blocked.push(say("relay", &error));
+            }
             self.settle_interrupts(agents)?;
         }
         if let Err(error) = &discovery {
@@ -383,7 +386,7 @@ impl Router {
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
             self.active()?;
-            if !unique(agents, agent) || self.local_deletions.contains(&agent.conversation_key) {
+            if !unique(agents, agent) || self.deletion_names(&agent.conversation_key, None) {
                 continue;
             }
             let key = agent.conversation_key.clone();
@@ -444,9 +447,7 @@ impl Router {
             if self.state.topics[index].pending.is_some()
                 || self.state.topics[index].superseded
                 || self.state.topics[index].deleted
-                || self
-                    .local_deletions
-                    .contains(&self.state.topics[index].conversation_key)
+                || self.deletion_asked(index)
                 || self.state.topics[index]
                     .destination
                     .as_ref()
