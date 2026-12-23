@@ -109,8 +109,9 @@ fn a_hosts_sizes_default_to_vms_and_are_checked() {
     assert!(sizes(&vms, &small).is_err());
 }
 
-/// A stand-in host provisioner: keeps each call's argv and request in
-/// `calls`, and answers `create` from the file `create` (ok when absent).
+/// A stand-in host provisioner: keeps each call's argv and request in `calls`, and
+/// answers `create`, `destroy`, and `hosts` from the file so named (ok, and none, when
+/// absent).
 fn stand_in(root: &std::path::Path) -> vendetta_provision::Driver {
     use std::os::unix::fs::PermissionsExt;
     let program = root.join("vendetta-provision-stand");
@@ -120,7 +121,8 @@ fn stand_in(root: &std::path::Path) -> vendetta_provision::Driver {
             "#!/bin/sh\nroot={root}\nread -r line\nprintf '%s | %s\\n' \"$*\" \"$line\" >> $root/calls\n\
              case \"$line\" in\n\
              *'\"method\":\"create\"'*) if [ -f $root/create ]; then cat $root/create; else echo '{{\"ok\":null}}'; fi;;\n\
-             *'\"method\":\"hosts\"'*) echo '{{\"ok\":{{}}}}';;\n\
+             *'\"method\":\"destroy\"'*) if [ -f $root/destroy ]; then cat $root/destroy; else echo '{{\"ok\":null}}'; fi;;\n\
+             *'\"method\":\"hosts\"'*) if [ -f $root/hosts ]; then cat $root/hosts; else echo '{{\"ok\":{{}}}}'; fi;;\n\
              *) echo '{{\"error\":\"unexpected\"}}';;\nesac\n",
             root = root.display()
         ),
@@ -205,6 +207,84 @@ fn a_failed_create_keeps_no_record_and_no_code_in_its_error() {
     assert!(made::read(&state).unwrap().is_empty());
     let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
     assert_eq!(calls.matches("CODE-1234").count(), 1, "{calls}");
+}
+
+/// What `Hosts` answers of a host there is.
+const THERE: &str = r#"{"ok":{"lab":{"status":"stopped","cpus":2,"memory":1,"disk":1,"disk_used":1,"image":"x","enrolled":false}}}"#;
+
+#[test]
+fn a_host_is_forgotten_only_when_its_provisioner_says_it_has_none() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let driver = stand_in(root.path());
+    let answers = |method: &str, answer: &str| {
+        std::fs::write(root.path().join(method), format!("{answer}\n")).unwrap();
+    };
+    let kept = || made::read(&state).unwrap().contains_key("lab");
+    let destroy = |made: &made::Made| {
+        made::update(&state, |records| {
+            records.insert("lab".into(), made.clone());
+            Ok(())
+        })
+        .unwrap();
+        destroy_vm(&driver, &state, "lab", made, &|_| ()).map_err(|error| format!("{error:#}"))
+    };
+    let old = made_vm();
+    destroy(&old).unwrap();
+    assert!(!kept());
+
+    // Its VM went with a call whose worker ended before it could forget it.
+    answers("destroy", r#"{"error":"No host lab"}"#);
+    destroy(&old).unwrap();
+    assert!(!kept());
+
+    // It is there, or nobody says.
+    for hosts in [THERE, r#"{"error":"no answer"}"#] {
+        answers("hosts", hosts);
+        assert!(destroy(&old).unwrap_err().contains("No host lab"));
+        assert!(kept(), "{hosts}");
+    }
+    answers("create", r#"{"error":"no room"}"#);
+    let image = "img".into();
+    let made = create_vm(&driver, &state, "lab", &old, image, enroll("C"), false);
+    assert!(format!("{:#}", made.unwrap_err()).contains("no room"));
+    assert!(kept());
+
+    // A create may go on without its worker for its time; one that joined is made.
+    answers("hosts", r#"{"ok":{}}"#);
+    let mut new = made::read(&state).unwrap().remove("lab").unwrap();
+    assert!(new.created_ms > 0);
+    let refused = destroy(&new).unwrap_err();
+    assert!(refused.starts_with("host_busy: lab may still"), "{refused}");
+    assert!(kept());
+    new.worker_id = Some("w1".into());
+    destroy(&new).unwrap();
+    assert!(!kept());
+}
+
+#[test]
+fn a_host_without_its_workers_id_is_found_by_name() {
+    let worker = |id: &str, name: &str| ProvisionedWorker {
+        id: id.into(),
+        name: name.into(),
+        linked: true,
+    };
+    let workers = [worker("w1", "other"), worker("w2", "lab")];
+    let mut made = made_vm();
+    let found = |made: &made::Made| worker_of("lab", made, &workers).map(|it| it.id.clone());
+    assert_eq!(found(&made).as_deref(), Some("w2"));
+    let listed = entry("lab", &made, None, &workers, false);
+    assert_eq!(
+        (listed.worker_id.as_deref(), listed.linked),
+        (Some("w2"), true)
+    );
+    // Its own id goes before its name.
+    made.worker_id = Some("w3".into());
+    assert_eq!(found(&made), None);
+
+    let state = tempfile::tempdir().unwrap();
+    keep_worker(state.path(), "lab", "w2".into()).unwrap();
+    assert!(made::read(state.path()).unwrap().is_empty());
 }
 
 #[test]

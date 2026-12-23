@@ -127,16 +127,32 @@ fn parent(enrolled: Option<String>, linked: bool) -> Result<String> {
 
 /// The workers this one made, as the coordinator says; none while unlinked.
 fn provisioned() -> Vec<ProvisionedWorker> {
+    ask_provisioned().unwrap_or_default()
+}
+
+/// [`provisioned`], failing when the linked coordinator does not say.
+fn ask_provisioned() -> Result<Vec<ProvisionedWorker>> {
     if !vendetta_base::link::linked() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    vendetta_base::link::coordinator_call(
+    let answer = vendetta_base::link::coordinator_call(
         "coordinator_provisioned",
-        serde_json::to_value(CoordinatorProvisioned {}).unwrap_or_default(),
-    )
-    .and_then(|answer| Ok(serde_json::from_value::<ProvisionedWorkers>(answer)?))
-    .map(|answer| answer.workers)
-    .unwrap_or_default()
+        serde_json::to_value(CoordinatorProvisioned {})?,
+    )?;
+    Ok(serde_json::from_value::<ProvisionedWorkers>(answer)?.workers)
+}
+
+/// Of `workers`, host `name`'s: by its name while its record has no id, as when this
+/// worker ended before the host's joined.
+fn worker_of<'a>(
+    name: &str,
+    made: &made::Made,
+    workers: &'a [ProvisionedWorker],
+) -> Option<&'a ProvisionedWorker> {
+    workers.iter().find(|worker| match &made.worker_id {
+        Some(id) => &worker.id == id,
+        None => worker.name == name,
+    })
 }
 
 /// `host_options`.
@@ -215,10 +231,7 @@ fn entry(
         (_, Some(Status::Busy)) => "busy",
         (_, None) => "missing",
     };
-    let worker = made
-        .worker_id
-        .as_ref()
-        .and_then(|id| workers.iter().find(|worker| &worker.id == id));
+    let worker = worker_of(name, made, workers);
     HostEntry {
         name: name.to_owned(),
         kind: made.kind.clone(),
@@ -233,7 +246,10 @@ fn entry(
             |info| info.disk,
         ),
         disk_used: info.map_or(0, |info| info.disk_used),
-        worker_id: made.worker_id.clone(),
+        worker_id: made
+            .worker_id
+            .clone()
+            .or_else(|| worker.map(|worker| worker.id.clone())),
         linked: worker.is_some_and(|worker| worker.linked),
     }
 }
@@ -490,13 +506,30 @@ fn make(
     step("boot");
     step("enroll");
     let worker = linked(name, step)?;
-    made::update(&context.state, |records| {
+    keep_worker(&context.state, name, worker)
+}
+
+fn keep_worker(state: &std::path::Path, name: &str, worker: String) -> Result<()> {
+    made::update(state, |records| {
         if let Some(record) = records.get_mut(name) {
             record.worker_id = Some(worker);
         }
         Ok(())
-    })?;
-    Ok(())
+    })
+}
+
+fn forget(state: &std::path::Path, name: &str) -> Result<()> {
+    made::update(state, |records| {
+        records.remove(name);
+        Ok(())
+    })
+}
+
+/// Whether the provisioner says that it has no host `name`: no answer says nothing.
+fn not_there(driver: &vendetta_provision::Driver, name: &str) -> bool {
+    driver
+        .host::<vendetta_provision::host::Hosts>(HostRequest::Hosts, vms::QUICK)
+        .is_ok_and(|hosts| !hosts.contains_key(name))
 }
 
 /// Records host `name` and has the provisioner make its VM, the enrollment
@@ -510,6 +543,10 @@ fn create_vm(
     enroll: Enroll,
     host_loopback: bool,
 ) -> Result<()> {
+    let made = made::Made {
+        created_ms: vendetta_protocol::now_ms_i64(),
+        ..made.clone()
+    };
     made::update(state, |records| {
         records.insert(name.to_owned(), made.clone());
         Ok(())
@@ -527,18 +564,39 @@ fn create_vm(
     let created = driver.host::<Value>(HostRequest::Create { spec }, CREATE_DEADLINE);
     if let Err(error) = created {
         // Nothing of it stays when it was never made.
-        let exists = driver
-            .host::<vendetta_provision::host::Hosts>(HostRequest::Hosts, vms::QUICK)
-            .is_ok_and(|hosts| hosts.contains_key(name));
-        if !exists {
-            let _ = made::update(state, |records| {
-                records.remove(name);
-                Ok(())
-            });
+        if not_there(driver, name) {
+            let _ = forget(state, name);
         }
         return Err(error.context("Making the VM"));
     }
     Ok(())
+}
+
+/// Has the provisioner remove host `name`'s VM, and forgets it. One whose VM is gone already
+/// is forgotten too: this worker may have ended before it could.
+fn destroy_vm(
+    driver: &vendetta_provision::Driver,
+    state: &std::path::Path,
+    name: &str,
+    made: &made::Made,
+    step: &dyn Fn(&str),
+) -> Result<()> {
+    let request = HostRequest::Destroy { name: name.into() };
+    if let Err(error) = driver.host::<Value>(request, CREATE_DEADLINE) {
+        if !not_there(driver, name) {
+            return Err(error);
+        }
+        // Its create goes on without the worker that asked, for as long as it may take.
+        let since = vendetta_protocol::now_ms_i64().saturating_sub(made.created_ms);
+        let left = CREATE_DEADLINE.as_millis() as i64 - since;
+        ensure!(
+            made.worker_id.is_some() || left <= 0,
+            "{HOST_BUSY}: {name} may still be being made: try again in {} min",
+            left / 60_000 + 1
+        );
+    }
+    step("forget");
+    forget(state, name)
 }
 
 /// `method` on the fleet's worker `at`, through the coordinator: the
@@ -633,8 +691,12 @@ pub fn start(name: &str) -> Result<Job> {
             },
             CREATE_DEADLINE,
         )?;
-        if made.worker_id.is_some() && vendetta_base::link::linked() {
-            linked(&host, step)?;
+        if made.worker_id.is_some() {
+            if vendetta_base::link::linked() {
+                linked(&host, step)?;
+            }
+        } else if worker_of(&host, &made, &provisioned()).is_some() {
+            keep_worker(&context.state, &host, linked(&host, step)?)?;
         }
         Ok(None)
     })?;
@@ -696,10 +758,11 @@ fn agent_titles(answer: &Value, id: &str) -> Vec<String> {
 
 /// Refused while agents of the host's worker run, naming them.
 fn refuse_running_agents(name: &str, made: &made::Made) -> Result<()> {
-    let Some(id) = &made.worker_id else {
+    let workers = ask_provisioned()?;
+    let Some(worker) = worker_of(name, made, &workers) else {
         return Ok(());
     };
-    refuse_busy_with(name, &agents_on(id)?)
+    refuse_busy_with(name, &agents_on(&worker.id)?)
 }
 
 fn refuse_busy_with(name: &str, running: &[String]) -> Result<()> {
@@ -767,23 +830,17 @@ pub fn destroy(name: &str) -> Result<Job> {
     let host = name.to_owned();
     run_job(&job, host.clone(), move |step| {
         step("leave");
-        if let Some(id) = &made.worker_id
-            && provisioned().iter().any(|worker| &worker.id == id)
-        {
+        if let Some(worker) = worker_of(&host, &made, &ask_provisioned()?) {
+            let id = worker.id.clone();
             vendetta_base::link::coordinator_call(
                 "coordinator_remove_provisioned",
-                serde_json::to_value(CoordinatorRemoveProvisioned { id: id.clone() })?,
+                serde_json::to_value(CoordinatorRemoveProvisioned { id })?,
             )
             .context("Removing its worker from the coordinator")?;
         }
         step("destroy");
-        vms::driver(context.vms(), &made.kind)?
-            .host::<Value>(HostRequest::Destroy { name: host.clone() }, CREATE_DEADLINE)?;
-        step("forget");
-        made::update(&context.state, |records| {
-            records.remove(&host);
-            Ok(())
-        })?;
+        let driver = vms::driver(context.vms(), &made.kind)?;
+        destroy_vm(&driver, &context.state, &host, &made, step)?;
         Ok(None)
     })?;
     Ok(job)

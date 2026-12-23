@@ -56,7 +56,7 @@ paired only with the host's own app gets no pushes while the host is linked.
 | `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
 | `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Vendetta inside updates with the [fleet](/running/coordinator/#update-every-host). |
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
-| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them. |
+| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them. A host whose VM is gone already is only forgotten. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
 | `vendetta vm prune` | Removes VM base images nothing uses and what a create or removal that was cut off left, and says what the VM folder holds. |
 
