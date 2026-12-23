@@ -1207,7 +1207,7 @@ mod tests {
 }
 
 /// Closes every descriptor past stdio in the child so neither a tmux server
-/// nor its exit watcher holds the test's locks (`tests/slot`).
+/// nor its exit watcher holds the test's own.
 fn close_extra_fds(command: &mut std::process::Command) {
     // SAFETY: close_range and close are async-signal-safe and touch no memory.
     unsafe {
@@ -1224,7 +1224,7 @@ fn close_extra_fds(command: &mut std::process::Command) {
 }
 
 /// `tmux` with only stdio: a server it starts holds none of this process's
-/// other descriptors, such as the build slot's lock `tests/slot` passes on.
+/// other descriptors.
 fn tmux_command() -> std::process::Command {
     let mut command = vendetta_instance::command("tmux");
     close_extra_fds(&mut command);

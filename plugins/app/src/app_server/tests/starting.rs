@@ -604,9 +604,8 @@ fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
             json!({"text":"Ship the release","seconds":1,"cut":false}),
         )),
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
-        "create_agent" => Some(Ok(
-            json!({"process_key":"proc-m","provider":"omp","briefed":true}),
-        )),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-m","provider":"omp"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-m"}))),
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -648,14 +647,15 @@ fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
     let message = first(&fixture, &topic);
     assert_eq!(message.transcript.as_deref(), Some("Ship the release"));
     assert_eq!(message.receipt, Some(wire::Receipt::Read));
-    let launched = calls
+    let delivered = calls
         .lock()
         .unwrap()
         .iter()
-        .find(|(m, p)| m == "create_agent" && p["check_only"] != true)
+        .find(|(m, _)| m == "deliver_first")
         .cloned()
         .unwrap();
-    assert_eq!(launched.1["task"], "Ship the release");
+    assert_eq!(delivered.1["brief"], true);
+    assert_eq!(delivered.1["prompt"], "Ship the release");
     // Typed, a manager's request shows no first message to mark.
     let typed = create(&mut socket, "t", json!({"task":"Tidy up"}));
     wait_until("the typed manager's start", || {
@@ -669,6 +669,187 @@ fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
             .get(&Some(typed.clone()))
             .is_none_or(|list| list.iter().all(|m| m.from != wire::Sender::Owner))
     );
+}
+
+/// A typed request shows no message to mark, so the chat says its brief was not taken.
+#[test]
+fn a_manager_that_refused_its_brief_says_so_in_its_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let _calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-m","provider":"omp"}))),
+        "deliver_first" => Some(Ok(
+            json!({"outcome":"refused","reason":"A dialog is open."}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"m","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","manager":true,"task":"Tidy up"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let state = fixture.hub.lock();
+    let said = &state.messages[&Some(topic)];
+    assert!(
+        said.iter().any(|message| message
+            .text
+            .contains("was not briefed: A dialog is open. Tell it")),
+        "{said:?}"
+    );
+}
+
+/// An agent on another worker reads its files there: sent once it is up, and
+/// named by their paths there.
+#[test]
+fn files_for_an_agent_on_another_worker_are_written_there_first() {
+    let key = vendetta_protocol::worker_key(
+        "0123456789abcdef",
+        &vendetta_protocol::process_key("boot", "omp", 170, "9"),
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let named = key.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":named,"provider":"omp"}))),
+        "deliver_first" if params["prompt"].is_null() => Some(Ok(json!({"outcome":"ready"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent"}))),
+        "list_agents" => Some(Ok(json!({"agents":[{"id":"there","process_key":named}]}))),
+        "stage_agent_file" => Some(Ok(
+            json!({"id":"there","upload":"u","path":"/remote/document-1.txt"}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"far","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","prompt":"Read it","attachments":[
+            {"kind":"document","mime":"text/plain","file_name":"notes.txt","data":STANDARD.encode(b"file body")}]}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let calls = calls.lock().unwrap();
+    let staged = calls.iter().find(|(m, _)| m == "stage_agent_file").unwrap();
+    assert_eq!(staged.1["id"], "there");
+    assert_eq!(staged.1["data"], STANDARD.encode(b"file body"));
+    assert_eq!(staged.1["extension"], "txt");
+    let sent: Vec<&str> = calls
+        .iter()
+        .filter(|(m, _)| m == "deliver_first")
+        .filter_map(|(_, params)| params["prompt"].as_str())
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].contains("Private local path (quoted): \"/remote/document-1.txt\""),
+        "{}",
+        sent[0]
+    );
+}
+
+/// A manager's request goes in its brief with its photos, naming its
+/// documents, each saved as a private file, and goes again whole with Retry.
+#[test]
+fn a_managers_request_carries_its_files_and_goes_again_on_retry() {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let launches = Arc::new(AtomicUsize::new(0));
+    let counted = launches.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" if counted.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) => {
+            Some(Err("Its tmux server is gone".into()))
+        }
+        "create_agent" => Some(Ok(json!({"process_key":"proc-m","provider":"omp"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-m"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    let files = json!([
+        {"kind":"photo","mime":"image/png","data":PNG},
+        {"kind":"document","mime":"text/plain","file_name":"notes.txt","data":STANDARD.encode(b"file body")},
+    ]);
+    for attachments in [files, json!([])] {
+        let with_files = attachments != json!([]);
+        calls.lock().unwrap().clear();
+        write(
+            &mut socket,
+            json!({"type":"agents","request":format!("m{with_files}"),"action":"create","args":{"cwd":"/tmp",
+                "project":"p","provider":"omp","manager":true,"task":"Tidy up",
+                "attachments":attachments}}),
+        );
+        let reply = next_of(&mut socket, "agents_result");
+        assert_eq!(reply["ok"], true, "{reply}");
+        let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
+        wait_until("the start's failure", || {
+            start(&fixture, &topic).is_some_and(|start| start["phase"] == "failed")
+                && !fixture
+                    .hub
+                    .lock()
+                    .run(&topic)
+                    .is_some_and(|run| run.running)
+        });
+        write(
+            &mut socket,
+            json!({"type":"agents","request":format!("r{with_files}"),"action":"retry","args":{"topic":topic}}),
+        );
+        assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+        wait_until("the start's end", || start(&fixture, &topic).is_none());
+        let calls = calls.lock().unwrap();
+        let creates: Vec<&Value> = calls
+            .iter()
+            .filter(|(method, _)| method == "create_agent")
+            .map(|(_, params)| params)
+            .collect();
+        assert_eq!(creates.len(), 3, "a check and two launches: {creates:?}");
+        for params in &creates {
+            assert_eq!(params["files"] == true, with_files, "{params}");
+            assert_eq!(params["images"].is_array(), with_files, "{params}");
+            assert_eq!(params["defer_prompt"], true);
+            assert_eq!(params["task"], creates[0]["task"]);
+        }
+        let delivered: Vec<&Value> = calls
+            .iter()
+            .filter(|(method, _)| method == "deliver_first")
+            .map(|(_, params)| params)
+            .collect();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0]["brief"], true);
+        assert_eq!(delivered[0]["prompt"], creates[0]["task"]);
+        let task = creates[0]["task"].as_str().unwrap();
+        if !with_files {
+            assert_eq!(task, "Tidy up");
+            continue;
+        }
+        assert_eq!(delivered[0]["images"][0]["data"], PNG);
+        assert!(task.ends_with("Current message:\nTidy up"), "{task}");
+        assert!(task.contains("Original filename (quoted): \"notes.txt\""));
+        let saved: Vec<Vec<u8>> = task
+            .lines()
+            .filter_map(|line| line.strip_prefix("Private local path (quoted): "))
+            .map(|path| std::fs::read(serde_json::from_str::<String>(path).unwrap()).unwrap())
+            .collect();
+        assert_eq!(saved, [b"file body".to_vec()]);
+        drop(calls);
+        let shown = first(&fixture, &topic);
+        assert_eq!(shown.text, "Tidy up");
+        assert_eq!(shown.receipt, Some(wire::Receipt::Read));
+    }
 }
 
 /// Neither project nor folder: a new chat, opened in Chats; the worker gets
@@ -1110,7 +1291,6 @@ fn a_create_with_a_photo_and_a_document_launches_with_both_and_its_chat_shows_th
             "bad",
             json!({"attachments":[{"kind":"photo","mime":"image/png","data":"bm90"}]}),
         ),
-        ("manager", json!({"manager":true,"attachments":[photo]})),
         ("voice", json!({"prompt":"and words","attachments":[voice]})),
         ("eleven", json!({"attachments":vec![photo.clone(); 11]})),
     ] {

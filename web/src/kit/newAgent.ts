@@ -100,7 +100,7 @@ function json(value: object | undefined): string {
   return text;
 }
 
-const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), chats: !!p.chats, sandbox, gone: !!p.gone });
+const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), chats: !!p.chats, sandbox, gone: !!p.gone, unshared: !!p.unshared });
 const askOf = (ask: Ask) =>
   JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, own: ask.own });
 
@@ -110,6 +110,6 @@ export function newAgentForm(ask: Ask, options: LaunchOptions | undefined, harne
 }
 
 /** Each project's row for the harness picked, `provider`, and the one the form shows, in their order. */
-export function projectRows(projects: readonly { project: LaunchProject; sandbox: boolean }[], ask: Pick<Ask, "provider" | "own"> & { shown: string }, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): ProjectRow[] {
+export function projectRows(projects: readonly { project: LaunchProject; sandbox: boolean }[], ask: Pick<Ask, "provider" | "manager" | "own"> & { shown: string }, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): ProjectRow[] {
   return JSON.parse(kit.newAgentRows(JSON.stringify(projects.map((p) => projectOf(p.project, p.sandbox))), JSON.stringify(ask), json(options), json(harnesses))) as ProjectRow[];
 }

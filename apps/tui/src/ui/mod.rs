@@ -815,6 +815,7 @@ impl App {
 
     /// The open launch dialog takes the projects as listed now.
     fn relist_launch(&mut self) {
+        use crate::launch_ui::ShareGone;
         let Some(dialog) = &mut self.launch_dialog else {
             return;
         };
@@ -826,11 +827,21 @@ impl App {
                 .filter(|agent| agent.sharer_project == project)
                 .filter_map(|agent| agent.shared.as_ref())
                 .filter(|shared| shared.person == person)
-                .map(|shared| shared.state == vendetta_protocol::SharedState::Unreachable)
+                .map(|shared| ShareGone::of(shared.state))
                 .peekable();
-            if states.peek().is_some() {
-                let gone = states.all(|unreachable| unreachable);
-                dialog.sharer_gone(gone);
+            if states.peek().is_none() {
+                let share = teams
+                    .received
+                    .iter()
+                    .find(|share| share.person == person && share.project == project);
+                match share {
+                    Some(share) => dialog.sharer_gone(ShareGone::of(share.state)),
+                    None if teams.shares_read => dialog.sharer_gone(Some(ShareGone::Ended)),
+                    None => {}
+                }
+            } else {
+                let away = states.all(|gone| gone.is_some());
+                dialog.sharer_gone(away.then_some(ShareGone::Unreachable));
             }
             return;
         }

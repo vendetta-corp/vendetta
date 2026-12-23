@@ -423,6 +423,16 @@ impl App {
                     }
                 }
             }
+            Outcome::NewSharedAgent { project, by } => {
+                let title = vendetta_app_wire::project_title(&project, Some(&by));
+                match self.teams.shared_project(&title) {
+                    Some(shared) => {
+                        keys::new_shared_agent(self, shared, None);
+                        self.chats_launch = true;
+                    }
+                    None => self.error = self.teams.unlisted(&project, Some(&by)),
+                }
+            }
             Outcome::NewAgent { project, cwd } => {
                 self.chat_place = Some((project, cwd));
                 let started = keys::new_agent(self, launch_terminal, None);

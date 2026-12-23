@@ -136,7 +136,7 @@ pub struct Pinned {
     /// Pinned agents' chats, as topic IDs, in the order pinned.
     #[serde(default)]
     pub agents: Vec<String>,
-    /// Pinned projects by name, in pin order.
+    /// Pinned projects by title (`NAME · SHARER` for a shared one), in pin order.
     #[serde(default)]
     pub projects: Vec<String>,
 }

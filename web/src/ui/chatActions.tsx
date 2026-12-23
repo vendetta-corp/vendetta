@@ -192,7 +192,7 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
 
 export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   title: `Resume ${entry.title}?`,
-  message: resumeNote(store.launchPlace(entry.project), entry.project),
+  message: resumeNote(entry.shared ? "app" : store.launchPlace(entry.project), entry.project),
   confirm: "Resume",
   onConfirm: () => store.resumeAgent(entry),
 });

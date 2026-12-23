@@ -795,6 +795,7 @@ fn names_and_places_are_set_one_by_one() {
     assert!(set_in(&state, &one, &rename("two")).is_err());
     assert!(set_in(&state, &one, &rename("chats")).is_err());
     assert!(set_in(&state, &one, &rename("bad\nname")).is_err());
+    assert!(set_in(&state, &one, &rename("recipes · Ana")).is_err());
     assert_eq!(
         set_in(&state, &one, &rename("first")).unwrap().name,
         "first"

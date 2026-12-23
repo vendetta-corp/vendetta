@@ -204,6 +204,11 @@ describe("finding a project", () => {
     expect(names("  ")).toEqual(projects.map((p) => p.name));
   });
 
+  it("finds a project another person shares by who shares it", () => {
+    const shared = launchProjects([], [{ id: "g1", name: "soup", sharedBy: "Ana" }]);
+    expect(rankProjects(shared, "ana").map((p) => p.name)).toEqual(["soup"]);
+  });
+
   it("ranks name prefixes, then names containing it, then folders, each in the server's order, ignoring case", () => {
     expect(names("co")).toEqual(["coffee-roaster", "Cobalt", "peak-coach"]);
     expect(names("CO")).toEqual(names("co"));
@@ -243,6 +248,9 @@ describe("launchProjects", () => {
       { name: "qa-hello", cwd: "", group: "g7", by: "Test" },
     ]);
     expect(offered.map(launchKey)).toEqual(["Chats", "qa-hello", "g7"]);
+    // Opened from either's screen, the form stands on that one.
+    expect(defaultProject(offered, "qa-hello")).toBe(offered[1]);
+    expect(defaultProject(offered, "qa-hello · Test")).toBe(offered[2]);
   });
 });
 

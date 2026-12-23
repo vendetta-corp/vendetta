@@ -356,8 +356,23 @@ pub struct SharedProject {
     pub project: String,
     /// Their display name.
     pub by: String,
+    /// Why nothing starts there now.
+    pub gone: Option<ShareGone>,
+}
+
+/// Why another person's project starts nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareGone {
     /// Their Vendetta does not answer now.
-    pub gone: bool,
+    Unreachable,
+    /// They share it no more.
+    Ended,
+}
+
+impl ShareGone {
+    pub fn of(state: vendetta_protocol::SharedState) -> Option<Self> {
+        (state == vendetta_protocol::SharedState::Unreachable).then_some(Self::Unreachable)
+    }
 }
 
 mod draw;

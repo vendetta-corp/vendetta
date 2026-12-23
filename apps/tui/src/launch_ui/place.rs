@@ -234,8 +234,8 @@ impl Dialog {
         self.recheck();
     }
 
-    /// Whether the sharer's Vendetta stopped answering, or answers again.
-    pub fn sharer_gone(&mut self, gone: bool) {
+    /// Why the sharer's project takes no agent now; none once it does again.
+    pub fn sharer_gone(&mut self, gone: Option<ShareGone>) {
         if !self.dispatched
             && let Some(shared) = &mut self.shared
             && std::mem::replace(&mut shared.gone, gone) != gone
@@ -284,7 +284,10 @@ impl Dialog {
     pub(super) fn project_gone(&self) -> bool {
         self.gone.is_some()
             || self.sandbox_gone
-            || self.shared.as_ref().is_some_and(|shared| shared.gone)
+            || self
+                .shared
+                .as_ref()
+                .is_some_and(|shared| shared.gone.is_some())
     }
 
     /// `input`, the Project or Folder, was typed: another project, its own
@@ -350,7 +353,8 @@ impl Dialog {
                 name: shared.project.clone(),
                 group: Some(shared.person.clone()),
                 by: Some(shared.by.clone()),
-                gone: shared.gone,
+                gone: shared.gone.is_some(),
+                unshared: shared.gone == Some(ShareGone::Ended),
                 ..LaunchProject::default()
             };
         }

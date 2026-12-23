@@ -685,12 +685,10 @@ fn overview_outcome(
         }
         Outcome::Act(action, entry) => app.overview_action(action, entry, terminals.socket()),
         // The launch dialog, over the overview, in the project the page named.
-        Outcome::NewAgent { project, draft } => {
-            if let Some(project) = project {
-                app.select_session(&project);
-            }
-            keys::new_agent(app, launch_terminal, draft)?;
-        }
+        Outcome::NewAgent { project, draft } => match project {
+            Some(project) => keys::new_agent_in(app, launch_terminal, project, draft)?,
+            None => keys::new_agent(app, launch_terminal, draft)?,
+        },
         Outcome::Schedules => app.open_schedule_list(terminals.socket()),
         Outcome::Tasks => app.open_tasks(terminals.socket(), false),
         Outcome::Project(name) => app.open_project_named(&name),

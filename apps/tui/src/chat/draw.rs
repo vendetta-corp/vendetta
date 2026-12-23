@@ -568,7 +568,7 @@ impl ChatView {
             .group
             .as_ref()
             .and_then(|id| self.model.chat.state.groups.get(id))
-            .map(|group| group.name.as_str());
+            .map(|group| group.title());
         // The worker by its icon and name; a tag standing in for the icon is its name.
         let worker = topic.worker.as_ref().map(|w| {
             match self
@@ -581,7 +581,7 @@ impl ChatView {
                 None => w.name.clone(),
             }
         });
-        let place: Vec<&str> = [project, worker.as_deref()]
+        let place: Vec<&str> = [project.as_deref(), worker.as_deref()]
             .into_iter()
             .flatten()
             .filter(|part| !part.is_empty())

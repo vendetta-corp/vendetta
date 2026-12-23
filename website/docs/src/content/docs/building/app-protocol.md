@@ -125,7 +125,7 @@ Events (`type`):
 - `list` `{master?, sections}`: the [chat list](#chat-list), whole, replacing the last; sent
   only when it changed.
 - `pinned` `{agents, projects}`: the owner's pins, both lists whole, replacing the last:
-  `agents` topic IDs in the order pinned, `projects` names in pin order. Clients read them
+  `agents` topic IDs in the order pinned, `projects` titles in pin order. Clients read them
   for Pin or Unpin and for moving a pinned project, never to sort: the `list` is in order.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
@@ -438,8 +438,8 @@ Master's chats, one not exited first, then the newest created; the others are in
 `sections` are every project home lists, each once by `id`, chats or not, so clients add
 none, each `{id, title, rows}`: `id` the group's ID (`ungrouped` for chats in none, titled
 `Other`), else `project:NAME` for a project no group names; `title` the group's or project's
-name, shown as given. A project shared with this person is titled with its name too, so it
-and one of their own can share a title; clients mark its sharer beside it, from the group.
+name, shown as given. A project shared with this person is titled `NAME · SHARER`
+(`groceries · Ana`), which is its name among the pins too, apart from one of their own of that name.
 In this order:
 
 - Chats, always, with no rows when it has no chats (`id` its group's, else `chats`).
@@ -479,11 +479,12 @@ Clients derive their views from the list, each keeping its order:
   section's. A chat shows once among moved rows: a moved row goes, with the rows beneath it,
   when the same chat has another shown row with no hidden row above it, or an earlier
   moved row. Sections stay, those left with no rows too; the Master always shows.
-- **Search**, over the rows left shown: home matches a chat's title, place, or project name,
-  a project's page its title, ignoring case; the Master shows only when it matches. A
-  matching row keeps the rows beneath it; a row
-  that does not match stays while a row beneath it matches. On home a section with no
-  matching row stays only when its name holds the query.
+- **Search**, over the rows left shown: home matches a chat's title, place, or project title,
+  a project's page its title or, for a declared agent, its id in the project's file,
+  ignoring case; the Master shows only when it matches. A matching row keeps the rows
+  beneath it; a row that does not match stays while a row beneath it matches. On home a
+  section with no matching row stays only when its title holds the query. A search shows
+  folded teams open.
 - **A project's page**: its section's rows, its teams beneath their managers wherever they
   run.
 - **Mentions**: `@` in a chat lists the rows of that chat's project first, as its page has
@@ -1647,7 +1648,7 @@ start there clones one first, else `refused` (`project_no_checkout`, `project_un
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
 coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and
 worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
-(`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
+(`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
 `{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?}`:
@@ -1708,8 +1709,7 @@ the chat's `topic` carries `start` until it is ready:
 - `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
   is `exited`.
 
-`since_ms` is when the phase began. `manager: true` marks a manager's start, which goes
-from `launching` to ready, never `waiting` or `needs_you`. Once the agent takes input and
+`since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
 its first message went, `start` is gone and the chat shows the agent's own state
 (`running` with a first message, `idle` without, until the agent's own reports arrive). Clients
 render `start` only as the kit's `start_view` words it, and show nothing else of the start.
@@ -1756,10 +1756,10 @@ chat's send would: photos natively where the provider takes images (OMP, OpenCod
 as private local files the prompt names (Codex, Claude); each document and video as a
 private local file the prompt names with its quoted metadata; a voice note as its
 transcript, its first `features.voice_max_seconds` heard.
-With `manager: true` only one voice note is taken: its transcript is the `task`. Refused with other
-attachments for a manager, a terminal
-placement, and documents or videos for a [sandbox](/running/sandboxes/) agent, as `send` refuses
-them; nothing starts then.
+For an agent on another worker the files are written there first. With `manager: true` the caption
+is the `task`, and it all goes in the manager's brief as its request. Refused with a terminal
+placement, and with documents or videos for a [sandbox](/running/sandboxes/) agent, as `send` refuses them;
+nothing starts then.
 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
 and replies `{conversation_key, muted}`; every device gets the chat's `topic`
@@ -1772,7 +1772,7 @@ manager behind that chat (which overrides the global one and stays when it chang
 kept in the request ledger as any write. Every device gets the managers' `topic` events.
 
 `pin {topic, pinned}` (`set_pin`'s `agent`) pins or unpins the agent behind a chat, and
-`projects` `pin {project, pinned, before?}` (`set_pin`'s `project`) a project by its name,
+`projects` `pin {project, pinned, before?}` (`set_pin`'s `project`) a project by its title,
 `before` a pinned project to move or pin it in front of; both reply `{agents, projects}`, and
 every device gets the `pinned` event and, when the [chat list](#chat-list) changed, the `list`
 event, which reaches the requesting connection before the reply. Pins are the owner's, kept by the worker (the

@@ -461,8 +461,9 @@ def run_cases():
           and not run.held({'exclusive': True}, running) and not run.held({}, running))
     with tempfile.TemporaryDirectory() as folder:
         slot = Path(folder) / 'slot'
-        # A stand-in tests/slot: drops its own flags and runs the command.
-        slot.write_text('#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\nexec "$@"\n')
+        # A stand-in tests/slot: drops its own flags and runs the command, marked.
+        slot.write_text('#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\n'
+                        'VENDETTA_TEST_RUN=$VENDETTA_SLOT_TOKEN exec "$@"\n')
         slot.chmod(0o755)
         saved = os.environ.get('VENDETTA_SLOT'), os.environ.get('VENDETTA_TIMINGS')
         os.environ['VENDETTA_SLOT'], os.environ['VENDETTA_TIMINGS'] = str(slot), str(Path(folder) / 'timings.tsv')

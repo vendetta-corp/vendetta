@@ -75,6 +75,7 @@ import os
 import re
 import shutil
 import shlex
+import signal
 import statistics
 import subprocess
 import sys
@@ -86,7 +87,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fixtures import gate_budget, own_time, reaper, real_harness, trend
+from fixtures import gate_budget, own_time, reaper, real_harness, relay, trend
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / 'tests/map.toml'
@@ -428,6 +429,8 @@ STAMP = 'date +%s.%N' if sys.platform == 'linux' else 'python3 -c "import time; 
 # entry's `timeout = SECONDS`, else three times its usual time, at least TIMEOUT_FLOOR.
 TIMEOUT_FLOOR = 1800
 TIMED_OUT = 124
+# Seconds a check asked to end, by its limit or a signal to this process, has before it is killed.
+ENDING = float(os.environ.get('VENDETTA_TEST_ENDING_MS', '10000')) / 1000
 
 
 def time_limit(entry, seconds):
@@ -444,39 +447,54 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
     """Runs `command` in a slot; returns its timing (`code`, `seconds`) and records it. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart, as does
     `timeout`, past which what it runs is stopped and it fails. With `own`, its timing has its own
-    seconds too, less its waits for a CPU or the disk (tests/fixtures/own_time.py), where they can be measured."""
+    seconds too, less its waits for a CPU or the disk (tests/fixtures/own_time.py), where they can be measured.
+    Once this process is signalled it starts nothing, and what runs is sent the signal and waited for."""
+    relay.stop_if_heard()
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
-    marked = f'{STAMP} > {shlex.quote(str(started))}; '
+    # The trap keeps bash until the command, sent the signal too, has cleaned up.
+    trap = 'trap "exit 143" TERM HUP; '
+    marked = f'{trap}{STAMP} > {shlex.quote(str(started))}; '
     folder = tempfile.mkdtemp(prefix='vendetta-own-time-') if own else None
-    marked += shlex.join([sys.executable, own_time.__file__, folder, 'bash', '-c', command]) if own else command
+    marked += shlex.join([sys.executable, own_time.__file__, folder, 'bash', '-c', trap + command]) if own else command
     flags = ['--light'] if light == 'light' else ['--gate'] if light == 'gate' else ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
              *(['--real-dirs'] if real_dirs else [])] if integration else []
     argv = [slot(), *flags, 'bash', '-c', marked]
     if not capture:
         print(f'\n$ {command}', flush=True)
     asked = time.time()
+    # tests/slot marks the check with it, and ends what the check leaves before its slot is free.
     token = uuid.uuid4().hex
-    timed_out = False
+    timed_out, told, ending = False, 0, None
+    process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, 'VENDETTA_SLOT_TOKEN': token, 'PYTHONUNBUFFERED': '1'}, start_new_session=True,
+                               **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
+    began, own_seconds = asked, None
     try:
-        process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, reaper.RUN: token, 'PYTHONUNBUFFERED': '1'},
-                                   **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
         while True:
             try:
-                output, _ = process.communicate(timeout=1)
+                output, _ = process.communicate(timeout=0.5)
                 break
             except subprocess.TimeoutExpired:
+                now = time.time()
                 with contextlib.suppress(OSError, ValueError):
-                    if timeout and not timed_out and time.time() - float(started.read_text()) > timeout:
-                        timed_out = True
-                        reaper.kill_marked(reaper.RUN, token)
+                    if timeout and ending is None and now - float(started.read_text()) > timeout:
+                        relay.send(process, signal.SIGTERM)
+                        timed_out, ending = True, now
+                if told < (told := relay.pass_on(process, told)):
+                    ending = ending or now
+                # tests/slot ends what it leaves.
+                if ending and now - ending > ENDING:
+                    relay.send(process, signal.SIGKILL)
+        relay.stop_if_heard()
+        with contextlib.suppress(OSError, ValueError):
+            began = float(started.read_text())
+        for path in Path(folder).glob('*.json') if own else ():
+            own_seconds = json.loads(path.read_text())['seconds']
     finally:
-        # What the check left running: a web server's grandchild, a tmux server it forgot.
-        left = reaper.kill_marked(reaper.RUN, token)
-    if left:
-        names = ', '.join(f'{pid} {comm}' for pid, comm in sorted(left.items()))
-        print(f'(stopped what {command!r} left running: {names})', flush=True)
+        started.unlink(missing_ok=True)
+        if own:
+            shutil.rmtree(folder, ignore_errors=True)
     code = TIMED_OUT if timed_out else process.returncode
     ended = time.time()
     if capture:
@@ -486,17 +504,10 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
             sys.stdout.flush()
     if timed_out:
         print(f'(stopped {command!r}: still running after {timeout:.0f} s, its time limit)', flush=True)
-    try:
-        began = float(started.read_text())
-    except (OSError, ValueError):
-        began = asked
-    started.unlink(missing_ok=True)
     timing = {'command': command, 'seconds': ended - began, 'waited': max(0.0, began - asked),
               'code': code, 'load': os.getloadavg()[0]}
-    if own:
-        for path in Path(folder).glob('*.json'):
-            timing['own'] = json.loads(path.read_text())['seconds']
-        shutil.rmtree(folder, ignore_errors=True)
+    if own_seconds is not None:
+        timing['own'] = own_seconds
     with PRINTING:
         timings.append(timing)
         outcome = 'ok' if code == 0 else 'skipped' if code == SKIPPED else f'exit {code}'
@@ -782,26 +793,29 @@ def gate(before):
     over_budget = []
     timings = []
     began = time.time()
+    relay.listen()
     sweep()
     order_tests(selected, config)
     done = {}  # before name -> passed
     wake = threading.Condition()
 
     def builds():
-        for name in befores:
-            # Installs build nothing: no slot to wait for.
-            ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None)['code'] == 0
-            if not ok:
-                failed.append(config['before'][name])
-            with wake:
-                done[name] = ok
-                wake.notify_all()
-            if not ok:
-                break
-        with wake:
+        try:
             for name in befores:
-                done.setdefault(name, False)
-            wake.notify_all()
+                # Installs build nothing: no slot to wait for.
+                ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None)['code'] == 0
+                if not ok:
+                    failed.append(config['before'][name])
+                with wake:
+                    done[name] = ok
+                    wake.notify_all()
+                if not ok:
+                    break
+        finally:
+            with wake:
+                for name in befores:
+                    done.setdefault(name, False)
+                wake.notify_all()
 
     def light(entry):
         """'light' for a gate check that builds nothing heavy and starts no worker (no slot to wait
@@ -857,12 +871,14 @@ def gate(before):
         return None
 
     # Each test starts once its own [before] commands are built, not after all of them.
-    threading.Thread(target=builds, daemon=True).start()
+    threads = [threading.Thread(target=builds, daemon=True)]
+    threads[0].start()
     pending = [entry for entry, _ in selected]
     running = {}  # command -> its `exclusive`
-    threads = []
     with wake:
         while pending or running:
+            if relay.heard:
+                pending.clear()
             entry = ready() if len(running) < max(1, args.jobs) else None
             if entry is None:
                 if pending or running:
@@ -874,6 +890,7 @@ def gate(before):
             threads[-1].start()
     for thread in threads:
         thread.join()
+    relay.stop_if_heard()
     # Each failed check once more, alone: one that then passes failed only under load. Not one that
     # failed on its tests' time: the budget has measured those again already.
     flakes = []
@@ -1097,6 +1114,8 @@ def main():
         for name in real_harness.changed(before):
             print(f'failed: a check changed {name}, which no test may touch (tests/fixtures/real_harness.py)',
                   file=sys.stderr)
+        if relay.heard:
+            relay.end(relay.heard[0])
         raise
 
 
