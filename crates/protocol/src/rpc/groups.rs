@@ -110,6 +110,11 @@ pub enum Why {
     Files,
     /// The turn was stopped before it came.
     Stopped,
+    /// It has exited, and nothing in the turn may start it ([`Resume`]).
+    Exited,
+    /// Its owner paused it in its project's file, and nothing in the turn
+    /// clears that ([`Resume`]).
+    Paused,
     /// Nothing runs it and it cannot be resumed.
     Gone,
     /// Not in this group, or no longer.
@@ -121,6 +126,19 @@ pub enum Why {
     Shared,
     /// Its harness keeps no transcripts.
     NoTranscripts,
+}
+
+/// Whose word a turn carries, the strongest of its asks: what it may start.
+/// With agents' asks alone, nothing that is not running.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Resume {
+    /// A person's: starts an exited member, never a paused one.
+    Person,
+    /// The owner's: starts both, and clears the pause.
+    Owner,
 }
 
 /// Whether an agent may join a group, and with `join`, its joining.

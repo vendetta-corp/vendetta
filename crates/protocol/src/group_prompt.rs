@@ -16,7 +16,7 @@ const QUOTE: &str = "  > ";
 /// character that does not show would be dropped by a terminal it is typed in.
 const ESCAPE: char = '\\';
 /// The most characters of a name, a group's title, or a quoted first line.
-const MAX_NAME: usize = 80;
+pub const MAX_NAME: usize = 80;
 
 /// The most bytes of one asked message, as the prompt carries it.
 pub const MAX_ASKED: usize = 24 * 1024;
@@ -181,9 +181,9 @@ pub fn cut_to(text: &str, most: usize) -> (String, bool) {
     (text[..fits].to_owned(), true)
 }
 
-/// A name between a header's quotes: one line without a quote of its own or
-/// anything that does not show.
-fn name(name: &str) -> String {
+/// A name as a prompt shows it, but for its `@`s' marks: one line without a
+/// quote of its own or anything that does not show.
+pub fn plain_name(name: &str) -> String {
     let shown: String = name
         .chars()
         .map(|character| {
@@ -196,7 +196,12 @@ fn name(name: &str) -> String {
         .filter(|character| *character != '"' && !character.is_control() && !invisible(*character))
         .take(MAX_NAME)
         .collect();
-    escape(shown.trim())
+    shown.trim().to_owned()
+}
+
+/// A name between a header's quotes.
+fn name(name: &str) -> String {
+    escape(&plain_name(name))
 }
 
 fn count(count: usize, one: &str, more: &str) -> String {
