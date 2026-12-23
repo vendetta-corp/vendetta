@@ -2106,7 +2106,8 @@ sandbox's agents. When it does not name the key, the host asks the sandbox's wor
 (`agent_known {key}`, bounded under a second): `{agent?}`, the `list_agents` entry with that
 conversation or process key, looked for in a fresh scan when the worker's last one misses
 it, so an agent that just started gets its token on its bridge's first request. Only the
-host's link may ask, and the coordinator's; no entry is a refusal.
+host's link may ask, and the coordinator's, for which the last scan alone is looked in; no
+entry is a refusal.
 
 A person's worker serves secrets from their own provider plugin, as the owner's does. For
 a scheme none of theirs serves, it uses what the admin shares with them over their link

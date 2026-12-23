@@ -93,7 +93,8 @@ walk. One scan serves every reader: `Control::read` and the recent scan (`src/co
   start time as it is found, so the newest scan serves. `process_gone`, asked every 2 s for a
   chat not bound yet, dropped every scan; now only one that still lists the process.
 - `wait_for_agent` scanned five times a second for as long as it waited. It waits on the newest
-  scan, which a status change makes stale, and checks its own process each time.
+  scan, checks its own process each time, and has the watcher follow the status records while it
+  waits, so a change of one makes that scan stale. Its last look is a fresh scan.
 - `deletions_list` read each request's process, twice; many requests name one process. Each
   process is read once per call: 201 requests of 2 processes, 400 → 2 opens.
 - `vendetta_protocol_rt::process::opens()` (feature `test-hooks`) counts this thread's `/proc`
@@ -108,6 +109,9 @@ during a build waits for it. Only each connection's handles are its own.
 
 - Both caches were there and never held anything: they compared the listing events' count with
   the count of every event. A cache needs a test that counts its builds (`load::counted`).
+- A listing shows more than its scan and the events: what is saved (`Marks`,
+  `crates/agents/src/agents/marks.rs`) and what only memory holds, such as a stop under way. A
+  new mark held in memory calls `marks::changed` as it changes, or shows up to 2 s late.
 - A new method that only reads belongs in `is_read_method`: any other drops both listings.
 - Find one agent without listing them all: `Control::host_agent` for one of this host's,
   `{"local": true}` where a sandbox's may be meant. The whole fleet's listing is for showing it.
