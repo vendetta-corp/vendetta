@@ -61,8 +61,8 @@ fn resources_summary(client: &Client) -> Value {
 }
 
 /// Reads the overview and publishes the overview and projects pages, and the
-/// nav entry when its badge changed.
-fn publish(client: &Client, badge: &mut Option<usize>, resources: &Value) -> Result<()> {
+/// nav entry when what its badge counts changed.
+fn publish(client: &Client, badge: &mut Option<Vec<String>>, resources: &Value) -> Result<()> {
     let overview: Value = client.call_timeout("overview", json!({}), CALL_TIME)?;
     let projects_list = client
         .call_timeout("list_projects", json!({}), CALL_TIME)
@@ -75,10 +75,10 @@ fn publish(client: &Client, badge: &mut Option<usize>, resources: &Value) -> Res
     client.call_timeout("ui_set_page", built.page, CALL_TIME)?;
     let projects_page = page::build_projects(&overview, &projects_list, &pins);
     client.call_timeout("ui_set_page", projects_page, CALL_TIME)?;
-    if *badge != Some(built.needs) {
+    if badge.as_ref() != Some(&built.needs) {
         client.call_timeout(
             "ui_set_contributions",
-            json!({"contributions": page::contributions(built.needs)}),
+            json!({"contributions": page::contributions(&built.needs)}),
             CALL_TIME,
         )?;
         *badge = Some(built.needs);

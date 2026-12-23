@@ -1,9 +1,10 @@
-// A browser fetches only the files of the scripts a page shows.
+// A browser fetches only the files of the scripts a page shows. Code's Latin comes last: of two files that name
+// no script, the last is the font's own, whose 0 is the width of a column (`ch`).
 import "@fontsource-variable/inter/opsz.css";
-import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/cyrillic-400.css";
-import "@fontsource/jetbrains-mono/latin-600.css";
 import "@fontsource/jetbrains-mono/cyrillic-600.css";
+import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-600.css";
 import "./styles/app.css";
 import "./styles/push.css";
 import "./styles/media.css";

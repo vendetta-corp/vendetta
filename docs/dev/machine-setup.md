@@ -1,7 +1,6 @@
 # Machine setup
 
-What a new Linux or macOS machine needs so agents build Rust and run the gate quickly. The gate
-and warm worktrees: [gate.md](gate.md); build costs: [build-speed.md](build-speed.md).
+What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md) quickly.
 
 ## Toolchain
 
@@ -11,7 +10,6 @@ and warm worktrees: [gate.md](gate.md); build costs: [build-speed.md](build-spee
 - `cargo install cargo-nextest --locked`. Without it `tests/rust-tests` falls back to the much slower
   `cargo test`, and the gate's profile and test budget do not apply.
 - `cargo install sccache --locked` (or the distro's), on PATH or in `~/.cargo/bin`.
-- Linker: nothing to set.
 - `python3` 3.11+ (`tomllib`).
 - Web checks: [Bun](https://bun.sh) and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml`
   pins: `cargo install wasm-bindgen-cli --version VERSION --locked`.
@@ -36,14 +34,13 @@ counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_INTEGRATION_SLOTS
 
 - The seed is a reflink clone, so it needs btrfs, XFS with reflink, or APFS. Without (ext4) the
   first build starts cold; `VENDETTA_SEED_COPY=1` makes a plain copy (tens of GiB).
-- A cold first gate writes a few GiB; sccache keeps up to `SCCACHE_CACHE_SIZE` (40G).
+- sccache keeps up to `SCCACHE_CACHE_SIZE` (40G).
 - Remove a merged worktree with `git worktree remove`; its `target/` goes with it.
 
 ## Which checks run where
 
-`tests/run.py` skips a check whose `needs` (in `tests/map.toml`) names a program not installed;
-a check exiting 77 is skipped, not failed. Podman, Docker, VM, Hyprland, Kitty, PipeWire, `bwrap`,
-and isim checks are Linux only.
+Podman, Docker, VM, Hyprland, Kitty, PipeWire, `bwrap`, and isim checks are Linux only; `tests/run.py`
+names each check it skips for a missing program.
 
 macOS CI runs `cargo test`, all of a crate's tests in one process (Linux's nextest runs each alone).
 Process-wide state (env vars, PATH, statics holding stand-ins) breaks there: use thread-local test

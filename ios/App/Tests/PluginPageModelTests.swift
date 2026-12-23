@@ -147,7 +147,7 @@ extension AppModelTests {
         let page = try page(model)
         let action = try XCTUnwrap(page.nodes["agent:conv-t-x2"]?["actions"][0])
         guard case .filter(let picks)? = UiOn(action["on"]) else { return XCTFail("Show team filters") }
-        let filter = UiFilter().adding(picks)
+        let filter = UiFilter().setting(picks)
         model.setUiFilter("dashboard", "overview", filter)
         XCTAssertEqual(model.uiFilter("dashboard", "overview").picked("team"), ["conv-t-x2"])
         let team = page.layouts(filter).wide
@@ -157,6 +157,69 @@ extension AppModelTests {
         // It combines with search.
         let none = page.layouts(UiFilter(facets: filter.facets, query: "scheduler")).wide
         XCTAssertTrue(page.agents.keys.allSatisfy(none.hidden.contains))
+    }
+
+    /// A chat put away leaves the lanes, the counts and the badge, behind a line that shows it;
+    /// a snoozed one is back by itself when its time comes.
+    func testAChatPutAwayLeavesTheOverviewUntilAskedForOrAwake() async throws {
+        let model = try await pageModel()
+        addTeardownBlock { @MainActor in
+            MockSocket.snoozed = [:]
+            MockSocket.settledChats = []
+        }
+        func shows(_ card: String, _ filter: UiFilter = UiFilter()) -> Bool {
+            (try? self.page(model).layouts(filter).narrow.hidden.contains("agent:\(card)")) == false
+        }
+        func line(_ filter: UiFilter = UiFilter()) -> String? {
+            guard let page = try? page(model) else { return nil }
+            let layout = page.layouts(filter).narrow
+            return layout.hidden.contains("away:line") ? nil : page.node("away:line", in: layout)["title"].string
+        }
+        func pressed(_ filter: UiFilter) throws -> UiFilter {
+            let page = try page(model)
+            guard case .filter(let picks)? = page.read("away:line", in: page.layouts(filter).narrow).on else {
+                XCTFail("the line filters")
+                return filter
+            }
+            return filter.setting(picks)
+        }
+        XCTAssertTrue(shows("conv-t-x0"))
+        XCTAssertNil(line())
+        let badge = try XCTUnwrap(model.uiSlot("nav").first?.badge)
+
+        await model.setSettled(topic: "t-coach", true)
+        let settled = await wait { !shows("conv-t-coach") }
+        XCTAssertTrue(settled, "settled, it leaves Ready")
+        XCTAssertEqual(line(), "Show 1 settled chat")
+        XCTAssertNil(line(UiFilter(facets: ["project": ["shop"]])), "none of the cards the filter leaves is put away")
+        let until = Date().timeIntervalSince1970 * 1000 + 2500
+        await model.setSnoozed(topic: "t-x0", until: Date(timeIntervalSince1970: until / 1000))
+        let snoozed = await wait { !shows("conv-t-x0") }
+        XCTAssertTrue(snoozed, "snoozed, it leaves Needs you")
+        XCTAssertEqual(line(), "Show 1 snoozed and 1 settled chats")
+        let counted = await wait { model.uiSlot("nav").first?.badge == badge - 1 }
+        XCTAssertTrue(counted, "the badge counts the others")
+
+        let shown = try pressed(UiFilter())
+        XCTAssertTrue(shows("conv-t-coach", shown) && shows("conv-t-x0", shown))
+        XCTAssertEqual(line(shown), "Hide 1 snoozed and 1 settled chats")
+        XCTAssertEqual(try pressed(shown), UiFilter())
+
+        let awake = await wait(8) { shows("conv-t-x0") }
+        XCTAssertTrue(awake, "back when its snooze ends")
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince1970 * 1000, until)
+        XCTAssertEqual(line(), "Show 1 settled chat")
+        let whole = await wait { model.uiSlot("nav").first?.badge == badge }
+        XCTAssertTrue(whole)
+    }
+
+    /// The bar and its sheet leave out what the page's own rows pick, and Clear keeps it.
+    func testALineIsNoFilterOfTheBars() {
+        let line = UiFacet(["id": "away", "label": "Put away", "style": "line", "options": [["value": "show", "label": "Shown"]]])
+        let menu = UiFacet(["id": "project", "label": "Project", "style": "menu", "options": []])
+        XCTAssertTrue(line.keeps)
+        XCTAssertFalse(menu.keeps)
+        XCTAssertFalse(UiFacet.barOnPhone([line, menu]))
     }
 
     func testAnAnsweredQuestionCollapsesOutOfNeedsYouAndMovesToWorking() async throws {

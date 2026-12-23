@@ -189,6 +189,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public internal(set) var groups: [String: ProjectGroup] = [:]
     public internal(set) var topics: [String: Topic] = [:]
     public internal(set) var messages: [String: [Message]] = [:]
+    /// When each chat was last active by its messages, as the engine reported it (`activity`).
+    var active: [String: Int64] = [:]
     public internal(set) var rootRead: UInt64 = 0
     public var personalHub = false
     /// The server reads replies aloud with a voice service.
@@ -439,9 +441,9 @@ public struct ChatState: Codable, Equatable, Sendable {
         messages[Self.key(topic)]?.last
     }
 
-    public func activity(_ topic: Topic) -> Int64 {
-        latest(topic.id)?.ts ?? topic.createdMs
-    }
+    /// When a chat was last active, as the kit says it: a manager's folded routine updates
+    /// leave it as it was. When it was made, while it holds no messages.
+    public func activity(_ topic: Topic) -> Int64 { active[topic.id] ?? topic.createdMs }
 
     // MARK: Tree and search
 

@@ -79,6 +79,58 @@ fn stop_drops_what_waits_for_an_approval() {
     }
 }
 
+/// The approval closes as the owner stops the agent: what waited is dropped
+/// and said so, whether it exits at once or takes its time, with why its turn
+/// goes on.
+#[test]
+fn a_stop_just_after_an_approval_drops_what_waited_and_says_why_the_turn_goes_on() {
+    for slow in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("approval", true);
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "dropped sentinel", false);
+        router.tick().unwrap();
+        set_state(&harness, "running");
+        harness.lock().close_stopping = slow;
+        harness.lock().close_continues = Some("Its turn may go on.".into());
+        update(&mut router, &harness, 2, "/stop", false);
+        router.tick().unwrap();
+        let said = sent_texts(&harness);
+        assert!(
+            said.iter()
+                .any(|text| text == "The message that waited for the agent was dropped."),
+            "slow={slow} {said:?}"
+        );
+        assert!(
+            said.last().unwrap().ends_with(" Its turn may go on."),
+            "slow={slow} {said:?}"
+        );
+        assert!(router.held_prompts.is_empty());
+        ticks(&mut router, 3);
+        assert!(sent_prompts(&harness).is_empty(), "slow={slow}");
+    }
+}
+
+/// An ended agent's topic is archived before the chat is told what was
+/// dropped: that notice lost on its way holds nothing back.
+#[test]
+fn a_stop_archives_its_topic_though_what_it_dropped_cannot_be_said() {
+    let (_directory, harness, mut router) = platform_fixture("approval", true);
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "dropped sentinel", false);
+    router.tick().unwrap();
+    set_state(&harness, "running");
+    {
+        let mut h = harness.lock();
+        h.fail_send_at = Some(h.send_attempts + 1);
+    }
+    update(&mut router, &harness, 2, "/stop", false);
+    let _ = router.tick();
+    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(router.state.notices.len(), 1, "the notice is uncertain");
+    assert!(router.state.topics[0].closed);
+}
+
 /// An answer to a question that is gone stays one: refused, never held to go
 /// as an ordinary prompt.
 #[test]

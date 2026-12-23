@@ -75,6 +75,17 @@ pub struct Visible {
     pub counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub trees: BTreeMap<String, TeamTree>,
+    /// Each row with `put_away` some of whose cards pass, as it reads now.
+    #[serde(default)]
+    pub lines: BTreeMap<String, AwayLine>,
+}
+
+/// The line that shows or hides a page's cards put away: its words, and what
+/// a press makes the `away` facet's picks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwayLine {
+    pub title: String,
+    pub pick: Vec<String>,
 }
 
 /// An agent's team as its disclosure shows it: the members at any depth,

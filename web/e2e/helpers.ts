@@ -319,3 +319,21 @@ export async function actionOption(page: Page, name: string) {
   await palette.getByRole("combobox").fill(`>${name}`);
   return palette.getByRole("option", { name: new RegExp(`^${name}`, "i") }).first();
 }
+
+/** Each line of code that says something: how many rows its first word takes, how far below the line's top it starts, how much
+    of the line's width stands before it, and how far the line runs past its own box. */
+export function codeLines(lines: Locator) {
+  return lines.evaluateAll((all) =>
+    all.flatMap((line) => {
+      const said = [...line.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim());
+      if (!said) return [];
+      const range = document.createRange();
+      range.setStart(said, 0);
+      range.setEnd(said, /^\S+/.exec(said.textContent!)![0].length);
+      const word = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      const box = line.getBoundingClientRect();
+      const row = word[0].height;
+      return [{ rows: word.length, below: Math.round((word[0].top - box.top) / row), before: (word[0].left - box.left) / box.width, past: line.scrollWidth - line.clientWidth }];
+    }),
+  );
+}

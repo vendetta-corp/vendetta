@@ -14,7 +14,10 @@ or its manager; how far it is through its Progress; the schedule that started it
 long ago it last changed.
 The header counts what needs you and what works, and holds the search; the filters hide
 muted agents by default (**Hide muted** / **Show muted**) and narrow the lanes by project,
-harness, or team. Notices list what waits for you: **Restart the
+harness, or team. In the apps, a chat you snoozed or settled leaves its lane and the counts, and a
+line under the lanes says how many are put away and shows them. A snoozed one is back when its
+time comes. A manager you put away leaves too while its team still works. The chooser's Overview
+keeps them all. Notices list what waits for you: **Restart the
 worker** when an install replaced the binary the worker runs, schedules that failed, and
 project files that wait on you. The strip along the bottom opens **Projects**, the next
 scheduled runs, today's tasks, and usage.

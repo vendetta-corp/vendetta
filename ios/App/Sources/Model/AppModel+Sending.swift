@@ -5,15 +5,16 @@ import UIKit
 extension AppModel {
     var isOnline: Bool { link == .online }
 
+    /// `held` leaves it unsent in the chat, for the owner to send or drop.
     func send(
         text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
-        attachments: [OutgoingAttachment] = [], mentions: JSON = [], clientId: String = UUID().uuidString
+        attachments: [OutgoingAttachment] = [], mentions: JSON = [], clientId: String = UUID().uuidString, held: Bool = false
     ) {
         // What it brings has a sheet of its own and is never a message.
         if attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/read" { return inspect(topic: topic) }
         post(
             text: text, topic: topic, replyTo: replyTo, progressItem: progressItem, attachments: attachments, mentions: mentions,
-            clientId: clientId)
+            clientId: clientId, held: held)
     }
 
     /// How a message sent from a page ended: Vendetta took it under its ID,
@@ -103,11 +104,11 @@ extension AppModel {
     private func post(
         text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
         attachments: [OutgoingAttachment] = [], mentions: JSON = [],
-        page: (blob: String, title: String)? = nil, clientId: String = UUID().uuidString
+        page: (blob: String, title: String)? = nil, clientId: String = UUID().uuidString, held: Bool = false
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
-        guard !refusedUnreachable(topic) else { return false }
+        guard held || !refusedUnreachable(topic) else { return false }
         guard OutgoingAttachment.uploadBytes(attachments) <= OutgoingAttachment.maxUploadBytes else {
             toast = AttachButton.tooLarge
             return false
@@ -166,6 +167,11 @@ extension AppModel {
         // One reference at a time: a message or a Progress item.
         if let progressItem { frame["progress_item"] = ["plan": .string(progressItem.plan), "item": .string(progressItem.item)] }
         if !attachments.isEmpty { frame["attachments"] = .array(attachments.map(\.wire)) }
+        if held {
+            failLocal(clientId: clientId, message: "Not sent: a link opened while you recorded it.")
+            scheduleSave()
+            return true
+        }
         Haptics.send()
         holdAwake(clientId)
         let files = attachments.filter(\.uploads)

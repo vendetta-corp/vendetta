@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import VendettaKit
 import XCTest
@@ -10,13 +11,16 @@ final class FakeVoiceInput: VoiceInput {
     var level: Float = 0
     var onHeard: (() -> Void)?
     var onEnded: (() -> Void)?
+    var onLost: (() -> Void)?
+    /// The microphone opens.
+    var works = true
     private(set) var listening = false
     private(set) var starts = 0
 
     func start(limit: TimeInterval) async -> Bool {
         starts += 1
-        listening = true
-        return true
+        listening = works
+        return works
     }
 
     func finish() -> OutgoingAttachment? {
@@ -81,6 +85,131 @@ extension AppModelTests {
         model.endVoiceMode()
         MockSocket.scriptedAgents = []
         MockSocket.running.remove("t-master")
+    }
+
+    /// Headphones coming off take the microphone and what it recorded: the turn starts over on the
+    /// next one, and with none the line says so instead of looking as if it listens.
+    func testAMicrophoneThatGoesStartsTheTurnOver() async throws {
+        let (model, voice, input, _) = try await voiceChat()
+        input.onHeard?()
+        XCTAssertTrue(voice.heard)
+        input.cancel()
+        input.onLost?()
+        let again = await wait { input.listening }
+        XCTAssertTrue(again)
+        XCTAssertFalse(voice.heard)
+        XCTAssertNil(voice.noteId, "nothing silent was sent")
+        input.works = false
+        input.onLost?()
+        let paused = await wait { voice.phase == .paused }
+        XCTAssertTrue(paused)
+        XCTAssertEqual(model.toast?.isError, true)
+        model.endVoiceMode()
+    }
+
+    /// A phone call or Siri takes the microphone and the voice: the line is muted until it gives them
+    /// back, unless the owner had muted it or took it back themselves.
+    func testAPhoneCallMutesTheLineUntilItEnds() async throws {
+        let (model, voice, input, _) = try await voiceChat()
+        defer { done(model) }
+        // An app that is not in front goes on only where the phone says it may.
+        XCTAssertEqual(VoiceMode.Interruption([AVAudioSessionInterruptionTypeKey: UInt(0)]), .ended(resume: false))
+        XCTAssertEqual(
+            VoiceMode.Interruption([AVAudioSessionInterruptionTypeKey: UInt(0), AVAudioSessionInterruptionOptionKey: UInt(1)]), .ended(resume: true))
+        XCTAssertNil(VoiceMode.Interruption([:]))
+        func call(_ type: AVAudioSession.InterruptionType) {
+            NotificationCenter.default.post(
+                name: AVAudioSession.interruptionNotification, object: nil, userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+        }
+        call(.began)
+        let muted = await wait { voice.phase == .muted && !input.listening }
+        XCTAssertTrue(muted)
+        call(.ended)
+        let back = await wait { voice.phase == .listening && input.listening }
+        XCTAssertTrue(back)
+        voice.setMuted(true)
+        call(.began)
+        call(.ended)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(voice.phase, .muted, "the owner's own mute stays")
+        // One that ends without a word: back in the app, the line is the owner's.
+        voice.setMuted(false)
+        call(.began)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let front = await wait { voice.phase == .listening && input.listening }
+        XCTAssertTrue(front)
+    }
+
+    /// A reading a call stops is read again once the call has ended, not as the owner opens the app
+    /// during it; one that stops with the headphones is read again at once.
+    func testAReadingTheCallStoppedIsReadAfterIt() async throws {
+        let (model, voice, input, socket) = try await voiceChat()
+        defer { done(model) }
+        var free = false
+        voice.soundIsFree = { free }
+        _ = try await speak(model, voice, input)
+        agent(socket, running: true)
+        reply(socket, "The build is green.")
+        let reading = await wait { voice.phase == .speaking && model.speaker.speaking }
+        XCTAssertTrue(reading)
+        let first = voice.read
+        func says(_ reason: UInt?, _ type: UInt = 1) {
+            var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type]
+            info[AVAudioSessionInterruptionReasonKey] = reason
+            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
+        }
+        let gone = AVAudioSession.InterruptionReason.routeDisconnected.rawValue
+        XCTAssertEqual(
+            VoiceMode.Interruption([AVAudioSessionInterruptionTypeKey: UInt(1), AVAudioSessionInterruptionReasonKey: gone]), .routeGone)
+        says(gone)
+        let again = await wait { voice.read.count == first.count + 1 && model.speaker.speaking }
+        XCTAssertTrue(again, "read again on the speaker")
+        // A player that fails with no call about: the phone's voice reads on, and the line is not muted.
+        free = true
+        model.speaker.refused()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(voice.phase, .speaking)
+        XCTAssertTrue(model.speaker.speaking)
+        XCTAssertFalse(model.speaker.seekable)
+        free = false
+        // A call the player hears of before the app does.
+        model.speaker.refused()
+        let muted = await wait { voice.phase == .muted && !model.speaker.speaking }
+        XCTAssertTrue(muted)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(voice.phase, .muted, "the call still has the sound")
+        free = true
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let back = await wait { voice.phase == .speaking && model.speaker.speaking }
+        XCTAssertTrue(back)
+        XCTAssertEqual(Set(voice.read), Set(first))
+    }
+
+    /// A microphone a call holds is no phone without speech recognition; and what a route change leaves of a turn.
+    func testWhatVoiceModeHearsWithAndWhatARouteChangeLeaves() {
+        struct Held: Error {}
+        XCTAssertEqual(SpeechListener.ears(recognizes: true, session: {}, open: { true }), .words)
+        XCTAssertEqual(SpeechListener.ears(recognizes: true, session: {}, open: { false }), .level)
+        XCTAssertEqual(SpeechListener.ears(recognizes: true, session: {}, open: { throw Held() }), .level)
+        XCTAssertEqual(SpeechListener.ears(recognizes: true, session: { throw Held() }, open: { XCTFail("not opened"); return true }), .none)
+        XCTAssertEqual(SpeechListener.ears(recognizes: false, session: { XCTFail("not asked") }, open: { XCTFail("not opened"); return true }), .level)
+        XCTAssertEqual(SpeechListener.rerouted(turning: true, monitoring: false, ended: true), .keep)
+        XCTAssertEqual(SpeechListener.rerouted(turning: true, monitoring: false, ended: false), .startOver)
+        XCTAssertEqual(SpeechListener.rerouted(turning: true, monitoring: true, ended: false), .listenOver)
+        XCTAssertEqual(SpeechListener.rerouted(turning: false, monitoring: false, ended: false), .nothing)
+    }
+
+    /// Starts that overlap, as a mute and an unmute at once, leave nothing recording once cancelled.
+    func testTwoOverlappingStartsOfTheLevelDetectorLeaveOne() async throws {
+        let input = LevelListener()
+        input.recorder.askPermission = { true }
+        async let first = input.start(limit: 60)
+        async let second = input.start(limit: 60)
+        _ = await (first, second)
+        input.cancel()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(input.recorder.active)
     }
 
     /// As the router sends a turn's end: the chat's rename to idle comes
@@ -168,5 +297,45 @@ extension AppModelTests {
         await heard(model, voice, input)
         XCTAssertTrue(input.listening)
         done(model)
+    }
+
+    /// Started while the agent waits, voice mode says so in its own audio session, before any microphone has set it up.
+    func testVoiceModeStartedWhileTheAgentWaitsHasItsAudioSession() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(model.state.topics["t-approval"]?.state, .approval)
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.ambient)
+        let input = FakeVoiceInput()
+        model.startVoiceMode(topic: "t-approval", input: input)
+        let voice = try XCTUnwrap(model.voiceMode)
+        XCTAssertEqual(voice.phase, .needsScreen)
+        XCTAssertEqual(audio.category, .playAndRecord)
+        XCTAssertEqual(input.starts, 0)
+        done(model)
+    }
+
+    /// The end of one voice mode, still queued, leaves the session to the one that starts right after it.
+    func testAnEndOfTheAudioSessionStandsUntilSomethingTakesIt() throws {
+        let asked = SessionTurns.now()
+        XCTAssertTrue(SessionTurns.stands(asked))
+        try SpeechListener.activateVoiceChat()
+        XCTAssertFalse(SessionTurns.stands(asked))
+        XCTAssertTrue(SessionTurns.stands(SessionTurns.now()))
+    }
+
+    /// Listening over a reading begins, begins again where the microphone went, or leaves a turn alone.
+    func testListeningOverAReadingOpensAMicrophoneThatWent() {
+        let next = SpeechListener.Monitoring.next
+        for running in [true, false] {
+            XCTAssertEqual(next(true, false, running), .ignore, "a finished turn waits for its end")
+        }
+        XCTAssertEqual(next(false, false, true), .begin)
+        XCTAssertEqual(next(true, true, true), .ignore)
+        XCTAssertEqual(next(false, true, true), .ignore)
+        for (inTurn, monitoring) in [(false, false), (true, true), (false, true)] {
+            XCTAssertEqual(next(inTurn, monitoring, false), .reopen)
+        }
     }
 }

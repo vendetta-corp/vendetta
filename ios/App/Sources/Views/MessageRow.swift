@@ -61,10 +61,10 @@ struct MessageRow: View, Equatable {
                     ProgressItemQuote(text: item.text)
                 }
                 switch look.kind {
-                case .note: if let note = message.note { NoteCard(message: message, note: note) }
+                case .note: if let note = message.note { NoteCard(message: message, note: note, sizes: look.sizes) }
                 case .origin:
                     if let origin = message.origin {
-                        OriginCard(message: message, origin: origin, toggle: toggle ?? { model.toggleCollapsed(message.id) })
+                        OriginCard(message: message, origin: origin, sizes: look.sizes, toggle: toggle ?? { model.toggleCollapsed(message.id) })
                     }
                 case .thinking: ThinkingNote(text: message.text)
                 case .timer: if let timer = message.timer { TimerCard(message: message, timer: timer) }
@@ -179,7 +179,8 @@ struct MessageRow: View, Equatable {
         let content = MessageContent(
             message: message, active: latest && running, collapsed: collapsed ?? model.isCollapsed(message.id),
             cut: look.collapse, short: look.short, sizes: look.sizes, toggle: toggle ?? { model.toggleCollapsed(message.id) })
-        if message.kind == .image || message.kind == .video || message.kind == .album, message.text.isEmpty {
+        if message.kind == .image || message.kind == .video || message.kind == .album, message.text.isEmpty, message.blobs.allSatisfy(\.isMedia) {
+            // Photos and videos alone are a card themselves.
             content
         } else if owner {
             // What the owner wrote: a card in their blue, the width of the chat, on every project.
@@ -223,6 +224,14 @@ extension Message {
         guard !readOnly, !buttons.isEmpty else { return false }
         return secret.map { $0.decision == nil } ?? look.showsButtons(shared: shared)
     }
+
+    /// It says something in words; an audio file's stand under its name.
+    var speaks: Bool {
+        kind != .audio && (!text.isEmpty || transcript?.isEmpty == false || parts?.isEmpty == false || edits?.isEmpty == false)
+    }
+
+    /// Something came with its words: a photo, a player, a file, or marks drawn on one.
+    var carries: Bool { !blobs.isEmpty || marks?.isEmpty == false || pageMarks?.isEmpty == false }
 }
 
 struct DeliveryMark: View {
@@ -415,14 +424,16 @@ struct ReceiptMark: View {
 }
 
 /// A prompt someone else sent in the owner's place: a card labeled with its
-/// sender, whose name opens the sender's chat, about four lines tall until
-/// opened. No delivery marks, receipts, or Resend: it is not the owner's.
+/// sender, whose name opens the sender's chat, its words about four lines tall
+/// until opened. No delivery marks, receipts, or Resend: it is not the owner's.
 struct OriginCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let origin: WireOrigin
+    /// Its files' sizes (`MessageLook.sizes`).
+    var sizes: [String: String] = [:]
     var toggle: () -> Void
-    /// The text's height laid out whole.
+    /// The words' height laid out whole.
     @State private var full: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var clamp: CGFloat = 92
 
@@ -430,14 +441,16 @@ struct OriginCard: View {
         // Cards start closed, so the collapsed list records those opened.
         let open = model.isCollapsed(message.id)
         // Until laid out, a long text is taken to need clamping, so the card does not jump.
-        let long = full > 0 ? full > clamp + 4 : message.text.count > 220
+        let long = message.speaks && (full > 0 ? full > clamp + 4 : (message.transcript ?? message.text).count > 220)
         let clamped = !open && long
         VStack(alignment: .leading, spacing: 6) {
             label
+            // What came with the words is whole, folded or not.
+            if message.carries, message.kind != .text { MessageContent(message: message, active: false, sizes: sizes, part: .carried) }
             if clamped {
                 // Its first lines: a still scroll view starts at the top, however
                 // tall the text is, and its links still take taps.
-                ScrollView(.vertical) { text.frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView(.vertical) { words.frame(maxWidth: .infinity, alignment: .leading) }
                     // The chat's own scroll view keeps to its end; this one starts at the top.
                     .defaultScrollAnchor(.top)
                     .scrollDisabled(true)
@@ -447,12 +460,13 @@ struct OriginCard: View {
                             stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.62), .init(color: .clear, location: 1)],
                             startPoint: .top, endPoint: .bottom)
                     }
-            } else {
-                text
+            } else if message.speaks {
+                words
             }
-            if open ? long : clamped {
+            if long {
                 MoreButton(title: open ? "Show less" : "Show more", expand: !open, action: toggle)
             }
+            if message.carries, message.kind == .text { MessageContent(message: message, active: false, sizes: sizes, part: .carried) }
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
@@ -462,9 +476,9 @@ struct OriginCard: View {
         .accessibilityIdentifier("origin-\(message.id)")
     }
 
-    /// The text laid out whole, measured.
-    private var text: some View {
-        MessageContent(message: message, active: false)
+    /// The words laid out whole, measured.
+    private var words: some View {
+        MessageContent(message: message, active: false, part: .words)
             .fixedSize(horizontal: false, vertical: true)
             // The tallest seen for this text: a clipped layout may report the clip.
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = max(full, $0) }
@@ -516,6 +530,8 @@ struct OriginCard: View {
 struct NoteCard: View {
     let message: Message
     let note: WireNote
+    /// Its files' sizes (`MessageLook.sizes`).
+    var sizes: [String: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -524,7 +540,7 @@ struct NoteCard: View {
                 .foregroundStyle(Quiet.muted)
                 .lineLimit(2)
                 .accessibilityIdentifier("note-heading")
-            MessageContent(message: message, active: false)
+            MessageContent(message: message, active: false, sizes: sizes)
                 .foregroundStyle(Quiet.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -597,6 +613,9 @@ struct MessageContent: View {
     var short: String? = nil
     /// Its files' sizes, by blob, as its look words them (`MessageLook.sizes`).
     var sizes: [String: String] = [:]
+    /// Its words, or what came with them, where a card folds the words alone.
+    enum Part { case whole, words, carried }
+    var part = Part.whole
     /// Nil where a message cannot collapse, such as the reader and sheets.
     var toggle: (() -> Void)?
     /// A page one of its links names, open full screen.
@@ -672,21 +691,29 @@ struct MessageContent: View {
 
     @ViewBuilder
     private var messageBody: some View {
+        switch part {
+        case .words: words
+        case .carried: carried
+        case .whole:
+            if message.kind == .text {
+                words
+                carried
+            } else {
+                carried
+                words
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var words: some View {
         switch message.kind {
-        case .image, .video, .album:
-            ImageGrid(blobs: message.blobs, message: message)
-            if !message.text.isEmpty { RichText(linked(message.text)) }
-        case .audio:
-            // An agent's audio file: its name titles it, the link's text under it.
-            if let blob = message.blobs.first { AudioFileRow(blob: blob, label: message.text, message: message) }
-        case .speech, .voice:
-            if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
+        // Its name titles an agent's audio file, the link's text under it (`carried`).
+        case .audio: EmptyView()
+        case .image, .video, .album, .speech, .voice, .document:
             if let transcript = message.transcript, !transcript.isEmpty {
                 VoiceTranscript(text: transcript, short: short, collapsed: collapsed, toggle: toggle)
             }
-            if !message.text.isEmpty { RichText(linked(message.text)) }
-        case .document:
-            if let blob = message.blobs.first { DocumentBubble(blob: blob, size: sizes[blob.id]) }
             if !message.text.isEmpty { RichText(linked(message.text)) }
         case .text:
             if let parts = message.parts, parts.contains(where: { $0.kind != .text }) {
@@ -696,6 +723,23 @@ struct MessageContent: View {
                 text
                 if let edits = message.edits, !edits.isEmpty { LiveEditCards(edits: edits, link: message.editsLink) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var carried: some View {
+        switch message.kind {
+        case .image, .video: ImageGrid(blobs: message.blobs, message: message)
+        case .album:
+            if !message.media.isEmpty { ImageGrid(blobs: message.blobs, message: message) }
+            // Files have no picture: each stands under the photos, or alone.
+            ForEach(Array(message.blobs.filter { !$0.isMedia }.enumerated()), id: \.offset) { _, blob in
+                DocumentBubble(blob: blob, size: sizes[blob.id])
+            }
+        case .audio: if let blob = message.blobs.first { AudioFileRow(blob: blob, label: message.text, message: message) }
+        case .speech, .voice: if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
+        case .document: if let blob = message.blobs.first { DocumentBubble(blob: blob, size: sizes[blob.id]) }
+        case .text:
             // A history copy of a reply carries its photos and videos.
             if !message.media.isEmpty { ImageGrid(blobs: message.media, message: message) }
             ForEach(message.blobs.filter(\.isAudioFile)) { blob in

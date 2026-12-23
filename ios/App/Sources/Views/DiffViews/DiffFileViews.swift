@@ -26,16 +26,8 @@ struct UiFileTree: View {
             }
         }
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("\(files.count) file\(files.count == 1 ? "" : "s")").foregroundStyle(Quiet.ink2)
-                LinesChanged(
-                    added: UInt32(max(0, files.reduce(0) { $0 + $1.add })), removed: UInt32(max(0, files.reduce(0) { $0 + $1.del })))
-            }
-            .font(.footnote)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) { if !split { WrapSwitch() } }
+            FilesHeading(
+                files: files.count, added: files.reduce(0) { $0 + $1.add }, removed: files.reduce(0) { $0 + $1.del }, wraps: !split, flat: true)
             Group {
                 if files.count > Self.long {
                     ScrollView { list }.frame(height: 340)
@@ -64,6 +56,47 @@ struct UiFileTree: View {
         .buttonStyle(.plain)
         .disabled(file.node == nil)
         .accessibilityIdentifier("diff-tree-file-\(file.path)")
+    }
+}
+
+/// How many files a change has and by how much, with "Wrap lines" at the end, or beneath where one line has no room for both.
+struct FilesHeading: View {
+    let files: Int
+    let added: Int
+    let removed: Int
+    var wraps = true
+    /// Beside the count the switch takes no height of its own.
+    var flat = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                count.layoutPriority(1)
+                Spacer(minLength: 8)
+                if wraps { WrapSwitch().frame(height: flat ? 0 : nil) }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                count
+                if wraps { WrapSwitch() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var count: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { counts() }
+            VStack(alignment: .leading, spacing: 0) { counts() }
+            VStack(alignment: .leading, spacing: 0) { counts(stacked: true) }
+        }
+        .font(Quiet.Fonts.time)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func counts(stacked: Bool = false) -> some View {
+        Text("\(files) file\(files == 1 ? "" : "s")").foregroundStyle(Quiet.ink2)
+        LinesChanged(added: UInt32(max(0, added)), removed: UInt32(max(0, removed)), stacked: stacked)
     }
 }
 
@@ -226,6 +259,7 @@ struct DiffFileHeader: View {
     var key: String
     var doc: DiffDocument
     var marks: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let node = doc.node(key)
@@ -240,14 +274,14 @@ struct DiffFileHeader: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: open ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold)).foregroundStyle(Quiet.faint).frame(width: 12)
+                            .symbolSize(12, .semibold).foregroundStyle(Quiet.faint).symbolFrame(12)
                         VStack(alignment: .leading, spacing: 1) {
                             FileChange(
                                 path: path, added: node["add"].int ?? 0, removed: node["del"].int ?? 0,
                                 note: note(node, renamed: old != nil), weight: .semibold)
                             if let old {
                                 Text("from \(Self.before(old, path))").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
-                                    .lineLimit(1).truncationMode(.head)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.head).unhyphenated()
                             }
                         }
                         .padding(.vertical, old == nil ? 0 : 5)
@@ -270,7 +304,7 @@ struct DiffFileHeader: View {
                     Button {
                         doc.markNode(key)
                     } label: {
-                        Image(systemName: "text.bubble").secondFont().foregroundStyle(Quiet.ink2)
+                        Image(systemName: "text.bubble").symbolSize(14).foregroundStyle(Quiet.ink2)
                             .frame(width: 32, height: 32).tapArea(above: 6, below: 6, sides: 6)
                     }
                     .buttonStyle(.plain)
@@ -313,6 +347,7 @@ struct DiffFileHeader: View {
 struct UiThread: View {
     var key: String
     var node: JSON
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let state = node["state"].string ?? "open"
@@ -321,13 +356,14 @@ struct UiThread: View {
         let kicker = node["kicker"].string ?? ""
         VStack(alignment: .leading, spacing: 8) {
             if number != nil || word != nil || !kicker.isEmpty {
-                HStack(spacing: 6) {
+                AdaptiveStack(spacing: 6) {
                     if let number, !kicker.hasSuffix(" \(number)") { MarkNumber(number: number) }
                     if let word {
                         Text(word).font(Quiet.Fonts.kicker).foregroundStyle(state == "addressed" ? Quiet.liveInk : Quiet.muted)
                     }
                     if !kicker.isEmpty {
-                        Text(kicker).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(2)
+                        Text(kicker).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     }
                 }
             }

@@ -507,7 +507,9 @@ extension MockSocket {
                     for (manager, members) in Self.teams { Self.teams[manager] = members.filter { $0 != chat } }
                     event(["type": "topic_deleted", "topic": .string(chat)])
                 }
-                value = ["conversation_key": .string(key)]
+                var gone: [String: JSON] = ["conversation_key": .string(key)]
+                if let why = Self.continues[topic ?? key] { gone["continues"] = .string(why) }
+                value = .object(gone)
             case "create", "assign", "release", "managers":
                 team(frame)
                 return
@@ -740,7 +742,9 @@ extension MockSocket {
                 let topic = frame["args"]["topic"].string ?? ""
                 switch frame["action"].string ?? "" {
                 case "snooze":
-                    Self.snoozed[topic] = frame["args"]["until_ms"].number ?? 0
+                    let until = frame["args"]["until_ms"].number ?? 0
+                    Self.snoozed[topic] = until
+                    wakeMock(topic, at: until)
                     Self.settledChats.remove(topic)
                 case "unsnooze": Self.snoozed[topic] = nil
                 case "settle":

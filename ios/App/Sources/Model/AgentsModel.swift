@@ -3,6 +3,13 @@ import VendettaKit
 import SwiftUI
 import UIKit
 
+extension AppModel.Toast {
+    /// A toast in the kit's words, tone and time.
+    init(_ said: AgentToast) {
+        self.init(text: said.text, isError: said.tone == "error", isWarning: said.tone == "warning", stays: said.stays)
+    }
+}
+
 /// Agents: history, the overview, project files, references, new agents, and
 /// each agent's actions.
 extension AppModel {
@@ -133,7 +140,9 @@ extension AppModel {
     /// `from` is the chat the link was tapped in: another chat opens over it,
     /// so going back returns there.
     func openReference(_ reference: Reference, refs: [WireRef]? = nil, from: String? = nil) async {
-        guard let topic = await chat(for: reference, refs: refs) else { return }
+        let tapped = here()
+        // Asked of the server, it may take a while: the owner may have gone elsewhere.
+        guard let topic = await chat(for: reference, refs: refs), stayed(tapped) else { return }
         var target = ReferenceTarget(topic: topic, message: nil)
         if let anchor = reference.anchor {
             target.message = state.reply(anchored: anchor, in: topic)?.id
@@ -142,7 +151,7 @@ extension AppModel {
             }
         }
         referenceTarget = target
-        if case .topic(topic)? = current { return }
+        if case .topic(topic)? = current { return closeCovers() }
         if let from, case .topic(from)? = current { push(.topic(topic)) } else { show(.topic(topic)) }
     }
 
@@ -281,11 +290,11 @@ extension AppModel {
     /// is briefed with `task`. An agent's `prompt` is its
     /// first message, shown in the chat at once and sent once it takes input,
     /// with `attachments`, photos and voice notes. An `ephemeral` one goes
-    /// once idle for the server's `ephemeral_after_ms`.
+    /// once idle for the server's `ephemeral_after_ms`. `from` is where Start was tapped, when it was before this.
     @discardableResult
     func startAgent(
         _ launch: [String: JSON], manager: Bool = false, members: [String] = [], task: String = "", prompt: String = "",
-        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], inTeam: String? = nil
+        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], inTeam: String? = nil, from: PushFrom? = nil
     ) async -> Bool {
         var args = launch
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -301,6 +310,7 @@ extension AppModel {
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
             if !task.isEmpty { args["task"] = .string(task) }
         }
+        let asked = from ?? here()
         switch await request("agents", "create", .object(args)) {
         case .done(let value):
             Haptics.success()
@@ -308,7 +318,7 @@ extension AppModel {
                 say("create", "unread")
                 return false
             }
-            opening = created.topic
+            opening = (created.topic, asked)
             openCreated()
             return true
         case .failed(let message):
@@ -322,11 +332,12 @@ extension AppModel {
         return false
     }
 
-    /// Opens the chat Create answered with once it is listed: over a
-    /// project's screen, so going back returns to it.
+    /// Opens the chat Create answered with once it is listed, unless the owner
+    /// went elsewhere meanwhile: over a project's screen, so going back returns to it.
     func openCreated() {
-        guard let topic = opening, state.topics[topic] != nil else { return }
+        guard let (topic, from) = opening, state.topics[topic] != nil else { return }
         opening = nil
+        guard stayed(from) else { return }
         if case .topic = current { show(.topic(topic)) } else { push(.topic(topic)) }
     }
 
@@ -534,7 +545,7 @@ extension AppModel {
     /// The toast after an `agents` action went as `outcome`: `done`, `failed`, `uncertain`, or `unread`.
     func say(_ action: String, _ outcome: String, _ message: String = "", subject: ToastSubject = .about()) {
         guard let said = agentActionToast(action: action, outcome: outcome, message: message, subject: subject) else { return }
-        toast = Toast(text: said.text, isError: said.tone == "error", isWarning: said.tone == "warning")
+        toast = Toast(said)
     }
 
     /// A team change's answer when a manager was not told: why.
@@ -924,13 +935,14 @@ extension AppModel {
         guard !deletions.isEmpty else { return true }
         for deletion in deletions { deletingAgents.insert(deletion.id) }
         defer { for deletion in deletions { deletingAgents.remove(deletion.id) } }
-        var deleted: [AgentDeletion] = []
+        var deleted: [DeletedChat] = []
         var refusal: String?
         for deletion in deletions {
             // A live agent is stopped first, which takes the server a while.
             switch await request("agents", "delete", .object(deletion.args), timeout: 200) {
-            case .done:
-                deleted.append(deletion)
+            case .done(let value):
+                // Why what it was doing goes on without it.
+                deleted.append(deletion.deleted(continues: value["continues"].string))
                 history.removeAll { $0.id == deletion.id }
                 // Its chat is gone: never left open with a composer that would send elsewhere.
                 if let topic = deletion.args["topic"]?.string {
@@ -943,14 +955,9 @@ extension AppModel {
                 refusal = refusal ?? agentActionToast(action: "delete", outcome: "uncertain", message: message, subject: .about())?.text
             }
         }
-        let text = AgentDeletion.outcome(deleted: deleted, of: deletions.count, error: refusal)
-        if refusal == nil {
-            Haptics.success()
-            toast = Toast(text: text)
-        } else {
-            Haptics.error()
-            toast = Toast(text: text, isError: true)
-        }
+        let said = AgentDeletion.outcome(deleted: deleted, of: deletions.count, error: refusal)
+        if refusal == nil { Haptics.success() } else { Haptics.error() }
+        toast = Toast(said)
         await refreshHistory()
         return refusal == nil
     }

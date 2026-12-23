@@ -159,6 +159,14 @@ final class MockSharing: @unchecked Sendable {
         all.append(message(
             306, "ts2", "owner", -25, "Turn the meal plan into a shopping list.",
             ["origin": ana(["kind": "agent", "name": "Planner"]), "history": true]))
+        // What she sends with her words, a photo and a voice note.
+        all.append(message(
+            313, "ts2", "owner", -24, "This is what the fridge still has.",
+            ["kind": "image", "blobs": [chart], "origin": ana(["kind": "app"]), "history": true]))
+        all.append(message(
+            314, "ts2", "owner", -23, "",
+            ["kind": "voice", "blobs": [["id": "b-voice-refactor", "mime": "audio/mp4", "size": 24000, "duration": 6]],
+             "transcript": "We're out of olive oil, and I need six lemons for Saturday.", "origin": ana(["kind": "app"]), "history": true]))
         all.append(message(
             307, "ts3", "owner", -290, "Collect the train times for Saturday.",
             ["origin": ["kind": "person", "name": "Boris", "via": ["kind": "terminal"]], "history": true]))

@@ -138,10 +138,16 @@ public struct AgentDeletion: Equatable, Sendable, Identifiable {
         launchDeletionWords(titles: deletions.map(\.title)).question
     }
 
-    /// What the toast says once done: those `deleted` of `total`, and the
-    /// first refusal when any was refused.
-    public static func outcome(deleted: [AgentDeletion], of total: Int, error: String?) -> String {
-        launchDeletionOutcome(deleted: deleted.map(\.title), total: UInt32(total), error: error)
+    /// This one deleted, as the toast names it; `continues` is the answer's:
+    /// why what its agent was doing goes on without it.
+    public func deleted(continues: String? = nil) -> DeletedChat {
+        DeletedChat(title: title, continues: continues)
+    }
+
+    /// The toast once done: those `deleted` of `total`, the first refusal
+    /// when any was refused, and whose work goes on.
+    public static func outcome(deleted: [DeletedChat], of total: Int, error: String?) -> AgentToast {
+        launchDeletionOutcome(deleted: deleted, total: UInt32(total), error: error)
     }
 }
 

@@ -34,14 +34,14 @@ test("several lines are numbered, as wide as the last number of them all; one li
   const code = async (approval: object, id = "approval-code") => {
     const drawn = await card(approval);
     const pre = drawn.getByTestId(id);
-    const says = { numbered: pre.classList.contains("is-numbered"), digits: pre.style.getPropertyValue("--digits"), lines: all(".code-lines__line", pre).length };
+    const says = { numbered: pre.classList.contains("is-numbered"), digits: pre.style.getPropertyValue("--digits"), lines: all(".code-line", pre).length };
     drawn.unmount();
     return says;
   };
   expect(await code({ tool: "Bash", code: lines(3) })).toEqual({ numbered: true, digits: "1", lines: 3 });
   // Twelve of a hundred show.
   expect(await code({ tool: "Bash", code: lines(100) })).toEqual({ numbered: true, digits: "3", lines: 12 });
-  expect(await code({ tool: "Bash", code: "echo 1" })).toEqual({ numbered: false, digits: "", lines: 0 });
+  expect(await code({ tool: "Bash", code: "echo 1" })).toEqual({ numbered: false, digits: "", lines: 1 });
   expect(await code({ tool: "send_mail", args: "cc: press@example.com\nsubject: Notes" }, "approval-args")).toEqual({ numbered: false, digits: "", lines: 2 });
 });
 

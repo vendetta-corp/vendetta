@@ -4,7 +4,7 @@ import { AlertCircle, ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type * as Wire from "../kit/wire";
 import { appLink } from "../model/store";
-import { FilePath, cx } from "./common";
+import { CodeLine, FilePath, cx } from "./common";
 
 /** One file's bounded live diff: collapsed to its path, status, and +N −M until clicked. */
 function LiveEditCard({ editKey, status, file }: { editKey: string; status: Wire.EditStatus; file: Wire.EditFile }) {
@@ -41,7 +41,7 @@ function LiveEditCard({ editKey, status, file }: { editKey: string; status: Wire
       {open && (
         <div className="ui-file__body live-edit__body">
           {file.lines.length > 0 ? (
-            <div className="ui-hunk is-unified live-edit__hunk">
+            <div className="ui-hunk mono is-unified live-edit__hunk">
               {file.lines.map((raw, i) => {
                 const kind = raw[0];
                 const rest = raw.slice(1);
@@ -51,16 +51,10 @@ function LiveEditCard({ editKey, status, file }: { editKey: string; status: Wire
                   return i > 0 ? <div key={i} className="live-edit__sep" aria-hidden /> : null;
                 }
                 const tone = kind === "+" ? "is-add" : kind === "-" ? "is-del" : "is-ctx";
-                const sign = kind === "+" ? "+" : kind === "-" ? "−" : " ";
                 const text = kind === "+" || kind === "-" || kind === " " ? rest : raw;
                 return (
                   <div key={i} className={cx("ui-line", tone)}>
-                    <span className="ui-line__code">
-                      <span className="ui-line__sign" aria-hidden>
-                        {sign}
-                      </span>
-                      {text}
-                    </span>
+                    <CodeLine className="ui-line__code" op={kind} text={text} />
                   </div>
                 );
               })}

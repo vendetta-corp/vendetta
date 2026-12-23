@@ -442,14 +442,19 @@ final class AppModelTests: XCTestCase {
             ])
         }
         model.homeCovered = true
-        let list = Redraws { _ = model.listing.tree() }
-        // A row and the home screen's Mark All Read, as they read their chats' feeds.
+        let list = Redraws { _ = model.homeListing.tree() }
+        // A row and the home screen's Mark All Read, as they read their chats' feeds, and a project's heading.
         let rows = Redraws {
             _ = model.feed("t-coach").homeUnread
             _ = model.hasUnread(chats: ["t-docs"])
-            _ = model.unreadChats
+            _ = model.hasHomeUnreadChats
+            _ = model.colorTarget("shop", group: nil, in: model.homeListing)
+            _ = model.homeListing.pins.pinned(project: "shop")
+            _ = model.homeListing.groups["shop"]?.shared
+            _ = model.summaries["shop"]
+            _ = model.feed("t-lead").topic?.title
         }
-        let before = model.listing
+        let before = model.homeListing
         for n in 0..<6 {
             arrive(n % 2 == 0 ? "t-docs" : "t-coach", n)
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -460,11 +465,12 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(list.count, 0, "covered, the list never redraws for new messages")
         XCTAssertEqual(rows.count, 0, "covered, its rows never redraw for new messages")
         XCTAssertGreaterThan(model.feed("t-coach").unread, model.feed("t-coach").homeUnread)
-        XCTAssertEqual(model.listing, before)
+        XCTAssertEqual(model.homeListing, before)
+        XCTAssertEqual(model.listing, Listing(model.state), "the screens over it say when a chat was last active as it is")
         model.homeCovered = false
         let redrawn = await wait(5) { list.count == 1 }
         XCTAssertTrue(redrawn)
-        XCTAssertEqual(model.listing, Listing(model.state), "shown again, it holds every new message")
+        XCTAssertEqual(model.homeListing, Listing(model.state), "shown again, it holds every new message")
         XCTAssertEqual(model.feed("t-coach").homeUnread, model.feed("t-coach").unread)
         XCTAssertTrue(model.hasUnread(chats: ["t-docs"]))
         XCTAssertGreaterThan(rows.count, 0)
@@ -480,6 +486,43 @@ final class AppModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(list.count - shown, 2)
         XCTAssertGreaterThanOrEqual(list.count - shown, 1)
         XCTAssertEqual(model.listing, Listing(model.state))
+    }
+
+    /// A manager's routine team updates leave when it was last active, on every screen that says it.
+    func testEveryScreenSaysAManagerWasLastActiveBeforeItsRoutineUpdates() async throws {
+        setenv("MUX_ROUTINE", "1", 1)
+        addTeardownBlock { unsetenv("MUX_ROUTINE") }
+        let model = model()
+        model.start()
+        let synced = await wait { model.isOnline && model.synced && model.listing.topics["t-boss"] != nil }
+        XCTAssertTrue(synced)
+        let messages = try XCTUnwrap(model.state.messages["t-boss"])
+        let spoke = try XCTUnwrap(messages.first { $0.text.hasPrefix("The Video manager") }).ts
+        XCTAssertTrue(messages.contains { $0.routine == true && $0.ts > spoke }, "routine replies came after it")
+        let boss = try XCTUnwrap(model.listing.topics["t-boss"])
+        XCTAssertEqual(model.listing.lastActive(boss), spoke, "the search, the info window, the Overview and History")
+        XCTAssertEqual(model.state.activity(boss), spoke)
+        XCTAssertEqual(model.feed("t-boss").lines.sinceMs, spoke, "its row")
+        let read = await model.refreshHistory()
+        XCTAssertTrue(read)
+        var entry = try XCTUnwrap(model.history.first { $0.topic == "t-lead" })
+        entry.topic = "t-boss"
+        XCTAssertEqual(model.active(entry), Date(timeIntervalSince1970: Double(spoke) / 1000), "History")
+    }
+
+    /// The rows' times move while any screen listing chats shows: a project's opens before the list under it goes.
+    func testTheRowsTimesMoveWhileAnyScreenListsChats() {
+        let clock = MinuteClock()
+        var worded = 0
+        clock.tick = { worded += 1 }
+        let (home, project) = (UUID(), UUID())
+        clock.show(home, true)
+        clock.show(project, true)
+        clock.show(home, false)
+        XCTAssertEqual(worded, 2, "each screen words them as it shows")
+        XCTAssertTrue(clock.running)
+        clock.show(project, false)
+        XCTAssertFalse(clock.running)
     }
 
     /// A working agent's turn redraws its own chat and row, not the chat
@@ -919,8 +962,8 @@ final class AppModelTests: XCTestCase {
         }
     }
 
-    /// Beneath a sheet nobody would see the microphone start: what was asked for starts once it closes, or not at all
-    /// when that takes too long.
+    /// Beneath a sheet nobody would see the microphone start: what was asked for closes those that stand, and starts
+    /// once one the owner opened since closes, or not at all when that takes too long.
     func testNothingStartsToListenBeneathASheet() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -942,8 +985,10 @@ final class AppModelTests: XCTestCase {
                 let known = await wait { model.offersKnown && model.synced }
                 XCTAssertTrue(known)
                 let listens = { model.voiceMode != nil || model.command != nil }
-                screen.present(UIViewController(), animated: false, completion: nil)
+                model.offersKnown = false
                 ask(model)
+                screen.present(UIViewController(), animated: false, completion: nil)
+                model.offersKnown = true
                 XCTAssertNotNil(model.asked, "\(index)")
                 if !inTime {
                     let over = await wait { model.asked == nil }
@@ -1115,14 +1160,19 @@ final class AppModelTests: XCTestCase {
         model.logos.want(model.harnesses, dark: true)
         KitCalls.counting = true
         defer { KitCalls.counting = false }
-        // The model's own work after sync, and the mock's pages it rereads half a second on, settle first.
-        var quiet = 0
-        for _ in 0..<160 where quiet < 12 {
-            let start = KitCalls.count
-            try await Task.sleep(nanoseconds: 50_000_000)
-            quiet = KitCalls.count == start ? quiet + 1 : 0
+        // The mock says no more, and what it had said settles first.
+        MockSocket.generation += 1
+        func settle(_ still: Int) async throws {
+            let from = KitCalls.count
+            var quiet = 0
+            for _ in 0..<160 where quiet < still {
+                let start = KitCalls.count
+                try await Task.sleep(nanoseconds: 50_000_000)
+                quiet = KitCalls.count == start ? quiet + 1 : 0
+            }
+            XCTAssertEqual(quiet, still, "the model settles: \(KitCalls.since(from))")
         }
-        XCTAssertEqual(quiet, 12, "the model settles")
+        try await settle(12)
         // The counter counts: a call the main thread makes is seen.
         let counting = KitCalls.count
         _ = model.state.quote(member, id: "none")
@@ -1153,10 +1203,20 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertEqual(draw(), 0, "rows, headers, menus, swipes, Stop and starts come with the chats' models")
         XCTAssertEqual(draw(), 0)
-        // Their clocks tick: Stop counts each second, a start is worded again every 2 s, ages each minute.
+        // Their clocks tick: a start is worded again every 2 s, and Stop counts each second, on a chat
+        // told only now to stop, as it counts for 10 s.
+        let stopping = MockSocket.stubborn
+        MockSocket.stoppingSince[stopping] = (Date().timeIntervalSince1970 * 1000).rounded()
+        let told = try XCTUnwrap(MockSocket().snapshot()["topics"].array?.first { $0["id"].string == stopping })
+        model.change { $0.applying(["type": "topic", "seq": .number(Double($0.seq + 1)), "topic": told]).changes }
+        let counts = await wait { model.feed(stopping).menu.stop?.phase == "stopping" }
+        XCTAssertTrue(counts, "the frame reached the chat")
+        try await settle(4)
+        let shown = model.feed(stopping).menu.stop?.label
         let before = KitCalls.count
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
-        XCTAssertEqual(KitCalls.count - before, 0, "ticking asked the kit")
+        XCTAssertEqual(KitCalls.count - before, 0, "ticking asked the kit: \(KitCalls.since(before))")
+        XCTAssertNotEqual(model.feed(stopping).menu.stop?.label, shown, "Stop counted meanwhile")
         // A row's menu is the kit's, as its chat's model holds it, its member's sections per manager.
         let lead = try XCTUnwrap(topics.first { $0.id == "t-lead" })
         XCTAssertEqual(model.feed(lead.id).menu.sections(under: nil), ChatAction.items(for: lead, voice: model.listing.transcription, voiceMode: model.voiceModeOn, unread: model.hasUnread(chats: [lead.id]), pinned: model.pins.pinned(agent: lead.id)))
@@ -2255,8 +2315,11 @@ final class AppModelTests: XCTestCase {
             MockSocket.created = []
             MockSocket.newGroups = [:]
             MockSocket.startScale = nil
+            MockSocket.startScenario = nil
         }
-        MockSocket.startScale = 0.05
+        // It stays at the terminal's question until this test answers it.
+        MockSocket.startScale = 0.5
+        MockSocket.startScenario = "needs_you"
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
@@ -2293,6 +2356,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(again)
         XCTAssertFalse(model.state.messages[id]?.contains { $0.text.contains("/read") || $0.text.hasPrefix(AppModel.terminalPrefix) } ?? false)
         model.inspection = nil
+        MockSocket.live?.playStart(id, [MockSocket.StartStep(after: 0, phase: "ready")])
         let ready = await wait(10) { model.state.topics[id]?.start == nil && model.state.topics[id]?.state == .running }
         XCTAssertTrue(ready)
         let taken = await wait { model.state.messages[id]?.first { $0.from == .owner }?.receipt == .read }
@@ -3070,11 +3134,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(all.count, Set(all).count)
         let unread = all.filter { model.state.unreadUpto($0) != nil }
         XCTAssertGreaterThan(unread.count, 1, "the mock has several unread chats")
-        XCTAssertEqual(model.unreadChats, unread.count)
+        XCTAssertTrue(model.hasHomeUnreadChats)
         MockSocket.reads = []
         XCTAssertEqual(model.markAllRead(), unread.count)
         XCTAssertEqual(model.toast?.text, "Marked \(unread.count) chats as read")
-        XCTAssertEqual(model.unreadChats, 0)
+        XCTAssertFalse(model.hasHomeUnreadChats)
         XCTAssertTrue(model.state.topics.keys.allSatisfy { model.state.unreadUpto($0) == nil })
         let sent = await wait { !MockSocket.reads.isEmpty }
         XCTAssertTrue(sent)
@@ -3129,6 +3193,57 @@ final class AppModelTests: XCTestCase {
         let entry = await model.delete([AgentDeletion(entry: tesla)])
         XCTAssertTrue(entry)
         XCTAssertFalse(model.history.contains { $0.id == "h-4" })
+    }
+
+    /// A deleted agent's turn may go on in another terminal: the toast says why, as Restart's does.
+    func testDeleteSaysWhenItsTurnGoesOn() async throws {
+        let seeded = (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics)
+        defer {
+            (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics) = seeded
+            MockSocket.continues = [:]
+        }
+        MockSocket.continues = ["t-audit": "Its turn may go on.", "t-tax": "Its turn may go on."]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshHistory()
+        let deleted = await model.delete([.chat("t-audit", title: "Audit")])
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(model.toast?.text, "Deleted Audit. Its turn may go on.")
+        XCTAssertEqual(model.toast?.isWarning, true)
+        XCTAssertEqual(model.toast?.isError, false)
+        // Among several, the chat whose turn goes on is named.
+        let tesla = try XCTUnwrap(model.history.first { $0.id == "h-4" })
+        let several = await model.delete([.chat("t-tax", title: "Tax rules"), AgentDeletion(entry: tesla)])
+        XCTAssertTrue(several)
+        XCTAssertEqual(model.toast?.text, "Deleted 2 chats. Tax rules: Its turn may go on.")
+        XCTAssertEqual(model.toast?.isWarning, true)
+    }
+
+    /// A partly refused deletion keeps the error's colour, and stays as long as a warning when it
+    /// says whose turn goes on; one without a reason goes as soon as any error.
+    func testARefusalWithAReasonStaysAsLongAsAWarning() async throws {
+        let seeded = (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics)
+        defer {
+            (MockSocket.teams, MockSocket.deleted, MockSocket.deletedTopics) = seeded
+            MockSocket.continues = [:]
+        }
+        let warning = AppModel.Toast(text: "", isWarning: true).shownFor
+        let error = AppModel.Toast(text: "", isError: true).shownFor
+        XCTAssertGreaterThan(warning, error)
+        MockSocket.continues = ["t-tax": "Its turn may go on."]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let refused = await model.delete([.chat("t-notes", title: "Release notes")])
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.shownFor, error)
+        let several = await model.delete([.chat("t-tax", title: "Tax rules"), .chat("t-notes", title: "Release notes")])
+        XCTAssertFalse(several)
+        XCTAssertEqual(model.toast?.text.hasSuffix(" Tax rules: Its turn may go on."), true, model.toast?.text ?? "")
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.shownFor, warning)
     }
 
     func testAMemberOfSeveralManagersShowsBeneathEachAndTheyChange() async throws {
@@ -3667,6 +3782,16 @@ extension AppModelTests {
 
 /// What the isim scenarios once drove on screen, read from the model the screens draw from.
 extension AppModelTests {
+    /// A project someone shares says its name once, though its sandbox is named so too, and whose it is.
+    func testASharedProjectIsNamedOnceAndWithWhoSharesIt() async throws {
+        let model = try await sharedModel()
+        _ = await wait { model.feed("ts2").place.count > 1 }
+        XCTAssertEqual(model.feed("ts2").place.map(\.text), ["recipes", "Ana"])
+        let ended = PlacePart.of(
+            sandbox: WireAgentSandbox(name: "recipes", state: .running), project: "recipes", shared: WireSharedFrom(by: "Ana", state: .linked))
+        XCTAssertEqual(ended.map(\.text), ["recipes", "Ana"])
+    }
+
     /// Through the coordinator each project header names its chats' workers and each row its
     /// own (#381); it goes down and the app moves to desk, saying so, where vm's chats are out of
     /// reach with no terminal or stop; back up, the app moves back and they take input again.
@@ -4152,13 +4277,16 @@ extension AppModelTests {
         XCTAssertEqual(model.teamStates("boss"), ["question", "running"])
     }
 
-    /// With lines kept on one line, a hunk is as wide as what is drawn: a tab as four places, wide scripts as they are.
+    /// With lines kept on one line, a hunk is as wide as what is drawn: a tab up to the next fourth place, wide scripts as they are.
     func testALinesWidthIsWhatIsDrawn() {
         let one = Code.width("0")
         XCTAssertEqual(Code.width("\tlet a = 1"), Code.width("    let a = 1"), accuracy: 0.01)
-        XCTAssertEqual(Code.width("a\tb"), one * 6, accuracy: 0.01)
+        XCTAssertEqual(Code.width("  \tlet a = 1"), Code.width("    let a = 1"), accuracy: 0.01)
+        XCTAssertEqual(Code.width("a\tb"), one * 5, accuracy: 0.01)
         XCTAssertGreaterThan(Code.width("漢字漢字"), one * 5)
-        XCTAssertEqual(Code.split("a\tb").rest, "a    b")
+        XCTAssertEqual(Code.split("a\tb").rest, "a   b")
+        XCTAssertEqual(Code.split("\t  id\t\tname").indent, "      ")
+        XCTAssertEqual(Code.split("\t  id\t\tname").rest, "id" + String(repeating: " ", count: 8) + "name", "from the eighth place to the sixteenth")
     }
 
     /// An edited file opens in the work not committed, else this turn, else the branch, once those before it are read.

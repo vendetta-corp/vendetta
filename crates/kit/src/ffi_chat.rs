@@ -493,7 +493,8 @@ pub struct KitScalars {
 /// One chat's messages as they changed: gone; or in a new `order`, with the
 /// messages that are new or changed in `changed`; or else changed in place
 /// (`updated`, at their indexes) and added at the end (`appended`).
-/// `changed` holds them packed, in order (`Pack`).
+/// `changed` holds them packed, in order (`Pack`); `active` is when the chat was
+/// last active by its messages (`chat::last_active`).
 #[derive(uniffi::Record)]
 pub struct KitChatChange {
     pub key: String,
@@ -502,6 +503,7 @@ pub struct KitChatChange {
     pub changed: Vec<u8>,
     pub updated: Vec<u32>,
     pub appended: u32,
+    pub active: Option<i64>,
 }
 
 /// What a frame asks of the app: `pass` (the event at `index` of an `events`
@@ -862,6 +864,7 @@ fn chat_change(state: &chat::State, k: String, change: ChatChange) -> KitChatCha
         changed: Vec::new(),
         updated: vec![],
         appended: 0,
+        active: state.messages.get(&k).and_then(|l| chat::last_active(l)),
     };
     match change.report(state, &k) {
         chat::ChatReport::Gone => kit.gone = true,

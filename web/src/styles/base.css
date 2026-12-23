@@ -88,6 +88,7 @@ textarea {
   color: inherit;
   font: inherit;
 }
+/* Code: every character as typed, never two joined ("--", "=>"). The `font` shorthand would join them again. */
 code,
 pre,
 kbd,
@@ -96,6 +97,43 @@ kbd,
   font-feature-settings: normal;
   font-variant-ligatures: none;
   letter-spacing: 0;
+}
+/* A line of code (`CodeLine`). Its indentation is room before it, at most half of the row, so what wraps goes on beneath
+   its first word, `--deeper` in, and always has room. Before that stands its sign or number, `--before` wide. Tab stops
+   count from where it goes on: a line with a tab after its first word goes on `--past` further in, at one of them. */
+.code-line {
+  position: relative;
+  display: block;
+  min-height: 1lh;
+  padding-inline-start: calc(var(--before, 0ch) + var(--deeper, 0ch) + min((var(--in, 0) + var(--past, 0)) * 1ch, 50%));
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  text-indent: calc(var(--past, 0) * -1ch - var(--deeper, 0ch));
+  white-space: pre-wrap;
+}
+/* The blanks themselves are there to be copied and take no width: `--in` says how far in a tab reaches, wherever the row's
+   own tab stops are. A word joiner holds the first word to them: a long one breaks inside, and leaves no empty row above. */
+.code-line__blanks {
+  font-size: 0;
+  line-height: 0;
+  tab-size: 0;
+  white-space: pre;
+}
+.code-line__blanks::after {
+  content: "\2060";
+}
+.code-line__sign {
+  position: absolute;
+  inset-inline-start: var(--from, 0);
+  color: var(--ink-3);
+  text-indent: 0;
+  user-select: none;
+}
+.code-line__sign.is-add {
+  color: var(--add);
+}
+.code-line__sign.is-del {
+  color: var(--del);
 }
 /* Times, counts and percentages keep their width, so they line up and never shift as they tick. */
 .num,

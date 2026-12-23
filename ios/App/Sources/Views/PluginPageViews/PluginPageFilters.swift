@@ -27,6 +27,8 @@ struct UiFacet: Identifiable {
     var menu: Bool
     /// A two-way switch: `label` with nothing picked, its one option's label with it picked.
     var toggle: Bool
+    /// Rows of the page pick it; the bar and the sheet do not show it.
+    var line: Bool
     var symbol: String?
     var options: [Option]
 
@@ -35,6 +37,7 @@ struct UiFacet: Identifiable {
         label = json["label"].string ?? ""
         menu = json["style"] == "menu"
         toggle = json["style"] == "toggle"
+        line = json["style"] == "line"
         symbol = json["icon"]["symbol"].string
         options = (json["options"].array ?? []).compactMap { option in
             guard let value = option["value"].string else { return nil }
@@ -48,7 +51,10 @@ struct UiFacet: Identifiable {
     var all: String { menu ? "Any \(label.lowercased())" : "All" }
 
     /// Whether a phone draws the bar on the page: one whose choices stand side by side. One of menus and switches alone waits in the Filter sheet.
-    static func barOnPhone(_ facets: [UiFacet]) -> Bool { facets.contains { !$0.menu && !$0.toggle } }
+    static func barOnPhone(_ facets: [UiFacet]) -> Bool { facets.contains { !$0.menu && !$0.keeps } }
+
+    /// A view the owner chose, not a narrowing: Clear keeps it, and Filter does not light for it.
+    var keeps: Bool { toggle || line }
 
     func option(_ value: String) -> Option { options.first { $0.value == value } ?? Option(value: value, label: value) }
 }
@@ -97,7 +103,8 @@ struct UiFilterBar: View {
         let all = (node["facets"].array ?? []).map(UiFacet.init)
         // Switches lead, then chips and menus in one line that scrolls sideways; without chips, a phone's wait in its filter sheet.
         let toggles = all.filter { $0.toggle && $0.options.count == 1 }
-        let facets = all.filter { !($0.toggle && $0.options.count == 1) }
+        let facets = all.filter { !($0.toggle && $0.options.count == 1) && !$0.line }
+        let kept = all.filter { $0.line } + toggles
         VStack(alignment: .leading, spacing: 0) {
             if !toggles.isEmpty, scope.wide || UiFacet.barOnPhone(all) {
                 HStack(spacing: 8) {
@@ -134,8 +141,8 @@ struct UiFilterBar: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 2)
             }
-            let narrows = scope.filter.without(toggles).narrows
-            ActiveFilters(facets: facets, filter: scope.filter, set: scope.setFilter, kept: Set(toggles.map(\.id)))
+            let narrows = scope.filter.without(kept).narrows
+            ActiveFilters(facets: facets, filter: scope.filter, set: scope.setFilter, kept: Set(kept.map(\.id)))
                 .padding(.horizontal, Quiet.Metrics.side)
                 .padding(.bottom, narrows ? 10 : 0)
                 .padding(.top, narrows ? 8 : 0)
@@ -331,7 +338,7 @@ struct FilterSheet: View {
                     ForEach(all.filter { $0.toggle && $0.options.count == 1 }) { facet in
                         FacetToggle(facet: facet, filter: filter) { filter = $0 }
                     }
-                    ForEach(all.filter { !($0.toggle && $0.options.count == 1) }) { facet in
+                    ForEach(all.filter { !($0.toggle && $0.options.count == 1) && !$0.line }) { facet in
                         if !facet.options.isEmpty || !filter.picked(facet.id).isEmpty {
                             Text(facet.label).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
                             FlowLayout(spacing: 6, lineSpacing: 16) {
@@ -351,7 +358,7 @@ struct FilterSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    let toggles = facets.map(UiFacet.init).filter(\.toggle)
+                    let toggles = facets.map(UiFacet.init).filter(\.keeps)
                     Button("Clear") {
                         filter = UiFilter(facets: filter.facets.filter { key, _ in toggles.contains { $0.id == key } }, query: filter.query)
                     }

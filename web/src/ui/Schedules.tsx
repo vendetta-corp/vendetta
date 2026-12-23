@@ -217,8 +217,8 @@ function RememberedAgent({ conversation }: { conversation?: ScheduleConversation
         <>
           <a href={`#/topic/${encodeURIComponent(topic)}`} title="Open its chat">
             {title}
-          </a>
-          <TeamTags topic={topic} className="schedule-agent__tag" />
+          </a>{" "}
+          <TeamTags topic={topic} />
         </>
       ) : (
         <span className="mono">{conversation.sessionId}</span>
@@ -245,16 +245,14 @@ function Detail({ id, project }: { id: string; project?: string }) {
   }, [id]);
   const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
-    // History is read once the connection is up, and again after a reconnect.
-    setRuns(undefined);
-    if (online) loadHistory();
-  }, [loadHistory, online]);
+    // The runs are read with the list: when it opens or reconnects, on Refresh, and after a change made here.
+    if (online && schedules) loadHistory();
+  }, [loadHistory, online, schedules]);
   const perform = async (action: string, args: Record<string, unknown>, success: string, then?: () => void, key = action) => {
     setBusy(key);
     const outcome = await store.changeSchedule(action, args, success);
     setBusy(null);
     if (outcome.kind === "done") then?.();
-    loadHistory();
   };
   if (!schedule) return schedules ? <Empty title="Schedule removed">The scheduler no longer has it.</Empty> : <SkeletonRows count={3} label="Loading the schedule" />;
   const next = schedule.nextRun;
@@ -362,7 +360,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
           </RuledRow>
           {schedule.cron && (
             <RuledRow label="Cron" mono>
-              <span className="mono">{schedule.cron}</span>
+              {schedule.cron}
             </RuledRow>
           )}
           {(next || schedule.consumed || schedule.onDemand) && <RuledRow label="Next run">{next ? formatMoment(next) : schedule.consumed ? "Already ran" : "When run by hand or a webhook"}</RuledRow>}
@@ -394,12 +392,12 @@ function Detail({ id, project }: { id: string; project?: string }) {
           </RuledRow>
           {schedule.sessionId && (
             <RuledRow label="Session" mono>
-              <span className="mono">{schedule.sessionId}</span>
+              {schedule.sessionId}
             </RuledRow>
           )}
           <RuledRow label="Project">{schedule.tmuxSession}</RuledRow>
           <RuledRow label="Folder" mono>
-            <span className="mono">{schedule.cwd}</span>
+            {schedule.cwd}
           </RuledRow>
         </RuledTable>
       </section>

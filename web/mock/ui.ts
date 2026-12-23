@@ -75,16 +75,27 @@ function fileLine(file: J): string {
 const placed = (o: J): J => ({ ...o, attention: [...o.attention, ...o.ready.filter((a: J) => a.state === "limited")], ready: o.ready.filter((a: J) => a.state !== "limited") });
 /** Left out until muted ones are shown: a muted agent, unless an approval waits. */
 const quiet = (a: J): boolean => a.muted === true && a.state !== "approval";
-const asking = (o: J): number => placed(o).attention.filter((a: J) => !quiet(a)).length;
+/** Why the owner's list holds an agent's chat back, as messaging knows it. */
+const putAway = (a: J): "snoozed" | "settled" | undefined => {
+  const chat = topics[a.topic] as J | undefined;
+  return chat?.settled ? "settled" : chat?.snoozed_until_ms > Date.now() ? "snoozed" : undefined;
+};
+const counted = (a: J): boolean => !quiet(a) && !putAway(a);
+const asking = (o: J): number => placed(o).attention.filter(counted).length;
+/** The chats put away, as the Overview's line and a project's row say them. */
+const awayWords = (agents: J[]): string => {
+  const [snoozed, settled] = (["snoozed", "settled"] as const).map((why) => agents.filter((a) => putAway(a) === why).length);
+  return `${[snoozed ? `${snoozed} snoozed` : "", settled ? `${settled} settled` : ""].filter(Boolean).join(" and ")} ${snoozed + settled === 1 ? "chat" : "chats"}`;
+};
 
 function verdict(o: J): string {
-  const needs = o.attention.filter((a: J) => !quiet(a)).length;
-  const working = o.running.filter((a: J) => !quiet(a)).length;
+  const needs = o.attention.filter(counted).length;
+  const working = o.running.filter(counted).length;
   const parts = [needs ? `${needs} ${needs === 1 ? "needs" : "need"} you` : "", working ? `${working} working` : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : "All quiet";
 }
 
-/** The dashboard's page, from the overview, as plugins/dashboard builds it. */
+/** The dashboard's page, from the overview, as plugins/dashboard builds it and messaging leaves out the chats put away. */
 export function dashboardPage(overview: J): { title: string; root: string; nodes: Record<string, J> } {
   const o = placed(overview);
   const nodes: Record<string, J> = {};
@@ -125,8 +136,8 @@ export function dashboardPage(overview: J): { title: string; root: string; nodes
         kind: "agent",
         style: "card",
         agent: a,
-        facets: { project: [a.project], provider: [a.provider], team, muted: ["show"] },
-        ...(muted ? { only: { muted: ["show"] } } : {}),
+        facets: { project: [a.project], provider: [a.provider], team, muted: ["show"], away: ["show"] },
+        ...(muted ? { only: { muted: ["show"] } } : putAway(a) ? { only: { away: ["show"] } } : {}),
         search: [a.title, a.detail, a.project, a.provider],
         ...(lane.id === "needs" && a.state !== "limited" ? { answers: true } : {}),
         ...(manages ? { actions: [{ label: "Show team", aria: "Show the team of {title}", icon: { symbol: "team" }, on: { filter: { team: [key] } } }] } : {}),
@@ -156,8 +167,9 @@ export function dashboardPage(overview: J): { title: string; root: string; nodes
   for (const lane of LANES) {
     for (const a of o[lane.list]) {
       const found = projects.find((p) => p.name === a.project);
-      if (found) found.needs ||= lane.list === "attention";
-      else projects.push({ name: a.project, needs: lane.list === "attention" });
+      const needs = lane.list === "attention" && !putAway(a);
+      if (found) found.needs ||= needs;
+      else projects.push({ name: a.project, needs });
       if (!providers.includes(a.provider)) providers.push(a.provider);
     }
   }
@@ -165,7 +177,12 @@ export function dashboardPage(overview: J): { title: string; root: string; nodes
   providers.sort();
   managers.sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
 
-  nodes.top = { kind: "stack", children: ["head", "filters", "notices", "lanes", "strip"] };
+  nodes.top = { kind: "stack", children: ["head", "filters", "notices", "lanes", "away", "strip"] };
+  const held = (why: string) => Object.values(lanes).flat().filter((k) => !quiet(nodes[k].agent) && putAway(nodes[k].agent) === why);
+  const put_away = { snoozed: held("snoozed"), settled: held("settled") };
+  const none = !put_away.snoozed.length && !put_away.settled.length;
+  nodes["away:line"] = { kind: "row", put_away, on: { filter: { away: ["show"] } } };
+  nodes.away = { kind: "list", children: ["away:line"] };
   nodes.head = { kind: "header", title: "Overview", subtitle: verdict(o), search: true, search_label: "Search agents", trailing: ["projects_btn", "new"] };
   nodes.projects_btn = { kind: "button", label: "Projects", icon: { symbol: "cards" }, style: "secondary", on: { page: "projects" } };
   nodes.new = { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", show: "wide", on: { navigate: { new_agent: {} } } };
@@ -198,6 +215,7 @@ export function dashboardPage(overview: J): { title: string; root: string; nodes
       { id: "project", label: "Project", style: "menu", options: projects.filter((p) => p.name).map((p) => ({ value: p.name, label: p.name, project: { name: p.name } })) },
       { id: "provider", label: "Harness", style: "menu", options: providers.map((p) => ({ value: p, label: p, provider: p })) },
       { id: "team", label: "Team", style: "menu", icon: { symbol: "team" }, options: managers.map((m) => ({ value: m.key, label: m.title })) },
+      ...(none ? [] : [{ id: "away", label: "Put away", style: "line", options: [{ value: "show", label: "Shown" }] }]),
     ],
   };
   nodes.lanes = { kind: "lanes", open: asking(overview) ? "lane:needs" : "lane:working", animate: "move", children: LANES.map((l) => l.key) };
@@ -223,7 +241,7 @@ export function dashboardPage(overview: J): { title: string; root: string; nodes
   const knownProjects = new Set(projects.filter((p) => p.name).map((p) => p.name));
   for (const r of projectChoices(false).projects) if (r.name) knownProjects.add(r.name);
   const totalProjects = knownProjects.size;
-  const activeProjects = new Set([...o.attention, ...o.running, ...o.ready].map((a) => a.project).filter(Boolean)).size;
+  const activeProjects = new Set([...o.attention, ...o.running, ...o.ready].filter(counted).map((a) => a.project).filter(Boolean)).size;
   const projectsText = totalProjects === 0 ? "None yet" : activeProjects > 0 ? `${totalProjects} · ${activeProjects} active` : String(totalProjects);
   nodes["coming:projects"] = { kind: "row", title: "Projects", spans: [{ text: projectsText, faint: true }], on: { page: "projects" } };
   coming.push("coming:projects");
@@ -316,10 +334,10 @@ function builtPage(plugin: string, page: string) {
 export function projectsPage(overview: J): { title: string; root: string; nodes: Record<string, J> } {
   const o = placed(overview);
   const nodes: Record<string, J> = {};
-  const byName = new Map<string, { needs: number; working: number; ready: number; ended: number; default_place: string }>();
+  const byName = new Map<string, { needs: number; working: number; ready: number; ended: number; default_place: string; away: J[] }>();
   const ensure = (name: string) => {
     let entry = byName.get(name);
-    if (!entry) byName.set(name, (entry = { needs: 0, working: 0, ready: 0, ended: 0, default_place: "" }));
+    if (!entry) byName.set(name, (entry = { needs: 0, working: 0, ready: 0, ended: 0, default_place: "", away: [] }));
     return entry;
   };
   for (const r of projectChoices(false).projects) {
@@ -330,8 +348,9 @@ export function projectsPage(overview: J): { title: string; root: string; nodes:
   const slotMap: Record<string, "needs" | "working" | "ready" | "ended"> = { attention: "needs", running: "working", ready: "ready", ended: "ended" };
   for (const [list, slot] of Object.entries(slotMap)) {
     for (const a of o[list] ?? []) {
-      if (!a.project) continue;
-      ensure(a.project)[slot] += 1;
+      if (!a.project || quiet(a)) continue;
+      if (!putAway(a)) ensure(a.project)[slot] += 1;
+      else if (slot !== "ended") ensure(a.project).away.push(a);
     }
   }
   const pinnedOrder = pinnedField().pinned.projects;
@@ -356,7 +375,7 @@ export function projectsPage(overview: J): { title: string; root: string; nodes:
     if (counts.working > 0) spans.push({ text: `${counts.working} working`, tone: "ok" });
     if (counts.ready > 0) spans.push({ text: `${counts.ready} ready` });
     if (counts.needs === 0 && counts.working === 0 && counts.ready === 0) {
-      spans.push(counts.ended > 0 ? { text: `${counts.ended} ended today`, faint: true } : { text: "No live agents", faint: true });
+      spans.push(counts.away.length ? { text: awayWords(counts.away), faint: true } : counts.ended > 0 ? { text: `${counts.ended} ended today`, faint: true } : { text: "No live agents", faint: true });
     }
     if (counts.default_place && counts.default_place !== "host") spans.push({ text: counts.default_place, faint: true, mono: true });
     const actions: J[] = [{ label: "New agent here", icon: { symbol: "plus" }, on: { navigate: { new_agent: { project: name } } } }];
@@ -503,7 +522,7 @@ export function handleUi(ws: any, frame: J): boolean {
         const on = publishedOn(frame);
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
         if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
-        void Promise.resolve(connections.act(frame.plugin, frame.page, on.action, on.args ?? {}, frame.context ?? {})).then((body) => setTimeout(() => reply(body), 100));
+        void Promise.resolve(connections.act(frame.plugin, frame.page, on.action, frame.context ?? {})).then((body) => setTimeout(() => reply(body), 100));
         return true;
       }
       if (frame.plugin === "dashboard" && frame.page === "projects") {

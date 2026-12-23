@@ -6,7 +6,7 @@
 // and the revision picker that opens an earlier revision's in the page's place.
 import { inflateRawSync } from "node:zlib";
 import { type Page, expect } from "@playwright/test";
-import { MOCK, actionOption, open, row, sentFrames, test } from "./helpers";
+import { MOCK, actionOption, codeLines, open, row, sentFrames, test } from "./helpers";
 
 const TITLE = "Reconnect the app link with backoff";
 const list = (page: Page) => page.getByRole("main", { name: "Changes" });
@@ -118,7 +118,63 @@ test("hunks are side by side when wide, unified when narrow, numbered from their
   await expect(link.locator(".ui-hunk.is-unified").first()).toBeVisible();
   await expect(link.locator(".ui-hunk.is-split")).toHaveCount(0);
   // No highlighting: the text is the line as given.
-  await expect(link.locator(".ui-hunk").first().locator(".ui-line__code span:not(.ui-line__sign)")).toHaveCount(0);
+  await expect(link.locator(".ui-hunk").first().locator(".ui-line__code span:not(.code-line__blanks, .code-line__sign, .code-line__sign span)")).toHaveCount(0);
+});
+
+test("on a phone a line starts beside its number, even when its first word takes two rows", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "#/p/diff/change-c7f3a");
+  const code = file(page, "plugins/messaging/src/link.rs").locator(".ui-hunk.is-unified .ui-line__code");
+  await expect(code.first()).toBeVisible();
+  const lines = await codeLines(code);
+  expect(lines.some((line) => line.rows > 1), "a first word that takes two rows").toBe(true);
+  expect(lines.filter((line) => line.below > 0)).toEqual([]);
+});
+
+test("tabs in the place of blanks move no word", async ({ page }) => {
+  await open(page, "#/p/diff/change-cb812");
+  const go = page.getByRole("main", { name: "Invoice totals in minor units" }).getByRole("region", { name: "cmd/migrate/main.go", exact: true });
+  /** The words on the first row of each line with that sign, and how far from the line's edge each starts. */
+  const words = (sign: string) =>
+    go.locator(`.ui-line__code:has(> .is-${sign})`).evaluateAll((lines) =>
+      lines.map((line) => {
+        const text = line.lastChild as Text;
+        const edge = line.getBoundingClientRect();
+        const range = document.createRange();
+        const starts = [...text.data.matchAll(/\S+/g)].map((word) => {
+          range.setStart(text, word.index);
+          range.setEnd(text, word.index + 1);
+          return { word: word[0], at: range.getBoundingClientRect() };
+        });
+        return starts.filter(({ at }) => at.top < starts[0].at.bottom).map(({ word, at }) => `${word} ${Math.round(at.left - edge.left)}`);
+      }),
+    );
+  const same = async () => {
+    const before = await words("del");
+    expect(before).toHaveLength(7);
+    expect([before[0].length, before[6].length], "those after a tab in the middle too").toEqual([5, 3]);
+    expect(await words("add")).toEqual(before);
+  };
+  await expect(go.locator(".ui-hunk.is-split")).toBeVisible();
+  await same();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(go.locator(".ui-hunk.is-unified")).toBeVisible();
+  await same();
+  await page.getByRole("button", { name: "Wrap long lines" }).click();
+  await expect(page.locator(".ui-file.is-unwrapped").first()).toBeVisible();
+  await same();
+});
+
+test("copied lines keep the blanks they start with", async ({ page }) => {
+  await open(page, "#/p/diff/change-c7f3a");
+  const hunk = file(page, "plugins/messaging/src/link.rs").locator(".ui-hunk").first();
+  await expect(hunk.locator(".ui-line__code").first()).toBeVisible();
+  const copied = await hunk.evaluate((el) => {
+    getSelection()!.selectAllChildren(el);
+    return getSelection()!.toString();
+  });
+  expect(copied).toContain("\n    ");
+  expect(copied).not.toContain("Added");
 });
 
 test("a collapsed lockfile shows its stats until expanded, and the file tree scrolls to a file", async ({ page }) => {

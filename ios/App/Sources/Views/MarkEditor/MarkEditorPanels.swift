@@ -338,6 +338,7 @@ struct CueRow: View {
 /// for a change, with a rough new length, and a typed note. A spoken note
 /// goes on from the mark's row once saved.
 struct CueEditSheet: View {
+    @Environment(AppModel.self) private var model
     let editing: CueEditing
     let cues: [Cue]
     let done: (Mark?) -> Void
@@ -350,8 +351,9 @@ struct CueEditSheet: View {
         self.cues = cues
         self.done = done
         self.cancel = cancel
-        _text = State(initialValue: editing.mark?.cue?.suggest ?? (editing.kind == .change ? editing.cue?.text ?? "" : ""))
-        _note = State(initialValue: editing.mark?.note ?? "")
+        let start = Self.start(editing)
+        _text = State(initialValue: start[0])
+        _note = State(initialValue: start[1])
     }
 
     private var title: String {
@@ -449,5 +451,18 @@ struct CueEditSheet: View {
                 }
             }
         }
+        .onAppear {
+            if let kept = model.forms.take(draftName, as: [String].self) { (text, note) = (kept[0], kept[1]) }
+        }
+        .keepsDraft(draftName) { [text, note] == Self.start(editing) ? nil : [text, note] }
+    }
+
+    /// Its words and note as it opens.
+    private static func start(_ editing: CueEditing) -> [String] {
+        [editing.mark?.cue?.suggest ?? (editing.kind == .change ? editing.cue?.text ?? "" : ""), editing.mark?.note ?? ""]
+    }
+
+    private var draftName: String {
+        "cue \(editing.video) \(editing.track.id) \(editing.kind) \(editing.cue?.number ?? editing.mark?.cue?.cue ?? 0) \(start)"
     }
 }

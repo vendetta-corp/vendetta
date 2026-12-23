@@ -585,7 +585,7 @@ RustBuffer uniffi_vendetta_kit_fn_method_kitcommandline_press(void*_Nonnull ptr,
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITCOMMANDLINE_READ
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITCOMMANDLINE_READ
-void uniffi_vendetta_kit_fn_method_kitcommandline_read(void*_Nonnull ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+void uniffi_vendetta_kit_fn_method_kitcommandline_read(void*_Nonnull ptr, RustBuffer id, int8_t heard, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITCOMMANDLINE_SET_ASIDE
@@ -610,7 +610,7 @@ void uniffi_vendetta_kit_fn_method_kitcommandline_start(void*_Nonnull ptr, int64
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITCOMMANDLINE_STEP
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITCOMMANDLINE_STEP
-RustBuffer uniffi_vendetta_kit_fn_method_kitcommandline_step(void*_Nonnull ptr, double ms, RustBuffer phase, int8_t heard, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_kitcommandline_step(void*_Nonnull ptr, double ms, RustBuffer phase, int8_t heard, int8_t on_way, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITCOMMANDLINE_UPDATE
@@ -951,6 +951,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_levelgate_feed(void*_Nonnull ptr, float
 RustBuffer uniffi_vendetta_kit_fn_method_levelgate_heard_at(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELGATE_PAUSED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELGATE_PAUSED
+int8_t uniffi_vendetta_kit_fn_method_levelgate_paused(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_LEVELTURN
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_LEVELTURN
 void*_Nonnull uniffi_vendetta_kit_fn_clone_levelturn(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
@@ -969,6 +974,11 @@ void*_Nonnull uniffi_vendetta_kit_fn_constructor_levelturn_new(double limit, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELTURN_ELAPSED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELTURN_ELAPSED
 double uniffi_vendetta_kit_fn_method_levelturn_elapsed(void*_Nonnull ptr, double time, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELTURN_ENDED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELTURN_ENDED
+int8_t uniffi_vendetta_kit_fn_method_levelturn_ended(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_LEVELTURN_FEED
@@ -1232,9 +1242,19 @@ RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_input_ended(void*_Nonnu
 RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_intercepted(void*_Nonnull ptr, void*_Nonnull chat, int8_t handled, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_INTERRUPTED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_INTERRUPTED
+RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_interrupted(void*_Nonnull ptr, void*_Nonnull chat, int8_t on, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_LISTEN_MUTED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_LISTEN_MUTED
 RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_listen_muted(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_MIC_LOST
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_MIC_LOST
+RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_mic_lost(void*_Nonnull ptr, void*_Nonnull chat, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_MIC_STARTED
@@ -1310,6 +1330,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_update(void*_Nonnull pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_VIEW
 RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_view(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_VOICE_LOST
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_VOICEMODEENGINE_VOICE_LOST
+RustBuffer uniffi_vendetta_kit_fn_method_voicemodeengine_voice_lost(void*_Nonnull ptr, void*_Nonnull chat, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_VOICENUDGES
@@ -5518,9 +5543,21 @@ uint16_t uniffi_vendetta_kit_checksum_method_levelgate_heard_at(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_LEVELGATE_PAUSED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_LEVELGATE_PAUSED
+uint16_t uniffi_vendetta_kit_checksum_method_levelgate_paused(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_LEVELTURN_ELAPSED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_LEVELTURN_ELAPSED
 uint16_t uniffi_vendetta_kit_checksum_method_levelturn_elapsed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_LEVELTURN_ENDED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_LEVELTURN_ENDED
+uint16_t uniffi_vendetta_kit_checksum_method_levelturn_ended(void
     
 );
 #endif
@@ -5764,9 +5801,21 @@ uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_intercepted(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_INTERRUPTED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_INTERRUPTED
+uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_interrupted(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_LISTEN_MUTED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_LISTEN_MUTED
 uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_listen_muted(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_MIC_LOST
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_MIC_LOST
+uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_mic_lost(void
     
 );
 #endif
@@ -5857,6 +5906,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_update(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_VIEW
 uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_view(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_VOICE_LOST
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_VOICEMODEENGINE_VOICE_LOST
+uint16_t uniffi_vendetta_kit_checksum_method_voicemodeengine_voice_lost(void
     
 );
 #endif

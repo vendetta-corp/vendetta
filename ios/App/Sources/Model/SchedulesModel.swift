@@ -28,11 +28,10 @@ extension AppModel {
             case .failed(let message), .uncertain(let message):
                 schedulesError = message
             }
+            schedulesRead += 1
         }
     }
 
-    /// A schedule change; the list is reread afterwards whatever happened.
-    @discardableResult
     /// Checks a draft's timing with the scheduler: its next run and cron in
     /// words, or why it is invalid.
     func previewSchedule(_ args: JSON) async -> Result<TimingPreview, PreviewProblem> {
@@ -46,6 +45,8 @@ extension AppModel {
         var message: String
     }
 
+    /// A schedule change; the list is reread afterwards whatever happened.
+    @discardableResult
     func changeSchedule(_ action: String, _ args: JSON, success: String? = nil) async -> RequestOutcome {
         let outcome = await request("schedule", action, args, timeout: action == "run" ? 200 : 45)
         switch outcome {

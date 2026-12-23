@@ -136,7 +136,9 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(page.layouts(web).wide.counts["lane:a"], 1)
         XCTAssertEqual(page.layouts(UiFilter(query: "orders")).wide.hidden, ["agent:1"], "the kit's folding search")
         XCTAssertEqual(web.toggling("project", "web"), UiFilter())
-        XCTAssertEqual(UiFilter().adding(["team": ["c1"]]).adding(["team": ["c1", "c2"]]).picked("team"), ["c1", "c2"])
+        let set = web.setting(["team": ["c1"]]).setting(["team": ["c2"]])
+        XCTAssertEqual(set.facets, ["project": ["web"], "team": ["c2"]])
+        XCTAssertEqual(set.setting(["team": []]), web, "none picked clears it")
         XCTAssertEqual(UiFilter(facets: ["project": ["web"]], query: "x").kept, UiFilter(facets: ["project": ["web"]]))
         XCTAssertFalse(UiFilter(query: "  ").narrows)
     }

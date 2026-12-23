@@ -529,9 +529,10 @@ impl App {
         };
         match outcome {
             Ok(continues) => {
-                for (entry, _) in &deletion.entries {
-                    self.remove_history(entry);
-                }
+                let gone = deletion.entries.iter().map(|(entry, _)| entry.agent_key());
+                self.deleted_history.extend(gone);
+                self.rows_stale = true;
+                self.settle_rows();
                 self.notice = deletion_done(&deletion);
                 if let Some(why) = continues {
                     self.notice += &format!(". {why}");

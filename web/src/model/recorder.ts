@@ -135,6 +135,8 @@ export class Recorder {
   /** Why the last start failed, as the owner can act on it. */
   problem?: string;
   onChange?: () => void;
+  /** The microphone went while it recorded, as when headphones come off. */
+  onLost?: () => void;
 
   private context?: AudioContext;
   private stream?: MediaStream;
@@ -144,6 +146,8 @@ export class Recorder {
   private format?: (typeof COMPRESSED_FORMATS)[number];
   private parts: Blob[] = [];
   private started = 0;
+  /** When the microphone went while it recorded. */
+  private lostAt?: number;
   private timer?: ReturnType<typeof setInterval>;
   private peak = 0;
   private starting?: Promise<boolean>;
@@ -169,6 +173,8 @@ export class Recorder {
       this.stream = await openMicrophone();
       this.context = new AudioContext();
       await addTap(this.context);
+      // It may have gone while the rest loaded.
+      if (this.stream.getAudioTracks()[0]?.readyState === "ended") throw new DOMException("The microphone went", "NotReadableError");
     } catch (error) {
       this.problem = problemText(error, "The microphone didn't start.");
       this.stream?.getTracks().forEach((t) => t.stop());
@@ -213,12 +219,19 @@ export class Recorder {
       this.peak = Math.max(this.peak, rms);
     };
     source.connect(this.node);
+    const stream = this.stream;
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+      if (!this.active || this.stream !== stream) return;
+      this.lostAt = performance.now();
+      this.onLost?.();
+    });
     this.active = true;
     recording++;
     this.limitReached = false;
     this.elapsed = 0;
     this.levels = Array(Recorder.levelCount).fill(0);
     this.started = performance.now();
+    this.lostAt = undefined;
     this.timer = setInterval(() => this.tick(), 50);
     this.onChange?.();
     return true;
@@ -245,7 +258,7 @@ export class Recorder {
       this.locked = false;
       return Promise.resolve(undefined);
     }
-    const elapsed = (performance.now() - this.started) / 1000;
+    const elapsed = ((this.lostAt ?? performance.now()) - this.started) / 1000;
     clearInterval(this.timer);
     this.node?.disconnect();
     const media = this.media;

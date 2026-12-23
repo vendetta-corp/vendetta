@@ -72,7 +72,7 @@ function ToggleRuns({ node }: { node: UiNode }) {
 
 export function TextNode({ node }: { node: UiNode }) {
   const style = text(node.style) || "body";
-  const className = cx("ui-text", `is-${style}`, style === "mono" && "num", toneClass(node.tone));
+  const className = cx("ui-text", `is-${style}`, style === "mono" && "mono num", toneClass(node.tone));
   return style === "title" ? <h2 className={className}>{text(node.text)}</h2> : <p className={className}>{text(node.text)}</p>;
 }
 

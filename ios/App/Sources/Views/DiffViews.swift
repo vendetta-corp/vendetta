@@ -121,9 +121,19 @@ struct UiDocumentView: View {
         }
         .onAppear {
             model.loadPageMarks(scope.plugin, scope.pageID)
+            if let kept = model.forms.take(noteName, as: NoteDraft.self) { (doc.editing, doc.note) = (kept.place, kept.note) }
             doc.dropGone(model: model)
         }
+        .keepsDraft(noteName) { doc.note.isEmpty ? nil : doc.editing.map { NoteDraft(place: $0, note: doc.note) } }
     }
+
+    /// The note being written and where, kept as a link closes the page.
+    private struct NoteDraft {
+        var place: MarkPlace
+        var note: String
+    }
+
+    private var noteName: String { "note \(scope.plugin) \(scope.pageID)" }
 
     /// What the document draws, in order: the root's children, with column
     /// stacks and sections opened out, so each file is a section of its own.

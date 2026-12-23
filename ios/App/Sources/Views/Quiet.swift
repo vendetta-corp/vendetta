@@ -858,7 +858,7 @@ struct RuledRow<Value: View>: View {
         Text(label)
             .secondFont()
             .foregroundStyle(Quiet.muted)
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
     }
 }
 

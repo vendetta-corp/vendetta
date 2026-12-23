@@ -166,9 +166,9 @@ export class CommandLine {
     this.run(this.line.hush());
   }
 
-  /** A reading ended: a read-back's countdown starts. */
-  onRead(id: string) {
-    this.line.read(id);
+  /** A reading ended: a read-back's countdown starts, or its answer goes with one nobody heard. */
+  onRead(id: string, heard: boolean) {
+    this.line.read(id, heard);
     this.refresh();
   }
 
@@ -283,7 +283,7 @@ export class CommandLine {
       const step = now - last;
       last = now;
       const voice = this.host.voice();
-      this.run(this.line.step(step, voice?.phase ?? "listening", !!voice?.heard));
+      this.run(this.line.step(step, voice?.phase ?? "listening", !!voice?.heard, !!voice?.onWay));
     }, 100);
   }
 

@@ -552,6 +552,35 @@ function changes(): Change[] {
                 ),
               ],
             },
+            {
+              // Written over from blanks to tabs, some after blanks: no word of it moves.
+              path: "cmd/migrate/main.go",
+              status: "modified",
+              hunks: [
+                h(
+                  "func migrate(row Row) error {",
+                  18,
+                  18,
+                  `
+-    cents := round(row.Total)   // up
+-      // Its lines go the same way.
+-    if err := store(row.ID, cents); err != nil {
+-        return fmt.Errorf("invoice %d: %w",
+-            row.ID, err)
+-    }
+-  out:  // both
++\tcents := round(row.Total)\t// up
++\t  // Its lines go the same way.
++\tif err := store(row.ID, cents); err != nil {
++\t\treturn fmt.Errorf("invoice %d: %w",
++  \t \t\trow.ID, err)
++\t}
++  out:\t// both
+     return each(row.Lines)
+`,
+                ),
+              ],
+            },
           ],
         },
       ],
@@ -1199,7 +1228,7 @@ function turnPage(c: Change): J {
 }
 
 /** A page of the plugin by id: `changes`, `agent-TOPIC`, `team-TOPIC`, `change-ID[-rN]`, `commits-ID[-rN]`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
-export function diffPage(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
+export function diffPage(page: string): J | undefined {
   if (page === "changes") return listPage();
   const agent = /^agent-(.+)$/.exec(page);
   if (agent) return agentPage(agent[1]);
