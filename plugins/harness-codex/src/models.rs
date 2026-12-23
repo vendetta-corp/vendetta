@@ -109,8 +109,9 @@ impl Listing for Cache {
 
 /// Whether a Codex started as `request` says has no login of its own, as its
 /// home says: `codex logout` removes the file a sign-in writes. Not where it
-/// may run on something else: a key, another store or another provider.
-pub(crate) fn signed_out(request: &ModelsRequest) -> bool {
+/// may run on something else: a key, which `inherited` says it is started
+/// with too, another store or another provider.
+pub(crate) fn signed_out(request: &ModelsRequest, inherited: &dyn Fn(&str) -> bool) -> bool {
     const TOKENS: [&str; 3] = ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"];
     const ELSEWHERE: [&str; 6] = [
         "cli_auth_credentials_store",
@@ -120,10 +121,6 @@ pub(crate) fn signed_out(request: &ModelsRequest) -> bool {
         "--local-provider",
         "-p",
     ];
-    let set = |name: &&str| {
-        request.variable(name).is_some()
-            || std::env::var_os(name).is_some_and(|value| !value.is_empty())
-    };
     let elsewhere = |argument: &String| ELSEWHERE.iter().any(|name| argument.contains(name));
     let Some(home) = vendetta_harness::config_folder(&request.environment, "CODEX_HOME", ".codex")
     else {
@@ -134,7 +131,9 @@ pub(crate) fn signed_out(request: &ModelsRequest) -> bool {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
         Err(_) => None,
     };
-    !TOKENS.iter().any(set)
+    !TOKENS
+        .iter()
+        .any(|name| request.variable(name).is_some() || inherited(name))
         && !request.arguments.iter().any(elsewhere)
         && config.is_some_and(|config| !ELSEWHERE.iter().any(|key| config.contains_key(key)))
         && matches!(home.join("auth.json").try_exists(), Ok(false))
@@ -214,17 +213,20 @@ mod tests {
     fn only_a_home_without_a_login_or_another_way_in_is_signed_out() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
-        let out = |set: &[&str], arguments: &[&str]| {
+        let started = |set: &[&str], arguments: &[&str], inherited: &[&str]| {
             let mut environment = vec![format!("CODEX_HOME={}", home.display())];
             environment.extend(set.iter().map(|&set| set.to_owned()));
-            signed_out(&ModelsRequest {
+            let request = ModelsRequest {
                 environment,
                 arguments: arguments.iter().map(|&argument| argument.into()).collect(),
                 ..ModelsRequest::default()
-            })
+            };
+            signed_out(&request, &|name| inherited.contains(&name))
         };
+        let out = |set: &[&str], arguments: &[&str]| started(set, arguments, &[]);
         assert!(out(&[], &["--search"]));
         assert!(!out(&["CODEX_API_KEY=k"], &[]));
+        assert!(!started(&[], &[], &["OPENAI_API_KEY"]));
         assert!(!out(&[], &["-c", "model_provider=\"local\""]));
         let config = home.join("config.toml");
         fs::write(&config, "model = \"gpt-6\"\n").unwrap();

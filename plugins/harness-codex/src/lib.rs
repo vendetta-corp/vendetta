@@ -294,7 +294,8 @@ impl Plugin for Codex {
         &self,
         request: &vendetta_harness::wire::ModelsRequest,
     ) -> Vec<vendetta_protocol::LoginProvider> {
-        models::signed_out(request)
+        let inherited = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        models::signed_out(request, &inherited)
             .then_some(vendetta_protocol::LoginProvider::Codex)
             .into_iter()
             .collect()
