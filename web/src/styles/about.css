@@ -130,7 +130,7 @@
   padding: 4px 0;
   overflow-wrap: anywhere;
 }
-.about__sandbox > :is(.about__down, .about__aside) {
+.about__sandbox:not(.is-on) > :is(.about__down, .about__aside) {
   margin-left: 4px;
 }
 .about__why {

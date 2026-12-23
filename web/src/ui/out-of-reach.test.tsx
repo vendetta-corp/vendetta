@@ -63,6 +63,19 @@ test("a chat whose sandbox is down takes no answer, reply or message, and says w
   expect(sentFrames(["press", "send"])).toHaveLength(0);
 });
 
+test("an ended chat's message starts its stopped sandbox again, and none that can't run", async () => {
+  await openApp("#/topic/t9");
+  await mock("/state?topic=t9&state=exited");
+  await mock(`/sandbox?name=groceries&state=stopped&reason=${encodeURIComponent("groceries ran out of its 8 GB of memory")}`);
+  await waitFor(() => expect(strip()).toHaveTextContent(/^groceries is stopped$/));
+  expect(screen.getByText("groceries ran out of its 8 GB of memory. A message starts it again.")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
+  await mock(`/sandbox?name=groceries&state=unavailable&reason=${encodeURIComponent("podman isn't running on desk")}`);
+  await waitFor(() => expect(strip()).toHaveTextContent(/^groceries is not running$/));
+  expect(screen.getByText("podman isn't running on desk. This chat is read-only until groceries runs again.")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+});
+
 test("while its sandbox is down a chat's plan takes no reply and its secret request no answer", async () => {
   const { user } = await openApp("#/topic/t9");
   const chat = () => document.querySelector<HTMLElement>(".chat__column")!;

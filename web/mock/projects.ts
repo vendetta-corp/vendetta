@@ -101,10 +101,18 @@ export function setHostRecords(next: Record_[], checkouts: Record<string, J>) {
   hostCheckouts = checkouts;
 }
 
-/** `/host-away?host=NAME`: that host does not answer, so no sandbox is made on it. */
+/** `/host-made?host=NAME&worker=NAME`: the first project's sandbox is made there, by this computer and by that worker, and is
+    offered in place of the hosts. */
+export function hostMade(host: string, worker: string) {
+  const [, project] = records;
+  const made = { place: project.name, kind: "sandbox" as const, host, os: "linux", tags: [], checkout: `/home/me/projects/${project.name}`, clonable: false };
+  project.places = [...project.places.filter((place) => place.kind !== "sandbox"), made, { ...made, place: `${worker}/${project.name}`, on: worker }];
+}
+
+/** `/host-away?host=NAME`: that host doesn't answer, so no sandbox is made on it. */
 export function hostAway(host: string) {
   for (const place of records.flatMap((record) => record.places)) {
-    if (place.host === host && !place.checkout) Object.assign(place, { clonable: false, refused: "worker_unreachable", reason: `${host} does not answer` });
+    if (place.host === host && !place.checkout) Object.assign(place, { clonable: false, refused: "worker_unreachable", reason: `${host} doesn't answer` });
   }
 }
 

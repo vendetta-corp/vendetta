@@ -6,7 +6,7 @@ import { store } from "../model/store";
 import { HOST, placeDetail, placeGroups, placesOf, startsThere, statusThere } from "../kit/places";
 import type { ProjectSession } from "../kit/support";
 import type * as Wire from "../kit/wire";
-import { Button, Dialog, EndsName, cx, useDark, useProjectColor } from "./common";
+import { Button, ComputerName, Dialog, cx, useDark, useProjectColor } from "./common";
 import { usePlaceName } from "./picks";
 import { NEW_AGENT_WORDS } from "../kit/newAgent";
 
@@ -27,7 +27,7 @@ export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = fa
         <span className="item__line">
           <span className={cx("item__title", on && "place-row__on")}>
             {on ? name.slice(0, -on.length) : name}
-            {on && <EndsName name={on} />}
+            {on && <ComputerName name={on} />}
           </span>
           {isDefault && <span className="place-row__default">Default</span>}
         </span>

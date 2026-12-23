@@ -43,12 +43,6 @@
 .pick__host {
   flex: none;
 }
-/* A sandbox and the host it is on: each name gives way in its middle. */
-.pick__pair {
-  display: inline-flex;
-  min-width: 0;
-  white-space: pre;
-}
 .pick.is-wrong {
   color: var(--tone-alarm-ink);
 }

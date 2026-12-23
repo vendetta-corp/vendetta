@@ -1,7 +1,8 @@
 // What the new chat, the new manager and the pickers of agents draw alike: a choice that opens a menu, the
 // harness and its login, a project's row, and an agent's.
 import { Check, ChevronDown, Container } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useMemo, useRef } from "react";
+import type { PlacePart } from "../kit/lists";
 import type { LaunchProject, Login } from "../kit/launch";
 import type { NewAgentForm, ProjectRow } from "../kit/newAgent";
 import type { Topic } from "../kit/models";
@@ -9,7 +10,7 @@ import { HOST, placeName, picksPlace } from "../kit/places";
 import { workerIcon } from "../kit/workers";
 import type * as Wire from "../kit/wire";
 import { useApp } from "../model/store";
-import { ChatPicture, EndsName, Menu, type MenuItem, MutedMark, PlaceLine, ProviderIcon, TopicGlyph, WorkerGlyph, colorStyle, colored, cx, providerName, useMenu, usePlace, useProjectColor } from "./common";
+import { ChatPicture, Fitted, Menu, type MenuItem, MutedMark, PlaceLine, ProviderIcon, TopicGlyph, WorkerGlyph, colorStyle, colored, cx, providerName, useMenu, usePlace, useProjectColor } from "./common";
 import { useOwnName } from "./newAgentForm";
 import { highlight } from "./TopicRow";
 
@@ -88,6 +89,17 @@ export function HostPick({ project, form, field, onOpen }: { project: LaunchProj
     const worker = place?.host ? s.workerList.find((w) => w.name === place.host) : s.workerList.find((w) => w.id === (s.direct?.id ?? s.pairedWorker));
     return worker ? workerIcon(worker) : place?.glyph === "laptop" ? workerIcon({ os: "macos" }) : "desktop";
   });
+  // A sandbox on another computer: both, as a chat's own line has them.
+  const pair = useMemo<PlacePart[] | undefined>(
+    () =>
+      host.sandbox && host.sandbox_host
+        ? [
+            { kind: "host", name: host.host, text: host.host },
+            { kind: "sandbox", name: host.sandbox, on: host.sandbox_host, text: `${host.sandbox} on ${host.sandbox_host}` },
+          ]
+        : undefined,
+    [host.host, host.sandbox, host.sandbox_host],
+  );
   const shown = project.group ? (
     <>
       <Container size={13} aria-hidden />
@@ -96,16 +108,16 @@ export function HostPick({ project, form, field, onOpen }: { project: LaunchProj
   ) : (
     <>
       <WorkerGlyph icon={icon} size={14} />
-      {host.sandbox_host ? <EndsName name={host.host} /> : <span className="pick__value pick__host">{host.host}</span>}
-      {host.sandbox && (
+      {pair ? (
+        <Fitted parts={pair} />
+      ) : (
         <>
-          <Container size={13} aria-hidden />
-          {host.sandbox_host ? (
-            <span className="pick__pair">
-              <span className={cx("place__name", !place?.new_sandbox && host.sandbox.length > 8 && "is-cut")}>{host.sandbox}</span> on <EndsName name={host.sandbox_host} />
-            </span>
-          ) : (
-            <span className="pick__value">{host.sandbox}</span>
+          <span className="pick__value pick__host">{host.host}</span>
+          {host.sandbox && (
+            <>
+              <Container size={13} aria-hidden />
+              <span className="pick__value">{host.sandbox}</span>
+            </>
           )}
         </>
       )}

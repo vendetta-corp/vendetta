@@ -7,7 +7,7 @@ import { restartOffered } from "../../kit/chatMenu";
 import * as chat from "../../kit/chatState";
 import { shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
-import { type Topic, sandboxDown, stateLabel } from "../../kit/models";
+import { type Topic, sandboxDown, sandboxOnItsWay, sandboxWord, stateLabel } from "../../kit/models";
 import { placeOfChat, placeView } from "../../kit/places";
 import { outOfReach } from "../../kit/rowLook";
 import { groupTitle } from "../../kit/sharing";
@@ -16,7 +16,7 @@ import { contextLine, percentOf, providerName, recordedAgo, tokens } from "../..
 import { ago, staleFor } from "../../kit/words";
 import { osName } from "../../kit/workers";
 import { store, useApp } from "../../model/store";
-import { Button, ChatPicture, type Confirmation, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, StateGlyph, TopicGlyph, WorkerGlyph, cx, sandboxWord, separator, useMenu, useShown } from "../common";
+import { Button, ChatPicture, type Confirmation, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, StateGlyph, TopicGlyph, WorkerGlyph, cx, separator, useMenu, useShown } from "../common";
 import { ModelPicks } from "../ModelPicks";
 import { NewChat } from "../NewChat";
 import { StartStatus } from "../Start";
@@ -142,8 +142,9 @@ function Place({ topic, info, away, onChanges }: { topic: string; info: Topic; a
         )}
         {sandbox && (
           <Row label="Sandbox">
-            <span className="about__sandbox">
-              {sandbox.host ? `${sandbox.name} on ${sandbox.host}` : sandbox.name} <span className={sandboxDown(sandbox) && sandbox.state !== "starting" ? "about__down" : "about__aside"}>{sandboxWord(sandbox) ?? "running"}</span>
+            <span className={cx("about__sandbox", sandbox.host && "is-on")}>
+              {sandbox.name} <span className={sandboxDown(sandbox) && !sandboxOnItsWay(sandbox) ? "about__down" : "about__aside"}>{sandboxWord(sandbox) ?? "running"}</span>
+              {sandbox.host && ` on ${sandbox.host}`}
               {sandbox.reason && <span className="about__why">{sandbox.reason}</span>}
             </span>
           </Row>

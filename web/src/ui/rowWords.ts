@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type RowWords, rowWords } from "../kit/lists";
-import { type AgentState, type Topic, needsAttention } from "../kit/models";
+import { type AgentState, type Topic, needsAttention, sandboxOnItsWay } from "../kit/models";
 import { teamStates } from "../kit/teams";
 import { useApp } from "../model/store";
 import { useMinute } from "./minute";
@@ -21,8 +21,10 @@ function usePutAway(topic: Topic | undefined): boolean {
   return !!topic?.settled || until > Date.now();
 }
 
-/** `state` as the row shows it: unknown while its host is out of reach; `unread`, for its last words. */
-export function useRowWords(topic: Topic | undefined, state: AgentState | undefined = topic?.state, unread = false): RowWords {
+/** `shown`, the state its row shows: unknown while its host is out of reach; `unread`, for its last words. */
+export function useRowWords(topic: Topic | undefined, shown: AgentState | undefined = topic?.state, unread = false): RowWords {
+  // While its sandbox is on its way it still says what it asked, or said last.
+  const state = sandboxOnItsWay(topic?.sandbox) ? topic?.state : shown;
   const preview = useApp((s) => {
     if (!topic || !state) return undefined;
     if (needsAttention(state)) return chat.asking(s.state, topic.id, state)?.text ?? undefined;

@@ -1,13 +1,13 @@
 // A chat's own marks, team tags, the sandbox's, and a project's.
 import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
-import type { AgentSandbox, Avatar as ChatAvatar, SandboxState } from "../../kit/models";
+import { type AgentSandbox, type Avatar as ChatAvatar, type SandboxState, sandboxOnItsWay, sandboxWord } from "../../kit/models";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
+import { ComputerName } from "./fitted";
 import { useBlobUrl } from "./media";
-import { EndsName, sandboxWord } from "./place";
 import { colorStyle, colored, useManagerColor } from "./theme";
 
 /** A picture filling its square, fetched once and cached; nothing while it loads or when it cannot be shown. */
@@ -86,7 +86,7 @@ const SANDBOX_TITLE: Record<SandboxState, string> = {
   running: "runs in this project's sandbox",
   stopped: "its sandbox is stopped: resuming the conversation starts it",
   unreachable: "its sandbox is out of reach: the state shown is the last one reported, and it takes no input until the sandbox is back",
-  unavailable: "the container runtime cannot be used",
+  unavailable: "its computer can't run it now: it takes no input until it runs again",
   updating: "its sandbox is being updated to Vendetta's new version: it takes input again once it runs",
   starting: "its sandbox is starting: it takes input once it runs",
 };
@@ -99,17 +99,18 @@ export function WorkerGlyph({ icon, size = 12 }: { icon: string; size?: number }
   return Glyph ? <Glyph size={size} aria-hidden /> : <span className="worker-glyph__emoji" style={{ fontSize: size }} aria-hidden>{icon}</span>;
 }
 
-/** A project's sandbox: a box, its state in a word when it is not running, and the host it is on, where that is not its computer. */
-export function SandboxMark({ sandbox, className }: { sandbox: AgentSandbox; className?: string }) {
+/** A project's sandbox: a box, its state in a word when it is not running, and the host it is on, where that is not its
+    computer and nothing beneath (`named`) says so already. */
+export function SandboxMark({ sandbox, named, className }: { sandbox: AgentSandbox; named?: boolean; className?: string }) {
   const word = sandboxWord(sandbox);
   const on = sandbox.host ? ` on ${sandbox.host}` : "";
   return (
-    <span className={cx("sandbox-mark", word && sandbox.state !== "starting" && "is-down", className)} title={`Sandbox ${sandbox.name}${on}: ${sandbox.reason ?? SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${on}${word ? `, ${word}` : ""}`} role="img">
+    <span className={cx("sandbox-mark", word && !sandboxOnItsWay(sandbox) && "is-down", className)} title={`Sandbox ${sandbox.name}${on}: ${sandbox.reason ?? SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${on}${word ? `, ${word}` : ""}`} role="img">
       <Container size={12} aria-hidden />
       {word}
-      {sandbox.host && (
+      {sandbox.host && !named && (
         <span className="sandbox-mark__on">
-          on <EndsName name={sandbox.host} />
+          on <ComputerName name={sandbox.host} />
         </span>
       )}
     </span>

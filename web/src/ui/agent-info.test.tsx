@@ -140,13 +140,13 @@ test("with its sandbox stopped, neither the title nor the window says it works",
   expect(document.querySelector(".chat__title")).toHaveClass("is-dimmed");
 });
 
-test("ended, the window says a message starts it again and when it was last active, its sandbox down or not", async () => {
+test("ended, the window says a message starts it again, its stopped sandbox with it, and when it was last active", async () => {
   const { user } = await openApp("#/topic/t9");
   await mock("/state?topic=t9&state=exited");
   await mock("/sandbox?name=groceries&state=stopped");
   await waitFor(() => expect(headGlyph()).toBe("Ended"));
   await openAbout(user, "Pantry sync");
-  expect(document.querySelector(".about__state strong")).toHaveTextContent(/^Ended, a message starts it again$/);
+  expect(document.querySelector(".about__state strong")).toHaveTextContent(/^groceries is stopped, a message starts it again$/);
   expect(document.querySelector(".about__since")).toHaveTextContent(/^last active /);
 });
 

@@ -5,7 +5,6 @@ import { type StripLine, stripLine } from "../../kit/lists";
 import { type AgentState, type Topic, currentTool, elapsedText, unreachableWorker } from "../../kit/models";
 import { teamStates } from "../../kit/teams";
 import { store, useApp } from "../../model/store";
-import { sandboxWord } from "../common";
 import { useMinute } from "../minute";
 
 /**
@@ -37,14 +36,14 @@ export function useStrip(topic: string | undefined, { doing = false, inChat = fa
   const minute = useMinute();
   if (!info) return null;
   const call = doing ? currentTool(info)?.call : undefined;
-  const sandbox = info.sandbox && info.sandbox.state !== "running" ? info.sandbox : undefined;
   return stripLine({
     state: info.start ? "starting" : info.state,
     asked,
     sharer: info.shared?.by,
     away,
-    sandbox: sandbox?.name,
-    sandboxDown: sandboxWord(sandbox),
+    sandbox: info.sandbox?.name,
+    sandboxState: info.sandbox?.state,
+    sandboxReason: info.sandbox?.reason,
     step,
     call: call && !call.done ? { name: call.name, detail: call.detail } : undefined,
     team: team ? (team.split(",") as AgentState[]) : undefined,

@@ -105,6 +105,8 @@ export function ProjectHeader({ section, summary, collapsed, focus, pinned, onNe
   const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent, section.group);
   const current = useApp((s) => s.route.kind === "project" && s.route.project === section.title);
   const follow = useApp((s) => s.followProjects);
+  // A row beneath that says which host its sandbox is on says it for the heading; one put away or ended and read is only its title.
+  const named = useApp((s) => !collapsed && section.topics.some((t) => !!t.sandbox?.host && !t.settled && (t.state !== "exited" || chat.unread(s.state, t.id) > 0)));
   const flip = () => (follow ? store.setProjectOpen(section.id, collapsed, focus) : store.toggleProject(section.id));
   return (
     <div className={cx("project", current && "is-current")} data-project={section.title} onContextMenu={menu.fromContext}>
@@ -134,7 +136,7 @@ export function ProjectHeader({ section, summary, collapsed, focus, pinned, onNe
         <ProjectName title={section.title} group={section.group} className="project__name" />
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
-        {section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} className="project__sandbox" />}
+        {section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} named={named} className="project__sandbox" />}
         <StateCounts summary={summary} className="project__counts" collapsed={collapsed} />
       </button>
       <ProjectLinks project={section.title} />

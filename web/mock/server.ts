@@ -24,7 +24,7 @@ import { type J, newId, sockets } from "./base";
 import { hostsWorld } from "./hosts";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { fleetChats, fleetWorkers, hostAway, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
+import { fleetChats, fleetWorkers, hostAway, hostMade, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
@@ -242,8 +242,8 @@ if (process.env.MOCK_RUN) {
   const { id: _id, ...rest } = reply;
   add(rest);
 }
-// MOCK_HOSTS=1 (or `long`) serves the world of sandboxes on other computers (mock/hosts.ts).
-if (process.env.MOCK_HOSTS) hostsWorld(process.env.MOCK_HOSTS === "long");
+// MOCK_HOSTS=1 (or `long`, `alone`) serves the world of sandboxes on other computers (mock/hosts.ts).
+if (process.env.MOCK_HOSTS) hostsWorld(process.env.MOCK_HOSTS);
 if (process.env.MOCK_WORLD) {
   const arrange = (await import(resolve(process.env.MOCK_WORLD))).default;
   await arrange({ custom, world: await import("./world"), engine: await import("./engine"), questions: await import("./questions"), media: await import("./media"), subs: await import("./subs"), diff: await import("./diff"), base: await import("./base"), load: (name: string) => import(`./${name}.ts`) });
@@ -334,9 +334,13 @@ const served = Bun.serve({
       return new Response("fleet-places");
     }
     if (url.pathname === "/host-away") {
-      // A host sandboxes could be made on does not answer.
+      // A host sandboxes could be made on doesn't answer.
       hostAway(url.searchParams.get("host") ?? "");
       return new Response("host-away");
+    }
+    if (url.pathname === "/host-made") {
+      hostMade(url.searchParams.get("host") ?? "", url.searchParams.get("worker") ?? "");
+      return new Response("host-made");
     }
     if (url.pathname === "/checkouts") {
       // Some of vendetta's chats work in its worktree: the next snapshot says so.

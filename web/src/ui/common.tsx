@@ -3,7 +3,8 @@ export { Button, Empty, Logo, Segmented, SkeletonRows, Spinner, Stepper, Switch,
 export { type Confirmation, ConfirmDialog, Dialog, Menu, type MenuItem, separator, useMenu } from "./common/dialogs";
 export { CodeLine, FilePath } from "./common/files";
 export { useBlobUrl } from "./common/media";
-export { EndsName, PlaceLine, entryPlace, sandboxWord, usePlace } from "./common/place";
+export { ComputerName, Fitted } from "./common/fitted";
+export { PlaceLine, entryPlace, usePlace } from "./common/place";
 export {
   BigNumerals,
   QuietLine,

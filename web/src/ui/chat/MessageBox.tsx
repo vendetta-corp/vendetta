@@ -237,6 +237,7 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
         ) : (
           <div className="strip">{line}</div>
         ))}
+      {said?.why && <p className="strip__why">{said.why}</p>}
       {newest && !shown && <QueuedMessages {...waiting} away={away} cards={[newest]} />}
       {waiting.ordering && <QueueDialog topic={topic} onClose={() => waiting.setOrdering(false)} />}
     </>

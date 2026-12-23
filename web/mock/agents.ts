@@ -869,7 +869,7 @@ export function handleAgents(ws: any, frame: J) {
       // One made on a host waits for its sandbox first.
       const [box, boxHost] = String(args.place ?? "").split("@");
       if (boxHost) {
-        sandboxes[topicId] = { name: box.split("/").pop()!, state: "starting", host: boxHost, reason: `${boxHost} is pulling its image, 2.1 of 3.4 GB` };
+        sandboxes[topicId] = { name: box.split("/").pop()!, state: "starting", host: boxHost, reason: `${boxHost} is pulling the sandbox's image, 2.1 of 3.4 GB` };
         script.scenario ??= "sandbox";
       }
       if (lead && !lead.manager) join(lead, []);

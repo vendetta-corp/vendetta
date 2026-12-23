@@ -134,9 +134,10 @@ export function sandboxRefusal(topic?: string): { reason: string; message: strin
   const sandbox = topic ? sandboxes[topic] : undefined;
   if (!sandbox || sandbox.state === "running") return undefined;
   if (sandbox.state === "stopped") return { reason: "sandbox_stopped", message: `The sandbox ${sandbox.name} is stopped. Resume the conversation to start it.` };
-  if (sandbox.state === "unreachable") return { reason: "sandbox_unreachable", message: `The sandbox ${sandbox.name} is out of reach; nothing was sent.` };
+  if (sandbox.state === "unreachable") return { reason: "sandbox_unreachable", message: `${sandbox.name} is unreachable: ${sandbox.reason ?? "its link is down"}; nothing was sent.` };
   if (sandbox.state === "updating") return { reason: "sandbox_updating", message: `${sandbox.name} is being updated onto Vendetta's new image; nothing was sent. Try again once it runs.` };
-  return { reason: "sandbox_unavailable", message: "The container runtime cannot be used; nothing was sent." };
+  if (sandbox.state === "starting") return { reason: "sandbox_starting", message: `${sandbox.name} is starting${sandbox.reason ? `: ${sandbox.reason}` : ""}; nothing was sent. Try again once it runs.` };
+  return { reason: "sandbox_unavailable", message: `${sandbox.name} is not running: ${sandbox.reason ?? "the container runtime can't be used"}; nothing was sent.` };
 }
 
 /** Conversations resumed into new chats, by chat. */

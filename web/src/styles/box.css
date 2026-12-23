@@ -70,6 +70,18 @@ button.strip:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Why its sandbox stopped, whole, under what it is at. */
+.strip__why {
+  margin: -6px 0 0;
+  padding: 0 14px 9px 36px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+.strip:has(+ .strip__why) {
+  border-bottom: 0;
+}
 .strip.is-held :is(.strip__icon, .strip__text) {
   color: var(--tone-ask-ink);
 }

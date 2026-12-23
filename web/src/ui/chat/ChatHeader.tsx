@@ -98,7 +98,7 @@ export function ChatHeader({
               <h1>{name}</h1>
             )}
           </div>
-          {info ? <PlaceLine parts={place} provider={provider} className="chat__place" /> : <span className="place chat__place">Vendetta commands</span>}
+          {info ? <PlaceLine parts={place} provider={provider} title className="chat__place" /> : <span className="place chat__place">Vendetta commands</span>}
         </div>
       </div>
       {command === "column" ? (
