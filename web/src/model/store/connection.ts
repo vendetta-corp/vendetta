@@ -356,7 +356,7 @@ export class ConnectionSlice {
       this.openPendingPush();
       this.noteRunning();
     }
-    if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
+    if (this.history && historyMoved(stateBefore, this.state)) this.historySoon();
     for (const event of events) {
       if (this.takeUi(event)) continue;
       if (event.type === "page_state") {

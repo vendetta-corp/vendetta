@@ -95,6 +95,18 @@ final class ListingTests: XCTestCase {
         XCTAssertTrue(Listing(state).historyMoved(since: before))
     }
 
+    /// A sharer who goes out of reach or comes back has it read again, with none of their chats here.
+    func testHistoryMovesWithASharersReach() {
+        func recipes(_ shared: WirePeerState) -> Listing {
+            var state = state()
+            state.groups["peer"] = ProjectGroup(id: "peer", name: "recipes", sharedBy: "Ana", sharedState: shared)
+            return Listing(state)
+        }
+        XCTAssertTrue(recipes(.unreachable).historyMoved(since: recipes(.linked)))
+        XCTAssertTrue(recipes(.linked).historyMoved(since: recipes(.unreachable)))
+        XCTAssertFalse(recipes(.linked).historyMoved(since: recipes(.linked)))
+    }
+
     /// A working agent's tool calls change its chat every few seconds: the
     /// listing holds it as it was, and anything else it shows does not.
     func testAListingHoldsAChatWhoseToolCallsAloneChanged() {

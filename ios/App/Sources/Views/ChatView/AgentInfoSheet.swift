@@ -202,7 +202,8 @@ struct AgentInfoSheet: View {
     // MARK: Where it runs
 
     @ViewBuilder private func place(_ info: Topic) -> some View {
-        let host = feed.place.first { $0.kind == .host }
+        // A sharer out of reach is no host of one's own, with agents to list on it.
+        let host = info.shared?.awaySharer == nil ? feed.place.first { $0.kind == .host } : nil
         let sandbox = feed.place.first { $0.kind == .sandbox }
         let folder = info.checkout.map { $0.cwd ?? $0.path }
         if host != nil || sandbox != nil || info.group != nil || info.checkout != nil {

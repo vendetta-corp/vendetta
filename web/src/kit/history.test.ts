@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type HistoryEntry, historyMoved, historySections, shownEntry, unmutedFirst } from "./support";
+import { type HistoryEntry, historyMoved as moved, historySections, shownEntry, unmutedFirst } from "./support";
+import type { ChatState } from "./chatState";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
@@ -9,6 +10,7 @@ describe("when a held history is read again", () => {
   const ceo = topic("t1", "running");
   const lead = topic("t2", "idle");
   const before = { t1: ceo, t2: lead };
+  const historyMoved = (was: ChatState["topics"], now: ChatState["topics"]) => moved({ topics: was, groups: {} }, { topics: now, groups: {} });
 
   test("a turn's end, a new chat, or one gone moves history", () => {
     expect(historyMoved(before, { ...before, t1: topic("t1", "idle") })).toBe(true);
@@ -20,6 +22,13 @@ describe("when a held history is read again", () => {
     expect(historyMoved(before, before)).toBe(false);
     expect(historyMoved(before, { ...before })).toBe(false);
     expect(historyMoved(before, { ...before, t2: topic("t2", "idle", { title: "Renamed" }) })).toBe(false);
+  });
+
+  test("a sharer who goes out of reach or comes back does, with none of their chats here", () => {
+    const at = (sharedState: "linked" | "unreachable", name = "recipes") => ({ topics: before, groups: { g: { id: "g", name, sharedBy: "Ana", sharedState } } });
+    expect(moved(at("linked"), at("unreachable"))).toBe(true);
+    expect(moved(at("unreachable"), at("linked"))).toBe(true);
+    expect(moved(at("linked"), at("linked", "cooking"))).toBe(false);
   });
 });
 

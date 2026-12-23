@@ -46,10 +46,12 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         RowWords.ask(facts) { placeLine(json: $0) } ?? []
     }
 
-    /// Where a conversation with no chat here ran: its sandbox and its project. A row asks while it draws,
-    /// so each place is worded once.
+    /// Where a conversation with no chat here ran: its sandbox and its project, after its sharer while they
+    /// are out of reach. A row asks while it draws, so each place is worded once.
     @MainActor public static func of(sandbox: WireAgentSandbox?, project: String, shared: WireSharedFrom?) -> [PlacePart] {
         var facts = Facts()
+        facts.host = shared?.awaySharer
+        facts.away = facts.host != nil
         facts.sandbox = sandbox?.name
         facts.sandboxDown = sandbox?.stateLabel
         facts.project = project

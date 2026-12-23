@@ -12,7 +12,7 @@ import VendettaKit
 /// stay as they are. More launch arguments (or MUX_NOT_ADMIN, MUX_PEER,
 /// MUX_REVOKE_AFTER, MUX_PROMPT_AFTER, MUX_NOTE_AFTER), for screens:
 ///   -UITestNotAdmin               the device's person is not the admin
-///   -UITestPeer ana=unreachable   a person's link at launch
+///   -UITestPeer ana=unreachable   a person's link at launch, and after another `=` another name, such as a long one
 ///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
 ///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
 ///   -UITestNoteAfter 4            Ana writes Georgi a note in Grocery list after 4 seconds
@@ -58,9 +58,8 @@ final class MockSharing: @unchecked Sendable {
             ["name": "ana", "display_name": "Ana", "me": false, "state": "linked"],
             ["name": "boris", "display_name": "Boris", "me": false, "state": "unreachable"],
         ]
-        if let peer = MockSharing.option("-UITestPeer", "MUX_PEER"), case let parts = peer.split(separator: "="), parts.count == 2 {
-            setLink(String(parts[0]), String(parts[1]))
-        }
+        let peer = (MockSharing.option("-UITestPeer", "MUX_PEER") ?? "").split(separator: "=").map(String.init)
+        if peer.count > 1 { setLink(peer[0], peer[1]) }
         given = [
             ["id": "s-groceries", "project": "groceries", "person": "ana", "name": "Ana"],
             ["id": "s-garden", "project": "garden", "person": "boris", "name": "Boris"],
@@ -76,6 +75,9 @@ final class MockSharing: @unchecked Sendable {
             ["id": "g-peer-boris-trip", "name": "trip", "shared_by": "Boris", "sandbox": ["name": "trip", "state": "running"]],
             ["id": "g-peer-ana-qa-hello", "name": "qa-hello", "shared_by": "Ana"],
         ]
+        if peer.count > 2 {
+            for index in received.indices where received[index]["person"]?.string == peer[0] { received[index]["by"] = .string(peer[2]) }
+        }
         receivedTopics = [
             ("ts1", "Meal plan", "idle", "g-peer-ana-recipes"), ("ts2", "Shopping list", "running", "g-peer-ana-recipes"),
             ("ts3", "Trip notes", "idle", "g-peer-boris-trip"),
@@ -105,8 +107,9 @@ final class MockSharing: @unchecked Sendable {
         // Each received project says whether its sharer answers, chats or none.
         return [gardenGroup] + receivedGroups.filter { live.contains($0["id"].string ?? "") }.map { group in
             guard case .object(var fields) = group else { return group }
-            let person = received.first { $0["group"]?.string == group["id"].string }?["person"]?.string ?? ""
-            fields["shared_state"] = .string(stateOf(person))
+            let share = received.first { $0["group"]?.string == group["id"].string }
+            fields["shared_by"] = share?["by"]
+            fields["shared_state"] = .string(stateOf(share?["person"]?.string ?? ""))
             return .object(fields)
         }
     }

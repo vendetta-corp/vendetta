@@ -3,8 +3,9 @@
 // Vendetta out of reach; Georgi shares groceries with Ana. Off by default so the other
 // fixtures stay as they are; MOCK_SHARING=1 or `/sharing?on` turns it on (and resets).
 //   /sharing?on | ?off            the world, reset
-//   /sharing/peer?name=ana&state=unreachable|linked
-//                                 a person's link: their projects' groups and chats follow
+//   /sharing/peer?name=ana&state=unreachable|linked[&by=NAME]
+//                                 a person's link: their projects' groups and chats follow;
+//                                 `by` gives them another name, such as a long one
 //   /sharing/revoke?id=r-ana-recipes
 //                                 a sharer ends a share: its chats go (topic_deleted)
 //   /sharing/prompt?topic=t9&text=…
@@ -218,6 +219,7 @@ export function createSharing(d: SharingDeps) {
     for (const share of received.filter((s) => s.person === person)) {
       const group = d.groups.find((g) => g.id === share.group);
       if (!group) continue;
+      group.shared_by = share.by;
       group.shared_state = stateOf(person);
       d.emit({ type: "group", group });
     }
@@ -281,6 +283,7 @@ export function createSharing(d: SharingDeps) {
         const person = people.find((p) => p.name === q("name"));
         if (!person) return new Response("no such person", { status: 404 });
         person.state = q("state") || "linked";
+        if (q("by")) for (const share of received) if (share.person === person.name) share.by = q("by");
         refreshTopics(person.name);
         return new Response(person.state);
       }

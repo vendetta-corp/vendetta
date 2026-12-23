@@ -4,6 +4,7 @@ import { Container } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { type PlaceFacts, type PlacePart, placeLine } from "../../kit/lists";
 import { type SandboxState, type Topic, unreachableWorker } from "../../kit/models";
+import type { SharedFrom } from "../../kit/sharing";
 import type { HistoryEntry } from "../../kit/support";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
@@ -17,10 +18,12 @@ export const SANDBOX_DOWN: Record<Exclude<SandboxState, "running">, string> = {
   updating: "updating",
 };
 
+/** A shared chat runs at its sharer's, named only while they are out of reach: its project says whose it is. */
+const awaySharer = (shared: SharedFrom | undefined): string | undefined => (shared && shared.state !== "linked" ? shared.by : undefined);
+
 /** A chat's line. `without`: what is said elsewhere on the screen, as the project under its own heading. */
 export function usePlace(topic: Topic | undefined, without?: readonly PlacePart["kind"][]): PlacePart[] {
-  // A shared chat runs at its sharer's, named only while they are out of reach: its project says whose it is.
-  const sharer = topic?.shared && topic.shared.state !== "linked" ? topic.shared.by : undefined;
+  const sharer = awaySharer(topic?.shared);
   const away = useApp((s) => !!sharer || (!!topic && !!unreachableWorker(topic, s.endpoints)));
   const host = useApp((s) => sharer ?? s.workerNameOf(topic?.worker));
   const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : undefined));
@@ -42,10 +45,14 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
   }, [topic, host, away, group, manager, without]);
 }
 
-/** A conversation without a chat here: history and the Overview name its project and sandbox, and no host. */
+/** A conversation without a chat here: history and the Overview name its project and sandbox, and no host
+    but a sharer out of reach. */
 export function entryPlace(entry: Pick<HistoryEntry, "project" | "sandbox" | "shared">): PlacePart[] {
   const { sandbox, shared } = entry;
+  const sharer = awaySharer(shared);
   return placeLine({
+    host: sharer,
+    away: !!sharer,
     sandbox: sandbox?.name,
     sandboxDown: sandbox && sandbox.state !== "running" ? SANDBOX_DOWN[sandbox.state] : undefined,
     project: entry.project,

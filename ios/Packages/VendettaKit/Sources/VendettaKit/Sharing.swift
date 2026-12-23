@@ -50,6 +50,8 @@ public struct ChatAccess: Equatable, Sendable {
 extension WireSharedFrom {
     /// "Shared by Georgi".
     public var label: String { "Shared by \(by)" }
+    /// Who shares it, while they are out of reach: a row names them where it names a host that is away.
+    public var awaySharer: String? { state == .linked ? nil : by }
     /// "Georgi's Vendetta is not reachable", while it is not.
     public var stateNote: String? { sharingStateNote(by: by, linked: state == .linked) }
     public var accessibilityLabel: String { sharingAccessibility(by: by, linked: state == .linked) }
@@ -62,4 +64,9 @@ public func sharedWith(_ shares: [WireShareTo]) -> String? {
 
 extension Topic {
     public var access: ChatAccess { ChatAccess(shared) }
+}
+
+extension Sequence where Element == Topic {
+    /// Whether every one of them takes `action`: one that another person shares may leave it to them.
+    public func allow(_ action: String) -> Bool { allSatisfy { $0.access.allows(action) } }
 }

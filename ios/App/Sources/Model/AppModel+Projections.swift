@@ -217,8 +217,10 @@ extension AppModel {
             let state = shownState(topic)
             let team = teamStates(id)
             var place = PlacePart.Facts()
-            place.host = away?.name ?? hostName(topic)
-            place.away = away != nil
+            // A shared chat runs at its sharer's, named only while they are out of reach.
+            let sharer = topic.shared?.awaySharer
+            place.host = sharer ?? away?.name ?? hostName(topic)
+            place.away = sharer != nil || away != nil
             place.sandbox = topic.sandbox?.name
             place.sandboxDown = topic.sandbox?.stateLabel
             let project = topic.group.flatMap { listing.groups[$0] }

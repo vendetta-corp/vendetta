@@ -160,9 +160,11 @@ public struct Listing: Equatable, Sendable {
     /// Whether a chat appeared, went, or changed state since `earlier`: a
     /// turn's start or end, a question, an exit. History orders and dates its
     /// conversations by that activity, and the app hears of it only through
-    /// chat events, so a history held is read again.
+    /// chat events, so a history held is read again. So it is when a sharer goes
+    /// out of reach or comes back: their ended conversations say so.
     public func historyMoved(since earlier: Listing) -> Bool {
         topics.count != earlier.topics.count
+            || groups.contains { id, group in earlier.groups[id]?.sharedState != group.sharedState }
             || topics.contains { id, topic in earlier.topics[id]?.state != topic.state }
     }
 
