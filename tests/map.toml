@@ -1537,6 +1537,14 @@ needs = "bwrap and sshd"
 note = "An SSH host's sandbox logic on the fake provisioner, behind an owned sshd: no image copy."
 
 [[test]]
+run = "python3 tests/sandbox_clone_safety.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/clone.rs", "crates/people/src/people/sandboxes/clone/**", "crates/people/src/people/sandboxes/container.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_clone_safety.py"]
+before = ["itest"]
+needs = "bwrap and sshd"
+note = "The clone of a sandbox that mounts nothing, while calls to its host fail: never made over, never purged unread, each cut-off step finished by the next command. The CLI alone, no worker."
+
+[[test]]
 run = "python3 tests/attach_pane_install.py"
 tier = "nightly"
 paths = ["crates/people/src/people/sandboxes/attach.rs", "src/worker/notifications.rs", "tests/attach_pane_install.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]

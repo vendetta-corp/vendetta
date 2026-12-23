@@ -365,7 +365,7 @@ title = "^backend-.*"                # regex matched against the agent's title
   Turn the bot's privacy mode off in BotFather (`/setprivacy` → Disable), then remove and
   re-add it to the group: with privacy on, Telegram may withhold `@bot` mentions. The
   plugin still acts only on mentions and replies from listed users. Only replies to turns started from the group are posted back to the
-  group (a prompt you send while a group turn is still running may be answered there too).
+  group.
 - **Waiting and failures.** While the agent is working, waiting on you or a usage limit's
   reset, or on another group turn, a message waits, marked 👀, and goes once the agent is
   free, oldest first, one turn at a time; up to 20 wait per group, in memory only, so a
@@ -373,7 +373,13 @@ title = "^backend-.*"                # regex matched against the agent's title
   to its agent gets a short reply asking to send it again; a crash, or Telegram not answering,
   leaves out that reply. The group never sees why a message waits or fails: a message no agent
   took gets 👎 (🤷 when delivery is uncertain), and the reason (delivery failed, binding
-  conflicting, ambiguous, or matching no agent) comes to you as an alert. Questions and
+  conflicting, ambiguous, or matching no agent) comes to you as an alert. You also get one when an
+  answer may not have reached the group: it also answered a prompt of yours, the agent stopped at a
+  usage limit or an error, it exited, it or its transcript could not be reached, or Telegram may
+  not have posted it. That is decided ten minutes after the agent stops, or after 30 seconds when
+  only this keeps another message waiting; an answer that comes before then is posted, after a
+  restart of the agent too. A message you ended yourself, by interrupting its turn, or by
+  clearing or deleting its conversation, brings no alert. Questions and
   approvals reach you as usual and are not announced in the group.
 - **Fleet lease.** On a fleet with a [coordinator](/running/coordinator/#jobs-that-run-once),
   `vendetta-telegram-group` runs under a single-worker lease (`telegram-group`) so only
@@ -392,10 +398,12 @@ title = "^backend-.*"                # regex matched against the agent's title
   document while mentioning `@bot`) can include photos, image documents, documents
   (PDF, DOCX, XLSX, etc.), videos, audio, voice notes, and multi-item albums
   (`media_group_id`), downloaded through `getFile` into the private 24-hour expiring media
-  store and handed to the agent by private local path. When the agent's final reply links
-  local images, videos, audio, or files in Markdown, they are sent back to the group
+  store and handed to the agent by private local path. The images in the agent's final reply,
+  and the local images, videos, audio, or files it links in Markdown, are sent back to the group
   (`sendPhoto`, `sendMediaGroup`, `sendVideo`, `sendAudio`, or `sendDocument`) in the same
-  forum topic, replying to the asker's message.
+  forum topic, replying to the asker's message. A tool's screenshots are not. An agent on another
+  computer sends its images only, and a sandboxed one no images or files: a note in the group
+  says what was left out.
 - **Sandboxing.** Because whitelisted group members can prompt the bound agent, run
   shared agents inside a [sandbox](/running/sandboxes/) project whenever other people are
   listed in `allowed_user_ids`.
