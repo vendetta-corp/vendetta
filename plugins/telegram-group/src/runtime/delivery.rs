@@ -2,27 +2,25 @@
 
 use super::{
     GroupTurn, PendingSend, RPC_TIMEOUT, WorkerClient,
-    outbound::{enqueue_chunks, enqueue_reply_media},
-    turns::agent_is_busy_or_waiting,
+    outbound::{Files, enqueue_chunks, enqueue_reply_media},
+    turns::{OpenTurns, agent_is_busy_or_waiting},
     worker_request,
 };
 use crate::{
     resolve::{BindingStatus, ResolvedBindings, TargetAgent},
     state::ListedBefore,
     state::PromptBefore,
+    telegram_io::ReplyTarget,
 };
 use anyhow::Result;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use vendetta_protocol::{
     AgentInfo,
     rpc::{
-        conversation::{
-            AgentMessage, HistoryMessage, ReadAgentHistory, ReadAgentMessages, ReadFinal,
-        },
+        conversation::{AgentMessage, HistoryMessage, ReadAgentHistory, ReadAgentMessages},
         plugins::{Delivery as PromptDelivery, ListPrompts, PromptState},
     },
 };
@@ -88,7 +86,7 @@ pub(super) fn sync_baselines(
 pub(super) struct DeliveryState<'a> {
     pub(super) outbound_queue: &'a mut VecDeque<PendingSend>,
     pub(super) cursors: &'a mut HashMap<String, String>,
-    pub(super) active_turns: &'a mut HashMap<String, GroupTurn>,
+    pub(super) active_turns: &'a mut OpenTurns,
 }
 
 pub(super) struct ReplyFilter<'a> {
@@ -99,10 +97,10 @@ pub(super) struct ReplyFilter<'a> {
 pub(super) struct ConversationTarget<'a> {
     pub(super) key: &'a str,
     pub(super) agent_id: &'a str,
-    pub(super) agent_cwd: &'a Path,
-    pub(super) is_sandboxed: bool,
+    pub(super) files: Files<'a>,
     pub(super) is_busy_or_waiting: bool,
-    pub(super) is_conflicted: bool,
+    /// Conflicted, or no binding's any more: nothing of it is posted.
+    pub(super) is_unbound: bool,
 }
 
 pub(super) fn deliver_new_replies(
@@ -118,69 +116,44 @@ pub(super) fn deliver_new_replies(
 
     for status in &resolved.per_binding {
         heartbeat.beat();
-        match status {
-            BindingStatus::Exact(TargetAgent::Live(agent)) => {
-                if !filter.resync && !filter.transcript_processes.contains(&agent.process_key) {
-                    continue;
-                }
-                let key = &agent.conversation_key;
-                if key.is_empty() {
-                    eprintln!(
-                        "vendetta-telegram-group: skipping transcript event for agent {} (process {}): empty conversation_key",
-                        agent.id, agent.process_key
-                    );
-                    continue;
-                }
-                if !processed_keys.insert(key.clone()) {
-                    continue;
-                }
-                // A turn waiting to read again does so on its own schedule.
-                if state
-                    .active_turns
-                    .get(key)
-                    .and_then(|turn| turn.read_deferred_at)
-                    .is_some_and(|at| at.elapsed() < read_retry)
-                {
-                    continue;
-                }
-                deliver_for_conversation(
-                    feed,
-                    state,
-                    ConversationTarget {
-                        key,
-                        agent_id: &agent.id,
-                        agent_cwd: Path::new(&agent.cwd),
-                        is_sandboxed: agent.sandbox.is_some(),
-                        is_busy_or_waiting: agent_is_busy_or_waiting(agent),
-                        is_conflicted: resolved.conflicted_keys.contains(key),
-                    },
-                    heartbeat,
-                );
-            }
-            BindingStatus::Exact(TargetAgent::History(entry)) if filter.resync => {
-                let key = &entry.conversation_key;
-                if key.is_empty()
-                    || !state.active_turns.contains_key(key)
-                    || !processed_keys.insert(key.clone())
-                {
-                    continue;
-                }
-                deliver_for_conversation(
-                    feed,
-                    state,
-                    ConversationTarget {
-                        key,
-                        agent_id: &entry.id,
-                        agent_cwd: Path::new(&entry.entry.cwd),
-                        is_sandboxed: entry.sandbox.is_some(),
-                        is_busy_or_waiting: false,
-                        is_conflicted: resolved.conflicted_keys.contains(key),
-                    },
-                    heartbeat,
-                );
-            }
-            _ => {}
+        let BindingStatus::Exact(TargetAgent::Live(agent)) = status else {
+            continue;
+        };
+        if !filter.resync && !filter.transcript_processes.contains(&agent.process_key) {
+            continue;
         }
+        let key = &agent.conversation_key;
+        if key.is_empty() {
+            eprintln!(
+                "vendetta-telegram-group: skipping transcript event for agent {} (process {}): empty conversation_key",
+                agent.id, agent.process_key
+            );
+            continue;
+        }
+        if !processed_keys.insert(key.clone()) {
+            continue;
+        }
+        // A transcript that can't be read while its agent writes is not read at each record.
+        if agent_is_busy_or_waiting(agent)
+            && state
+                .active_turns
+                .get(key)
+                .is_some_and(|turn| !turn.read_due(read_retry))
+        {
+            continue;
+        }
+        deliver_for_conversation(
+            feed,
+            state,
+            ConversationTarget {
+                key,
+                agent_id: &agent.id,
+                files: Files::of_agent(agent),
+                is_busy_or_waiting: agent_is_busy_or_waiting(agent),
+                is_unbound: resolved.conflicted_keys.contains(key),
+            },
+            heartbeat,
+        );
     }
 
     for agent in agents {
@@ -201,16 +174,18 @@ pub(super) fn deliver_new_replies(
             ConversationTarget {
                 key,
                 agent_id: &agent.id,
-                agent_cwd: Path::new(&agent.cwd),
-                is_sandboxed: agent.sandbox.is_some(),
+                files: Files::of_agent(agent),
                 is_busy_or_waiting: agent_is_busy_or_waiting(agent),
-                is_conflicted: true,
+                is_unbound: true,
             },
             heartbeat,
         );
     }
 }
 
+/// Reads what `target` wrote since its cursor and posts what of it answers the group's request.
+/// The request ends here once its answer is posted, or won't be, or the transcript shows there is
+/// none; otherwise it stays open.
 pub(super) fn deliver_for_conversation(
     feed: &dyn WorkerClient,
     state: &mut DeliveryState<'_>,
@@ -225,16 +200,25 @@ pub(super) fn deliver_for_conversation(
     let ConversationTarget {
         key,
         agent_id,
-        agent_cwd,
-        is_sandboxed,
+        files,
         is_busy_or_waiting,
-        is_conflicted,
+        is_unbound,
     } = target;
+    if let Some(turn) = active_turns.get_mut(key) {
+        // Its message has not reached the agent: what the transcript has now answers another. It
+        // is read, and told apart, once the message is sent.
+        if !turn.submitted {
+            return;
+        }
+        turn.reading();
+    }
     let Some(mut cursor) = cursors.get(key).cloned() else {
         eprintln!("vendetta-telegram-group: skipping reply delivery for {key}: no baseline cursor");
         return;
     };
     let mut collected = Vec::new();
+    let mut local_root = None;
+    let mut held_until_ms = None;
     for _ in 0..MAX_TRANSCRIPT_PAGES {
         heartbeat.beat();
         let resp = match worker_request(
@@ -243,20 +227,22 @@ pub(super) fn deliver_for_conversation(
                 id: agent_id.to_owned(),
                 cursor: Some(cursor.clone()),
                 since_start: false,
-                load_images: false,
+                // Another computer's worker reads the images its agent names.
+                load_images: matches!(files, Files::Away),
             },
             RPC_TIMEOUT,
         ) {
-            Ok(resp) => resp,
+            Ok(resp) if resp.supported => resp,
+            Ok(_) => return,
             Err(err) => {
+                // From the same place again.
                 eprintln!("vendetta-telegram-group: read_agent_messages error: {err:#}");
-                break;
+                return;
             }
         };
-        if !resp.supported {
-            break;
-        }
         cursor = resp.cursor;
+        local_root = resp.local_root;
+        held_until_ms = resp.held_until_ms;
         if resp.reset {
             // Cursor reset to transcript end; do not replay old entries.
             eprintln!(
@@ -269,122 +255,98 @@ pub(super) fn deliver_for_conversation(
             break;
         }
     }
-    if is_conflicted {
+
+    // Only post replies when the turn was started from a Telegram group.
+    let Some(turn) = active_turns.get_mut(key) else {
         cursors.insert(key.to_owned(), cursor);
-        if !collected.is_empty() || active_turns.contains_key(key) {
+        if !collected.is_empty() {
             eprintln!(
-                "vendetta-telegram-group: dropping {} reply message(s) for {key}: group binding is conflicted",
+                "vendetta-telegram-group: skipping {} reply message(s) for {key}: no active group turn",
                 collected.len()
             );
         }
-        active_turns.remove(key);
         return;
-    }
-
-    // Replies past a later prompt answer that prompt, not the group. Until the transcript says
-    // which these are, they stay unread and the turn reads them again.
-    let group_replies = match active_turns.get_mut(key) {
-        Some(turn) if !collected.is_empty() && !turn.prompt_hashes.is_empty() => {
-            // Only final replies name a place in history; a tool's images don't.
-            let finals: Vec<String> = reply_anchors_of(&collected)
-                .into_iter()
-                .filter_map(|(anchor, is_final)| is_final.then_some(anchor))
-                .collect();
-            match group_replies(feed, key, agent_id, turn, &finals, heartbeat) {
-                GroupReplies::Unknown => {
-                    turn.read_deferred_at = Some(Instant::now());
-                    return;
-                }
-                GroupReplies::Known { only, earlier } => Some((only, earlier)),
-            }
-        }
-        _ => None,
     };
-    // Always advance the cursor so non-group owner turns or conflicted-period
-    // messages do not sit unread.
-    cursors.insert(key.to_owned(), cursor);
-
-    if collected.is_empty() {
+    turn.held_until_ms = held_until_ms;
+    if collected.is_empty() && (is_busy_or_waiting || turn.replied) {
+        cursors.insert(key.to_owned(), cursor);
+        turn.unsettled = None;
+        if !is_busy_or_waiting {
+            active_turns.settle(key);
+        }
         return;
     }
 
-    // Only enqueue/send replies when the turn was started from a Telegram group.
-    let Some(turn) = active_turns.get_mut(key) else {
+    // Only the final replies the transcript shows between the group's prompt and the next are the
+    // group's. Until it can say which these are, they stay unread and the turn reads them again.
+    let records = final_records(&collected);
+    let finals: HashSet<&String> = records.iter().flatten().collect();
+    let Some(replies) = group_replies(feed, key, agent_id, turn, &finals, heartbeat) else {
+        return;
+    };
+    let read = collected.len();
+    let ours: Vec<AgentMessage> = collected
+        .into_iter()
+        .zip(&records)
+        .filter(|(_, record)| record.as_ref().is_some_and(|id| replies.group.contains(id)))
+        .map(|(message, _)| message)
+        .collect();
+    if ours.len() < read {
         eprintln!(
-            "vendetta-telegram-group: skipping {} reply message(s) for {key}: no active group turn",
-            collected.len()
+            "vendetta-telegram-group: not posting {} message(s) for {key}: they are no answer to the group's prompt",
+            read - ours.len()
         );
-        return;
-    };
+    }
+    cursors.insert(key.to_owned(), cursor);
+    let unsettled = turn.unsettled.take();
 
-    turn.read_deferred_at = None;
-    let anchors = reply_anchors_of(&collected);
-    let mut held_back = 0;
-    for (msg, (anchor, _)) in collected.into_iter().zip(anchors) {
+    let mut lost = is_unbound && !ours.is_empty();
+    for message in ours.iter().filter(|_| !is_unbound) {
         heartbeat.beat();
-        if let Some((only, earlier)) = &group_replies
-            && (earlier.contains(&anchor)
-                || only.as_ref().is_some_and(|only| !only.contains(&anchor)))
-        {
-            held_back += 1;
-            continue;
-        }
-        let msg_id = msg.id;
-        let mut body = msg.text;
-        if body.trim().is_empty()
-            && let Some(reference) = msg.final_reference
-            && let Ok(full) = worker_request(feed, &ReadFinal { reference }, RPC_TIMEOUT)
-        {
-            body = full.text;
-        }
-        if body.trim().is_empty() {
-            eprintln!("vendetta-telegram-group: skipping empty reply message {msg_id} for {key}");
-            continue;
-        }
-        let reply_anchor = turn.reply_to_message_id;
-        let chunks = render_markdown_default(&body);
-        let mut sent_any = false;
-        if chunks.iter().any(|c| !c.text.trim().is_empty()) {
+        let to = ReplyTarget {
+            chat_id: turn.chat_id,
+            thread_id: turn.thread_id,
+            reply_to_message_id: turn.reply_to_message_id,
+        };
+        let chunks = render_markdown_default(&message.text);
+        let has_chunks = chunks.iter().any(|chunk| !chunk.text.trim().is_empty());
+        if has_chunks {
             enqueue_chunks(
                 outbound_queue,
-                turn.chat_id,
-                turn.thread_id,
-                reply_anchor,
+                to.chat_id,
+                to.thread_id,
+                to.reply_to_message_id,
                 chunks,
             );
+        }
+        let has_media =
+            enqueue_reply_media(outbound_queue, to, message, files, local_root.as_deref());
+        if has_chunks || has_media {
             turn.reply_to_message_id = None;
             turn.replied = true;
-            sent_any = true;
-        }
-        if enqueue_reply_media(
-            outbound_queue,
-            turn.chat_id,
-            turn.thread_id,
-            reply_anchor,
-            &body,
-            agent_cwd,
-            is_sandboxed,
-        ) {
-            turn.reply_to_message_id = None;
-            turn.replied = true;
-            sent_any = true;
-        }
-        if !sent_any {
-            eprintln!(
-                "vendetta-telegram-group: skipping reply message {msg_id} for {key}: rendered to empty text and no media"
-            );
+        } else {
+            lost = true;
         }
     }
 
-    if held_back > 0 {
-        eprintln!(
-            "vendetta-telegram-group: not posting {held_back} reply message(s) for {key}: they answer another prompt"
-        );
-    }
-    // A prompt after the group's ends its turn, as a finished reply does.
-    let later_prompt = group_replies.is_some_and(|(only, _)| only.is_some());
-    if later_prompt || !is_busy_or_waiting && turn.replied {
-        active_turns.remove(key);
+    if lost {
+        active_turns.give_up(key);
+    } else if turn.replied {
+        // Without a later prompt, the next read finds it done, or still writing.
+        if replies.followed {
+            active_turns.settle(key);
+        }
+    } else {
+        match replies.first {
+            // One step can be stopped, and the agent work on, until something else follows.
+            Some(First::Interrupt { last }) if !(last && is_busy_or_waiting) => {
+                active_turns.settle(key);
+            }
+            Some(First::Another) => active_turns.give_up(key),
+            // Shown, yet the read went past it: a cursor reset skipped it.
+            Some(First::Group) if replies.passed => active_turns.give_up(key),
+            _ => turn.unsettled = unsettled,
+        }
     }
 }
 
@@ -401,17 +363,27 @@ pub(super) fn prompt_hashes(prompt: &str) -> Vec<String> {
     hashes
 }
 
-/// Which replies a group turn's transcript gives the group.
-enum GroupReplies {
-    Known {
-        /// With a prompt after the group's, the anchors of the replies between the two, the
-        /// only ones that are the group's; none while nothing follows it.
-        only: Option<HashSet<String>>,
-        /// Anchors of replies to prompts before the group's.
-        earlier: HashSet<String>,
-    },
-    /// The transcript can't say yet: unreadable, or the group's prompt not in it.
-    Unknown,
+/// Which replies a group turn's transcript gives the group, by their records.
+struct GroupReplies {
+    /// The replies to the group's prompt alone, up to the next.
+    group: HashSet<String>,
+    /// A prompt came after the group's.
+    followed: bool,
+    /// The read brought a reply to a later prompt.
+    passed: bool,
+    first: Option<First>,
+}
+
+/// What the transcript shows first after the group's prompt, other prompts and errors aside.
+#[derive(Clone, Copy)]
+enum First {
+    /// A reply to it.
+    Group,
+    /// A reply to another prompt, which may answer the group's too, or the owner stopping one
+    /// given once the group's turn was over.
+    Another,
+    /// The owner stopping the agent at work on it: the `last` thing shown?
+    Interrupt { last: bool },
 }
 
 /// History entries read first; a group prompt further back reads the most there are.
@@ -421,11 +393,11 @@ fn is_prompt(entry: &HistoryMessage) -> bool {
     entry.owner && !entry.response && !entry.thinking
 }
 
-fn reply_anchors(entries: &[HistoryMessage]) -> HashSet<String> {
+fn records_of(entries: &[HistoryMessage]) -> HashSet<String> {
     entries
         .iter()
-        .filter(|entry| !entry.owner && !entry.response)
-        .filter_map(|entry| entry.anchor.clone())
+        .filter(|entry| !entry.error)
+        .filter_map(|entry| entry.record.clone())
         .collect()
 }
 
@@ -530,60 +502,47 @@ fn listed_around(
     Ok((copies, later))
 }
 
-/// Each collected message's reply anchor, and whether it is a final reply. A reply too long
-/// for one read comes in pieces: they share the anchor of their whole text.
-fn reply_anchors_of(collected: &[AgentMessage]) -> Vec<(String, bool)> {
-    let record = |msg: &AgentMessage| {
-        let rest = msg.id.strip_prefix("vendetta-part:")?;
-        rest.rsplit_once(':').map(|(record, _)| record.to_owned())
+/// The record of the final reply each collected message is, or is a piece of: one too long for
+/// one read comes in several, and only the last names it. None for a tool's images, an error, or
+/// a note of the harness.
+fn final_records(collected: &[AgentMessage]) -> Vec<Option<String>> {
+    let part = |message: &AgentMessage| {
+        let rest = message.id.strip_prefix("vendetta-part:")?;
+        rest.rsplit_once(':').map(|(whole, _)| whole.to_owned())
     };
-    let mut anchors = Vec::with_capacity(collected.len());
-    let mut at = 0;
-    while at < collected.len() {
-        let Some(id) = record(&collected[at]) else {
-            let msg = &collected[at];
-            anchors.push((
-                vendetta_protocol::reference::reply_anchor(&msg.text),
-                msg.final_reference.is_some(),
-            ));
-            at += 1;
-            continue;
-        };
-        let pieces = collected[at..]
+    let record = |at: usize| {
+        let whole = part(&collected[at]);
+        let last = collected[at..]
             .iter()
-            .take_while(|msg| record(msg).as_deref() == Some(id.as_str()))
-            .count();
-        let whole: String = collected[at..at + pieces]
-            .iter()
-            .map(|msg| msg.text.as_str())
-            .collect();
-        let is_final = collected[at + pieces - 1].final_reference.is_some();
-        let anchor = vendetta_protocol::reference::reply_anchor(&whole);
-        anchors.extend(std::iter::repeat_n((anchor, is_final), pieces));
-        at += pieces;
-    }
-    anchors
+            .take_while(|message| whole.is_some() && part(message) == whole)
+            .last()
+            .unwrap_or(&collected[at]);
+        let reference = last.final_reference.as_ref().filter(|_| !last.error)?;
+        Some(reference.record_id.clone())
+    };
+    (0..collected.len()).map(record).collect()
 }
 
 /// What the transcript says of the replies to the group's prompt: the first prompt with one of
 /// its hashes after the prompt before it (by the turn's start when that isn't known), up to the
-/// next prompt of any kind. `collected` are the anchors about to be posted: one the first read
-/// doesn't place reads the most there are.
+/// next prompt of any kind. `finals` are the records of the replies read: one the first read
+/// doesn't place reads the most there are. None while the transcript can't say: unreadable, or the
+/// group's prompt not in it.
 fn group_replies(
     feed: &dyn WorkerClient,
     key: &str,
     agent_id: &str,
     turn: &GroupTurn,
-    collected: &[String],
+    finals: &HashSet<&String>,
     heartbeat: &Heartbeat,
-) -> GroupReplies {
+) -> Option<GroupReplies> {
     // Who sent what, in the order the worker took them: prompts sent after the group's, and
     // ones with its words sent between the read before it and it.
     let (copies_before, mut later_hashes) = match listed_around(feed, key, turn) {
         Ok(around) => around,
         Err(err) => {
             eprintln!("vendetta-telegram-group: prompts error: {err:#}");
-            return GroupReplies::Unknown;
+            return None;
         }
     };
     let ours = |entry: &HistoryMessage| turn.prompt_hashes.contains(&shown_hash(entry));
@@ -605,14 +564,11 @@ fn group_replies(
             Ok(history) => history,
             Err(err) => {
                 eprintln!("vendetta-telegram-group: read_agent_history error: {err:#}");
-                return GroupReplies::Unknown;
+                return None;
             }
         };
         if !history.supported {
-            return GroupReplies::Known {
-                only: None,
-                earlier: HashSet::new(),
-            };
+            return None;
         }
         let entries = &history.messages;
         let whole = entries.len() < limit;
@@ -661,37 +617,58 @@ fn group_replies(
                 eprintln!(
                     "vendetta-telegram-group: a prompt sent after the group's is not yet in {agent_id}'s transcript"
                 );
-                return GroupReplies::Unknown;
+                return None;
             }
             continue;
         }
-        let group = reply_anchors(&after[..end.unwrap_or(after.len())]);
-        let earlier: HashSet<String> = reply_anchors(&entries[..start])
-            .difference(&group)
-            .cloned()
-            .collect();
-        let later = end.map_or_else(HashSet::new, |end| reply_anchors(&after[end..]));
-        let placed = |anchor: &String| {
-            group.contains(anchor) || earlier.contains(anchor) || later.contains(anchor)
-        };
-        if !whole && !last && !collected.iter().all(placed) {
+        let shown = records_of(entries);
+        if !whole && !last && !finals.iter().all(|record| shown.contains(*record)) {
             continue;
         }
-        return GroupReplies::Known {
-            only: end.map(|_| group),
-            earlier,
-        };
+        let (group, later) = after.split_at(end.unwrap_or(after.len()));
+        let later = records_of(later);
+        // Given into a turn of another prompt's: what comes next may answer that one.
+        let joined = entries[start].joined;
+        let stopped = turn.stopped || group.iter().any(|entry| entry.error);
+        let first = after.iter().enumerate().find_map(|(at, entry)| {
+            let is_later = end.is_some_and(|end| at > end);
+            if entry.interrupted && !(is_later && stopped) {
+                Some(First::Interrupt {
+                    last: at + 1 == after.len(),
+                })
+            } else if entry.interrupted {
+                Some(First::Another)
+            } else if entry.owner || entry.response || entry.error {
+                None
+            } else if is_later || joined {
+                Some(First::Another)
+            } else {
+                Some(First::Group)
+            }
+        });
+        return Some(GroupReplies {
+            group: if joined {
+                HashSet::new()
+            } else {
+                records_of(group)
+            },
+            followed: end.is_some(),
+            passed: finals.iter().any(|record| later.contains(*record)),
+            first,
+        });
     }
     if another_since {
         // Another prompt came since the group's was sent, and the group's isn't to be found.
-        GroupReplies::Known {
-            only: Some(HashSet::new()),
-            earlier: HashSet::new(),
-        }
+        Some(GroupReplies {
+            group: HashSet::new(),
+            followed: true,
+            passed: false,
+            first: Some(First::Another),
+        })
     } else {
         eprintln!(
             "vendetta-telegram-group: the group's prompt is not yet in {agent_id}'s transcript"
         );
-        GroupReplies::Unknown
+        None
     }
 }
