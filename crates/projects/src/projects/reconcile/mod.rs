@@ -435,7 +435,7 @@ impl Reconciler {
         if self.live.is_some() {
             self.agents(&trust, heartbeat)?;
         }
-        self.tell_sandboxes(heartbeat);
+        self.tell_sandboxes();
         self.publish(&trust);
         self.publish_workflows(&trust, heartbeat);
         Ok(())

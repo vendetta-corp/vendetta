@@ -27,7 +27,7 @@ pub use chats::{
 pub use client::{Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, uncertain, worker};
 pub use dirs::config_path;
 pub use open_files::raise_open_files;
-pub use retried::{ask_once, valid_request_id, with_request_id};
+pub use retried::{RETRIED, STILL_RUNNING, ask_once, valid_request_id, with_request_id};
 pub use said::{agent_told_by, person_reads, print_error, table};
 pub use state::{
     Atomic, StateCache, bind_private_socket, keep_state_private, launch_lock, load_json,
@@ -40,7 +40,6 @@ pub use supervised::{
     terminating, terminating_flag, terminating_standby, watch_termination,
 };
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};
-pub use vendetta_protocol::RETRIED;
 pub use watchdog::{ARENAS, Heartbeat, WORKER_ARENAS, few_arenas};
 
 /// A monotonic clock of a few milliseconds' resolution that costs no system

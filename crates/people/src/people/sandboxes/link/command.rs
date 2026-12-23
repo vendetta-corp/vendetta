@@ -1,47 +1,103 @@
-//! A command to a sandbox whose link may be cut under it. The host makes its
-//! own request ID for each (`vendetta_protocol::RETRIED`), under which the
-//! sandbox's worker runs it at most once; so when a link ends before the
-//! answer, the command is asked again over the next one, as often as its
-//! time allows, and neither lost nor done twice.
+//! A command to a sandbox whose link may be cut under it. What a person can't
+//! simply do again ([`WAITS`]) then waits for the next link: the host makes its
+//! own request ID for each, under which the sandbox's worker runs it at most
+//! once, so it is asked again, as often as its time allows, and neither lost
+//! nor done twice. What is said to one agent stays in its order. Any other
+//! command ends with its link, as every call does.
 
-use super::{Lease, Links, conn::Unwritten};
+use super::{Lease, Link, Links, conn::Conn, conn::Unwritten};
 use crate::people::sandboxes::route;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
+    sync::{Arc, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{RETRIED, STILL_RUNNING};
-use vendetta_protocol_rt::{Uncertain, deadline, uncertain, with_request_id};
+use vendetta_protocol_rt::{STILL_RUNNING, Uncertain, deadline, uncertain, with_request_id};
+
+/// Messages, answers and launches: each a retried command
+/// (`vendetta_protocol_rt::RETRIED`).
+pub(crate) const WAITS: &[&str] = &[
+    "send_message",
+    "send_image",
+    "deliver_first",
+    "answer_agent_question",
+    "answer_agent_approval",
+    "answer_agent_dialog",
+    "create_agent",
+    "resume_agent",
+    "restart_agent",
+];
 
 /// How often a command whose link was cut looks for the next one.
 fn look() -> Duration {
     vendetta_protocol::timer("LINK_LOOK", Duration::from_millis(100))
 }
-/// How long a command that no link carried yet tries the next ones: past that
-/// it is refused, certainly not done, before its caller stops listening.
-const UNSENT: Duration = Duration::from_secs(10);
-/// How long a command waits without a link, all its waits together: a host
-/// that is gone for longer answers nobody who still listens.
+/// How long a command waits for links, and for its turn on them, all its waits
+/// together: a host that is gone for longer answers nobody who still listens.
 const LINKLESS: Duration = Duration::from_secs(60);
 
-/// How long one command may take.
-struct Waits {
+/// What one command waits for, and how long.
+struct Waits<'a> {
     /// When it ends, whatever it waits for.
     end: Instant,
-    /// How long it tries to be carried at all.
-    unsent: Duration,
-    /// How long it may yet wait without a link.
+    /// How long it may yet wait for a link.
     linkless: Duration,
+    /// Its turn, when it is about an agent.
+    turn: Option<Turn<'a>>,
+}
+
+impl Waits<'_> {
+    fn left(&self) -> Duration {
+        self.end.saturating_duration_since(Instant::now())
+    }
+}
+
+/// A command being asked about an agent, over the link that first carried it.
+pub(super) struct Asked {
+    /// The agent's sandbox and key.
+    agent: (String, String),
+    conn: Arc<Conn>,
+}
+
+/// A command's place among those about its agent, in the order they were first
+/// asked, until it is answered or given up.
+struct Turn<'a>(&'a Links, Arc<Asked>);
+
+impl<'a> Turn<'a> {
+    fn take(links: &'a Links, link: &Link, agent: &str, lease: &Lease) -> Self {
+        // One agent, by its process or by its conversation.
+        let agents = link.agents_and_teams().0;
+        let named = agents.iter().find(|one| one["conversation_key"] == agent);
+        let key = named.and_then(|named| named["process_key"].as_str());
+        let asked = Arc::new(Asked {
+            agent: (link.sandbox.name.clone(), key.unwrap_or(agent).to_owned()),
+            conn: lease.conn.clone(),
+        });
+        links.asked.lock().unwrap().push(asked.clone());
+        Self(links, asked)
+    }
+
+    /// Whether none before it lost its link and is still to be answered.
+    fn has_come(&self) -> bool {
+        let asked = self.0.asked.lock().unwrap();
+        asked
+            .iter()
+            .take_while(|other| !Arc::ptr_eq(other, &self.1))
+            .all(|other| other.agent != self.1.agent || !other.conn.closed.load(Ordering::Acquire))
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut asked = self.0.asked.lock().unwrap();
+        asked.retain(|other| !Arc::ptr_eq(other, &self.1));
+    }
 }
 
 impl Links {
-    /// A call of `sandbox`'s worker, and for a retried command the same again
-    /// over the next link when this one is cut: `timeout` bounds it all, and
-    /// [`LINKLESS`] what it waits for links. An outcome still unknown then is
-    /// uncertain, as is any error to a second ask: that may be refused for
-    /// what the first one did.
+    /// A call of `sandbox`'s worker, about no agent.
     pub(crate) fn command(
         &self,
         sandbox: &str,
@@ -49,44 +105,58 @@ impl Links {
         params: Value,
         timeout: Duration,
     ) -> Result<Value> {
-        self.command_about(sandbox, method, params, timeout, |_| Ok(None))
+        self.command_about(sandbox, None, method, params, timeout, |_| Ok(None))
     }
 
-    /// [`Self::command`] about the agent whose handle `find` gives: handles
-    /// are a connection's own, so each ask finds it again. An agent a second
-    /// ask no longer finds, perhaps as the first one ended it, keeps its last
-    /// handle: the worker answers the request ID before it looks at that.
+    /// A call of `sandbox`'s worker about `agent`, a key of the sandbox's own.
+    /// One of [`WAITS`] whose link is cut is asked again over the next one:
+    /// `timeout` bounds it all, and [`LINKLESS`] what it waits for links. Its
+    /// outcome still unknown then is uncertain, as is any error to a second
+    /// ask, which may be refused for what the first one did. `find` gives the
+    /// agent's handle on a connection, the only one it is good on.
     pub(crate) fn command_about(
         &self,
         sandbox: &str,
+        agent: Option<&str>,
         method: &str,
         mut params: Value,
         timeout: Duration,
         mut find: impl FnMut(&mut Lease) -> Result<Option<String>>,
     ) -> Result<Value> {
         let link = route::link(self, sandbox)?;
-        if !RETRIED.contains(&method) {
-            let mut lease = link.lease()?;
+        let mut lease = link.lease()?;
+        if !WAITS.contains(&method) {
             if let Some(id) = find(&mut lease)? {
                 params["id"] = json!(id);
             }
             return lease.call(method, params, timeout);
         }
-        let params = with_request_id(params)?;
-        let waits = Waits {
+        let mut params = with_request_id(params)?;
+        let mut waits = Waits {
             end: Instant::now() + deadline::within(timeout),
-            unsent: UNSENT,
             linkless: vendetta_protocol::deadline("LINKLESS", LINKLESS),
+            turn: agent.map(|agent| Turn::take(self, &link, agent, &lease)),
         };
         deadline::by(waits.end, || {
-            self.repeated(sandbox, link.lease()?, method, params, waits, find)
+            if waits.turn.as_ref().is_some_and(|turn| !turn.has_come()) {
+                lease = self.next(sandbox, &mut waits).context(
+                    "sandbox_busy: what this agent was told before still waits for its sandbox; \
+                     try again",
+                )?;
+            }
+            match ask(&mut lease, method, &mut params, &waits, &mut find, false) {
+                Err(error) if uncertain(&error) => {
+                    drop(lease);
+                    self.again(sandbox, error, method, params, waits, find)
+                }
+                answer => answer,
+            }
         })
     }
 
     /// Asks `sandbox`'s worker `method`, which knows a repeat by its
     /// `params`, until it answers or `timeout` passes, over as many links as
-    /// that takes, a link that is down now included. Nobody waits for it but
-    /// the sandbox's own agent, so it takes no part in [`LINKLESS`].
+    /// that takes, a link that is down now included.
     pub(super) fn persist(
         &self,
         sandbox: &str,
@@ -96,107 +166,92 @@ impl Links {
     ) -> Result<Value> {
         let waits = Waits {
             end: Instant::now() + timeout,
-            unsent: timeout,
             linkless: timeout,
+            turn: None,
         };
+        let first = Uncertain(format!("{method} was not answered")).into();
         deadline::by(waits.end, || {
-            let lease = self
-                .next(sandbox, waits.end)
-                .with_context(|| format!("sandbox_unreachable: no link carried {method}"))?;
-            self.repeated(sandbox, lease, method, params, waits, |_| Ok(None))
+            self.again(sandbox, first, method, params, waits, |_| Ok(None))
         })
     }
 
-    /// Asks on `lease`, and again on each next link while the last one was
-    /// cut, for as long as `waits` allows.
-    fn repeated(
+    /// Asks again on each next link for as long as `waits` allows: `first` is
+    /// why the first ask's outcome is unknown.
+    fn again(
         &self,
         sandbox: &str,
-        mut lease: Lease,
+        first: anyhow::Error,
         method: &str,
         mut params: Value,
         mut waits: Waits,
         mut find: impl FnMut(&mut Lease) -> Result<Option<String>>,
     ) -> Result<Value> {
-        // Why its outcome is unknown, once a link carried it.
-        let mut lost: Option<anyhow::Error> = None;
-        // When it is given up while none did, from the first that failed to.
-        let mut unsent: Option<Instant> = None;
-        loop {
-            let asked = match find(&mut lease) {
-                Err(error) if lease.closed() || (lost.is_some() && !lease.healthy()) => {
-                    Err(Unwritten(format!("{error:#}")).into())
+        while let Some(mut lease) = self.next(sandbox, &mut waits) {
+            match ask(&mut lease, method, &mut params, &waits, &mut find, true) {
+                Err(error)
+                    if uncertain(&error)
+                        || error.is::<Unwritten>()
+                        || error.to_string().ends_with(STILL_RUNNING) => {}
+                Err(error) => {
+                    return Err(Uncertain(format!(
+                        "{first:#}; asked again under its request ID: {error:#}"
+                    ))
+                    .into());
                 }
-                Err(error) if lost.is_none() => return Err(error),
-                found => {
-                    if let Ok(Some(id)) = found {
-                        params["id"] = json!(id);
-                    }
-                    lease.call(
-                        method,
-                        params.clone(),
-                        waits.end.saturating_duration_since(Instant::now()),
-                    )
-                }
-            };
-            let cut = lease.closed();
-            drop(lease);
-            let error = match asked {
-                Ok(answer) => return Ok(answer),
-                Err(error) => error,
-            };
-            let running = lost.is_some() && error.to_string().ends_with(STILL_RUNNING);
-            let mut refused = None;
-            if uncertain(&error) || running {
-                lost.get_or_insert(error);
-            } else if error.is::<Unwritten>() {
-                refused = Some(error);
-            } else if let Some(first) = lost {
-                return Err(Uncertain(format!(
-                    "{first:#}; asked again under its request ID: {error:#}"
-                ))
-                .into());
-            } else {
-                return Err(error);
+                answer => return answer,
             }
-            let failed = Instant::now();
-            let until = if lost.is_some() {
-                waits.end
-            } else {
-                waits
-                    .end
-                    .min(*unsent.get_or_insert_with(|| failed + waits.unsent))
-            };
             // A link that is up and yet did not carry it is not asked in a spin.
-            if !cut {
-                thread::sleep(look().min(until.saturating_duration_since(failed)));
-            }
-            let looking = Instant::now();
-            lease = match self.next(sandbox, until.min(looking + waits.linkless)) {
-                Some(next) => next,
-                None => return Err(lost.or(refused).expect("it failed for one of these")),
-            };
-            waits.linkless = waits.linkless.saturating_sub(looking.elapsed());
+            thread::sleep(look().min(waits.left()));
         }
+        Err(first)
     }
 
-    /// A connection on `sandbox`'s next link that answers, by `until`: none
-    /// sooner when the sandbox was removed, stopped, or is made again, as its
-    /// worker is gone. Looked up each time, as settings that change make its
-    /// `Link` anew.
-    fn next(&self, sandbox: &str, until: Instant) -> Option<Lease> {
+    /// A connection on `sandbox`'s next link that answers, once the command's
+    /// turn has come: none when `waits` are over, or sooner when the sandbox
+    /// was removed, stopped, or is made again, as its worker is gone. Looked
+    /// up each time, as settings that change make its `Link` anew.
+    fn next(&self, sandbox: &str, waits: &mut Waits) -> Option<Lease> {
+        let began = Instant::now();
+        let until = waits.end.min(began + waits.linkless);
         loop {
             let link = self.get(sandbox)?;
             let left = until.saturating_duration_since(Instant::now());
             if link.ended() || left.is_zero() {
                 return None;
             }
-            if let Ok(lease) = deadline::by(until, || link.lease()) {
+            if waits.turn.as_ref().is_none_or(Turn::has_come)
+                && let Ok(lease) = deadline::by(until, || link.lease())
+            {
+                waits.linkless = waits.linkless.saturating_sub(began.elapsed());
                 return Some(lease);
             }
             thread::sleep(look().min(left));
         }
     }
+}
+
+/// Asks once, about the agent `find` names on `lease`. One that a repeat,
+/// `again`, no longer finds, perhaps as the first ask ended it, keeps its last
+/// handle: the worker answers the request ID before it looks at that.
+fn ask(
+    lease: &mut Lease,
+    method: &str,
+    params: &mut Value,
+    waits: &Waits,
+    find: &mut impl FnMut(&mut Lease) -> Result<Option<String>>,
+    again: bool,
+) -> Result<Value> {
+    match find(lease) {
+        Ok(None) => {}
+        Ok(Some(id)) => params["id"] = json!(id),
+        Err(_) if lease.failed() => {
+            let unsent = "sandbox_unreachable: the sandbox did not answer; nothing was sent";
+            return Err(Unwritten(unsent.into()).into());
+        }
+        Err(error) if !again => return Err(error),
+        Err(_) => {}
+    }
+    lease.call(method, params.clone(), waits.left())
 }
 
 #[cfg(test)]
@@ -280,25 +335,25 @@ mod tests {
         assert!(!uncertain(&error), "{error:#}");
     }
 
-    /// A close that ran ended the agent, so no handle is found for it: the
-    /// worker knows the request ID all the same.
+    /// A restart that ran ended the agent's process, so no handle is found for
+    /// it: the worker knows the request ID all the same.
     #[test]
     fn an_agent_no_longer_found_is_asked_about_under_its_last_handle() {
-        let linked = linked(&[("close_agent", Ok(json!({"closed": true})))]);
+        let linked = linked(&[("restart_agent", Ok(json!({"restarted": true})))]);
         running(&linked);
         let _relinking = linked.relinking();
-        linked.sandbox.next("close_agent", &[Next::CutRun]);
+        linked.sandbox.next("restart_agent", &[Next::CutRun]);
         let mut found = 0;
-        let close = json!({"id": "outer"});
+        let restart = json!({"id": "outer"});
         let answer = linked
             .links
-            .command_about("m", "close_agent", close, LONG, |_| {
+            .command_about("m", Some("p1"), "restart_agent", restart, LONG, |_| {
                 found += 1;
                 Ok((found == 1).then(|| "a7".into()))
             })
             .unwrap();
-        assert_eq!((answer, found), (json!({"closed": true}), 2));
-        let asked = linked.sandbox.asked("close_agent");
+        assert_eq!((answer, found), (json!({"restarted": true}), 2));
+        let asked = linked.sandbox.asked("restart_agent");
         assert_eq!(asked.len(), 2);
         assert!(asked.iter().all(|params| params["id"] == "a7"), "{asked:?}");
     }
@@ -320,68 +375,131 @@ mod tests {
         assert!(linked.sandbox.asked("send_message").is_empty());
     }
 
-    /// A request its link never took goes out on the next one, or was
-    /// certainly not done.
+    /// As when the link is down already.
     #[test]
-    fn a_command_no_link_took_goes_over_the_next_or_is_refused() {
-        let linked = linked(&[]);
-        running(&linked);
-        let ask = |unsent: Duration| {
-            let lease = linked.link.lease().unwrap();
-            linked.sandbox.cut();
-            wait("the link to end", || lease.closed());
-            unsent_for(&linked, lease, unsent, |_| Ok(None))
-        };
-        let error = ask(Duration::from_millis(300)).unwrap_err();
-        assert!(!uncertain(&error), "{error:#}");
-        assert!(linked.sandbox.asked("send_message").is_empty());
-        let _relinking = linked.relinking();
-        running(&linked);
-        ask(LONG).unwrap();
-        assert_eq!(linked.sandbox.asked("send_message").len(), 1);
-    }
-
-    /// Asks on `lease`, for `unsent` while no link carries it.
-    fn unsent_for(
-        linked: &Linked,
-        lease: Lease,
-        unsent: Duration,
-        find: impl FnMut(&mut Lease) -> Result<Option<String>>,
-    ) -> Result<Value> {
-        let params = with_request_id(json!({"id": "a1"})).unwrap();
-        let waits = Waits {
-            end: Instant::now() + LONG,
-            unsent,
-            linkless: LONG,
-        };
-        linked
-            .links
-            .repeated("m", lease, "send_message", params, waits, find)
-    }
-
-    /// However many links end before they carried it.
-    #[test]
-    fn a_command_no_link_takes_is_refused_once_from_the_first_that_did_not() {
+    fn a_command_its_link_never_took_is_refused_at_once() {
         let linked = linked(&[]);
         running(&linked);
         let _relinking = linked.relinking();
-        let started = Instant::now();
-        let mut tries = 0;
-        let lease = linked.link.lease().unwrap();
-        let error = unsent_for(&linked, lease, Duration::from_secs(1), |lease| {
-            tries += 1;
+        let cut = |lease: &mut Lease| {
             linked.sandbox.cut();
-            wait("the link to end", || lease.closed());
-            Ok(None)
-        })
-        .unwrap_err();
-        assert!(!uncertain(&error), "{error:#}");
-        assert!(tries > 1, "{tries}");
-        assert!(started.elapsed() < LONG / 2, "{:?}", started.elapsed());
+            wait("the link to end", || lease.failed());
+        };
+        for (looks, refusal) in [
+            (true, "sandbox_unreachable: the sandbox's link ended"),
+            (false, "sandbox_unreachable: the sandbox did not answer"),
+        ] {
+            running(&linked);
+            let mut finds = 0;
+            let params = json!({"id": "outer"});
+            let error = linked
+                .links
+                .command_about("m", Some("p1"), "send_message", params, LONG, |lease| {
+                    finds += 1;
+                    cut(lease);
+                    anyhow::ensure!(looks, "the listing was cut off");
+                    Ok(None)
+                })
+                .unwrap_err();
+            assert!(!uncertain(&error), "{error:#}");
+            assert!(format!("{error:#}").starts_with(refusal), "{error:#}");
+            assert_eq!(finds, 1);
+        }
+        running(&linked);
         assert!(linked.sandbox.asked("send_message").is_empty());
     }
 
-    /// One frame longer than a link's line ends the link, and then the next.
+    /// Two commands about one agent on a link that reads neither, then the
+    /// next link: the second is asked again only once the first is answered.
+    #[test]
+    fn what_is_said_to_one_agent_is_asked_again_in_its_order() {
+        // SAFETY: nextest runs each test in a process of its own; nothing else reads the environment here.
+        unsafe { std::env::set_var("VENDETTA_TEST_LINK_LOOK_MS", "5") };
+        let process = vendetta_protocol::process_key("boot", "claude", 7, "9");
+        let conversation = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "c1");
+        let agent = json!({"process_key": process, "conversation_key": conversation});
+        let linked = linked(&[("list_agents", Ok(json!({"agents": [agent]})))]);
+        let _relinking = linked.relinking();
+        for (first, then) in [
+            (("send_message", &process), ("send_image", &process)),
+            (
+                ("send_image", &process),
+                ("answer_agent_question", &process),
+            ),
+            // A new agent's first message names its conversation.
+            (("deliver_first", &conversation), ("send_message", &process)),
+        ] {
+            running(&linked);
+            let about = |(method, agent): (&'static str, &String)| {
+                let params = json!({"id": "a1"});
+                let links = &linked.links;
+                links.command_about("m", Some(agent), method, params, LONG, |_| Ok(None))
+            };
+            // Still running at the first repeats, so that the other one's
+            // would be answered before it.
+            let still = Next::Answer(Err(format!("{} {STILL_RUNNING}", first.0)));
+            linked
+                .sandbox
+                .next(first.0, &[Next::Unanswered, still.clone(), still]);
+            linked.sandbox.next(then.0, &[Next::Unanswered]);
+            let asked = |(method, _): (&str, &String)| linked.sandbox.asked(method);
+            let before = (asked(first).len(), asked(then).len());
+            thread::scope(|scope| {
+                let one = scope.spawn(|| about(first));
+                wait("the first ask", || asked(first).len() > before.0);
+                let two = scope.spawn(|| about(then));
+                wait("the second ask", || asked(then).len() > before.1);
+                linked.sandbox.cut();
+                one.join().unwrap().unwrap();
+                two.join().unwrap().unwrap();
+            });
+            let ran = linked.sandbox.ran.lock().unwrap();
+            let ran: Vec<&str> = ran.iter().rev().take(2).map(|ran| ran.0.as_str()).collect();
+            let id = |which| asked(which).last().unwrap()["request_id"].clone();
+            assert_eq!(
+                [id(then), id(first)],
+                [ran[0], ran[1]],
+                "{first:?} {then:?}"
+            );
+        }
+        assert!(linked.links.asked.lock().unwrap().is_empty());
+    }
+
+    /// What is said after a cut waits for what was said before it, answered or
+    /// given up, and what is said to another agent does not.
+    #[test]
+    fn a_message_does_not_overtake_one_waiting_to_be_asked_again() {
+        // SAFETY: nextest runs each test in a process of its own; nothing else reads the environment here.
+        unsafe { std::env::set_var("VENDETTA_TEST_LINK_LOOK_MS", "5") };
+        let linked = linked(&[]);
+        running(&linked);
+        let _relinking = linked.relinking();
+        let still = Next::Answer(Err(format!("send_message {STILL_RUNNING}")));
+        linked.sandbox.next("send_message", &[Next::CutUnread]);
+        linked.sandbox.next("send_message", &vec![still; 1000]);
+        let about = |agent, method, timeout| {
+            let (links, params) = (&linked.links, json!({"id": "a1"}));
+            links.command_about("m", Some(agent), method, params, timeout, |_| Ok(None))
+        };
+        thread::scope(|scope| {
+            let early = scope.spawn(|| about("p1", "send_message", Duration::from_millis(600)));
+            wait("its repeat", || {
+                linked.sandbox.asked("send_message").len() > 1
+            });
+            about("p2", "send_image", LONG).unwrap();
+            let busy = about("p1", "send_image", Duration::from_millis(20)).unwrap_err();
+            assert!(!uncertain(&busy), "{busy:#}");
+            assert!(format!("{busy:#}").starts_with("sandbox_busy"), "{busy:#}");
+            about("p1", "answer_agent_question", LONG).unwrap();
+            let early = early.join().unwrap().unwrap_err();
+            assert!(uncertain(&early), "{early:#}");
+        });
+        assert_eq!(linked.sandbox.asked("send_image").len(), 1);
+        let methods = linked.sandbox.methods();
+        let last = |method| methods.iter().rposition(|asked| asked == method).unwrap();
+        assert!(last("send_message") < last("answer_agent_question"));
+    }
+
     #[test]
     fn a_command_too_large_for_a_link_is_refused_and_the_link_goes_on() {
         let linked = linked(&[]);
@@ -398,7 +516,7 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("at most 48 MiB"), "{error}");
-        assert!(!lease.closed(), "its link ended");
+        assert!(!lease.failed(), "its link ended");
         assert!(linked.sandbox.asked("send_message").is_empty());
         send(&linked, LONG).unwrap();
     }
@@ -504,19 +622,35 @@ mod tests {
         });
     }
 
-    /// A sandbox's worker knows only the listed ones by a request ID
-    /// (`service_call` is none: `docs/dev/people.md`).
+    /// Whoever asked sees at once that it failed, and may do it again
+    /// (`service_call` may do anything: `docs/dev/people.md`).
     #[test]
-    fn any_other_call_is_never_asked_again() {
+    fn any_other_command_ends_with_its_link_and_is_never_asked_again() {
         let linked = linked(&[]);
-        running(&linked);
-        let _relinking = linked.relinking();
-        linked.sandbox.next("service_call", &[Next::CutUnread]);
-        let error = linked.command("service_call", json!({}), LONG).unwrap_err();
-        assert!(uncertain(&error), "{error:#}");
-        running(&linked);
-        let asked = linked.sandbox.asked("service_call");
-        assert_eq!(asked.len(), 1);
-        assert!(asked[0].get("request_id").is_none());
+        for method in [
+            "close_agent",
+            "interrupt_agent",
+            "mute_agents",
+            "service_call",
+        ] {
+            running(&linked);
+            linked.sandbox.next(method, &[Next::CutUnread]);
+            let started = Instant::now();
+            let error = linked.command(method, json!({}), LONG).unwrap_err();
+            assert!(uncertain(&error), "{error:#}");
+            assert!(started.elapsed() < LONG / 2, "{:?}", started.elapsed());
+            let _relinking = linked.relinking();
+            running(&linked);
+            let asked = linked.sandbox.asked(method);
+            assert_eq!(asked.len(), 1);
+            assert!(asked[0].get("request_id").is_none());
+        }
+    }
+
+    #[test]
+    fn whatever_waits_is_a_retried_command() {
+        for method in WAITS {
+            assert!(vendetta_protocol_rt::RETRIED.contains(method), "{method}");
+        }
     }
 }

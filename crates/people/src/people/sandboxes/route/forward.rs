@@ -2,7 +2,7 @@
 //! routed read tracking, and prompt sender attribution.
 
 use super::lifecycle::resume;
-use super::{Handle, Target, id_target, timeout, wrap};
+use super::{Handle, Target, id_target, link, timeout, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
 use anyhow::{Context, Result, bail, ensure};
@@ -36,7 +36,8 @@ pub(super) fn forward_raw(
 ) -> Result<Value> {
     let bound = timeout(method, &args);
     let host_id = args["id"].take();
-    let mut result = links.command_about(&target.sandbox, method, args, bound, |lease| {
+    let agent = Some(target.key.as_str());
+    let mut result = links.command_about(&target.sandbox, agent, method, args, bound, |lease| {
         inner_id(lease, target).map(Some)
     })?;
     crate::people::remote::restore_id(&mut result, host_id);
@@ -60,8 +61,8 @@ pub(super) fn by_id(
         );
         let mut args = args.clone();
         args["conversation_key"] = json!(inner);
-        let bound = timeout(method, &args);
-        let mut result = links.command(name, method, args, bound)?;
+        let link = link(links, name)?;
+        let mut result = link.call(method, args, Duration::from_secs(60))?;
         wrap(name, &mut result);
         return Ok(Some(result));
     }

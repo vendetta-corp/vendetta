@@ -1,7 +1,7 @@
 //! Sandbox link registry, supervisor polling loop, runtime describe, and
 //! default provider selection.
 
-use super::{Known, Link, PING, POLL};
+use super::{Known, Link, PING, POLL, command::Asked};
 use crate::people::sandboxes::provisioner::{Runtime, Status};
 use crate::people::sandboxes::{Sandbox, Settings, cli, configured, instance, route, settings};
 use anyhow::{Context, Result, anyhow, bail};
@@ -19,6 +19,8 @@ pub(super) type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
 pub struct Links {
     pub(super) links: Mutex<HashMap<String, Arc<Link>>>,
+    /// The commands being asked about agents, in the order they were first asked.
+    pub(super) asked: Mutex<Vec<Arc<Asked>>>,
     pub(super) publish: Publish,
     pub(super) config: Option<PathBuf>,
 }
@@ -104,6 +106,7 @@ pub fn links() -> Option<Arc<Links>> {
 pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
     let links = Arc::new(Links {
         links: Mutex::default(),
+        asked: Mutex::default(),
         publish,
         config,
     });
@@ -276,6 +279,7 @@ impl Links {
         let link = self.ready(name, Duration::from_secs(20))?;
         // A host's sandbox has its files before anything starts in it.
         if let Ok(runtime) = Runtime::for_sandbox(&settings, &link.sandbox) {
+            link.copy_retry.lock().unwrap().reset();
             link.copy_in(&runtime);
         }
         Ok(link)

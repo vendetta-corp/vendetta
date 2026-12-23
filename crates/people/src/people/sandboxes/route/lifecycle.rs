@@ -516,13 +516,12 @@ pub(super) fn delete_history(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"
     );
-    let result = links.command(
-        name,
+    let result = link(links, name)?.call(
         "delete_history",
         serde_json::to_value(DeleteHistory {
             plan: args.plan["inner"].clone(),
         })?,
-        timeout("delete_history", &Value::Null),
+        Duration::from_secs(60),
     )?;
     let deleted: HistoryDeleted = serde_json::from_value(result)?;
     control.carry_out_deletion(&fresh)?;

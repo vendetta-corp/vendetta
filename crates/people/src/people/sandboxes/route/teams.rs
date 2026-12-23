@@ -89,7 +89,10 @@ fn forward_keys(
         }
     }
     let bound = timeout(method, &args);
-    let mut result = links.command(name, method, args, bound)?;
+    // Of these, a new agent's first message waits for its sandbox (`WAITS`).
+    let agent = args["agent"].as_str().map(str::to_owned);
+    let mut result =
+        links.command_about(name, agent.as_deref(), method, args, bound, |_| Ok(None))?;
     wrap(name, &mut result);
     Ok(Some(result))
 }

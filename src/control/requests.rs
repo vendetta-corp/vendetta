@@ -231,7 +231,7 @@ impl Ledger {
                     if left.is_zero() {
                         return Ok(Begin::Answer(Err(anyhow!(
                             "{method} under request_id {id} {}",
-                            vendetta_protocol::STILL_RUNNING
+                            vendetta_protocol_rt::STILL_RUNNING
                         ))));
                     }
                     #[cfg(test)]

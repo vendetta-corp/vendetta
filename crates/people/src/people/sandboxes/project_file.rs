@@ -103,8 +103,10 @@ pub fn running(link: &Link) -> bool {
 pub fn rename(key: &str, name: &str) -> Result<()> {
     let (sandbox, inner) =
         vendetta_protocol::sandbox_identity(key).context("Not a sandbox's conversation")?;
-    super::link::links().context("No such sandbox")?.command(
-        sandbox,
+    let link = super::link::links()
+        .and_then(|links| links.get(sandbox))
+        .context("No such sandbox")?;
+    link.call(
         "rename_agent",
         json!({"conversation_key": inner, "name": name}),
         READ,

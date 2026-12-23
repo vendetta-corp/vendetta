@@ -488,8 +488,8 @@ impl Reconciler {
         // Asked of its worker by key, which finds one of any age while its
         // transcript is kept: a listing holds only each worker's newest
         // journals of the week. A worker that cannot be asked fails the call.
-        let history = heartbeat
-            .step(|| control.call("list_history", json!({"conversation_key": conversation})))
+        let history = control
+            .call("list_history", json!({"conversation_key": conversation}))
             .map_err(|error| {
                 Failed::Certain(anyhow::anyhow!(
                     "{worker}'s history cannot be read now: {error:#}"
@@ -576,8 +576,8 @@ impl Reconciler {
             )));
         }
         let control = self.routed().map_err(Failed::Certain)?;
-        let history = heartbeat
-            .step(|| control.call("list_history", json!({"conversation_key": conversation})))
+        let history = control
+            .call("list_history", json!({"conversation_key": conversation}))
             .map_err(Failed::Certain)?;
         let entry = listed(&history, &conversation)
             .context("The host does not list its conversation yet")
@@ -803,13 +803,11 @@ pub(super) fn await_listed(
             };
             let taking = !ready
                 || (session.is_some()
-                    && heartbeat
-                        .step(|| {
-                            control.call(
-                                "read_agent",
-                                json!({"id": found.id, "lines": 1, "check_input": true}),
-                            )
-                        })
+                    && control
+                        .call(
+                            "read_agent",
+                            json!({"id": found.id, "lines": 1, "check_input": true}),
+                        )
                         .is_ok_and(|status| status["input_ready"] == true));
             if !found.process_key.is_empty() {
                 seen = Some(found.process_key.clone());

@@ -379,7 +379,7 @@ impl Conn {
 /// A channel held for a sequence of calls; it returns to the pool unless a
 /// call on it timed out or failed uncertainly.
 pub struct Lease {
-    conn: Arc<Conn>,
+    pub(super) conn: Arc<Conn>,
     c: u32,
     healthy: bool,
 }
@@ -393,20 +393,15 @@ impl Lease {
         result
     }
 
-    /// Whether every call on it was answered, so another may go on it.
-    pub(super) fn healthy(&self) -> bool {
-        self.healthy
-    }
-
-    /// Whether its link ended.
-    pub(super) fn closed(&self) -> bool {
-        self.conn.closed.load(Ordering::Acquire)
+    /// Whether a call on it was not answered, or its link ended.
+    pub(super) fn failed(&self) -> bool {
+        !self.healthy || self.conn.closed.load(Ordering::Acquire)
     }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if self.healthy && !self.closed() {
+        if !self.failed() {
             self.conn.free.lock().unwrap().push(self.c);
         } else {
             let _ = self.conn.write(&Down::Close { c: self.c });

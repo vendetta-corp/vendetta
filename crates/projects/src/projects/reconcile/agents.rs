@@ -447,11 +447,7 @@ impl Reconciler {
                 && if in_sandbox {
                     // Straight to its sandbox: the routing refuses renaming
                     // a declared agent to everyone else.
-                    heartbeat
-                        .step(|| {
-                            vendetta_people::people::sandboxes::project_file::rename(&key, name)
-                        })
-                        .is_ok()
+                    vendetta_people::people::sandboxes::project_file::rename(&key, name).is_ok()
                 } else {
                     vendetta_agents::agents::names::set(&key, name).is_ok()
                 }
@@ -496,12 +492,13 @@ impl Reconciler {
                     self.control()?.0
                 };
                 for manager in dropped {
-                    let release = vendetta_protocol::rpc::teams::ReleaseAgents {
-                        agents: vec![key.clone()],
-                        manager: Some(manager),
-                    };
-                    let _ = heartbeat
-                        .step(|| vendetta_agents::agents::handle::request(control, &release));
+                    let _ = vendetta_agents::agents::handle::request(
+                        control,
+                        &vendetta_protocol::rpc::teams::ReleaseAgents {
+                            agents: vec![key.clone()],
+                            manager: Some(manager),
+                        },
+                    );
                 }
             }
             if let Some(manager) = manager_key
@@ -513,13 +510,13 @@ impl Reconciler {
                     continue;
                 }
                 run.team_tried = Some(pair);
+                heartbeat.beat();
                 let control = if in_sandbox {
                     self.routed()?
                 } else {
                     self.control()?.0
                 };
-                let note = heartbeat
-                    .step(|| place_in_team(control, &manager, &key))
+                let note = place_in_team(control, &manager, &key)
                     .err()
                     .map(|error| format!("team: {error:#}"));
                 self.runs

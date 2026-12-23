@@ -16,6 +16,7 @@ mod supervisor;
 mod tests;
 mod transport;
 
+pub(super) use command::WAITS;
 pub use conn::{Lease, certain};
 #[cfg(test)]
 pub(crate) use host_calls::host_caller;
@@ -113,6 +114,8 @@ pub struct Link {
     conn: Mutex<Option<Arc<Conn>>>,
     /// When the reporter may be started again, after one ended.
     retry: Mutex<Backoff>,
+    /// When its files may be copied in again after a copy failed.
+    copy_retry: Mutex<Backoff>,
     /// Its listings as last read, which the host serves without waiting on
     /// the sandbox, and shows while its link is down.
     snapshot: Mutex<Snapshot>,
@@ -218,6 +221,7 @@ impl Link {
             read: AtomicBool::new(false),
             conn: Mutex::new(None),
             retry: Mutex::default(),
+            copy_retry: Mutex::default(),
             snapshot: Mutex::default(),
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             team_updates_sync: Mutex::new((0, None)),
@@ -778,11 +782,15 @@ impl Link {
 
     /// [`Self::copy_in`] by `sync`, given what the sandbox has and returning
     /// what it has then. One that failed may be in place all the same: what
-    /// the sandbox has is unknown, and all of it is copied again.
+    /// the sandbox has is unknown, and all of it is copied again, after a wait
+    /// that grows: one that hangs holds the supervisor up each time.
     fn copied_by(
         &self,
         sync: impl FnOnce(&BTreeMap<String, String>) -> Result<BTreeMap<String, String>>,
     ) {
+        if !self.copy_retry.lock().unwrap().ready() {
+            return;
+        }
         let reporter = || self.conn.lock().unwrap().as_ref().map(Arc::downgrade);
         let _copying = self.copying.lock().unwrap();
         let before = reporter();
@@ -793,13 +801,23 @@ impl Link {
         if has == super::copies::fingerprint(&self.sandbox) {
             return;
         }
-        let now = sync(&has).unwrap_or_else(|error| {
-            eprintln!(
-                "Sandbox {}: copying its files in: {error:#}",
-                self.sandbox.name
-            );
-            BTreeMap::new()
-        });
+        let synced = sync(&has);
+        let mut retry = self.copy_retry.lock().unwrap();
+        let now = match synced {
+            Ok(now) => {
+                retry.reset();
+                now
+            }
+            Err(error) => {
+                eprintln!(
+                    "Sandbox {}: copying its files in: {error:#}",
+                    self.sandbox.name
+                );
+                retry.failed();
+                BTreeMap::new()
+            }
+        };
+        drop(retry);
         let mut copied = self.copied.lock().unwrap();
         // Another reporter says itself what its container has, perhaps a new one.
         let same = match (before, reporter()) {

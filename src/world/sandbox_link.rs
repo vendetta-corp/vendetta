@@ -6,7 +6,8 @@
 //!   `sandbox_unreachable`, and the caller's connection stays;
 //! - a reporter that ends is restarted, and only the new one runs; one slow to
 //!   start holds up no call;
-//! - a command whose link is cut runs once, whether or not it had arrived;
+//! - a message, an answer or a launch whose link is cut runs once, whether or
+//!   not it had arrived, and any other command ends with its link;
 //! - one that no link brings back in time is uncertain, and never holds up
 //!   the project files' loop past its heartbeat.
 
@@ -221,11 +222,15 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         assert_eq!(typed.matches(&prompt).count(), 1, "{prompt} in {typed}");
     }
 
-    // A close, a resume and a delete that ran: what they were about has
-    // changed by the time they are asked about again.
+    // A close ends with its link, though it ran; a resume that ran is
+    // asked about again when what it was about is no history any more.
     let other = idle[1]["conversation_key"].clone();
-    let closed = cut(&[At::Answer], "close_agent", json!({"id": other}));
-    assert_eq!(closed["terminated"], true, "{closed}");
+    host.boxes.cut(&container, "close_agent", At::Answer);
+    let closed = host
+        .worker
+        .as_agent(&owner, "close_agent", json!({"id": other}));
+    let error = closed.unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
     let mut exited = Value::Null;
     wait("the closed conversation", || {
         let history = host.worker.call("list_history", json!({})).unwrap();
@@ -243,9 +248,6 @@ fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
         listed(&other).is_some_and(|agent| agent["state"] == "idle")
     });
     assert_eq!(host.agents(NAME).len(), 2, "{:?}", host.agents(NAME));
-    let deleted = cut(&[At::Answer], "delete_agent", json!({"agent": other}));
-    assert_eq!(deleted["deleted"], true, "{deleted}");
-    wait("the deleted agent gone", || listed(&other).is_none());
 }
 
 const FILE: &str = r#"
@@ -317,17 +319,13 @@ fn a_declared_agents_uncertain_start_and_stop_are_the_owners_to_settle() {
     // The owner's stop is lost with its sandbox: whether or not it ran, the
     // agent is not started again against it.
     host.boxes.cut(&container, "close_agent", At::Good);
-    std::thread::scope(|scope| {
-        let closing =
-            scope.spawn(|| as_owner("close_agent", json!({"id": running["conversation_key"]})));
-        wait("the cut", || host.boxes.cuts_left(&container) == 0);
-        host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
-            name: NAME.into(),
-            person: None,
-        })
-        .unwrap();
-        assert!(closing.join().unwrap().is_err(), "its outcome is unknown");
-    });
+    let closing = as_owner("close_agent", json!({"id": running["conversation_key"]}));
+    assert!(closing.is_err(), "its outcome is unknown");
+    host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
+        name: NAME.into(),
+        person: None,
+    })
+    .unwrap();
     host.boxes.relink(&container);
     host.sandbox(vendetta_people::people::sandboxes::cli::Command::Start {
         name: NAME.into(),

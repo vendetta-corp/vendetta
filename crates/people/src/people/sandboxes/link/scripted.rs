@@ -18,6 +18,8 @@ pub(super) enum Next {
     CutUnread,
     /// The request runs, and the link ends before its answer.
     CutRun,
+    /// The request is never answered, and its link stays.
+    Unanswered,
     Answer(Answer),
 }
 
@@ -46,6 +48,16 @@ impl Sandboxed {
     pub(super) fn next(&self, method: &str, next: &[Next]) {
         let mut all = self.next.lock().unwrap();
         all.entry(method.into()).or_default().extend(next.to_vec());
+    }
+
+    /// Whether its next request of `method` is left unanswered.
+    fn leaves(&self, method: &str) -> bool {
+        let mut next = self.next.lock().unwrap();
+        let next = next.get_mut(method);
+        next.is_some_and(|next| {
+            next.pop_front_if(|next| matches!(next, Next::Unanswered))
+                .is_some()
+        })
     }
 
     /// Its answer to one request; none when the link ends instead.
@@ -94,6 +106,12 @@ impl Sandboxed {
         self.answers.lock().unwrap().insert(method.into(), answer);
     }
 
+    /// The methods it was asked, in order.
+    pub(super) fn methods(&self) -> Vec<String> {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().map(|(method, _)| method.clone()).collect()
+    }
+
     pub(super) fn asked(&self, method: &str) -> Vec<Value> {
         let asked = self.asked.lock().unwrap();
         asked
@@ -115,7 +133,7 @@ impl Sandboxed {
                     };
                     let asked = (method.clone(), params.clone());
                     self.asked.lock().unwrap().push(asked);
-                    if method == "hold" {
+                    if method == "hold" || self.leaves(&method) {
                         continue;
                     }
                     let Some(answer) = self.run(&method, &params) else {
@@ -164,6 +182,7 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
     let published = Arc::new(Mutex::new(Vec::new()));
     let links = Arc::new(Links {
         links: Mutex::default(),
+        asked: Mutex::default(),
         publish: Box::new({
             let published = published.clone();
             move |event| published.lock().unwrap().push(event.clone())

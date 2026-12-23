@@ -28,6 +28,7 @@ use std::{
 };
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
+use vendetta_protocol_rt::deadline;
 
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -131,17 +132,13 @@ pub(super) fn timeout(method: &str, args: &Value) -> Duration {
     BOUNDS.timeout(method, args)
 }
 
-/// Routes one call, or `None` for the host to answer alone. A command's
-/// [`BOUNDS`] hold for all of it, a sandbox's start before it included.
+/// Routes one call, or `None` for the host to answer alone. What waits for a
+/// sandbox takes no longer in all, the sandbox's start before it included.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
-    if vendetta_protocol::RETRIED.contains(&name) {
+    if super::link::WAITS.contains(&name) && deadline::left().is_none() {
         let end = Instant::now() + timeout(name, args);
-        return vendetta_protocol_rt::deadline::by(end, || routed(control, name, args));
+        return deadline::by(end, || route(control, name, args));
     }
-    routed(control, name, args)
-}
-
-fn routed(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
         return Ok(None);
     };
@@ -357,15 +354,14 @@ fn cancel_prompt(control: &mut dyn Handle, links: &Links, args: &Value) -> Resul
     else {
         return Ok(None);
     };
-    if links.get(name).is_none() {
+    let Some(link) = links.get(name) else {
         return Ok(None);
-    }
+    };
     control.require_owner_or_worker("cancel_prompt")?;
-    let mut result = links.command(
-        name,
+    let mut result = link.call(
         "cancel_prompt",
         json!({"prompt": id}),
-        timeout("cancel_prompt", args),
+        Duration::from_secs(60),
     )?;
     result["prompt"] = json!(format!("{name}:{id}"));
     Ok(Some(result))

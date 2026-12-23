@@ -9,6 +9,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The methods that take a `request_id`.
+pub const RETRIED: &[&str] = &[
+    "send_message",
+    "send_image",
+    "deliver_first",
+    "create_agent",
+    "resume_agent",
+    "interrupt_agent",
+    "close_agent",
+    "kill_agent",
+    "restart_agent",
+    "answer_agent_question",
+    "answer_agent_approval",
+    "answer_agent_dialog",
+];
+
+/// How a worker's answer ends while the first ask of a command still runs: the
+/// same ID may be asked again for its result.
+pub const STILL_RUNNING: &str = "is still running; ask again under the same ID for its result";
+
 /// The longest request ID, in bytes.
 const MAX_REQUEST_ID: usize = 64;
 /// How long the one re-ask tries to reach the worker again.
@@ -52,7 +72,7 @@ pub fn ask_once(params: Value, mut ask: impl FnMut(Value, bool) -> Result<Value>
 }
 
 impl Client {
-    /// Calls `method`, one of [`crate::RETRIED`], under a new request ID. When the
+    /// Calls `method`, one of [`RETRIED`], under a new request ID. When the
     /// connection is lost or times out after the request was written, asks
     /// once more on a fresh connection under the same ID: the worker runs it
     /// at most once and answers with its first result. Still uncertain when

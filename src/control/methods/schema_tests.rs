@@ -42,9 +42,9 @@ fn listed(source: &str) -> BTreeSet<&str> {
     list.split('"').skip(1).step_by(2).collect()
 }
 
-/// A routing function's own arms: from `opener` to its end.
-fn route<'a>(source: &'a str, opener: &str) -> &'a str {
-    let start = source.find(opener).expect("a route function");
+/// A routing function's own arms: `pub fn route` to its end.
+fn route(source: &str) -> &str {
+    let start = source.find("pub fn route").expect("a route function");
     let body = &source[start..];
     &body[..body.find("\n}\n").unwrap_or(body.len())]
 }
@@ -66,15 +66,13 @@ fn served() -> BTreeSet<&'static str> {
         "let result = match method {",
     ));
     for source in [
-        route(
-            include_str!("../../../crates/people/src/people/peers/route.rs"),
-            "pub fn route",
-        ),
-        route(
-            include_str!("../../../crates/people/src/people/sandboxes/route/mod.rs"),
-            "fn routed",
-        ),
-        route(include_str!("../../worker/fleet.rs"), "pub fn route"),
+        route(include_str!(
+            "../../../crates/people/src/people/peers/route.rs"
+        )),
+        route(include_str!(
+            "../../../crates/people/src/people/sandboxes/route/mod.rs"
+        )),
+        route(include_str!("../../worker/fleet.rs")),
     ] {
         served.extend(arms(source, "match name {"));
     }

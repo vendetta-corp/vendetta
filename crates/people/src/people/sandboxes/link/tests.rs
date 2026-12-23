@@ -183,6 +183,7 @@ for line in sys.stdin:
 fn an_old_reporter_is_refused_at_once_and_never_spins() {
     let links = Links {
         links: Mutex::default(),
+        asked: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
     };
@@ -233,6 +234,7 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
 fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
     let links = Arc::new(Links {
         links: Mutex::default(),
+        asked: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
     });
@@ -258,6 +260,7 @@ fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
 fn a_sandbox_not_read_yet_is_waited_for_and_never_called_unfinished() {
     let links = Arc::new(Links {
         links: Mutex::default(),
+        asked: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
     });
@@ -456,6 +459,12 @@ fn a_copy_that_failed_is_made_again_though_the_files_are_as_before() {
     link.copied_by(|_| anyhow::bail!("its connection ended"));
     write("one");
     assert!(!link.files_current());
+    // Later each time, unless the sandbox is asked for.
+    let wait = || link.copy_retry.lock().unwrap().wait();
+    let first = wait();
+    link.copied_by(|_| panic!("copied again at once"));
+    link.copy_retry.lock().unwrap().reset();
+    assert!(wait() < first);
     link.copied_by(|has| {
         assert!(has.is_empty(), "{has:?}");
         Ok(held())
