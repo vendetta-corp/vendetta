@@ -136,7 +136,7 @@ impl Links {
             if waits.turn.as_ref().is_some_and(|turn| !turn.has_come()) {
                 let Some(next) = self.next(sandbox, &mut waits) else {
                     // Stopped, gone or without a link, it says so itself.
-                    route::link(self, sandbox)?.lease()?;
+                    route::link(self, sandbox)?.answering()?;
                     bail!(
                         "sandbox_busy: what this agent was told before still waits for its \
                          sandbox; try again"

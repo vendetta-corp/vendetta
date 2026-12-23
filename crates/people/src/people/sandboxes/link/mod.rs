@@ -704,13 +704,18 @@ impl Link {
     }
 
     pub fn lease(&self) -> Result<Lease> {
+        self.answering()?.lease()
+    }
+
+    /// Its connection once that has said hello, else why there is none.
+    fn answering(&self) -> Result<Arc<Conn>> {
         let conn = self.conn()?;
         ensure!(
             conn.hello.lock().unwrap().is_some(),
             "sandbox_unreachable: {}'s link is starting",
             self.sandbox.name
         );
-        conn.lease()
+        Ok(conn)
     }
 
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
