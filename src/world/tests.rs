@@ -34,7 +34,8 @@ fn a_fixture_agent_is_listed_takes_prompts_and_its_caller_is_no_owner() {
 }
 
 /// A restart that stopped its agent and could not resume it: the prompt it
-/// was to send again is not lost unsaid.
+/// was to send again is not lost unsaid, nor is one waiting where no bridge
+/// answers, which is not read as delivered.
 #[test]
 fn a_restart_that_does_not_resume_says_how_many_messages_were_not_sent() {
     use vendetta_agents::agents::{annotations, prompts};
@@ -60,17 +61,36 @@ fn a_restart_that_does_not_resume_says_how_many_messages_were_not_sent() {
         conversation_key: key.clone(),
     };
     let now = chrono::Utc::now().timestamp_millis();
-    tracked.lock().unwrap().track(
-        target,
-        Some(prompts::Delivery::Read),
-        None,
-        prompts::Origin::of(prompts::OriginKind::Owner, None),
-        "KEPT PROMPT",
-        now,
+    let track = |delivery, watch, text: &str| {
+        tracked.lock().unwrap().track(
+            target.clone(),
+            Some(delivery),
+            watch,
+            prompts::Origin::of(prompts::OriginKind::Owner, None),
+            text,
+            now,
+        )
+    };
+    track(prompts::Delivery::Read, None, "KEPT PROMPT");
+    let command = "1".repeat(32);
+    let watch = Some(prompts::Watch::Bridge { command });
+    let held = track(prompts::Delivery::Waiting, watch, "HELD PROMPT");
+    // Refused, but not by its bridge's word that it holds it no longer.
+    let error = worker
+        .call("cancel_prompt", json!({"prompt": held}))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").starts_with("The prompt was not withdrawn"),
+        "{error:#}"
     );
-    // Its program is gone: it stops, and nothing resumes it.
-    let launcher = world.dir.path().join("launch-fixture");
-    std::fs::rename(&launcher, launcher.with_extension("gone")).unwrap();
+    // The launch journal is not private: it stops, and nothing resumes it.
+    let journal = vendetta_agents::agents::hooks::directory().join("conversation-launches");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::set_permissions(
+        &journal,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
     let error = worker
         .restart(id.as_str().unwrap(), false, Some(0))
         .unwrap_err();
@@ -86,7 +106,10 @@ fn a_restart_that_does_not_resume_says_how_many_messages_were_not_sent() {
         .collect();
     assert_eq!(
         noted,
-        ["It stopped, but did not resume: 1 message(s) not sent again."]
+        [
+            "Its restart: 1 message(s) may not have been sent. Check its terminal.",
+            "Its restart did not finish: 1 message(s) not sent again."
+        ]
     );
 }
 

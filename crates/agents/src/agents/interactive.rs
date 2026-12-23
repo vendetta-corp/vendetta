@@ -232,14 +232,14 @@ struct ImagePayload<'a> {
 #[derive(Debug)]
 struct Rejected(&'static str, Refusal);
 
-/// A Send now interrupt its bridge left unsent: the prompts it was for
-/// already joined the running turn, which goes on with them.
+/// The bridge's own word that it no longer holds the prompts a Send now
+/// interrupt or a withdrawal was for: they already went to the agent.
 #[derive(Debug)]
 pub struct Taken;
 
 impl std::fmt::Display for Taken {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("The running turn already took the waiting prompts")
+        formatter.write_str("The agent already took the waiting prompts")
     }
 }
 
@@ -600,11 +600,11 @@ pub fn choose(agent: &Agent, start: &str, model: Option<&str>, effort: Option<&s
     Ok(())
 }
 
-/// Ends the agent's running turn through its native bridge, as Escape does.
 /// Withdraws a prompt a Mod still holds, by the command id it accepted it
-/// under: `Ok` once withdrawn; a rejection (see [`rejected`]) when the Mod no
-/// longer held it, as once it reached the agent; any other error when what
-/// became of it is unknown. Never repeated.
+/// under: `Ok` once withdrawn; [`Taken`] when the Mod says it no longer held
+/// it, as once it reached the agent; a rejection (see [`rejected`]) when it
+/// was not withdrawn; any other error when what became of it is unknown.
+/// Never repeated.
 pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return Err(rejection("Only a Mod withdraws a held prompt"));

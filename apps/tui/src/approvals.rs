@@ -33,6 +33,17 @@ impl Request {
     }
 }
 
+/// Why an answer to the agent `title` did not reach it: that it no longer
+/// `asks` only when the worker said so, by its refusal's code.
+pub(crate) fn unanswered(title: &str, asks: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some("closed") => format!("{title} no longer {asks}; nothing was sent."),
+        Some("exited") => format!("{title} is no longer running; nothing was sent."),
+        Some("invalid") => format!("{title} did not take that answer; nothing was sent."),
+        _ => format!("{title} can't be reached now; nothing was sent."),
+    }
+}
+
 /// Text as it is, never read as Markdown.
 fn plain(text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let rows = |line: &str| {
@@ -178,6 +189,28 @@ mod tests {
         let open = json!({"id": "a".repeat(32), "tool": tool, "input": full, "full": full,
             "whole": whole, "reason": "Needs a word"});
         Request::of(&serde_json::from_value(open).unwrap())
+    }
+
+    #[test]
+    fn an_answer_not_sent_says_no_more_than_the_worker_did() {
+        for (reason, words) in [
+            (Some("closed"), "Fix no longer asks that; nothing was sent."),
+            (
+                Some("exited"),
+                "Fix is no longer running; nothing was sent.",
+            ),
+            (
+                Some("invalid"),
+                "Fix did not take that answer; nothing was sent.",
+            ),
+            (
+                Some("unreachable"),
+                "Fix can't be reached now; nothing was sent.",
+            ),
+            (None, "Fix can't be reached now; nothing was sent."),
+        ] {
+            assert_eq!(unanswered("Fix", "asks that", reason), words);
+        }
     }
 
     #[test]

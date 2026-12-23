@@ -1193,9 +1193,10 @@ fn send_answer(socket: &std::path::Path, peek: &Peek, n: usize) -> Result<String
             if reply.submitted {
                 Ok(format!("Answered {}: {}.", peek.who.title, options[n]))
             } else {
-                Err(format!(
-                    "{} no longer asks that; nothing was sent.",
-                    peek.who.title
+                Err(approvals::unanswered(
+                    &peek.who.title,
+                    "asks that",
+                    reply.reason.as_deref(),
                 ))
             }
         }
@@ -1235,9 +1236,10 @@ fn send_approval(socket: &std::path::Path, item: &Pending, allow: bool) -> Resul
     if reply.answered {
         Ok(())
     } else {
-        Err(format!(
-            "{} no longer waits on that approval.",
-            item.who.title
+        Err(approvals::unanswered(
+            &item.who.title,
+            "waits on that approval",
+            reply.reason.as_deref(),
         ))
     }
 }

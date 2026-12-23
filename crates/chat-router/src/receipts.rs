@@ -262,10 +262,17 @@ impl Router {
                 );
                 self.callback_notice(update, "Cancelled. It will not be sent.");
             }
-            Ok(_) => {
+            Ok(reply) => {
                 // Its fate shows as the worker reports it.
                 self.receipts.due = true;
-                self.callback_notice(update, "It already went to the agent.");
+                let notice = match reply["reason"].as_str() {
+                    Some("delivered" | "read") => "It already went to the agent.",
+                    Some("not_cancellable") => {
+                        "It waits in the agent's own input and cannot be cancelled here."
+                    }
+                    _ => "That message is no longer waiting.",
+                };
+                self.callback_notice(update, notice);
             }
             Err(_) => {
                 self.receipts.due = true;

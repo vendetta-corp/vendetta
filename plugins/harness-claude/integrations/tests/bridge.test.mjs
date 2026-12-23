@@ -2271,10 +2271,17 @@ test('a prompt no longer held is never withdrawn: once joined, or not a held id,
   await $.held.set([held(3, 'already going')], 0);
   const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } };
   await bridge.deliverHeld($, row, async e => e);
-  for (const prompt of ['3'.repeat(32), 'not-an-id']) {
-    await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'withdraw', prompt }, bridge.socket);
-    assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'rejected');
-  }
+  const last = async (prompt, session_id = 'session') => {
+    await bridge.dispatch($, { id: commandId, session_id, op: 'withdraw', prompt }, bridge.socket);
+    return calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status;
+  };
+  assert.equal(await last('3'.repeat(32)), 'taken');
+  // Refused for anything else, it says nothing of where the prompt is.
+  assert.equal(await last('not-an-id'), 'rejected');
+  assert.equal(await last('3'.repeat(32), 'another'), 'rejected');
+  await $.held.set([held(5, 'busy store')], (await $.held.get()).version);
+  $.held.set = async () => ({ isSet: false });
+  assert.equal(await last('5'.repeat(32)), 'rejected');
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls.filter(c => c.url.endsWith('/delivery')).map(c => c.body.state), ['read']);
 });

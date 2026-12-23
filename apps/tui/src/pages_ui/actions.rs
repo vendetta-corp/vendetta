@@ -568,9 +568,10 @@ pub(super) fn send_answer(
             if reply["submitted"] == true {
                 Ok(format!("Answered {}: {}.", agent.title, options[n]))
             } else {
-                Err(format!(
-                    "{} no longer asks that; nothing was sent.",
-                    agent.title
+                Err(crate::approvals::unanswered(
+                    &agent.title,
+                    "asks that",
+                    reply["reason"].as_str(),
                 ))
             }
         }
@@ -589,7 +590,11 @@ pub(super) fn send_answer(
                     format!("Denied for {}.", agent.title)
                 })
             } else {
-                Err(format!("{} no longer waits on that approval.", agent.title))
+                Err(crate::approvals::unanswered(
+                    &agent.title,
+                    "waits on that approval",
+                    reply["reason"].as_str(),
+                ))
             }
         }
         Answers::Elsewhere => Err("Open it to answer.".into()),

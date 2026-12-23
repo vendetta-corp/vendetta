@@ -549,21 +549,18 @@ pub(super) fn set_agent_choice(
                 asks: false,
             },
         };
-        let why = &unsent.why;
         if !first {
             let model = only_model(&choice);
             let refused = Refused {
                 rejected: true,
                 reason: unsent.reason,
-                message: format!(
-                    "{}, but its effort was not changed. {why}",
-                    reached.words(&model)
-                ),
+                message: unsent.of_effort(&reached.words(&model)),
             };
             return chosen(control, id, model, reached, Some(refused));
         }
         // Its model changes once that is answered; the effort never went.
         if unsent.asks && commands.len() > 1 {
+            let why = &unsent.why;
             return refuse(unsent.reason, format!("{why} Its effort was not changed."));
         }
         return reject(unsent.reason);
@@ -607,8 +604,22 @@ impl Reached {
 struct Unsent {
     reason: InputBlockReason,
     why: String,
-    /// It ran, and waits for an answer in the terminal.
+    /// It went, and waits for an answer in the terminal.
     asks: bool,
+}
+
+impl Unsent {
+    /// What became of the effort, whose command went after its model's, which
+    /// `took` tells. One that went is held behind the open dialog, or opened it:
+    /// it runs once that is answered.
+    fn of_effort(&self, took: &str) -> String {
+        let why = &self.why;
+        if self.asks {
+            format!("{took}. {why} Its effort waits for that answer.")
+        } else {
+            format!("{took}, but its effort was not changed. {why}")
+        }
+    }
 }
 
 /// Sends one of a change's commands, `first` or not, behind the guards of a
@@ -1060,8 +1071,9 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
                 reason: None,
             })?)
         }
-        // No longer held: it went to the agent, or is going.
-        Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+        // Its bridge's own word that it holds it no longer: it went to the
+        // agent, or is going. Any other refusal leaves it where it was.
+        Err(error) if error.is::<vendetta_agents::agents::interactive::Taken>() => {
             refused("delivered")
         }
         Err(error) if vendetta_protocol::uncertain(&error) => {
@@ -1202,4 +1214,28 @@ pub(super) fn notify_reply(control: &mut Control, _name: &str, arguments: Value)
         }
     };
     Ok(serde_json::to_value(flagged)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An effort whose command went, held behind the dialog that opened, is
+    /// not told as one that will not change.
+    #[test]
+    fn an_effort_waiting_for_an_answer_is_not_told_as_refused() {
+        let unsent = |asks| Unsent {
+            reason: InputBlockReason::TerminalPrompt,
+            why: "A dialog is open.".into(),
+            asks,
+        };
+        assert_eq!(
+            unsent(true).of_effort("Still switching to swift-1"),
+            "Still switching to swift-1. A dialog is open. Its effort waits for that answer."
+        );
+        assert_eq!(
+            unsent(false).of_effort("Now on swift-1"),
+            "Now on swift-1, but its effort was not changed. A dialog is open."
+        );
+    }
 }

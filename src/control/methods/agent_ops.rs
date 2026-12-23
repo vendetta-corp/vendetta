@@ -52,6 +52,14 @@ fn unread(id: &str, pid: u32, start: &str, error: anyhow::Error) -> InputBlockRe
 }
 
 impl Control {
+    /// Whether the process the handle `id` names is proven to have ended: one
+    /// this connection does not know, or cannot reach now, may still run.
+    pub(super) fn ended(&self, id: &str) -> bool {
+        self.identity_keys(id)
+            .and_then(|(_, process)| process_gone(&process))
+            .is_ok_and(|(gone, _)| gone)
+    }
+
     pub(super) fn controllable(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         self.controllable_scan(id)
             .map(|(pane, agent, _)| (pane, agent))
@@ -444,10 +452,17 @@ impl Control {
             rejected: true,
             reason: Some(reason.to_owned()),
         };
+        let unreached = |control: &Self| {
+            rejected(if control.ended(id) {
+                "It is no longer running; nothing was force stopped."
+            } else {
+                "unavailable: It can't be reached now; nothing was force stopped."
+            })
+        };
+        const NOT_STOPPING: &str =
+            "not_stopping: Force stop ends only an agent a Stop did not end; stop it first.";
         let Ok((_, agent)) = self.controllable(id) else {
-            return Ok(rejected(
-                "It is no longer running; nothing was force stopped.",
-            ));
+            return Ok(unreached(self));
         };
         let identity = self.agents.get(id).context("Agent identity unavailable")?;
         let key = process_key(
@@ -460,20 +475,17 @@ impl Control {
             || agent.pid != identity.pid
             || stopping::since(&key).is_none()
         {
-            return Ok(rejected(
-                "not_stopping: Force stop ends only an agent a Stop did not end; stop it first.",
-            ));
+            return Ok(rejected(NOT_STOPPING));
         }
         let Ok(process) = AgentProcess::pin(agent.pid) else {
-            return Ok(rejected(
-                "It is no longer running; nothing was force stopped.",
-            ));
+            return Ok(unreached(self));
         };
         // The pidfd pins a process: check that it is still the stopped one.
-        if self.controllable(id).is_err() || stopping::since(&key).is_none() {
-            return Ok(rejected(
-                "It is no longer running; nothing was force stopped.",
-            ));
+        if self.controllable(id).is_err() {
+            return Ok(unreached(self));
+        }
+        if stopping::since(&key).is_none() {
+            return Ok(rejected(NOT_STOPPING));
         }
         process.kill()?;
         process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;

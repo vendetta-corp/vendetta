@@ -585,7 +585,8 @@ pub fn before(
 /// Confirms `text`, just typed into `agent`'s prompt and submitted, was
 /// taken: its screen shows it queued or as its newest prompt. Still in its
 /// prompt, it is submitted once more; still there, or nowhere, the error
-/// says so, as `Uncertain`: only its harness's refusal is certain. `before` is [`before`]'s reading; without one nothing is checked.
+/// says so, as `Uncertain`: only its harness's refusal is certain. `before` is
+/// [`before`]'s reading; without one nothing is checked.
 /// Yields at once when `typing_lock` is preempted by an owner Stop.
 pub fn confirm(
     agent: &Agent,
