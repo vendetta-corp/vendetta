@@ -33,11 +33,23 @@ pub(super) enum Handoff {
     NotSent(String),
 }
 
-/// Why a send was refused, for the owner: a guard names its reason by a code.
+/// Why a send was refused, for the owner, with no full stop: a guard names its
+/// reason by a code.
 fn in_words(why: String) -> String {
     match serde_json::from_value::<InputBlockReason>(json!(why)) {
-        Ok(reason) => reason.message().into(),
+        Ok(reason) => reason.message().trim_end_matches('.').into(),
         Err(_) => why,
+    }
+}
+
+/// Why a new agent has not had its first message yet, `blocked` its guard's code.
+fn not_yet(blocked: Option<&str>) -> String {
+    match blocked {
+        Some(code) => format!(
+            "The agent is not taking input yet: {}",
+            in_words(code.to_owned())
+        ),
+        None => "The agent is still starting".into(),
     }
 }
 
@@ -267,7 +279,9 @@ impl Control {
                     .to_owned()
             }))
         })();
-        result.unwrap_or_else(|error| Some(format!("{error:#}")))
+        result
+            .unwrap_or_else(|error| Some(format!("{error:#}")))
+            .map(in_words)
     }
 
     /// [`tell_manager`] with a team update: a turn it starts, the manager
@@ -385,7 +399,9 @@ impl Control {
         })();
         self.sending_as = None;
         self.naming = None;
-        let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
+        let refused = result
+            .unwrap_or_else(|error| Some(format!("{error:#}")))
+            .map(in_words);
         if quiet && refused.is_some() {
             vendetta_agents::agents::relay::end_quiet(&keyed);
         }
@@ -873,7 +889,9 @@ impl Control {
                             }
                             return match self.send_first(&id, text, provider, images) {
                                 Ok(()) => done(FirstOutcome::Sent, None, conversation),
-                                Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
+                                Err(why) => {
+                                    done(FirstOutcome::Refused, Some(in_words(why)), conversation)
+                                }
                             };
                         }
                         match status["input_blocked_reason"].as_str() {
@@ -897,10 +915,7 @@ impl Control {
                                 );
                             }
                             other => {
-                                reason = format!(
-                                    "The agent is not taking input yet ({})",
-                                    other.unwrap_or("starting")
-                                );
+                                reason = not_yet(other);
                             }
                         }
                     }
@@ -922,7 +937,15 @@ mod tests {
     #[test]
     fn a_first_message_not_sent_says_why_in_words() {
         let words = in_words("terminal_prompt".into());
-        assert_eq!(words, InputBlockReason::TerminalPrompt.message());
+        assert_eq!(
+            format!("{words}."),
+            InputBlockReason::TerminalPrompt.message()
+        );
+        assert_eq!(
+            not_yet(Some("terminal_prompt")),
+            format!("The agent is not taking input yet: {words}")
+        );
+        assert_eq!(not_yet(None), "The agent is still starting");
         // Words already, or a refusal that carries its own.
         for why in ["The agent exited before it took input", "declared: stopped"] {
             assert_eq!(in_words(why.into()), why);
