@@ -344,9 +344,24 @@ pub struct NoteList {
     pub notes: Vec<Note>,
 }
 
+/// After which number a reader's notes are new: `seen` is the last it took,
+/// `newest` the last one listed (0 for none), which it takes. None at the
+/// first read, and none when the numbers went back (a reader misled by a number
+/// never reached), so nothing is shown twice. A worker that lists none yet, as
+/// one just started, leaves what was taken as it is.
+pub fn notes_after(seen: &mut Option<u64>, newest: u64) -> Option<u64> {
+    if newest == 0 {
+        seen.get_or_insert(0);
+        return None;
+    }
+    let after = seen.filter(|seen| *seen <= newest);
+    *seen = Some(newest);
+    after
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Note {
-    /// Rises by one per note.
+    /// Rises with every note, over the worker's restarts too.
     pub id: u64,
     pub conversation_key: String,
     pub text: String,

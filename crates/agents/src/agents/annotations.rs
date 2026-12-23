@@ -2,11 +2,13 @@
 //! `list_agents` and `list_history` entries as `annotations.{PLUGIN}.{key}`,
 //! and the one-line notes for agents' chats (`agent_note`, `agent_notes`).
 //! Both live in memory only: annotations until the connection that set them
-//! ends, notes as the newest `NOTES`.
+//! ends, notes as the newest `NOTES`. A folder keeps the number of the last
+//! note taken of each other worker, never a note.
 
 use anyhow::{Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use vendetta_protocol::rpc::ui::{AgentNote, Note, NoteList};
 
@@ -43,13 +45,14 @@ vendetta_instance::instance_local! {
 }
 
 struct Notes {
-    next: u64,
+    /// The newest note's number.
+    last: u64,
     notes: VecDeque<Note>,
 }
 
 vendetta_instance::instance_local! {
     static NOTES_RING: Mutex<Notes> = Mutex::new(Notes {
-        next: 0,
+        last: 0,
         notes: VecDeque::new(),
     });
 }
@@ -265,9 +268,12 @@ pub fn note(plugin: Option<&str>, conversation_key: &str, text: &str) {
             ring.notes.remove(oldest);
         }
     }
-    ring.next += 1;
+    // Past any number an earlier worker gave: a reader that kept its last one
+    // takes what this worker writes as new.
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
+    ring.last = (ring.last + 1).max(now);
     let note = Note {
-        id: ring.next,
+        id: ring.last,
         conversation_key: conversation_key.to_owned(),
         text: text.to_owned(),
         plugin: plugin.map(str::to_owned),
@@ -304,6 +310,40 @@ pub fn notes() -> NoteList {
     NoteList {
         notes: NOTES_RING.lock().unwrap().notes.iter().cloned().collect(),
     }
+}
+
+/// The file of [`taken`].
+const TAKEN: &str = "notes.json";
+
+/// After which number the notes that the worker `place` lists are new here,
+/// `newest` its last ([`vendetta_protocol::rpc::ui::notes_after`]). `dir` keeps
+/// the last one taken: a note written while this worker restarted is still
+/// taken, once. Callers for one `dir` go one at a time.
+pub fn taken(dir: &Path, place: &str, newest: u64) -> Option<u64> {
+    // Made by what the folder is for: one removed stays so.
+    if !dir.is_dir() {
+        return None;
+    }
+    let path = dir.join(TAKEN);
+    let mut all: BTreeMap<String, u64> = vendetta_protocol_rt::load_json(&path, 256 * 1024)
+        .unwrap_or_else(|error| {
+            eprintln!("Which notes were taken is not known: {error:#}");
+            BTreeMap::new()
+        });
+    let mut seen = all.get(place).copied();
+    let before = seen;
+    let after = vendetta_protocol::rpc::ui::notes_after(&mut seen, newest);
+    if let Some(last) = seen.filter(|_| seen != before) {
+        all.insert(place.to_owned(), last);
+        if let Err(error) = serde_json::to_vec(&all)
+            .map_err(anyhow::Error::from)
+            .and_then(|raw| vendetta_protocol_rt::write_private(&path, &raw))
+        {
+            eprintln!("Notes of {place} not taken: {error:#}");
+            return None;
+        }
+    }
+    after
 }
 
 #[cfg(test)]
@@ -469,5 +509,45 @@ mod tests {
         assert_eq!(all.len(), NOTES);
         assert_eq!(all.last().unwrap()["text"], format!("note {}", NOTES + 4));
         assert!(all.last().unwrap().get("plugin").is_none());
+    }
+
+    #[test]
+    fn a_restarted_workers_notes_are_numbered_past_the_ones_before() {
+        let newest = || {
+            note(None, "c-restart", "said");
+            notes().notes.last().unwrap().id
+        };
+        let worker = vendetta_instance::Instance::new("worker");
+        let (first, second) = worker.run(|| (newest(), newest()));
+        assert!(second > first);
+        // The clock's grain is a millisecond.
+        while u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap() <= second {
+            std::thread::yield_now();
+        }
+        let next = vendetta_instance::Instance::new("worker").run(newest);
+        assert!(next > second, "{next} after {second}");
+    }
+
+    #[test]
+    fn what_was_taken_of_a_worker_outlives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        assert_eq!(taken(dir, "a", 3), None, "the first read is not news");
+        assert_eq!(taken(dir, "a", 5), Some(3));
+        assert_eq!(taken(dir, "a", 5), Some(5));
+        // Just started, it lists none: what was taken stays.
+        assert_eq!(taken(dir, "a", 0), None);
+        assert_eq!(taken(dir, "a", 6), Some(5));
+        // Each worker's own; one that had none at the first read tells all.
+        assert_eq!(taken(dir, "b", 0), None);
+        assert_eq!(taken(dir, "b", 9), Some(0));
+        assert_eq!(taken(dir, "a", 7), Some(6));
+        // Only numbers are kept.
+        let raw = std::fs::read_to_string(dir.join(TAKEN)).unwrap();
+        assert_eq!(raw, r#"{"a":7,"b":9}"#);
+        // A folder that went is not made again.
+        let gone = dir.join("gone");
+        assert_eq!(taken(&gone, "a", 3), None);
+        assert!(!gone.exists());
     }
 }

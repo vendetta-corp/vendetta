@@ -29,16 +29,6 @@ pub fn take_activity() -> Vec<vendetta_protocol::rpc::activity::ActivityEntry> {
     std::mem::take(&mut *ACTIVITY.lock().unwrap())
 }
 
-/// The number after which a read's notes are news, given the newest taken
-/// before (`seen`, then the newest now): none at the first read, and none
-/// when the numbers went back (a restarted sandbox, or one that said a number
-/// it never reached), so nothing is shown twice.
-pub(super) fn notes_after(seen: &mut Option<u64>, newest: u64) -> Option<u64> {
-    let after = seen.filter(|seen| *seen <= newest);
-    *seen = Some(newest);
-    after
-}
-
 /// The notes a sandbox's worker wrote that the host shows, as `(host key,
 /// text)`: only for a chat of an agent the sandbox itself lists, under that
 /// sandbox's key (`sandbox_key`, which refuses a key already wrapped), and

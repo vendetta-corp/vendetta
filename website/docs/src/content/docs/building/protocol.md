@@ -461,11 +461,12 @@ keys mean to whichever client reads them.
 for that conversation's chat to the newest 64 the worker keeps in memory, with the worker's
 own (such as the [shared tools'](#shared-skills-and-mcp-tools) reloads, or a turn its
 harness reports as failed, and why where it says), and publishes `notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
-plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
-written after they started, once, as a quiet notice in the conversation's chat: no sound,
-push, or unread count. A note whose conversation has no chat goes nowhere. A linked worker's
-answer holds the other workers' notes too, under their agents' wrapped keys, from when it
-first read each.
+plugin?}`, `plugin` absent for the worker's own; `id` rises with every note, over the worker's
+restarts too. The messaging plugins post each note since the last one they read, before a
+restart too, once, as a quiet notice in the conversation's chat: no sound, push, or unread
+count. A note whose conversation has no chat waits two minutes for one, then goes nowhere. A
+linked worker's answer holds the other workers' notes too, under their agents' wrapped keys,
+from when it first read each.
 
 ## Harnesses
 

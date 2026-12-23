@@ -79,6 +79,10 @@ pub struct State {
     /// never its reason or command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) secret_cards: Vec<secrets::SecretMenu>,
+    /// The number of the last note taken of the worker's (`notes.rs`), so one
+    /// written while the router restarts is still handed on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) notes_seen: Option<u64>,
     /// Which write of this file it is: its cursors file applies only to the
     /// write it names (`cursors.rs`).
     #[serde(default)]

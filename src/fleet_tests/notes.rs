@@ -79,4 +79,36 @@ fn another_workers_new_notes_are_listed_once_under_its_wrapped_keys() {
         assert!(listed.iter().any(|(key, _)| *key == inner), "{listed:?}");
         assert!(!listed.iter().any(|(key, _)| *key == own), "{listed:?}");
     }
+
+    // One written as this worker restarts is listed by the next one, and
+    // nothing this one listed before.
+    write(&b, "failed meanwhile");
+    let a = a.restart();
+    let theirs = || -> Vec<String> {
+        notes(&a)
+            .into_iter()
+            .filter(|(key, _)| *key == wrapped(&b_id))
+            .map(|(_, text)| text)
+            .collect()
+    };
+    wait(
+        || format!("the note from meanwhile: {:?}", theirs()),
+        || (!theirs().is_empty()).then_some(()),
+    );
+    assert_eq!(theirs(), ["failed meanwhile"]);
+
+    // The other worker restarts: what it says first is new, and heard of.
+    let plugin = a.0.subscribed(&[vendetta_protocol::Topic::Notes]);
+    let b = b.restart();
+    write(&b, "said at its start");
+    wait(
+        || format!("the note of the restarted worker: {:?}", theirs()),
+        || {
+            let _ = plugin.next_event(Duration::from_millis(200)).unwrap();
+            theirs()
+                .contains(&"said at its start".to_owned())
+                .then_some(())
+        },
+    );
+    assert_eq!(theirs(), ["failed meanwhile", "said at its start"]);
 }

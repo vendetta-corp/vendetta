@@ -95,7 +95,11 @@ fn linked(answers: &[(&str, Answer)]) -> Linked {
 
 /// [`linked`] for a sandbox another host owns when `attached`.
 fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
-    let dir = tempfile::tempdir().unwrap();
+    linked_in(answers, attached, tempfile::tempdir().unwrap())
+}
+
+/// [`linked_as`] with the sandbox's folder in `dir`.
+fn linked_in(answers: &[(&str, Answer)], attached: bool, dir: tempfile::TempDir) -> Linked {
     let mut sandbox = super::tests::sandbox("m");
     sandbox.attached = attached;
     sandbox.directory = dir.path().into();
@@ -363,6 +367,50 @@ fn a_sandboxs_note_for_its_own_chat_shows_on_the_host_and_one_for_another_agent_
     }
     // The host's own chat stays unwritten, under any key.
     assert!(all.iter().all(|note| note.conversation_key != host_chat));
+}
+
+#[test]
+fn a_sandboxs_note_from_while_the_host_restarted_shows_on_the_host() {
+    let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "c1");
+    let dir = tempfile::tempdir().unwrap();
+    // What the host's last worker took of it.
+    vendetta_protocol_rt::write_private(&dir.path().join("notes.json"), br#"{"m":4}"#).unwrap();
+    let agent = json!({"process_key": "p", "conversation_key": inner});
+    let linked = linked_in(
+        &[
+            ("list_agents", Ok(json!({"agents": [agent]}))),
+            (
+                "agent_notes",
+                Ok(json!({"notes": [
+                {"id": 4, "conversation_key": inner, "text": "shown before"},
+                {"id": 5, "conversation_key": inner, "text": "Its first message was not sent"}]})),
+            ),
+        ],
+        false,
+        dir,
+    );
+    let wrapped = vendetta_protocol::sandbox_key("m", &inner).unwrap();
+    let told = || -> Vec<String> {
+        vendetta_agents::agents::annotations::notes()
+            .notes
+            .into_iter()
+            .filter(|note| note.conversation_key == wrapped)
+            .map(|note| note.text)
+            .collect()
+    };
+    wait("the note on the host", || !told().is_empty());
+    assert_eq!(told(), ["Its first message was not sent"]);
+    // Read again, it is the same one.
+    let asked = linked.sandbox.asked("agent_notes").len();
+    linked.sandbox.event(Event::Notes);
+    wait("the notes read again", || {
+        linked.sandbox.asked("agent_notes").len() > asked
+    });
+    linked.sandbox.event(Event::Notes);
+    wait("and once more", || {
+        linked.sandbox.asked("agent_notes").len() > asked + 1
+    });
+    assert_eq!(told().len(), 1);
 }
 
 #[test]

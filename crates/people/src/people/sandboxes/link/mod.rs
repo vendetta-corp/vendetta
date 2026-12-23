@@ -22,7 +22,7 @@ pub use host_calls::take_activity;
 pub use supervisor::{Links, heard_tools, links, start};
 
 use conn::Conn;
-use host_calls::{ActivityRead, accepted_notes, notes_after};
+use host_calls::{ActivityRead, accepted_notes};
 use supervisor::{HEARD_TOOLS, delivered_report, sandbox_provider, tools_target};
 use transport::{read, spawn};
 
@@ -124,8 +124,8 @@ pub struct Link {
     platform: Mutex<(Option<vendetta_provision::Description>, Option<Instant>)>,
     /// The newest entry of its activity feed read, once a first read took it.
     activity_seq: Mutex<Option<u64>>,
-    /// The newest note number of its worker taken (`read_notes`).
-    notes_seen: Mutex<Option<u64>>,
+    /// Held while its worker's notes are read (`read_notes`).
+    notes: Mutex<()>,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -211,7 +211,7 @@ impl Link {
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             team_updates_sync: Mutex::new((0, None)),
             activity_seq: Mutex::new(None),
-            notes_seen: Mutex::new(None),
+            notes: Mutex::new(()),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),
@@ -457,7 +457,9 @@ impl Link {
         if dirty.activity {
             self.read_activity();
         }
-        if dirty.notes && self.read_notes() {
+        // Notes are filed by the chats listed: an unread listing would drop
+        // them, so they wait for the next full refresh too.
+        if dirty.notes && (took || !dirty.agents) && self.read_notes() {
             events.push(Event::Notes);
         }
         for key in dirty.transcripts {
@@ -501,10 +503,12 @@ impl Link {
     }
 
     /// Files its worker's new notes for its chats under the host's keys
-    /// (`accepted_notes`), and says whether any were. The first read only
+    /// (`accepted_notes`), and says whether any were. The first read ever only
     /// takes the newest number: what was written before the link is not
-    /// news, and numbers that went back begin again the same way.
+    /// news, and numbers that went back begin again the same way. The number
+    /// is kept in its folder (`annotations::taken`), for a host that restarts.
     fn read_notes(&self) -> bool {
+        let _one = self.notes.lock().unwrap();
         let Ok(read) = self
             .call("agent_notes", json!({}), REFRESH_CALL)
             .and_then(|read| {
@@ -516,7 +520,11 @@ impl Link {
             return false;
         };
         let newest = read.notes.iter().map(|note| note.id).max().unwrap_or(0);
-        let Some(after) = notes_after(&mut self.notes_seen.lock().unwrap(), newest) else {
+        let Some(after) = vendetta_agents::agents::annotations::taken(
+            &self.sandbox.directory,
+            &self.sandbox.name,
+            newest,
+        ) else {
             return false;
         };
         let known: BTreeSet<String> = {

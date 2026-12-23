@@ -16,16 +16,25 @@ pub(crate) fn app_fixture(
         ..Harness::default()
     }));
     let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let router = app_router(&directory, &harness, &hub);
+    (directory, harness, hub, router)
+}
+
+/// The router over `hub`, on the state `directory` holds.
+fn app_router(
+    directory: &TempDir,
+    harness: &Arc<Mutex<Harness>>,
+    hub: &Arc<crate::app::Hub>,
+) -> Router {
     let stop = Arc::new(AtomicBool::new(false));
     let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
-    let router = open_with(
+    open_with(
         directory.path().join("state.json"),
         harness.clone(),
         false,
         stop,
         transport,
-    );
-    (directory, harness, hub, router)
+    )
 }
 
 fn app_topic(hub: &crate::app::Hub) -> Value {
