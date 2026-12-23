@@ -546,6 +546,16 @@ impl Transport for App {
         Some(state.message_mut(&topic, id).is_some())
     }
 
+    fn shows_any(&self, destination: &Destination) -> Option<bool> {
+        let state = self.hub.lock();
+        let topic = Self::check(&state, destination).ok()?;
+        Some(state.messages.get(&topic).is_some_and(|messages| {
+            messages
+                .iter()
+                .any(|message| !message.history && message.from == wire::Sender::Agent)
+        }))
+    }
+
     fn account(&self) -> &str {
         ACCOUNT
     }

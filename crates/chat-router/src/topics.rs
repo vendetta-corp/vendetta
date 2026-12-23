@@ -569,6 +569,10 @@ impl Router {
         );
         let group = self.project_group(agent)?;
         self.active()?;
+        if vendetta_protocol::worker_identity(&agent.conversation_key).is_none() {
+            // Whose own it is, said with it: the app may be relayed elsewhere later.
+            self.learn_fleet();
+        }
         let mut topic = Topic {
             provider: agent.provider.to_string(),
             conversation_key: agent.conversation_key.clone(),

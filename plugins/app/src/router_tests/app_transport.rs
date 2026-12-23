@@ -390,6 +390,48 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
     }));
 }
 
+#[test]
+fn an_open_approvals_card_comes_back_after_the_app_restarts_and_is_answered_there() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["state"] = json!("approval");
+        harness.approval = Some(json!({"id": "a".repeat(32), "tool": "Bash",
+            "input": {"command": "mkdir -p exp"}, "full": {"command": "mkdir -p exp"},
+            "whole": true, "reason": null}));
+    }
+    router.tick().unwrap();
+    let cards = |hub: &crate::app::Hub| -> Vec<Value> {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message.get("approval").is_some())
+            .collect()
+    };
+    assert_eq!(cards(&hub).len(), 1);
+    drop(router);
+    // The plugin restarts: its chats' messages are gone, the dialog is still open.
+    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut router = open_with(
+        directory.path().join("state.json"),
+        harness.clone(),
+        false,
+        stop.clone(),
+        Box::new(crate::app::App::with_hub(hub.clone(), stop)),
+    );
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let shown = cards(&hub);
+    assert_eq!(shown.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(shown[0]["approval"]["answerable"]["by"], "now");
+    assert_eq!(app_topic(&hub)["state"], "approval");
+    assert!(app_press(&hub, &topic, "Allow once"));
+    router.tick().unwrap();
+    assert_eq!(cards(&hub)[0]["approval"]["decision"], "allowed");
+}
+
 /// A subagent's dialog is its terminal's to answer: the card says who asks
 /// and what for, offers no buttons, and the owner's message waits behind it.
 #[test]

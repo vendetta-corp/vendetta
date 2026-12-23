@@ -33,13 +33,14 @@ pub(super) fn watch_harnesses(shared: Arc<Shared>) -> Result<()> {
                 let Some(client) = events.as_ref() else {
                     continue;
                 };
-                match client.next_event(Duration::from_secs(1)) {
-                    Ok(Some(_)) => {}
-                    Ok(None) if checked.is_some_and(|at| at.elapsed() < RECHECK) => continue,
-                    Ok(None) => {}
-                    Err(_) => {
-                        events = None;
-                        continue;
+                if let Some(at) = checked {
+                    match client.next_event(Duration::from_secs(1)) {
+                        Ok(None) if at.elapsed() < RECHECK => continue,
+                        Ok(_) => {}
+                        Err(_) => {
+                            events = None;
+                            continue;
+                        }
                     }
                 }
                 checked = Some(Instant::now());
