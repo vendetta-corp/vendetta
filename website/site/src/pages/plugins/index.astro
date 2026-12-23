@@ -92,7 +92,7 @@ const thumb = (p: (typeof plugins)[number]) => {
       <div class="published">
         <h3>{plugin.name}</h3>
         <p>{plugin.description}</p>
-        {plugin.tags.length > 0 && <p class="mono muted">{plugin.tags.join(" · ")}</p>}
+        {plugin.tags.length > 0 && <p class="small muted">{plugin.tags.join(" · ")}</p>}
         <Code lang="sh" code={`vendetta plugin install ${plugin.source}`} />
       </div>
     ))}
