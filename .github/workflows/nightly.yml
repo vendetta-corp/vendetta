@@ -68,8 +68,7 @@ jobs:
           all='[{"group":"other","shard":"1/4"},{"group":"other","shard":"2/4"},{"group":"other","shard":"3/4"},
             {"group":"other","shard":"4/4"},{"group":"web","shard":"1/2"},{"group":"web","shard":"2/2"},{"group":"containers","shard":"1/1"},
             {"group":"vm","shard":"1/2"},{"group":"vm","shard":"2/2"},{"group":"desktop","shard":"1/1"},
-            {"group":"stress","shard":"world"},{"group":"stress","shard":"load"},{"group":"stress","shard":"claude"},{"group":"stress","shard":"slow"},{"group":"stress","shard":"quar1"},{"group":"stress","shard":"quar2"},{"group":"stress","shard":"team"},
-            {"group":"stress","shard":"ssh1"},{"group":"stress","shard":"ssh2"},{"group":"stress","shard":"ssh3"}]'
+            {"group":"stress","shard":"quar1"},{"group":"stress","shard":"quar2"},{"group":"stress","shard":"ssh"}]'
           pick='($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
             | [.[] | select((($names | length) == 0 and .group != "stress")
                 or (.group as $g | "\(.group) \(.shard)" as $n | $names | any(. == $g or . == $n)))]'
@@ -212,6 +211,27 @@ jobs:
       - name: VM journals
         if: failure() && matrix.group == 'vm'
         run: journalctl --user --no-pager -n 300 -u 'vendetta-microvm@*' -u 'vendetta-vm*' || true
+
+  relay-stress:
+    if: contains(inputs.only, 'relay')
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:43
+      options: --init
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [world, slow]
+    steps:
+      - run: dnf -y -q install git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fedora
+        with:
+          cache: gate-rust
+      - run: bash .github/scripts/stress.sh ${{ matrix.shard }}
 
   mac-stress:
     if: contains(inputs.only, 'mac')

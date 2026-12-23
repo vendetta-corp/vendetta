@@ -33,10 +33,9 @@ case $1 in
     cargo test --locked -p vendetta -- --exact world::tests::the_worker_launches_fixture_agents_in_its_tmux_server --nocapture; rc=$?
     kill $watch; echo "=== watch"; head -c 30000 /tmp/mac-watch.log; exit $rc ;;
   quar1) side 6 app_media coordinator_apps claude_slash tmux_control ;;
-  quar2) side 6 project_file project_file_idle tmux_chats tmux_telegram_lifecycle ;;
-  world) cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
-  team) NEXTEST_TEST_THREADS=12 cargo nextest run --locked -p vendetta -E 'test(world::sandbox_team_updates)' --stress-count 25 --no-fail-fast ;;
-  load) NEXTEST_TEST_THREADS=16 cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
+  quar2) cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run; side 6 project_file project_file_idle tmux_chats tmux_telegram_lifecycle ;;
+  world) cargo nextest run --locked -p vendetta -E "$world + test(world::sandbox_team_updates)" --stress-count 10 --no-fail-fast; a=$?
+    NEXTEST_TEST_THREADS=12 cargo nextest run --locked -p vendetta -E "$world + test(world::sandbox_team_updates)" --stress-count 15 --no-fail-fast; exit $((a + $?)) ;;
+  ssh) build && build -p vendetta-provision-fake; python3 tests/fixtures/sandbox_build.py && repeat 5 sandboxes_ssh; for i in 1 2 3; do python3 tests/sandboxes.py --runtime podman --people; echo "RESULT people $i exit $?"; done ;;
   claude) build && build -p vendetta-provision-fake; for i in 1 2 3; do repeat 6 claude_deploy > "/tmp/set-$i" & done; wait; cat /tmp/set-* ;;
-  ssh*) build && build -p vendetta-provision-fake; repeat 4 sandboxes_ssh ;;
 esac
