@@ -65,6 +65,10 @@ pub struct Inspection {
     /// The newest model switch its bridge ran for Vendetta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<vendetta_harness::native::ModelSwitch>,
+    /// The ids of the prompts and commands it held whose fate it has told: a
+    /// command's once its run ended.
+    #[serde(skip)]
+    pub settled: Vec<String>,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -717,6 +721,13 @@ impl Client {
             dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
             unseen: response.unseen.filter(|dialog| dialog.validate().is_ok()),
             switch: response.switch,
+            settled: response
+                .deliveries
+                .into_iter()
+                .flatten()
+                .filter(|fate| fate.state != Delivery::Waiting)
+                .map(|fate| fate.id)
+                .collect(),
         }))
     }
 

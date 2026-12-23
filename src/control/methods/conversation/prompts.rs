@@ -516,6 +516,8 @@ pub(super) fn set_agent_choice(
     }
     let mut typing_lock = None;
     let mut unfinished = false;
+    // The switch held behind the running turn, and its agent.
+    let mut held_switch = None;
     for (index, command) in commands.iter().enumerate() {
         let first = index == 0;
         let target = match control.typing_preflight(
@@ -578,21 +580,34 @@ pub(super) fn set_agent_choice(
                             vendetta_agents::agents::interactive::inspect(&current, &start)
                                 .ok()
                                 .flatten();
+                        let at_once = submitted.prompt.is_none();
                         let under_way = match submitted.prompt {
                             Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
-                                (!queued).then_some(held)
+                                if queued {
+                                    if first && choice.model.is_some() {
+                                        held_switch = Some((current.clone(), held.clone()));
+                                    }
+                                } else {
+                                    unfinished = true;
+                                }
+                                // Queued too, should its effort be refused:
+                                // the switch still runs then.
+                                Some(held)
                             }
-                            _ => inspection.as_ref().and_then(running_switch),
+                            _ => {
+                                let running = inspection.as_ref().and_then(running_switch);
+                                unfinished |= running.is_some();
+                                running
+                            }
                         };
                         if let Some(command) = under_way {
-                            unfinished = true;
                             follow_switch(control, &id, &current, &choice, first, command);
                         }
                         // Sent already: a screen that cannot be read now is no
                         // failure of it.
-                        if inspection.is_some_and(|inspection| {
+                        if inspection.as_ref().is_some_and(|inspection| {
                             vendetta_agents::agents::dialogs::inspected(
-                                &inspection,
+                                inspection,
                                 &current,
                                 pane.as_ref(),
                                 &*control.terminals,
@@ -600,6 +615,17 @@ pub(super) fn set_agent_choice(
                             .is_ok_and(|open| open.is_some())
                         }) {
                             return reject(InputBlockReason::TerminalPrompt);
+                        }
+                        // Its effort is not sent then, and nothing is saved.
+                        if first
+                            && at_once
+                            && let Some(model) = &choice.model
+                            && vendetta_agents::agents::switches::refused(
+                                inspection.as_ref().and_then(|it| it.switch.as_ref()),
+                                model,
+                            )
+                        {
+                            return reject(InputBlockReason::Refused);
                         }
                     }
                     Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
@@ -634,6 +660,9 @@ pub(super) fn set_agent_choice(
                 }
             }
         }
+    }
+    if let Some((agent, command)) = held_switch {
+        return queued_switch(control, id, choice, agent, command);
     }
     if unfinished {
         // Its effort is no switch to follow: saved now, as a queued one is.
@@ -694,7 +723,62 @@ fn follow_switch(
         server: identity.server.clone(),
         pane_pid: identity.pane_pid,
         pane_start: identity.pane_start.clone(),
+        ahead: None,
     });
+}
+
+/// Saves `choice`, whose switch `command` waits for the running turn to end:
+/// that may be after this worker, or the agent. Its hooks or the person may
+/// still refuse it then, so it is followed to put back what was saved before.
+fn queued_switch(
+    control: &mut Control,
+    id: String,
+    choice: vendetta_agents::agents::harnesses::Choice,
+    agent: vendetta_agents::agents::discovery::Agent,
+    command: String,
+) -> Result<Value> {
+    use vendetta_agents::agents::{launch, switches};
+    let identity = control
+        .agents
+        .get(&id)
+        .context("Agent identity unavailable")?;
+    let model = choice.model.clone().unwrap_or_default();
+    let earlier = switches::earlier(identity.pid).map_or_else(
+        || {
+            launch::model_arguments(
+                &identity.server,
+                identity.pane_pid,
+                &identity.pane_start,
+                &identity.provider,
+                &identity.session_id,
+                &model,
+            )
+        },
+        |earlier| Ok(Some(earlier)),
+    );
+    let switch = earlier
+        .unwrap_or_else(|error| {
+            eprintln!("Saved launch not read: {error:#}");
+            None
+        })
+        .map(|earlier| switches::Switch {
+            agent,
+            start: identity.start.clone(),
+            command,
+            saved: None,
+            server: identity.server.clone(),
+            pane_pid: identity.pane_pid,
+            pane_start: identity.pane_start.clone(),
+            ahead: Some(switches::Ahead {
+                model: model.trim().to_owned(),
+                earlier,
+            }),
+        });
+    let answer = chosen(control, id, choice, true)?;
+    if let Some(switch) = switch {
+        switches::follow(switch);
+    }
+    Ok(answer)
 }
 
 /// Whether the launch a restore of the agent repeats took `choice`.
