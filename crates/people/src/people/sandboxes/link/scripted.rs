@@ -459,6 +459,44 @@ fn a_sandboxs_note_from_while_the_host_restarted_shows_on_the_host() {
 }
 
 #[test]
+fn a_sandboxs_note_for_an_agent_that_ended_while_the_host_restarted_shows_on_the_host() {
+    let inner = vendetta_protocol::process_key("boot", "claude", 7, "9");
+    let dir = tempfile::tempdir().unwrap();
+    // What the host's last worker took and listed of it: many ended before it.
+    vendetta_protocol_rt::write_private(&dir.path().join("notes.json"), br#"{"m":4}"#).unwrap();
+    let mut sandbox = super::tests::sandbox("m");
+    sandbox.directory = dir.path().into();
+    let earlier = (0..MAX_LEFT + 5)
+        .map(|n| vendetta_protocol::process_key("boot", "claude", n as u32 + 100, "9"));
+    let kept: Vec<Value> = std::iter::once(inner.clone())
+        .chain(earlier)
+        .map(|key| json!({"process_key": key}))
+        .collect();
+    crate::people::sandboxes::route::save_history(&sandbox, &kept);
+    let linked = linked_in(
+        &[
+            ("list_agents", Ok(json!({"agents": []}))),
+            ("list_history", Ok(json!({"entries": []}))),
+            (
+                "agent_notes",
+                Ok(json!({"notes": [
+                {"id": 5, "conversation_key": inner, "text": "Its first message was not sent"}]})),
+            ),
+        ],
+        false,
+        dir,
+    );
+    let wrapped = vendetta_protocol::sandbox_key("m", &inner).unwrap();
+    wait("the note on the host", || {
+        vendetta_agents::agents::annotations::notes()
+            .notes
+            .iter()
+            .any(|note| note.conversation_key == wrapped)
+    });
+    assert_eq!(linked.link.left.lock().unwrap().len(), MAX_LEFT);
+}
+
+#[test]
 fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable() {
     let linked = linked(&[]);
     running(&linked);

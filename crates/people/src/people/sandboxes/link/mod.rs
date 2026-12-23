@@ -411,13 +411,20 @@ impl Link {
             if let Some(agents) = agents
                 && snapshot.agents != agents
             {
-                self.agents_left(&snapshot.agents, &agents);
+                self.agents_left(snapshot.agents.iter(), agents.iter());
                 snapshot.agents = agents;
                 events.push(Event::Agents);
             }
             if let Some(history) = history
                 && snapshot.history.as_ref() != Some(&history)
             {
+                if snapshot.history.is_none() {
+                    // Those that ended since the host's last worker, or the
+                    // link before this one, listed them.
+                    let kept = super::route::kept_history(&self.sandbox);
+                    let now = snapshot.agents.iter().chain(&history);
+                    self.agents_left(kept.iter().rev(), now);
+                }
                 super::route::save_history(&self.sandbox, &history);
                 snapshot.history = Some(history);
                 events.push(Event::History);
@@ -487,12 +494,16 @@ impl Link {
         took
     }
 
-    /// Keeps the keys of `before` that `now` no longer has, the newest
-    /// [`MAX_LEFT`].
-    fn agents_left(&self, before: &[Value], now: &[Value]) {
-        let now: BTreeSet<&str> = now.iter().flat_map(keys).collect();
+    /// Keeps the keys of `before`, newest last, that `now` no longer has: the
+    /// last [`MAX_LEFT`].
+    fn agents_left<'a>(
+        &self,
+        before: impl Iterator<Item = &'a Value>,
+        now: impl Iterator<Item = &'a Value>,
+    ) {
+        let now: BTreeSet<&str> = now.flat_map(keys).collect();
         let mut left = self.left.lock().unwrap();
-        for key in before.iter().flat_map(keys) {
+        for key in before.flat_map(keys) {
             if !now.contains(key) && !left.iter().any(|known| known == key) {
                 left.push_back(key.to_owned());
             }
