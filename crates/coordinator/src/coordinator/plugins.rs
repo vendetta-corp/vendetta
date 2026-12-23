@@ -35,6 +35,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_protocol::rpc::deletions::{BoundChatsDeleted, DeletedConversation};
 use vendetta_protocol::{Frame, rpc::coordinator::ListWorkersReply};
 
 /// Set for the coordinator's plugins: the app pushes even though it sees a
@@ -453,28 +454,68 @@ pub fn worker_call(
     answer
 }
 
-/// Worker `caller` deleted conversations of its own (`{keys}`): the worker its
-/// app is relayed to, which alone asks the app which chats are bound, deletes
-/// them there (`delete_bound_chats`). Nothing when that worker is the caller,
-/// whose own deletion asked already.
+/// Worker `caller` deleted conversations of its own (`{deleted}`): kept until
+/// the app's chats of them are deleted ([`delete_chats`]).
 pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) -> Result<Value> {
-    let Some((worker, link)) = pick(coordinator).filter(|(worker, _)| worker != caller) else {
-        return Ok(json!({"topics": 0}));
+    let deleted: Vec<DeletedConversation> = serde_json::from_value(params["deleted"].clone())
+        .context("fleet_chats_deleted names the conversations deleted")?;
+    ensure!(deleted.len() <= 256, "At most 256 conversations");
+    coordinator.deleted_chats.add(
+        deleted
+            .into_iter()
+            .filter_map(|one| {
+                Some(DeletedConversation {
+                    conversation: vendetta_protocol::worker_key(caller, &one.conversation)?,
+                    ..one
+                })
+            })
+            .collect(),
+    )?;
+    Ok(json!({}))
+}
+
+/// The worker the app's connection that says which chats are bound goes to.
+/// The app stays on it as another worker, the Master's too, links later.
+pub type AppRelay = Arc<(String, Arc<super::link::Link>)>;
+
+/// Whether a request of the app's declares which of its chats are bound. Its
+/// other connections, such as the voice one, declare theirs too, and each may
+/// go to another worker.
+fn declares_chats(method: &str, params: &Value) -> bool {
+    method == "set_services"
+        && params["services"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|service| service["methods"].as_array())
+            .flatten()
+            .any(|method| method["name"] == vendetta_protocol::services::BOUND_TOPICS)
+}
+
+/// Has the worker the app is relayed to, which alone asks the app which chats
+/// are bound, delete those of `deleted` there (`delete_bound_chats`); without
+/// an app, the worker plugins are relayed to. The keys left to try again.
+pub(super) fn delete_chats(
+    coordinator: &Coordinator,
+    deleted: &[DeletedConversation],
+) -> Result<Vec<String>> {
+    let to = if coordinator.runs_app {
+        let relay = coordinator.app_relay.lock().unwrap().clone();
+        relay.context("the coordinator's app is not connected")?
+    } else {
+        Arc::new(pick(coordinator).context("no worker is linked")?)
     };
-    let keys: Vec<String> = params["keys"]
-        .as_array()
-        .context("fleet_chats_deleted names keys")?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter_map(|key| vendetta_protocol::worker_key(caller, key))
-        .collect();
-    ensure!(keys.len() <= 256, "At most 256 conversations");
-    let answer = link.lease()?.call(
-        "delete_bound_chats",
-        json!({"keys": keys}),
-        Duration::from_secs(60),
-    );
-    answer.with_context(|| format!("worker {worker} deleting the app's chats"))
+    let (worker, link) = &*to;
+    let answer = link
+        .lease()?
+        .call(
+            "delete_bound_chats",
+            json!({"deleted": deleted, "app": coordinator.runs_app}),
+            Duration::from_secs(60),
+        )
+        .with_context(|| format!("worker {worker}"))?;
+    let answer: BoundChatsDeleted = serde_json::from_value(answer)?;
+    Ok(answer.left)
 }
 
 /// One connection of the coordinator's plugin `plugin`, relayed to a worker.
@@ -540,13 +581,17 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
                 let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
             })?
     };
+    let mut app_relay: Option<AppRelay> = None;
     while let Ok(Some(line)) = vendetta_link::read_line(&mut reader) {
-        if let Ok(Frame::Request { id, method, params }) = serde_json::from_slice::<Frame>(&line)
-            && let Some(result) = answered(coordinator, plugin, &method, &params)
-        {
-            let frame = Frame::response(id, result, "The answer is too large");
-            let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
-            continue;
+        // The app says which chats are bound from here on.
+        let mut declares = false;
+        if let Ok(Frame::Request { id, method, params }) = serde_json::from_slice::<Frame>(&line) {
+            if let Some(result) = answered(coordinator, plugin, &method, &params) {
+                let frame = Frame::response(id, result, "The answer is too large");
+                let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
+                continue;
+            }
+            declares = plugin == vendetta_plugins::APP && declares_chats(&method, &params);
         }
         if to_worker
             .write_all(&line)
@@ -555,6 +600,20 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
         {
             break;
         }
+        if declares {
+            let relay = Arc::new((worker.clone(), link.clone()));
+            *coordinator.app_relay.lock().unwrap() = Some(relay.clone());
+            app_relay = Some(relay);
+            coordinator.deleted_chats.wake();
+        }
+    }
+    if let Some(ended) = app_relay {
+        // Unless the app has connected anew by now.
+        coordinator
+            .app_relay
+            .lock()
+            .unwrap()
+            .take_if(|now| Arc::ptr_eq(now, &ended));
     }
     let _ = channel.shutdown(std::net::Shutdown::Both);
     let _ = back.join();

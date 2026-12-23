@@ -120,19 +120,18 @@ pub(super) fn place(
     kept: &vendetta_agents::agents::kept::Kept,
     value: &mut Value,
 ) {
-    let key = value["conversation_key"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let process = value["process_key"].as_str().unwrap_or_default().to_owned();
-    let muted = vendetta_agents::agents::mutes::muted(mutes, &key, &process);
-    value["manager"] = json!(teams.is_manager(&key));
-    value["managers"] = json!(teams.managers_of(&key));
-    if teams.is_manager(&key) {
-        value["team_updates"] = json!(teams.alerts(&key));
+    let keys = vendetta_agents::agents::joining::keys(
+        value["conversation_key"].as_str().unwrap_or_default(),
+        value["process_key"].as_str().unwrap_or_default(),
+    );
+    let manages = keys.iter().find(|key| teams.is_manager(key));
+    value["manager"] = json!(manages.is_some());
+    value["managers"] = json!(teams.managers_of_any(&keys));
+    if let Some(key) = manages {
+        value["team_updates"] = json!(teams.alerts(key));
     }
-    value["muted"] = json!(muted);
-    value["kept"] = json!(vendetta_agents::agents::kept::is_kept(kept, &key, &process));
+    value["muted"] = json!(keys.iter().any(|key| mutes.contains(key)));
+    value["kept"] = json!(keys.iter().any(|key| kept.contains(key)));
 }
 
 impl Control {

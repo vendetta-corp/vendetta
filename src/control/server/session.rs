@@ -286,7 +286,7 @@ impl Session {
                         })
                     })(),
                     "alert" => alert(hub, &mut *control, peer, params),
-                    "agent_key" => agent_key(&mut *control, peer.pid, params),
+                    "agent_key" => agent_key(&mut *control, params),
                     "cancel_alert" => cancel_alert(hub, params),
                     "alerts" => (|| -> Result<Value> {
                         let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;

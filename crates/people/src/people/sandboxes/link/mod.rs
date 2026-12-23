@@ -122,8 +122,9 @@ pub struct Link {
     own: std::sync::OnceLock<super::places::Own>,
     /// What its runtime says it runs (`describe`), and when it was last asked.
     platform: Mutex<(Option<vendetta_provision::Description>, Option<Instant>)>,
-    /// The newest entry of its activity feed read, once a first read took it.
-    activity_seq: Mutex<Option<u64>>,
+    /// The newest entry of its activity feed read, and when that feed began,
+    /// once a first read took them.
+    activity_seq: Mutex<Option<(i64, u64)>>,
     /// The newest note number of its worker taken (`read_notes`).
     notes_seen: Mutex<Option<u64>>,
 }
@@ -469,18 +470,42 @@ impl Link {
         took
     }
 
+    /// Takes the newest numbers of its activity and notes before anything
+    /// else is read on its first link: what happened before is not news, and a
+    /// turn that ends while its listings are still read is. Whether it has
+    /// them.
+    fn read_baselines(&self) -> bool {
+        if self.activity_seq.lock().unwrap().is_none() {
+            self.read_activity();
+        }
+        if self.notes_seen.lock().unwrap().is_none() {
+            self.read_notes();
+        }
+        self.activity_seq.lock().unwrap().is_some() && self.notes_seen.lock().unwrap().is_some()
+    }
+
+    fn activity_after(&self, after: u64) -> Result<ActivityRead> {
+        let read = self.call("activity", json!({ "after": after }), REFRESH_CALL)?;
+        Ok(serde_json::from_value(read)?)
+    }
+
     /// Queues its activity feed's new entries, keys wrapped, for the host's
     /// notifications to route as its own agents' (`take_activity`). The first
-    /// read only takes the newest number: what happened before is not news.
+    /// read only takes the newest number. A restarted worker numbers its
+    /// entries from 1 again, and all of them are news.
     fn read_activity(&self) {
         let mut seq = self.activity_seq.lock().unwrap();
-        let read = self.call("activity", json!({"after": seq.unwrap_or(0)}), REFRESH_CALL);
-        let Ok(read) = read.and_then(|read| Ok(serde_json::from_value::<ActivityRead>(read)?))
-        else {
+        let Ok(mut read) = self.activity_after(seq.map_or(0, |(_, seq)| seq)) else {
             return;
         };
+        if seq.is_some_and(|(began, after)| began != read.began_ms && after > 0) && !read.lost {
+            let Ok(anew) = self.activity_after(0) else {
+                return;
+            };
+            read = anew;
+        }
         let first = seq.is_none();
-        *seq = Some(read.seq);
+        *seq = Some((read.began_ms, read.seq));
         if first {
             return;
         }

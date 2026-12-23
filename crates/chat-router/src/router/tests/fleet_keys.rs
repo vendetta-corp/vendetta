@@ -229,3 +229,56 @@ fn a_state_whose_merged_topic_kept_its_old_final_loads() {
         (None, "delivered")
     );
 }
+
+/// A deletion of the conversation as another worker of the fleet names it.
+fn deleted_as(router: &mut Router, harness: &Arc<Mutex<Harness>>, worker: &str) {
+    let mut request = local_request(router, harness, DeletionState::Ready);
+    let wrapped = |key: &str| vendetta_protocol::worker_key(worker, key).unwrap();
+    request.conversation_key = wrapped(&request.conversation_key);
+    request.process_key = wrapped(&request.process_key);
+    harness.lock().deletions = vec![request];
+}
+
+fn own_process(harness: &Arc<Mutex<Harness>>) {
+    harness.lock().agents[0]["process_key"] = json!(vendetta_protocol::serialized_key(
+        "process",
+        &["boot", "omp", "7", "1"]
+    ));
+}
+
+#[test]
+fn a_chat_bound_while_relayed_through_its_own_worker_goes_when_another_deletes_it() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    // Relayed through B: B's conversation comes unwrapped, and its chat is so bound.
+    harness.lock().fleet_id = Some(B.into());
+    listed_as(&harness, &inner());
+    own_process(&harness);
+    router.tick().unwrap();
+    let chat = router.state.topics[0].destination.clone().unwrap();
+    // Relayed through A now, which names what B deleted by its wrapped key.
+    harness.lock().fleet_id = Some(A.into());
+    deleted_as(&mut router, &harness, B);
+    harness.lock().agents.clear();
+    router.deletions_settled(false);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
+    assert_eq!(harness.lock().deleted_topics, [chat]);
+}
+
+#[test]
+fn a_deletion_by_the_wrapped_key_never_takes_the_chat_of_an_agent_still_running() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    harness.lock().fleet_id = Some(B.into());
+    listed_as(&harness, &inner());
+    own_process(&harness);
+    router.tick().unwrap();
+    // Listed unwrapped still, by the worker it runs on, to an app that restarted
+    // and has met no wrapped key yet.
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    deleted_as(&mut router, &harness, B);
+    router.deletions_settled(false);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Blocked);
+    assert!(harness.lock().deleted_topics.is_empty());
+}

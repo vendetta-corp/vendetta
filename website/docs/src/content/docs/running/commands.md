@@ -1044,7 +1044,7 @@ Each agent and final reply also has `link`, which opens it in the owner's apps.
 
 Your own conversation\_key, printed alone, for VENDETTA\_AGENT.
 
-Pass it as VENDETTA\_AGENT to a script you start detached, so its `vendetta alert`, `timer`, and `live` are yours: systemd-run --user --setenv=VENDETTA\_AGENT="$(vendetta agent key)" ...
+Pass it as VENDETTA\_AGENT to a script you start detached, so its `vendetta alert`, `timer`, and `live` are yours, and the agents it creates join your team, where it may delete them: systemd-run --user --setenv=VENDETTA\_AGENT="$(vendetta agent key)" ...
 
 ```text
 vendetta agent key [OPTIONS]

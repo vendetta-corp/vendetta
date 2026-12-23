@@ -187,6 +187,22 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
     })
 }
 
+/// An agent that asks as it starts is newer than the scan its call reuses.
+#[test]
+fn an_agent_newer_than_the_last_scan_learns_its_key() {
+    let world = crate::world::World::new();
+    let agent = world.spawn(&world.project("work"), "new");
+    let host = vendetta_agents::terminals::terminal::open(Some(world.socket.clone())).unwrap();
+    let shared = SharedScan::default();
+    shared.offer(&scan_at(std::time::Instant::now(), "before the agent"));
+    let mut control = Control::new(host)
+        .owner(Owner::Always)
+        .peer(agent.pid)
+        .sharing_scans(shared);
+    let told = crate::control::server::agent_key(&mut control, json!({})).unwrap();
+    assert_eq!(told["conversation_key"], json!(agent.key()));
+}
+
 #[test]
 fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     vendetta_layers_testing::serve();

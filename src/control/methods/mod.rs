@@ -122,6 +122,9 @@ pub(crate) struct Control {
     sending_as: Option<vendetta_agents::agents::prompts::Origin>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
+    /// The listed agent a create or delete no agent runs is made for, as its
+    /// `caller` names it (`VENDETTA_AGENT`), while it runs.
+    named_caller: Option<Value>,
     /// How what Vendetta sends in its own name names its session.
     naming: Option<vendetta_harness::native::Naming>,
     /// This connection's handles for sandbox agents and entries.
@@ -198,6 +201,7 @@ impl Control {
             prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
             creating_for: None,
+            named_caller: None,
             naming: None,
             sandbox_handles: Default::default(),
             depth: 0,

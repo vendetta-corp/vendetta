@@ -169,6 +169,10 @@ pub struct CreateAgent {
     /// `{checked: true}`.
     #[serde(default, skip_serializing_if = "off")]
     pub check_only: bool,
+    /// The agent that creates it, by conversation or process key, for a caller
+    /// no agent runs: `VENDETTA_AGENT`. The agent that runs the caller wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
 }
 
 request!(CreateAgent = "create_agent" => Created);
