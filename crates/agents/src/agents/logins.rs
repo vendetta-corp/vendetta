@@ -59,11 +59,17 @@ pub fn defaults(provider: &str) -> Logins {
         .collect()
 }
 
+/// Whether the coordinator has `login` for this worker, as it last said,
+/// its link up or down: it runs its proxy for it, and named no such lack.
+fn coordinator_has(login: LoginProvider) -> bool {
+    vendetta_base::proxies::claude()
+        && crate::agents::above::above().coordinator_has(login) != Some(false)
+}
+
 /// Whether a create on the host may take `login` from the coordinator:
 /// while its proxy serves, unless it said it has none.
 fn coordinator_gives(login: LoginProvider) -> bool {
-    let above = crate::agents::above::above();
-    above.coordinator_serves() && above.coordinator_has(login) != Some(false)
+    crate::agents::above::above().coordinator_serves() && coordinator_has(login)
 }
 
 /// The logins one start takes: each provider its harness uses, by source,
@@ -107,6 +113,20 @@ pub fn default_taken(provider: &str) -> Taken {
 /// and a sandbox's only their default; else its own, and the
 /// coordinator's while it serves one.
 pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
+    sources_while(provider, login, coordinator_gives)
+}
+
+/// [`sources`], the coordinator's link up or down: what holds from one link
+/// to the next, as the worker says of its Master.
+pub fn lasting_sources(provider: &str, login: LoginProvider) -> Vec<Login> {
+    sources_while(provider, login, coordinator_has)
+}
+
+fn sources_while(
+    provider: &str,
+    login: LoginProvider,
+    coordinator: impl Fn(LoginProvider) -> bool,
+) -> Vec<Login> {
     let default = defaults(provider)
         .get(&login)
         .copied()
@@ -115,7 +135,7 @@ pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
         return vec![default];
     }
     let mut sources = vec![Login::Own];
-    if coordinator_gives(login) {
+    if coordinator(login) {
         sources.push(Login::Coordinator);
     }
     sources

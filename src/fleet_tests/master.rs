@@ -35,6 +35,36 @@ fn masters(worker: &Worker) -> Vec<Value> {
         .collect()
 }
 
+/// What the coordinator knows worker `name`'s Master starts on.
+fn starts(coordinator: &Coordinator, name: &str) -> Value {
+    let path = coordinator
+        .world
+        .run(vendetta_coordinator::coordinator::state_directory)
+        .join("workers.json");
+    let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let workers = file["workers"].as_array().unwrap();
+    let record = workers.iter().find(|record| record["name"] == name);
+    let record = record.unwrap_or_else(|| panic!("no {name}: {file}"));
+    json!({"harness": record["master_harness"], "logins": record["master_logins"]})
+}
+
+/// The links end and are made again, `meanwhile` run between.
+fn relink(coordinator: &Coordinator, workers: &[&Worker], meanwhile: impl FnOnce()) {
+    let state = |state: &str| {
+        for worker in workers {
+            wait(
+                || format!("not {state}: {}", worker.status()),
+                || (worker.status()["state"] == state).then_some(()),
+            );
+        }
+    };
+    coordinator.cut();
+    state("unreachable");
+    meanwhile();
+    coordinator.restore();
+    state("linked");
+}
+
 /// Its autostart's answer: why it starts none, if so.
 fn elsewhere(worker: &Worker) -> Option<String> {
     worker
@@ -282,6 +312,33 @@ fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
         a.0.run(|| vendetta_people::claude_proxy::report(&report, true))
             .unwrap();
     };
+
+    // It is told the same by a link's hello as after it: a relink moves nothing.
+    says(true);
+    let told_before = wait(
+        || {
+            format!(
+                "the coordinator's login is not known: {}",
+                starts(&coordinator, "a")
+            )
+        },
+        || {
+            let known = starts(&coordinator, "a");
+            let offered = known["logins"]["offered"].as_array().cloned();
+            let codex = json!({"provider": "codex", "source": "coordinator"});
+            offered
+                .is_some_and(|all| all.contains(&codex))
+                .then_some(known)
+        },
+    );
+    relink(&coordinator, &[&a, &b], || {
+        let hello =
+            a.0.run(|| crate::worker::coordinator::master_start(&a.0.config()));
+        assert_eq!(serde_json::to_value(hello).unwrap(), told_before);
+    });
+    assert_eq!(starts(&coordinator, "a"), told_before);
+    runs("a", "nothing changed over a relink");
+
     says(false);
     runs("b", "the coordinator has no Codex login, so a's is its own");
     says(true);

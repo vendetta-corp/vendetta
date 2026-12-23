@@ -859,7 +859,9 @@ fn linked(ctx: LinkContext<'_>, older: &mut bool, up: impl FnOnce()) -> Result<(
 /// default harness, with its logins; no harness when it starts by a command
 /// of its own, or none is set to start. None while that cannot be told: the
 /// config cannot be read, or no harness is there yet.
-fn master_start(path: &Path) -> Option<vendetta_protocol::rpc::coordinator::MasterStart> {
+pub(crate) fn master_start(
+    path: &Path,
+) -> Option<vendetta_protocol::rpc::coordinator::MasterStart> {
     let config = vendetta_base::config::Config::load(Some(path.to_owned())).ok()?;
     let harness = match config.master.start {
         Some(start) if start.command.is_empty() => Some(match start.harness {
@@ -880,7 +882,7 @@ fn master_start(path: &Path) -> Option<vendetta_protocol::rpc::coordinator::Mast
 /// judges its rules naming logins with these.
 fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLogins {
     use vendetta_agents::agents::logins;
-    let choices = vendetta_projects::rules::choices(harness);
+    let choices = vendetta_projects::rules::lasting_choices(harness);
     vendetta_protocol::rpc::coordinator::MasterLogins {
         defaults: logins::wire(&choices.defaults.logins),
         pick: choices.defaults.pick,

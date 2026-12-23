@@ -91,11 +91,24 @@ fn locate(name: &str) -> Option<(Place, Option<String>)> {
 /// What `provider` can start with here: its defaults and every login a
 /// start may pick.
 pub fn choices(provider: &str) -> Choices {
+    choices_of(provider, logins::sources)
+}
+
+/// [`choices`], the same with the coordinator's link up or down: what the
+/// worker tells it of its Master, in a link's hello and after.
+pub fn lasting_choices(provider: &str) -> Choices {
+    choices_of(provider, logins::lasting_sources)
+}
+
+fn choices_of(
+    provider: &str,
+    sources: fn(&str, vendetta_protocol::LoginProvider) -> Vec<Login>,
+) -> Choices {
     let defaults = logins::default_taken(provider);
     let offered = logins::uses(provider)
         .into_iter()
         .flat_map(|login| {
-            logins::sources(provider, login)
+            sources(provider, login)
                 .into_iter()
                 .map(move |source| (login, source))
         })
