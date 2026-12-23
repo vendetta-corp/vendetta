@@ -16,7 +16,7 @@
         "logins": [
           {"provider": "claude", "source": "own", "label": "Claude · This worker"},
           {"provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"},
-          {"provider": "codex", "source": "own", "label": "Codex · This worker"},
+          {"provider": "codex", "source": "own", "label": "Codex · This worker", "missing": "No Codex login here"},
           {"provider": "codex", "source": "coordinator", "label": "Codex · Coordinator"},
           {"provider": "native", "source": "own", "label": "omp's own login"}
         ],
@@ -55,6 +55,7 @@
   "rows": [
     {
       "place": "", "provider": "omp",
+      "labels": ["Claude on this computer", "Claude on the coordinator", "Codex on this computer (not signed in)", "Codex on the coordinator", "omp's own login"],
       "denied": false, "reason": null,
       "selected": "claude/own",
       "denials": {}

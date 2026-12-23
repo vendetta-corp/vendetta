@@ -69,7 +69,55 @@ const INITIALIZE: &str = "{\"type\":\"control_request\",\"request_id\":\"catalog
 /// What a worker an agent started may hold of that agent's login.
 const UNSET: [&str; 3] = ["ANTHROPIC_", "CLAUDECODE", "CLAUDE_CODE_"];
 
+/// What Claude runs on without a sign-in of its own.
+const OTHER_LOGINS: [&str; 7] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_UNIX_SOCKET",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
+
 static KEEPER: Keeper<List> = Keeper::new();
+
+/// Whether a Claude started as `request` says has no login of its own, as its
+/// configuration folder says. Not on macOS, whose Keychain holds it, nor
+/// where it may run on something else: a key, a helper or another service.
+pub fn signed_out(request: &ModelsRequest, inherited: &dyn Fn(&str) -> bool) -> bool {
+    let Some(config) =
+        vendetta_harness::config_folder(&request.environment, "CLAUDE_CONFIG_DIR", ".claude")
+    else {
+        return false;
+    };
+    // None where the file is there and cannot be read.
+    let read = |path: &Path| match path.try_exists() {
+        Ok(false) => Some(Value::Null),
+        _ => read_json(path, CATALOG_BYTES),
+    };
+    let helped = |path: &Path| {
+        read(path).is_none_or(|settings| {
+            !settings["apiKeyHelper"].is_null()
+                || OTHER_LOGINS
+                    .iter()
+                    .any(|name| !settings["env"][name].is_null())
+        })
+    };
+    !cfg!(target_os = "macos")
+        && !OTHER_LOGINS
+            .iter()
+            .any(|name| request.variable(name).is_some() || inherited(name))
+        && !request
+            .arguments
+            .iter()
+            .any(|argument| argument.starts_with("--settings"))
+        && !helped(&config.join("settings.json"))
+        && !helped(Path::new("/etc/claude-code/managed-settings.json"))
+        && account_json(&config).is_none_or(|account| account["primaryApiKey"].is_null())
+        && read(&config.join(".credentials.json"))
+            .is_some_and(|credentials| credentials["claudeAiOauth"].is_null())
+}
 
 /// What an agent started as `request` says may pick.
 pub fn offered(request: &ModelsRequest) -> Vec<Model> {
@@ -417,6 +465,43 @@ mod tests {
                 },
             }}}),
         );
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn only_a_folder_without_a_login_or_another_way_in_is_signed_out() {
+        let config = tempfile::tempdir().unwrap();
+        let config = config.path();
+        let folder = format!("CLAUDE_CONFIG_DIR={}", config.display());
+        let out = |set: &[&str], inherited: bool| {
+            let mut environment = vec![folder.clone()];
+            environment.extend(set.iter().map(|&set| set.to_owned()));
+            let request = ModelsRequest {
+                environment,
+                ..Default::default()
+            };
+            signed_out(&request, &|name| inherited && name == "ANTHROPIC_API_KEY")
+        };
+        assert!(out(&[], false));
+        assert!(!out(&[], true));
+        assert!(!out(&["CLAUDE_CODE_OAUTH_TOKEN=t"], false));
+        let settings = config.join("settings.json");
+        for other in [
+            json!({"apiKeyHelper": "key"}),
+            json!({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}),
+        ] {
+            write(&settings, &other);
+            assert!(!out(&[], false), "{other}");
+        }
+        write(&settings, &json!({"model": "opus"}));
+        // What a sign-out leaves, then a sign-in.
+        let credentials = config.join(".credentials.json");
+        write(&credentials, &json!({"mcpOAuth": {}}));
+        assert!(out(&[], false));
+        write(&credentials, &json!({"claudeAiOauth": {"expiresAt": 1}}));
+        assert!(!out(&[], false));
+        fs::write(&credentials, "half").unwrap();
+        assert!(!out(&[], false));
     }
 
     #[test]

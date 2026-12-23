@@ -126,6 +126,7 @@ describe("a new agent's logins", () => {
         logins: [
           { provider: "claude", source: "own", label: "Claude · This worker" },
           { provider: "codex", source: "coordinator" },
+          { provider: "codex", source: "own", label: "Codex · This worker", missing: "No Codex login" },
           { provider: "native", source: "own", label: "omp's own login" },
           { provider: "openai", source: "own", label: "x" },
           { provider: "google", source: "theirs" },
@@ -138,6 +139,7 @@ describe("a new agent's logins", () => {
   it("reads each harness's logins, dropping malformed and unlabelled ones", () => {
     expect(omp[0].logins).toEqual([
       { provider: "claude", source: "own", label: "Claude · This worker" },
+      { provider: "codex", source: "own", label: "Codex · This worker", missing: "No Codex login" },
       { provider: "native", source: "own", label: "omp's own login" },
     ]);
     expect(omp[0].default_login).toEqual({ provider: "codex", source: "coordinator" });

@@ -1378,11 +1378,15 @@ public struct WireLaunchLogin: Codable, Equatable, Sendable {
 	/// What the Login row calls a harness's own login ("omp's own login");
 	/// it words the others by the place's computer ("Claude on desk").
 	public let label: String
+	/// Neither this worker nor its coordinator has this login, in words: an
+	/// agent started on it would wait at its sign-in.
+	public let missing: String?
 
-	public init(provider: WireLoginProvider, source: WireLoginSource, label: String) {
+	public init(provider: WireLoginProvider, source: WireLoginSource, label: String, missing: String?) {
 		self.provider = provider
 		self.source = source
 		self.label = label
+		self.missing = missing
 	}
 }
 

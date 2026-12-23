@@ -329,6 +329,17 @@ impl Plugin for Claude {
         models::offered(request)
     }
 
+    fn signed_out(
+        &self,
+        request: &vendetta_harness::wire::ModelsRequest,
+    ) -> Vec<vendetta_protocol::LoginProvider> {
+        let inherited = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        models::signed_out(request, &inherited)
+            .then_some(vendetta_protocol::LoginProvider::Claude)
+            .into_iter()
+            .collect()
+    }
+
     /// Its launcher, `claude-master`, written to Vendetta's state directory,
     /// given the default prompt when the owner has none of their own: the
     /// launcher refuses to start without one.

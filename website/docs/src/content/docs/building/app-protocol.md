@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -1648,13 +1648,16 @@ worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_
 (`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label, missing?}], default_login?:{provider, source}}], project_teams?, placement?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
 provider can start on here (`provider` `claude`, `codex`, `google`, or `native`, the
 harness's own; `source` `own` or `coordinator`, coordinator ones only while joined and
-served; `label` what the Login row calls a `native` one, the others worded by their computer), `default_login` the one a create naming none takes;
+served, and not those it said it has none of; `label` what the Login row calls a `native` one,
+the others worded by their computer; `missing` says, in words, that neither this worker nor the
+ coordinator has it, where its harness can tell (Codex, and Claude but on macOS)),
+`default_login` the one a create naming none takes;
 a model's `login` is the login it runs on (absent: every one), `source` set when only that
 source has it, so the model list shows the picked login's. `placement`
 (`{PLACE: {PROVIDER: {reason?, logins?:[{provider, source, reason}], default_login?}}}`, only

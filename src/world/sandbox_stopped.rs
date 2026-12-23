@@ -7,7 +7,9 @@
 //! - `delete_history` takes the plan as `plan_history_deletion` gave it,
 //!   and the entry is never listed again;
 //! - `delete_agent` of one still running is in the host's journal of deletions too;
-//! - launches a sandbox cannot take are refused with their reason.
+//! - launches a sandbox cannot take are refused with their reason;
+//! - a create naming no harness is judged by those its image had when it
+//!   last ran (#490), before it starts.
 
 use super::sandbox::Host;
 use super::wait;
@@ -297,4 +299,63 @@ fn a_stopped_sandbox_is_judged_before_it_starts() {
     assert!(format!("{refused:#}").starts_with("login"), "{refused:#}");
     let listed = host.worker.call("list_sandboxes", json!({})).unwrap();
     assert_eq!(listed["sandboxes"][0]["state"], "stopped", "{listed}");
+}
+
+/// #490: rules deny every harness the image has, and allow another one made
+/// for sandboxes that it lacks.
+#[test]
+fn a_stopped_sandbox_is_judged_by_the_harnesses_it_last_ran_with() {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "[harnesses]\ndefault = \"fixture\"\n\
+         [[placement]]\ndeny = \"fixture\"\non = { kind = \"sandbox\" }\nreason = \"not in here\"\n",
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    let create = |host: &Host| {
+        let refused = host
+            .worker
+            .call(
+                "create_agent",
+                json!({"project": NAME, "cwd": host.repos[NAME]}),
+            )
+            .unwrap_err();
+        let refused = format!("{refused:#}");
+        assert!(
+            refused.starts_with("harness_denied") && refused.ends_with("not in here"),
+            "{refused}"
+        );
+    };
+    let kept = |host: &Host| -> Value {
+        host.worker.run(|| {
+            let path = vendetta_protocol_rt::state_directory()
+                .join(format!("sandboxes/{NAME}/harnesses.json"));
+            std::fs::read(path).map_or(Value::Null, |bytes| serde_json::from_slice(&bytes).unwrap())
+        })
+    };
+    host.create(NAME);
+    wait("the host keeps what its image has", || {
+        kept(&host)["ids"] == json!(["fixture"])
+    });
+
+    // Refused before it starts: its container was never started again.
+    stop(&host);
+    let starts = host.boxes.starts();
+    create(&host);
+    assert_eq!(host.boxes.starts(), starts, "a refused create started it");
+
+    // Kept of another image, it says nothing of this one: started to see.
+    host.worker.run(|| {
+        let path = vendetta_protocol_rt::state_directory()
+            .join(format!("sandboxes/{NAME}/harnesses.json"));
+        let other = json!({"image": "sha256:0", "ids": ["fixture"]});
+        std::fs::write(path, other.to_string()).unwrap();
+    });
+    create(&host);
+    assert_eq!(host.boxes.starts(), starts + 1);
+    assert_ne!(
+        kept(&host)["image"],
+        "sha256:0",
+        "this image's are kept now"
+    );
 }

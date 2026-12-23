@@ -752,7 +752,8 @@ ephemeral_after = "30m" # 1m to 6d
 
 # Where targets' Claude login comes from when People names no source for them
 # (docs/coordinator.md, Where each Claude login comes from): "auto", the coordinator's
-# while joined to one that runs the Claude proxy, else this worker's; "own"; or
+# while joined to one that runs the Claude proxy, else this worker's (its own agents': also
+# a login the coordinator has none of); "own"; or
 # "coordinator".
 # [claude]
 # login = "auto"

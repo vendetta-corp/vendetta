@@ -421,6 +421,9 @@ pub fn new_agent(
             Some(cannot_use(&login.label, reason))
         }));
     }
+    if let (Some(options), Some(place), Some(login)) = (options, ruled, taken) {
+        notes.extend(logins::missing_words(options, place, &runs, login));
+    }
     let blocked = project.and_then(gone).or_else(|| {
         let place = place.as_ref()?;
         (!place.starts).then(|| place.note.clone())

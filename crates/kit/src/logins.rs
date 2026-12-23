@@ -4,7 +4,8 @@
 
 use serde::Serialize;
 use vendetta_app_wire::{
-    AgentLogin, LaunchOptions, LaunchProvider, LoginProvider, LoginSource, PlacementVerdict,
+    AgentLogin, LaunchLogin, LaunchOptions, LaunchProvider, LoginProvider, LoginSource,
+    PlacementVerdict,
 };
 
 /// One entry of the Login row.
@@ -35,6 +36,31 @@ impl KitLoginEntry {
 
 /// The place an app passes for "no place chosen": this worker's host.
 const HOST: &str = "host";
+
+/// Why there is no `login` to start on at `place`: known of this worker's
+/// host alone, as another's own logins are not.
+pub(crate) fn missing<'a>(login: &'a LaunchLogin, place: &str) -> Option<&'a str> {
+    login
+        .missing
+        .as_deref()
+        .filter(|_| place.is_empty() || place == HOST)
+}
+
+/// [`missing`] for the `picked` entry of `provider`'s row.
+pub(crate) fn missing_words(
+    options: &LaunchOptions,
+    place: &str,
+    provider: &str,
+    picked: &KitLoginEntry,
+) -> Option<String> {
+    let login = listed(options, provider)?.logins.iter().find(|login| {
+        picked.is(&AgentLogin {
+            provider: login.provider,
+            source: login.source,
+        })
+    })?;
+    missing(login, place).map(str::to_owned)
+}
 
 pub(crate) fn verdict_of<'a>(
     options: &'a LaunchOptions,
@@ -73,7 +99,7 @@ pub fn row(
         return Vec::new();
     };
     let verdict = verdict_of(options, place, provider);
-    let denial = |login: &vendetta_app_wire::LaunchLogin| {
+    let denial = |login: &LaunchLogin| {
         verdict.and_then(|verdict| {
             verdict
                 .logins
@@ -95,7 +121,11 @@ pub fn row(
                 label: if login.provider == LoginProvider::Native {
                     login.label.clone()
                 } else {
-                    crate::words::login(&provider, &source, host.map(str::to_owned))
+                    let label = crate::words::login(&provider, &source, host.map(str::to_owned));
+                    match missing(login, place) {
+                        Some(_) => format!("{label} (not signed in)"),
+                        None => label,
+                    }
                 },
                 provider,
                 source,

@@ -154,6 +154,17 @@ fn models_request(harness: &Harness, provider: &str) -> ModelsRequest {
     }
 }
 
+/// Whether `provider`, started on its own `login`, says it has none; not
+/// while its plugin does not run, or cannot tell.
+pub(crate) fn signed_out(provider: &str, login: vendetta_protocol::LoginProvider) -> bool {
+    let Ok(harness) = settings().harness(provider) else {
+        return false;
+    };
+    harness_link::link(provider)
+        .and_then(|link| link.get().signed_out(&models_request(&harness, provider)))
+        .is_ok_and(|missing| missing.contains(&login))
+}
+
 /// The configuration's literal argv and environment assignments for a
 /// launch, with a sandbox's unattended start.
 #[derive(Clone, Debug, PartialEq, Eq)]

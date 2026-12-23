@@ -471,7 +471,58 @@ fn valid(report: &Value) -> bool {
 pub fn report(report: &ProxyReport, coordinator: bool) -> Result<bool> {
     let report = serde_json::to_value(report)?;
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
+    if coordinator && let Err(error) = keep_logins(&report["source"]) {
+        eprintln!("Coordinator: keeping which logins it has: {error:#}");
+    }
     Ok(if coordinator { &COORDINATOR } else { &REPORT }.keep(report))
+}
+
+/// Which logins the coordinator last said it has, `{claude, codex, google}`,
+/// each a bool, kept across relinks and restarts as what it runs is
+/// (`proxies::told`): a worker just started knows them before its link is up.
+pub const LOGINS_FILE: &str = "proxy-logins.json";
+
+type Has = std::collections::BTreeMap<vendetta_protocol::LoginProvider, bool>;
+
+fn logins_file() -> PathBuf {
+    vendetta_base::proxies::coordinator_dir().join(LOGINS_FILE)
+}
+
+/// Keeps what the report's `source` says of each login: its Codex and Google
+/// ones are null until a target gets them, which says nothing.
+fn keep_logins(source: &Value) -> Result<()> {
+    use vendetta_protocol::LoginProvider::{Claude, Codex, Google};
+    let said = [
+        (Claude, source),
+        (Codex, &source["codex"]),
+        (Google, &source["agy"]),
+    ];
+    let known = read_logins();
+    let mut has = known.clone();
+    has.extend(
+        said.into_iter()
+            .filter_map(|(login, said)| Some((login, said["present"].as_bool()?))),
+    );
+    if has == known {
+        return Ok(());
+    }
+    vendetta_protocol_rt::write_private(&logins_file(), &serde_json::to_vec(&has)?)
+}
+
+fn read_logins() -> Has {
+    std::fs::read(logins_file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Whether the coordinator has `login`, as its proxy last said; none before
+/// it did, and while it runs no proxy for this worker.
+pub fn coordinator_has(login: vendetta_protocol::LoginProvider) -> Option<bool> {
+    vendetta_base::proxies::claude()
+        .then(read_logins)?
+        .get(&login)
+        .copied()
 }
 
 /// A kept report, as it was given.

@@ -287,6 +287,15 @@ mod tests {
                 source: None,
             }]
         }
+        fn signed_out(
+            &self,
+            request: &crate::wire::ModelsRequest,
+        ) -> Vec<vendetta_protocol::LoginProvider> {
+            match request.variable("KEY") {
+                Some(_) => Vec::new(),
+                None => vec![vendetta_protocol::LoginProvider::Codex],
+            }
+        }
         fn prepare(&self, cwd: &Path) -> Result<()> {
             std::fs::write(cwd.join("prepared"), "")?;
             Ok(())
@@ -485,6 +494,16 @@ mod tests {
                     source: None,
                 }]
             );
+            let signed_out = |environment: &[&str]| {
+                harness
+                    .signed_out(&crate::wire::ModelsRequest {
+                        environment: environment.iter().map(|&set| set.into()).collect(),
+                        ..Default::default()
+                    })
+                    .unwrap()
+            };
+            assert_eq!(signed_out(&[]), [vendetta_protocol::LoginProvider::Codex]);
+            assert_eq!(signed_out(&["KEY=k"]), []);
             let request = |reported: Option<Vec<Reported>>| CommandsRequest {
                 reported,
                 terminal: true,

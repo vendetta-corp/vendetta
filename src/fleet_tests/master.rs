@@ -249,3 +249,52 @@ fn the_master_runs_on_one_worker_and_moves_where_the_coordinator_names() {
         },
     );
 }
+
+/// #473: which worker runs the Master follows what each one's Master starts
+/// on, as its logins and config change while linked.
+#[test]
+fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
+    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
+    // No Master on `a` on a Codex login of its own.
+    let coordinator = Coordinator::start(
+        "[plugins.claude-proxy]\ncommand = [\"cat\"]\n\
+         [[placement]]\ndeny = \"routed\"\non = { worker = \"a\" }\nlogin = { codex = \"own\" }\n",
+    );
+    let config = "[master.start]\nharness = \"routed\"\n\
+                  [harnesses.routed]\ncommand = [\"/bin/true\"]\n";
+    let (a, b) = (Worker::start("a", config), Worker::start("b", config));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    let runs = |name: &str, why: &str| {
+        for worker in [&a, &b] {
+            wait(
+                || format!("{why}: {name} runs the Master, not {:?}", told(worker)),
+                || (told(worker).as_deref() == Some(name)).then_some(()),
+            );
+        }
+    };
+    runs("a", "it may take the coordinator's Codex login");
+
+    let says = |codex: bool| {
+        let report =
+            json!({"source": {"present": true, "codex": {"present": codex}}, "targets": []});
+        let report = serde_json::from_value(report).unwrap();
+        a.0.run(|| vendetta_people::claude_proxy::report(&report, true))
+            .unwrap();
+    };
+    says(false);
+    runs("b", "the coordinator has no Codex login, so a's is its own");
+    says(true);
+    runs("a", "the coordinator has one again");
+    says(false);
+    runs("b", "and none again");
+
+    // Half-saved, a's config says nothing; saved, its Master starts elsewhere.
+    let saved = std::fs::read_to_string(a.0.config()).unwrap();
+    std::fs::write(
+        a.0.config(),
+        saved.replacen("harness = \"routed\"", "harness = \"fixture\"", 1),
+    )
+    .unwrap();
+    runs("a", "its Master starts on a harness no rule denies");
+}

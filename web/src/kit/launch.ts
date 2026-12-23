@@ -69,8 +69,10 @@ function parseLogin(value: unknown): Login | undefined {
 function parseLogins(value: unknown): Wire.LaunchLogin[] {
   return (Array.isArray(value) ? value : []).flatMap((entry): Wire.LaunchLogin[] => {
     const login = parseLogin(entry);
-    const label = optional((entry as Record<string, unknown> | null)?.label);
-    return login && label ? [{ ...login, label }] : [];
+    const { label: named, missing: none } = (entry ?? {}) as Record<string, unknown>;
+    const label = optional(named);
+    const missing = optional(none);
+    return login && label ? [{ ...login, label, ...(missing ? { missing } : {}) }] : [];
   });
 }
 
