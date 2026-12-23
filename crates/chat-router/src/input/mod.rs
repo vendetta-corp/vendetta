@@ -37,7 +37,7 @@ pub(super) struct InFlightSend {
     voice_transcript: Option<String>,
     cut: Vec<(&'static str, Option<u32>, u32)>,
     receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
-    held: std::collections::VecDeque<Incoming>,
+    pub(super) held: std::collections::VecDeque<Incoming>,
 }
 
 /// The conversation an input goes to.

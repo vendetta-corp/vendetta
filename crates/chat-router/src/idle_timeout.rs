@@ -692,9 +692,9 @@ impl Router {
         Ok(())
     }
 
-    /// Takes the owner's message out of the queue held for its agent, when
-    /// it waits there; true when it did. A resumed agent's first prompt,
-    /// whose submission may be under way, stays.
+    /// Takes the owner's message out of the queue held for its agent, or from
+    /// behind a send still on its way, when it waits there; true when it did.
+    /// A resumed agent's first prompt, whose submission may be under way, stays.
     pub(super) fn cancel_held(&mut self, destination: &Destination, message: &str) -> Result<bool> {
         let Some((key, place)) = self.held_prompts.iter().find_map(|(key, held)| {
             held.updates
@@ -705,7 +705,7 @@ impl Router {
                 })
                 .map(|place| (key.clone(), place))
         }) else {
-            return Ok(false);
+            return self.cancel_behind(destination, message);
         };
         let sequence = self.held_prompts[&key].updates[place].sequence;
         let submitting = self.state.topics.iter().any(|topic| {
@@ -721,14 +721,32 @@ impl Router {
         if empty {
             self.held_prompts.remove(&key);
         }
-        for receipt in &mut self.state.held_inputs {
-            if receipt.conversation_key == key {
-                receipt.sequences.retain(|held| *held != sequence);
-            }
-        }
-        self.state
-            .held_inputs
-            .retain(|receipt| !receipt.sequences.is_empty());
+        self.release_held_input(&key, sequence);
+        self.save()?;
+        Ok(true)
+    }
+
+    /// [`Self::cancel_held`] for a message behind its chat's send, which is on
+    /// its way off this thread or being transcribed.
+    fn cancel_behind(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let sending = self
+            .sending
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let spoken = self
+            .spoken
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let cancelled = sending.chain(spoken).find_map(|(key, held)| {
+            let place = held.iter().position(|update| {
+                update.destination == *destination && update.message_id.as_deref() == Some(message)
+            })?;
+            Some((key.clone(), held.remove(place)?.sequence))
+        });
+        let Some((key, sequence)) = cancelled else {
+            return Ok(false);
+        };
+        self.release_held_input(&key, sequence);
         self.save()?;
         Ok(true)
     }

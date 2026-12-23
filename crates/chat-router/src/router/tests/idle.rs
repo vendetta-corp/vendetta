@@ -686,6 +686,36 @@ fn a_held_spoken_send_keeps_its_place_among_held_prompts() {
 }
 
 #[test]
+fn a_message_behind_a_spoken_send_is_cancelled_and_never_sent() {
+    let (_directory, harness, mut router) = idle_fixture();
+    harness.lock().holds_behind_questions = true;
+    let (gate, _) = gated_transcriber(&mut router);
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    spoken_marked(&router, &harness, 1, None);
+    let _ = router.tick();
+    update(&mut router, &harness, 2, "second B", false);
+    update(&mut router, &harness, 3, "third C", false);
+    let _ = router.tick();
+    super::question_menus::press_cancel(&harness, 4, destination, 2);
+    let _ = router.tick();
+    assert_eq!(
+        super::question_menus::last_delivery(&harness, 2),
+        Some(crate::app_wire::Receipt::Cancelled)
+    );
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    while !router.spoken.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let _ = router.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let sent = mutations(&harness);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].1["text"], "third C");
+    assert!(router.state.held_inputs.is_empty());
+}
+
+#[test]
 fn a_spoken_send_with_a_command_is_refused_before_transcription() {
     let (_directory, harness, mut router) = idle_fixture();
     let (gate, threads) = gated_transcriber(&mut router);

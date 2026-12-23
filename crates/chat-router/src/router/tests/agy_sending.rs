@@ -3,7 +3,7 @@
 //! other chats on the router's thread, keeps per-chat message order, and keeps
 //! confirmation and restart recovery intact.
 
-use super::question_menus::last_delivery;
+use super::question_menus::{last_delivery, press_cancel};
 use super::*;
 use std::{
     io::BufReader,
@@ -651,10 +651,20 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
     );
 }
 
-/// Two messages waited for the agent to exit: the first is still on its way
-/// off the router's thread, so the second, behind it, still shows waiting.
 #[test]
 fn a_held_message_behind_a_send_on_its_way_still_waits() {
+    held_behind_a_send(false);
+}
+
+#[test]
+fn a_held_message_behind_a_send_on_its_way_is_cancelled_and_never_sent() {
+    held_behind_a_send(true);
+}
+
+/// Two messages waited for the agent to exit: the first is still on its way
+/// off the router's thread, so the second, behind it, still shows waiting,
+/// and goes after it unless the owner cancels it.
+fn held_behind_a_send(cancel: bool) {
     let dir = TempDir::new().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let sock = dir.path().join("control.sock");
@@ -711,6 +721,14 @@ fn a_held_message_behind_a_send_on_its_way_still_waits() {
     assert_eq!(last_delivery(&harness, 1), waiting);
     assert_eq!(last_delivery(&harness, 2), waiting);
 
+    let cancelled = cancel.then_some(crate::app_wire::Receipt::Cancelled);
+    if cancel {
+        press_cancel(&harness, 3, destination, 2);
+        router.tick().unwrap();
+        assert_eq!(last_delivery(&harness, 1), waiting);
+        assert_eq!(last_delivery(&harness, 2), cancelled);
+    }
+
     // Each stops waiting with its own receipt.
     *agy_gate.0.lock().unwrap() = true;
     agy_gate.1.notify_all();
@@ -723,7 +741,13 @@ fn a_held_message_behind_a_send_on_its_way_still_waits() {
     }
     let delivered = server.lock().unwrap().delivered.clone();
     let texts: Vec<_> = delivered.iter().map(|(_, text)| text.as_str()).collect();
-    assert_eq!(texts, ["first", "second"]);
+    let sent: &[&str] = if cancel {
+        &["first"]
+    } else {
+        &["first", "second"]
+    };
+    assert_eq!(texts, sent);
     assert_eq!(last_delivery(&harness, 1), None);
-    assert_eq!(last_delivery(&harness, 2), None);
+    assert_eq!(last_delivery(&harness, 2), cancelled);
+    assert!(router.state.held_inputs.is_empty());
 }
