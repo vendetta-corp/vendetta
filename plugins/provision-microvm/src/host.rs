@@ -155,60 +155,63 @@ impl Vms<'_> {
         self.supported()?;
         let memory = bytes(&spec.memory)?;
         let size = bytes(&spec.disk)?;
-        let made = (|| {
-            let base = self.base(&spec.image)?;
-            let os = disk::os_disk(&self.layout, &self.budget, &name, &base, size)?;
-            let home = disk::home_disk(&self.layout, &self.budget, &name, (0, 0), size)?;
-            let mut seed = Seed {
-                name: name.clone(),
-                hostname: name.clone(),
-                token: seed::token()?,
-                env: Vec::new(),
-                workdir: None,
-                pids: None,
-                volumes: vec![SeedVolume {
+        let base = self.base(&spec.image)?;
+        let folder = self.layout.disks(&name);
+        let seed_path = folder.join("seed.img");
+        let seed = Seed {
+            name: name.clone(),
+            hostname: name.clone(),
+            token: seed::token()?,
+            env: Vec::new(),
+            workdir: None,
+            pids: None,
+            volumes: vec![SeedVolume {
+                serial: HOME_SERIAL.into(),
+                path: "/home".into(),
+            }],
+            config: Some(spec.config.clone()),
+            enroll: Some(spec.enroll.clone()),
+        };
+        let machine = Machine {
+            kind: Kind::Host,
+            cpus: self.cpus(spec.cpus),
+            memory,
+            disk: size,
+            image: base.meta.image_id.clone(),
+            user: "root".into(),
+            kernel: base.kernel.clone(),
+            initrd: base.initrd.clone(),
+            rootfs: base.rootfs.clone(),
+            os: folder.join(disk::OS),
+            disks: vec![
+                Disk {
+                    path: seed_path.clone(),
+                    serial: seed::SERIAL.into(),
+                    readonly: true,
+                },
+                Disk {
+                    path: folder.join(disk::HOME),
                     serial: HOME_SERIAL.into(),
-                    path: "/home".into(),
-                }],
-                config: Some(spec.config.clone()),
-                enroll: Some(spec.enroll.clone()),
-            };
-            let seed_path = self.layout.disks(&name).join("seed.img");
-            seed::write(&seed_path, &seed)?;
+                    readonly: false,
+                },
+            ],
+            runtime: self.tools.runtime.join(&name),
             // The record keeps no enrollment code.
-            seed.enroll = None;
-            Machine {
-                kind: Kind::Host,
-                cpus: self.cpus(spec.cpus),
-                memory,
-                disk: size,
-                image: base.meta.image_id.clone(),
-                user: "root".into(),
-                kernel: base.kernel,
-                initrd: base.initrd,
-                rootfs: base.rootfs,
-                os,
-                disks: vec![
-                    Disk {
-                        path: seed_path,
-                        serial: seed::SERIAL.into(),
-                        readonly: true,
-                    },
-                    Disk {
-                        path: home,
-                        serial: HOME_SERIAL.into(),
-                        readonly: false,
-                    },
-                ],
-                runtime: self.tools.runtime.join(&name),
-                seed,
-                enrolled: false,
-                hypervisor: None,
-                passt: None,
-                network: true,
-                host_loopback: Some(spec.host_loopback),
-            }
-            .write(&self.layout, &name)
+            seed: Seed {
+                enroll: None,
+                ..seed.clone()
+            },
+            enrolled: false,
+            hypervisor: None,
+            passt: None,
+            network: true,
+            host_loopback: Some(spec.host_loopback),
+        };
+        disk::claim(&self.layout, &name, || machine.write(&self.layout, &name))?;
+        let made = (|| {
+            disk::os_disk(&self.layout, &self.budget, &name, &base, size)?;
+            disk::home_disk(&self.layout, &self.budget, &name, (0, 0), size)?;
+            seed::write(&seed_path, &seed)
         })();
         if let Err(error) = made {
             let _ = disk::remove(&self.layout, &name);

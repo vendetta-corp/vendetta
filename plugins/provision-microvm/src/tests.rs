@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_provision::{Call, Provisioner, Request, Status, host::HostCall};
-use vendetta_vm::{backend::Backend, layout::Layout, seed::Seed};
+use vendetta_vm::{backend::Backend, disk, layout::Layout, seed::Seed};
 
 /// A stand-in `systemctl`: records each argv in `calls`, answers `show`
 /// with `show.txt` (its `UnitPath` with `unitpath.txt`), and every other
@@ -653,9 +653,16 @@ fn a_run_first_removes_the_vms_that_cut_runs_left() {
         layout.disks(&name)
     };
     let cut = made(format!("vendetta-once-{}", ended()), Kind::Once);
-    let without_record = layout.disks(&format!("vendetta-once-{}", ended()));
-    std::fs::create_dir_all(&without_record).unwrap();
+    // The libvirt provisioner's VM, and one of nobody knows whom.
+    let not_ours = ["vm.json", disk::HOME].map(|file| {
+        let dir = layout.disks(&format!("vendetta-once-{}", ended()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), "").unwrap();
+        dir.join(file)
+    });
     let kept = [
+        // The name that this run's own VM would have.
+        made(format!("vendetta-once-{}", std::process::id()), Kind::Host),
         made(format!("vendetta-once-{}", ended()), Kind::Host),
         made(format!("vendetta-once-{}", ended()), Kind::Sandbox),
         // Its provisioner runs: this host's first process always does.
@@ -681,9 +688,9 @@ fn a_run_first_removes_the_vms_that_cut_runs_left() {
     // There is no VMM here to run it.
     call(&provisioner, folder.path(), run).unwrap_err();
     assert!(!cut.exists());
-    assert!(!without_record.exists());
-    for kept in kept {
-        assert!(kept.join(machine::RECORD).is_file(), "{}", kept.display());
+    let kept = kept.map(|dir| dir.join(machine::RECORD));
+    for kept in kept.iter().chain(&not_ours) {
+        assert!(kept.is_file(), "{}", kept.display());
     }
 }
 

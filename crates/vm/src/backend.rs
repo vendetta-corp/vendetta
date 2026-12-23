@@ -175,8 +175,7 @@ pub trait Backend {
         terminal: Option<Terminal>,
         command: Vec<String>,
     ) -> Result<Vec<String>>;
-    /// Whether what `name` has here is a one-off run's, or no VM's any more: a cut
-    /// removal may leave its disks without its record.
+    /// Whether this provisioner's own record says that `name` is a one-off run's VM.
     fn is_once(&self, name: &str) -> Result<bool>;
     /// Makes and starts `name`, a one-off run's VM.
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()>;
@@ -327,8 +326,18 @@ fn once_name(pid: u32) -> String {
     format!("vendetta-once-{pid}")
 }
 
+/// Removes `name` if it is a one-off run's by this provisioner's own record. With none, or
+/// another's, it stays: both VM provisioners' VMs are in one folder, and a sandbox or a
+/// host may have such a name.
+fn remove_once<V: Backend>(vms: &V, name: &str) -> Result<()> {
+    if vms.is_once(name)? {
+        vms.destroy_once(name)?;
+    }
+    Ok(())
+}
+
 /// Removes the one-off VMs whose provisioner is gone, cut before it could: each keeps
-/// its base, and may hold volumes. A sandbox or a host may have such a name too.
+/// its base, and may hold volumes.
 fn remove_cut<V: Backend>(vms: &V) -> Result<()> {
     for name in crate::disk::names(vms.layout())? {
         let pid = name.rsplit('-').next().and_then(|pid| pid.parse().ok());
@@ -337,10 +346,7 @@ fn remove_cut<V: Backend>(vms: &V) -> Result<()> {
         };
         // One of this process's number is not its own: it has made none yet.
         let gone = pid == std::process::id() || !vendetta_protocol_rt::process::alive(pid);
-        if !gone || !vms.is_once(&name)? {
-            continue;
-        }
-        if let Err(error) = vms.destroy_once(&name) {
+        if gone && let Err(error) = remove_once(vms, &name) {
             eprintln!("Removing {name}, which a cut run left: {error:#}");
         }
     }
@@ -382,7 +388,8 @@ fn run_once<V: Backend>(vms: &V, spec: RunOnceSpec<'_>) -> Result<Ran> {
                 .checked("Syncing the volumes")?;
             Ok(ran)
         });
-    let removed = vms.destroy_once(&name);
+    // Not made when there was one of its name, which may be anyone's.
+    let removed = remove_once(vms, &name);
     let ran = ran?;
     removed?;
     Ok(ran)

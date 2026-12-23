@@ -5,6 +5,7 @@ Hosts a worker makes as VMs (`hosts`, docs/hosts.md). Read with `sandboxes.md` a
 ## Rules
 
 - The enrollment code goes from the coordinator's answer into `HostSpec.enroll` and the provisioner's stdin only: never an argv, log, error, job step, or `made.json`.
+- Both VM provisioners keep their VMs in the one `[vms] dir`. A VM's folder is made by `disk::claim`, its provisioner's record (`vm.json`, `microvm.json`) before any disk, and only the provisioner whose record it holds removes it. A folder without a record is left alone.
 - A create's record is written before the provisioner runs and removed when it fails with no VM left.
 - A create needs this worker joined and linked; one at a time (the coordinator keeps one pending invite). A link timeout (`VENDETTA_TEST_HOST_LINK_MS`) leaves the VM up.
 - A call with `at` is checked as the owner's here, then forwarded through the coordinator, which passes on `route::HOST_CALLS` only.

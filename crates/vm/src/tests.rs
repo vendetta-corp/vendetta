@@ -282,6 +282,28 @@ fn prune_keeps_the_bases_disks_back() {
 }
 
 #[test]
+fn a_vms_folder_starts_with_its_record_and_is_nobody_elses() {
+    let folder = tempfile::tempdir().unwrap();
+    let layout = Layout::new(folder.path().join("vms"));
+    let dir = layout.disks("lab");
+    let record = |name: &str| -> anyhow::Result<()> { Ok(std::fs::write(dir.join(name), "")?) };
+    // One that could not be written leaves nothing.
+    let failed = disk::claim(&layout, "lab", || {
+        record("vm.json")?;
+        anyhow::bail!("no space")
+    });
+    assert_eq!(failed.unwrap_err().to_string(), "no space");
+    assert!(!dir.exists());
+    // An empty folder is nobody's.
+    std::fs::create_dir(&dir).unwrap();
+    disk::claim(&layout, "lab", || record("vm.json")).unwrap();
+    let other = disk::claim(&layout, "lab", || record("microvm.json")).unwrap_err();
+    assert!(other.to_string().contains("already exists"), "{other}");
+    assert!(dir.join("vm.json").exists());
+    assert!(!dir.join("microvm.json").exists());
+}
+
+#[test]
 fn a_base_past_the_budget_is_refused_and_leaves_nothing() {
     let world = world();
     let tight = Budget {

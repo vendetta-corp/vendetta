@@ -323,18 +323,19 @@ impl Vms {
         Ok(())
     }
 
-    /// Removes `name`'s domain and folder; the volumes stay.
+    /// Removes `name`'s domain and folder; the volumes stay, and so does a folder without
+    /// this provisioner's record, which may be a micro VM's.
     fn remove(&self, virsh: &Virsh, name: &str) -> Result<()> {
         virsh.destroy(name, self.left())?;
         virsh.undefine(name, self.left())?;
         net::remove(name)?;
-        if self.layout.disks(name).exists() {
+        if Record::path(&self.layout, name).exists() {
             disk::remove(&self.layout, name)?;
         }
         Ok(())
     }
 
-    /// Makes `name`'s disks, seed, and record, then defines and starts it;
+    /// Makes `name`'s record, disks, and seed, then defines and starts it;
     /// on failure before it runs, what was made is removed.
     fn make(
         &self,
@@ -346,19 +347,20 @@ impl Vms {
         let virsh = self.virsh()?;
         valid_name(name)?;
         ensure!(
-            virsh.state(name, self.left())?.is_none() && !self.layout.disks(name).exists(),
+            virsh.state(name, self.left())?.is_none(),
             "{name} already exists"
         );
+        let base = image::base(&self.layout, &record.image)?.context("The base was not made")?;
+        disk::claim(&self.layout, name, || {
+            record.write(&self.layout, name)?;
+            disk::write_labels(&self.layout, name, labels)
+        })?;
         let made = (|| -> Result<()> {
-            let base =
-                image::base(&self.layout, &record.image)?.context("The base was not made")?;
             disk::os_disk(&self.layout, &self.budget, name, &base, record.disk)?;
             if record.role == Role::Host {
                 disk::home_disk(&self.layout, &self.budget, name, (0, 0), record.disk)?;
             }
             seed::write(&self.layout.disks(name).join("seed.img"), seed)?;
-            disk::write_labels(&self.layout, name, labels)?;
-            record.write(&self.layout, name)?;
             self.define(&virsh, name, &record)
         })();
         if let Err(error) = made {
@@ -824,7 +826,7 @@ impl Backend for Vms {
         self.exec_argv(&self.exec_args(name, Some(&user), workdir, terminal.as_ref(), &command))
     }
     fn is_once(&self, name: &str) -> Result<bool> {
-        Ok(Record::read(&self.layout, name)?.is_none_or(|record| record.role == Role::Once))
+        Ok(Record::read(&self.layout, name)?.is_some_and(|record| record.role == Role::Once))
     }
     fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
         let base = self.base(image)?;
