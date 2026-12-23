@@ -7,6 +7,7 @@ use crate::{
     dialog::{self, BLUE, FG, MUTED, RED, SURFACE},
     keys::{Action, Keys},
     plugin_page::{self, View},
+    sandboxes_ui::Project,
 };
 use ratatui::{
     prelude::*,
@@ -15,12 +16,21 @@ use ratatui::{
 use vendetta_ui_common::icons::IconSet;
 
 impl Screen {
+    /// What a box that sends to the agent `key` says: once it takes long, why.
+    fn sending_words(&self, key: &str, sandboxes: &[Project]) -> String {
+        vendetta_protocol::sandbox_identity(key)
+            .and_then(|(name, _)| sandboxes.iter().find(|one| one.name == name))
+            .and_then(|sandbox| sandbox.waiting(self.sent))
+            .unwrap_or_else(|| "Sending…".to_owned())
+    }
+
     pub(crate) fn draw(
         &self,
         frame: &mut Frame,
         keys: &Keys,
         icons: &IconSet,
         status: Option<(&str, bool)>,
+        sandboxes: &[Project],
     ) {
         let area = frame.area();
         let tray = self
@@ -75,13 +85,17 @@ impl Screen {
         };
         frame.render_widget(Paragraph::new(line), footer.inner(Margin::new(1, 0)));
         if let Some(prompt) = &self.prompt {
-            draw_prompt(frame, keys, body, prompt);
+            let sending = self.sending_words(&prompt.process_key, sandboxes);
+            draw_prompt(frame, keys, body, prompt, &sending);
         }
         if let Some(composer) = &self.composer {
             draw_composer(frame, keys, body, composer, self.view.as_ref());
         }
         if let (Some(sending), Some(view)) = (&self.sending, &self.view) {
-            draw_sending(frame, keys, sending, view);
+            let root = view.node(&view.page.root);
+            let chat = root.map_or("", |root| text(&root["chat_key"]));
+            let words = self.sending_words(chat, sandboxes);
+            draw_sending(frame, keys, sending, view, &words);
         }
         if let Some(menu) = &self.menu {
             let title = self
@@ -487,7 +501,7 @@ pub(super) fn draw_composer(
 }
 
 /// The marks to send, numbered, and the owner's message with them.
-pub(super) fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, view: &View) {
+fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, view: &View, words: &str) {
     let screen = frame.area();
     let width = dialog::width_for(screen.width, 96);
     let room = usize::from(width.saturating_sub(8));
@@ -558,7 +572,7 @@ pub(super) fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, vi
     let scroll = at.saturating_sub(list_area.height.saturating_sub(3));
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), list_area);
     let hint = if sending.sending.is_some() {
-        Line::styled("Sending…", Style::default().fg(MUTED))
+        Line::styled(words.to_owned(), Style::default().fg(MUTED))
     } else if on_message {
         dialog::hints(&[
             (keys.typing_label(Action::Confirm), "send"),
@@ -577,7 +591,7 @@ pub(super) fn draw_sending(frame: &mut Frame, keys: &Keys, sending: &Sending, vi
 }
 
 /// The message box at the bottom of `area`.
-pub(super) fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt) {
+fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt, words: &str) {
     if area.height < 3 {
         return;
     }
@@ -604,7 +618,7 @@ pub(super) fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &P
         .title_bottom(
             Line::from(Span::styled(
                 if sending {
-                    " Sending… ".to_owned()
+                    format!(" {words} ")
                 } else {
                     format!(
                         " {} send · {} cancel ",

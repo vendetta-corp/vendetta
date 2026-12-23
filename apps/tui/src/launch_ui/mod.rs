@@ -4,14 +4,15 @@ use crate::terminal::Terminals;
 use crate::{
     dialog,
     keys::{Action, Keys},
+    sandboxes_ui::refused,
     terminal::LaunchReceipt,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak, mpsc};
+use std::time::Instant;
 use vendetta_app_wire::{LaunchModel, PlaceKind, ProjectPlace};
-use vendetta_kit::agent_toasts::refused;
 use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject};
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
 use vendetta_protocol::Profile;
@@ -259,6 +260,8 @@ pub struct Dialog {
     /// A page's draft opened it: an agent's first message is asked too.
     first: bool,
     receiver: Option<mpsc::Receiver<Result<Launched, String>>>,
+    /// When the launch was sent.
+    sent: Instant,
     /// The launch waits for the clone it asked for: Esc closes the dialog
     /// and both go on.
     cloning: Arc<AtomicBool>,

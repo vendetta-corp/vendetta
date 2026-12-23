@@ -1240,6 +1240,10 @@ fn a_refused_start_says_the_servers_message_without_its_code() {
             "shop is stopped".to_owned(),
         ),
         (
+            "sandbox_unreachable: shop is unreachable",
+            "shop is unreachable".to_owned(),
+        ),
+        (
             "Control request create_agent timed out",
             "Control request create_agent timed out\nLaunch may have started. Inspect before trying again."
                 .to_owned(),
@@ -1260,6 +1264,26 @@ fn sandbox_named(name: &str) -> crate::sandboxes_ui::Project {
         state: "running".into(),
         repo: "/srv/repo".into(),
         ..Default::default()
+    }
+}
+
+#[test]
+fn a_launch_that_waits_for_its_sandbox_says_so() {
+    let mut cut = sandbox_named("repo");
+    cut.state = "unreachable".into();
+    // A project's place, and a sandbox no record lists.
+    for projects in [sandboxed("repo"), Vec::new()] {
+        let mut dialog = Dialog::new("repo".into(), "/tmp".into(), vec![])
+            .with_projects(projects)
+            .with_sandboxes(vec![sandbox_named("repo")]);
+        let (_sender, receiver) = mpsc::channel();
+        dialog.set_pending_for_test(receiver);
+        dialog.relist(&[], Some(&[cut.clone()]));
+        assert!(shown(&dialog).contains("Launching"));
+        dialog.sent -= std::time::Duration::from_secs(2);
+        assert!(shown(&dialog).contains("Waiting for repo to come back…"));
+        dialog.relist(&[], Some(&[sandbox_named("repo")]));
+        assert!(shown(&dialog).contains("Launching"));
     }
 }
 

@@ -175,7 +175,9 @@ impl Dialog {
             ))
         } else if self.receiver.is_some() {
             Some((
-                if self.manager {
+                if let Some(waiting) = self.waiting() {
+                    waiting
+                } else if self.manager {
                     "Starting the manager; it gets its brief once it takes input, within 30 seconds…"
                         .to_owned()
                 } else if self.prompts() && !self.task.trim().is_empty() {

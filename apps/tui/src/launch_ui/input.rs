@@ -258,6 +258,7 @@ impl Dialog {
                     let open: Weak<()> = Arc::downgrade(&self.open);
                     self.dispatched = true;
                     self.receiver = Some(receiver);
+                    self.sent = Instant::now();
                     std::thread::spawn(move || {
                         // A manager's launch waits for it to take its brief, on a
                         // connection of its own so the chooser's calls never wait.

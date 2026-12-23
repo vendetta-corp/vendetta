@@ -81,6 +81,12 @@ impl Project {
         }
     }
 
+    /// Why an answer about it, awaited since `sent`, takes long: its link is cut.
+    pub(crate) fn waiting(&self, sent: std::time::Instant) -> Option<String> {
+        (self.state == "unreachable" && sent.elapsed() >= std::time::Duration::from_secs(2))
+            .then(|| format!("Waiting for {} to come back…", self.name))
+    }
+
     /// Where it runs, as the launch review says it.
     pub(crate) fn place(&self) -> String {
         match &self.on_host {
@@ -320,6 +326,12 @@ pub(crate) fn refusal(error: &str) -> &str {
         }
     }
     error
+}
+
+/// What a call was refused for, without its code; none when it may have been done.
+pub(crate) fn refused(error: &str) -> Option<&str> {
+    let ours = error.starts_with("sandbox_unreachable: ") || error.starts_with("sandbox_busy: ");
+    vendetta_kit::agent_toasts::refused(error).or(ours.then(|| refusal(error)))
 }
 
 /// Refuses a host shell or agent in a sandbox's folder under the state

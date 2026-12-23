@@ -46,7 +46,8 @@ impl App {
             } else {
                 None
             };
-            screen.draw(frame, &self.config.keys, &self.icons, status);
+            let sandboxes = &self.teams.sandbox_projects;
+            screen.draw(frame, &self.config.keys, &self.icons, status, sandboxes);
             // Its agents' close and stop confirm over it, and a rename asks
             // for the name there.
             self.draw_mode_overlay(frame);

@@ -1,6 +1,6 @@
 //! `forward`: a page's draft for an agent the owner picks from the live
 //! ones, then finishes in the message prompt and sends.
-use super::{Worker, list, text};
+use super::{Worker, agent_pid, list, text};
 use crate::{
     dialog::{self, BLUE, FG, MUTED, SURFACE},
     keys::{Action, Keys},
@@ -48,7 +48,7 @@ pub(super) fn targets(listed: &Value) -> Vec<Target> {
                 agent["updated_ms"].as_i64().unwrap_or_default(),
                 Target {
                     process_key: text(&agent["process_key"]).to_owned(),
-                    pid: agent["pid"].as_u64().unwrap_or_default() as u32,
+                    pid: agent_pid(agent),
                     title: match text(&agent["title"]) {
                         "" => "Untitled agent".to_owned(),
                         title => title.to_owned(),

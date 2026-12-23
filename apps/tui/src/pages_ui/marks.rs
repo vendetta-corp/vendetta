@@ -1,7 +1,7 @@
 //! Page mark drafts, inline composer state, delivery, and mark status helpers.
 use super::{
-    Composer, Outcome, Screen, Sending, Shown, actions::send_text, list, text, worker::Worker,
-    worker::page_from,
+    Composer, Instant, Outcome, Screen, Sending, Shown, actions::send_text, list, text,
+    worker::Worker, worker::page_from,
 };
 use crate::{keys::Action, plugin_page::View};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -356,6 +356,7 @@ impl Screen {
             deliver_marks(&worker, &shown.plugin, &shown.page, &drafts, &message)
         });
         sending.sending = Some(receiver);
+        self.sent = Instant::now();
     }
 
     /// Marks sent go from this page; refused, they stay to send again.

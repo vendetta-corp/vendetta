@@ -28,6 +28,7 @@ impl Dialog {
             task: String::new(),
             first: false,
             receiver: None,
+            sent: Instant::now(),
             cloning: Arc::default(),
             open: Arc::default(),
             error: String::new(),
@@ -57,6 +58,13 @@ impl Dialog {
             return None;
         }
         self.sandbox_here(self.project.trim())
+    }
+
+    /// Why the launch takes long, when its sandbox's link is cut.
+    pub(super) fn waiting(&self) -> Option<String> {
+        let place = self.place().map(|(_, place)| place.place);
+        let sandbox = place.map_or_else(|| self.sandbox(), |place| self.sandbox_here(&place));
+        sandbox?.waiting(self.sent)
     }
 
     /// This worker's sandbox `name`.
@@ -172,6 +180,12 @@ impl Dialog {
         projects: &[ListedProject],
         sandboxes: Option<&[crate::sandboxes_ui::Project]>,
     ) {
+        // Whether its sandbox is reached still shows.
+        if self.dispatched
+            && let Some(sandboxes) = sandboxes
+        {
+            self.sandboxes = sandboxes.to_vec();
+        }
         // The worker always lists Chats: none is not read yet.
         let projects = Some(projects).filter(|projects| !projects.is_empty());
         if self.dispatched

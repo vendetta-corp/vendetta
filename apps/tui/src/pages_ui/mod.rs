@@ -423,6 +423,8 @@ pub(crate) struct Screen {
     back: Vec<(Shown, Option<View>)>,
     composer: Option<Composer>,
     sending: Option<Sending>,
+    /// When the message or the marks on their way were sent.
+    sent: Instant,
     /// A page's draft on its way to an agent the owner picks.
     forward: Option<forward::Forward>,
     /// A chat's agent being found, from its topic.
@@ -529,6 +531,7 @@ impl Screen {
             back: Vec::new(),
             composer: None,
             sending: None,
+            sent: Instant::now(),
             forward: None,
             routing: None,
             linking: None,

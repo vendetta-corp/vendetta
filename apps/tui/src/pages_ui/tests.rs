@@ -1,7 +1,7 @@
 //! Tests for the chooser pages view, secrets requests, and actions.
 
 use super::*;
-use crate::keys::Keys;
+use crate::{keys::Keys, sandboxes_ui::Project};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use std::time::Duration;
@@ -74,8 +74,12 @@ fn icons() -> IconSet {
 }
 
 fn draw(screen: &Screen, width: u16, height: u16) -> String {
+    draw_with(screen, width, height, &[])
+}
+
+fn draw_with(screen: &Screen, width: u16, height: u16, sandboxes: &[Project]) -> String {
     crate::test_support::screen(width, height, |frame| {
-        screen.draw(frame, &Keys::default(), &icons(), None)
+        screen.draw(frame, &Keys::default(), &icons(), None, sandboxes)
     })
 }
 
@@ -1911,6 +1915,64 @@ fn g_then_a_plugin_pages_letter_opens_it_on_the_overview_as_in_chats() {
         shown.contains(&help) && shown.contains("Resources"),
         "{shown}"
     );
+}
+
+/// The open box says so once that takes long, and keeps what was not sent.
+#[test]
+fn a_box_that_waits_for_a_sandbox_whose_link_is_cut_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("tmux");
+    let worker = crate::server::fake::Worker::serve(&socket);
+    let inner = vendetta_protocol::process_key("boot", "claude", 7, "1");
+    let key = vendetta_protocol::sandbox_key("groceries", &inner).unwrap();
+    let agent = json!({"id": "a1", "process_key": key, "pid": 0, "sandbox": {"name": "groceries"}});
+    worker.reply("list_agents", json!({"agents": [agent]}));
+    let (answer, answers) = mpsc::channel::<&str>();
+    worker.answer("send_message", move |_| {
+        Err(answers.recv().unwrap().to_owned())
+    });
+    let (mut screen, _sender, _log) = screen();
+    screen.worker = Worker::Socket(socket);
+    let shown = |screen: &Screen, state: &str| {
+        let listed = json!({"sandboxes": [{"name": "groceries", "state": state}]});
+        draw_with(screen, 120, 40, &crate::sandboxes_ui::projects(&listed))
+    };
+    let waiting = "Waiting for groceries to come back…";
+    screen.prompt = Some(Prompt {
+        process_key: key.clone(),
+        pid: agent_pid(&agent),
+        title: "Shopper".into(),
+        text: "Buy milk".into(),
+        sending: None,
+    });
+    press(&mut screen, KeyCode::Enter);
+    assert!(shown(&screen, "unreachable").contains("Sending…"));
+    screen.sent -= Duration::from_secs(2);
+    assert!(shown(&screen, "running").contains("Sending…"));
+    assert!(shown(&screen, "unreachable").contains(waiting));
+    // Certainly not sent: the text is still there to send.
+    let refused = "sandbox_unreachable: groceries is unreachable";
+    answer.send(refused).unwrap();
+    until(&mut screen, |screen| screen.status.is_some());
+    let (said, _) = screen.status.take().unwrap();
+    assert_eq!(said, "Not sent: groceries is unreachable");
+    assert_eq!(screen.prompt.as_ref().unwrap().text, "Buy milk");
+    press(&mut screen, KeyCode::Enter);
+    answer.send("The link ended").unwrap();
+    until(&mut screen, |screen| screen.prompt.is_none());
+    let (said, _) = screen.status.take().unwrap();
+    assert!(said.contains("it may have arrived"), "{said}");
+    // The marks' box names its agent by the page's chat.
+    let page = &mut screen.view.as_mut().unwrap().page;
+    page.nodes.get_mut(&page.root).unwrap()["chat_key"] = json!(key);
+    screen.sending = Some(Sending {
+        shown: screen.shown.clone().unwrap(),
+        text: String::new(),
+        selected: 0,
+        sending: Some(mpsc::channel().1),
+    });
+    screen.sent -= Duration::from_secs(2);
+    assert!(shown(&screen, "unreachable").contains(waiting));
 }
 
 #[test]

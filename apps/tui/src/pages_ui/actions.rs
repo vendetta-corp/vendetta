@@ -1,6 +1,6 @@
 //! Card actions menu, agent prompt, project color picker, and worker-side agent calls.
 use super::{
-    Allowing, Answered, Answers, Chosen, Entry, Item, MENU, Menu, Outcome, Picker, Prompt,
+    Allowing, Answered, Answers, Chosen, Entry, Instant, Item, MENU, Menu, Outcome, Picker, Prompt,
     SWATCH_ROW, Screen, list, text, worker::Worker,
 };
 use crate::{
@@ -473,6 +473,7 @@ impl Screen {
         let (process, pid, title) = (prompt.process_key.clone(), prompt.pid, prompt.title.clone());
         let receiver = crate::background(move || deliver(&worker, &process, pid, &title, &text));
         prompt.sending = Some(receiver);
+        self.sent = Instant::now();
     }
 
     /// Arrows move between the colours, a row of six up or down; Enter
@@ -537,7 +538,7 @@ pub(super) fn handle(worker: &Worker, process: &str, pid: u32) -> Result<String,
     let listed = worker.call("list_agents", json!({}))?;
     list(&listed["agents"])
         .iter()
-        .find(|agent| agent["process_key"] == process && agent["pid"] == pid)
+        .find(|agent| agent["process_key"] == process && agent_pid(agent) == pid)
         .and_then(|agent| agent["id"].as_str())
         .map(str::to_owned)
         .ok_or_else(|| "That agent is gone.".to_owned())
@@ -670,6 +671,9 @@ pub(super) fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (St
                 InputBlockReason::told(&reply).unwrap_or(InputBlockReason::Unavailable.message());
             Err((format!("Not sent: {why}"), true))
         }
+        Err(ref error) if let Some(why) = crate::sandboxes_ui::refused(error) => {
+            Err((format!("Not sent: {why}"), true))
+        }
         Err(error) => Err((
             format!(
                 "The worker did not confirm the message, so it may have arrived; it was not sent again: {error}"
@@ -697,7 +701,7 @@ pub(super) fn interrupt(
         .map_err(|error| format!("Nothing was sent: {error}"))?;
     let agent = list(&listed["agents"])
         .iter()
-        .find(|agent| agent["process_key"] == process && agent["pid"] == pid)
+        .find(|agent| agent["process_key"] == process && agent_pid(agent) == pid)
         .ok_or_else(|| format!("{title} is gone; nothing was sent."))?;
     match text(&agent["state"]) {
         _ if agent["question_pending"] == true => {
