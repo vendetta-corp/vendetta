@@ -395,6 +395,11 @@ pub fn change_in(
                 && !name.contains('\0'),
             "Invalid project name"
         );
+        // How lists name another person's project.
+        ensure!(
+            !name.contains(vendetta_app_wire::SHARED_BY),
+            "A project's name cannot hold \" · \", which sets off who shares it"
+        );
     }
     if id == CHATS_ID && !records.iter().any(|record| record.id == CHATS_ID) {
         records.push(chats_record());

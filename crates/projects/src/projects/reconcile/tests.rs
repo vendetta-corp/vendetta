@@ -3,7 +3,7 @@
 use super::agents::listed;
 use super::files::fetch_change;
 use super::fleet::{shared_binding, taken_binding};
-use super::launch::{Failed, await_listed, never_showed};
+use super::launch::{Failed, await_listed, brief_note, never_showed};
 use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, stopped_in};
 use super::*;
 
@@ -26,6 +26,14 @@ fn a_failing_fetch_is_said_once_until_it_changes_or_clears() {
     );
     assert_eq!(fetch_change(&mut failing, repo, None), None);
     assert!(fetch_change(&mut failing, repo, login()).is_some());
+}
+
+#[test]
+fn a_brief_not_taken_says_why_in_words() {
+    let note = brief_note(Ok(json!({"submitted": false, "reason": "not_foreground"})));
+    let why = vendetta_protocol::InputBlockReason::NotForeground.message();
+    assert_eq!(note, Some(format!("its brief was not taken: {why}")));
+    assert_eq!(brief_note(Ok(json!({"submitted": true}))), None);
 }
 
 #[test]

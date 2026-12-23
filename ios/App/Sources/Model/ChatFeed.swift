@@ -12,6 +12,10 @@ final class ChatFeed {
     let id: String?
     /// The chat's messages, oldest first.
     private(set) var messages: [Message]
+    /// Vendetta holds older messages of the chat than this device does.
+    private(set) var hasOlder: Bool
+    /// They are on their way.
+    private(set) var loadingOlder: Bool
     /// The chat, without its tool calls; nil for the root chat or one that is gone.
     private(set) var topic: Topic?
     /// The tool calls the chat's running agent has in flight, as `Topic.tools`.
@@ -68,15 +72,28 @@ final class ChatFeed {
     private(set) var place: [PlacePart] = []
     /// What its row says beneath the title: what waits on the owner, its team, its subagents.
     private(set) var words = RowWords()
-    /// The message that asks what `words` says it waits for, whose buttons its card shows; nil while it asks
+    /// All of what it waits for, as its card says it: `words` leave a subagent's name out.
+    private(set) var asksText: String?
+    /// The message that asks it, whose buttons its card shows; nil while it asks
     /// nothing that is answered here (`ChatState.asking`).
     private(set) var asking: String?
-    /// Whether `words` say all of it, so it may be allowed beside them alone.
+    /// Whether `asksText` says all of it, so it may be allowed beside that alone.
     private(set) var asksWhole = false
 
-    func asks(_ request: Asking?) {
+    /// `words` with all of what it asks.
+    var cardWords: RowWords {
+        var words = words
+        if words.ask != nil, let asksText { words.ask = asksText }
+        return words
+    }
+
+    /// Whether that is another request than before.
+    func asks(_ request: Asking?) -> Bool {
+        let was = (asking, asksText)
+        if asksText != request?.text { asksText = request?.text }
         if asking != request?.message { asking = request?.message }
         if asksWhole != (request?.whole ?? false) { asksWhole.toggle() }
+        return was != (asking, asksText)
     }
 
     /// The line on its message box's top edge; nil while its agent is simply ready.
@@ -172,6 +189,28 @@ final class ChatFeed {
         return items
     }
 
+    @ObservationIgnored private var replied: String??
+    /// Its agent's newest reply in full, without its thinking, again only once its messages change.
+    var lastReply: String? {
+        // Read first, so a view redraws with them.
+        let messages = messages
+        if let replied { return replied }
+        let reply = messages.lazy.reversed().compactMap(Self.reply).first
+        replied = .some(reply)
+        return reply
+    }
+
+    private static func reply(_ message: Message) -> String? {
+        guard message.from == .agent, message.kind == .text else { return nil }
+        var text = message.text
+        if let responses = message.responses {
+            let thinking = Set(message.thinking ?? [])
+            text = responses.enumerated().compactMap { thinking.contains($0.offset) ? nil : $0.element }.joined(separator: "\n\n")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// Messages wait in the chat's queue, or a server restart dropped some.
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
@@ -189,6 +228,8 @@ final class ChatFeed {
     init(topic id: String?, state: ChatState) {
         self.id = id
         messages = state.messages[ChatState.key(id)] ?? []
+        hasOlder = state.hasOlder(id)
+        loadingOlder = state.loadingOlder(id)
         let summary = ChatSummary(state, topic: id)
         (topic, tools, subagents) = Self.split(summary.topic)
         latest = summary.latest
@@ -221,9 +262,13 @@ final class ChatFeed {
             messages = state.messages[ChatState.key(id)] ?? []
             drawn = [:]
             mediaItems = nil
+            replied = nil
             prerendered = []
             requote(state)
         }
+        let (older, loading) = (state.hasOlder(id), state.loadingOlder(id))
+        if hasOlder != older { hasOlder = older }
+        if loadingOlder != loading { loadingOlder = loading }
         let summary = ChatSummary(state, topic: id)
         let (chat, calls, working) = Self.split(summary.topic)
         if topic != chat { topic = chat }

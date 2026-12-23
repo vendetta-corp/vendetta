@@ -202,7 +202,7 @@ pub(super) fn with_references(
                 let project = meta
                     .group
                     .as_deref()
-                    .and_then(|group| hub.group_label(group));
+                    .and_then(|group| hub.group_title(group));
                 let binding = chats.get(id);
                 let field = |key: &str| {
                     binding
@@ -211,7 +211,6 @@ pub(super) fn with_references(
                 };
                 let mut reference = String::from("Vendetta agent");
                 if let Some(project) = project.filter(|project| !project.is_empty()) {
-                    let project = project.as_ref();
                     reference.push_str(&format!(" in project {project}"));
                 }
                 if let Some(provider) = field("provider") {

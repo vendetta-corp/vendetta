@@ -385,6 +385,19 @@ extension AppModelTests {
         endCommand(model)
     }
 
+    /// No word tells one agent's approvals apart: each is answered on its card, and named with its subagent there.
+    func testNoWordIsOfferedForOneOfAnAgentsSeveralApprovals() async throws {
+        MockSocket.openApproval = "subagents"
+        defer { MockSocket.openApproval = nil }
+        let (model, command, _) = try await commandLine()
+        let cards = command.cards.filter { $0.kind == .approval }
+        XCTAssertEqual(cards.count, 3)
+        XCTAssertTrue(cards.allSatisfy { $0.beside && $0.sayHint(alone: false) == nil })
+        let links = try XCTUnwrap(cards.first { $0.call?.agent == "Link check" })
+        XCTAssertEqual(links.who, "subagent “Link check” of \(links.title)")
+        endCommand(model)
+    }
+
     func testAllowWithSeveralApprovalsSaysWhichAndAnswersNone() async throws {
         let (model, command, input) = try await commandLine()
         let socket = try XCTUnwrap(MockSocket.live)

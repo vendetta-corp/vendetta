@@ -39,7 +39,7 @@ export const families: FilmDef = {
       land: [16, 24],
       heroes: [
         { slab: { cap: "family-list", frame: "phone" }, w: 500, tallW: 641, label: "The home's chats on Peter's phone" },
-        { slab: { cap: "family-chat-web", frame: "browser", crop: { top: 890, h: 800 } }, w: 1000, tallW: 1000, label: "Ani asks for olive oil in a voice note" },
+        { slab: { cap: "family-chat-web", frame: "browser", crop: { top: 890, h: 800 } }, w: 1000, tallW: 880, label: "Ani asks for olive oil in a voice note" },
       ],
     },
     // The list the agent answered with; the crash zoom lands on its rows on beat 40, and olive oil and lemons are ticked.

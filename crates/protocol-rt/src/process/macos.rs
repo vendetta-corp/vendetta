@@ -97,7 +97,7 @@ impl Pinned {
         self.signal(libc::SIGKILL)
     }
 
-    fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+    pub fn signal(&self, signal: libc::c_int) -> io::Result<()> {
         if self.exited(Duration::ZERO)? {
             return Err(io::Error::from_raw_os_error(libc::ESRCH));
         }

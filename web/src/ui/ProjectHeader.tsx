@@ -6,7 +6,7 @@ import { type FileNeed, type ProjectSummary, COUNTED_STATES, fileNeedSpoken, fil
 import { countIn } from "../kit/tasks";
 import { routePath, store, useApp } from "../model/store";
 import { Menu, SandboxMark, StateGlyph, cx, projectColorItem, stateTone, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
-import { ProjectName, useSharedStart } from "./Sharing";
+import { GroupMark, useSharedStart } from "./Sharing";
 
 /**
  * How many live agents a project has, faint, and those that need the owner by state; folded, with its rows
@@ -51,12 +51,13 @@ function NewHere({ project, group, onNewAgent, className }: { project: string; g
   );
 }
 
-/** A project's task and schedule buttons, when it has any. */
+/** A project's task and schedule buttons, when it has any: those the row has no room for are only in its menu. */
 function ProjectLinks({ project }: { project: string }) {
   const scheduled = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === project).length ?? 0);
   const todos = useApp((s) => countIn(s.tasks, project));
+  if (!todos && !scheduled) return null;
   return (
-    <>
+    <span className="project__links">
       {todos > 0 && (
         <a className="project__link num" href={`#/${routePath({ kind: "tasks", project })}`} aria-label={`${project} tasks, ${todos}`} title={`${project} tasks`}>
           <ListChecks size={14} aria-hidden />
@@ -69,11 +70,11 @@ function ProjectLinks({ project }: { project: string }) {
           {scheduled}
         </a>
       )}
-    </>
+    </span>
   );
 }
 
-/** A project's actions: open it, pin it, start an agent there, its tasks, its colour. */
+/** A project's actions: open it, pin it, start an agent there, its tasks and schedules, its colour. */
 function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: string) => void, group?: chat.TreeSection["group"]) {
   const menu = useMenu();
   const shared = useSharedStart(group);
@@ -93,6 +94,8 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
         { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(project, !pinned) },
         ...(start ? [{ label: "New agent here", icon: <Plus size={15} />, onSelect: start }] : []),
         ...(personalHub ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project }) }] : []),
+        // Schedules stay with their owner.
+        ...(group?.sharedBy ? [] : [{ label: "Project schedules", icon: <CalendarClock size={15} />, onSelect: () => store.show({ kind: "schedules", project }) }]),
         // A shared project's colour is its sharer's.
         ...(target ? [projectColorItem(target, color, dark)] : []),
       ]}
@@ -131,11 +134,17 @@ export function ProjectHeader({ section, summary, collapsed, focus, pinned, onNe
           store.show({ kind: "project", project: section.title });
         }}
       >
-        <ProjectName title={section.title} group={section.group} className="project__name" />
-        {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
-        {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
-        {section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} className="project__sandbox" />}
-        <StateCounts summary={summary} className="project__counts" collapsed={collapsed} />
+        <span className="project__title">
+          {/* A shared one goes by its own name; `title` is its key in the list. */}
+          <span className="project__name">{section.group?.sharedBy ? section.group.name : section.title}</span>
+          {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
+        </span>
+        <span className="project__marks">
+          <GroupMark group={section.group} />
+          {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
+          {section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} />}
+          <StateCounts summary={summary} className="project__counts" collapsed={collapsed} />
+        </span>
       </button>
       <ProjectLinks project={section.title} />
       <NewHere project={section.title} group={section.group} onNewAgent={onNewAgent} />

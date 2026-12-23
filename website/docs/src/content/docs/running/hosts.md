@@ -1,7 +1,7 @@
 ---
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -44,7 +44,9 @@ A made host takes Claude and git from the coordinator's [proxies](/running/coord
 over its link: nothing of your logins is copied into it. The coordinator never syncs a
 [credential](/running/coordinator/#synced-credentials) to it, never runs the Master or relays the
 coordinator's plugins on it, never gives it a job that runs once, and refuses it making hosts
-of its own.
+of its own or publishing [releases](/running/coordinator/#update-every-host). It takes none of your
+devices from the coordinator, nor gives it any: pair a phone with the coordinator, since one
+paired only with the host's own app gets no pushes while the host is linked.
 
 ## Manage them
 

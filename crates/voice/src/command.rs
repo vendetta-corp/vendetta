@@ -15,7 +15,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
+use vendetta_child::{self as child, Failures, OwnedChild, Pace};
 
 /// Where an argument names the file the program writes its audio to.
 pub const OUTPUT: &str = "{output}";
@@ -115,13 +115,9 @@ impl Reading for Command {
                 Stdio::piped()
             })
             .stderr(Stdio::null());
-        child::exit_with_parent(&mut command);
-        let mut child = OwnedChild(
-            command
-                .spawn()
-                .map_err(|_| anyhow!("Could not start the narration command"))?,
-        );
-        let mut stdin = child.0.stdin.take().context("No narration command input")?;
+        let mut child = OwnedChild::spawn(&mut command)
+            .map_err(|_| anyhow!("Could not start the narration command"))?;
+        let mut stdin = child.stdin.take().context("No narration command input")?;
         let text = piece.as_bytes().to_vec();
         // A program that never reads its input ends the writer when it is killed.
         let writer = vendetta_instance::Builder::new()
@@ -129,13 +125,13 @@ impl Reading for Command {
             .spawn(move || {
                 let _ = stdin.write_all(&text);
             })?;
-        let mut stdout = child.0.stdout.take();
+        let mut stdout = child.stdout.take();
         if let Some(stdout) = &stdout {
             child::nonblocking(stdout, "Could not bound the narration command's output")?;
         }
         let mut audio = Vec::new();
         child::pump(
-            &mut child.0,
+            &mut child,
             stdout.as_mut(),
             Pace {
                 chunk: 16 * 1024,

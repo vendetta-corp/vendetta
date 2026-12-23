@@ -33,9 +33,9 @@ Vendetta brings no agent of its own. You bring the providers and their logins.
 
 ## Can I approve a tool call from my phone?
 
-For Claude Code, yes, in the iPhone app or the web client. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny.
+For Claude Code, yes, in the iPhone app or the web client. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny. A :term[subagent]'s has its own card.
 
-Other providers' dialogs, and a Claude :term[subagent]'s, you approve at the terminal, which the chooser can reach over SSH. Telegram, Discord, agents, the Master, and schedules never answer an approval.
+Other providers' dialogs you approve at the terminal, which the chooser can reach over SSH. Telegram, Discord, agents, the Master, and schedules never answer an approval.
 
 ## Do agents that Vendetta starts ask before running tools?
 

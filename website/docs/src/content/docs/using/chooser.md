@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -104,7 +104,7 @@ and its manager.
 ### Shared projects
 
 A sandbox project another [person](/running/people/) shares with you is listed under its own
-row, the project and the sharer (`groceries ⇄ Ana`). Its preview is read-only; **Alt+v**
+row, the project and the sharer (`groceries · Ana`). Its preview is read-only; **Alt+v**
 shows its chat. You can resume its conversations and start agents in it; stopping,
 deleting, renaming, keeping, teams, and schedules stay with the sharer. When the
 sharer's Vendetta can't be reached, its agents are dimmed and refuse input. People and
@@ -128,7 +128,7 @@ sharing are managed with `vendetta people` and `vendetta share`.
 | ! | Only agents that need you |
 | Alt+Shift+↓ / ↑ | The next / previous agent needing you, in any project: a question, an approval or a usage limit, then unread replies |
 | U | The agents by state: Needs you (longest wait first), Review, Working, then Snoozed and Settled folded to one row each; muted agents are left out unless one waits on an approval (Enter opens or folds it); a row ends with `+added −removed` or `#pull request`, then its wait. Tab / Shift+Tab move between groups, Alt+. opens the agent's chat actions (snooze, settle), Enter opens an agent, `U` or Esc returns to the projects |
-| K, or Space in the by-state list | Peek at the selected agent's question or approval and answer it in place: 1–9 pick an option, on an approval 1 allows once and 2 denies, one longer than the screen is opened instead; Esc closes |
+| K, or Space in the by-state list | Peek at the selected agent's question or approval and answer it in place: 1–9 pick an option, on an approval 1 allows once and 2 denies, one longer than the screen is opened instead; of several, the oldest shows, with how many more wait and how many of them in its terminal; Esc closes |
 | t, then B | Select several agents (`t`), then allow their open approvals once, after a list of what each asks (an edit is opened instead); Enter confirms |
 | e | Hide or show exited conversations; remembered |
 | g | Switch focus between the tree and history |

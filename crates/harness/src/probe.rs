@@ -5,9 +5,11 @@
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{Read, Write},
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
+
+use vendetta_protocol_rt::child::exited;
 
 /// The most of its output kept.
 const MAX_OUTPUT: u64 = 1024 * 1024;
@@ -16,17 +18,19 @@ const CLOSING: Duration = Duration::from_secs(5);
 /// How often it is looked at while it runs.
 const LOOK: Duration = Duration::from_millis(100);
 
+/// Its group is killed as it is dropped, however it ended; it is waited for only
+/// then, so that its pid, which names the group, is still its own.
 struct ProbeGroup {
     child: std::process::Child,
     unit: Option<String>,
 }
 
 impl ProbeGroup {
-    /// Its exit, by `deadline`.
-    fn wait(&mut self, deadline: Instant) -> Option<ExitStatus> {
+    /// Whether it succeeded, once it ended, by `deadline`.
+    fn wait(&self, deadline: Instant) -> Option<bool> {
         loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return Some(status),
+            match exited(&self.child) {
+                Ok(Some(success)) => return Some(success),
                 Ok(None) if Instant::now() < deadline => std::thread::sleep(LOOK),
                 _ => return None,
             }
@@ -111,7 +115,7 @@ pub fn output(command: Command, unit: &str, limit: Duration) -> Option<String> {
     let status = group.wait(Instant::now() + limit);
     drop(group);
     let text = reader.join().ok().flatten()?;
-    status.filter(|status| status.success()).map(|_| text)
+    (status == Some(true)).then_some(text)
 }
 
 /// Runs `command` as [`output`] does, given `input`, until `done`: its input
@@ -131,7 +135,7 @@ pub fn until(
     stdin.write_all(input.as_bytes())?;
     let deadline = Instant::now() + limit;
     let mut met = done();
-    while !met && Instant::now() < deadline && group.child.try_wait()?.is_none() {
+    while !met && Instant::now() < deadline && exited(&group.child)?.is_none() {
         std::thread::sleep(LOOK);
         met = done();
     }

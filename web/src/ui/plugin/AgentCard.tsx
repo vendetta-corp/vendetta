@@ -18,7 +18,7 @@ import { Button, ChatPicture, type Confirmation, Menu, type MenuItem, MutedMark,
 import { useStrip } from "../chat/strip";
 import { useSharedStart } from "../Sharing";
 import { Markdown } from "../Markdown";
-import { useRowWords } from "../rowWords";
+import { useCardWords } from "../rowWords";
 import { Age } from "./motion";
 import { UiIcon } from "./icons";
 
@@ -98,12 +98,14 @@ interface Ask {
   setOpen: (open: boolean) => void;
 }
 
-function useAsk(text: string | undefined): Ask {
+/** `request`: the message that asks it, where one does. */
+function useAsk(text: string | undefined, request: string | null | undefined): Ask {
   const line = useRef<HTMLParagraphElement>(null);
-  // Opened, it is so for these words alone.
+  // Opened, it is so for this request alone, however many come to wait beside it.
   const [opened, setOpened] = useState<string>();
   const [cut, setCut] = useState(false);
-  const open = !!text && opened === text;
+  const asked = request ?? text;
+  const open = !!text && opened === asked;
   useLayoutEffect(() => {
     const el = line.current;
     if (!el || open) return setCut(false);
@@ -113,7 +115,7 @@ function useAsk(text: string | undefined): Ask {
     watch.observe(el);
     return () => watch.disconnect();
   }, [text, open]);
-  return { line, text, cut, open, setOpen: (on) => setOpened(on ? text : undefined) };
+  return { line, text, cut, open, setOpen: (on) => setOpened(on ? asked : undefined) };
 }
 
 /** `answered`: Show all stands among the answers instead. */
@@ -162,12 +164,12 @@ function allowOrDeny(asked: Message | undefined): [allow: Choice, deny: Choice] 
 
 /** A question's options or an approval's two answers, pressed on the card through the app's question path; anything more
  * opens the chat. Allow comes once all of what is `cut` was opened. */
-function Answers({ topic, asked, cut, onOpen, onPressed }: { topic?: string; asked?: Message; cut: boolean; onOpen: () => void; onPressed: () => void }) {
+function Answers({ topic, asked, cut, onOpen, onPressed }: { topic?: string; asked?: Message; cut: boolean; onOpen: () => void; onPressed: (message: string) => void }) {
   const approval = allowOrDeny(asked);
   // Allow in the place of Show all is an answer just come.
   const [held, answers] = useAnswerGuard(asked && (approval && cut ? `${asked.id}/cut` : asked.id));
   const press = (button: Choice, message: Message) => {
-    if (store.press(button, message)) onPressed();
+    if (store.press(button, message)) onPressed(message.id);
   };
   if (asked && approval) {
     const [allow, deny] = approval;
@@ -227,7 +229,8 @@ export interface CardProps {
   focused: boolean;
   onFocus: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
-  onAnswered: (key: string) => void;
+  /** `message`: the one answered, which its topic may ask another after. */
+  onAnswered: (key: string, message: string) => void;
   onAction: (action: CardAction) => void;
   onNewAgent?: (project: string) => void;
 }
@@ -277,7 +280,7 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
   const active = useApp((s) => (topic ? chat.activity(s.state, topic) : 0));
   const shown = useShown(topic, agent.state);
   const state: AgentState = resuming ? "starting" : topic ? shown.state : agent.state;
-  const words = useRowWords(topic, state);
+  const words = useCardWords(topic, state);
   const asked = useApp((s) => (answers ? askedOf(s.state, agent.topic, state) : undefined));
   const runsAt = usePlace(topic, UNDER);
   const place = topic ? runsAt : entryPlace(agent);
@@ -295,14 +298,14 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
     }
   }, [focused]);
 
-  const collapse = () => {
+  const collapse = (message: string) => {
     const el = ref.current;
-    if (!el) return onAnswered(cardKey);
+    if (!el) return onAnswered(cardKey, message);
     el.dataset.collapsing = "1";
     el.style.overflow = "hidden";
     const height = el.offsetHeight;
     const out = el.animate([{ height: `${height}px`, opacity: 1, marginBottom: "0px" }, { height: "0px", opacity: 0, marginBottom: `-${CARD_GAP}px`, paddingTop: "0px", paddingBottom: "0px" }], { duration: COLLAPSE_MS, easing: "ease-out", fill: "forwards" });
-    out.onfinish = () => onAnswered(cardKey);
+    out.onfinish = () => onAnswered(cardKey, message);
   };
 
   const reached = state !== "unknown";
@@ -359,7 +362,8 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
 
   const waits = waitsOnOwner(state);
   // Without a chat here, only the Overview knows what it asks.
-  const ask = useAsk(waits ? (!topic && agent.detail) || words.ask || agent.detail || undefined : undefined);
+  const request = useApp((s) => (waits && topic ? chat.asking(s.state, topic.id, state)?.message : undefined));
+  const ask = useAsk(waits ? (!topic && agent.detail) || words.ask || agent.detail || undefined : undefined, request);
   const more = (closed: string, open: string) => (
     <button type="button" className="dash-card__reply-toggle" onClick={() => setReplyExpanded((v) => !v)}>
       {replyExpanded ? open : closed}

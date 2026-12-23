@@ -6,6 +6,7 @@ export { idleWords } from "./agentToasts";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 import { CHATS } from "./constants";
+import { groupTitle } from "./sharing";
 
 /** One login a new agent starts on: its provider and where it comes from (`agents create`'s `login`). */
 export type Login = Wire.AgentLogin;
@@ -261,7 +262,7 @@ export const shortPath = (path: string): string => kit.launchShortPath(path);
  * (most recently used first). Every project, in that order, without a search.
  */
 export function rankProjects<P extends ProjectSession>(projects: readonly P[], query: string): P[] {
-  return [...kit.launchSearch(JSON.stringify(projects.map((p) => [p.name, p.cwd])), query)].map((i) => projects[i]);
+  return [...kit.launchSearch(JSON.stringify(projects.map((p: LaunchProject) => [launchTitle(p), p.cwd])), query)].map((i) => projects[i]);
 }
 
 /** The projects a new agent can start in: Chats first, then the server's, then those others share. */
@@ -289,10 +290,13 @@ export function sharedProjects(groups: Readonly<Record<string, ProjectGroup>>): 
 export const CHATS_PROJECT: LaunchProject = { name: CHATS, cwd: "", chats: true };
 
 /** A project a new agent can start in; one another person shares names its `group` here and who shares it; `chats` is Chats. */
-export type LaunchProject = ProjectSession & { group?: string; by?: string; chats?: true; /** Picked, and no longer listed since. */ gone?: true };
+export type LaunchProject = ProjectSession & { group?: string; by?: string; chats?: true; /** Picked, and no longer listed since. */ gone?: true; /** Its sharer shares it no more. */ unshared?: boolean };
 
 /** A project's key among those offered: a shared one may have an own one's name. */
 export const launchKey = (p: LaunchProject) => p.group ?? p.name;
+
+/** Its title, as lists and routes name it: a shared one's says its sharer. */
+export const launchTitle = (p: LaunchProject) => groupTitle({ name: p.name, sharedBy: p.by });
 
 /**
  * Where a new or resumed agent starts: in a sandbox project's
@@ -315,7 +319,7 @@ export function resumeNote(place: LaunchPlace, project: string): string {
  * Opened from a project it cannot start in, none: the owner picks, rather than starting elsewhere.
  */
 export function defaultProject(projects: readonly LaunchProject[], from?: string): LaunchProject | undefined {
-  if (from !== undefined) return projects.find((p) => p.name === from);
+  if (from !== undefined) return projects.find((p) => launchTitle(p) === from);
   return projects.find((p) => p.chats) ?? projects.find((p) => !p.by) ?? projects[0];
 }
 

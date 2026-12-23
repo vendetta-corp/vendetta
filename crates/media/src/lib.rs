@@ -21,7 +21,8 @@ pub mod subtitles;
 pub mod video;
 
 pub use remote::{
-    MAX_DOCUMENT_BYTES, RemoteDocument, RemotePhoto, RemoteVoice, document_entry, with_documents,
+    MAX_DOCUMENT_BYTES, RemoteDocument, RemotePhoto, RemoteVoice, document_entry, said,
+    with_documents,
 };
 
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;

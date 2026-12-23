@@ -37,7 +37,9 @@ A made host takes Claude and git from the coordinator's [proxies](coordinator.md
 over its link: nothing of your logins is copied into it. The coordinator never syncs a
 [credential](coordinator.md#synced-credentials) to it, never runs the Master or relays the
 coordinator's plugins on it, never gives it a job that runs once, and refuses it making hosts
-of its own.
+of its own or publishing [releases](coordinator.md#update-every-host). It takes none of your
+devices from the coordinator, nor gives it any: pair a phone with the coordinator, since one
+paired only with the host's own app gets no pushes while the host is linked.
 
 ## Manage them
 

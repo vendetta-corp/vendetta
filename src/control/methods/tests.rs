@@ -1641,6 +1641,8 @@ fn the_list_order_holds_live_agents_and_past_conversations_in_the_owners_order()
         json!({"conversation_key": "b", "project": "kit", "created_ms": 20}),
         json!({"conversation_key": "member", "project": "kit", "created_ms": 30, "managers": ["a"]}),
         json!({"conversation_key": "", "process_key": "loose", "project": "", "created_ms": 5}),
+        // Another person's project of the same name is a section of its own.
+        json!({"conversation_key": "theirs", "project": "kit", "created_ms": 8, "shared": {"by": "Ana"}}),
     ];
     let history = [
         // Held by a live agent: listed once, live.
@@ -1680,6 +1682,7 @@ fn the_list_order_holds_live_agents_and_past_conversations_in_the_owners_order()
                 "kit",
                 vec![("b", 0, "live"), ("a", 0, "live"), ("member", 1, "live")]
             ),
+            ("kit · Ana", vec![("theirs", 0, "live")]),
             ("", vec![("loose", 0, "live")]),
         ],
         "{shown}"

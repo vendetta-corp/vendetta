@@ -86,8 +86,8 @@ def cpu_time(cgroup):
     return int(line.split()[1]) / 1e6
 
 
-def measure(command, cgroup):
-    """Runs `command` in `cgroup`, new_cgroup's: (its exit code, own seconds, wall seconds)."""
+def measure(command, cgroup, started=lambda: None):
+    """Runs `command` in `cgroup`, new_cgroup's, and calls `started` once it runs: (its exit code, own seconds, wall seconds)."""
     most = cpus()
     join = lambda: (cgroup / 'cgroup.procs').write_text(str(os.getpid()))
     lost = busy = wanted = 0.0
@@ -95,6 +95,7 @@ def measure(command, cgroup):
         began = last = window = time.monotonic()
         cpu = cpu_time(cgroup)
         process = subprocess.Popen(command, preexec_fn=join)
+        started()
         ended = False
         while not ended:
             time.sleep(STEP)
@@ -123,7 +124,9 @@ def main():
     # The runner of a test binary that only lists its tests, or where nothing can be measured.
     if '--list' in command or (cgroup := new_cgroup()) is None:
         os.execvp(command[0], command)
-    code, seconds, wall = measure(command, cgroup)
+    import relay  # Beside this script.
+    # The command, in the same group, gets a signal too: this waits for it to clean up.
+    code, seconds, wall = measure(command, cgroup, relay.listen)
     test = command[command.index('--exact') + 1] if '--exact' in command[:-1] else None
     (folder / f'{uuid.uuid4().hex}.json').write_text(json.dumps({
         'command': command, 'test': test, 'binary': os.environ.get('NEXTEST_BINARY_ID'),

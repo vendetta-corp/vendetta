@@ -79,8 +79,10 @@ function Card({ card, only }: { card: PriorityCard; only: boolean }) {
   }, [going]);
   const approval = card.kind === "approval";
   /** "allow", "deny", A and D mean this one, with no name said. */
-  const meant = approval && (only || open);
+  const meant = approval && !card.beside && (only || open);
   const named = meant ? "" : " with its name";
+  /** What can be said to it: nothing where another of its chat waits, which no word tells apart. */
+  const say = card.beside ? "" : card.allow ? `or say ${card.deny ? "allow or deny" : "allow"}${named}` : card.deny ? `Say deny${named}, or open its chat.` : "";
   /** It can't be allowed here: Open stands where Allow would. */
   const opens = approval && !card.allow;
   const message = () => chat.find(store.state, card.topic, card.message);
@@ -130,7 +132,7 @@ function Card({ card, only }: { card: PriorityCard; only: boolean }) {
                   {card.deny.text} {meant && <kbd className="key-hint">D</kbd>}
                 </Button>
               )}
-              <span className="priority-card__hint">{opens ? (card.deny ? `Say deny${named}, or open its chat.` : "") : `or say ${card.deny ? "allow or deny" : "allow"}${named}`}</span>
+              <span className="priority-card__hint">{say}</span>
             </>
           ) : (
             <>

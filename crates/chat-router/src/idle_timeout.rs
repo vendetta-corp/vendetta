@@ -41,6 +41,9 @@ impl Stop {
 pub(super) struct HeldPrompt {
     pub(super) updates: std::collections::VecDeque<Incoming>,
     process_key: String,
+    /// Its agent has exited, and its last answer is not known to have arrived:
+    /// once that settles, the first restores the conversation.
+    pub(super) behind_last_answer: bool,
 }
 
 impl HeldPrompt {
@@ -595,6 +598,7 @@ impl Router {
             HeldPrompt {
                 updates: [retained].into(),
                 process_key,
+                behind_last_answer: false,
             },
         );
         self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
@@ -644,6 +648,7 @@ impl Router {
             .or_insert_with(|| HeldPrompt {
                 updates: Default::default(),
                 process_key: process_key.into(),
+                behind_last_answer: false,
             })
             .updates;
         let place = updates.partition_point(|held| held.sequence < update.sequence);
@@ -821,6 +826,19 @@ impl Router {
                 topic.conversation_key == key
                     && matches!(topic.pending, Some(Pending::Terminate { .. }))
             }) {
+                continue;
+            }
+            if held.behind_last_answer {
+                let topics = &self.state.topics;
+                let Some(index) = topics.iter().position(|topic| {
+                    topic.conversation_key == key && !topic.deleted && !topic.superseded
+                }) else {
+                    self.drop_held(&key)?;
+                    continue;
+                };
+                if topics[index].pending.is_none() {
+                    self.send_held(index)?;
+                }
                 continue;
             }
             // Held prompts wait behind a marked send being transcribed or a send

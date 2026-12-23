@@ -24,6 +24,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// A chat's messages as the snapshot sends them in place of the world's.
     nonisolated(unsafe) static var windowed: [String: [JSON]] = [:]
     nonisolated(unsafe) static var olderRequests: [JSON] = []
+    /// Chats a snapshot sends nothing of but that it holds them, as for a device whose own copy is gone (`MUX_UNSENT=TOPIC`).
+    nonisolated(unsafe) static var unsent = Set([ProcessInfo.processInfo.environment["MUX_UNSENT"]].compactMap { $0 })
+    /// `older` pages wait in `olderWaiting` until sent (`MUX_HOLD_OLDER=1`: for good).
+    nonisolated(unsafe) static var holdsOlder = ProcessInfo.processInfo.environment["MUX_HOLD_OLDER"] == "1"
+    nonisolated(unsafe) static var olderWaiting: [() -> Void] = []
     nonisolated(unsafe) static var presences: [JSON] = []
     /// The newest connection, for tests that have the mock's agents act. Set as a connection
     /// opens, on its session's thread, and read on the main one: a weak reference loaded while

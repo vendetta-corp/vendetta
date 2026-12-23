@@ -6,7 +6,7 @@
 # cargo checks and entries that name it exactly; `before`
 # names [before] commands it needs first; `needs` is what the host must have; `note`
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
-# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `timeout = SECONDS`
+# selected too; `exclusive = true` runs it alone among its kind (web, iOS, the others), `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `timeout = SECONDS`
 # stops it as failed past that (by default three times its usual time, at least 30 minutes); `rerun` is
 # what runs again alone when it fails: its failed tests, not the whole suite; `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
@@ -84,12 +84,17 @@ paths = ["**"]
 
 [[test]]
 run = "python3 tests/slot_folders.py"
-paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/run.py", "tests/slot_folders.py", "tests/portable_tools.py"]
-note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it; again without /proc and util-linux."
+paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/fixtures/procs.py", "tests/fixtures/reaper.py", "tests/fixtures/relay.py", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/run.py", "tests/slot_folders.py", "tests/portable_tools.py"]
+note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it; its slot free and its leftovers ended after; again without /proc and util-linux."
+
+[[test]]
+run = "python3 tests/slot_order.py"
+paths = ["tests/slot", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/fixtures/procs.py", "tests/fixtures/reaper.py", "tests/slot_order.py"]
+note = "A free slot goes to whoever waited longest, past waiters killed, stopped or waiting for a resource of their own, whatever slot count each came with; one that runs alone does so among its kind; nested ones never wait for their outer one."
 
 [[test]]
 run = "python3 tests/own_folders_stale.py"
-paths = ["tests/fixtures/own_folders.py", "tests/own_folders_stale.py", "crates/harness/src/run.rs"]
+paths = ["tests/fixtures/own_folders.py", "tests/fixtures/relay.py", "tests/own_folders_stale.py", "crates/harness/src/run.rs"]
 note = "An owned worker is refused a harness plugin binary that does not keep its tools under the check's own home (stale itest binaries)."
 
 [[test]]
@@ -99,13 +104,18 @@ note = "An owned worker keeps VENDETTA_TEST_HARNESS_HOME: no test env filter str
 
 [[test]]
 run = "python3 tests/portable_tools.py"
-paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/portable_tools.py"]
-note = "macOS's paths forced on Linux: the flock stand-in, tests/slot without nproc/flock/systemd, the reaper through ps."
+paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/portable_tools.py"]
+note = "macOS's paths forced on Linux: tests/slot without nproc/flock/systemd, the reaper through ps."
 
 [[test]]
 run = "python3 tests/warm_worktrees.py"
 paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/crate_cache.py", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py", "tests/portable_tools.py"]
 note = "A new worktree's target/debug seeded from a warm one; our crates compile at one fixed path. Builds nothing."
+
+[[test]]
+run = "python3 tests/compile_cache.py"
+paths = ["tests/slot", "tests/fixtures/rustc-wrapper", "tests/compile_cache.py"]
+note = "A stand-in sccache server that stops answering: tests/slot builds without it and says so, a compile under way falls to rustc, the watching unit ends it."
 
 [[test]]
 run = "python3 tests/crate_cache.py"
@@ -151,7 +161,7 @@ note = "No new fixed sleep in test code (`sleep-ok: WHY` allows one); reads the 
 
 [[test]]
 run = "python3 tests/gate_guards.py"
-paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/own_time.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
+paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/own_time.py", "tests/fixtures/relay.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
 note = "The gate's guards: test and check budgets, the sleep lint, Deploy's trend report. Builds nothing."
 
 [[test]]
@@ -164,6 +174,11 @@ run = "python3 tests/sandbox_image_sources.py"
 tier = "gate"
 paths = ["integrations/sandbox/Dockerfile", "integrations/sandbox/sources.sh", ".github/workflows/sandbox-image.yml", "**/Cargo.toml", "Cargo.lock", "tests/sandbox_image_sources.py"]
 note = "Every local path dependency of an image binary in integrations/sandbox/Dockerfile is covered by integrations/sandbox/sources.sh and .github/workflows/sandbox-image.yml, and the two lists match; builds nothing."
+
+[[test]]
+run = "cargo nextest run -p vendetta-child"
+paths = ["crates/child/**"]
+note = "A program that is dropped, fails, runs past its time, or whose owner is killed leaves none of what it started; its output read within bounds."
 
 [[test]]
 run = "cargo nextest run -p vendetta-instance"
@@ -830,7 +845,7 @@ note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it t
 [[test]]
 run = "cd web && bun run e2e e2e/chat-perf.spec.ts --project=chrome"
 tier = "nightly"
-exclusive = true  # timing; the full suite leaves it out
+exclusive = true  # timing, beside no other web check; the full suite leaves it out
 paths = []
 before = ["web"]
 needs = "Chrome"
@@ -838,7 +853,7 @@ needs = "Chrome"
 [[test]]
 run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
 tier = "nightly"
-exclusive = true  # timing; the full suite leaves it out
+exclusive = true  # timing, beside no other web check; the full suite leaves it out
 paths = []
 before = ["web"]
 needs = "Chrome"

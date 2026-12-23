@@ -25,8 +25,10 @@ struct ProjectMenu: View {
             model.homeListing.pins.pinned(project: project)
                 ? Label("Unpin project", systemImage: "pin.slash") : Label("Pin project", systemImage: "pin")
         }
-        Button { newAgentHere() } label: {
-            Label("New agent here", systemImage: "plus.bubble")
+        if model.startsAgents(in: project) {
+            Button { newAgentHere() } label: {
+                Label("New agent here", systemImage: "plus.bubble")
+            }
         }
         if model.homeListing.personalHub {
             Button { model.show(.projectTasks(project)) } label: {
@@ -286,7 +288,7 @@ struct ProjectHeader: View {
 
     private var name: some View {
         HStack(spacing: 6) {
-            Text(section.title).font(Quiet.Fonts.project).foregroundStyle(Quiet.ink).lineLimit(1)
+            Text(section.name).font(Quiet.Fonts.project).foregroundStyle(Quiet.ink).lineLimit(1)
             if pinned { PinnedMark() }
         }
     }

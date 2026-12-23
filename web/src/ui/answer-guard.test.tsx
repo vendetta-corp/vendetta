@@ -95,9 +95,13 @@ test("Overview: a card's next request takes no press at once", async () => {
   const card = () => screen.getByRole("group", { name: "Release notes" });
   const first = await waitFor(() => within(card()).getByRole("button", { name: "Allow once" }));
   settle();
+  // One that opens beside it leaves the answers as they are, and comes once they are given.
   await mock("/command-approval?topic=t3");
+  await waitFor(() => expect(card()).toHaveTextContent("2 approvals"));
+  expect(first).toBeInTheDocument();
+  expect(first).not.toHaveAttribute("aria-disabled");
+  await app.user.click(first);
   await waitFor(() => expect(card()).toHaveTextContent("deploy.sh"));
-  expect(first).not.toBeInTheDocument();
   await heldThenPressed(app, () => within(card()).getByRole("button", { name: "Allow once" }));
 });
 

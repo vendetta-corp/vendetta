@@ -627,7 +627,18 @@ pub(crate) fn save(args: SaveArgs) -> Result<()> {
     let saved: SecretSaveAnswer =
         serde_json::from_value(answer).context("The worker's answer is not secret_save's")?;
     println!("Saved {}", saved.reference);
+    if let Some(warning) = note_warning(&saved) {
+        eprintln!("{warning}");
+    }
     Ok(())
+}
+
+/// What to say of a save whose note the provider failed to add.
+fn note_warning(saved: &SecretSaveAnswer) -> Option<&'static str> {
+    saved.note_missing.then_some(
+        "Its note was not saved: the password manager took the item, then failed to add the \
+         note. Add it there, or ask the owner to.",
+    )
 }
 
 /// Where a save goes, as far as it is known.
@@ -683,6 +694,25 @@ fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_without_its_note_is_told() {
+        let answer = |note_missing: bool| -> SecretSaveAnswer {
+            serde_json::from_value(serde_json::json!({
+                "reference": "pass://Agents/CI", "granted": {"by": "owner"},
+                "item": {"id": "i", "vault": {"id": "v", "name": "Agents"}, "title": "CI",
+                         "kind": "login", "fields": ["password"]},
+                "note_missing": note_missing,
+            }))
+            .unwrap()
+        };
+        assert!(
+            note_warning(&answer(true))
+                .unwrap()
+                .contains("note was not saved")
+        );
+        assert_eq!(note_warning(&answer(false)), None);
+    }
 
     #[test]
     fn bindings_are_checked_before_anything_is_asked() {

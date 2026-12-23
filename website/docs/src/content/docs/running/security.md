@@ -77,7 +77,7 @@ A paired device of yours can do what you can in the apps, including adding and r
 An :term[approval] is a provider asking before it runs a command or edits a file. Vendetta shows it and carries your answer; it never decides.
 
 - **Who can answer.** You, and no one else. Telegram, Discord, other agents, the Master, and schedules never answer an approval.
-- **Where.** A Claude Code permission dialog shows as a card in the iPhone and web apps, with the command or edit, why Claude asks, and **Allow once** and **Deny**. You can also answer it on the overview or at the agent's terminal. Other providers' dialogs, and a Claude subagent's, are answered at the terminal.
+- **Where.** A Claude Code permission dialog shows as a card in the iPhone and web apps, with the command or edit, why Claude asks, and **Allow once** and **Deny**. You can also answer it on the overview or at the agent's terminal. A subagent's card names the subagent. Other providers' dialogs are answered at the terminal.
 - **While one is open**, the agent takes no remote input.
 
 ### On your host
