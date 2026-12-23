@@ -2,6 +2,16 @@
 
 use std::{collections::HashMap, sync::Mutex};
 
+/// What made a turn quiet.
+#[derive(Clone, Debug, PartialEq)]
+enum Mark {
+    Update,
+    /// The quiet schedule of that id: clients fold only a team update's reply
+    /// into its routine run, and only that schedule's own prompt leaves the
+    /// turn quiet.
+    Schedule(String),
+}
+
 /// A manager turn a team update started, which alerts nobody unless the
 /// manager flags it. Kept in the worker's memory only: a restart forgets it,
 /// so the reply alerts as any does.
@@ -19,10 +29,61 @@ struct Quiet {
     started_ms: Option<i64>,
     /// When a listing first showed it over, by the worker's clock.
     ended_seen_ms: i64,
-    /// The quiet schedule that started the turn, not a team update: clients
-    /// fold only an update's reply into its routine run, and only that
-    /// schedule's own prompt leaves the turn quiet.
-    schedule: Option<String>,
+    /// One for each quiet prompt sent for it.
+    marks: Vec<Mark>,
+    /// The quiet turn this one was marked after, over or still open: listed
+    /// until this one runs, and back if this one's prompts do not go out.
+    last: Option<Box<Quiet>>,
+}
+
+impl Quiet {
+    fn new(sent_ms: i64) -> Self {
+        Self {
+            sent_ms,
+            ran: false,
+            ended: false,
+            ended_ms: 0,
+            started_ms: None,
+            ended_seen_ms: 0,
+            marks: Vec::new(),
+            last: None,
+        }
+    }
+
+    /// Whether it ended over a minute ago. A clock that stepped back counts
+    /// from now.
+    fn over(&mut self, now_ms: i64) -> bool {
+        self.ended_seen_ms = self.ended_seen_ms.min(now_ms);
+        self.ended && now_ms - self.ended_seen_ms > QUIET_START_MS
+    }
+
+    fn by_schedule(&self) -> bool {
+        self.marks.iter().any(|mark| *mark != Mark::Update)
+    }
+
+    /// Whether a running listing can still show this turn, not a later one.
+    fn shown_by(&self, updated_ms: i64, turn_started_ms: Option<i64>) -> bool {
+        match (self.started_ms, turn_started_ms) {
+            (Some(bound), Some(at)) => at <= bound,
+            (Some(_), None) => true,
+            (None, at) => {
+                !self.ended
+                    || updated_ms <= self.ended_ms && at.is_none_or(|at| at <= self.ended_ms)
+            }
+        }
+    }
+
+    /// The turn before this one goes on, or cannot be told from it: one turn,
+    /// with both's marks.
+    fn join_last(&mut self) {
+        if let Some(last) = self.last.take() {
+            let marks = std::mem::take(&mut self.marks);
+            let sent_ms = self.sent_ms;
+            *self = *last;
+            self.sent_ms = sent_ms;
+            self.marks.extend(marks);
+        }
+    }
 }
 
 vendetta_instance::instance_local! {
@@ -57,29 +118,32 @@ pub fn update_alerts(conversation: &str, process: &str) -> bool {
 /// A team update is about to go to `manager`, which is not running: the turn
 /// it starts is quiet.
 pub fn begin_quiet(manager: &str, now_ms: i64) {
-    begin(manager, now_ms, None);
+    begin(manager, now_ms, Mark::Update);
 }
 
 /// The prompt of quiet schedule `schedule` is about to go to `agent`: the turn
 /// it starts is quiet, and a schedule's, not a team update's.
 pub fn begin_scheduled_quiet(agent: &str, now_ms: i64, schedule: &str) {
-    begin(agent, now_ms, Some(schedule.to_owned()));
+    begin(agent, now_ms, Mark::Schedule(schedule.to_owned()));
 }
 
-fn begin(manager: &str, now_ms: i64, schedule: Option<String>) {
+/// Marks the turn one quiet prompt starts. Prompts going before it runs start
+/// one turn, which keeps each one's mark.
+fn begin(manager: &str, now_ms: i64, mark: Mark) {
     quiet_turns(|quiet| {
-        quiet.insert(
-            manager.to_owned(),
-            Quiet {
-                sent_ms: now_ms,
-                ran: false,
-                ended: false,
-                ended_ms: 0,
-                started_ms: None,
-                ended_seen_ms: 0,
-                schedule,
-            },
-        )
+        let mut next = Quiet::new(now_ms);
+        if let Some(mut turn) = quiet.remove(manager) {
+            if turn.ran || turn.ended {
+                next.last = (!turn.over(now_ms)).then(|| Box::new(turn));
+            } else {
+                next.last = turn.last;
+                if now_ms - turn.sent_ms <= QUIET_START_MS {
+                    next.marks = turn.marks;
+                }
+            }
+        }
+        next.marks.push(mark);
+        quiet.insert(manager.to_owned(), next)
     });
 }
 
@@ -87,11 +151,16 @@ fn begin(manager: &str, now_ms: i64, schedule: Option<String>) {
 /// the one of the quiet schedule `by_schedule` that started the turn.
 pub fn prompted(agent: &str, by_schedule: Option<&str>) {
     quiet_turns(|quiet| {
-        let own = quiet
-            .get(agent)
-            .and_then(|turn| turn.schedule.as_deref())
-            .zip(by_schedule)
-            .is_some_and(|(marked, sender)| marked == sender);
+        let own = by_schedule.is_some_and(|sender| {
+            let mark = Mark::Schedule(sender.to_owned());
+            quiet.get(agent).is_some_and(|turn| {
+                turn.marks.contains(&mark)
+                    || turn
+                        .last
+                        .as_ref()
+                        .is_some_and(|last| last.marks.contains(&mark))
+            })
+        });
         if !own {
             quiet.remove(agent);
         }
@@ -99,17 +168,38 @@ pub fn prompted(agent: &str, by_schedule: Option<&str>) {
 }
 
 /// A quiet schedule's prompt did not go out: its mark is undone, and any
-/// other quiet turn of `agent` is left as it was.
+/// other quiet prompt's is left.
 pub fn end_scheduled_quiet(agent: &str) {
+    unmark(agent, |mark| *mark != Mark::Update);
+}
+
+/// A team update did not go out: its mark is undone, and any other quiet
+/// prompt's is left, an earlier update's too.
+pub fn end_update_quiet(agent: &str) {
+    unmark(agent, |mark| *mark == Mark::Update);
+}
+
+/// Undoes the latest mark that is `one`.
+fn unmark(agent: &str, one: impl Fn(&Mark) -> bool) {
     quiet_turns(|quiet| {
-        if quiet.get(agent).is_some_and(|turn| turn.schedule.is_some()) {
-            quiet.remove(agent);
+        let Some(turn) = quiet.get_mut(agent) else {
+            return;
+        };
+        if let Some(at) = turn.marks.iter().rposition(one) {
+            turn.marks.remove(at);
+        }
+        if turn.marks.is_empty() {
+            match turn.last.take() {
+                Some(last) => *turn = *last,
+                None => {
+                    quiet.remove(agent);
+                }
+            }
         }
     });
 }
 
-/// `agent`'s turn is not quiet: the update did not go out, someone else
-/// prompted it, or it was flagged.
+/// `agent`'s turn is not quiet: someone else prompted it, or it was flagged.
 pub fn end_quiet(agent: &str) {
     quiet_turns(|quiet| quiet.remove(agent));
 }
@@ -167,11 +257,21 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
             let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
             let turn_started_ms = agent["turn_started_ms"].as_i64();
             let changed = updated_ms > turn.sent_ms;
-            if turn.ended && now_ms < turn.ended_seen_ms {
-                // The clock stepped back: count from now.
-                turn.ended_seen_ms = now_ms;
+            if turn.last.as_mut().is_some_and(|last| last.over(now_ms)) {
+                turn.last = None;
             }
-            if turn.ended && now_ms - turn.ended_seen_ms > QUIET_START_MS {
+            if running && let Some(last) = &turn.last {
+                if !last.shown_by(updated_ms, turn_started_ms) {
+                    turn.last = None;
+                } else if last.ended && turn_started_ms.is_none_or(|at| last.started_ms != Some(at))
+                {
+                    // Older than one that showed that turn over.
+                    continue;
+                } else {
+                    turn.join_last();
+                }
+            }
+            if turn.over(now_ms) {
                 // Long over: whatever runs now is a later turn, even when its
                 // records' times do not say so.
                 quiet.remove(key);
@@ -218,15 +318,25 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
                 }
             } else if paused(agent) {
                 // An approval or a question holds the turn, never ends it.
+                // One reached before a listing showed the turn running says it ran.
+                turn.ran |= changed && turn.last.is_none();
             } else if turn.ran || changed {
-                if !turn.ended {
+                // This turn, or a late record of the one before.
+                let joined = turn.last.is_some();
+                turn.join_last();
+                if joined || !turn.ended {
                     turn.ended_seen_ms = now_ms;
                 }
                 turn.ended = true;
                 turn.ended_ms = turn.ended_ms.max(updated_ms);
             } else if now_ms - turn.sent_ms > QUIET_START_MS {
                 // The update never started a turn.
-                quiet.remove(key);
+                match turn.last.take() {
+                    Some(last) => *turn = *last,
+                    None => {
+                        quiet.remove(key);
+                    }
+                }
             }
         }
     });
@@ -237,8 +347,8 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
             .to_owned();
         let quiet = !key.is_empty() && quiet(&key, now_ms);
         agent["quiet"] = serde_json::json!(quiet);
-        if quiet && quiet_turns(|turns| turns.get(&key).is_some_and(|turn| turn.schedule.is_some()))
-        {
+        let scheduled = |turn: &Quiet| turn.last.as_deref().unwrap_or(turn).by_schedule();
+        if quiet && quiet_turns(|turns| turns.get(&key).is_some_and(scheduled)) {
             agent["quiet_schedule"] = serde_json::json!(true);
         }
     }

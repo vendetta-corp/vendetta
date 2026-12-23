@@ -428,7 +428,7 @@ impl Control {
         self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
-            vendetta_agents::agents::relay::end_quiet(&keyed);
+            vendetta_agents::agents::relay::end_update_quiet(&keyed);
         }
         refused
     }
