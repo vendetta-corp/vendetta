@@ -308,6 +308,17 @@ final class ScreenRowTests: XCTestCase {
         }
     }
 
+    /// The declared mark says why its agent is stopped, and leaves a failed start to its warning.
+    func testADeclaredMarkLeavesAFailureToItsWarning() {
+        func label(_ paused: Bool, _ idle: Bool, _ failed: String?) -> String {
+            DeclaredMark.label(WireDeclared(folder: "/", id: "a", paused: paused, idle_stopped: idle, failed: failed))
+        }
+        XCTAssertEqual(label(false, false, nil), "Declared in vendetta.toml")
+        XCTAssertEqual(label(true, false, nil), "Declared in vendetta.toml, Paused")
+        XCTAssertEqual(label(false, true, nil), "Declared in vendetta.toml, Stopped while idle")
+        XCTAssertEqual(label(false, false, "crash_loop"), "Declared in vendetta.toml")
+    }
+
     /// At the accessibility sizes a row's time and marks take a line of their own, and the name keeps the row's width.
     func testRowsStackAtTheAccessibilitySizes() async throws {
         let model = await synced()
@@ -325,6 +336,16 @@ final class ScreenRowTests: XCTestCase {
         func fold(_ size: DynamicTypeSize) -> CGFloat {
             lines(TopicRow(topic: topic, title: topic.title, folded: false), size) - lines(TopicRow(topic: topic, title: topic.title), size)
         }
+        // A chat's marks, beneath its name once they would leave it no room.
+        var marked = topic
+        (marked.muted, marked.kept, marked.declared) = (true, true, WireDeclared(folder: "/", id: "a", paused: false, idle_stopped: false, failed: nil))
+        var plain = marked
+        (plain.muted, plain.kept, plain.declared) = (false, false, nil)
+        func marks(_ size: DynamicTypeSize) -> CGFloat {
+            lines(TopicRow(topic: marked, title: "Name"), size) - lines(TopicRow(topic: plain, title: "Name"), size)
+        }
+        XCTAssertEqual(marks(.large), 0, accuracy: 0.05, "beside the name")
+        XCTAssertGreaterThan(marks(.accessibility3), 0.2, "beneath it")
         // The chevron alone, lower than a line of words.
         XCTAssertEqual(fold(.large), 0, accuracy: 0.05, "beside where it runs")
         XCTAssertGreaterThan(fold(.accessibility3), 0.2, "beneath it")

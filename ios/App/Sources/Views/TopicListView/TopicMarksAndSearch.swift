@@ -81,12 +81,13 @@ struct DeclaredMark: View {
     var declared: WireDeclared?
 
     var body: some View {
-        if let declared {
-            NameMark(
-                symbol: "doc.badge.gearshape",
-                label: (["Declared in vendetta.toml"] + [declared.stateLabel].compactMap { $0 }).joined(separator: ", "),
-                id: "declared-mark")
-        }
+        if let declared { NameMark(symbol: "doc.badge.gearshape", label: Self.label(declared), id: "declared-mark") }
+    }
+
+    /// With why it is stopped; a failed start has a warning of its own, which says so.
+    static func label(_ declared: WireDeclared) -> String {
+        let state = declared.failed == nil ? declared.stateLabel : nil
+        return ["Declared in vendetta.toml", state].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -96,6 +97,9 @@ struct ChatMarks: View {
     var topic: Topic
     /// Names its bell for its row.
     var row = false
+
+    /// Whether it has any.
+    static func any(_ topic: Topic) -> Bool { topic.muted || topic.declared != nil || topic.kept || topic.ephemeral }
 
     var body: some View {
         if topic.muted { MutedMark(topic: row ? topic.id : nil) }

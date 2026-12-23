@@ -49,6 +49,10 @@ struct TopicRow: View, Equatable {
         VStack(alignment: .leading, spacing: size.lineGap) {
             first(feed, look, shrunk: shrunk)
             if !shrunk {
+                // Beside the name they would leave it no room.
+                if typeSize.isAccessibilitySize, ChatMarks.any(topic) {
+                    HStack(spacing: 6) { ChatMarks(topic: topic, row: true) }.padding(.leading, words)
+                }
                 Group {
                     if feed.words.rests != true {
                         if let ask = feed.words.ask {
@@ -86,7 +90,7 @@ struct TopicRow: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, size: 14) }
-                ChatMarks(topic: topic, row: true)
+                if shrunk || !typeSize.isAccessibilitySize { ChatMarks(topic: topic, row: true) }
                 if !shrunk { busy(look.mark) }
                 Spacer(minLength: 4)
                 if !shrunk {
