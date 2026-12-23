@@ -30,8 +30,9 @@ declined, nothing off the allow list forwarded, no connect but loopback; the bri
 refuses a stranger; on the host's own login Codex launches with none of it.
 
 omp-codex (#370): the host on its own Claude login, the worker's config naming the
-coordinator's Codex login for omp. `launch_options` offers each login from both sources,
-its own Claude login the default; the launch
+coordinator's Codex login for omp. `launch_options` offers Claude's and Codex's logins from
+both sources and Google's from the host alone, as this coordinator has none, its own Claude
+login the default; the launch
 names `codex.sock` with omp's WebSocket off and no Claude socket; omp lists Codex models
 and answers on one through the socket with the coordinator's token and account; a create
 picking Claude's coordinator login keeps Codex routed, one picking Codex's own takes none;
