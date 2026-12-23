@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use std::{collections::HashMap, path::PathBuf};
 use vendetta_agents::agents::{
     harness::terminals_record,
-    history::{self, Activity},
+    history::{self, Activity, Entry},
 };
 use vendetta_base::worker_state::Paths;
 
@@ -25,8 +25,8 @@ pub(super) struct Told {
     dir: Option<PathBuf>,
     /// Each event told, hashed, and when it was last asked about.
     events: HashMap<String, i64>,
-    /// The process that last told of each conversation and activity its
-    /// harness named no event of, and when that was.
+    /// The process that last told of each conversation's question or approval
+    /// its harness named by no event, and when that was.
     unnamed: HashMap<(String, u8), (String, i64)>,
 }
 
@@ -78,7 +78,11 @@ impl Told {
 
     fn news_at(&mut self, happened: &Happened, now_ms: i64) -> bool {
         if happened.events.is_empty() {
-            return !terminals_record(happened.provider) || self.unnamed_news(happened);
+            // A sandbox's own worker told its terminals' apart, by their events.
+            let shared = matches!(happened.activity, Activity::Input | Activity::Approval)
+                && terminals_record(happened.provider)
+                && vendetta_protocol::sandbox_identity(&happened.process).is_none();
+            return !shared || self.unnamed_news(happened);
         }
         let mut news = false;
         for id in happened.events {
@@ -89,6 +93,18 @@ impl Told {
             self.save(now_ms);
         }
         news
+    }
+
+    /// Whether a worker heard of the end `entry` says while its background
+    /// work still ran.
+    pub(super) fn early(&self, entry: &Entry) -> bool {
+        let key = entry.conversation();
+        let known = |id: &String| hashed(&key, entry.activity(), true, id);
+        entry
+            .events
+            .iter()
+            .map(known)
+            .any(|event| self.events.contains_key(&event))
     }
 
     fn unnamed_news(&mut self, happened: &Happened) -> bool {
@@ -326,6 +342,19 @@ mod tests {
         assert!(asks("b", 1500 + repeat));
         assert!(news(SELF_SHOWN, "a", "two", Activity::Input, 1010));
         assert!(news(SELF_SHOWN, "b", "two", Activity::Approval, 1010));
+        // What no plugin names, and what a sandbox's own worker told once already.
+        let boxed = |process| {
+            let own = vendetta_protocol::process_key("boot", SELF_SHOWN, 7, process);
+            vendetta_protocol::sandbox_key("box", &own).unwrap()
+        };
+        for (process, activity) in [
+            ("a".to_owned(), Activity::Stopped),
+            ("b".into(), Activity::Stopped),
+            (boxed("1"), Activity::Input),
+            (boxed("2"), Activity::Input),
+        ] {
+            assert!(news(SELF_SHOWN, &process, "three", activity, 1000));
+        }
         for process in ["a", "b"] {
             assert!(news(fixture::ID, process, "one", Activity::Input, 1000));
         }

@@ -433,7 +433,12 @@ pub(crate) fn run(
                 },
             )?;
         }
-        for entry in scanner.over(|entry| transitions.shows(entry), background_left) {
+        let over = scanner.over(
+            |entry| transitions.shows(entry),
+            background_left,
+            |entry| awaiting.told.early(entry),
+        );
+        for entry in over {
             hear(
                 &router,
                 &mut transitions,

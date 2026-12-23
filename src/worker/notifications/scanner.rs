@@ -72,12 +72,14 @@ fn turn_key(entry: &Entry) -> TurnKey {
 
 pub(super) struct Scanner {
     baseline: i64,
-    /// Until the first scan: since when no worker ran to tell what was
-    /// journaled, when the last one stopped a short while ago.
+    /// Since when no worker ran to tell what was journaled, when the last one
+    /// stopped a short while ago.
     missed_since: Option<i64>,
+    /// Whether the first scan, which tells of that, is over.
+    scanned: bool,
     /// The conversations whose last entry is an end that left work in the
-    /// background, of the harnesses that name their events: none from before
-    /// this worker, or what it missed, as nothing is told long after.
+    /// background, of the harnesses that name their events: after a long time
+    /// without a worker none from before this one, as nothing is told so late.
     early: HashMap<TurnKey, Entry>,
     pub(super) files: HashMap<PathBuf, (Fingerprint, u64)>,
     generation: u64,
@@ -95,6 +97,7 @@ impl Scanner {
         Self {
             baseline,
             missed_since,
+            scanned: false,
             early: HashMap::new(),
             files: HashMap::new(),
             generation: 0,
@@ -114,11 +117,12 @@ impl Scanner {
     /// still waits, its conversation's `last` entry. Only one its harness
     /// names, which the last worker did not tell of too ([`super::told`]).
     fn missed(&self, entry: &Entry, last: bool) -> bool {
-        self.missed_since.is_some_and(|since| {
-            (since + 1..=self.baseline).contains(&entry.updated_ms)
-                && !entry.events.is_empty()
-                && (last || matches!(entry.activity(), Activity::Completed | Activity::Error))
-        })
+        !self.scanned
+            && self.missed_since.is_some_and(|since| {
+                (since + 1..=self.baseline).contains(&entry.updated_ms)
+                    && !entry.events.is_empty()
+                    && (last || matches!(entry.activity(), Activity::Completed | Activity::Error))
+            })
     }
 
     fn accept_with_start(
@@ -223,19 +227,22 @@ impl Scanner {
 
     /// The ends whose background work is over, by `left`, with no entry of
     /// their own to say so: what still ran serves. One whose terminal
-    /// `shows` it is left to the listing, which knows of its next turn.
+    /// `shows` it is left to the listing, which knows of its next turn. One
+    /// from before the last worker stopped is told if that one `heard` it.
     pub(super) fn over(
         &mut self,
         shows: impl Fn(&Entry) -> bool,
         left: impl Fn(&Entry) -> usize,
+        heard: impl Fn(&Entry) -> bool,
     ) -> Vec<Entry> {
+        let since = self.missed_since.unwrap_or(self.baseline);
         let mut over = Vec::new();
         self.early.retain(|_, entry| {
             if entry.process_exited() {
                 return false;
             }
             let done = !shows(entry) && left(entry) == 0;
-            if done {
+            if done && (entry.updated_ms > since || heard(entry)) {
                 over.push(entry.clone());
             }
             !done
@@ -329,8 +336,8 @@ impl Scanner {
             }
             for (key, at) in &lasts {
                 let last: &Entry = &entries[*at];
-                let since = self.missed_since.unwrap_or(self.baseline);
-                if last.early() && !last.events.is_empty() && last.updated_ms > since {
+                let kept = self.missed_since.is_some() || last.updated_ms > self.baseline;
+                if last.early() && !last.events.is_empty() && kept {
                     if self.early.len() < MAX_SEEN {
                         self.early.insert(key.clone(), last.clone());
                     }
@@ -347,7 +354,7 @@ impl Scanner {
                 }
             }
         }
-        self.missed_since = None;
+        self.scanned = true;
         self.files
             .retain(|_, (_, generation)| *generation == self.generation);
         Ok(())

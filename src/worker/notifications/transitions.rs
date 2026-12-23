@@ -17,8 +17,8 @@ const BACKGROUND: &str = "background";
 /// How far apart a hook and a listing may date one failure.
 const SAME_FAILURE: Duration = Duration::from_secs(2);
 
-/// The processes whose turn the last listing saw running, kept so a worker that
-/// restarts, as a deploy does, tells of a turn that ended while it was down.
+/// The processes the last listing saw at work, kept so a worker that restarts,
+/// as a deploy does, tells of what ended while it was down.
 pub(super) const RUNNING_FILE: &str = "running.json";
 /// How often the kept list is rewritten while unchanged, proving it current.
 pub(super) const RUNNING_REFRESH: Duration = Duration::from_secs(60);
@@ -26,8 +26,8 @@ pub(super) const RUNNING_REFRESH: Duration = Duration::from_secs(60);
 pub(super) const RUNNING_FRESH_MS: i64 = 5 * 60_000;
 /// How long before it kept its list the last worker may have read the history.
 pub(super) const LAST_READ_MS: i64 = 5_000;
-/// The most running processes kept, within the state file's bound.
-const RUNNING_KEPT: usize = 32;
+/// The most processes at work kept, within the state file's bound.
+pub(super) const RUNNING_KEPT: usize = 256;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Running {
@@ -201,9 +201,9 @@ impl Awaiting {
 }
 
 impl Transitions {
-    /// A starting worker's: the turns its predecessor saw running, when it kept
-    /// them recently, are its first listing's previous state; otherwise that
-    /// listing is a baseline.
+    /// A starting worker's: the agents its predecessor saw at work, when it
+    /// kept them recently, are its first listing's previous state; otherwise
+    /// that listing is a baseline.
     pub(super) fn resumed(kept: Option<Running>, now_ms: i64) -> Self {
         let running = |(process, (state, chat))| {
             let question = false;

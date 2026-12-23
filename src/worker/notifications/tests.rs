@@ -284,26 +284,35 @@ fn an_end_whose_background_work_only_serves_is_over_though_its_terminal_left() {
     };
     let mut gone = end("gone", 1);
     gone.process_start = "1".into();
-    write(
-        pid,
-        &start,
-        &[
-            end("woken", 1),
-            end("serves", 1),
-            end("runs", 2),
-            end("shown", 1),
-            end("done", 0),
-        ],
-    );
+    let entries = || {
+        let ends = [
+            ("woken", 1),
+            ("serves", 1),
+            ("runs", 2),
+            ("shown", 1),
+            ("done", 0),
+        ];
+        ends.map(|(session, work)| end(session, work)).to_vec()
+    };
+    write(pid, &start, &entries());
     write(pid, "1", &[gone]);
     let mut scanner = Scanner::new(50, None);
     let scan = |scanner: &mut Scanner| scanner.scan(dir.path(), 101, |_, _| {}).unwrap();
     scan(&mut scanner);
-    // From before this worker, none is told so late but what it just missed.
-    for (missed_since, told) in [(None, 0), (Some(100), 0), (Some(99), 4)] {
+    // None from before this worker is told so late, but what it just missed, or the last one heard
+    // of while its work still ran.
+    let heard = |entry: &Entry| entry.session_id == "runs";
+    for (missed_since, told) in [(None, 0), (Some(100), 1), (Some(99), 4)] {
         let mut late = Scanner::new(1000, missed_since);
         scan(&mut late);
-        assert_eq!(late.over(|_| false, |_| 0).len(), told, "{missed_since:?}");
+        // The same journal goes on, with another conversation.
+        let mut entries = entries();
+        entries.push(named("next", Activity::Working, "", 1001));
+        write(pid, &start, &entries);
+        scan(&mut late);
+        let over = late.over(|_| false, |_| 0, heard);
+        assert_eq!(over.len(), told, "{missed_since:?}");
+        write(pid, &start, &entries[..5]);
     }
     // Its next turn runs: that one's end is told.
     let mut entries = vec![
@@ -319,7 +328,7 @@ fn an_end_whose_background_work_only_serves_is_over_though_its_terminal_left() {
     scan(&mut scanner);
     let mut over = |shown: &str| -> Vec<String> {
         let shows = |entry: &Entry| entry.session_id == shown;
-        let over = scanner.over(shows, |entry| entry.background.len() - 1);
+        let over = scanner.over(shows, |entry| entry.background.len() - 1, |_| false);
         over.into_iter().map(|entry| entry.session_id).collect()
     };
     assert_eq!(over("shown"), ["serves"]);
@@ -698,6 +707,34 @@ fn a_terminal_that_goes_to_another_conversation_ends_no_turn_where_it_records_it
             assert_eq!(ends(fixture::ID, "two", detail, restarted), told);
         }
     }
+}
+
+#[test]
+fn the_most_agents_at_work_fit_the_file_that_keeps_them() {
+    vendetta_layers_testing::serve();
+    let boot = "01234567-89ab-cdef-0123-456789abcdef";
+    let agents: Vec<_> = (0..transitions::RUNNING_KEPT as u32 + 1)
+        .map(|at| {
+            let mut agent = listing(&[("a", "running", false, "")]).remove(0);
+            let process =
+                vendetta_protocol::process_key(boot, "claude", 4_000_000 + at, "1234567890");
+            agent["process_key"] = process.into();
+            agent["background"] = serde_json::json!({"jobs": 1});
+            agent
+        })
+        .collect();
+    let mut transitions = Transitions::default();
+    transitions.observe(&agents, Instant::now());
+    let kept = Running {
+        saved_ms: chrono::Utc::now().timestamp_millis(),
+        processes: transitions.running(),
+    };
+    assert_eq!(kept.processes.len(), transitions::RUNNING_KEPT);
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join("notifications")).unwrap();
+    paths.save(RUNNING_FILE, &kept).unwrap();
+    let read: Running = paths.load(RUNNING_FILE).unwrap().unwrap();
+    assert_eq!(read.processes, kept.processes);
 }
 
 #[test]
