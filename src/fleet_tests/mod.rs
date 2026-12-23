@@ -21,6 +21,7 @@ mod links;
 mod master;
 mod notes;
 mod proxies;
+mod relayed_reads;
 mod schedules;
 mod tool_detail;
 mod workers;
@@ -538,6 +539,16 @@ impl StandIn {
 
     /// Links it, answering the coordinator's channels with `answer`.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_speaking(LINK_PROTOCOL, coordinator, answer)
+    }
+
+    /// [`Self::link`], as a worker of link protocol `protocol`.
+    pub(crate) fn link_speaking(
+        &self,
+        protocol: u32,
+        coordinator: &Coordinator,
+        answer: Answer,
+    ) -> Linked {
         let _entered = self.instance.enter();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
@@ -545,7 +556,7 @@ impl StandIn {
             &Line::Other(Own::Hello(LinkHello {
                 worker_id: self.id.clone(),
                 token: self.token.clone(),
-                protocol: LINK_PROTOCOL,
+                protocol,
                 version: "0".into(),
                 revision: None,
                 build: "stand-in".into(),

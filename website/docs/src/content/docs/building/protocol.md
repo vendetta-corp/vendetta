@@ -2113,7 +2113,7 @@ sandbox's agents. When it does not name the key, the host asks the sandbox's wor
 (`agent_known {key}`, bounded under a second): `{agent?}`, the `list_agents` entry with that
 conversation or process key, looked for in a fresh scan when the worker's last one misses
 it, so an agent that just started gets its token on its bridge's first request. Only the
-host's link may ask; no entry is a refusal.
+host's link may ask, and the coordinator's; no entry is a refusal.
 
 A person's worker serves secrets from their own provider plugin, as the owner's does. For
 a scheme none of theirs serves, it uses what the admin shares with them over their link
@@ -2390,7 +2390,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link speaks link protocol 6 or 7 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 7);
+Every link speaks link protocol 6 to 8 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 8);
 anything outside that range is refused.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -2443,7 +2443,8 @@ owner's only. The calls routed: `send_message`, `interrupt_agent`, `close_agent`
 `rename_agent`, `agent_place`, `prepare_agent_messages`, and `screen`.
 
 On the link, channels either end opens carry control frames. The coordinator opens
-channels into a worker for the calls above; a worker opens channels into the
+channels into a worker for the calls above, naming its handle for the agent with
+`agent_known {key}` (link protocol 8; `list_agents` before it); a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,

@@ -136,7 +136,7 @@ impl Session {
         };
         let (link, lines) =
             vendetta_base::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
-        link.set_resumable_pipes(peer_protocol >= 7);
+        link.set_protocol(peer_protocol);
         {
             let mut active = coordinator.active_sessions.lock().unwrap();
             active.0 += 1;

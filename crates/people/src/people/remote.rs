@@ -189,6 +189,9 @@ pub(super) fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
     keys
 }
 
+/// Why a remote's agent has no handle there any more.
+pub const AGENT_GONE: &str = "Agent closed or restarted; refresh list_agents";
+
 /// The remote's own handle for its agent `key` (a process key) or, with
 /// `history`, its entry (a conversation key), as `call` lists them on the
 /// connection the next call goes on: handles are per connection. Only a
@@ -221,7 +224,7 @@ pub fn inner_handle(
         .context(if history {
             "History entry no longer exists"
         } else {
-            "Agent closed or restarted; refresh list_agents"
+            AGENT_GONE
         })
 }
 
@@ -266,10 +269,13 @@ pub fn take_recorded(recorded: &mut Value, answer: &Value) {
 /// ties keep their order.
 pub fn sort_history(listing: &mut Value) {
     if let Some(entries) = listing["entries"].as_array_mut() {
-        entries.sort_by_key(|entry| {
-            std::cmp::Reverse(entry["updated_ms"].as_i64().unwrap_or_default())
-        });
+        entries.sort_by_key(newest_first);
     }
+}
+
+/// What [`sort_history`] sorts a history entry by.
+pub fn newest_first(entry: &Value) -> std::cmp::Reverse<i64> {
+    std::cmp::Reverse(entry["updated_ms"].as_i64().unwrap_or_default())
 }
 
 /// The overview's sections of entries.

@@ -66,6 +66,9 @@ pub const WRAPPING: Wrapping = Wrapping {
     emptied: &[],
 };
 
+/// How long a worker may take to name its handle for an agent or entry.
+const HANDLE_TIME: Duration = Duration::from_secs(30);
+
 /// Fields of a call's arguments that may hold keys, unwrapped on the way in.
 const KEY_ARGS: &[&str] = &[
     "process_key",
@@ -255,12 +258,19 @@ impl Router {
         let link = self.link(id)?;
         let mut lease = link.lease_for_caller(owner_caller)?;
         if args.get("id").is_some() {
-            let id = vendetta_people::people::remote::inner_handle(
-                |method, params| lease.call(method, params, Duration::from_secs(30)),
-                inner,
-                history,
-            )?;
-            args["id"] = json!(id);
+            let mut ask = |method: &str, params| lease.call(method, params, HANDLE_TIME);
+            args["id"] = if !history && link.finds_agents() {
+                // Every relayed read of an agent asks: never for a whole listing.
+                let known = ask("agent_known", json!({"key": inner}))
+                    .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+                Some(known["agent"]["id"].clone())
+                    .filter(Value::is_string)
+                    .context(vendetta_people::people::remote::AGENT_GONE)?
+            } else {
+                json!(vendetta_people::people::remote::inner_handle(
+                    ask, inner, history
+                )?)
+            };
         }
         let timeout = BOUNDS.timeout(method, &args);
         let mut result = lease.call(method, args, timeout)?;

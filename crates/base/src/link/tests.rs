@@ -617,7 +617,7 @@ fn overflow_with_resumable_pipes_suspends_instead_of_closing() {
 fn protocol_6_peer_gets_plain_connect_and_no_resume_lines() {
     let (to_worker, _) = mpsc::sync_channel(8);
     let (worker, out) = end(Side::Dialer, "worker-6", to_worker);
-    worker.set_resumable_pipes(false);
+    worker.set_protocol(6);
     let (_client, near) = UnixStream::pair().unwrap();
     worker.open_pipe("host", "claude.sock", near).unwrap();
     let line = String::from_utf8(out.recv().unwrap()).unwrap();

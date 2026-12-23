@@ -622,8 +622,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     };
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
-    let resumable = negotiated >= 7;
-    link.set_resumable_pipes(resumable);
+    link.set_protocol(negotiated);
+    let resumable = link.resumable_pipes();
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}

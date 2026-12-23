@@ -1231,9 +1231,10 @@ pub struct HostTake {
 
 request!(HostTake = "host_take" => HostCall);
 
-/// In a sandbox: the agent `key` names (its conversation or process key),
-/// looked for again in a fresh scan when the last one does not list it, so
-/// one that just started is found. Its host's link only: the host asks once
+/// The agent `key` names (its conversation or process key), looked for again
+/// in a fresh scan when the last one does not list it, so one that just
+/// started is found. For the coordinator's link, which asks for each relayed
+/// call naming an agent, and in a sandbox for its host's, which asks once
 /// when its own copy of the sandbox's agents does not name a caller.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
