@@ -308,11 +308,12 @@ final class ScreenRowTests: XCTestCase {
         }
     }
 
-    /// The declared mark says why its agent is stopped, and leaves a failed start to its warning.
+    /// The declared mark says why its agent is stopped in the header alone, and leaves a failed start to its warning.
     func testADeclaredMarkLeavesAFailureToItsWarning() {
-        func label(_ paused: Bool, _ idle: Bool, _ failed: String?) -> String {
-            DeclaredMark.label(WireDeclared(folder: "/", id: "a", paused: paused, idle_stopped: idle, failed: failed))
+        func label(_ paused: Bool, _ idle: Bool, _ failed: String?, header: Bool = true) -> String {
+            DeclaredMark.label(WireDeclared(folder: "/", id: "a", paused: paused, idle_stopped: idle, failed: failed), header: header)
         }
+        XCTAssertEqual(label(true, false, nil, header: false), "Declared in vendetta.toml", "its row")
         XCTAssertEqual(label(false, false, nil), "Declared in vendetta.toml")
         XCTAssertEqual(label(true, false, nil), "Declared in vendetta.toml, Paused")
         XCTAssertEqual(label(false, true, nil), "Declared in vendetta.toml, Stopped while idle")

@@ -86,7 +86,7 @@ export function ChatHeader({
                     {name}
                   </button>
                 </h1>
-                <ChatMarks topic={info} />
+                <ChatMarks topic={info} header />
                 {info.declared?.failed ? (
                   <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={`Failed to start: ${info.declared.failed}`} />
                 ) : (

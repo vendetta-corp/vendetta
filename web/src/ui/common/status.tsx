@@ -39,9 +39,9 @@ const MARK_SAYS = {
 };
 
 /** A muted agent's mark beside its name: nothing about it notifies the owner, but for its alerts. */
-export function MutedMark({ className }: { className?: string }) {
+export function MutedMark() {
   return (
-    <span className={cx("muted-mark", className)} role="img" aria-label="Muted" title={MARK_SAYS.muted}>
+    <span className="muted-mark" role="img" aria-label="Muted" title={MARK_SAYS.muted}>
       <BellOff size={12} aria-hidden />
     </span>
   );
@@ -66,8 +66,8 @@ export function EphemeralMark({ className }: { className?: string }) {
 }
 
 /**
- * The mark of an agent its project's vendetta.toml declares: auto-delete leaves it alone. Its label adds why it is
- * stopped, where `declared` is given; a failed start has a warning of its own, which says so.
+ * The mark of an agent its project's vendetta.toml declares: auto-delete leaves it alone. In its chat's header, which
+ * gives `declared`, its label adds why it is stopped; a failed start has a warning of its own, which says so.
  */
 export function DeclaredMark({ declared }: { declared?: Declared }) {
   const state = !declared || declared.failed ? undefined : declared.paused ? DECLARED_LABEL.paused : declared.idle_stopped ? DECLARED_LABEL.idle_stopped : undefined;
@@ -88,11 +88,11 @@ export const marksSay = (topic: Marked): string[] => [
 ];
 
 /** What stays true of a chat, after its name on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral. */
-export function ChatMarks({ topic }: { topic: Marked }) {
+export function ChatMarks({ topic, header }: { topic: Marked; header?: boolean }) {
   return (
     <>
       {topic.muted && <MutedMark />}
-      {topic.declared && <DeclaredMark declared={topic.declared} />}
+      {topic.declared && <DeclaredMark declared={header ? topic.declared : undefined} />}
       {topic.kept ? <KeptMark /> : topic.ephemeral && <EphemeralMark />}
     </>
   );

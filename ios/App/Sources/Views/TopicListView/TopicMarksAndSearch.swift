@@ -79,14 +79,18 @@ struct KeptMark: View {
 /// Marks an agent its project's vendetta.toml declares, which auto-delete leaves alone.
 struct DeclaredMark: View {
     var declared: WireDeclared?
+    /// In its chat's header: a row says its state itself.
+    var header = false
 
     var body: some View {
-        if let declared { NameMark(symbol: "doc.badge.gearshape", label: Self.label(declared), id: "declared-mark") }
+        if let declared {
+            NameMark(symbol: "doc.badge.gearshape", label: Self.label(declared, header: header), id: "declared-mark")
+        }
     }
 
-    /// With why it is stopped; a failed start has a warning of its own, which says so.
-    static func label(_ declared: WireDeclared) -> String {
-        let state = declared.failed == nil ? declared.stateLabel : nil
+    /// In a header with why it is stopped; a failed start has a warning of its own, which says so.
+    static func label(_ declared: WireDeclared, header: Bool) -> String {
+        let state = header && declared.failed == nil ? declared.stateLabel : nil
         return ["Declared in vendetta.toml", state].compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -95,7 +99,7 @@ struct DeclaredMark: View {
 /// ephemeral.
 struct ChatMarks: View {
     var topic: Topic
-    /// Names its bell for its row.
+    /// On its row, not in its header.
     var row = false
 
     /// Whether it has any.
@@ -103,7 +107,7 @@ struct ChatMarks: View {
 
     var body: some View {
         if topic.muted { MutedMark(topic: row ? topic.id : nil) }
-        DeclaredMark(declared: topic.declared)
+        DeclaredMark(declared: topic.declared, header: !row)
         KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
     }
 }

@@ -25,7 +25,7 @@ import {
 } from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
-import { Button, ChatPicture, type Confirmation, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
+import { Button, ChatPicture, type Confirmation, DeclaredMark, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
 
 /** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {

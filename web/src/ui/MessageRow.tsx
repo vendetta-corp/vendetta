@@ -2,7 +2,7 @@
 import { AlertCircle, ChevronRight, AppWindow, FilePen, FileText, Globe, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle, SquareTerminal, Terminal, Wrench } from "lucide-react";
 import { type ReactNode, memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, sourceLabel, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, originLabel, originTitle, sourceLabel, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
 import { noteForMe, noteHeading, photoLink } from "../kit/mentions";
 import type { LiveEdit, Note, Part, SharedFrom, ToolRun, WorkKind } from "../kit/wire";
@@ -818,7 +818,7 @@ export const MessageRow = memo(function MessageRow({
     bubble = imagesOnly ? (
       <div className="bubble bubble--bare">{content}</div>
     ) : (
-      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", isFinal(message) && "bubble--final", lastInRun && "has-tail", !firstInRun && "is-cont", highlighted && "is-found")}>{content}</div>
+      <div className={cx("bubble", owner ? "bubble--owner" : "bubble--agent", message.format === "progress" && "bubble--progress", lastInRun && "has-tail", !firstInRun && "is-cont", highlighted && "is-found")}>{content}</div>
     );
   }
 
