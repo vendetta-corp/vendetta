@@ -181,7 +181,8 @@ impl Session {
         } else {
             (method, params, None)
         };
-        crate::control::load::count(crate::control::load::Count::Served(
+        // Until the answer is written: a listing's text is much of its cost.
+        let _timed = crate::control::load::Timed::start(crate::control::load::Count::Served(
             crate::control::load::served(&method),
             caller,
         ));

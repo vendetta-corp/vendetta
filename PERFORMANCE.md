@@ -394,7 +394,8 @@ arenas) / with twelve / after:
   samples it (itest build). Compare a base build with a change in the same load, interleaved.
 - The worker logs `Load over N s: …` once a minute while any count moved: list order
   recomputes and reads, calls asked of and answered for the fleet, per method and a second,
-  and the 12 busiest control methods served, by the plugin or program that asked.
+  and the 12 control methods served that took the most processor time (`% CPU` of one core), by
+  the plugin or program that asked.
 - Per thread on a live process: read `/proc/PID/task/TID/stat` ticks over 20–30 s for CPU, and
   `sudo strace -c -p TID` for syscall counts. Attribute calls to a method by the last request
   read on that connection's thread.

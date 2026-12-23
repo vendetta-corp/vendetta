@@ -1,5 +1,6 @@
 //! Counters of the worker's costliest repeated reads, logged as rates once a
-//! minute while any moved: what a burst of events makes the worker do.
+//! minute while any moved: what a burst of events makes the worker do, and
+//! what processor time the control methods it served took.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -43,13 +44,60 @@ pub(crate) fn every() -> Duration {
 
 vendetta_instance::instance_local! {
     /// The counts since they were last logged, and when that was.
-    static COUNTS: Mutex<(BTreeMap<Count, u64>, Option<Instant>)> =
+    static COUNTS: Mutex<(BTreeMap<Count, Total>, Option<Instant>)> =
         Mutex::new((BTreeMap::new(), None));
+}
+
+/// How often something counted happened, and the processor time it took where
+/// that is measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Total {
+    n: u64,
+    cpu: Duration,
 }
 
 /// Counts one of `count`.
 pub(crate) fn count(count: Count) {
-    *COUNTS.lock().unwrap().0.entry(count).or_default() += 1;
+    COUNTS.lock().unwrap().0.entry(count).or_default().n += 1;
+}
+
+/// Counts one of `count` when dropped, with the processor time this thread
+/// used since [`Timed::start`].
+pub(crate) struct Timed {
+    count: Count,
+    since: Duration,
+}
+
+impl Timed {
+    pub(crate) fn start(count: Count) -> Self {
+        Self {
+            count,
+            since: thread_cpu(),
+        }
+    }
+}
+
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let cpu = thread_cpu().saturating_sub(self.since);
+        let mut counts = COUNTS.lock().unwrap();
+        let total = counts.0.entry(self.count).or_default();
+        total.n += 1;
+        total.cpu += cpu;
+    }
+}
+
+/// The processor time this thread has used.
+fn thread_cpu() -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: writes the timespec it is given.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } != 0 {
+        return Duration::ZERO;
+    }
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
 
 /// The methods whose relayed calls are counted: a fixed name each, so a
@@ -106,7 +154,7 @@ pub(crate) fn name(text: &str) -> &'static str {
     name
 }
 
-/// How many of the busiest served methods a line names.
+/// How many of the served methods that took the most processor time a line names.
 const SERVED: usize = 12;
 
 /// Logs the counts once `every` ([`every`]) has passed since the last
@@ -131,31 +179,48 @@ fn due(now: Instant, every: Duration) -> Option<String> {
 }
 
 /// The log line of `counts` over `over`, or none when nothing was counted.
-fn line(counts: &BTreeMap<Count, u64>, over: Duration) -> Option<String> {
+fn line(counts: &BTreeMap<Count, Total>, over: Duration) -> Option<String> {
     if counts.is_empty() {
         return None;
     }
     let seconds = over.as_secs_f64().max(0.001);
-    let part =
-        |count: &Count, n: u64| format!("{} {n} ({:.2}/s)", count.label(), n as f64 / seconds);
-    let (served, rest): (Vec<_>, Vec<_>) = counts
+    let rate = |n: u64| n as f64 / seconds;
+    // Of one core, as `top` shows it.
+    let share = |cpu: Duration| 100.0 * cpu.as_secs_f64() / seconds;
+    let (mut served, rest): (Vec<_>, Vec<_>) = counts
         .iter()
         .partition(|(count, _)| matches!(count, Count::Served(..)));
-    let mut parts: Vec<String> = rest.into_iter().map(|(count, n)| part(count, *n)).collect();
-    let mut served = served;
-    served.sort_by(|left, right| right.1.cmp(left.1).then(left.0.cmp(right.0)));
+    let mut parts: Vec<String> = rest
+        .into_iter()
+        .map(|(count, total)| format!("{} {} ({:.2}/s)", count.label(), total.n, rate(total.n)))
+        .collect();
+    let part = |label: &str, total: Total| {
+        format!(
+            "{label} {} ({:.2}/s, {:.1}% CPU)",
+            total.n,
+            rate(total.n),
+            share(total.cpu)
+        )
+    };
+    served.sort_by(|left, right| {
+        (right.1.cpu, right.1.n)
+            .cmp(&(left.1.cpu, left.1.n))
+            .then(left.0.cmp(right.0))
+    });
     parts.extend(
         served
             .iter()
             .take(SERVED)
-            .map(|(count, n)| part(count, **n)),
+            .map(|(count, total)| part(&count.label(), **total)),
     );
     if served.len() > SERVED {
-        let others: u64 = served[SERVED..].iter().map(|(_, n)| **n).sum();
-        parts.push(format!(
-            "served others {others} ({:.2}/s)",
-            others as f64 / seconds
-        ));
+        let others = served[SERVED..]
+            .iter()
+            .fold(Total::default(), |sum, (_, total)| Total {
+                n: sum.n + total.n,
+                cpu: sum.cpu + total.cpu,
+            });
+        parts.push(part("served others", others));
     }
     Some(format!("Load over {:.1} s: {}", seconds, parts.join(", ")))
 }
@@ -164,10 +229,20 @@ fn line(counts: &BTreeMap<Count, u64>, over: Duration) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn times(n: u64) -> Total {
+        Total {
+            n,
+            cpu: Duration::ZERO,
+        }
+    }
+
     #[test]
     fn counts_log_as_rates_and_nothing_counted_logs_nothing() {
         assert_eq!(line(&BTreeMap::new(), Duration::from_secs(60)), None);
-        let counts = BTreeMap::from([(Count::ListOrder, 30), (Count::Asked("list_history"), 6)]);
+        let counts = BTreeMap::from([
+            (Count::ListOrder, times(30)),
+            (Count::Asked("list_history"), times(6)),
+        ]);
         assert_eq!(
             line(&counts, Duration::from_secs(60)).unwrap(),
             "Load over 60.0 s: list order recomputed 30 (0.50/s), asked the fleet list_history 6 (0.10/s)"
@@ -175,23 +250,45 @@ mod tests {
     }
 
     #[test]
-    fn the_busiest_served_methods_come_last_by_count_and_the_rest_sum() {
-        let mut counts = BTreeMap::from([(Count::ListOrder, 6)]);
-        for i in 0..SERVED + 2 {
-            counts.insert(
-                Count::Served(name(&format!("m{i:02}")), "app"),
-                i as u64 + 1,
-            );
+    fn the_costliest_served_methods_come_last_by_cpu_and_the_rest_sum() {
+        let mut counts = BTreeMap::from([(Count::ListOrder, times(6))]);
+        for i in 0..SERVED as u64 + 2 {
+            let total = Total {
+                n: 100 - i,
+                cpu: Duration::from_millis(60 * (i + 1)),
+            };
+            counts.insert(Count::Served(name(&format!("m{i:02}")), "app"), total);
         }
         let line = line(&counts, Duration::from_secs(60)).unwrap();
         assert!(
             line.starts_with(
-                "Load over 60.0 s: list order recomputed 6 (0.10/s), served m13 to app 14 (0.23/s), served m12 to app 13"
+                "Load over 60.0 s: list order recomputed 6 (0.10/s), served m13 to app 87 (1.45/s, 1.4% CPU), served m12 to app 88"
             ),
             "{line}"
         );
-        assert!(line.ends_with("served others 3 (0.05/s)"), "{line}");
+        assert!(
+            line.ends_with("served others 199 (3.32/s, 0.3% CPU)"),
+            "{line}"
+        );
         assert!(std::ptr::eq(name("m01"), name("m01")));
+    }
+
+    /// What a call spends computing is its cost; what it waits is not.
+    #[test]
+    fn a_timed_call_counts_the_processor_time_it_used() {
+        let instance = vendetta_instance::Instance::new("load");
+        instance.run(|| {
+            let timed = Timed::start(Count::Served("list_agents", "app"));
+            let used = thread_cpu() + Duration::from_millis(5);
+            while thread_cpu() < used {
+                std::hint::spin_loop();
+            }
+            drop(timed);
+            let counts = COUNTS.lock().unwrap();
+            let total = counts.0[&Count::Served("list_agents", "app")];
+            assert_eq!(total.n, 1);
+            assert!(total.cpu >= Duration::from_millis(5), "{total:?}");
+        });
     }
 
     /// A caller names its method, not what the load log keeps: a name no
