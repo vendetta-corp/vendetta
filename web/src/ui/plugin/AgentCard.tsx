@@ -3,7 +3,7 @@
 // (its state, what it waits for, the running tool, where it runs, its subagents and
 // manager, the open question's or approval's answers) and the app's own Open chat,
 // Terminal, Stop, and Resume. The plugin's `actions` are extra buttons, such as Show team.
-import { allows, groupTitle } from "../../kit/sharing";
+import { allows, groupTitle, parseShared } from "../../kit/sharing";
 import { ChevronDown, ChevronUp, Clock, CornerDownLeft, Folder, FolderPlus, Hand, MessageSquareText, MoreHorizontal, OctagonX, Pin, RotateCcw, SquareTerminal, StopCircle, Trash2 } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as chat from "../../kit/chatState";
@@ -268,10 +268,12 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
   const messages = useApp((s) => (agent.topic ? s.state.messages[agent.topic] : undefined));
   const manager = useApp((s) => (topic && !topic.master ? s.managerNameOf(topic.id) : undefined));
   const unread = useApp((s) => (topic ? chat.unread(s.state, topic.id) : 0));
-  // The chat's own project: another person's may bear the name of one's own, and its agents start at its sharer's.
-  const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : undefined));
-  const project = group ? groupTitle(group) : groupTitle({ name: agent.project, sharedBy: agent.shared?.by });
-  const shared = useSharedStart(group ?? (agent.shared && { id: "", name: agent.project, sharedBy: agent.shared.by }));
+  // Another person's project may bear the name of one's own, and its agents start at its sharer's.
+  const sharer = agent.shared?.by;
+  // Its chat's group; without a chat here, a shared project's by its name and sharer.
+  const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : sharer ? Object.values(s.state.groups).find((g) => g.sharedBy === sharer && g.name === agent.project) : undefined));
+  const project = groupTitle(group ?? { name: agent.project, sharedBy: sharer });
+  const shared = useSharedStart(group ?? (sharer ? { id: "", name: agent.project, sharedBy: sharer } : undefined));
   const menu = useMenu();
   const [replyExpanded, setReplyExpanded] = useState(false);
   const [replying, setReplying] = useState(false);
@@ -311,7 +313,7 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
   const reached = state !== "unknown";
   const canReplyInline = Boolean(live && reached && allows(live.shared, "send"));
   const resume = () =>
-    onConfirm(resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic, muted, kept: false, ephemeral: false }));
+    onConfirm(resumeConfirmation({ id: agent.id, provider: agent.provider, project: agent.project, title: agent.title, state: "exited", updatedMs: agent.updated_ms, exited: true, conversationKey: agent.conversation_key, topic: agent.topic, muted, kept: false, ephemeral: false, shared: parseShared(agent.shared) }));
   const replyShowing = !["question", "approval", "limited", "running", "starting"].includes(state);
   const collapsedReply = replyShowing ? lastReply(agent) : "";
   const fullReply = replyShowing ? latestFullReply(messages, agent) : { text: "", fromMessagesOrPeek: false };
@@ -342,7 +344,7 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
         ...(start ? [{ label: `New agent in ${project}`, icon: <FolderPlus size={15} />, onSelect: start }] : []),
       ]
     : [];
-  const deleteItems: MenuItem[] = ended && (agent.conversation_key || agent.id)
+  const deleteItems: MenuItem[] = ended && (agent.conversation_key || agent.id) && allows(parseShared(agent.shared), "delete")
     ? [
         {
           label: "Delete conversation",

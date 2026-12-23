@@ -10,7 +10,7 @@ import { forceRestartPrompt, restartOffersForce, updateLabel } from "../kit/rest
 import { providerName } from "../kit/usage";
 import { type Topic } from "../kit/models";
 import { outOfReach } from "../kit/rowLook";
-import { type HistoryEntry } from "../kit/support";
+import { type HistoryEntry, entryProject } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
 import { count, inTeams, managersOf, memberTags, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
@@ -192,7 +192,7 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
 
 export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   title: `Resume ${entry.title}?`,
-  message: resumeNote(entry.shared ? "app" : store.launchPlace(entry.project), entry.project),
+  message: resumeNote(entry.shared ? "app" : store.launchPlace(entry.project), entryProject(entry)),
   confirm: "Resume",
   onConfirm: () => store.resumeAgent(entry),
 });

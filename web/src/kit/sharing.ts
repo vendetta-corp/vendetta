@@ -36,11 +36,11 @@ export function groupTitle(group: { name: string; sharedBy?: string }): string {
 // MARK: What a share allows
 
 /** Something done to a chat that a share may or may not allow (docs/protocol.md). */
-export type ChatAction = "send" | "answer" | "interrupt" | "commands" | "photo" | "resume" | "create" | "stop" | "delete" | "rename" | "keep" | "team" | "approve" | "mute" | "share";
+export type ChatAction = "send" | "answer" | "interrupt" | "commands" | "photo" | "resume" | "create" | "stop" | "delete" | "rename" | "keep" | "ephemeral" | "team" | "approve" | "mute" | "share";
 
 /**
  * Whether this person may do it in a chat: everything in their own; in a shared
- * project what a share gives, never the sharer's stop, delete, or sandbox, and
+ * project what a share gives, never the sharer's stop, delete, keep, or sandbox, and
  * nothing that writes while the sharer is out of reach. Their mute is theirs.
  */
 export function allows(shared: SharedFrom | undefined, action: ChatAction): boolean {

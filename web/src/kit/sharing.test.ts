@@ -30,7 +30,7 @@ describe("shared chats", () => {
 
   test("a shared project lets the person prompt, answer, interrupt, resume, and start agents; never stop, delete, or approve", () => {
     for (const action of ["send", "answer", "interrupt", "commands", "photo", "resume", "create", "mute"] as const) expect(allows(shared, action)).toBe(true);
-    for (const action of ["stop", "delete", "rename", "keep", "team", "approve", "share"] as const) expect(allows(shared, action)).toBe(false);
+    for (const action of ["stop", "delete", "rename", "keep", "ephemeral", "team", "approve", "share"] as const) expect(allows(shared, action)).toBe(false);
     // Out of reach, nothing writes; their own mute is still theirs.
     expect(allows({ ...shared, state: "unreachable" }, "send")).toBe(false);
     expect(allows({ ...shared, state: "unreachable" }, "mute")).toBe(true);

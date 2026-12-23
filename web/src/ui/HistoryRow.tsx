@@ -3,6 +3,7 @@ import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, 
 import { Fragment, useEffect, useLayoutEffect } from "react";
 import { type ChatState, activity } from "../kit/chatState";
 import { stateLabel } from "../kit/models";
+import { allows } from "../kit/sharing";
 import { type HistoryEntry, historyMatches, historySections, shownEntry } from "../kit/support";
 import { memberTags } from "../kit/teams";
 import { busyWords } from "../kit/rowLook";
@@ -34,10 +35,15 @@ export function HistoryRow({ entry, onResume, onConfirm, query, inProject }: { e
   const manager = useApp((s) => (topicObj && !topicObj.master ? s.managerNameOf(topicObj.id) : undefined));
   // Its chat's picture, newer than the history read; without a chat, the one history gives.
   const avatar = topicObj ? topicObj.avatar : entry.avatar;
-  // The Master's conversation is never the owner's to keep.
-  const master = !!topicObj?.master;
   // A chat keeps and deletes by its chat; an entry without one by its conversation key.
   const chat = live ? entry.topic : undefined;
+  // Another person's conversation is theirs to keep and delete (the kit's `sharing::allows`).
+  const shared = topicObj?.shared ?? entry.shared;
+  // The Master's is never kept, and without a key there is no conversation to keep.
+  const keepable = !!(entry.conversationKey || chat) && !topicObj?.master;
+  const canKeep = keepable && allows(shared, "keep");
+  const canEphemeral = keepable && allows(shared, "ephemeral");
+  const canDelete = entry.exited && allows(shared, "delete");
   const deleting = useApp((s) => s.deleting.has(chat ?? entry.conversationKey));
   const keeping = useApp((s) => s.keeping.has(chat ?? entry.conversationKey));
   const menu = useMenu();
@@ -52,28 +58,23 @@ export function HistoryRow({ entry, onResume, onConfirm, query, inProject }: { e
   const leads = useApp((s) => (live && entry.topic ? memberTags(s.state, entry.topic).map((t) => `${t.id}\t${t.name}`).join("\n") : ""));
   const items: MenuItem[] = withManagerItems([
     ...(entry.exited ? [{ label: "Resume", icon: <Play size={15} />, disabled: !!deleting, onSelect: open }] : live ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open }] : []),
-    // Without a key there is no conversation to keep.
-    ...((entry.conversationKey || chat) && !master
+    ...(canKeep ? [{ label: entry.kept ? "Don't keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep }] : []),
+    // Ephemeral and kept exclude each other: Vendetta clears the other.
+    ...(canEphemeral
       ? [
-          { label: entry.kept ? "Don't keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep },
-          // Ephemeral and kept exclude each other: Vendetta clears the other.
           { label: entry.ephemeral ? "Not ephemeral" : "Make ephemeral", icon: entry.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling || !!deleting, onSelect: () => void store.ephemeralAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.ephemeral) },
         ]
       : []),
-    ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: remove }] : []),
+    ...(canDelete ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: remove }] : []),
   ], leads, live && !entry.exited ? 1 : undefined);
   // A finger's swipe to the left, as the iOS history: Resume and Delete for an ended conversation, and Keep.
   const swipe = useSwipeActions({
     trailing: deleting
       ? []
       : [
-          ...(entry.exited
-            ? [
-                { label: "Resume", icon: <Play size={18} />, tone: "live" as const, onSelect: open },
-                { label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: remove },
-              ]
-            : []),
-          ...((entry.conversationKey || chat) && !master ? [{ label: entry.kept ? "Don't keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
+          ...(entry.exited ? [{ label: "Resume", icon: <Play size={18} />, tone: "live" as const, onSelect: open }] : []),
+          ...(canDelete ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: remove }] : []),
+          ...(canKeep ? [{ label: entry.kept ? "Don't keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
         ],
   });
   return (
@@ -119,7 +120,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query, inProject }: { e
           <Spinner size={15} label={`${busyWords().deleting} ${entry.title}`} />
         </span>
       ) : (
-        entry.exited && (
+        canDelete && (
           <button type="button" className="row__delete icon-button icon-button--danger" onClick={remove} aria-label={`Delete ${entry.title}`} title="Delete this conversation">
             <Trash2 size={15} />
           </button>
