@@ -19,6 +19,7 @@ impl Router {
         self.transport.unrecorded().new_tick();
         self.transport.unrecorded().set_quiet(false);
         self.transport.unrecorded().set_routine(false);
+        self.settle_earlier_deliveries()?;
         self.apply_events();
         crate::trace::phase("events");
         self.deliver_alerts();
