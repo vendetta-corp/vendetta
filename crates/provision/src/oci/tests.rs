@@ -40,6 +40,12 @@ fn spec() -> Spec {
         ],
         env: vec![("VENDETTA_SANDBOX".into(), "groceries".into())],
         workdir: "/s/clone".into(),
+        copied: Vec::new(),
+        user: ImageUser {
+            uid: 1000,
+            gid: 1000,
+        },
+        arch: "amd64".into(),
     }
 }
 
@@ -448,7 +454,11 @@ fn an_exec_the_runtime_could_not_run_is_an_error_and_a_commands_code_its_own() {
                 binds: Vec::new(),
                 volumes: Vec::new(),
                 network: false,
-                user: None,
+                user: ImageUser {
+                    uid: 1000,
+                    gid: 1000,
+                },
+                arch: "amd64".into(),
             },
             Duration::from_secs(10),
         )?;
@@ -535,6 +545,73 @@ fn a_boxs_podman_runs_sandboxes_in_its_own_user_mapping() {
     );
     let local = runtime(Kind::Podman).run_arguments(&spec, true);
     assert!(local.contains(&"--userns=keep-id:uid=1000,gid=1000".to_owned()));
+}
+
+/// Only a folder with some other user's files in it is given to the image's
+/// user, links as themselves, and a folder that cannot be read ends it.
+#[test]
+fn a_hosts_volumes_go_to_the_images_user_where_they_are_not_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let volumes = [folder.join("one"), folder.join("two")];
+    for volume in &volumes {
+        std::fs::create_dir(volume).unwrap();
+        std::fs::write(volume.join("file"), "").unwrap();
+    }
+    let calls = folder.join("calls");
+    let chown = folder.join("chown");
+    std::fs::write(
+        &chown,
+        format!("#!/bin/sh\necho \"$@\" >> {}\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&chown, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let own = |user: String, folders: &[PathBuf]| {
+        let _ = std::fs::remove_file(&calls);
+        let mut command = Command::new("/bin/sh");
+        let path = format!("{}:{}", folder.display(), std::env::var("PATH").unwrap());
+        command
+            .args(["-c", OWN, "sh", &user])
+            .args(folders)
+            .env("PATH", path);
+        let ran = bounded(command, Duration::from_secs(10)).unwrap();
+        (
+            ran.code,
+            std::fs::read_to_string(&calls).unwrap_or_default(),
+        )
+    };
+    let (uid, gid) = image_uid(Kind::Docker);
+    assert_eq!(own(format!("{uid}:{gid}"), &volumes), (0, String::new()));
+    let other = format!("{}:{gid}", uid + 1);
+    let [one, two] = [&volumes[0], &volumes[1]].map(|volume| volume.display().to_string());
+    let given = format!("-hR {other} {one}\n-hR {other} {two}\n");
+    assert_eq!(own(other.clone(), &volumes), (0, given));
+    assert_eq!(own(other, &[folder.join("gone")]), (1, String::new()));
+}
+
+/// Folders on one disk have no size: it is refused, not left out.
+#[test]
+fn a_volumes_size_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = scripted(folder.path(), "exit 0");
+    let create = |size| Request::VolumeCreate {
+        name: "v".into(),
+        labels: Vec::new(),
+        group: "vendetta-groceries".into(),
+        size,
+        user: ImageUser::default(),
+    };
+    let deadline = Duration::from_secs(10);
+    runtime.call(create(None), deadline).unwrap();
+    let grow = Request::VolumeGrow {
+        name: "v".into(),
+        size: 1 << 30,
+    };
+    for refused in [create(Some(1 << 30)), grow] {
+        let error = runtime.call(refused, deadline).unwrap_err();
+        assert!(error.to_string().starts_with(NOT_SUPPORTED), "{error}");
+    }
 }
 
 #[test]

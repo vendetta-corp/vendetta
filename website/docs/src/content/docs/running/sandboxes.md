@@ -59,9 +59,9 @@ state directory, changed only through `vendetta sandbox project` and the apps:
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
 | `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
 | `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
-| `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
+| `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. With `--host`, `--disk` is the size of the sandbox's volumes, where the host gives them one: an SSH host does not. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
-| `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |
+| `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. A disk on a host grows at once, and never shrinks. |
 | `vendetta sandbox project list` | The sandbox projects as JSON. |
 
 The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and

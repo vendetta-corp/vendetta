@@ -172,8 +172,10 @@ pub struct Project {
     /// Its provisioner, chosen when it was added: `[sandboxes] runtime`
     /// when none was.
     pub runtime: Option<String>,
-    /// A VM runtime's vCPUs and OS disk, else `[vms]`'s.
+    /// A VM runtime's vCPUs, else `[vms]`'s.
     pub cpus: Option<u32>,
+    /// A VM runtime's OS disk, else `[vms]`'s; or on a host the size of the
+    /// sandbox's volumes, else the host's own.
     pub disk: Option<String>,
 }
 
@@ -214,7 +216,7 @@ pub(crate) fn validate_vms(vms: &vendetta_provision::vm_settings::VmSettings) ->
     Ok(())
 }
 
-/// A VM sandbox's sizes as given, checked: CPUs, memory, and OS disk.
+/// A sandbox's sizes as given, checked: CPUs, memory, and disk.
 pub fn validate_size(
     what: &str,
     cpus: Option<u32>,
@@ -411,9 +413,9 @@ pub fn validate(settings: &Settings) -> Result<()> {
             );
         }
         ensure!(
-            (project.cpus.is_none() && project.disk.is_none())
-                || project.runtime.as_deref().is_some_and(is_vm),
-            "{name}: cpus and disk are a VM sandbox's"
+            project.runtime.as_deref().is_some_and(is_vm)
+                || project.cpus.is_none() && (project.disk.is_none() || project.on_host.is_some()),
+            "{name}: cpus are a VM sandbox's, and disk is one's or a host's"
         );
         validate_size(name, project.cpus, None, project.disk.as_deref())?;
         if let Some(on) = &project.on_host {

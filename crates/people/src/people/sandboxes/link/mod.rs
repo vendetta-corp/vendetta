@@ -115,8 +115,8 @@ pub struct Link {
     /// when a push of it last failed, while that has not taken: one lock, so a
     /// failure is stamped only if no change came meanwhile.
     team_updates_sync: Mutex<(u64, Option<Instant>)>,
-    /// A host's sandbox: the fingerprint of the folders last copied in on
-    /// this link, copied again when they change or it relinks.
+    /// A host's sandbox: the fingerprint of the folders last seen in it on
+    /// this link, looked for again when they change or it relinks.
     copied: Mutex<Option<String>>,
     /// What its reports are read as (`places`), worked out once.
     own: std::sync::OnceLock<super::places::Own>,
@@ -769,7 +769,7 @@ impl Link {
         if self.copied.lock().unwrap().as_deref() == Some(now.as_str()) {
             return;
         }
-        match super::ssh_hosts::sync(runtime, &self.sandbox) {
+        match super::ssh_hosts::sync(runtime, &self.sandbox, &now) {
             Ok(()) => *self.copied.lock().unwrap() = Some(now),
             Err(error) => eprintln!(
                 "Sandbox {}: copying its files in: {error:#}",
@@ -792,6 +792,8 @@ impl Link {
         }
         match spawn(runtime, &self.sandbox.container) {
             Ok((conn, stdout)) => {
+                // It may have started again since, and lost what was copied.
+                *self.copied.lock().unwrap() = None;
                 *slot = Some(conn.clone());
                 let (link, links) = (self.clone(), links.clone());
                 vendetta_instance::spawn(move || read(link, links, conn, stdout));

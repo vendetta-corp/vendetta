@@ -6,7 +6,7 @@
 
 use super::{
     Sandbox,
-    provisioner::{RunOnce, Runtime},
+    provisioner::{Image, RunOnce, Runtime},
     ssh_hosts::{BUNDLE_TIME, Sent, run, send},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -33,11 +33,12 @@ exit 0"#;
 /// too, and a clone already there is left as it is. It is made whole aside,
 /// its origin set, then moved in, `.git` last: a folder with a `.git` holds a
 /// finished clone, and the sandbox's worker never sees one naming the bundle,
-/// which it would file as a local project. A try cut off while cloning is made
+/// which it would file as a local project. A disk's own empty `lost+found` goes. A try cut off while cloning is made
 /// again; one cut off while moving goes on. A file already in the way stays:
 /// what is missing under it is written.
 const MAKE: &str = r#"PATH=/usr/bin:/bin
 cd "$1" && exec 9<. && flock 9 || exit 1
+rmdir lost+found 2>/dev/null
 p=.vendetta-clone t=.vendetta-clone.whole
 if [ -e .git ] || [ -L .git ]; then rm -rf "$p" "$t"; exit; fi
 if ! [ -e "$t" ]; then
@@ -228,7 +229,7 @@ pub(crate) enum At<'a> {
     /// In the sandbox, which runs.
     Running,
     /// In a throwaway run of this image on the clone alone, with no network.
-    Image(&'a str),
+    Image(&'a Image),
 }
 
 /// What a finished clone holds.
@@ -271,21 +272,6 @@ pub(crate) fn made(runtime: &Runtime, sandbox: &Sandbox) -> Result<bool> {
 /// left as it is.
 pub(crate) fn make(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&str>) -> Result<()> {
     let clone = sandbox.clone.display().to_string();
-    let container = &sandbox.container;
-    // The volume's folder is root's when made; the clone is the image user's.
-    // A VM's volume is ext4, with its own empty lost+found.
-    runtime
-        .exec_root(
-            container,
-            &[
-                "/bin/sh",
-                "-c",
-                "rmdir \"$1/lost+found\" 2>/dev/null; chown agent:agent \"$1\"",
-                "sh",
-                &clone,
-            ],
-        )?
-        .checked("Giving the clone's volume to the image's user")?;
     let bundle = bundle_file(&sandbox.directory, "clone");
     let result = (|| {
         bundle_all(&sandbox.repo, &bundle)?;
@@ -350,8 +336,8 @@ pub(crate) fn read(
             runtime.exec(&sandbox.container, None, &command)?
         }
         At::Image(image) => runtime.run_once(RunOnce {
-            user: None,
-            image,
+            user: image.user,
+            image: &image.reference,
             entrypoint: "/bin/sh",
             args: &arguments,
             binds: sandbox

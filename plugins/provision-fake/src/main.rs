@@ -7,9 +7,12 @@
 //! the build context's programs and the environment its Dockerfile's sandbox
 //! stage sets; `exec` joins its namespaces. Limits, networks,
 //! users, and ownership are not modelled: those stay with the real runtimes'
-//! tests. Every `VENDETTA_TEST_*` variable the core runs it with reaches the
+//! tests. It can stand for a runtime with no root as well (`NO_ROOT_ENV`),
+//! which holds the core to the contract such a one needs: what it is not told
+//! it refuses. Every `VENDETTA_TEST_*` variable the core runs it with reaches the
 //! sandbox, so a test's timers apply inside too.
 
+mod disks;
 mod image;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -26,7 +29,7 @@ use std::{
 };
 use vendetta_provision::{
     Argv, Bind, Call, Container, Description, Endpoint, ImageUser, Provisioner, Request, Spec,
-    Stats, Status, VolumeInfo, bounded, ended::Ended,
+    Stats, Status, VolumeInfo, bounded, ended::Ended, host::NOT_SUPPORTED,
 };
 
 /// The variable naming the scratch folder; else `XDG_STATE_HOME`'s
@@ -39,6 +42,13 @@ const PULLS_ENV: &str = "VENDETTA_PROVISION_FAKE_PULLS";
 /// The folder that stands for every registry: `push` puts images in it. While
 /// it holds a file `refuses`, a push fails saying what that says.
 const REGISTRY_ENV: &str = "VENDETTA_PROVISION_FAKE_REGISTRY";
+/// Set, nothing in it is root's: the copied folders are read-only in the
+/// sandbox, and `exec` as `root` runs in a container of the files' own, which
+/// alone may write them; a sandbox's volumes share a disk with a size
+/// (`disks.rs`), whose files nobody can give to another user.
+const NO_ROOT_ENV: &str = "VENDETTA_PROVISION_FAKE_NO_ROOT";
+/// The user, as `UID:GID`, that the images made here say they have.
+const USER_ENV: &str = "VENDETTA_PROVISION_FAKE_USER";
 /// Set, there is no room for one more container, as on a full disk.
 const FULL_ENV: &str = "VENDETTA_PROVISION_FAKE_FULL";
 
@@ -49,12 +59,9 @@ struct FakeRunOnce<'a> {
     binds: &'a [Bind],
     volumes: &'a [vendetta_provision::Volume],
     network: bool,
-    root: bool,
     deadline: Duration,
 }
 const HOME: &str = "/home/agent";
-/// Where `root_shims` are inside, first on the `PATH` of a command run as root.
-const ROOT_SHIMS: &str = "/run/vendetta-fake-root";
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -135,9 +142,12 @@ impl Fake {
     }
 
     fn running(&self, name: &str) -> Option<Running> {
-        let running: Running = read_json(&self.container(name).join("running.json"))
-            .ok()
-            .flatten()?;
+        self.runs(name, "running.json")
+    }
+
+    /// The process `file` in the container's folder names, while it runs.
+    fn runs(&self, name: &str, file: &str) -> Option<Running> {
+        let running: Running = read_json(&self.container(name).join(file)).ok().flatten()?;
         (start_time(running.pid) == Some(running.started)).then_some(running)
     }
 
@@ -185,11 +195,24 @@ impl Fake {
             spec.name
         );
         let image = self.image(&spec.image)?;
+        if no_root() {
+            ensure!(
+                spec.binds.is_empty(),
+                "nothing of the caller's is here to mount"
+            );
+            ensure!(spec.user.uid != 0, "whom the image runs as was not said");
+            ensure!(
+                spec.arch == vendetta_provision::arch_name(std::env::consts::ARCH),
+                "no machine here runs an image for {:?}",
+                spec.arch
+            );
+            self.disk_check(spec.volumes.iter().map(|volume| &*volume.volume), spec.user)?;
+        }
         let mut env = image.env.clone();
         env.extend(std::env::vars().filter(|(name, _)| name.starts_with("VENDETTA_TEST_")));
         env.push(("HOSTNAME".into(), spec.name.clone()));
         env.extend(spec.env.iter().cloned());
-        for volume in &spec.volumes {
+        for volume in spec.volumes.iter().filter(|_| !no_root()) {
             self.ensure_volume(&volume.volume, &[])?;
         }
         for part in ["layer/home", "layer/tmp", "layer/etc", "layer/etc-work"] {
@@ -218,6 +241,60 @@ impl Fake {
         write_json(&folder.join("labels.json"), &labels)
     }
 
+    /// Where volume `name`'s files are.
+    fn volume_folder(&self, name: &str) -> Result<PathBuf> {
+        if no_root() {
+            self.disk_folder(name)
+        } else {
+            Ok(self.volume(name).join("data"))
+        }
+    }
+
+    /// The copied folders, by where each is in the sandbox: empty at each start.
+    fn copied(&self, made: &Made) -> Vec<(PathBuf, String)> {
+        let folder = self.container(&made.spec.name).join("copied");
+        let copied = made.spec.copied.iter().filter(|_| no_root()).enumerate();
+        copied
+            .map(|(at, path)| (folder.join(at.to_string()), path.clone()))
+            .collect()
+    }
+
+    /// The container of the files' own: the image, and the copied folders to
+    /// write; none of the sandbox's processes or volumes.
+    fn start_files(&self, made: &Made, image: &Path) -> Result<()> {
+        let folder = self.container(&made.spec.name);
+        self.stop_files(&made.spec.name);
+        let _ = remove_tree(&folder.join("copied"));
+        let layer = folder.join("files");
+        for part in ["home", "tmp", "etc", "etc-work"] {
+            fs::create_dir_all(layer.join(part))?;
+        }
+        let mut command = Command::new(BWRAP);
+        command.args(namespaces(Some(&made.spec.name)));
+        command.args(self.root_args(&layer, image)?);
+        for (from, to) in self.copied(made) {
+            fs::create_dir_all(&from)?;
+            command.arg("--bind").arg(from).arg(to);
+        }
+        environment(&mut command, &made.env);
+        let log = fs::File::create(folder.join("files.log"))?;
+        command
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        let words = ["/bin/sh", "-c", "exec sleep infinity"];
+        let running = spawn(command, &words)?;
+        write_json(&folder.join("files.json"), &running)
+    }
+
+    fn stop_files(&self, name: &str) {
+        if let Some(files) = self.runs(name, "files.json") {
+            // SAFETY: PID 1 of the files' container, checked by its start time.
+            unsafe { libc::kill(files.pid, libc::SIGKILL) };
+        }
+        let _ = fs::remove_file(self.container(name).join("files.json"));
+    }
+
     fn start(&self, name: &str) -> Result<()> {
         if self.running(name).is_some() {
             return Ok(());
@@ -227,24 +304,27 @@ impl Fake {
             .with_context(|| format!("no such container: {name}"))?;
         let image = self.image(&made.image)?;
         let folder = self.container(name);
+        if no_root() {
+            if let Some(volume) = made.spec.volumes.first() {
+                self.disk_clean(&volume.volume)?;
+            }
+            self.start_files(&made, &image.dir)?;
+        }
         let mut command = Command::new(BWRAP);
         command.args(namespaces(Some(name)));
         command.args(self.root_args(&folder.join("layer"), &image.dir)?);
         for volume in &made.spec.volumes {
             command
                 .arg("--bind")
-                .arg(self.volume(&volume.volume).join("data"))
+                .arg(self.volume_folder(&volume.volume)?)
                 .arg(&volume.path);
+        }
+        for (from, to) in self.copied(&made) {
+            command.arg("--ro-bind").arg(from).arg(to);
         }
         binds(&mut command, &made.spec.binds);
         command.arg("--chdir").arg(&made.spec.workdir);
         environment(&mut command, &made.env);
-        let (reader, writer) = pipe()?;
-        command
-            .arg("--info-fd")
-            .arg("3")
-            .arg("--")
-            .args(["/bin/sh", "-c", ENTRY]);
         let log = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -253,23 +333,8 @@ impl Fake {
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
-        // SAFETY: only async-signal-safe calls between fork and exec.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::dup2(writer, 3) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                libc::setsid();
-                Ok(())
-            });
-        }
-        let _bwrap = command.spawn().context("Run bwrap")?;
-        // SAFETY: the writer is ours; the child holds its own copy.
-        unsafe { libc::close(writer) };
-        let pid = info_pid(reader).context("bwrap gave no child pid")?;
-        let started = start_time(pid).context("The sandbox exited at once")?;
-        write_json(&folder.join("running.json"), &Running { pid, started })?;
-        Ok(())
+        let running = spawn(command, &["/bin/sh", "-c", ENTRY])?;
+        write_json(&folder.join("running.json"), &running)
     }
 
     /// The writable folders over this host's read-only root, the image's
@@ -298,11 +363,6 @@ impl Fake {
             "1777".into(),
             "--tmpfs".into(),
             "/run".into(),
-        ]);
-        args.extend([
-            "--ro-bind".into(),
-            path(&self.root_shims()?),
-            ROOT_SHIMS.into(),
         ]);
         args.extend(
             [
@@ -360,25 +420,6 @@ impl Fake {
         Ok(args)
     }
 
-    /// Where `root`'s commands find `chown` and `chgrp`: this user stays
-    /// the owner, as nothing here is root's.
-    fn root_shims(&self) -> Result<PathBuf> {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = self.root.join("root-bin");
-        fs::create_dir_all(&folder)?;
-        for name in ["chown", "chgrp"] {
-            let path = folder.join(name);
-            if !path.exists() {
-                fs::write(
-                    &path,
-                    format!("#!/bin/sh\n/usr/bin/{name} \"$@\" 2>/dev/null\nexit 0\n"),
-                )?;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-            }
-        }
-        Ok(folder)
-    }
-
     /// `pause ROOT NAME` and `unpause ROOT NAME`: every process of a running
     /// container stopped or continued, as a runtime's freezer does.
     fn pause(&self, name: &str, paused: bool) -> Result<()> {
@@ -402,6 +443,7 @@ impl Fake {
     fn stop(&self, name: &str, deadline: Duration) -> Result<()> {
         let started = Instant::now();
         ensure!(self.made(name)?.is_some(), "no such container: {name}");
+        self.stop_files(name);
         let Some(running) = self.running(name) else {
             return Ok(());
         };
@@ -460,6 +502,7 @@ impl Fake {
             ensure!(force, "{name} is running: stop it first or force");
             self.stop(name, deadline)?;
         }
+        self.stop_files(name);
         // Its output stays beside, for a failed test to show.
         let folder = self.container(name);
         let _ = fs::create_dir_all(self.root.join("logs"));
@@ -507,7 +550,6 @@ impl Fake {
             binds: bind_list,
             volumes,
             network,
-            root,
             deadline,
         } = run;
         self.has_room()?;
@@ -523,21 +565,19 @@ impl Fake {
         }
         command.args(self.root_args(&scratch, &found.dir)?);
         for volume in volumes {
-            self.ensure_volume(&volume.volume, &[])?;
+            if !no_root() {
+                self.ensure_volume(&volume.volume, &[])?;
+            }
             command
                 .arg("--bind")
-                .arg(self.volume(&volume.volume).join("data"))
+                .arg(self.volume_folder(&volume.volume)?)
                 .arg(&volume.path);
         }
         binds(&mut command, bind_list);
         command.arg("--chdir").arg(HOME);
         let mut env = found.env.clone();
         env.extend(std::env::vars().filter(|(name, _)| name.starts_with("VENDETTA_TEST_")));
-        let mut env = dedup(env);
-        if root {
-            as_root(&mut env);
-        }
-        environment(&mut command, &env);
+        environment(&mut command, &dedup(env));
         let ended = Ended::new();
         let mut run = vec![entrypoint.to_owned()];
         run.extend_from_slice(args);
@@ -623,6 +663,55 @@ fn pulls() -> Option<String> {
     std::env::var(PULLS_ENV).ok()
 }
 
+fn no_root() -> bool {
+    std::env::var_os(NO_ROOT_ENV).is_some()
+}
+
+/// The images' user: this one, unless a test names another.
+fn image_user() -> Result<ImageUser> {
+    let Ok(named) = std::env::var(USER_ENV) else {
+        // SAFETY: getuid and getgid read no memory.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        return Ok(ImageUser { uid, gid });
+    };
+    let (uid, gid) = named.split_once(':').context("UID:GID")?;
+    Ok(ImageUser {
+        uid: uid.parse()?,
+        gid: gid.parse()?,
+    })
+}
+
+/// Whether `user` of an `exec` is `root`, the one there may be.
+fn as_root(user: Option<&str>) -> Result<bool> {
+    match user {
+        None => Ok(false),
+        Some("root") => Ok(true),
+        Some(other) => bail!("{other}: only the image's user and root run commands"),
+    }
+}
+
+/// Starts `command`, bwrap's, with `words` as the container's PID 1.
+fn spawn(mut command: Command, words: &[&str]) -> Result<Running> {
+    let (reader, writer) = pipe()?;
+    command.args(["--info-fd", "3", "--"]).args(words);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(writer, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let _bwrap = command.spawn().context("Run bwrap")?;
+    // SAFETY: the writer is ours; the child holds its own copy.
+    unsafe { libc::close(writer) };
+    let pid = info_pid(reader).context("bwrap gave no child pid")?;
+    let started = start_time(pid).context("The container exited at once")?;
+    Ok(Running { pid, started })
+}
+
 /// Whether `request` is about images the runtime holds, which only the one
 /// that builds or loads them is asked.
 fn about_images(request: &Request) -> bool {
@@ -652,15 +741,17 @@ impl Provisioner for Fake {
         );
         Ok(match call.request {
             Request::Setup { .. } => null(),
-            // SAFETY: getuid and getgid read no memory.
-            Request::ImageUser => json!(ImageUser {
-                uid: unsafe { libc::getuid() },
-                gid: unsafe { libc::getgid() },
-            }),
+            Request::ImageUser => json!(image_user()?),
             Request::Describe => json!(Description {
                 os: "linux".into(),
-                arch: vendetta_provision::arch_name(std::env::consts::ARCH),
+                // One that only finds a machine for each image cannot say.
+                arch: if no_root() {
+                    String::new()
+                } else {
+                    vendetta_provision::arch_name(std::env::consts::ARCH)
+                },
                 pulls: pulls(),
+                sizes: no_root(),
                 ..Default::default()
             }),
             Request::Containers { names } => {
@@ -680,7 +771,6 @@ impl Provisioner for Fake {
                     binds: &[],
                     volumes: &[],
                     network: false,
-                    root: false,
                     deadline,
                 })?
                 .checked("Trying the image")?;
@@ -702,14 +792,36 @@ impl Provisioner for Fake {
                 self.remove(&name, force, deadline)?;
                 null()
             }
-            Request::VolumeCreate { name, labels } => {
+            Request::VolumeCreate {
+                name,
+                labels,
+                group,
+                size,
+                user,
+            } if no_root() => {
+                self.disk_volume_create(&name, labels, &group, size, user)?;
+                null()
+            }
+            Request::VolumeGrow { name, size } if no_root() => {
+                self.disk_volume_grow(&name, size)?;
+                null()
+            }
+            Request::Volume { name } if no_root() => json!(self.disk_volume(&name)?),
+            Request::VolumeRemove { name } if no_root() => {
+                self.disk_volume_remove(&name)?;
+                null()
+            }
+            Request::VolumeCreate { size: Some(_), .. } | Request::VolumeGrow { .. } => {
+                bail!("{NOT_SUPPORTED}: its volumes have no size")
+            }
+            Request::VolumeCreate { name, labels, .. } => {
                 self.ensure_volume(&name, &labels)?;
                 null()
             }
             Request::Volume { name } => {
                 let labels: Option<BTreeMap<String, String>> =
                     read_json(&self.volume(&name).join("labels.json"))?;
-                json!(labels.map(|labels| VolumeInfo { labels }))
+                json!(labels.map(|labels| VolumeInfo { labels, user: None }))
             }
             Request::VolumeRemove { name } => {
                 let folder = self.volume(&name);
@@ -743,23 +855,29 @@ impl Provisioner for Fake {
                 volumes,
                 network,
                 user,
-            } => json!(self.run_once(FakeRunOnce {
-                image: &image,
-                entrypoint: &entrypoint,
-                args: &args,
-                binds: &binds,
-                volumes: &volumes,
-                network,
-                root: user.as_deref() == Some("root"),
-                deadline,
-            })?),
+                arch,
+            } => {
+                if no_root() {
+                    ensure!(!arch.is_empty(), "the image's architecture was not said");
+                    self.disk_check(volumes.iter().map(|volume| &*volume.volume), user)?;
+                }
+                json!(self.run_once(FakeRunOnce {
+                    image: &image,
+                    entrypoint: &entrypoint,
+                    args: &args,
+                    binds: &binds,
+                    volumes: &volumes,
+                    network,
+                    deadline,
+                })?)
+            }
             Request::Exec {
                 name,
                 user,
                 workdir,
                 command,
             } => {
-                let root = user.as_deref() == Some("root");
+                let root = as_root(user.as_deref())?;
                 let ended = Ended::new();
                 let command = ended.wrap(&command);
                 let argv = self.enter_command(&name, root, workdir.as_deref(), None, &command);
@@ -773,10 +891,11 @@ impl Provisioner for Fake {
                 workdir,
                 command,
                 terminal,
+                long_lived: _,
             } => json!(Argv {
                 argv: self.enter_command(
                     &name,
-                    user.as_deref() == Some("root"),
+                    as_root(user.as_deref())?,
                     workdir.as_deref(),
                     terminal.as_ref().map(|terminal| terminal.env.as_slice()),
                     &command
@@ -832,13 +951,12 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
     let made = fake
         .made(name)?
         .with_context(|| format!("no such container: {name}"))?;
-    let running = fake
+    let mut running = fake
         .running(name)
         .with_context(|| format!("container {name} is not running"))?;
     let mut workdir = made.spec.workdir.clone();
     let mut env = made.env.clone();
     let mut terminal = false;
-    let mut root = false;
     let mut rest = rest;
     loop {
         match rest {
@@ -856,7 +974,11 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
                 rest = tail;
             }
             ["--root", tail @ ..] => {
-                root = true;
+                // Whoever may write the copied folders, which is in their container.
+                if let Some(files) = fake.runs(name, "files.json") {
+                    running = files;
+                    workdir = "/".into();
+                }
                 rest = tail;
             }
             ["--", tail @ ..] => {
@@ -893,15 +1015,11 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
         "Join {name}'s namespaces: {}",
         std::io::Error::last_os_error()
     );
-    let mut env = dedup(env);
-    if root {
-        as_root(&mut env);
-    }
     let mut command = Command::new(program);
     command
         .args(arguments.iter())
         .env_clear()
-        .envs(env)
+        .envs(dedup(env))
         .current_dir(&workdir);
     // SAFETY: only async-signal-safe calls between fork and exec.
     unsafe {
@@ -923,15 +1041,6 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
     );
-}
-
-/// A command run as root: the root shims first on its `PATH`.
-fn as_root(env: &mut [(String, String)]) {
-    for (key, value) in env.iter_mut() {
-        if key == "PATH" {
-            *value = format!("{ROOT_SHIMS}:{value}");
-        }
-    }
 }
 
 fn namespaces(hostname: Option<&str>) -> Vec<String> {

@@ -362,22 +362,15 @@ pub(crate) fn ensure_image(
     record_copy(&state, on_host, tag, &id)
 }
 
-/// The image's user owns its volumes: a host's sandbox runs in its runtime's
-/// own user mapping, so what an earlier container wrote in another (Podman's
-/// keep-id) is given back to it. Done as root in a throwaway run of `image`
-/// before the sandbox's container is made: its entrypoint writes to them as
-/// it starts.
-pub(crate) fn own_volumes(runtime: &Runtime, sandbox: &Sandbox, image: &str) -> Result<()> {
-    let volumes = super::provisioner::spec(sandbox, "", "").volumes;
-    let script = "for d in \"$@\"; do other=$(find \"$d\" ! -user agent -print -quit) || exit 1; \
-        [ -z \"$other\" ] || chown -R agent:agent \"$d\" || exit 1; done";
-    let mut arguments = vec!["-c", script, "sh"];
-    arguments.extend(volumes.iter().map(|volume| volume.path.as_str()));
-    runtime
-        .run_once_root(image, &arguments, volumes.clone(), BUNDLE_TIME)?
-        .checked("Giving the sandbox's volumes to the image's user")
-        .map(|_| ())
-}
+/// Every folder one may get, with or without files for it now: its container
+/// is made with them all.
+pub(super) const COPIED: [&str; 5] = [
+    super::INSTRUCTIONS_MOUNT,
+    crate::people::connections::MOUNT,
+    crate::git_proxy::MOUNT,
+    crate::claude_proxy::MOUNT,
+    crate::claude_proxy::TOOLS_MOUNT,
+];
 
 /// What a local sandbox mounts read-only, and where: each copied to a host's.
 ///
@@ -472,14 +465,45 @@ pub fn fingerprint(sandbox: &Sandbox) -> String {
     format!("{:x}", digest.finalize())
 }
 
-/// Unpacks the copied folders beside the ones there, then puts each in its
-/// place: a copy cut off changes nothing. A lock inside holds against an
-/// earlier one that runs on with its connection gone.
-const COPY_IN: &str = r#"exec 9</etc && flock 9 || exit 1
-for d in "$@"; do rm -rf "$d.new"; done
-tar -x --no-same-owner --no-same-permissions -C / -f "$f" || exit 1
-for d in "$@"; do chown -R root:root "$d.new" && chmod -R u=rwX,go=rX "$d.new" || exit 1; done
-for d in "$@"; do rm -rf "$d" && mv -T "$d.new" "$d" || exit 1; done"#;
+/// Unpacks each copied folder `$2`…, `0/`, `1/`… of the archive `$f`, inside
+/// itself, as it may be a mount and all there is to write; then puts what is
+/// in it in its place, and `$1`, what was copied, in its mark, last. So a copy
+/// cut off while it is sent or unpacked changes nothing, and one cut off later
+/// is no copy yet. A lock inside holds against an earlier one that runs on
+/// with its connection gone. Root's copies are root's, whoever unpacked.
+const COPY_IN: &str = r#"PATH=/usr/bin:/bin
+umask 022
+exec 9</etc && flock 9 || exit 1
+m=$1 i=0; shift
+for d; do
+  n=$d/.vendetta-copied.new o=$d/.vendetta-copied.old
+  mkdir -p "$d" && rm -rf "$n" "$o" && mkdir "$n" "$o" \
+    && tar -x --no-same-owner --no-same-permissions --strip-components=1 -C "$n" -f "$f" "$i" \
+    && chmod -R u=rwX,go=rX "$n" || exit 1
+  [ "$(id -u)" != 0 ] || { chown -hR root:root "$n" && chown root:root "$d" && chmod 755 "$d"; } || exit 1
+  i=$((i + 1))
+done
+for d; do
+  cd "$d" && rm -f .vendetta-copied || exit 1
+  n=.vendetta-copied.new o=.vendetta-copied.old
+  for e in * .[!.]* ..?*; do
+    [ "$e" != "$n" ] && [ "$e" != "$o" ] && { [ -e "$e" ] || [ -L "$e" ]; } || continue
+    [ -e "$n/$e" ] || rm -rf "./$e" || exit 1
+  done
+  for e in "$n"/* "$n"/.[!.]* "$n"/..?*; do
+    [ -e "$e" ] || continue
+    t=./${e##*/}
+    if [ -d "$t" ] || [ -d "$e" ] && [ -e "$t" ]; then mv -T "$t" "$o/${e##*/}" || exit 1; fi
+    mv -fT "$e" "$t" || exit 1
+  done
+  rm -rf "$n" "$o" && echo "$m" > .vendetta-copied || exit 1
+done"#;
+
+/// Says `same` when each folder `$2`… holds the copy `$1` marks.
+const COPY_THERE: &str = r#"PATH=/usr/bin:/bin
+m=$1; shift
+for d; do [ "$(cat "$d/.vendetta-copied" 2>/dev/null)" = "$m" ] || exit 0; done
+echo same"#;
 
 /// One copy of a sandbox's folders at a time: its worker's link and a command
 /// starting it both copy.
@@ -500,19 +524,31 @@ fn copying(sandbox: &Sandbox) -> Result<File> {
     }
 }
 
-/// Copies the folders in, as root's, readable and unwritable by agents,
-/// replacing what was there.
-pub fn sync(runtime: &Runtime, sandbox: &Sandbox) -> Result<()> {
+/// Copies the folders in, readable and unwritable by agents, replacing what
+/// was there, unless their copy `now` is there: the sandbox itself is asked, as
+/// one that started again may have lost it, whatever its runtime calls it.
+pub fn sync(runtime: &Runtime, sandbox: &Sandbox, now: &str) -> Result<()> {
     let _copying = copying(sandbox)?;
+    let folders = copied(sandbox);
+    let mut look = vec!["/bin/sh", "-c", COPY_THERE, "sh", now];
+    look.extend(folders.iter().map(|(_, mount, _)| *mount));
+    let said = runtime
+        .exec(&sandbox.container, None, &look)?
+        .checked("Looking for the sandbox's files")?;
+    if said.trim() == "same" {
+        return Ok(());
+    }
     let stage = sandbox.directory.join(".copied");
     let _ = std::fs::remove_dir_all(&stage);
     let result = (|| {
-        let mut mounts = Vec::new();
-        for (folder, mount, skip) in copied(sandbox) {
-            let into = stage.join(format!("{}.new", mount.trim_start_matches('/')));
+        let mut args = vec![now];
+        let mut members = Vec::new();
+        for (at, (folder, mount, skip)) in folders.iter().enumerate() {
+            let member = at.to_string();
+            let into = stage.join(&member);
             std::fs::create_dir_all(&into)?;
             let mut total = 0;
-            for file in files(&folder, skip) {
+            for file in files(folder, *skip) {
                 let target = into.join(&file);
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent)?;
@@ -524,18 +560,14 @@ pub fn sync(runtime: &Runtime, sandbox: &Sandbox) -> Result<()> {
                     folder.display()
                 );
             }
-            mounts.push(mount);
+            args.push(mount);
+            members.push(member);
         }
-        // Only the copied folders: the folders above them, `/` itself, stay as they are.
         let packed = stage.join("tar");
         let mut tar = vendetta_instance::command("tar");
         tar.arg("-c").arg("-f").arg(&packed);
         tar.arg("-C").arg(&stage).arg("--");
-        tar.args(
-            mounts
-                .iter()
-                .map(|mount| format!("{}.new", mount.trim_start_matches('/'))),
-        );
+        tar.args(members);
         checked(tar, Stdio::null(), SYNC_TIME, "Packing the sandbox's files")?;
         send(
             runtime,
@@ -543,7 +575,7 @@ pub fn sync(runtime: &Runtime, sandbox: &Sandbox) -> Result<()> {
             Sent {
                 input: &packed,
                 script: COPY_IN,
-                args: &mounts,
+                args: &args,
                 root: true,
                 deadline: SYNC_TIME,
                 what: "Copying the sandbox's files",

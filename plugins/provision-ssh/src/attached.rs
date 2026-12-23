@@ -108,6 +108,7 @@ impl Attached {
                     user.as_deref(),
                     workdir.as_deref(),
                     None,
+                    false,
                     &ended.wrap(&command),
                 );
                 json!(ended.read(self.run(&arguments, deadline)?)?)
@@ -118,10 +119,17 @@ impl Attached {
                 workdir,
                 command,
                 terminal,
+                long_lived,
             } => {
                 let env = terminal.as_ref().map(|terminal| terminal.env.as_slice());
-                let arguments =
-                    exec_arguments(&name, user.as_deref(), workdir.as_deref(), env, &command);
+                let arguments = exec_arguments(
+                    &name,
+                    user.as_deref(),
+                    workdir.as_deref(),
+                    env,
+                    long_lived,
+                    &command,
+                );
                 json!(Argv {
                     argv: self.argv(&arguments, terminal.is_some())
                 })
@@ -157,6 +165,7 @@ pub fn exec_arguments(
     user: Option<&str>,
     workdir: Option<&Path>,
     terminal: Option<&[(String, String)]>,
+    long_lived: bool,
     command: &[String],
 ) -> Vec<String> {
     let mut arguments = strings(&["sandbox", "attached", "exec"]);
@@ -166,6 +175,9 @@ pub fn exec_arguments(
             env.iter()
                 .map(|(name, value)| format!("--env={name}={value}")),
         );
+    }
+    if long_lived {
+        arguments.push("--long-lived".into());
     }
     if let Some(user) = user {
         arguments.push(format!("--user={user}"));
@@ -204,6 +216,7 @@ mod tests {
             terminal: Some(vendetta_provision::Terminal {
                 env: vec![("VENDETTA_ATTACH".into(), "12-34".into())],
             }),
+            long_lived: false,
         };
         let argv: Argv =
             serde_json::from_value(lab().call(request, Duration::from_secs(1)).unwrap()).unwrap();

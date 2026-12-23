@@ -701,6 +701,12 @@ fn a_projects_size_changes_and_goes_back_to_the_default() {
     let refused = set_size(&settings, &mut entry, None, Some(2), None).unwrap_err();
     assert!(refused.to_string().contains("VM sandbox only"), "{refused}");
     set_size(&settings, &mut entry, Some("1g"), None, None).unwrap();
+    // A host's volumes may have a size; its vCPUs are no VM's either.
+    assert!(set_size(&settings, &mut entry, None, None, Some("30G")).is_err());
+    entry.on_host = Some("lab".into());
+    assert!(set_size(&settings, &mut entry, None, Some(2), None).is_err());
+    set_size(&settings, &mut entry, None, None, Some("30G")).unwrap();
+    assert_eq!(entry.disk.as_deref(), Some("30G"));
 }
 
 #[test]

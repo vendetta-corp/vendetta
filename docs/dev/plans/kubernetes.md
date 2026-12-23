@@ -91,7 +91,9 @@ It passes the `restricted` Pod Security Standard, which the docs' namespace enfo
 - `Spec` gains `copied` (folders the core copies in, agents only read), `user`, `arch`.
 - `exec` as `root` means "as whoever may write `copied`". The copy script stages
   inside the folder, which may be a mount, and renames into place, changing owners only as root. It
-  runs again when the container's id or the files changed, not at every relink.
+  marks each folder with what it copied, last; a new link asks inside for the mark and copies only
+  when it is gone or the files changed. A container's id would not do: a VM that rebooted keeps it
+  and has lost `/run`.
 - `volume_create` gains `group` (the sandbox: its volumes may share a disk) and `size`. A new
   volume is always empty: the claim records a folder per creation, and the removed ones, which the
   next init container makes writable and deletes; one it cannot delete never stops the start, and is
@@ -99,7 +101,7 @@ It passes the `restricted` Pod Security Standard, which the docs' namespace enfo
   against the version read. A group's disk goes with its last volume.
 - The claim also records the image's user, and `VolumeInfo` answers it: the core compares it with
   the new image's before it takes anything down, and refuses another.
-- `volume_grow`: a volume's new size, where it can.
+- `volume_grow`: a volume's new size, where it can; `Description.sizes` says so.
 - `RunOnce` gains `user` and `arch`; `ExecCommand` a mark for the long-lived stream (the link),
   which no wrapper stands in.
 - `Status` gains `Starting`; `Starting` and `Busy` carry a `reason`, and `Starting` whether it is
@@ -109,7 +111,8 @@ It passes the `restricted` Pod Security Standard, which the docs' namespace enfo
   stopped sandbox's branches were not read rather than start a pod for it.
 - `push_command`: the local runtimes push a reference with the owner's own login here.
 - `exec` answers an error when the runtime failed, and a code only for the command's own.
-- Volumes belong to the image's user once `create` returns; `own_volumes` stays the SSH hosts'.
+- Volumes belong to the image's user once `create` returns. The core runs nothing as root for it:
+  the chown is part of an SSH host's `create`.
 
 ### 5. Images
 

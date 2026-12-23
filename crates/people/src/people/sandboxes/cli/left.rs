@@ -6,10 +6,10 @@ use super::super::{
     Sandbox,
     clone::{self, At, Loose, lacking, owner_git as git, unknown_heads},
     container::{plural, run as checked},
-    provisioner::{Container, Status},
+    provisioner::{Container, Image, Status},
     ssh_hosts,
 };
-use super::{Sandboxes, lifecycle::owns_volume};
+use super::{Sandboxes, lifecycle::own_volume};
 use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 
@@ -28,19 +28,28 @@ pub(super) fn clone_holds(
         return clone::read(&runtime, sandbox, At::Running, all);
     }
     // A run on a volume that is not there would make it.
-    let there = if sandbox.mounts() {
-        sandbox.clone.try_exists()?
+    let whose = if sandbox.mounts() {
+        if !sandbox.clone.try_exists()? {
+            return Ok(None);
+        }
+        None
     } else {
-        owns_volume(context, sandbox, &sandbox.clone_volume)?
+        let Some(volume) = own_volume(context, sandbox, &sandbox.clone_volume)? else {
+            return Ok(None);
+        };
+        volume.user
     };
-    if !there {
-        return Ok(None);
-    }
-    let image = match container {
+    let reference = match container {
         Some(container) => container.image.clone(),
         None => image_there(context, sandbox)?
             .context("it has no container, and no sandbox image is there to read its clone with")?,
     };
+    // Read as whose it is: the image built last may have another user.
+    let user = match whose {
+        Some(user) => user,
+        None => context.images_for(sandbox)?.runtime.image_user()?,
+    };
+    let image = Image { reference, user };
     clone::read(&runtime, sandbox, At::Image(&image), all)
 }
 
@@ -91,8 +100,8 @@ pub(super) fn unfetched(
         return unfetched_here(sandbox);
     }
     let runs = container.is_some_and(|container| container.status == Status::Running);
-    if !runs && sandbox.remote() && context.on(sandbox)?.pulls()?.is_some() {
-        if container.is_none() && !owns_volume(context, sandbox, &sandbox.clone_volume)? {
+    if !runs && context.pulls(sandbox)? {
+        if container.is_none() && own_volume(context, sandbox, &sandbox.clone_volume)?.is_none() {
             return Ok(Vec::new());
         }
         let (is, then) = match container {

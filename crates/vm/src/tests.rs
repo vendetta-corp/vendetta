@@ -17,6 +17,7 @@ use std::{
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
 };
+use vendetta_provision::ImageUser;
 
 const ROOMY: Budget = Budget {
     total: 64 << 30,
@@ -342,11 +343,11 @@ fn a_volume_that_cannot_be_looked_for_is_not_missing() {
     let folder = folder.parent().unwrap();
     std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
     assert_eq!(
-        volume::labels(&world.layout, "groceries-clone").unwrap(),
+        volume::info(&world.layout, "groceries-clone").unwrap(),
         None
     );
     std::fs::write(folder, "").unwrap();
-    let error = volume::labels(&world.layout, "groceries-clone").unwrap_err();
+    let error = volume::info(&world.layout, "groceries-clone").unwrap_err();
     assert!(
         format!("{error:#}").contains("groceries-clone"),
         "{error:#}"
@@ -405,10 +406,15 @@ fn volumes_and_home_disks_are_sparse_ext4_owned_by_the_user() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&blkid.stdout).contains(&volume::serial("groceries-claude")));
-    let found = volume::labels(&world.layout, "groceries-claude")
+    let found = volume::info(&world.layout, "groceries-claude")
         .unwrap()
         .unwrap();
-    assert_eq!(found["vendetta.sandbox"], "groceries");
+    assert_eq!(found.labels, labels.clone().into_iter().collect());
+    let user = ImageUser {
+        uid: 1000,
+        gid: 1000,
+    };
+    assert_eq!(found.user, Some(user));
     // Made again: kept as it is.
     volume::create(
         &world.layout,
@@ -422,7 +428,7 @@ fn volumes_and_home_disks_are_sparse_ext4_owned_by_the_user() {
     assert_eq!(stat(&path, "/"), (0o755, 1000, 1000));
     volume::remove(&world.layout, "groceries-claude").unwrap();
     assert_eq!(
-        volume::labels(&world.layout, "groceries-claude").unwrap(),
+        volume::info(&world.layout, "groceries-claude").unwrap(),
         None
     );
 

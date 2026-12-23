@@ -633,7 +633,10 @@ impl Boxes {
                 self.remove(&name, force)?;
                 null
             }
-            Request::VolumeCreate { name, labels } => {
+            Request::VolumeCreate { size: Some(_), .. } | Request::VolumeGrow { .. } => {
+                bail!("not_supported: a world sandbox's volumes have no size")
+            }
+            Request::VolumeCreate { name, labels, .. } => {
                 std::fs::create_dir_all(self.volume(&name))?;
                 self.state
                     .lock()
@@ -644,7 +647,8 @@ impl Boxes {
             }
             Request::Volume { name } => {
                 json!(self.state().volumes.get(&name).map(|labels| VolumeInfo {
-                    labels: labels.clone()
+                    labels: labels.clone(),
+                    user: None,
                 }))
             }
             Request::VolumeRemove { name } => {
@@ -1044,6 +1048,7 @@ mod tests {
                     ),
                 ],
                 workdir: clone_dir.path().to_path_buf(),
+                ..Default::default()
             })
             .unwrap();
         // Force Boxes::start to fail after tmux has started and created its session.

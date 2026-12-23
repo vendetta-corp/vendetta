@@ -53,7 +53,8 @@ pub struct Entry {
     /// is made; never changed once anything of it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
-    /// A VM sandbox's vCPUs and OS disk, else `[vms]`'s.
+    /// A VM sandbox's vCPUs and OS disk, else `[vms]`'s; `disk` on a host is
+    /// its volumes' size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpus: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

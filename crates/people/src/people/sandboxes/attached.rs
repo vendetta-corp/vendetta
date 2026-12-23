@@ -101,6 +101,7 @@ pub fn serve(config: Option<PathBuf>, command: AttachedCommand) -> Result<()> {
         AttachedCommand::Exec {
             terminal,
             env,
+            long_lived,
             user,
             workdir,
             name,
@@ -135,6 +136,7 @@ pub fn serve(config: Option<PathBuf>, command: AttachedCommand) -> Result<()> {
                     workdir,
                     command,
                     terminal: terminal.then_some(Terminal { env }),
+                    long_lived,
                 },
                 DEADLINE,
             )?;

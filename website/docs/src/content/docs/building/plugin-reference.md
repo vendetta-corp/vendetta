@@ -630,29 +630,30 @@ goes to the caller's. Nothing is retried.
 |---|---|---|
 | `setup` | `person` | `null`: what the runtime needs once per project, such as Podman's restart unit (never for a person) |
 | `image_user` | | `{uid, gid}`, the image's user inside |
-| `describe` | | `{os, arch, no_binds?, vm?, pulls?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}`. A host's runtime that gets its images from a registry says the repository as `pulls` (`registry.example/me/sandbox`, no tag and no login) |
+| `describe` | | `{os, arch, no_binds?, vm?, pulls?, sizes?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself, and one that finds a machine for each image says `arch` as `""`. `sizes: true` says that its volumes take a size. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}`. A host's runtime that gets its images from a registry says the repository as `pulls` (`registry.example/me/sandbox`, no tag and no login) |
 | `containers` | `names` | `{NAME: {status, image, labels, lost}}` for those that exist; `status` is `running`, `stopped`, or `busy`; `lost` is true when the runtime says running but this host proved its process gone, `status` then `stopped` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
 | `prepare` | `image`, `name` | `null`: makes what `create` needs besides the container, such as a VM's base disk, and fails when there is no room for the container `name`, counting an earlier one's as free. The core calls it before it takes that one down |
-| `create` | `spec` | `null`: makes and starts the container `spec` describes. What a failed one leaves, the core removes |
+| `create` | `spec` | `null`: makes and starts the container `spec` describes, its volumes and all in them `spec.user`'s. What a failed one leaves, the core removes |
 | `start`, `stop` | `name` | `null` |
 | `remove` | `name`, `force` | `null` |
-| `volume_create` | `name`, `labels` | `null` |
-| `volume` | `name` | `{labels}`, or `null` only when the runtime says there is none |
+| `volume_create` | `name`, `labels`, `group`, `size`?, `user` | `null`: a new, empty volume of the image's `user` (`{uid, gid}`). `group` is the sandbox's container; `size` is in bytes, and comes only to a runtime that says `sizes` |
+| `volume_grow` | `name`, `size` | `null`: its disk is `size` bytes now, or from the next start on. Only a runtime that says `sizes` is asked |
+| `volume` | `name` | `{labels, user?}`, or `null` only when the runtime says there is none. `user` is whose its files are, from a runtime that cannot give them to another |
 | `volume_remove` | `name` | `null` |
 | `image` | `reference` | `{id}`, or `null` only when the runtime says there is none |
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
 | `image_tag` | `source`, `target` | `null`; `source` is a tag or an id |
 | `image_remove` | `reference` | `null`; refused while a container uses it |
 | `images` | | `[{id, tags, layers}]`: every image, its layers' uncompressed digests bottom first |
-| `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network`, `user` | `{code, stdout, stderr}`: a throwaway container, removed after; as `user` (`root`) when given |
-| `exec` | `name`, `user`, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal; as `user` (`root`) when given |
+| `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network`, `user`, `arch` | `{code, stdout, stderr}`: a throwaway container, removed after, as the image's `user` (`{uid, gid}`), whatever the image itself says |
+| `exec` | `name`, `user`?, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal, as the image's user or, with `user: "root"`, as [whoever may write the copied folders](#a-runtime-without-root) |
 | `build_command` | `tag`, `context`, `args` | `{argv}`: builds the image, adding the image user's `UID` and `GID` |
 | `pull_command` | `reference` | `{argv}` |
 | `save_command` | `reference` | `{argv}`: the image as a tar stream on stdout |
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
 | `push_command` | `reference` | `{argv}`: pushes the image tagged so here, with the login this host's runtime has. Only a runtime on this host is asked |
-| `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
+| `exec_command` | `name`, `user`?, `workdir`, `command`, `terminal`, `long_lived`? | `{argv}`: a command inside, `user` as for `exec`; with `terminal: {env}`, on a terminal with those variables, and no key detaches it. `long_lived: true` marks the link's |
 | `endpoint` | | `{socket}`: the runtime's Engine API socket on this host, or `null` |
 
 When a host says `pulls`, the core pushes this install's image there from this host's own runtime
@@ -682,15 +683,18 @@ mark for a failure (`vendetta_provision::ended`).
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`
-(`[[NAME, VALUE]]`), and `workdir`. It restarts unless stopped, gains no privileges, and
-publishes no port. The image's user owns what it writes to a bind. Labels and volume
+(`[[NAME, VALUE]]`), `workdir`, `copied` (folders the core copies files into, where it has
+no `binds`), and the image's `user` (`{uid, gid}`) and `arch`. It restarts unless stopped, gains
+no privileges, and publishes no port. The image's user owns what it writes to a bind. Labels and volume
 names are the core's; a provisioner stores them and gives them back.
 
 A `*_command` answer is an argv the core runs itself, with its own stdio: a build's
 progress reaches the terminal, an `exec_command` with `terminal` is an attach pane or
 `vendetta sandbox shell`, and the link is `exec_command` of `vendetta sandbox-report`,
 a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
-and the sandbox. When `endpoint` names a socket, the core runs the link's command through
+and the sandbox. That one is `long_lived`: it runs as long as the sandbox does, so put no
+time limit, no buffer, and no wrapper that reads its output around it. Any other command without
+a terminal ends by itself within minutes; one with a terminal runs as long as its pane. When `endpoint` names a socket, the core runs the link's command through
 it itself (an exec on the Docker Engine API, which Podman serves too) and needs no CLI
 process; with none, or if that fails, it runs `exec_command`'s argv. It reads its
 sandboxes' containers' states through that socket the same way, each poll, and asks
@@ -705,9 +709,34 @@ and make `main` call `vendetta_provision::run`. `crates/provision/src/oci.rs`
 is Docker and Podman both, here or over SSH (`crates/provision/src/ssh.rs`);
 plugins/provision-docker (`plugins/provision-docker/src/main.rs`), `provision-podman` (its rootless
 mode) and `provision-ssh` (an SSH host's runtime) wrap it. A sandbox on an SSH host gets no `binds`: the core copies
-in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
+in what a local one mounts (`exec_command` as `root`, a tar on stdin) and moves the image
 with `save_command` into the host's `load_command`, each layer the host's `images` already
 list sent as an empty file of its name, which both runtimes' `load` take from their own.
+
+### A runtime without root
+
+The core asks for nothing that only root can do, so a runtime that lets nobody be root can make sandboxes.
+It has to do these itself:
+
+- **Copied folders.** Mount each of `spec.copied`, empty when the container starts, where agents can
+  read it and not write it. `exec` and `exec_command` as `root` write there and do nothing else: run them as
+  root, or as the image's user in a second container of the same image that mounts these folders writable. They
+  need the image's programs, a writable `/tmp`, and stdin. The core looks in the sandbox for the copy
+  each time its link starts, and copies again when it is gone or the files changed. It replaces what is in a folder, never the
+  folder, so a folder may be a mount of its own.
+- **Volumes are the image's user's.** When `create` returns, `spec.user` can write each volume and all that is in it.
+  A runtime with root gives them to it there. One without makes them so in `volume_create`, keeps that
+  `user`, and answers it from `volume`: the core refuses an image with another user before it takes the old container down.
+- **A new volume is empty.** After `volume_remove`, `volume_create` of the same name shows nothing of what the
+  old one held, though its files are still being deleted. A name that is there is refused, never handed over.
+- **One disk for a group.** A sandbox uses all volumes of its `group` together and no other sandbox uses any, so
+  they may be folders of one disk. It is as large as the largest `size` asked for, and goes with its last
+  volume. `run_once` may get one of them alone, while the sandbox is stopped.
+- **Sizes.** Without a `size`, choose one. `volume_grow` to the size it has changes nothing, and to a
+  smaller one is an error. A runtime whose volumes have no size leaves `sizes` out and answers
+  `not_supported: …`.
+- **User and architecture in numbers and names.** `user` and `arch` are the image's, for a runtime that has to
+  say them before it has the image. One that reads them from the image may leave `arch` alone.
 
 ## Writing a host provisioner
 

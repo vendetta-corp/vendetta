@@ -610,7 +610,7 @@ fn pulls(context: &Sandboxes, claude: Option<&str>) -> bool {
         && context
             .runtime
             .image_user()
-            .is_ok_and(|user| user == (1000, 1000))
+            .is_ok_and(|user| (user.uid, user.gid) == (1000, 1000))
 }
 
 /// This install's image: pulled from CI's registry when it is this install's

@@ -40,7 +40,7 @@ pub struct Placement {
     pub on_host: Option<String>,
     /// Its provisioner: `docker`, `podman`, `vm`, `microvm`.
     pub runtime: Option<String>,
-    /// A VM's vCPUs and OS disk.
+    /// A VM's vCPUs and OS disk; `disk` on a host is its volumes' size.
     pub cpus: Option<u32>,
     pub disk: Option<String>,
 }
@@ -346,8 +346,9 @@ pub fn resolve(
     );
     let vm = runtime.as_deref().is_some_and(super::is_vm);
     ensure!(
-        vm || (cpus.is_none() && disk.is_none()),
-        "--cpus and --disk size a VM sandbox: add it with --runtime vm or microvm"
+        vm || (cpus.is_none() && (disk.is_none() || on_host.is_some())),
+        "--cpus and --disk size a VM sandbox, or --disk one on a host: add it with --runtime vm \
+         or microvm, or with --host"
     );
     super::validate_size(
         &name,
@@ -372,6 +373,10 @@ pub fn resolve(
     if let Some(runtime) = runtime.as_deref().filter(|_| vm) {
         runs_here(&settings, runtime)?;
     }
+    if on_host.is_some() && disk.is_some() {
+        let state = vendetta_protocol_rt::state_directory();
+        takes_sizes(&settings, &super::Sandbox::new(&settings, &name, &state)?)?;
+    }
     Ok(Plan {
         name,
         repo,
@@ -384,6 +389,20 @@ pub fn resolve(
         cpus,
         disk,
     })
+}
+
+/// The runtime of the host `sandbox` is on, which must give its volumes a size.
+pub(super) fn takes_sizes(
+    settings: &super::Settings,
+    sandbox: &super::Sandbox,
+) -> Result<super::provisioner::Runtime> {
+    let runtime = super::provisioner::Runtime::for_sandbox(settings, sandbox)?;
+    ensure!(
+        runtime.describe()?.sizes,
+        "sandbox_unsupported: {}'s host gives a sandbox's volumes no size: leave out --disk",
+        sandbox.name
+    );
+    Ok(runtime)
 }
 
 /// Refuses a VM runtime that cannot run VMs here, saying why.

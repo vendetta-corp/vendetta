@@ -273,6 +273,16 @@ pub struct Spec {
     pub binds: Vec<Bind>,
     pub env: Vec<(String, String)>,
     pub workdir: PathBuf,
+    /// The folders the core copies files into once it runs, with `exec` as
+    /// `root`: its agents read them and never write there. None where `binds`
+    /// shows them.
+    #[serde(default)]
+    pub copied: Vec<String>,
+    /// The image's user, whose the volumes and all in them are once `create`
+    /// returns.
+    pub user: ImageUser,
+    /// The image's architecture, in Go's names.
+    pub arch: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,9 +328,25 @@ pub enum Request {
         name: String,
         force: bool,
     },
+    /// Makes an empty volume; one of that name that is there is an error.
     VolumeCreate {
         name: String,
         labels: Vec<(String, String)>,
+        /// The sandbox it is of: one group's volumes are only ever used
+        /// together, so they may share a disk, which goes with the last.
+        group: String,
+        /// The size of its disk in bytes, the group's when they share one;
+        /// the provisioner's own when none. Only where `describe` says `sizes`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<u64>,
+        /// The image's user, whose it is.
+        user: ImageUser,
+    },
+    /// Makes the disk of a volume `size` bytes, at once or at the next start;
+    /// one that is that large stays as it is, a larger one is an error.
+    VolumeGrow {
+        name: String,
+        size: u64,
     },
     Volume {
         name: String,
@@ -353,13 +379,16 @@ pub enum Request {
         #[serde(default)]
         volumes: Vec<Volume>,
         network: bool,
-        /// The image's user unless named: `root` to give volumes back to it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        user: Option<String>,
+        /// The image's user, whose the volumes are: it runs as this one.
+        user: ImageUser,
+        /// The image's architecture, in Go's names.
+        arch: String,
     },
     Exec {
         name: String,
-        /// The image's user unless named: `root` for what agents must not change.
+        /// The image's user unless named. `root` is whoever may write
+        /// `copied`, the only thing it is asked for: root where there is one,
+        /// else any user, in any container, that sees those folders writable.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user: Option<String>,
         workdir: Option<PathBuf>,
@@ -391,6 +420,11 @@ pub enum Request {
         workdir: Option<PathBuf>,
         command: Vec<String>,
         terminal: Option<Terminal>,
+        /// The link's: it runs as long as the sandbox does, its stdin and
+        /// stdout a stream of which each byte counts. Nothing may bound it,
+        /// hold bytes back, or answer in its place.
+        #[serde(default, skip_serializing_if = "is_false")]
+        long_lived: bool,
     },
     /// The runtime's Engine API socket on this host, through which the
     /// core runs the link's command itself (docs/plugins.md).
@@ -456,6 +490,7 @@ impl Request {
             Self::Stop { .. } => "stop",
             Self::Remove { .. } => "remove",
             Self::VolumeCreate { .. } => "volume_create",
+            Self::VolumeGrow { .. } => "volume_grow",
             Self::Volume { .. } => "volume",
             Self::VolumeRemove { .. } => "volume_remove",
             Self::Image { .. } => "image",
@@ -497,10 +532,18 @@ impl Call {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The image's user in numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImageUser {
     pub uid: u32,
     pub gid: u32,
+}
+
+impl std::fmt::Display for ImageUser {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(to, "{}:{}", self.uid, self.gid)
+    }
 }
 
 /// What a provisioner's sandboxes run, in Go's names (`linux`, `amd64`, `arm64`).
@@ -519,6 +562,9 @@ pub struct Description {
     /// `containers` answers as `image`; it asks such a host about no image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pulls: Option<String>,
+    /// `volume_create` takes a size, and `volume_grow` makes one larger.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sizes: bool,
     /// A VM runtime's: whether it can run VMs here now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm: Option<VmSupport>,
@@ -551,6 +597,10 @@ pub fn arch_name(arch: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolumeInfo {
     pub labels: BTreeMap<String, String>,
+    /// Whose what it holds is, as `volume_create` was told; none where
+    /// `create` gives it to whichever user the image has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<ImageUser>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

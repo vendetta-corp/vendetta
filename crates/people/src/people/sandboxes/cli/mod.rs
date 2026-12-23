@@ -49,7 +49,7 @@ use project::set_size;
 use super::{
     Sandbox, Settings,
     images::{self, Named, Via},
-    provisioner::{Runtime, Status},
+    provisioner::{Image, Runtime, Status},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
@@ -215,6 +215,9 @@ pub enum AttachedCommand {
         /// NAME=VALUE, on the terminal.
         #[arg(long, value_name = "NAME=VALUE", requires = "terminal")]
         env: Vec<String>,
+        /// The link's, which runs as long as the sandbox does.
+        #[arg(long)]
+        long_lived: bool,
         #[arg(long)]
         user: Option<String>,
         #[arg(long)]
@@ -421,6 +424,12 @@ impl Sandboxes {
         Ok(Some(reference))
     }
 
+    /// Whether `sandbox`'s host pulls its image, where a throwaway run is a
+    /// container it has to find a place for.
+    pub(crate) fn pulls(&self, sandbox: &Sandbox) -> Result<bool> {
+        Ok(sandbox.remote() && self.on(sandbox)?.pulls()?.is_some())
+    }
+
     /// What `sandbox`'s container is made of, in place and checked before
     /// anything of an earlier one goes: its image where it runs, with room
     /// there for a container, its proxies' folders and instructions, and its
@@ -439,7 +448,8 @@ impl Sandboxes {
         sandbox.own_claude = proxies_ready(&sandbox)?;
         sandbox.write_instructions(&self.settings.instructions)?;
         // A VM's OS disk is its project's size.
-        let runtime = self.on(&sandbox)?.with_disk(sandbox.disk.as_deref());
+        let disk = sandbox.disk.as_deref().filter(|_| !sandbox.remote());
+        let runtime = self.on(&sandbox)?.with_disk(disk);
         if sandbox.remote() && !pulls {
             super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &image)?;
         }
@@ -447,7 +457,11 @@ impl Sandboxes {
         if let (true, Some((on, _))) = (pulls, &sandbox.on_host) {
             super::ssh_hosts::record_pulled(&self.state, on, &image)?;
         }
-        volumes_ready(self, &sandbox)?;
+        let image = Image {
+            reference: image,
+            user: images.runtime.image_user()?,
+        };
+        volumes_ready(self, &sandbox, image.user)?;
         make_mount_points(self, &sandbox, &image)?;
         Ok(Ready {
             sandbox,
@@ -464,15 +478,8 @@ impl Sandboxes {
             runtime,
             image,
         } = ready;
-        let own = if sandbox.remote() {
-            super::ssh_hosts::own_volumes(&runtime, &sandbox, &image)
-        } else {
-            Ok(())
-        };
-        let made = own.and_then(|()| {
-            runtime.create(super::provisioner::spec(&sandbox, &image, &self.instance))
-        });
-        if let Err(error) = made {
+        let spec = super::provisioner::spec(&sandbox, &image, &self.instance);
+        if let Err(error) = runtime.create(spec) {
             // Half made, the next create would find it and start it as it is.
             let undone = self.owned(&sandbox).and_then(|half| match half {
                 Some(_) => runtime.remove(&sandbox.container, true),
@@ -508,7 +515,7 @@ impl Sandboxes {
 struct Ready {
     sandbox: Sandbox,
     runtime: Runtime,
-    image: String,
+    image: Image,
 }
 
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {

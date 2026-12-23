@@ -402,9 +402,9 @@ impl Vms {
         );
         valid_name(&spec.name)?;
         let base = self.base(&spec.image)?;
-        let owner = self.image_user()?;
+        let owner = (spec.user.uid, spec.user.gid);
         for wanted in &spec.volumes {
-            if volume::labels(&self.layout, &wanted.volume)?.is_none() {
+            if volume::info(&self.layout, &wanted.volume)?.is_none() {
                 volume::create(
                     &self.layout,
                     &self.budget,

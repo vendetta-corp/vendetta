@@ -2,10 +2,11 @@
 //! fetch/update sync, and status reporting.
 
 use super::super::{
-    Sandbox,
+    LABEL_INSTANCE, LABEL_SANDBOX, Sandbox,
     clone::{self, owner_git as git},
     container::{plural, run as checked},
-    provisioner::{Container, Status},
+    provisioner::{Container, Image, Status},
+    ssh_hosts,
 };
 use super::{
     Sandboxes,
@@ -22,6 +23,7 @@ use std::{
     process::Command as Process,
     time::{Duration, Instant},
 };
+use vendetta_provision::{ImageUser, VolumeInfo};
 
 /// Holds `sandbox` for one command that makes, changes, or removes it, others
 /// waiting: two at once would each find the other's half and make it again.
@@ -97,10 +99,17 @@ pub(crate) fn finished(
     if sandbox.mounts() {
         return Ok(sandbox.clone.join(".git").try_exists()?);
     }
+    // To look would start a container for it.
+    if container.status != Status::Running && context.pulls(sandbox)? {
+        return Ok(sandbox.directory.join(CLONED).try_exists()?);
+    }
     clone_holds(context, sandbox, Some(container), false)
         .map(|holds| holds.is_some())
         .with_context(|| format!("Whether {}'s clone was made is not known", sandbox.name))
 }
+
+/// The file in a sandbox's folder that says its clone was made, once seen.
+const CLONED: &str = ".cloned";
 
 /// What a sandbox that mounts nothing needs once it runs: its clone, made
 /// inside the first time, and the folders a local one mounts, copied in.
@@ -113,31 +122,60 @@ pub(in crate::people::sandboxes) fn finish_box(
         set_aside(&sandbox.repo)?;
         clone::make(&runtime, sandbox, origin_url(sandbox).as_deref())?;
     }
-    super::super::ssh_hosts::sync(&runtime, sandbox)
+    private_directory(&sandbox.directory)?;
+    std::fs::write(sandbox.directory.join(CLONED), "")?;
+    let now = ssh_hosts::fingerprint(sandbox);
+    ssh_hosts::sync(&runtime, sandbox, &now)
 }
 
-/// Whether `volume` is there; one this Vendetta did not make for `sandbox`
-/// is an error.
-pub(super) fn owns_volume(context: &Sandboxes, sandbox: &Sandbox, volume: &str) -> Result<bool> {
-    let Some((instance, owner)) = context.on(sandbox)?.volume_owner(volume)? else {
-        return Ok(false);
+/// `sandbox`'s `volume`, when it is there; one this Vendetta did not make for
+/// it is an error.
+pub(super) fn own_volume(
+    context: &Sandboxes,
+    sandbox: &Sandbox,
+    volume: &str,
+) -> Result<Option<VolumeInfo>> {
+    let Some(info) = context.on(sandbox)?.volume(volume)? else {
+        return Ok(None);
+    };
+    let label = |name: &str| {
+        info.labels
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or_default()
     };
     ensure!(
-        instance == context.instance && owner == sandbox.name,
+        label(LABEL_INSTANCE) == context.instance && label(LABEL_SANDBOX) == sandbox.name,
         "The volume {volume} was not made by this Vendetta for sandbox {}; leaving everything alone",
         sandbox.name
     );
-    Ok(true)
+    Ok(Some(info))
 }
 
-/// Each of its volumes there and its own, made when missing.
-pub(super) fn volumes_ready(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
+/// Each of its volumes there and its own, made when missing. One of another
+/// user than the new image's, whose runtime cannot give it to this one, is
+/// refused while its container is still there.
+pub(super) fn volumes_ready(context: &Sandboxes, sandbox: &Sandbox, user: ImageUser) -> Result<()> {
+    let mut missing = Vec::new();
     for volume in sandbox.volumes() {
-        if !owns_volume(context, sandbox, volume)? {
-            context
-                .on(sandbox)?
-                .volume_create(volume, &sandbox.name, &context.instance)?;
+        let Some(info) = own_volume(context, sandbox, volume)? else {
+            missing.push(volume);
+            continue;
+        };
+        if let Some(whose) = info.user.filter(|whose| *whose != user) {
+            bail!(
+                "The volumes of {0} are the user {whose}'s, whom its image ran as, and the image \
+                 now runs as {user}, who cannot be given them there. To make {0} anew for it: \
+                 vendetta sandbox fetch {0}, then vendetta sandbox remove {0} --purge and \
+                 vendetta sandbox create {0}",
+                sandbox.name
+            );
         }
+    }
+    for volume in missing {
+        context
+            .on(sandbox)?
+            .volume_create(volume, sandbox, &context.instance, user)?;
     }
     Ok(())
 }
@@ -148,7 +186,7 @@ pub(crate) fn untouched(context: &Sandboxes, sandbox: &Sandbox) -> Result<bool> 
         return Ok(false);
     }
     for volume in sandbox.volumes() {
-        if owns_volume(context, sandbox, volume)? {
+        if own_volume(context, sandbox, volume)?.is_some() {
             return Ok(false);
         }
     }
@@ -528,8 +566,12 @@ pub(super) fn mount_points_in_volumes(spec: &vendetta_provision::Spec) -> Vec<St
 /// Those mount points made in their volumes as the image's user before the
 /// container is: the runtime would make the missing folders as root, and the
 /// image's user could then not write in its own `~/.local/state/vendetta`.
-pub(super) fn make_mount_points(context: &Sandboxes, sandbox: &Sandbox, image: &str) -> Result<()> {
-    let spec = super::super::provisioner::spec(sandbox, "", "");
+pub(super) fn make_mount_points(
+    context: &Sandboxes,
+    sandbox: &Sandbox,
+    image: &Image,
+) -> Result<()> {
+    let spec = super::super::provisioner::spec(sandbox, image, "");
     let points = mount_points_in_volumes(&spec);
     if points.is_empty() {
         return Ok(());
@@ -539,8 +581,8 @@ pub(super) fn make_mount_points(context: &Sandboxes, sandbox: &Sandbox, image: &
     context
         .on(sandbox)?
         .run_once(super::super::provisioner::RunOnce {
-            user: None,
-            image,
+            user: image.user,
+            image: &image.reference,
             entrypoint: "/bin/sh",
             args: &arguments,
             binds: Vec::new(),
@@ -1026,7 +1068,7 @@ impl<'a> Purge<'a> {
         let container = context.owned(sandbox)?;
         let mut volumes = Vec::new();
         for volume in sandbox.volumes() {
-            if owns_volume(context, sandbox, volume)? {
+            if own_volume(context, sandbox, volume)?.is_some() {
                 volumes.push(volume);
             }
         }

@@ -1,7 +1,11 @@
 //! `vendetta sandbox project` subcommands (`add`, `remove`, `set`, `list`)
 //! and VM/container size configuration.
 
-use super::{Sandboxes, lifecycle::status_entries};
+use super::{
+    Sandboxes,
+    lifecycle::{Held, own_volume, status_entries},
+};
+use crate::people::sandboxes::Sandbox;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::path::PathBuf;
@@ -42,7 +46,8 @@ pub enum ProjectCommand {
         /// A VM's vCPUs ([vms] cpus by default).
         #[arg(long)]
         cpus: Option<u32>,
-        /// A VM's OS disk, thin, as 40G ([vms] disk by default).
+        /// A VM's OS disk, thin, as 40G ([vms] disk by default); with --host, the size
+        /// of its volumes, on a host that gives them one.
         #[arg(long)]
         disk: Option<String>,
         /// In this person's Vendetta (the admin only), done there by their worker.
@@ -72,7 +77,8 @@ pub enum ProjectCommand {
         person: Option<String>,
     },
     /// Change a sandbox project: the tags agents select its sandbox by, and
-    /// its size, applied when its sandbox is next recreated.
+    /// its size, applied when its sandbox is next recreated. On a host its
+    /// disk grows at once, and never shrinks.
     Set {
         /// The sandbox project's name.
         name: String,
@@ -85,7 +91,7 @@ pub enum ProjectCommand {
         /// A VM sandbox's vCPUs; 0 for `[vms]`'.
         #[arg(long, value_name = "N")]
         cpus: Option<u32>,
-        /// A VM sandbox's OS disk, as 20G; "" for `[vms]`'.
+        /// A VM sandbox's OS disk, as 20G; "" for `[vms]`'. On a host, its volumes' size.
         #[arg(long, value_name = "SIZE")]
         disk: Option<String>,
     },
@@ -112,11 +118,12 @@ pub(super) fn set_size(
         Some(entry.runtime.as_deref().unwrap_or(&settings.runtime))
     };
     let vm = runtime.is_some_and(super::super::is_vm);
+    let sized = vm || entry.on_host.is_some();
     let memory = memory.map(|value| (!value.trim().is_empty()).then(|| value.trim().to_owned()));
     let cpus = cpus.map(|value| (value != 0).then_some(value));
     let disk = disk.map(|value| (!value.trim().is_empty()).then(|| value.trim().to_owned()));
-    if !vm && (cpus.flatten().is_some() || disk.clone().flatten().is_some()) {
-        bail!("--cpus and --disk size a VM sandbox only");
+    if !vm && cpus.flatten().is_some() || !sized && disk.clone().flatten().is_some() {
+        bail!("--cpus and --disk size a VM sandbox only, and --disk one on a host");
     }
     super::super::validate_size(
         "sandbox project set",
@@ -134,6 +141,32 @@ pub(super) fn set_size(
         entry.disk = disk;
     }
     Ok(())
+}
+
+/// Makes the volumes of `name`, a project on a host, as large as `disk` says,
+/// those that are there; nothing for one that is not on a host.
+fn grow(config: Option<PathBuf>, name: &str, disk: &str) -> Result<bool> {
+    let context = Sandboxes::load(config)?;
+    let mut settings = context.settings.clone();
+    let Some(project) = settings
+        .projects
+        .get_mut(name)
+        .filter(|project| project.on_host.is_some() && project.attached.is_none())
+    else {
+        return Ok(false);
+    };
+    project.disk = Some(disk.trim().to_owned());
+    super::super::validate(&settings)?;
+    let sandbox = Sandbox::new(&settings, name, &context.state)?;
+    let runtime = super::super::container::takes_sizes(&settings, &sandbox)?;
+    let size = sandbox.volume_size()?.context("No size")?;
+    let _held = Held::take(&context.state, name)?;
+    for volume in sandbox.volumes() {
+        if own_volume(&context, &sandbox, volume)?.is_some() {
+            runtime.volume_grow(volume, size)?;
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
@@ -253,6 +286,11 @@ pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Resul
             let state = vendetta_protocol_rt::state_directory();
             let loaded = vendetta_base::config::Config::load(config.clone())?;
             let settings = &loaded.sandboxes;
+            // Before it is kept: one its host refuses is not its size.
+            let grown = match disk.as_deref().filter(|disk| !disk.trim().is_empty()) {
+                Some(disk) => grow(config.clone(), &name, disk)?,
+                None => false,
+            };
             super::super::projects::update(&state, |projects| {
                 let entry = projects
                     .get_mut(&name)
@@ -268,7 +306,10 @@ pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Resul
                 Some(tags) => println!("{name} is tagged {}", tags.join(", ")),
                 None => {}
             }
-            if memory.is_some() || cpus.is_some() || disk.is_some() {
+            if grown {
+                println!("{name}'s disk is larger now, at the latest once it starts again");
+            }
+            if memory.is_some() || cpus.is_some() || (disk.is_some() && !grown) {
                 println!("{name}'s size applies when its sandbox is next recreated");
             }
             Ok(())

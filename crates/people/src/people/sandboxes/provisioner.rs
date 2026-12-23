@@ -20,7 +20,8 @@ pub use vendetta_provision::{Ran as Output, Status, bounded, strings};
 
 /// Arguments for a throwaway container run via [`Runtime::run_once`].
 pub struct RunOnce<'a> {
-    pub user: Option<&'a str>,
+    /// The image's.
+    pub user: ImageUser,
     pub image: &'a str,
     pub entrypoint: &'a str,
     pub args: &'a [&'a str],
@@ -28,6 +29,19 @@ pub struct RunOnce<'a> {
     pub volumes: Vec<Volume>,
     pub network: bool,
     pub deadline: Duration,
+}
+
+/// An image as a container is made of it: its name where it runs, and its user.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Image {
+    pub reference: String,
+    pub user: ImageUser,
+}
+
+/// The architecture of every image here, in Go's names: each is built or
+/// pulled for this host.
+fn image_arch() -> String {
+    vendetta_provision::arch_name(std::env::consts::ARCH)
 }
 
 /// The image's programs, by absolute path: root's, so nothing an agent
@@ -95,10 +109,13 @@ const STOP_DEADLINE: Duration = Duration::from_secs(90);
 /// until it is free. Only the CLI reads and removes volumes.
 const VOLUME_DEADLINE: Duration = STOP_DEADLINE;
 
-/// How long making a container may take: only the CLI makes one, and a
-/// rootless runtime's first container of an image maps all its files first
-/// (about 35 s for the sandbox image on a small host).
+/// How long a first container of an image may take: a rootless runtime maps
+/// all its files first (about 35 s for the sandbox image on a small host).
 pub(crate) const CREATE_DEADLINE: Duration = Duration::from_secs(300);
+
+/// How long making a sandbox's container may take, its volumes given to the
+/// image's user first, file by file: only the CLI makes one.
+const MAKE_DEADLINE: Duration = Duration::from_secs(900);
 
 #[derive(Clone, Debug)]
 pub struct Runtime {
@@ -108,7 +125,7 @@ pub struct Runtime {
     pub host_image: bool,
 }
 
-type Users = HashMap<(String, Option<PathBuf>), (u32, u32)>;
+type Users = HashMap<(String, Option<PathBuf>), ImageUser>;
 
 vendetta_instance::instance_local! {
     /// Each provisioner's image user, asked once per process.
@@ -269,13 +286,13 @@ impl Runtime {
 
     /// A runtime whose provisioner is never run: its image user known.
     #[cfg(test)]
-    pub fn stand_in(name: &str, user: (u32, u32)) -> Self {
+    pub fn stand_in(name: &str, (uid, gid): (u32, u32)) -> Self {
         let program = Some(PathBuf::from(format!("/nonexistent/stand-in-{name}")));
         USERS
             .lock()
             .unwrap()
             .get_or_insert_default()
-            .insert((name.to_owned(), program.clone()), user);
+            .insert((name.to_owned(), program.clone()), ImageUser { uid, gid });
         Self {
             driver: Driver {
                 name: name.into(),
@@ -303,8 +320,8 @@ impl Runtime {
         })
     }
 
-    /// The image's user id inside.
-    pub fn image_user(&self) -> Result<(u32, u32)> {
+    /// The user of the images made here.
+    pub fn image_user(&self) -> Result<ImageUser> {
         let key = (self.driver.name.clone(), self.driver.program.clone());
         if let Some(user) = USERS
             .lock()
@@ -314,18 +331,23 @@ impl Runtime {
         {
             return Ok(*user);
         }
-        let ImageUser { uid, gid } = self.call(Request::ImageUser)?;
+        let user: ImageUser = self.call(Request::ImageUser)?;
         USERS
             .lock()
             .unwrap()
             .get_or_insert_default()
-            .insert(key, (uid, gid));
-        Ok((uid, gid))
+            .insert(key, user);
+        Ok(user)
     }
 
-    /// What its sandboxes run: their OS and architecture.
+    /// What its sandboxes run: their OS and architecture, the image's where
+    /// the runtime cannot say.
     pub fn describe(&self) -> Result<vendetta_provision::Description> {
-        self.call(Request::Describe)
+        let mut described: vendetta_provision::Description = self.call(Request::Describe)?;
+        if described.arch.is_empty() {
+            described.arch = image_arch();
+        }
+        Ok(described)
     }
 
     /// The registry repository a host's runtime pulls its images from
@@ -428,7 +450,7 @@ impl Runtime {
 
     pub fn create(&self, spec: Spec) -> Result<()> {
         self.driver
-            .call::<serde_json::Value>(Request::Create { spec }, CREATE_DEADLINE)
+            .call::<serde_json::Value>(Request::Create { spec }, MAKE_DEADLINE)
             .map(|_| ())
     }
 
@@ -456,28 +478,53 @@ impl Runtime {
         })
     }
 
-    pub fn volume_create(&self, volume: &str, sandbox: &str, instance: &str) -> Result<()> {
-        self.unit(Request::VolumeCreate {
-            name: volume.into(),
-            labels: vec![
-                (LABEL_SANDBOX.into(), sandbox.into()),
-                (LABEL_INSTANCE.into(), instance.into()),
-            ],
-        })
+    /// Makes `sandbox`'s volume `volume`, the image's `user`'s, of the size
+    /// its project says.
+    pub(crate) fn volume_create(
+        &self,
+        volume: &str,
+        sandbox: &Sandbox,
+        instance: &str,
+        user: ImageUser,
+    ) -> Result<()> {
+        self.driver
+            .call::<serde_json::Value>(
+                Request::VolumeCreate {
+                    name: volume.into(),
+                    labels: vec![
+                        (LABEL_SANDBOX.into(), sandbox.name.clone()),
+                        (LABEL_INSTANCE.into(), instance.into()),
+                    ],
+                    group: sandbox.container.clone(),
+                    size: sandbox.volume_size()?,
+                    user,
+                },
+                VOLUME_DEADLINE,
+            )
+            .map(drop)
     }
 
-    /// A volume's instance and sandbox labels, or `None` when there is none.
-    pub(crate) fn volume_owner(&self, volume: &str) -> Result<Option<(String, String)>> {
-        let found: Option<VolumeInfo> = self.driver.call(
+    /// Makes the disk of a volume larger.
+    pub(crate) fn volume_grow(&self, volume: &str, size: u64) -> Result<()> {
+        self.driver
+            .call::<serde_json::Value>(
+                Request::VolumeGrow {
+                    name: volume.into(),
+                    size,
+                },
+                VOLUME_DEADLINE,
+            )
+            .map(drop)
+    }
+
+    /// A volume's labels and whose it is, or `None` when there is none.
+    pub(crate) fn volume(&self, volume: &str) -> Result<Option<VolumeInfo>> {
+        self.driver.call(
             Request::Volume {
                 name: volume.into(),
             },
             VOLUME_DEADLINE,
-        )?;
-        Ok(found.map(|info| {
-            let label = |name: &str| info.labels.get(name).cloned().unwrap_or_default();
-            (label(LABEL_INSTANCE), label(LABEL_SANDBOX))
-        }))
+        )
     }
 
     pub fn volume_remove(&self, volume: &str) -> Result<()> {
@@ -540,32 +587,10 @@ impl Runtime {
                 binds: run.binds,
                 volumes: run.volumes,
                 network: run.network,
-                user: run.user.map(Into::into),
+                user: run.user,
+                arch: image_arch(),
             },
             run.deadline,
-        )
-    }
-
-    /// A throwaway shell as root from `image` with `volumes`, no network,
-    /// removed after: for what the image's user cannot do to its volumes.
-    pub(crate) fn run_once_root(
-        &self,
-        image: &str,
-        args: &[&str],
-        volumes: Vec<Volume>,
-        deadline: Duration,
-    ) -> Result<Output> {
-        self.driver.call(
-            Request::RunOnce {
-                image: image.into(),
-                entrypoint: "/bin/sh".into(),
-                args: strings(args),
-                binds: Vec::new(),
-                volumes,
-                network: false,
-                user: Some("root".into()),
-            },
-            deadline,
         )
     }
 
@@ -584,18 +609,9 @@ impl Runtime {
         })
     }
 
-    /// A command in the sandbox as root: for what its agents must not change.
-    pub(crate) fn exec_root(&self, container: &str, command: &[&str]) -> Result<Output> {
-        self.call(Request::Exec {
-            name: container.into(),
-            user: Some("root".into()),
-            workdir: None,
-            command: strings(command),
-        })
-    }
-
     /// A command in the sandbox whose stdin and stdout the caller joins: a
-    /// binary-safe pipe, no terminal.
+    /// binary-safe pipe, no terminal. `root` is whoever may write the copied
+    /// folders, which its agents must not change.
     pub(crate) fn pipe_command(
         &self,
         container: &str,
@@ -609,6 +625,7 @@ impl Runtime {
                 workdir: None,
                 command: strings(command),
                 terminal: None,
+                long_lived: false,
             },
             DEADLINE,
         )
@@ -773,6 +790,7 @@ impl Runtime {
             workdir: None,
             command: strings(&[VENDETTA, "sandbox-report"]),
             terminal: None,
+            long_lived: true,
         }
     }
 
@@ -789,6 +807,7 @@ impl Runtime {
                 terminal: Some(Terminal {
                     env: attach_env(tag),
                 }),
+                long_lived: false,
             },
             DEADLINE,
         )
@@ -810,6 +829,7 @@ impl Runtime {
                 terminal: Some(Terminal {
                     env: vec![("LANG".into(), "C.UTF-8".into())],
                 }),
+                long_lived: false,
             },
             DEADLINE,
         )
@@ -860,7 +880,7 @@ fn test_timers(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Str
 
 /// A sandbox's container: no ports, no extra networks, no secrets in its
 /// environment.
-pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
+pub fn spec(sandbox: &Sandbox, image: &Image, instance: &str) -> Spec {
     let mut labels = vec![
         (LABEL_SANDBOX.to_owned(), sandbox.name.clone()),
         (LABEL_INSTANCE.to_owned(), instance.to_owned()),
@@ -908,7 +928,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
         });
         return Spec {
             name: sandbox.container.clone(),
-            image: image.into(),
+            image: image.reference.clone(),
             labels,
             memory: sandbox.memory.clone(),
             cpus: sandbox.cpus,
@@ -917,6 +937,9 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
             binds: Vec::new(),
             env,
             workdir: sandbox.clone.clone(),
+            copied: strings(&super::ssh_hosts::COPIED),
+            user: image.user,
+            arch: image_arch(),
         };
     }
     let mut binds = vec![
@@ -949,7 +972,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
     }
     Spec {
         name: sandbox.container.clone(),
-        image: image.into(),
+        image: image.reference.clone(),
         labels,
         memory: sandbox.memory.clone(),
         cpus: sandbox.cpus,
@@ -958,6 +981,9 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
         binds,
         env,
         workdir: sandbox.clone.clone(),
+        copied: Vec::new(),
+        user: image.user,
+        arch: image_arch(),
     }
 }
 
@@ -1010,6 +1036,16 @@ mod tests {
         Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap()
     }
 
+    fn image() -> Image {
+        Image {
+            reference: "img:1".into(),
+            user: ImageUser {
+                uid: 1000,
+                gid: 1000,
+            },
+        }
+    }
+
     fn binds(spec: &Spec) -> Vec<(String, String, bool)> {
         spec.binds
             .iter()
@@ -1036,7 +1072,7 @@ mod tests {
         let mut sandbox = sandbox();
         sandbox.claude_dir = Some(PathBuf::from("/state/sandboxes/groceries/claude"));
         sandbox.git_dir = Some(PathBuf::from("/state/sandboxes/groceries/git"));
-        let spec = spec(&sandbox, "img:1", "abc");
+        let spec = spec(&sandbox, &image(), "abc");
         assert_eq!(spec.name, "vendetta-groceries");
         assert_eq!(spec.memory, "1g");
         assert_eq!(
@@ -1106,7 +1142,7 @@ mod tests {
         );
         // An instance with its own Claude account: no proxy, its own /login.
         sandbox.claude_dir = None;
-        let own = super::spec(&sandbox, "img:1", "abc");
+        let own = super::spec(&sandbox, &image(), "abc");
         assert!(
             !binds(&own)
                 .iter()
@@ -1131,7 +1167,7 @@ mod tests {
         );
         sandbox.git_dir = None;
         sandbox.claude_dir = Some(PathBuf::from("/state/sandboxes/groceries/claude"));
-        let claude_only = super::spec(&sandbox, "img:1", "abc");
+        let claude_only = super::spec(&sandbox, &image(), "abc");
         assert!(
             !binds(&claude_only)
                 .iter()
@@ -1174,7 +1210,7 @@ mod tests {
                 tags: Vec::new(),
             },
         ));
-        let spec = spec(&sandbox, "img:1", "abc");
+        let spec = spec(&sandbox, &image(), "abc");
         assert!(spec.binds.is_empty());
         let clone = spec.volumes.last().unwrap();
         assert_eq!(clone.volume, "vendetta-groceries-clone");
@@ -1212,7 +1248,7 @@ mod tests {
         assert_eq!(sandbox.memory, settings.vms.memory);
         assert_eq!(sandbox.disk.as_deref(), Some("40G"));
         // The clone is a volume made inside, as on an SSH host.
-        let spec = spec(&sandbox, "img:1", "abc");
+        let spec = spec(&sandbox, &image(), "abc");
         assert!(spec.binds.is_empty());
         assert_eq!(
             spec.volumes.last().unwrap().volume,

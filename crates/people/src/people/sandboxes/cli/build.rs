@@ -279,7 +279,7 @@ fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
     let check = context
         .runtime
         .run_once(super::super::provisioner::RunOnce {
-            user: None,
+            user: context.runtime.image_user()?,
             image: tag,
             entrypoint: super::super::provisioner::VENDETTA,
             args: &["--version"],

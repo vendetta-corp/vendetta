@@ -10,6 +10,10 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
+use vendetta_provision::{ImageUser, VolumeInfo};
+
+/// Whose what a volume holds is, `UID:GID`, beside its labels.
+const USER: &str = "dev.vendetta.user";
 
 /// A volume file's most, thin.
 pub const DEFAULT_SIZE: u64 = 20 << 30;
@@ -41,9 +45,11 @@ pub fn create(
     }
     budget.check(&lock, layout, 1 << 20)?;
     private_dir(path.parent().context("A volume's folder")?)?;
+    let user = format!("{}:{}", owner.0, owner.1);
     let labels: BTreeMap<&str, &str> = labels
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
+        .chain([(USER, user.as_str())])
         .collect();
     write_file(
         &layout.volume_labels(name),
@@ -57,8 +63,8 @@ pub fn create(
     made
 }
 
-/// Its labels, `None` when there is no such volume.
-pub fn labels(layout: &Layout, name: &str) -> Result<Option<BTreeMap<String, String>>> {
+/// Its labels and whose it is, `None` when there is no such volume.
+pub fn info(layout: &Layout, name: &str) -> Result<Option<VolumeInfo>> {
     crate::disk::check_name(name)?;
     let path = layout.volume(name);
     if !path
@@ -67,11 +73,22 @@ pub fn labels(layout: &Layout, name: &str) -> Result<Option<BTreeMap<String, Str
     {
         return Ok(None);
     }
-    match std::fs::read(layout.volume_labels(name)) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Some(BTreeMap::new())),
-        Err(error) => Err(error.into()),
-    }
+    let mut labels: BTreeMap<String, String> = match std::fs::read(layout.volume_labels(name)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let user = labels
+        .remove(USER)
+        .map(|user| {
+            let (uid, gid) = user.split_once(':').context("Unexpected volume user")?;
+            anyhow::Ok(ImageUser {
+                uid: uid.parse()?,
+                gid: gid.parse()?,
+            })
+        })
+        .transpose()?;
+    Ok(Some(VolumeInfo { labels, user }))
 }
 
 pub fn remove(layout: &Layout, name: &str) -> Result<()> {

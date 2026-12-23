@@ -13,7 +13,7 @@ use std::{
 };
 use vendetta_provision::{
     Argv, Bind, Container, Description, Endpoint, ImageInfo, ImageUser, Ran, Request, Spec, Stats,
-    Terminal, VmSupport, Volume, VolumeInfo, arch_name, find_on_path,
+    Terminal, VmSupport, Volume, arch_name, find_on_path,
     host::HostDescription,
     host::NOT_SUPPORTED,
     oci::{Kind, Runtime},
@@ -203,6 +203,7 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             no_binds: true,
             vm: Some(vms.support()),
             pulls: None,
+            sizes: false,
         }),
         Request::Containers { names } => json!(vms.containers(&names)?),
         Request::Stats { running, sized } => json!(vms.stats(&running, &sized)?),
@@ -227,20 +228,24 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             vms.remove(&name, force)?;
             null()
         }
-        Request::VolumeCreate { name, labels } => {
+        // A size it was not made with would need its file system resized too.
+        Request::VolumeCreate { size: Some(_), .. } | Request::VolumeGrow { .. } => {
+            bail!("{NOT_SUPPORTED}: {}'s volumes are of one size", V::WHAT)
+        }
+        Request::VolumeCreate {
+            name, labels, user, ..
+        } => {
             volume::create(
                 vms.layout(),
                 vms.budget(),
                 &name,
                 &labels,
-                vms.image_user()?,
+                (user.uid, user.gid),
                 volume::DEFAULT_SIZE,
             )?;
             null()
         }
-        Request::Volume { name } => {
-            json!(volume::labels(vms.layout(), &name)?.map(|labels| VolumeInfo { labels }))
-        }
+        Request::Volume { name } => json!(volume::info(vms.layout(), &name)?),
         Request::VolumeRemove { name } => {
             if let Some(vm) = vms.using_volume(&name)? {
                 bail!("Volume {name} is in use by {vm}");
@@ -273,6 +278,7 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             volumes,
             network,
             user,
+            arch: _,
         } if !volumes.is_empty() => json!(run_once(
             vms,
             RunOnceSpec {
@@ -311,6 +317,8 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
             workdir,
             command,
             terminal,
+            // Its connection is the guest's own, for as long as it runs.
+            long_lived: _,
         } => json!(Argv {
             argv: vms.exec_command(&name, user, workdir.as_deref(), terminal, command)?
         }),
@@ -324,7 +332,7 @@ struct RunOnceSpec<'a> {
     binds: &'a [Bind],
     volumes: &'a [Volume],
     network: bool,
-    user: Option<String>,
+    user: ImageUser,
 }
 
 /// `run_once` with volumes: in the running VM that has them at the same
@@ -347,15 +355,21 @@ fn run_once<V: Backend>(vms: &V, spec: RunOnceSpec<'_>) -> Result<Ran> {
     );
     let mut command = vec![entrypoint];
     command.extend(args);
-    let user = user.unwrap_or_else(|| IMAGE_USER.into());
+    // A guest knows its users by name, and these images have the one.
+    let (uid, gid) = vms.image_user()?;
+    ensure!(
+        user == ImageUser { uid, gid },
+        "{NOT_SUPPORTED}: {}'s image runs as {uid}:{gid}, not {user}",
+        V::WHAT
+    );
     if let Some(name) = holder(vms.holdings()?, volumes)? {
-        return vms.run_as(&name, &user, command);
+        return vms.run_as(&name, IMAGE_USER, command);
     }
     let name = format!("vendetta-once-{}", std::process::id());
     let ran = vms
         .make_once(&name, image, volumes, network)
         .and_then(|()| {
-            let ran = vms.run_as(&name, &user, command)?;
+            let ran = vms.run_as(&name, IMAGE_USER, command)?;
             // What it wrote reaches the volumes' files before the VM goes.
             vms.run_as(&name, "root", vec!["sync".into()])?
                 .checked("Syncing the volumes")?;

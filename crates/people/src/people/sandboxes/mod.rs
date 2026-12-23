@@ -287,14 +287,22 @@ impl Sandbox {
                 }
             }),
             no_binds: project.on_host.is_none() && provisioner::no_binds(settings, &runtime),
-            disk: vm.then(|| {
-                project
-                    .disk
-                    .clone()
-                    .unwrap_or_else(|| settings.vms.disk.clone())
-            }),
+            disk: project
+                .disk
+                .clone()
+                .or_else(|| vm.then(|| settings.vms.disk.clone())),
             runtime,
         })
+    }
+
+    /// How large a host is to make its volumes, in bytes, when its project
+    /// says; a VM's `disk` is the OS's.
+    pub(super) fn volume_size(&self) -> Result<Option<u64>> {
+        self.disk
+            .as_deref()
+            .filter(|_| self.remote())
+            .map(vendetta_provision::vm_settings::bytes)
+            .transpose()
     }
 
     /// The folder mounted at `INSTRUCTIONS_MOUNT`.

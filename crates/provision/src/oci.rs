@@ -10,7 +10,7 @@ use crate::{
 use crate::{
     Argv, Bind, Call, Container, Description, Endpoint, ImageEntry, ImageInfo, ImageUser,
     Inspected, Provisioner, Ran, Request, Spec, Status, VolumeInfo, arch_name, bounded,
-    find_on_path, strings,
+    find_on_path, host::NOT_SUPPORTED, strings,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,7 @@ pub struct RunOnceArgs<'a> {
     pub binds: &'a [Bind],
     pub volumes: &'a [crate::Volume],
     pub network: bool,
+    /// As `--user` takes one; the image's own without.
     pub user: Option<&'a str>,
 }
 
@@ -215,6 +216,14 @@ fn null() -> Value {
 /// context for each, so they are never compiled or cached as stages.
 const BINARY_STAGES: [&str; 3] = ["binaries", "guest-binaries", "host-binaries"];
 
+/// Gives each folder `$2`… to the user `$1` (`UID:GID`), unless all in it is
+/// that user's.
+const OWN: &str = r#"u=$1; shift
+for d; do
+  other=$(find "$d" ! -uid "${u%:*}" -print -quit) || exit 1
+  [ -z "$other" ] || chown -hR "$u" "$d" || exit 1
+done"#;
+
 impl Runtime {
     pub fn command(&self, arguments: &[String]) -> Command {
         if let Some(ssh) = &self.ssh {
@@ -374,25 +383,32 @@ impl Runtime {
             Request::Containers { names } => json!(self.containers(&names, deadline)?),
             // A container that runs shows there is room for one.
             Request::Prepare { image, .. } => {
-                let tried: Ran = serde_json::from_value(self.call(
-                    Request::RunOnce {
-                        image,
-                        entrypoint: "/bin/sh".into(),
-                        args: strings(&["-c", "exit 0"]),
-                        binds: Vec::new(),
-                        volumes: Vec::new(),
+                let tried = self.run_once(
+                    RunOnceArgs {
+                        image: &image,
+                        entrypoint: "/bin/sh",
+                        args: &strings(&["-c", "exit 0"]),
+                        binds: &[],
+                        volumes: &[],
                         network: false,
                         user: None,
                     },
                     deadline,
-                )?)?;
+                )?;
                 unit(tried.checked("Trying the image"))?
             }
-            Request::Create { spec } => unit(self.checked(
-                &self.run_arguments(&spec, self.restarts(deadline)),
-                "Starting the container",
-                deadline,
-            ))?,
+            Request::Create { spec } => {
+                let end = Instant::now() + deadline;
+                if self.ssh.is_some() {
+                    self.own_volumes(&spec, deadline)?;
+                }
+                let left = end.saturating_duration_since(Instant::now());
+                unit(self.checked(
+                    &self.run_arguments(&spec, self.restarts(left)),
+                    "Starting the container",
+                    left,
+                ))?
+            }
             Request::Start { name } => {
                 unit(self.checked(&strings(&["start", &name]), "Starting", deadline))?
             }
@@ -407,7 +423,14 @@ impl Runtime {
                 arguments.push(name);
                 unit(self.checked(&arguments, "Removing the container", deadline))?
             }
-            Request::VolumeCreate { name, labels } => {
+            // Its volumes are folders on one disk: they have no size.
+            Request::VolumeCreate { size: Some(_), .. } | Request::VolumeGrow { .. } => {
+                bail!(
+                    "{NOT_SUPPORTED}: {} gives volumes no size",
+                    self.kind.program()
+                )
+            }
+            Request::VolumeCreate { name, labels, .. } => {
                 let mut arguments = strings(&["volume", "create"]);
                 arguments.extend(
                     labels
@@ -467,24 +490,20 @@ impl Runtime {
                 volumes,
                 network,
                 user,
-            } => {
-                let ended = Ended::new();
-                let mut command = vec![entrypoint];
-                command.extend(args);
-                let command = ended.wrap(&command);
-                json!(ended.read(self.output(
-                    &self.run_once_arguments(RunOnceArgs {
-                        image: &image,
-                        entrypoint: &command[0],
-                        args: &command[1..],
-                        binds: &binds,
-                        volumes: &volumes,
-                        network,
-                        user: user.as_deref(),
-                    }),
-                    deadline
-                )?)?)
-            }
+                ..
+            } => json!(self.run_once(
+                RunOnceArgs {
+                    image: &image,
+                    entrypoint: &entrypoint,
+                    args: &args,
+                    binds: &binds,
+                    volumes: &volumes,
+                    network,
+                    // A VM image's own user is root, and it runs here too.
+                    user: Some(&user.to_string()),
+                },
+                deadline
+            )?),
             Request::Exec {
                 name,
                 user,
@@ -534,6 +553,8 @@ impl Runtime {
                 workdir,
                 command,
                 terminal,
+                // Each command's pipe is as long as it runs, and passes all.
+                long_lived: _,
             } => json!(Argv {
                 argv: self.argv(
                     self.exec_arguments(
@@ -547,6 +568,47 @@ impl Runtime {
                 )
             }),
         })
+    }
+
+    /// A throwaway run, its command's own end told from the runtime's.
+    fn run_once(&self, run: RunOnceArgs<'_>, deadline: Duration) -> Result<Ran> {
+        let ended = Ended::new();
+        let mut command = vec![run.entrypoint.to_owned()];
+        command.extend(run.args.iter().cloned());
+        let command = ended.wrap(&command);
+        let arguments = self.run_once_arguments(RunOnceArgs {
+            entrypoint: &command[0],
+            args: &command[1..],
+            ..run
+        });
+        ended.read(self.output(&arguments, deadline)?)
+    }
+
+    /// Gives a sandbox's volumes to the image's user before its container is
+    /// made, as its entrypoint writes to them: a host's sandbox runs in the
+    /// runtime's own user mapping, so a new volume's folder is root's, and
+    /// what an earlier container wrote in another mapping (Podman's keep-id)
+    /// is some other user's. Done as root in a throwaway run.
+    fn own_volumes(&self, spec: &Spec, deadline: Duration) -> Result<()> {
+        if spec.volumes.is_empty() {
+            return Ok(());
+        }
+        let mut args = strings(&["-c", OWN, "sh", &spec.user.to_string()]);
+        args.extend(spec.volumes.iter().map(|volume| volume.path.clone()));
+        self.run_once(
+            RunOnceArgs {
+                image: &spec.image,
+                entrypoint: "/bin/sh",
+                args: &args,
+                binds: &[],
+                volumes: &spec.volumes,
+                network: false,
+                user: Some("root"),
+            },
+            deadline,
+        )?
+        .checked("Giving the sandbox's volumes to the image's user")
+        .map(drop)
     }
 
     /// The OS and architecture its containers run: the runtime's host's,
@@ -704,7 +766,8 @@ impl Runtime {
             return Ok(None);
         };
         let labels = labels(&text).context("Unexpected volume inspect output")?;
-        Ok(Some(VolumeInfo { labels }))
+        // `create` gives them to the image's user, whoever that is now.
+        Ok(Some(VolumeInfo { labels, user: None }))
     }
 
     fn user_namespace(&self, arguments: &mut Vec<String>) {

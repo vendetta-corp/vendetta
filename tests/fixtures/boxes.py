@@ -57,7 +57,11 @@ class Boxes:
     def volumes(self):
         if self.fake:
             folder = self.root / 'volumes'
-            return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
+            found = [path.name for path in folder.iterdir()] if folder.exists() else []
+            # One with no root keeps them on disks, each with a record of its own.
+            for disk in (self.root / 'disks').glob('*/disk.json'):
+                found += json.loads(disk.read_text())['volumes']
+            return sorted(found)
         return _run([self.runtime, 'volume', 'ls', '--format', '{{.Name}}']).stdout.split()
 
     def call(self, method, params):

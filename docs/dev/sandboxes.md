@@ -5,7 +5,7 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 ## Provisioners
 
 - Only `people::sandboxes::provisioner` in the core names Docker or Podman. The contract is `crates/provision` (docs/plugins.md, "Writing a provisioner").
-- `plugins/provision-fake` (`runtime = "fake"`) is tests only: bwrap namespaces over this host's read-only root. Only the `test-hooks` features take it, and only the itest build (`tests/fixtures/build.py`) enables them. Image, network, ownership, and limits are checked only on a real runtime. `VENDETTA_PROVISION_FAKE_PULLS` makes it one that pulls, from the folder `VENDETTA_PROVISION_FAKE_REGISTRY`.
+- `plugins/provision-fake` (`runtime = "fake"`) is tests only: bwrap namespaces over this host's read-only root. Only the `test-hooks` features take it, and only the itest build (`tests/fixtures/build.py`) enables them. Image, network, ownership, and limits are checked only on a real runtime. `VENDETTA_PROVISION_FAKE_PULLS` makes it one that pulls, from the folder `VENDETTA_PROVISION_FAKE_REGISTRY`; `VENDETTA_PROVISION_FAKE_NO_ROOT` one with no root, a disk per sandbox, and sizes, which refuses whatever the contract says such a one must be told.
 - `provision-ssh` writes nothing to `~/.ssh`: it uses the owner's agent and known hosts, its master connection in the runtime folder.
 
 ## Mounts and images
@@ -23,9 +23,11 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 - What deleting a clone or a project's folder loses is `clone.rs`'s `READ`, said by `cli::Left`, for every caller. It asks each repository which commits nothing else has, never kind by kind; a failed read is said so, never "none".
 - Whatever deletes a clone goes through `cli::Purge`, which reads it again once its sandbox stopped.
 - What is sent in goes through `ssh_hosts::send`: a command inside takes a lost connection for its input's end, so it is told the length first.
-- Before each container is made, its volumes are chowned back to the image's user in a throwaway root run.
+- The core runs nothing as root but the copy-in, which asks for "whoever may write `copied`" (docs/plugin-authoring.md, "A runtime without root"). Volumes are the image's user's by `create`'s promise: on an SSH host `oci.rs` chowns them in a throwaway root run just before the container.
+- A runtime that cannot chown says whose a volume is, and `volumes_ready` compares before a take-down.
+- Whether a stopped sandbox on a host that `pulls` has its clone is read from its folder's `.cloned`, never by a run.
 - The image is copied by `save`/`load`; `layers.rs` empties the layers the host holds.
-- Read-only folders are copied in when their fingerprint changes; branches move as bundles. Sockets never cross: the link carries them.
+- Read-only folders are copied in when their fingerprint changes. Each holds the fingerprint it was copied for in `.vendetta-copied`, written last; a new link asks inside for it, as a VM that rebooted under the same id has lost `/run`. Branches move as bundles. Sockets never cross: the link carries them.
 - An SSH runtime is slow while making a sandbox: on a status timeout a sandbox whose link answers stays running, others keep their last state while one is recreated; only then is one `unavailable`.
 
 ## Attached sandboxes

@@ -37,10 +37,10 @@ ABOUT_IMAGES = re.compile(r'"method":"(image|image_\w+|images|(build|pull|push|s
 
 class World:
     """`boxes` is the remote's runtime, which pulls from `repository`; `here` this host's own. Both know
-    the registry's folder."""
+    the registry's folder. `far` is more of the remote's environment, `instructions` its sandboxes'."""
 
-    def __init__(self, short, scratch, repository=REPOSITORY):
-        self.scratch, self.repository = scratch, repository
+    def __init__(self, short, scratch, repository=REPOSITORY, far=None, instructions=''):
+        self.scratch, self.repository, self.instructions = scratch, repository, instructions
         self.prefix = f'vendetta-test-{os.getpid()}-'
         self.registry = scratch / 'registry'
         self.registry.mkdir()
@@ -57,7 +57,8 @@ class World:
         # The remote's way to it, which a test can turn away.
         self.far_registry = scratch / 'far-registry'
         self.far_registry.symlink_to(self.registry)
-        far = {'VENDETTA_PROVISION_FAKE_PULLS': repository, 'VENDETTA_PROVISION_FAKE_REGISTRY': str(self.far_registry)}
+        far = {'VENDETTA_PROVISION_FAKE_PULLS': repository,
+               'VENDETTA_PROVISION_FAKE_REGISTRY': str(self.far_registry), **(far or {})}
         self.boxes = Boxes('fake', scratch / 'far', far)
         self.remote = Remote(short / 'remote', far)
         self.boxes.env = dict(self.env, **far)
@@ -78,6 +79,7 @@ registry = ""
 prefix = "{self.prefix}"
 memory = "1g"
 checkouts = "{self.scratch / 'checkouts'}"
+instructions = "{self.instructions}"
 
 [hosts.lab]
 ssh = "remote"

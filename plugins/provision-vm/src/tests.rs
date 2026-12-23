@@ -344,6 +344,7 @@ fn exec_command_reaches_the_guest_through_this_program() {
             workdir: Some("/work".into()),
             command: strings(&["vendetta", "sandbox-report"]),
             terminal: None,
+            long_lived: true,
         })
         .unwrap(),
     )

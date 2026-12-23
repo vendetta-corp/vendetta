@@ -365,6 +365,7 @@ fn exec_commands_run_this_program_as_the_image_user_or_root_on_a_host() {
             terminal: Some(vendetta_provision::Terminal {
                 env: vec![("VENDETTA_PANE".into(), "1".into())],
             }),
+            long_lived: false,
         },
     )
     .unwrap();
@@ -689,7 +690,8 @@ fn a_run_without_network_has_no_nic_and_binds_are_refused() {
                 path: "/v".into(),
             }],
             network: false,
-            user: None,
+            user: Default::default(),
+            arch: String::new(),
         },
     )
     .unwrap_err();
