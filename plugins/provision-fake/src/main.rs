@@ -249,6 +249,7 @@ impl Fake {
             .create(true)
             .append(true)
             .open(folder.join("log"))?;
+        let before = log.metadata()?.len();
         command
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
@@ -268,6 +269,7 @@ impl Fake {
         unsafe { libc::close(writer) };
         let pid = info_pid(reader).context("bwrap gave no child pid")?;
         let started = start_time(pid).context("The sandbox exited at once")?;
+        in_its_root(&folder.join("log"), before, pid)?;
         write_json(&folder.join("running.json"), &Running { pid, started })?;
         Ok(())
     }
@@ -598,6 +600,29 @@ impl Fake {
     }
 }
 
+/// Waits until the sandbox of `pid` said in its log, past what was there `before`, that it is up:
+/// until then bwrap is still changing its root, and a command run in it finds no programs.
+fn in_its_root(log: &Path, before: u64, pid: i32) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let alive = start_time(pid).is_some();
+        let said = fs::read(log)?;
+        let said = String::from_utf8_lossy(said.get(before as usize..).unwrap_or_default());
+        if said.contains(STARTED) {
+            return Ok(());
+        }
+        ensure!(alive, "The sandbox exited at once: {}", said.trim());
+        ensure!(
+            Instant::now() < deadline,
+            "The sandbox did not come up: {}",
+            said.trim()
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What [`ENTRY`] says first.
+const STARTED: &str = "provision-fake: started as";
 /// What PID 1 inside runs: the image's own setup, then its entrypoint.
 const ENTRY: &str = r#"set -e
 echo "provision-fake: started as $(id -u) in $PWD"
