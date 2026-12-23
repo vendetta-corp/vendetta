@@ -160,8 +160,9 @@ struct AgentInfoSheet: View {
     private func head(_ info: Topic, start: StartView?) -> some View {
         let away = model.outOfReach(info)
         let state = model.headState(info)
-        // As the strip leads, without the step in hand; where it says nothing, and once ended, its state.
-        let words = start?.title ?? (state == .exited ? nil : feed.headline?.text) ?? state.label
+        // As the strip leads, without the step in hand; where it says nothing, its state. One that only ended says just that.
+        let strip = feed.headline.flatMap { state == .exited && $0.text.hasPrefix(state.label) ? nil : $0.text }
+        let words = start?.title ?? strip ?? state.label
         let detail = away == nil ? start?.detail ?? feed.words.ask ?? (state == .running ? feed.strip?.text : nil) : nil
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 9) {

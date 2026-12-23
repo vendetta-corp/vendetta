@@ -886,6 +886,7 @@ struct PlacePickerSheet: View {
 /// why it cannot be picked.
 struct PlaceRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 16
     /// The place as its project words it (`ProjectSession.view`).
     var view: PlaceView
@@ -906,9 +907,9 @@ struct PlaceRow: View {
                     .frame(width: Quiet.Metrics.icon)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        // A long name truncates; the badge keeps its word whole.
+                        // A long name truncates, and wraps in the largest letters; the badge keeps its word whole.
                         name.font(Quiet.Fonts.rowTitle).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
-                            .lineLimit(1).truncationMode(.middle)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
                         if isDefault {
                             Text("Default")
                                 .font(Quiet.Fonts.chip)
@@ -944,7 +945,7 @@ struct PlaceRow: View {
     /// Its name. A new sandbox's keeps "New sandbox on" whole: hosts named alike differ at their ends.
     @ViewBuilder private var name: some View {
         let text = model.placeName(view)
-        if view.newSandbox, let host = view.sandboxHost ?? view.host, text.hasSuffix(" \(host)") {
+        if view.newSandbox, !typeSize.isAccessibilitySize, let host = view.sandboxHost ?? view.host, text.hasSuffix(" \(host)") {
             HStack(spacing: 0) {
                 Text(verbatim: String(text.dropLast(host.count))).fixedSize()
                 FittedPlace(parts: [PlacePart(kind: .host, text: host)], size: size, weight: .medium, ink: view.starts ? Quiet.ink : Quiet.muted)
