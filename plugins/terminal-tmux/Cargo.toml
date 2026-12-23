@@ -24,3 +24,6 @@ vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-tmux = { path = "../../crates/tmux" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
 
+[dev-dependencies]
+tempfile.workspace = true
+

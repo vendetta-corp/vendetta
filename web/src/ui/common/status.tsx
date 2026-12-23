@@ -99,10 +99,10 @@ export function WorkerGlyph({ icon, size = 12 }: { icon: string; size?: number }
 }
 
 /** A project's sandbox: a box, and its state in a word when it is not running. */
-export function SandboxMark({ sandbox, className }: { sandbox: AgentSandbox; className?: string }) {
+export function SandboxMark({ sandbox }: { sandbox: AgentSandbox }) {
   const down = sandbox.state === "running" ? undefined : SANDBOX_DOWN[sandbox.state];
   return (
-    <span className={cx("sandbox-mark", down && "is-down", className)} title={`Sandbox ${sandbox.name}: ${SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${down ? `, ${down}` : ""}`} role="img">
+    <span className={cx("sandbox-mark", down && "is-down")} title={`Sandbox ${sandbox.name}: ${SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${down ? `, ${down}` : ""}`} role="img">
       <Container size={12} aria-hidden />
       {down}
     </span>

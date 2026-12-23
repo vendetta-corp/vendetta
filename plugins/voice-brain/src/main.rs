@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_plugin_rt::{control_socket, plugin_table};
+use vendetta_plugin_rt::{checked_table, control_socket};
 use vendetta_protocol::{
     CallerKind, Event, MethodDeclaration, ServiceCall, ServiceDeclaration, Topic,
 };
@@ -34,7 +34,7 @@ const TICK: Duration = Duration::from_millis(250);
 
 /// A voice call's brain: the model that decides what the voice says, from the
 /// agent's work.
-#[derive(Default, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Table {
     #[serde(rename = "enabled")]
@@ -148,7 +148,9 @@ fn run() -> Result<()> {
         "The brain of a Vendetta voice call; started by the notification worker",
     );
     vendetta_protocol_rt::supervise()?;
-    let table = plugin_table::<Table>(explicit.as_deref(), "voice-brain")?;
+    let table = checked_table(explicit.as_deref(), "voice-brain", |table: &Table| {
+        settings(table.clone()).map(drop)
+    })?;
     let settings = settings(table.settings.unwrap_or_default())?;
     let socket = control_socket()?;
     let worker = Arc::new(link::Worker::connect(&socket)?);

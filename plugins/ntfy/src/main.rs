@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_credentials::TokenSource;
-use vendetta_plugin_rt::{plugin_table, terminating};
+use vendetta_plugin_rt::{checked_table, terminating};
 use vendetta_protocol::Topic;
 use vendetta_protocol_rt::{Client, Heartbeat};
 
@@ -373,12 +373,11 @@ fn run() -> Result<()> {
         "Vendetta alerts pushed to an ntfy topic; started by the notification worker",
     );
     vendetta_protocol_rt::supervise()?;
-    let config = plugin_table::<Settings>(explicit.as_deref(), "ntfy")?;
+    let local_http = std::env::var_os(LOCAL_HTTP_ENV).is_some_and(|value| value == "1");
+    let config = checked_table(explicit.as_deref(), "ntfy", |settings| {
+        validate(settings, local_http)
+    })?;
     let settings = config.settings.context("Configure [plugins.ntfy] url")?;
-    validate(
-        &settings,
-        std::env::var_os(LOCAL_HTTP_ENV).is_some_and(|value| value == "1"),
-    )?;
     let client = Arc::new(Client::from_env("ntfy")?);
     client.subscribe(&[Topic::Notifications, Topic::Resync])?;
     // What was due before this start is never sent.

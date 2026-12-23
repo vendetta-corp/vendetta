@@ -148,6 +148,8 @@ pub trait Backend {
     fn support(&self) -> VmSupport;
     fn containers(&self, names: &[String]) -> Result<BTreeMap<String, Container>>;
     fn stats(&self, running: &[String], sized: &[String]) -> Result<BTreeMap<String, Stats>>;
+    /// `image`'s base, made when missing.
+    fn prepare(&self, image: &str) -> Result<()>;
     fn create(&self, spec: Spec) -> Result<()>;
     fn start(&self, name: &str) -> Result<()>;
     fn stop(&self, name: &str) -> Result<()>;
@@ -203,6 +205,11 @@ pub fn call<V: Backend>(vms: &V, request: Request) -> Result<Value> {
         }),
         Request::Containers { names } => json!(vms.containers(&names)?),
         Request::Stats { running, sized } => json!(vms.stats(&running, &sized)?),
+        Request::Prepare { image, name } => {
+            vms.prepare(&image)?;
+            crate::disk::room(vms.layout(), vms.budget(), &name)?;
+            null()
+        }
         Request::Create { spec } => {
             vms.create(spec)?;
             null()

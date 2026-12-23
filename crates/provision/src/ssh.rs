@@ -119,8 +119,6 @@ fn control_folder() -> Option<PathBuf> {
     Some(folder)
 }
 
-/// One word for the host's shell: as it is when nothing in it is special, so
-/// a pane's argv still names its container and tag plainly.
 /// Fails, naming the host, when SSH itself could not reach it: ssh exits 255
 /// then, and says why on its last line.
 pub fn reached(ssh: &Ssh, ran: &crate::Ran) -> Result<()> {
@@ -137,6 +135,8 @@ pub fn reached(ssh: &Ssh, ran: &crate::Ran) -> Result<()> {
     Ok(())
 }
 
+/// One word for the host's shell: as it is when nothing in it is special, so
+/// a pane's argv still names its container and tag plainly.
 pub fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word

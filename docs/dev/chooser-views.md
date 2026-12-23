@@ -19,6 +19,4 @@ The rest of the chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](cho
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 `cargo nextest run -p vendetta-tui profiles the_preview_shows an_agent_outside`; `tests/tmux_chats.py` (a `--profile` chooser: preview chat, Alt+v, `exit_on_jump = false`); `tests/tmux_chats_fleet.py` (another worker's agent's read-only screen and chat).

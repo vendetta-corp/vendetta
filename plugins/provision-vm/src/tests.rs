@@ -354,6 +354,25 @@ fn exec_command_reaches_the_guest_through_this_program() {
     assert!(!args.tty);
 }
 
+/// `exec` runs this program again, here the tests' own, which fails as a
+/// guest that cannot be reached does.
+#[test]
+fn an_exec_that_reached_no_guest_is_an_error_not_an_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let vms = vms(dir.path());
+    record(Role::Sandbox, &[])
+        .write(&vms.layout, "vendetta-groceries")
+        .unwrap();
+    let ran = vms.call(Request::Exec {
+        name: "vendetta-groceries".into(),
+        user: None,
+        workdir: None,
+        command: strings(&["/usr/bin/true"]),
+    });
+    let error = ran.unwrap_err().to_string();
+    assert!(error.contains("did not run to its end"), "{error}");
+}
+
 #[test]
 fn calls_on_vms_of_another_role_or_none_are_refused() {
     let dir = tempfile::tempdir().unwrap();

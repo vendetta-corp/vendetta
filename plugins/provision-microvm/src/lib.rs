@@ -26,7 +26,7 @@ use systemd::Systemd;
 use vendetta_provision::vm_settings::{VmSettings, bytes, program};
 use vendetta_provision::{
     Call, Container, ImageInfo, Provisioner, Request, Spec, Stats, Status, VmSupport, Volume,
-    bounded, host::HostCall, oci::Runtime,
+    bounded, ended::Ended, host::HostCall, oci::Runtime,
 };
 pub use vendetta_vm::backend::{GUEST_TARGET, HOST_TARGET, IMAGE_USER as IMAGE_USER_NAME};
 use vendetta_vm::{
@@ -225,11 +225,18 @@ impl<'a> Vms<'a> {
         })
     }
 
+    /// Runs `exec`, its output read. A VM that did not run it to its end is
+    /// an error.
     fn run_exec(&self, exec: &Exec, deadline: Duration) -> Result<vendetta_provision::Ran> {
-        let argv = exec.argv(&self.tools.this);
+        let ended = Ended::new();
+        let argv = Exec {
+            command: ended.wrap(&exec.command),
+            ..exec.clone()
+        }
+        .argv(&self.tools.this);
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]);
-        bounded(command, deadline)
+        ended.read(bounded(command, deadline)?)
     }
 
     /// The base of `reference`'s image, made when missing.
@@ -566,7 +573,10 @@ impl<'a> Vms<'a> {
                 tty: false,
                 command: vec!["systemctl".into(), "poweroff".into()],
             };
-            if self.run_exec(&poweroff, PROBE).is_err() {
+            if !self
+                .run_exec(&poweroff, PROBE)
+                .is_ok_and(|ran| ran.success())
+            {
                 // No agent: ACPI's power button, which a guest may heed.
                 let mut button = Command::new(&self.tools.ch_remote);
                 button
@@ -639,6 +649,9 @@ impl Backend for Vms<'_> {
     }
     fn stats(&self, running: &[String], sized: &[String]) -> Result<BTreeMap<String, Stats>> {
         Vms::stats(self, running, sized)
+    }
+    fn prepare(&self, image: &str) -> Result<()> {
+        self.base(image).map(drop)
     }
     fn create(&self, spec: Spec) -> Result<()> {
         self.create_sandbox(spec)

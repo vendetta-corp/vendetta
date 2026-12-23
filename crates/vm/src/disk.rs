@@ -22,6 +22,14 @@ const LABELS: &str = "labels.json";
 /// What a new overlay allocates before the guest writes, at most.
 const OVERLAY: u64 = 1 << 20;
 
+/// Whether [`os_disk`] has room for `name`'s once the disks it has are gone.
+pub fn room(layout: &Layout, budget: &Budget, name: &str) -> Result<()> {
+    check_name(name)?;
+    let lock = budget.lock(layout)?;
+    let freed = allocated_in(&layout.disks(name))?;
+    budget.check_once_freed(&lock, layout, OVERLAY, freed)
+}
+
 /// Makes `name`'s OS disk on `base`, replacing one there (a recreate).
 pub fn os_disk(
     layout: &Layout,
@@ -82,7 +90,7 @@ pub fn home_disk(
     let lock = budget.lock(layout)?;
     let dir = layout.disks(name);
     let path = dir.join(HOME);
-    if path.exists() {
+    if path.try_exists()? {
         return Ok(path);
     }
     budget.check(&lock, layout, OVERLAY)?;
