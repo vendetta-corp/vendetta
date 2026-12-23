@@ -355,14 +355,9 @@ site-search button[data-open-modal] svg {
   background: var(--card) !important;
   color: var(--ink) !important;
   box-shadow: none !important;
+  align-items: center;
+  justify-content: center;
   padding: 0 !important;
-  display: grid;
-  place-items: center;
-}
-@media (min-width: 50rem) {
-  .sl-menu-button {
-    display: none;
-  }
 }
 .sl-menu-button:has(~ :popover-open) {
   background: var(--fill) !important;
