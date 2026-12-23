@@ -5,6 +5,7 @@ import { type BindingId, MAC, rebind } from "../../kit/keymap";
 import type { SectionKind } from "../../kit/lists";
 import { fromWire } from "../../kit/models";
 import * as kit from "../../kit/rust";
+import { placeholderId } from "../../kit/projectFiles";
 import { type PinChange, withPin } from "../../kit/support";
 import { toggleFold } from "../../kit/teams";
 import type * as Wire from "../../kit/wire";
@@ -308,7 +309,8 @@ export class PreferencesSlice {
 
   toggleTeam(this: AppStore, manager: string) {
     const known = Object.keys(this.state.topics).length > 0;
-    this.foldedTeams = toggleFold(this.foldedTeams, manager, (id) => !known || !!this.state.topics[id]);
+    const declared = (id: string) => id.startsWith("declared:") && (this.projectFiles?.some((f) => f.agents.some((a) => placeholderId(f, a) === id)) ?? true);
+    this.foldedTeams = toggleFold(this.foldedTeams, manager, (id) => !known || !!this.state.topics[id] || declared(id));
     writeLocal("foldedTeams", this.foldedTeams);
     this.changed();
   }

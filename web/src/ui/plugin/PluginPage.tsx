@@ -3,6 +3,7 @@
 // narrowed by this device's filter, kept current by patches. A node of a kind
 // or route this client does not know is skipped with its subtree.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import * as chat from "../../kit/chatState";
 import { type OverviewAgent } from "../../kit/overview";
 import { type UiFilter, type UiOn, type PageLayout, NO_LAYOUT, filterKey, keptTrees, keptUiFilter, layoutOf, narrows, pathNode, teamOf, treesKey, withLines, withTrees } from "../../kit/ui";
 import { outOfReach } from "../../kit/rowLook";
@@ -14,7 +15,7 @@ import { type Confirmation, ConfirmDialog, Dialog, Empty, SkeletonRows, cx } fro
 import { covered } from "../viewport";
 import { FilterSheetBody, facetsOf } from "./filters";
 import { useFlip } from "./motion";
-import { type AppDialog, AppDialogs, type LaneCards, Page, type PageContext, RESTORE_MS, SPLIT_WIDTH, followOn, openingName, shown, shownChildren, text, toneClass } from "./page/context";
+import { type Answered, type AppDialog, AppDialogs, type LaneCards, Page, type PageContext, RESTORE_MS, SPLIT_WIDTH, followOn, openingName, shown, shownChildren, text, toneClass } from "./page/context";
 import { DiffHost, Root } from "./page/Node";
 import { PageHead } from "./page/SectionsAndLayout";
 
@@ -46,8 +47,8 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
     if (!next.delete(key)) next.add(key);
     return next;
   }), []);
-  /** Cards answered here, collapsed until the page moves them on, by when. */
-  const [answered, setAnswered] = useState<ReadonlyMap<string, number>>(new Map());
+  /** Cards answered here, collapsed until the page moves them on. */
+  const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(new Map());
   const search = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
   // Beside a chat it is a section of the panel; as a screen, the page's main.
@@ -69,23 +70,38 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
   const vis = useMemo<PageLayout>(() => (data ? layoutOf(data, filter, narrow) : NO_LAYOUT), [data, filter, narrow]);
   const page = useMemo(() => data && withLines(data, vis.lines), [data, vis]);
 
-  // An answered card stays collapsed while the page still asks for its answers, at most RESTORE_MS; then it comes back.
+  /** The answered cards whose chat asks something else by now, as when several approvals were open; one only its terminal
+   * answers has no message to press. */
+  const again = useApp((s) =>
+    [...answered]
+      .filter(([key, { message }]) => {
+        const agent = page?.nodes[key]?.agent as OverviewAgent | undefined;
+        const topic = agent?.topic ? s.state.topics[agent.topic] : undefined;
+        const asks = topic && chat.asking(s.state, topic.id, topic.state);
+        return !!asks && (asks.message ? asks.message !== message : topic.state === "approval" && !!asks.text);
+      })
+      .map(([key]) => key)
+      .join("\n"),
+  );
+  // An answered card stays collapsed while the page still asks for its answers, until it asks something else or RESTORE_MS
+  // passed; then it comes back.
   useEffect(() => {
     if (!page || !answered.size) return;
     const prune = () => {
       const now = Date.now();
+      const asks = new Set(again.split("\n"));
       setAnswered((heldMap) => {
-        const kept = new Map([...heldMap].filter(([key, at]) => page.nodes[key]?.answers === true && now - at < RESTORE_MS));
+        const kept = new Map([...heldMap].filter(([key, { at }]) => page.nodes[key]?.answers === true && !asks.has(key) && now - at < RESTORE_MS));
         return kept.size === heldMap.size ? heldMap : kept;
       });
     };
     prune();
-    const oldest = Math.min(...answered.values());
+    const oldest = Math.min(...[...answered.values()].map(({ at }) => at));
     const timer = setTimeout(prune, Math.max(0, oldest + RESTORE_MS - Date.now()) + 50);
     return () => clearTimeout(timer);
-  }, [page, answered]);
+  }, [page, answered, again]);
 
-  const onAnswered = useCallback((key: string) => setAnswered((heldMap) => new Map(heldMap).set(key, Date.now())), []);
+  const onAnswered = useCallback((key: string, message: string) => setAnswered((heldMap) => new Map(heldMap).set(key, { at: Date.now(), message })), []);
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(

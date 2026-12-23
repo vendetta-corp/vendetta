@@ -18,6 +18,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::{LastingChild, OwnedChild};
 
 /// How long moving a bundle may take.
 pub(super) const BUNDLE_TIME: Duration = Duration::from_secs(600);
@@ -91,51 +92,66 @@ impl<R: Read> Read for Said<R> {
     }
 }
 
-/// Runs `command` with these ends, killing its process group past `deadline`.
-/// With no `stdout`, all it prints is passed on as it comes: its progress.
+/// Runs `command` with these ends, ending it with all it started past
+/// `deadline`. Cut off with this process, a copy would leave half of what it
+/// makes: it goes on.
 pub(super) fn run(
     mut command: Command,
     stdin: Stdio,
-    stdout: Option<Stdio>,
+    stdout: Stdio,
     deadline: Duration,
     what: &str,
 ) -> Result<Ended> {
-    let (from, stderr) = std::io::pipe()?;
-    let told = stdout.is_none();
-    let stdout = match stdout {
-        Some(stdout) => stdout,
-        None => stderr.try_clone()?.into(),
-    };
-    let mut child = command
-        .stdin(stdin)
-        .stdout(stdout)
-        .stderr(stderr)
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("{what}: starting"))?;
+    command.stdin(stdin).stdout(stdout);
+    let said = listen(&mut command, false)?;
+    let child = LastingChild::spawn(&mut command);
     // It keeps the pipe's other end, and with it the end of what is read.
     drop(command);
-    let group = child.id() as libc::pid_t;
-    let said = vendetta_instance::spawn(move || {
+    let mut child = child.with_context(|| format!("{what}: starting"))?;
+    let ended = child.wait_until(Instant::now() + deadline)?;
+    drop(child);
+    ended_as(ended, said, what)
+}
+
+/// Runs `command`, passing on all it prints as it comes, its progress: of use
+/// only to this process, it ends with it however that ends, and past
+/// `deadline`.
+pub(super) fn run_told(mut command: Command, deadline: Duration, what: &str) -> Result<Ended> {
+    command.stdin(Stdio::null());
+    let said = listen(&mut command, true)?;
+    let child = OwnedChild::spawn(&mut command);
+    drop(command);
+    let mut child = child.with_context(|| format!("{what}: starting"))?;
+    let ended = child.wait_until(Instant::now() + deadline)?;
+    drop(child);
+    ended_as(ended, said, what)
+}
+
+/// The end of what `command` says to its stderr, read as it comes; with
+/// `told`, of its stdout too, and passed on.
+fn listen(command: &mut Command, told: bool) -> Result<std::thread::JoinHandle<String>> {
+    let (from, to) = std::io::pipe()?;
+    if told {
+        command.stdout(to.try_clone()?);
+    }
+    command.stderr(to);
+    Ok(vendetta_instance::spawn(move || {
         let mut said = Said {
             from,
             told,
             queries: Default::default(),
         };
         String::from_utf8_lossy(&vendetta_provision::tail(&mut said, 64 << 10)).into_owned()
-    });
-    let end = Instant::now() + deadline;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() > end {
-            // SAFETY: kill reads no memory; the group is the child's own.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-            let _ = child.wait();
-            bail!("{what} timed out");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    }))
+}
+
+fn ended_as(
+    ended: Option<std::process::ExitStatus>,
+    said: std::thread::JoinHandle<String>,
+    what: &str,
+) -> Result<Ended> {
+    let Some(status) = ended else {
+        bail!("{what} timed out");
     };
     Ok(Ended {
         code: status.code().unwrap_or(-1),
@@ -145,7 +161,7 @@ pub(super) fn run(
 
 /// [`run`], an error unless it ended well.
 fn checked(command: Command, stdin: Stdio, deadline: Duration, what: &str) -> Result<()> {
-    run(command, stdin, Some(Stdio::null()), deadline, what)?.checked(what)
+    run(command, stdin, Stdio::null(), deadline, what)?.checked(what)
 }
 
 /// Goes before each script that is sent something: puts its input, `$1` bytes,

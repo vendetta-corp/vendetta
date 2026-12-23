@@ -9,7 +9,7 @@ export function stateChats(state: chat.ChatState): StateChat[] {
     topic: topic.id,
     state: topic.state,
     unread: chat.unread(state, topic.id) > 0,
-    sinceMs: chat.activity(state, topic) || undefined,
+    sinceMs: chat.activity(state, topic),
     snoozedUntilMs: topic.snoozedUntilMs,
     settled: !!topic.settled,
     group: topic.group,

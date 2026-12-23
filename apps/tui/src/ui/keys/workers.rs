@@ -217,7 +217,7 @@ pub(super) fn assign_team(
                 let warning = value
                     .notice_error
                     .filter(|_| !value.notified)
-                    .map(|reason| format!("It was not told: {reason}."));
+                    .map(|reason| format!("It was not told: {}.", reason.trim_end_matches('.')));
                 (notice, warning)
             })
             .map_err(|error| {
@@ -333,7 +333,9 @@ pub(super) fn release_team(
                 let warning = value
                     .notice_error
                     .filter(|_| !value.notified)
-                    .map(|reason| format!("A manager was not told: {reason}."));
+                    .map(|reason| {
+                        format!("A manager was not told: {}.", reason.trim_end_matches('.'))
+                    });
                 (notice, warning)
             })
             .map_err(|error| {

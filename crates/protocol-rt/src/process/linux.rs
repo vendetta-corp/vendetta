@@ -37,7 +37,7 @@ impl Pinned {
         self.signal(libc::SIGKILL)
     }
 
-    fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+    pub fn signal(&self, signal: libc::c_int) -> io::Result<()> {
         // Never retried, even when the call reports an interruption.
         let result = unsafe {
             libc::syscall(
@@ -93,19 +93,26 @@ pub fn start(pid: u32) -> Option<String> {
 /// Where `stat`'s start time is among the fields after the command name.
 const START: usize = 19;
 
-/// The boot time in `/proc/stat` plus the start's clock ticks.
+/// The boot time plus the start's clock ticks. `/proc/stat` has the boot time in whole seconds
+/// only.
 pub fn started_ms(start: &str) -> Option<i64> {
     static BOOT: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
-    let boot = (*BOOT.get_or_init(|| {
-        fs::read_to_string("/proc/stat")
-            .ok()?
-            .lines()
-            .find_map(|line| line.strip_prefix("btime ")?.trim().parse().ok())
-    }))?;
+    let boot = (*BOOT
+        .get_or_init(|| Some(clock_ms(libc::CLOCK_REALTIME)? - clock_ms(libc::CLOCK_BOOTTIME)?)))?;
     // SAFETY: sysconf only reads a configuration value.
     let hertz: i64 = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     let ticks: i64 = start.parse().ok()?;
-    (hertz > 0).then(|| boot * 1000 + ticks * 1000 / hertz)
+    (hertz > 0).then(|| boot + ticks * 1000 / hertz)
+}
+
+fn clock_ms(clock: libc::clockid_t) -> Option<i64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the kernel writes the time into a valid timespec.
+    let read = unsafe { libc::clock_gettime(clock, &raw mut time) } == 0;
+    read.then(|| time.tv_sec * 1000 + time.tv_nsec / 1_000_000)
 }
 
 /// A small `/proc` file whole, in one buffer: `fs::read_to_string` asks its

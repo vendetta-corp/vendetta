@@ -8,6 +8,7 @@ import { type HistoryEntry, type ProjectSession, RESUME_WAIT, parseHistory, pars
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, mentionedAgents, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, type LaunchProvider, type Login, choiceArgs, choiceSummary, namingFrom, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
+import { groupTitle } from "../../kit/sharing";
 import { selectable } from "../../kit/teams";
 import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
@@ -69,7 +70,7 @@ export class AgentsSlice {
       const topic = topics[id];
       if (!topic) continue;
       const master = id === list.master;
-      const project = master ? undefined : ((topic.group && groups[topic.group]?.name) || "Other");
+      const project = master ? undefined : (topic.group && groups[topic.group] ? groupTitle(groups[topic.group]) : "Other");
       found.push(agentMention(id, master ? "Master" : displayName(this.state, id), project, entries.get(id)?.provider));
     }
     for (const task of this.tasks?.tasks ?? []) if (task.status !== "done" && task.status !== "canceled") found.push(taskMention(task));
@@ -209,9 +210,11 @@ export class AgentsSlice {
    * the chat shows the start (`Topic.start`) until the agent is ready. Never
    * retried. A manager also takes `members`, chats to put in its team, `task`,
    * the owner's request, and `team`, its members' model and effort. `inTeam`, a manager's
-   * chat, starts either in that manager's team.
+   * chat, starts either in that manager's team. `opens`, asked as it is
+   * answered, says whether its chat may still open.
    */
-  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string }): Promise<RequestOutcome> {
+  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean }): Promise<RequestOutcome> {
+    const from = location.hash;
     // Neither a project nor a folder: a chat, in a new folder in Chats.
     const payload: Record<string, unknown> = {};
     if (args.project) payload.project = args.project;
@@ -236,10 +239,9 @@ export class AgentsSlice {
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
     if (args.login) payload.login = args.login;
-    // Its first message: photos and files with the text as their caption, or a voice note alone,
-    // which is all a manager takes: its transcript the request.
+    // Its first message, a manager's request: photos and files with the text as their caption, or a voice note alone.
     const prompt = args.prompt?.trim();
-    const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : args.manager ? [] : (args.attachments ?? []);
+    const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
     if (files.some(uploaded)) {
       // Videos and large files upload first; the request names them.
       try {
@@ -263,7 +265,8 @@ export class AgentsSlice {
     if (outcome.kind !== "uncertain") for (const f of files) if (f.upload) this.videoUploads.cancel(f.upload);
     if (outcome.kind === "done") {
       const topic = str(obj(outcome.value).topic);
-      if (topic) {
+      // Someone who went elsewhere meanwhile stays there.
+      if (topic && location.hash === from && (args.opens?.() ?? true)) {
         if (!this.state.topics[topic]) this.opening = new Set(this.opening).add(topic);
         this.show({ kind: "topic", topic });
       }

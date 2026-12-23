@@ -60,7 +60,7 @@ pub struct AgentQuestion {
     pub images_supported: bool,
 }
 
-/// The permission dialog a Mod-bridged agent has open.
+/// The permission dialogs a natively bridged agent has open.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentApproval {
@@ -69,11 +69,12 @@ pub struct ReadAgentApproval {
 
 request!(ReadAgentApproval = "read_agent_approval" => AgentApproval);
 
-/// What [`ReadAgentApproval`] answers: null while none is open.
+/// What [`ReadAgentApproval`] answers: its main loop's and its subagents',
+/// oldest first, each answered on its own by its id.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentApproval {
     pub id: String,
-    pub approval: Option<crate::relayed::Approval>,
+    pub approvals: Vec<crate::relayed::Approval>,
 }
 
 /// A dialog a Mod-bridged agent waits on in its terminal that its bridge
@@ -435,6 +436,10 @@ pub struct AgentMessages {
     pub untrusted: bool,
     /// Where `image_refs` are read against.
     pub local_root: Option<std::path::PathBuf>,
+    /// The next reply is held back, as the agent may yet go on past it: a read
+    /// from then on (Unix ms), or once its process ended, gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_until_ms: Option<i64>,
 }
 
 /// One completed reply.
@@ -454,6 +459,9 @@ pub struct AgentMessage {
     /// Inside a sandbox: why its named images were not loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images_error: Option<String>,
+    /// Its harness's own words for why the turn ended without a reply.
+    #[serde(default, skip_serializing_if = "off")]
+    pub error: bool,
 }
 
 /// An agent's progress since a cursor.
@@ -622,9 +630,10 @@ pub struct ReadAgentHistory {
     /// Also the agent's readable thinking, each block an entry of its own.
     #[serde(default)]
     pub reasoning: bool,
-    /// Also input that starts a turn history shows no prompt for: a slash command typed to
-    /// Claude, or a background task's notification that doesn't follow up a tool call made
-    /// since the last prompt. An owner entry with no text, `hidden: true`.
+    /// Also input that starts a turn history shows no prompt for, whichever harness: a slash
+    /// command, a finished background job, another agent's message. Also where a turn was
+    /// interrupted or ended on an error. Entries with no text, `hidden: true`. Prompts then
+    /// also say whether they `joined` a turn.
     #[serde(default, skip_serializing_if = "off")]
     pub hidden: bool,
 }
@@ -665,6 +674,21 @@ pub struct HistoryMessage {
     /// Input history shows no prompt for, asked with `hidden`: no text.
     #[serde(default, skip_serializing_if = "off")]
     pub hidden: bool,
+    /// Hidden input that stopped the agent's turn: what it worked on has no answer.
+    #[serde(default, skip_serializing_if = "off")]
+    pub interrupted: bool,
+    /// The turn ended on an error here: no reply, whatever its text. One the
+    /// harness has no reply for shows only with `hidden`.
+    #[serde(default, skip_serializing_if = "off")]
+    pub error: bool,
+    /// A final reply's record, as its `final_reference` names it. One of
+    /// images alone, without text, shows only with `hidden`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    /// A prompt given while the agent was not done with what it was given before, asked with `hidden`:
+    /// the next reply may answer both.
+    #[serde(default, skip_serializing_if = "off")]
+    pub joined: bool,
 }
 
 #[cfg(test)]

@@ -191,9 +191,9 @@ vendetta schedule add --id deploy-check-nov-1 --at "tomorrow 09:00" \
   `vendetta schedule remove ID` removes one.
 - Schedule only what the owner asked for or agreed to. To ping the owner rather
   than yourself, use `vendetta alert` or `vendetta timer` (the
-  `vendetta-alerts` skill). A script you start detached that runs them needs
-  `VENDETTA_AGENT="$(vendetta agent key)"` in its environment to alert in your
-  chat, as `systemd-run --user --setenv=VENDETTA_AGENT="$(vendetta agent key)" ...`,
+  `vendetta-alerts` skill). A script you start detached that runs them, or
+  `vendetta agent create` and `delete`, needs
+  `VENDETTA_AGENT="$(vendetta agent key)"` in its environment to act as you, as `systemd-run --user --setenv=VENDETTA_AGENT="$(vendetta agent key)" ...`,
   or on macOS `VENDETTA_AGENT="$(vendetta agent key)" nohup ... >/dev/null 2>&1 &`.
 
 ## Changes
@@ -272,6 +272,7 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   never changes an existing item. If it fails after CMD ran, it prints a request that keeps
   the value for 10 minutes: run the same command with `--request ID` (another `--vault` or
   `--field` if needed), which does not run CMD. If it says the item may be saved, `search` first.
+  If it says the `--note` was not saved, the item is there without it: tell the owner what to add.
 - A value only the owner has now (a 2FA, SMS, or email code, a PIN, a password not in a
   vault): `ask` shows them a card with `--label` and `--reason` and a masked field, and
   hands what they type to the command as `exec` does (`--env NAME`, `--stdin`,
@@ -344,10 +345,10 @@ the shape of what that command prints, generated from Vendetta's protocol, as do
 <!-- generated: agent-output -->
 - `agent list` (`list_agents`): `{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}`
 - `agent find`: `{matches: [entry]}`, each entry as `list` or `history` gives it, with its `link`
-- `agent history` (`list_history`): `{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}]}`
+- `agent history` (`list_history`): `{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}`
 - `agent team` (`team`): `{choices: {NAME: {effort, model}}, manager, members}`
 - `agent question` (`read_agent_question`): `{id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}`
-- `agent transcript` (`read_agent_history`): `{messages: [{anchor, hidden, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, response, text, thinking, ts_ms}], supported}`
+- `agent transcript` (`read_agent_history`): `{messages: [{anchor, error, hidden, interrupted, joined, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, record, response, text, thinking, ts_ms}], supported}`
 - `agent wait` (`wait_for_agent`): `{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}`
 - `agent info` (`agent_info`): `{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], login: {provider, source}, logins: [{provider, source}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}`
 - `agent delete` (`delete_agent`): `{agent, continues, deleted, reason, rejected, topics}`

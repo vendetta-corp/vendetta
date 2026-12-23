@@ -15,10 +15,16 @@ extension AppModel.Toast {
 extension AppModel {
     // MARK: Agents
 
+    /// The project lists title `title`: one another person shares names its sharer (`ProjectGroup.title`).
+    func projectGroup(_ title: String) -> ProjectGroup? { listing.roll.groups[title] }
+
+    /// Whether New agent starts one in the project titled `title`: at its sharer's only while they answer.
+    func startsAgents(in title: String) -> Bool { projectGroup(title)?.startsAgents ?? true }
+
     /// Whether a project runs in a sandbox, as its group or its record says.
     func isSandboxProject(_ name: String) -> Bool {
         // By its chats' sandbox, or with none yet, by its record starting in one.
-        listing.groups.values.contains { $0.name == name && $0.sandbox != nil }
+        projectGroup(name)?.sandbox != nil
             || record(name).map { record in record.places.first { $0.place == record.defaultPlace }?.kind == .sandbox } ?? false
     }
 
@@ -27,7 +33,7 @@ extension AppModel {
     /// person with only the apps, gets plain words.
     func speaksTerminal(_ project: String?) -> Bool {
         guard state.admin else { return false }
-        return project.map { !isSandboxProject($0) } ?? true
+        return project.map { projectGroup($0)?.sharedBy == nil && !isSandboxProject($0) } ?? true
     }
 
     /// What resuming a conversation does, in words for whoever reads it.
@@ -226,9 +232,11 @@ extension AppModel {
         await options
     }
 
-    /// The record a project's screen shows: by its group's record, else by name.
+    /// The record a project's screen shows: by its group's record, else by name; none for another person's.
     func record(_ project: String) -> ProjectSession? {
-        let id = listing.groups.values.first { $0.name == project && $0.sharedBy == nil }?.projectId
+        let group = projectGroup(project)
+        guard group?.sharedBy == nil else { return nil }
+        let id = group?.projectId
         return projects.first { $0.record != nil && ($0.record == id || $0.name == project) }
     }
 
@@ -278,9 +286,9 @@ extension AppModel {
     /// What a new agent's form chooses from.
     var newAgentKnown: NewAgentForm.Known {
         NewAgentForm.Known(
-            projects: ProjectSession.launchable(projects), listed: projectsLoaded,
-            sandboxed: Set(listing.groups.values.filter { $0.sandbox != nil }.map(\.name)), options: launchOptions, harnesses: harnesses,
-            own: ownWorkerName)
+            projects: offeredProjects, listed: projectsLoaded,
+            sandboxed: Set(listing.groups.values.filter { $0.sharedBy == nil && $0.sandbox != nil }.map(\.name)),
+            away: Set(listing.groups.values.filter { !$0.startsAgents }.map(\.id)), options: launchOptions, harnesses: harnesses, own: ownWorkerName)
     }
 
     /// Starts an agent as its form says: `launch` is `NewAgentForm.create`, the project, place, harness, login, model,
@@ -289,7 +297,7 @@ extension AppModel {
     /// refusal starts nothing. A manager starts with `members` as its team and
     /// is briefed with `task`. An agent's `prompt` is its
     /// first message, shown in the chat at once and sent once it takes input,
-    /// with `attachments`, photos and voice notes. An `ephemeral` one goes
+    /// with `attachments`: photos, files or a voice note, as a manager's `task` has them too. An `ephemeral` one goes
     /// once idle for the server's `ephemeral_after_ms`. `from` is where Start was tapped, when it was before this.
     @discardableResult
     func startAgent(
@@ -303,7 +311,6 @@ extension AppModel {
         if ephemeral { args["ephemeral"] = true }
         // A manager's chat: the new agent, or sub-manager, starts in its team.
         if let inTeam { args["in_team"] = .string(inTeam) }
-        // A manager takes only a voice note, its transcript the request.
         if !attachments.isEmpty { args[Self.createAttachmentsKey] = .array(attachments.map(\.wire)) }
         if manager {
             args["manager"] = true
@@ -383,7 +390,7 @@ extension AppModel {
                 return (nil, true)
             }
             Haptics.success()
-            let project = state.topics[topic]?.group.flatMap { state.groups[$0]?.name }
+            let project = state.topics[topic]?.group.flatMap { state.groups[$0] }.flatMap { $0.sharedBy == nil ? $0.name : nil }
             let fallback = launchOptions.flatMap { options in options.choices(for: provider).map { options.team($0, in: project) } }
             say("set_team_choice", "done", subject: .about("\(state.displayName(topic))'s \(name)", detail: choices.summary(provider, fallback: fallback)))
             return (choices, false)
@@ -557,7 +564,7 @@ extension AppModel {
     /// as "Claude 2.1.330 · update available"; nil while it runs the newest.
     func updateLine(_ topic: Topic?) -> String? {
         guard let topic, let stale = topic.staleBuild, topic.state != .exited else { return nil }
-        let provider = history.first { $0.topic == topic.id }?.provider ?? ""
+        let provider = historyProvider(for: topic.id) ?? ""
         return VendettaKit.updateLabel(provider: provider.isEmpty ? "Agent" : harnessName(provider), running: stale.running)
     }
 

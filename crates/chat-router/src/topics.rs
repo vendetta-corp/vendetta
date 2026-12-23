@@ -1,6 +1,6 @@
 //! Topics: adopting live agents, renaming and archiving their topics, and showing a conversation's history and prompts.
 
-use super::*;
+use super::{running::Drained, *};
 
 impl Router {
     /// Chats whose name changed since they were last synced, as by a rename,
@@ -569,6 +569,10 @@ impl Router {
         );
         let group = self.project_group(agent)?;
         self.active()?;
+        if vendetta_protocol::worker_identity(&agent.conversation_key).is_none() {
+            // Whose own it is, said with it: the app may be relayed elsewhere later.
+            self.learn_fleet();
+        }
         let mut topic = Topic {
             provider: agent.provider.to_string(),
             conversation_key: agent.conversation_key.clone(),
@@ -606,7 +610,8 @@ impl Router {
             question_id: None,
             question_pending: false,
             question_menus: Vec::new(),
-            approval: None,
+            approvals: Vec::new(),
+            _approval: serde::de::IgnoredAny,
             dialog: None,
             running: None,
             card: None,
@@ -747,6 +752,28 @@ impl Router {
         if let Some(destination) = topic.destination.clone() {
             self.state.rekey_idle_records(&destination, &old, key);
             self.state.rekey_launch(&destination, &old, key);
+        }
+        // What waits for its agent, and the dialog it waits on, go on.
+        if let Some(held) = self.held_prompts.remove(&old) {
+            self.held_prompts.insert(key.to_owned(), held);
+        }
+        for send in self.spoken.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+        }
+        for send in self.sending.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+        }
+        if let Some(dialog) = self.dialogs.remove(&old) {
+            self.dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(dialog) = self.left_dialogs.remove(&old) {
+            self.left_dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(since) = self.unread_held.remove(&old) {
+            self.unread_held.insert(key.to_owned(), since);
+        }
+        if self.screen_held.remove(&old) {
+            self.screen_held.insert(key.to_owned());
         }
         self.handles.remove(&old);
         self.synced_titles.remove(&old);
@@ -1168,6 +1195,7 @@ impl Router {
     }
 
     pub(super) fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {
+        self.absent.remove(&agent.conversation_key);
         ensure!(
             self.state.topics[index].provider == agent.provider,
             "Conversation provider changed; routing is blocked"
@@ -1236,9 +1264,9 @@ impl Router {
             self.state.topics[index].question_pending
         };
         let approval_shown = if due {
-            self.sync_approval(index, agent)?
+            self.sync_approvals(index, agent)?
         } else {
-            self.state.topics[index].approval.is_some()
+            !self.state.topics[index].approvals.is_empty()
         };
         if due {
             self.sync_dialog(index, agent)?;
@@ -1355,6 +1383,31 @@ impl Router {
         }
     }
 
+    /// Topic `index`'s agent as the worker's history has it once it exited. A
+    /// live handle finds only a listed agent on another worker or in a sandbox,
+    /// and one that exited while this router was down has none here.
+    fn exited_agent(&mut self, index: usize) -> Result<Option<Agent>> {
+        let topic = &self.state.topics[index];
+        if topic.cursor.is_none() || !topic.session_known {
+            return Ok(None);
+        }
+        let key = topic.conversation_key.clone();
+        let mut listed = self.call("list_history", json!({"conversation_key": key}))?;
+        let entry = listed["entries"]
+            .as_array_mut()
+            .and_then(|entries| {
+                entries.iter_mut().find(|entry| {
+                    entry["conversation_key"] == key.as_str() && entry["exited"] == true
+                })
+            })
+            .map(Value::take);
+        entry
+            .map(|entry| serde_json::from_value(entry).context("Invalid history entry"))
+            .transpose()
+    }
+
+    /// Closes the topic of an agent no longer listed, once every reply it wrote
+    /// is sent; false while one is not.
     pub(super) fn archive(&mut self, index: usize) -> Result<bool> {
         let key = self.state.topics[index].conversation_key.clone();
         // A name the owner gave the exited conversation retitles its topic.
@@ -1393,20 +1446,48 @@ impl Router {
             crate::app_wire::Answerable::message(crate::app_wire::UnanswerableReason::Exited),
         )?;
         let key = self.state.topics[index].conversation_key.clone();
-        if let Some(agent) = self.handles.get(&key).cloned() {
-            match self.drain(index, &agent) {
-                Ok(true) => {}
-                Ok(false) => return Ok(false),
+        // Any other answer than that nothing has it starts the wait anew.
+        let absent = self.absent.remove(&key);
+        let exited = self.exited_agent(index)?;
+        // Elsewhere: in a sandbox, on another worker, or shared.
+        let lost = exited.is_none()
+            && (vendetta_protocol::sandbox_identity(&key).is_some()
+                || vendetta_protocol::worker_identity(&key).is_some()
+                || vendetta_protocol::peer_identity(&key).is_some());
+        let agent = exited.or_else(|| self.handles.get(&key).cloned());
+        let mut nowhere = lost && agent.is_none() && self.state.topics[index].cursor.is_some();
+        if let Some(agent) = agent {
+            match self.drain_replies(index, &agent) {
+                Ok(Drained::All) => {}
+                // Held back, its process has not ended yet: read again once it has.
+                Ok(Drained::Held | Drained::Partly) => return Ok(false),
+                // Nothing has a word of it left to read, as of an agent closed
+                // before its first message.
+                Err(error)
+                    if lost
+                        && sandboxes::not_there(&error)
+                        && self.state.topics[index].progress.is_empty() =>
+                {
+                    self.unread.remove(&key);
+                    nowhere = true;
+                }
                 // A stopped or unreachable sandbox cannot hand over the rest of
                 // its transcript yet: the topic waits for it, untouched.
                 Err(error) if sandboxes::refused(&error).is_some() => return Ok(false),
                 Err(error) => return Err(error),
             }
         } else if !self.state.topics[index].progress.is_empty() {
-            // Handles are deliberately not persisted; never discard a partial reply after restart.
+            // Never discard a partial reply.
             bail!(
                 "Exited agent lacks a known handle for its partial final reply; topic remains open"
             );
+        }
+        if nowhere {
+            let since = absent.unwrap_or_else(Instant::now);
+            if since.elapsed() < self.absent_wait {
+                self.absent.insert(key, since);
+                return Ok(false);
+            }
         }
         self.state.topics[index].closing = true;
         self.state.topics[index].closed = true;

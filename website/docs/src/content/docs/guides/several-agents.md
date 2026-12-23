@@ -45,8 +45,8 @@ recommended one marked. Tap one. A question with several parts walks you through
 them and ends on a review page with **Submit**.
 
 When Claude Code asks permission for a tool call, the card shows the command or the
-edit and why Claude asks. Read it, then tap **Allow once** or **Deny**. Other
-providers' :term[approvals]{id=approval}, and a Claude subagent's, wait at the terminal.
+edit and why Claude asks. Read it, then tap **Allow once** or **Deny**. A subagent's
+card names the subagent. Other providers' :term[approvals]{id=approval} wait at the terminal.
 
 The app's **Overview** shows the same four lanes as the terminal, and you can answer
 on the cards there too.

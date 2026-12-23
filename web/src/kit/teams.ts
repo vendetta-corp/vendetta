@@ -1,5 +1,5 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
-import { type ChatState, type TreeRow, tree } from "./chatState";
+import { type ChatState, tree } from "./chatState";
 import { type AgentState, type Topic } from "./models";
 import { teamMemberNames, teamMemberSpoken, teamOrder as teamPlaces, teamShortened } from "./rust";
 
@@ -112,8 +112,8 @@ export interface TeamFold {
  * manager's team. Only a manager with chats beneath it has a team to fold; a
  * sub-manager's fold hides its own team, its manager's the whole subtree.
  */
-export function foldTeams(rows: TreeRow[], folded: readonly string[]): { rows: TreeRow[]; teams: Map<string, TeamFold> } {
-  const shown: TreeRow[] = [];
+export function foldTeams<R extends { topic: { id: string; state: AgentState }; depth: number }>(rows: readonly R[], folded: readonly string[]): { rows: R[]; teams: Map<string, TeamFold> } {
+  const shown: R[] = [];
   const found = new Map<string, TeamFold>();
   let hiddenBelow: number | undefined;
   rows.forEach((lead, index) => {

@@ -3,21 +3,19 @@
 use super::*;
 
 #[test]
-fn a_turn_starting_in_the_grace_ends_the_group_turn_before_its_replies_are_read() {
-    let harness = quiet_group_turn_in_grace(None);
+fn a_turn_starting_in_the_grace_ends_the_group_turn_and_its_replies_stay_out() {
+    let harness = quiet_group_turn_in_grace(Vec::new());
 
     // Hold the loop in a read during the grace, and write the agent list's change and the
     // transcript's before that read's answer: the loop takes them in one batch.
     let (held_tx, held) = mpsc::channel();
     let (release, release_rx) = mpsc::channel();
     harness.ctrl_state.lock().hold_next_read = Some((held_tx, release_rx));
-    held.recv_timeout(Duration::from_secs(3)).unwrap();
+    held.recv_timeout(WAIT).unwrap();
     {
         let mut c = harness.ctrl_state.lock();
         c.agents = vec![sample_agent("running", false)];
-        c.messages.push(
-            json!({"id": "m-next", "text": "answer to another prompt", "schedule_run": null}),
-        );
+        owner_sends(&mut c, "another prompt", Some("answer to another prompt"));
     }
     harness.emit_event(3, Event::Agents);
     harness.emit_event(
@@ -28,7 +26,7 @@ fn a_turn_starting_in_the_grace_ends_the_group_turn_before_its_replies_are_read(
     );
     release.send(()).unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && harness.persisted_turns() != 0
         && harness.bot_state.lock().sent_messages.is_empty()
@@ -45,7 +43,7 @@ fn a_turn_starting_in_the_grace_ends_the_group_turn_before_its_replies_are_read(
 
 #[test]
 fn replies_after_a_later_prompt_stay_out_of_the_group_though_its_turn_was_never_seen() {
-    let harness = quiet_group_turn_in_grace(Some(Vec::new()));
+    let harness = quiet_group_turn_in_grace(Vec::new());
 
     // The agent wrote the group's late reply, then took another prompt and answered it,
     // all while it listed idle.
@@ -75,7 +73,7 @@ fn replies_after_a_later_prompt_stay_out_of_the_group_though_its_turn_was_never_
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.persisted_turns() != 0 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -90,7 +88,7 @@ fn replies_after_a_later_prompt_stay_out_of_the_group_though_its_turn_was_never_
 
 #[test]
 fn a_later_prompt_with_the_group_prompts_words_still_ends_the_group_turn() {
-    let harness = quiet_group_turn_in_grace(Some(Vec::new()));
+    let harness = quiet_group_turn_in_grace(Vec::new());
     {
         let mut c = harness.ctrl_state.lock();
         let same = c.prompts.last().unwrap()["text"].clone();
@@ -111,7 +109,7 @@ fn a_later_prompt_with_the_group_prompts_words_still_ends_the_group_turn() {
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.persisted_turns() != 0 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -127,7 +125,7 @@ fn a_later_prompt_with_the_group_prompts_words_still_ends_the_group_turn() {
 
 #[test]
 fn replies_wait_out_an_unreadable_transcript_and_then_reach_the_group() {
-    let harness = quiet_group_turn_in_grace(Some(Vec::new()));
+    let harness = quiet_group_turn_in_grace(Vec::new());
     harness.ctrl_state.lock().history_errors = 2;
     assert_eq!(late_reply_sent(harness), vec![json!("late group reply")]);
 }
@@ -166,13 +164,15 @@ fn a_reply_to_an_earlier_prompt_read_with_the_groups_stays_out_of_the_group() {
 #[test]
 fn an_earlier_reply_read_in_pieces_stays_out_of_the_group() {
     let record = "vendetta-part:cmVjb3Jk";
+    // Only its last piece names the reply.
     earlier_reply_stays_out(vec![
-        json!({"id": format!("{record}:0"), "text": "answer to ", "schedule_run": null}),
+        json!({"id": format!("{record}:0"), "text": "answer to ", "schedule_run": null,
+            "final_reference": null}),
         json!({
             "id": format!("{record}:10"),
             "text": "another prompt",
             "schedule_run": null,
-            "final_reference": final_reference()
+            "final_reference": final_reference("r")
         }),
     ]);
 }
@@ -197,7 +197,7 @@ fn earlier_reply_stays_out(messages: Vec<Value>) {
             "groups": [{"chat_id": -1001, "title": "^backend-api$"}]
         }),
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().cursor != 1 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -217,7 +217,10 @@ fn earlier_reply_stays_out(messages: Vec<Value>) {
             "ts_ms": vendetta_protocol::now_ms(),
             "key": 50
         }));
-        transcript.push(history_reply("answer to another prompt"));
+        let mut reply = history_reply("answer to another prompt");
+        let last = as_final(messages.last().unwrap());
+        reply["record"] = last["final_reference"]["record_id"].clone();
+        transcript.push(reply);
         c.messages.extend(messages);
     }
     harness.bot_state.lock().updates.push(json!({
@@ -231,7 +234,7 @@ fn earlier_reply_stays_out(messages: Vec<Value>) {
             "entities": [{"type": "mention", "offset": 0, "length": 8}]
         }
     }));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && !harness
             .bot_state
@@ -251,7 +254,7 @@ fn earlier_reply_stays_out(messages: Vec<Value>) {
 
 #[test]
 fn a_command_taken_after_the_groups_prompt_ends_its_turn_before_the_transcript_shows_it() {
-    let harness = quiet_group_turn_in_grace(Some(Vec::new()));
+    let harness = quiet_group_turn_in_grace(Vec::new());
     let reads_before = {
         let mut c = harness.ctrl_state.lock();
         let entry = listed(&c.listing, "/review", "owner");
@@ -272,7 +275,7 @@ fn a_command_taken_after_the_groups_prompt_ends_its_turn_before_the_transcript_s
         },
     );
     // It reads, and reads again, and posts nothing while it can't tell.
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && harness.ctrl_state.lock().history_reads_at.len() < reads_before + 6
     {
@@ -296,7 +299,7 @@ fn a_command_taken_after_the_groups_prompt_ends_its_turn_before_the_transcript_s
             }),
         );
     }
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.persisted_turns() != 0 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -359,7 +362,7 @@ fn the_owners_copy_sent_between_the_reads_before_the_groups_prompt_is_never_post
         let c = harness.ctrl_state.lock();
         !c.prompts.is_empty() && c.cursor == c.messages.len() && c.history_reads_at.len() >= 2
     };
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && !read() {
         thread::sleep(Duration::from_millis(15));
     }
@@ -371,7 +374,7 @@ fn the_owners_copy_sent_between_the_reads_before_the_groups_prompt_is_never_post
     // The loop has dealt with that read once it takes a later event.
     let calls = harness.ctrl_state.lock().list_agents_calls;
     harness.emit_event(2, Event::Agents);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().list_agents_calls == calls {
         thread::sleep(Duration::from_millis(15));
     }
@@ -398,7 +401,7 @@ fn after_the_groups_prompt(
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && harness.persisted_turns() != 0
         && harness.bot_state.lock().sent_messages.is_empty()
@@ -413,7 +416,7 @@ fn after_the_groups_prompt(
 
 #[test]
 fn input_the_history_shows_no_prompt_for_ends_the_groups_replies() {
-    let harness = quiet_group_turn_in_grace(Some(Vec::new()));
+    let harness = quiet_group_turn_in_grace(Vec::new());
     let (ended, sent) = after_the_groups_prompt(
         harness,
         vec![
@@ -454,7 +457,7 @@ fn a_later_prompt_not_yet_shown_holds_the_reply(harness: TestHarness, entry: Val
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && harness.ctrl_state.lock().history_reads_at.len() < reads_before + 6
         && harness.bot_state.lock().sent_messages.is_empty()
@@ -470,7 +473,7 @@ fn a_later_prompt_not_yet_shown_holds_the_reply(harness: TestHarness, entry: Val
 
 #[test]
 fn a_later_prompt_still_waiting_holds_the_reply() {
-    let harness = quiet_group_turn_in_grace(Some(Vec::new()));
+    let harness = quiet_group_turn_in_grace(Vec::new());
     let entry = {
         let c = harness.ctrl_state.lock();
         let mut entry = listed(&c.listing, "another prompt", "owner");
@@ -500,8 +503,8 @@ fn a_later_prompt_with_the_words_of_one_before_the_groups_holds_the_reply() {
 }
 
 #[test]
-fn an_idle_agents_turn_reads_again_only_after_the_retry_interval() {
-    let retry = Duration::from_millis(600);
+fn an_idle_agents_turn_is_read_again_later_each_time() {
+    let retry = Duration::from_millis(100);
     let harness = quiet_group_turn_in_grace_with(
         MockControlState {
             transcript: Some(Vec::new()),
@@ -513,15 +516,15 @@ fn an_idle_agents_turn_reads_again_only_after_the_retry_interval() {
     let ctrl = harness.ctrl_state.clone();
     let reads_before = {
         let mut c = ctrl.lock();
-        c.history_errors = 1;
+        c.history_errors = 2;
         c.history_reads_at.len()
     };
     assert_eq!(late_reply_sent(harness), vec![json!("late group reply")]);
 
     let reads = ctrl.lock().history_reads_at[reads_before..].to_vec();
-    assert!(reads.len() >= 2, "{} reads", reads.len());
-    let gap = reads[1] - reads[0];
-    assert!(gap >= retry, "read again after {gap:?}");
+    assert!(reads.len() >= 3, "{} reads", reads.len());
+    let gaps = [reads[1] - reads[0], reads[2] - reads[1]];
+    assert!(gaps[0] >= retry && gaps[1] >= 2 * retry, "{gaps:?}");
 }
 
 #[test]
@@ -577,7 +580,7 @@ fn a_turn_done_at_submit_posts_what_it_wrote_between_the_reads() {
             "groups": [{"chat_id": -1001, "title": "^backend-api$"}]
         }),
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.bot_state.lock().sent_messages.len() < 2 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -617,7 +620,7 @@ fn prompt_after_a_poll_error_reaches_the_agent_and_approval_stays_out_of_the_gro
         }),
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().prompts.is_empty() {
         thread::sleep(Duration::from_millis(15));
     }
@@ -625,7 +628,7 @@ fn prompt_after_a_poll_error_reaches_the_agent_and_approval_stays_out_of_the_gro
     let lists_before = harness.ctrl_state.lock().list_agents_calls;
     harness.ctrl_state.lock().agents = vec![sample_agent("approval", false)];
     harness.emit_event(1, Event::Agents);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().list_agents_calls == lists_before {
         thread::sleep(Duration::from_millis(15));
     }
@@ -635,4 +638,37 @@ fn prompt_after_a_poll_error_reaches_the_agent_and_approval_stays_out_of_the_gro
 
     assert_eq!(prompts.len(), 1);
     assert!(sent.is_empty(), "{sent:?}");
+}
+
+#[test]
+fn an_answer_read_in_pieces_reaches_the_group_whole() {
+    let harness = quiet_group_turn_in_grace(Vec::new());
+    {
+        let mut c = harness.ctrl_state.lock();
+        let mut reply = history_reply("part one, part two");
+        reply["record"] = json!("r");
+        c.transcript.as_mut().unwrap().push(reply);
+        let piece = |at: usize, text: &str, reference: Value| {
+            json!({
+                "id": format!("vendetta-part:cmVjb3Jk:{at}"), "text": text,
+                "schedule_run": null, "final_reference": reference
+            })
+        };
+        c.messages.push(piece(0, "part one,", Value::Null));
+        c.messages.push(piece(9, "part two", final_reference("r")));
+    }
+    harness.emit_event(
+        3,
+        Event::Transcript {
+            process_key: "proc-1".into(),
+        },
+    );
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline && harness.bot_state.lock().sent_messages.len() < 2 {
+        thread::sleep(Duration::from_millis(15));
+    }
+    let sent = harness.bot_state.lock().sent_messages.clone();
+    harness.finish();
+    let texts: Vec<_> = sent.iter().map(|m| m["text"].clone()).collect();
+    assert_eq!(texts, vec![json!("part one,"), json!("part two")]);
 }

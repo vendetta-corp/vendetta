@@ -88,7 +88,7 @@ past those 20, by topic, `""` for the root chat. `older {request, topic?, before
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
 not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone; `more` says it holds older ones still. A client asks when the
+that connection alone, after the events of what it holds; `more` says it holds older ones still. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
 holding none of its messages, and when a snapshot's oldest
 message in an `older` chat is newer than the newest it held before: it asks
@@ -118,7 +118,7 @@ Events (`type`):
 - `list` `{master?, sections}`: the [chat list](#chat-list), whole, replacing the last; sent
   only when it changed.
 - `pinned` `{agents, projects}`: the owner's pins, both lists whole, replacing the last:
-  `agents` topic IDs in the order pinned, `projects` names in pin order. Clients read them
+  `agents` topic IDs in the order pinned, `projects` titles in pin order. Clients read them
   for Pin or Unpin and for moving a pinned project, never to sort: the `list` is in order.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
@@ -431,8 +431,8 @@ Master's chats, one not exited first, then the newest created; the others are in
 `sections` are every project home lists, each once by `id`, chats or not, so clients add
 none, each `{id, title, rows}`: `id` the group's ID (`ungrouped` for chats in none, titled
 `Other`), else `project:NAME` for a project no group names; `title` the group's or project's
-name, shown as given. A project shared with this person is titled with its name too, so it
-and one of their own can share a title; clients mark its sharer beside it, from the group.
+name, shown as given. A project shared with this person is titled `NAME · SHARER`
+(`groceries · Ana`), which is its name among the pins too, apart from one of their own of that name.
 In this order:
 
 - Chats, always, with no rows when it has no chats (`id` its group's, else `chats`).
@@ -472,11 +472,12 @@ Clients derive their views from the list, each keeping its order:
   section's. A chat shows once among moved rows: a moved row goes, with the rows beneath it,
   when the same chat has another shown row with no hidden row above it, or an earlier
   moved row. Sections stay, those left with no rows too; the Master always shows.
-- **Search**, over the rows left shown: home matches a chat's title, place, or project name,
-  a project's page its title, ignoring case; the Master shows only when it matches. A
-  matching row keeps the rows beneath it; a row
-  that does not match stays while a row beneath it matches. On home a section with no
-  matching row stays only when its name holds the query.
+- **Search**, over the rows left shown: home matches a chat's title, place, or project title,
+  a project's page its title or, for a declared agent, its id in the project's file,
+  ignoring case; the Master shows only when it matches. A matching row keeps the rows
+  beneath it; a row that does not match stays while a row beneath it matches. On home a
+  section with no matching row stays only when its title holds the query. A search shows
+  folded teams open.
 - **A project's page**: its section's rows, its teams beneath their managers wherever they
   run.
 - **Mentions**: `@` in a chat lists the rows of that chat's project first, as its page has
@@ -554,7 +555,8 @@ another worker's are. `create` and `project_set` take those names back.
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
 `apple` for `macos` and `linux` for any other. `url` is its endpoint's `wss://…/v1`, only
-on the coordinator's app, absent for a worker with no app endpoint; `state` is `linked` or
+on the coordinator's app, absent for a worker with no app endpoint and for a
+[host](hosts.md) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every other worker reads `unreachable`.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
@@ -567,8 +569,9 @@ A device paired with the coordinator is paired with each worker too: while the c
 does not answer, a client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
 the client spent suspended or hidden is no silence: back, it tries the coordinator first. It
-keeps the coordinator's `workers` for that: a direct worker's list, which has no `url`,
-never replaces them.
+keeps the coordinator's last `workers` for that, across its own restarts too: a worker that
+list gives no `url` is not tried any more, and a direct worker's list, which has none,
+neither takes a `url` away nor adds one.
 
 Each endpoint numbers its chats itself, so one conversation's topic has another `id`
 on the coordinator than on a worker. A topic's `fleet_key` names its conversation alike
@@ -579,7 +582,7 @@ Once a switched-to endpoint's snapshot is in, a client moves its open
 chat and its drafts to the topics with the same `fleet_key` through the kit's
 `carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`). A just-started
 endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
-and its draft wait for that up to 30 s, then a chat with no counterpart closes, never
+and its draft wait for that up to 60 s, then a chat with no counterpart closes, never
 swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
 snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
@@ -911,8 +914,8 @@ holds its prompt.` Sends are refused meanwhile, `terminal_prompt`. Once it close
 message is edited to say so; once a newer card or notice tells what the terminal shows, to
 `See the newer message below for what Claude's terminal shows.`
 
-A Claude Code session's permission dialog comes as a message naming the
-call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
+Each permission dialog of a Claude Code session, its subagents' too, comes as a message
+naming the call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
 dialog of that process, and `approval`: `tool`, and when known `title` (what the call is
 for), `code` (the command or other text it acts on), `path`, `old` and `new` (an edit's
 text and its replacement, or a write's content as `new`), `args` (its other arguments,
@@ -922,8 +925,8 @@ beyond what its harness can say: a client shows that and asks before it allows o
 A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
-terminal can answer has `terminal: true` and no buttons, and a subagent's has `agent`,
-its task. When the dialog closes in
+terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
+task. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
@@ -1638,7 +1641,7 @@ start there clones one first, else `refused` (`project_no_checkout`, `project_un
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
 coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and
 worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
-(`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
+(`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
 `{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?}`:
@@ -1699,8 +1702,7 @@ the chat's `topic` carries `start` until it is ready:
 - `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
   is `exited`.
 
-`since_ms` is when the phase began. `manager: true` marks a manager's start, which goes
-from `launching` to ready, never `waiting` or `needs_you`. Once the agent takes input and
+`since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
 its first message went, `start` is gone and the chat shows the agent's own state
 (`running` with a first message, `idle` without, until the agent's own reports arrive). Clients
 render `start` only as the kit's `start_view` words it, and show nothing else of the start.
@@ -1747,10 +1749,10 @@ chat's send would: photos natively where the provider takes images (OMP, OpenCod
 as private local files the prompt names (Codex, Claude); each document and video as a
 private local file the prompt names with its quoted metadata; a voice note as its
 transcript, its first `features.voice_max_seconds` heard.
-With `manager: true` only one voice note is taken: its transcript is the `task`. Refused with other
-attachments for a manager, a terminal
-placement, and documents or videos for a [sandbox](sandboxes.md) agent, as `send` refuses
-them; nothing starts then.
+For an agent on another worker the files are written there first. With `manager: true` the caption
+is the `task`, and it all goes in the manager's brief as its request. Refused with a terminal
+placement, and with documents or videos for a [sandbox](sandboxes.md) agent, as `send` refuses them;
+nothing starts then.
 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
 and replies `{conversation_key, muted}`; every device gets the chat's `topic`
@@ -1763,7 +1765,7 @@ manager behind that chat (which overrides the global one and stays when it chang
 kept in the request ledger as any write. Every device gets the managers' `topic` events.
 
 `pin {topic, pinned}` (`set_pin`'s `agent`) pins or unpins the agent behind a chat, and
-`projects` `pin {project, pinned, before?}` (`set_pin`'s `project`) a project by its name,
+`projects` `pin {project, pinned, before?}` (`set_pin`'s `project`) a project by its title,
 `before` a pinned project to move or pin it in front of; both reply `{agents, projects}`, and
 every device gets the `pinned` event and, when the [chat list](#chat-list) changed, the `list`
 event, which reaches the requesting connection before the reply. Pins are the owner's, kept by the worker (the

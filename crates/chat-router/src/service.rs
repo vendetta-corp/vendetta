@@ -18,6 +18,8 @@ use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint, 
 use vendetta_protocol::{Destination, Event, ServiceCall, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat};
 
+use crate::router::topics::fleet_form;
+
 /// The largest checkpoint read; the router keeps its own under this.
 const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
 
@@ -185,7 +187,13 @@ fn answer(
             };
             // Without a process key, every chat of the conversation.
             let process = args["process_key"].as_str().filter(|key| !key.is_empty());
-            let topics = bound(directory, &[platform], key("conversation_key")?, process)?;
+            let topics = bound(
+                directory,
+                &[platform],
+                key("conversation_key")?,
+                process,
+                args["worker"].as_str(),
+            )?;
             Ok(json!({"topics": topics}))
         }
         other => Err(anyhow::anyhow!("No method {other}")),
@@ -205,6 +213,9 @@ struct Checkpoint {
 struct Binding {
     conversation_key: String,
     process_key: String,
+    /// The fleet worker whose keys these are, while they name none.
+    #[serde(default)]
+    worker: Option<String>,
     destination: Option<Destination>,
     #[serde(default)]
     name: String,
@@ -223,6 +234,28 @@ struct PendingKind {
 }
 
 impl Binding {
+    /// Its process in the form `conversation` is asked by, when it is that
+    /// conversation's, asked by fleet worker `asking`: one bound while the
+    /// coordinator's app was relayed through another worker is held by the
+    /// other form of its key.
+    fn process_of(&self, conversation: &str, asking: Option<&str>) -> Option<String> {
+        if self.conversation_key == conversation {
+            return Some(self.process_key.clone());
+        }
+        let bound = |key: &str| fleet_form(key, self.worker.as_deref().or(asking));
+        if bound(&self.conversation_key) != fleet_form(conversation, asking) {
+            return None;
+        }
+        let process = bound(&self.process_key);
+        Some(match vendetta_protocol::worker_identity(&process) {
+            // Asked by the asking worker's own key.
+            Some((_, own)) if vendetta_protocol::worker_identity(conversation).is_none() => {
+                own.to_owned()
+            }
+            _ => process,
+        })
+    }
+
     fn gone(&self) -> bool {
         self.deleted
             || self
@@ -241,6 +274,7 @@ pub(crate) fn bound(
     platforms: &[&str],
     conversation: &str,
     process: Option<&str>,
+    asking: Option<&str>,
 ) -> Result<Vec<BoundTopic>> {
     let files = match fs::read_dir(directory) {
         Ok(files) => files,
@@ -268,12 +302,13 @@ pub(crate) fn bound(
         }
         for binding in checkpoint.topics {
             // A resumed conversation with another process is not this one.
-            if binding.gone()
-                || binding.conversation_key != conversation
-                || process.is_some_and(|process| binding.process_key != process)
-            {
+            let Some(process_key) = binding
+                .process_of(conversation, asking)
+                .filter(|bound| process.is_none_or(|process| bound == process))
+                .filter(|_| !binding.gone())
+            else {
                 continue;
-            }
+            };
             let Some(destination) = binding.destination else {
                 continue;
             };
@@ -293,7 +328,7 @@ pub(crate) fn bound(
                 destination,
                 platform: platform.into(),
                 name,
-                process_key: binding.process_key,
+                process_key,
                 service: String::new(),
             });
         }
@@ -374,7 +409,7 @@ mod tests {
         );
         // Not a checkpoint of a platform that binds chats.
         write(directory.path(), "messaging-other-1-2.json", json!({}));
-        let found = bound(directory.path(), &ALL, "c", Some("p")).unwrap();
+        let found = bound(directory.path(), &ALL, "c", Some("p"), None).unwrap();
         assert_eq!(
             found
                 .iter()
@@ -385,7 +420,7 @@ mod tests {
         assert_eq!(found[1].destination.thread.as_deref(), Some("7"));
         assert_eq!(found[1].process_key, "p");
         // Without a process: the conversation's chats under any process.
-        let any = bound(directory.path(), &ALL, "c", None).unwrap();
+        let any = bound(directory.path(), &ALL, "c", None, None).unwrap();
         assert_eq!(
             any.iter()
                 .map(|topic| (topic.name.as_str(), topic.process_key.as_str()))
@@ -393,14 +428,75 @@ mod tests {
             [("Chat title", "p"), ("Owned", "p"), ("Resumed", "other")]
         );
         assert!(
-            bound(directory.path(), &ALL, "x", Some("p"))
+            bound(directory.path(), &ALL, "x", Some("p"), None)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            bound(&directory.path().join("missing"), &ALL, "c", Some("p"))
-                .unwrap()
-                .is_empty()
+            bound(
+                &directory.path().join("missing"),
+                &ALL,
+                "c",
+                Some("p"),
+                None
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    /// Whichever form of its key a chat was bound by, and whichever it is asked by.
+    #[test]
+    fn a_chat_is_found_by_either_form_of_its_conversations_key() {
+        const A: &str = "00112233aabbccdd";
+        const B: &str = "ffeeddccbbaa9988";
+        let directory = tempfile::tempdir().unwrap();
+        let conversation = vendetta_protocol::serialized_key("conversation", &["omp", "s"]);
+        let process = vendetta_protocol::serialized_key("process", &["boot", "omp", "7", "1"]);
+        let on_b = |key: &str| vendetta_protocol::worker_key(B, key).unwrap();
+        let topic = |conversation: &str, process: &str, worker: Option<&str>, thread: &str| {
+            json!({"conversation_key": conversation, "process_key": process, "worker": worker,
+                "destination": {"channel": "2", "thread": thread}, "name": thread})
+        };
+        write(
+            directory.path(),
+            "messaging-app-1-2.json",
+            json!({"platform": "app", "account": "1", "owner": "2", "topics": [
+                topic(&conversation, &process, Some(B), "plain on B"),
+                topic(&conversation, &process, None, "plain"),
+                topic(&on_b(&conversation), &on_b(&process), None, "wrapped"),
+            ]}),
+        );
+        let found = |conversation: &str, process: Option<&str>, asking: Option<&str>| {
+            let found = bound(directory.path(), &ALL, conversation, process, asking).unwrap();
+            found
+                .into_iter()
+                .map(|topic| (topic.name, topic.process_key))
+                .collect::<Vec<_>>()
+        };
+        let all = |names: &[&str], process: &str| {
+            let named = |name: &&str| (name.to_string(), process.to_owned());
+            names.iter().map(named).collect::<Vec<_>>()
+        };
+        let own = process.clone();
+        // B asks of its own: all three, their process as it names it.
+        for process in [None, Some(process.as_str())] {
+            assert_eq!(
+                found(&conversation, process, Some(B)),
+                all(&["plain", "plain on B", "wrapped"], &own)
+            );
+        }
+        // A asks of B's: the one bound as nobody's is A's own.
+        for process in [None, Some(on_b(&process))] {
+            assert_eq!(
+                found(&on_b(&conversation), process.as_deref(), Some(A)),
+                all(&["plain on B", "wrapped"], &on_b(&own))
+            );
+        }
+        // Outside any fleet, by the exact key.
+        assert_eq!(
+            found(&conversation, None, None),
+            all(&["plain", "plain on B"], &own)
         );
     }
 
@@ -414,10 +510,10 @@ mod tests {
                 {"conversation_key": "c", "process_key": "p",
                  "destination": {"channel": "200", "thread": null}, "name": "x"}]}),
         );
-        assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
+        assert!(bound(directory.path(), &ALL, "c", Some("p"), None).is_err());
         let path = directory.path().join("messaging-discord-1-2.json");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
+        assert!(bound(directory.path(), &ALL, "c", Some("p"), None).is_err());
     }
 
     fn paired(directory: &Path, endpoint: &Endpoint) -> Result<Value> {

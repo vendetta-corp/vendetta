@@ -11,9 +11,13 @@ extension AppModel {
     /// online, so it is never failed as offline; a new chat's opens the new
     /// chat screen with its files, caption, and project. Files are prepared
     /// as the composer prepares them: videos as videos, large files uploaded.
-    func takeShares() {
-        guard hasCredentials, let queue = ShareQueue.shared() else { return }
+    func takeShares(from queue: ShareQueue? = .shared()) {
+        guard hasCredentials, let queue else { return }
         queue.prune()
+        if !sharesRestored {
+            sharesRestored = true
+            queue.restore()
+        }
         let from = sharedFrom ?? here()
         var waits = false
         for record in queue.pendingShares() {
@@ -34,26 +38,59 @@ extension AppModel {
                         toast = Toast(text: "\(file.name): \(error.localizedDescription)", isError: true)
                     }
                 }
-                queue.finish(taken)
                 switch record.target {
                 case .chat(let id):
+                    defer { queue.finish(taken) }
                     guard !attachments.isEmpty || !record.caption.isEmpty else { return }
                     send(text: record.caption, topic: id, attachments: attachments)
                     // The owner went elsewhere while its files were prepared.
                     if stayed(from) { show(.topic(id)) }
                 case .newChat(let project):
-                    sharedProject = project
+                    guard !attachments.isEmpty || !record.caption.isEmpty else { return queue.finish(taken) }
+                    if let project { sharedProject = project }
                     if !record.caption.isEmpty {
                         sharedCaption = [sharedCaption, record.caption].compactMap { $0 }.joined(separator: "\n")
                     }
-                    shared = Array(((shared ?? []) + attachments).prefix(ShareQueue.maxFiles))
+                    sharedTaken.append((queue, taken))
+                    shared = (shared ?? []) + attachments
                 }
             }
         }
         if !waits { sharedFrom = nil }
     }
 
-    /// Moves a shared file into a staged folder of its own under the name it
+    /// Opens the new agent form for what another app shared, over whatever stands; one being filled in takes it itself.
+    /// A link goes first: this waits while its screens move (`closeCovers` asks again), or it waits for the server itself.
+    /// One asked for that is still to come up takes it as it does: closed for another, it would go with the files.
+    func openShared() {
+        guard hasCredentials, shared != nil, !forms.moving, !forms.takes(FormDrafts.newAgent) else { return }
+        guard pendingPush == nil, asked == nil else { return }
+        guard newAgentAsk == nil || forms.holds(FormDrafts.newAgent) else { return }
+        closeCovers {
+            // A push tapped as those closed, whose chat is not listed yet, takes no turn of its own.
+            guard self.shared != nil, self.newAgentAsk == nil, self.pendingPush == nil, self.asked == nil else { return }
+            self.newAgentAsk = NewAgentAsk(project: self.sharedProject, draft: nil)
+        }
+    }
+
+    /// What a link opened closed, or it never will open: what was shared has its turn. A form over voice would hide
+    /// that the microphone is on, so it waits until that ends too.
+    func openSharedAfterLink() {
+        guard shared != nil else { return }
+        Task { if !coverAsked, voiceMode == nil, voiceCall == nil { openShared() } }
+    }
+
+    /// The first of what waits that fits a message with `room` files and `bytes` of uploads left; the rest waits on.
+    func takeShared(room: Int, bytes: Int) -> [OutgoingAttachment] {
+        guard let files = shared else { return [] }
+        var fit = files.prefix(max(0, room))
+        while OutgoingAttachment.uploadBytes(Array(fit)) > max(0, bytes) { fit.removeLast() }
+        let left = Array(files.dropFirst(fit.count))
+        shared = left.isEmpty ? nil : left
+        return Array(fit)
+    }
+
+    /// Copies a shared file into a staged folder of its own under the name it
     /// had in the app it came from, with an extension for its type, as
     /// `FilePreparation` reads a file's kind from its name.
     nonisolated static func stageShared(_ file: QueuedFile, at url: URL) throws -> URL {
@@ -65,7 +102,7 @@ extension AppModel {
             name += "." + ext
         }
         let target = try Staging.folder().appendingPathComponent(name)
-        try FileManager.default.moveItem(at: url, to: target)
+        try FileManager.default.copyItem(at: url, to: target)
         return target
     }
 
@@ -79,7 +116,7 @@ extension AppModel {
             .filter { !$0.master && $0.state != .exited }
             .sorted { (listing.lastActive($0), $0.id) > (listing.lastActive($1), $1.id) }
             .map { ShareTargets.Chat(id: $0.id, title: $0.title, project: listing.projectName($0)) }
-        let projects = ProjectSession.launchable(projects).map(\.name)
+        let projects = offeredProjects.map(\.title)
         try? queue.saveTargets(ShareTargets(master: master, recent: recent, projects: projects))
     }
 }

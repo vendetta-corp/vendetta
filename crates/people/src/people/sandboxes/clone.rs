@@ -459,7 +459,7 @@ pub(crate) fn bundle_out(runtime: &Runtime, sandbox: &Sandbox, into: &Path) -> R
     let ended = run(
         command,
         Stdio::null(),
-        Some(File::create(into)?.into()),
+        File::create(into)?.into(),
         BUNDLE_TIME,
         what,
     )?;

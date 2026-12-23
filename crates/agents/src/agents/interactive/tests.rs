@@ -812,7 +812,7 @@ fn at_the_agents_socket() -> Fixture {
 }
 
 #[test]
-fn the_owner_answers_the_one_open_permission_dialog_once() {
+fn the_owner_answers_each_open_permission_dialog_once() {
     vendetta_layers_testing::serve();
     let fixture = at_the_agents_socket();
     let agent = agent();
@@ -821,38 +821,39 @@ fn the_owner_answers_the_one_open_permission_dialog_once() {
         "id": NONCE, "tool": "bash", "input": {"command": "touch marker"},
         "full": {"command": "touch marker\necho owned"}, "reason": null,
     });
-    let with = |approval: Value, submitted: Option<bool>| {
+    let subagents = json!({"id": OTHER_NONCE, "tool": "bash", "input": {}, "agent": "Review"});
+    let with = |approvals: Value, submitted: Option<bool>| {
         let mut response = fixture.response(None, submitted);
-        response["approval"] = approval;
+        response["approvals"] = approvals;
         response
     };
 
     // Read for the apps: the call and its command whole.
-    let server = fixture.serve(vec![with(open.clone(), None)]);
-    let approval = read_approval(&agent, &start).unwrap().unwrap();
+    let server = fixture.serve(vec![with(json!([open, subagents]), None)]);
+    let approvals = read_approvals(&agent, &start).unwrap();
     server.join().unwrap();
+    assert_eq!(approvals.len(), 2);
+    assert_eq!(approvals[1].agent.as_deref(), Some("Review"));
+    let approval = &approvals[0];
     assert_eq!(approval.tool, "bash");
     assert_eq!(approval.input["command"], "touch marker");
     assert_eq!(approval.full["command"], "touch marker\necho owned");
 
     // Allowed, and denied: each sent once the dialog still is the one shown.
-    for allow in [true, false] {
+    for (id, allow) in [(NONCE, true), (OTHER_NONCE, false)] {
         let server = fixture.serve(vec![
-            with(open.clone(), None),
-            with(open.clone(), Some(true)),
+            with(json!([open, subagents]), None),
+            with(json!([]), Some(true)),
         ]);
-        approve(&agent, &start, NONCE, allow).unwrap();
+        approve(&agent, &start, id, allow).unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests[1]["op"], "approve");
-        assert_eq!(requests[1]["approval_id"], NONCE);
+        assert_eq!(requests[1]["approval_id"], id);
         assert_eq!(requests[1]["allow"], allow);
     }
 
-    // Closed, or another dialog open: refused, nothing sent.
-    for current in [
-        Value::Null,
-        json!({"id": OTHER_NONCE, "tool": "bash", "input": {}}),
-    ] {
+    // Closed, or only another dialog open: refused, nothing sent.
+    for current in [json!([]), json!([subagents])] {
         let server = fixture.serve(vec![with(current, None)]);
         let error = approve(&agent, &start, NONCE, true).unwrap_err();
         assert_eq!(refusal_of(&error), Some(Refusal::Closed));
@@ -861,7 +862,7 @@ fn the_owner_answers_the_one_open_permission_dialog_once() {
     }
 
     // Unacknowledged: uncertain, never a refusal.
-    let server = fixture.serve(vec![with(open.clone(), None), with(open.clone(), None)]);
+    let server = fixture.serve(vec![with(json!([open]), None), with(json!([open]), None)]);
     let error = approve(&agent, &start, NONCE, true).unwrap_err();
     assert!(!rejected(&error));
     server.join().unwrap();
@@ -869,8 +870,8 @@ fn the_owner_answers_the_one_open_permission_dialog_once() {
     // A dialog the bridge describes badly is never offered.
     let mut bad = open.clone();
     bad["input"]["command"] = json!("touch\u{7}marker");
-    let server = fixture.serve(vec![with(bad, None)]);
-    assert!(read_approval(&agent, &start).is_err());
+    let server = fixture.serve(vec![with(json!([bad]), None)]);
+    assert!(read_approvals(&agent, &start).is_err());
     server.join().unwrap();
 }
 

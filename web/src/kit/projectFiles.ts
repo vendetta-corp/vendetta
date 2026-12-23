@@ -1,7 +1,8 @@
 // A project's vendetta.toml: whether its folder is trusted, the agents it
 // declares with their states, and what a trusted file added since, waiting for
 // the owner's approval (docs/project-file.md).
-import { arr } from "./models";
+import { arr, type AgentState } from "./models";
+import { nameMatches } from "./projects";
 import { knownHarnesses } from "./harnesses";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
@@ -73,6 +74,43 @@ export function placeDeclared<R extends { topic: Declares; depth: number }>(
     ),
   ) as KitPlaced[];
   return placed.map((p) => (p.kind === "chat" ? { kind: "chat", row: rows[p.index] } : { kind: "declared", file: files[p.file], agent: files[p.file].agents[p.agent], depth: p.depth }));
+}
+
+/** What stands for a declared agent no chat shows, its place in the file: the ID of its folded team. */
+export const placeholderId = (file: Pick<ProjectFile, "folder">, agent: Pick<DeclaredAgent, "id">): string => `declared:${file.folder}#${agent.id}`;
+
+/** What folding a team reads of a placed row. */
+export function placedTopic<R extends { topic: { id: string; state: AgentState } }>(p: PlacedRow<R>): { id: string; state: AgentState } {
+  if (p.kind === "chat") return p.row.topic;
+  const state = p.agent.state === "running" ? "running" : p.agent.state === "starting" || p.agent.state === "waiting" ? "starting" : "exited";
+  return { id: placeholderId(p.file, p.agent), state };
+}
+
+/**
+ * The rows a project's search keeps: those whose name, or whose ID in the project's file, holds
+ * `query`, each with the team beneath it and the managers above it (docs/app-protocol.md, Chat list).
+ */
+export function searchPlaced<R extends { topic: Declares & { title: string }; depth: number }>(rows: readonly PlacedRow<R>[], query: string): PlacedRow<R>[] {
+  if (!query.trim()) return [...rows];
+  const depth = (p: PlacedRow<R>) => (p.kind === "chat" ? p.row.depth : p.depth);
+  const names = (p: PlacedRow<R>) => (p.kind === "chat" ? [p.row.topic.title, p.row.topic.declared?.id] : [p.agent.name, p.agent.id]);
+  const kept = new Set<number>();
+  // The rows above the one read, by depth.
+  let above: number[] = [];
+  // The depth of the match whose team is being read.
+  let team: number | undefined;
+  rows.forEach((p, at) => {
+    const level = depth(p);
+    above = above.filter((i) => depth(rows[i]) < level);
+    if (team !== undefined && level <= team) team = undefined;
+    if (team === undefined && names(p).some((name) => name !== undefined && nameMatches(name, query))) {
+      team = level;
+      for (const i of above) kept.add(i);
+    }
+    if (team !== undefined) kept.add(at);
+    above.push(at);
+  });
+  return rows.filter((_, at) => kept.has(at));
 }
 
 /** What starting a declared agent starts, in one line: "Agent Lead: lumen · large · manages a team · in Boss's team". */

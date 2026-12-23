@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn backdate_fences(router: &mut Router) {
+pub(super) fn backdate_fences(router: &mut Router) {
     let past = Instant::now()
         .checked_sub(fence_expiry::FENCE_TIMEOUT)
         .unwrap();

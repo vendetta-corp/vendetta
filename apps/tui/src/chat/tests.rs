@@ -340,6 +340,56 @@ fn the_view_hands_the_chooser_its_screens_and_new_agent() {
     );
 }
 
+/// A project with no chats has no group: its heading's id names it.
+#[test]
+fn new_agent_on_an_empty_projects_heading_starts_there() {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let sections = frames[0]["list"]["sections"].as_array_mut().unwrap();
+    let mut empty = sections[0].clone();
+    empty["id"] = json!("project:kit");
+    empty["title"] = json!("kit");
+    empty["rows"] = json!([]);
+    *sections = vec![empty];
+    let mut view = view(&frames);
+    view.selected = view.rows.len() - 1;
+    assert_eq!(
+        view.new_agent(),
+        Outcome::NewAgent {
+            project: "kit".into(),
+            cwd: String::new()
+        }
+    );
+}
+
+/// Another person's project may bear the name of one's own: its chats' New
+/// agent is theirs, and its heading says whose it is once.
+#[test]
+fn new_agent_in_a_shared_projects_chat_is_its_sharers() {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    for group in frames[0]["groups"].as_array_mut().unwrap() {
+        group["shared_by"] = json!("Ana");
+    }
+    for section in frames[0]["list"]["sections"].as_array_mut().unwrap() {
+        section["title"] = json!(format!("{} · Ana", section["title"].as_str().unwrap()));
+    }
+    let mut view = view(&frames);
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Down);
+    assert_eq!(
+        press(&mut view, KeyCode::Char('n')),
+        Outcome::NewSharedAgent {
+            project: "vendetta".into(),
+            by: "Ana".into()
+        }
+    );
+    let screen = drawn(&mut view, 120, 30);
+    let heading = screen
+        .iter()
+        .find(|line| line.contains("vendetta"))
+        .unwrap();
+    assert_eq!(heading.matches("Ana").count(), 1, "{screen:#?}");
+}
+
 #[test]
 fn an_agents_chat_is_found_by_its_conversation_hash() {
     let key = "conversation-key";
@@ -742,6 +792,76 @@ fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
         .position(|l| l.contains("Looking"))
         .expect("a message");
     assert!(note < message, "{lines:#?}");
+}
+
+#[test]
+fn a_chat_holding_none_of_its_messages_asks_for_them_as_it_opens() {
+    let snapshot = |older: Value, state: &str| {
+        let mut snapshot = fixture("sync.json")[0].clone();
+        for topic in snapshot["topics"].as_array_mut().unwrap() {
+            if topic["id"] == "t1" {
+                topic["state"] = json!(state);
+            }
+        }
+        snapshot["messages"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|m| m["topic"] != "t1");
+        snapshot["older"] = older;
+        snapshot
+    };
+    let asked = |view: &ChatView| -> Vec<Value> {
+        let frames = view.model.outbox.iter();
+        frames.filter(|f| f["type"] == "older").cloned().collect()
+    };
+    let mut view = view(&[snapshot(json!(["t1"]), "idle")]);
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    let asks = asked(&view);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(
+        (&asks[0]["topic"], &asks[0]["before"]),
+        (&json!("t1"), &json!(""))
+    );
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading messages…"), "{screen}");
+    assert!(!screen.contains("No messages"), "{screen}");
+    // The link drops before the page comes: it still waits for them, and the next link asks again, once.
+    view.model.outbox.clear();
+    view.model.apply(Incoming::Link(Link::Waiting(3.0)));
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading messages…"), "{screen}");
+    view.model.apply(Incoming::Link(Link::Online));
+    view.model.outbox.clear();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "welcome", "epoch": "e1", "seq": 10, "device": "d1", "features": {}}),
+    ));
+    assert_eq!(asked(&view).len(), 1);
+    view.model.outbox.clear();
+    view.model.apply(Incoming::Frame(json!({
+        "type": "older_result", "request": asks[0]["request"], "topic": "t1", "before": "", "more": true,
+        "messages": [{"id": "90", "topic": "t1", "from": "agent", "ts": 1_700_000_000_000_i64,
+            "kind": "text", "format": "plain", "text": "Asked for."}],
+    })));
+    view.generation += 1;
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Asked for."), "{screen}");
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    // Opened offline, PgUp loads nothing: it says what it waits for, above a running turn too.
+    let mut view = self::view(&[snapshot(json!(["t1"]), "running")]);
+    view.model.apply(Incoming::Link(Link::Waiting(3.0)));
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading messages…"), "{screen}");
+    assert!(!screen.contains("PgUp for earlier"), "{screen}");
+    // One with none to ask for is empty, as it was.
+    let mut view = self::view(&[snapshot(json!([]), "idle")]);
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("No messages yet"), "{screen}");
 }
 
 #[test]

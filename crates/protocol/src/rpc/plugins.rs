@@ -5,7 +5,7 @@ use super::{alerts, off, request};
 use crate::schema::{Typed, typed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
 pub(crate) fn schemas() -> Vec<Typed> {
@@ -422,6 +422,16 @@ pub struct PluginCall {
 }
 
 request!(PluginCall = "plugin_call" => PluginAnswer);
+
+/// How long the worker waits for a plugin's answer to its command. `vendetta diff open` copies a
+/// repo it sees first, for up to 60 s: a large one takes half of that on a busy machine.
+pub const COMMAND_TIME: Duration = Duration::from_secs(90);
+/// How long a sandbox's worker waits for its host, which waits [`COMMAND_TIME`] itself.
+pub const HOST_COMMAND_TIME: Duration = Duration::from_secs(100);
+/// How long whoever asks waits for the worker, in a sandbox or not.
+pub const COMMAND_ANSWER_TIME: Duration = Duration::from_secs(110);
+const _: () = assert!(COMMAND_TIME.as_secs() < HOST_COMMAND_TIME.as_secs());
+const _: () = assert!(HOST_COMMAND_TIME.as_secs() < COMMAND_ANSWER_TIME.as_secs());
 
 /// What the plugin answered with `ui_reply`: its own.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -29,6 +29,10 @@ export interface PriorityCard {
   options: Choice[];
   /** What is said when it arrives. */
   announcement: string;
+  /** Who asks, in a sentence: its title, "subagent “Link check” of Release notes". */
+  who: string;
+  /** Another approval of the same chat waits: no name or key tells the two apart. */
+  beside?: boolean;
 }
 
 /**

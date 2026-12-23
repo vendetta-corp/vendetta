@@ -110,6 +110,7 @@ impl Plugin for Fixture {
                 ..Detect::default()
             },
             efforts: owned(EFFORTS),
+            short_flags: Default::default(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "extension".into(),
@@ -418,6 +419,7 @@ fn content(value: &Value, context: &ParseContext<'_>, is_final: bool) -> Result<
         image_refs: Vec::new(),
         final_reference: None,
         schedule_run: None,
+        error: false,
     }))
 }
 
