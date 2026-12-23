@@ -273,7 +273,7 @@
      "second",
      "release"
     ],
-    "text": "2 approvals wait: Release notes and Release notes. Say allow or deny with the agent's name, or open its chat."
+    "text": "Release notes has 2 approvals open. Answer them on their cards."
    },
    {
     "cards": [],
@@ -806,7 +806,7 @@
     "allow": "a-same:allow",
     "deny": "a-same:deny",
     "headline": "Member wants your approval",
-    "announcement": "Member wants your approval for /src/lib.rs. Say allow or deny.",
+    "announcement": "Member wants your approval for /src/lib.rs. Answer it on its card.",
     "allowing": "Allowing it: /src/lib.rs for Member. Say cancel to stop."
    },
    {
@@ -819,7 +819,7 @@
     "code": "git push ↵ origin main",
     "allow": "a-2:allow",
     "deny": "a-2:deny",
-    "announcement": "Member wants to run git push, next line origin main. Say allow or deny.",
+    "announcement": "Member wants to run git push, next line origin main. Answer it on its card.",
     "denying": "Denying Bash: git push, next line origin main for Member. Say cancel to stop."
    },
    {

@@ -291,12 +291,15 @@ struct CommandCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("command-card")
             if let call = card.call {
+                CallMaker(card: call)
                 ApprovalCall(card: call)
                 if let partial = call.partial { ApprovalNote(text: partial.note, tone: Quiet.askInk) }
             }
-            Text(card.sayHint(alone: command.cards.filter { $0.kind == .approval }.count < 2))
-                .secondFont()
-                .foregroundStyle(Quiet.muted)
+            if let hint = card.sayHint(alone: command.cards.filter { $0.kind == .approval }.count < 2) {
+                Text(hint)
+                    .secondFont()
+                    .foregroundStyle(Quiet.muted)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -333,7 +336,9 @@ struct CommandCardView: View {
 
 extension PriorityCard {
     /// What can be said to it: the answers whose buttons it has, by its agent's name unless it `alone` waits for one.
-    func sayHint(alone: Bool) -> String {
+    /// Nil where another approval of its chat waits, which no word tells apart.
+    func sayHint(alone: Bool) -> String? {
+        if beside { return nil }
         guard kind == .approval else { return options.isEmpty ? "Say what to tell it, or open its chat." : "Say what to tell it." }
         let named = alone ? "" : " with its name"
         return switch (allow != nil, deny != nil) {
@@ -353,7 +358,7 @@ struct CommandPendingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("\(pending.allow ? "Allowing" : "Denying") for \(pending.card.title)")
+                Text("\(pending.allow ? "Allowing" : "Denying") for \(pending.card.who)")
                     .secondFont(.semibold)
                 Spacer()
                 Text(pending.reading ? "Reading back" : String(format: "%.0f s", (pending.leftMs / 1000).rounded(.up)))

@@ -401,6 +401,35 @@ fn a_chat_holding_no_messages_with_older_ones_asks_for_the_newest_page() {
 }
 
 #[test]
+fn a_saved_chat_that_cannot_be_read_is_asked_for_again() {
+    let mut chat = Chat::new();
+    // The server sent all it holds: no chat of its `older`.
+    chat.apply(&snapshot("e1", 100..110, false));
+    let (meta, saved) = (chat.save_meta(), chat.save_chat("t1"));
+    let welcome =
+        json!({"type": "welcome", "epoch": "e1", "seq": 1, "device": "d1", "features": {}});
+    let load = |saved: &str| {
+        let mut chat = Chat::new();
+        assert!(chat.load_meta(&meta));
+        (chat.load_chat("t1", saved), chat)
+    };
+    let (read, mut whole) = load(&saved);
+    whole.apply(&welcome);
+    assert!(read && !whole.has_older(Some("t1")));
+    // One saved without messages has none to ask for.
+    let (read, empty) = load("[]");
+    assert!(!read && !empty.has_older(Some("t1")));
+    // Half a file: a resumed connection sends none of what it held.
+    let (read, mut lost) = load(&saved[..saved.len() / 2]);
+    lost.apply(&welcome);
+    assert!(!read && lost.has_older(Some("t1")));
+    assert_eq!(lost.load_older(Some("t1")).as_deref(), Some(""));
+    lost.apply(&older("", 100..110, false));
+    assert_eq!(ids(&lost), (100..110).collect::<Vec<_>>());
+    assert!(!lost.has_older(Some("t1")));
+}
+
+#[test]
 fn scrolling_up_loads_older_messages_until_the_server_has_no_more() {
     let mut chat = Chat::new();
     // A first snapshot leaves no gap: nothing was held.
@@ -422,6 +451,25 @@ fn scrolling_up_loads_older_messages_until_the_server_has_no_more() {
     // A snapshot without the chat in `older` holds nothing more to ask for.
     chat.apply(&snapshot("e2", 390..400, false));
     assert!(!chat.has_older(Some("t1")));
+}
+
+#[test]
+fn a_new_connection_tells_the_chats_whose_requests_it_forgets() {
+    let welcome =
+        json!({"type": "welcome", "epoch": "e1", "seq": 1, "device": "d1", "features": {}});
+    for connected in [welcome, snapshot("e1", 380..400, true)] {
+        let mut chat = Chat::new();
+        chat.apply(&snapshot("e1", 380..400, true));
+        assert_eq!(chat.load_older(Some("t1")).as_deref(), Some("380"));
+        chat.take_changes();
+        chat.apply(&connected);
+        assert!(chat.has_older(Some("t1")) && !chat.loading_older(Some("t1")));
+        assert!(
+            chat.take_changes().messages["t1"].reordered,
+            "{}",
+            connected["type"]
+        );
+    }
 }
 
 #[test]

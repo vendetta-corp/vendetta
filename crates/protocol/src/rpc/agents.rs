@@ -684,10 +684,24 @@ pub struct ListHistory {
 
 request!(ListHistory = "list_history" => HistoryList);
 
+/// A conversation a journal records, which its listing gives no entry of.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RecordedConversation {
+    pub conversation_key: String,
+}
+
 /// The history's conversations, newest first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HistoryList {
     pub entries: Vec<HistoryListing>,
+    /// Of conversations named by key, those not among `entries` that a journal
+    /// still records: one its process left, as after `/clear`, may come back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recorded: Vec<RecordedConversation>,
+    /// Of conversations named by key: one left out may still be there, as a
+    /// record could not be read or its sandbox does not run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
 }
 
 /// One conversation of the history, as its journal keeps it and the worker

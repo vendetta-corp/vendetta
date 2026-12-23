@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The nightly performance check: the server bench and the kit's benchmarks against baselines.
 
-    python3 tests/perf/nightly.py [--bin target/itest] [--runs 3] [--seconds 60] [--no-kit] [--no-bench]
+    tests/slot --integration --exclusive python3 tests/perf/nightly.py [--bin target/itest] [--runs 3]
+                                  [--seconds 60] [--no-kit] [--no-bench]
                                   [--out results.json] [--file-issues] [--update-baseline]
     python3 tests/perf/nightly.py --compare results.json [--file-issues] [--update-baseline]
     python3 tests/perf/nightly.py --self-test
@@ -155,8 +156,10 @@ def parse_bench(text):
 
 
 def parse_kit(text):
-    """VendettaKit's `benchmark LABEL: X ms` lines."""
-    return {'kit.' + slug(label): float(value)
+    """VendettaKit's `benchmark LABEL: X ms` lines. The size in bytes that some number of
+    responses come to is no part of the name: it moves with the fixture, and the row would lose
+    its baseline."""
+    return {'kit.' + re.sub(r'(_responses)_\d+_b_', r'\1_', slug(label)): float(value)
             for label, value in re.findall(r'^benchmark\s+(.+?): ([\d.]+) ms$', text, re.M)}
 
 
@@ -399,6 +402,14 @@ counts per call overview: all=40  proc_stat=0  proc_other=0  stat=30  history_st
     assert moved[CALIBRATION]['value'] == 20 and moved['kit.a']['value'] == 5, moved
     first = updated(medians([{CALIBRATION: 40, 'kit.a': 10}]), {'metrics': {}})['metrics']
     assert first[CALIBRATION]['value'] == 40 and first['kit.a']['value'] == 10, first
+    sized = parse_kit('benchmark streaming edit, 10 responses (4016 B), parse: 4.5 ms\n'
+                      'benchmark call, 16 B text: 1 ms\nbenchmark call, 512 B text: 2 ms')
+    assert sized == {'kit.streaming_edit_10_responses_parse': 4.5, 'kit.call_16_b_text': 1,
+                     'kit.call_512_b_text': 2}, sized
+    # The bench starts workers, which run only in the folders tests/slot gives a check.
+    workflow = (REPO / '.github/workflows/perf.yml').read_text()
+    runs = [line.strip() for line in workflow.splitlines() if 'perf/nightly.py --out' in line]
+    assert len(runs) == 1 and 'tests/slot --integration --exclusive python3 ' in runs[0], runs
     print('nightly.py self-test passed')
 
 

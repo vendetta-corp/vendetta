@@ -67,6 +67,22 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         !agent.is_null()
     });
     let conversation = agent["conversation_key"].clone();
+    // Named by key, one the host's copy lacks may still be in the sandbox.
+    let named = |key: &str| {
+        let keys = json!({"conversation_keys": [key]});
+        host.worker.call("list_history", keys).unwrap()
+    };
+    // Running, it says it still records one that its process left.
+    let (_, inner) = vendetta_protocol::sandbox_identity(conversation.as_str().unwrap()).unwrap();
+    let left = host.inside(NAME).left_for(inner);
+    let left = vendetta_protocol::sandbox_key(NAME, &left).unwrap();
+    let answer = named(&left);
+    assert_eq!(answer["entries"], json!([]), "{answer}");
+    assert_eq!(
+        answer["recorded"],
+        json!([{"conversation_key": left}]),
+        "{answer}"
+    );
 
     stop(&host);
     assert!(host.agents(NAME).is_empty(), "{:?}", host.agents(NAME));
@@ -87,6 +103,15 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
             && exited["detail"] == "",
         "{exited}"
     );
+    let known = named(conversation.as_str().unwrap());
+    assert!(known["incomplete"].is_null(), "{known}");
+    let inner = vendetta_protocol::conversation_key("b", "fixture", 1, "1", "elsewhere");
+    // No sandbox of another name is there to have one.
+    for (sandbox, unsure) in [(NAME, json!(true)), ("removed", Value::Null)] {
+        let unknown = named(&vendetta_protocol::sandbox_key(sandbox, &inner).unwrap());
+        assert_eq!(unknown["entries"], json!([]), "{unknown}");
+        assert_eq!(unknown["incomplete"], unsure, "{sandbox}: {unknown}");
+    }
     let refused = host
         .worker
         .call("send_message", json!({"id": agent["id"], "text": "x"}))
@@ -297,4 +322,29 @@ fn a_stopped_sandbox_is_judged_before_it_starts() {
     assert!(format!("{refused:#}").starts_with("login"), "{refused:#}");
     let listed = host.worker.call("list_sandboxes", json!({})).unwrap();
     assert_eq!(listed["sandboxes"][0]["state"], "stopped", "{listed}");
+}
+
+/// While the list of sandbox projects cannot be read, none is linked: a
+/// conversation of one is unknown, never gone.
+#[test]
+fn a_sandboxs_conversation_is_unsure_while_the_projects_cannot_be_read() {
+    let (dir, instance) = super::worker::folders("damaged");
+    let path = dir.path().to_path_buf();
+    let sandboxes = instance.run(vendetta_protocol_rt::state_directory);
+    let sandboxes = sandboxes.join("sandboxes");
+    std::fs::create_dir_all(&sandboxes).unwrap();
+    std::fs::write(sandboxes.join("projects.json"), "{").unwrap();
+    let worker = super::worker::Worker::start_in(instance, &path, Some(dir), "", None).unwrap();
+    let inner = vendetta_protocol::conversation_key("b", "fixture", 1, "1", "elsewhere");
+    let key = vendetta_protocol::sandbox_key(NAME, &inner).unwrap();
+    let named = || {
+        let keys = json!({"conversation_keys": [key]});
+        worker.call("list_history", keys).unwrap()
+    };
+    let unsure = named();
+    assert_eq!(unsure["entries"], json!([]), "{unsure}");
+    assert_eq!(unsure["incomplete"], true, "{unsure}");
+    std::fs::remove_file(sandboxes.join("projects.json")).unwrap();
+    let gone = named();
+    assert!(gone["incomplete"].is_null(), "{gone}");
 }

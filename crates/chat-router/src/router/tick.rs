@@ -94,6 +94,11 @@ impl Router {
         }
         self.recover_spoken()?;
         self.recover_held_inputs()?;
+        if let Ok(agents) = &discovery
+            && let Err(error) = self.settle_exits(agents)
+        {
+            blocked.push(say("a stop", &error));
+        }
         crate::trace::phase("recover");
         self.active()?;
         // A send that failed once heard was settled and told; the tick reports it.
@@ -185,32 +190,7 @@ impl Router {
             if let Err(error) = self.handle(&update) {
                 delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
                 self.active()?;
-                // A sandbox refusal reached nothing: what this update claimed
-                // is released, and the owner reads why.
-                if sandboxes::refused(&error).is_some() {
-                    self.release_refused(&update, &error)?;
-                    self.state.update = None;
-                    self.save()?;
-                    continue;
-                }
-                // Refused before anything was sent: settled, and the owner reads
-                // why; one agent that cannot be checked never stops the others.
-                // A prompt sent whose delivery could not be confirmed: its
-                // message says so, and the chat takes the next one at once.
-                if self.release_unconfirmed(&update, &error)? {
-                    self.state.update = None;
-                    self.save()?;
-                    continue;
-                }
-                if input::preflight_refused(&error) {
-                    let cause = error.chain().nth(1).map(ToString::to_string);
-                    let _ = self.notice(
-                        &update.destination,
-                        &match cause {
-                            Some(cause) => format!("Nothing was sent: {cause}. Try again."),
-                            None => "Nothing was sent. Try again.".to_owned(),
-                        },
-                    );
+                if self.release_known(&update, &error)? {
                     self.state.update = None;
                     self.save()?;
                     continue;

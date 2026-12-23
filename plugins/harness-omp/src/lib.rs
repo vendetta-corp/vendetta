@@ -91,6 +91,7 @@ impl Plugin for Omp {
                 ..Detect::default()
             },
             efforts: owned(EFFORTS),
+            short_flags: Default::default(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "extension".into(),

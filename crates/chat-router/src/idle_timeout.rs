@@ -39,8 +39,11 @@ impl Stop {
 }
 
 pub(super) struct HeldPrompt {
-    updates: std::collections::VecDeque<Incoming>,
+    pub(super) updates: std::collections::VecDeque<Incoming>,
     process_key: String,
+    /// Its agent has exited, and its last answer is not known to have arrived:
+    /// once that settles, the first restores the conversation.
+    pub(super) behind_last_answer: bool,
 }
 
 impl HeldPrompt {
@@ -595,25 +598,29 @@ impl Router {
             HeldPrompt {
                 updates: [retained].into(),
                 process_key,
+                behind_last_answer: false,
             },
         );
         self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
     }
 
-    /// Holds input sent while the agent waits on a question or approval, in sequence
-    /// order, so a restart reports it unsent; `retry_held_prompts` sends it.
-    pub(super) fn hold_question_input(
+    /// Holds input the agent cannot take yet, in sequence order, so a restart
+    /// reports it unsent. False when too much waits already: it was refused,
+    /// as `full` says.
+    pub(super) fn hold_input(
         &mut self,
         update: &Incoming,
         key: &str,
         process_key: &str,
-    ) -> Result<()> {
+        full: &str,
+    ) -> Result<bool> {
         let held = self
             .held_prompts
             .get(key)
             .map_or(0, |held| held.updates.len());
         if held >= MAX_HELD_PROMPTS {
-            return self.rejected_input(update, Refusal::HeldFull, "16 messages already wait for what the agent asks. This one was not sent or held; answer the agent first.");
+            self.rejected_input(update, Refusal::HeldFull, full)?;
+            return Ok(false);
         }
         match self
             .state
@@ -641,11 +648,32 @@ impl Router {
             .or_insert_with(|| HeldPrompt {
                 updates: Default::default(),
                 process_key: process_key.into(),
+                behind_last_answer: false,
             })
             .updates;
         let place = updates.partition_point(|held| held.sequence < update.sequence);
         updates.insert(place, update.clone());
-        Ok(())
+        Ok(true)
+    }
+
+    /// Marks the owner's held message as waiting, with its Cancel, where its
+    /// platform can: false where the chat has to say it.
+    pub(super) fn show_waiting(&mut self, update: &Incoming) -> Result<bool> {
+        let Some(message) = update.message_id.as_deref() else {
+            return Ok(false);
+        };
+        let marked = self
+            .effect()?
+            .input_delivery(
+                &update.destination,
+                message,
+                Some(crate::app_wire::Receipt::Waiting),
+            )
+            .unwrap_or(false);
+        let _ = self
+            .effect()?
+            .input_cancellable(&update.destination, message);
+        Ok(marked)
     }
 
     pub(super) fn hold_followup_prompt(&mut self, update: &Incoming, key: &str) -> Result<()> {
@@ -680,16 +708,7 @@ impl Router {
             .updates
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
-        if let Some(message) = update.message_id.as_deref() {
-            let _ = self.effect()?.input_delivery(
-                &update.destination,
-                message,
-                Some(crate::app_wire::Receipt::Waiting),
-            );
-            let _ = self
-                .effect()?
-                .input_cancellable(&update.destination, message);
-        }
+        self.show_waiting(update)?;
         Ok(())
     }
 
@@ -737,14 +756,29 @@ impl Router {
     /// Drops all that waits for the agent, never sent, for the owner's
     /// `/stop`: what the chat says of it, when anything waited.
     pub(super) fn drop_held(&mut self, key: &str) -> Result<Option<String>> {
-        let Some(held) = self.held_prompts.remove(key) else {
+        self.drop_held_before(key, i64::MAX)
+    }
+
+    /// [`Self::drop_held`] for what came before the update `sequence`.
+    pub(super) fn drop_held_before(&mut self, key: &str, sequence: i64) -> Result<Option<String>> {
+        let Some(held) = self.held_prompts.get_mut(key) else {
             return Ok(None);
         };
-        self.state
-            .held_inputs
-            .retain(|receipt| receipt.conversation_key != key);
+        let first = held
+            .updates
+            .partition_point(|update| update.sequence < sequence);
+        let dropped: Vec<_> = held.updates.drain(..first).collect();
+        if held.updates.is_empty() {
+            self.held_prompts.remove(key);
+        }
+        if dropped.is_empty() {
+            return Ok(None);
+        }
+        for update in &dropped {
+            self.release_held_input(key, update.sequence);
+        }
         self.save()?;
-        for update in &held.updates {
+        for update in &dropped {
             if let Some(message) = update.message_id.as_deref() {
                 let _ = self.effect()?.input_delivery(
                     &update.destination,
@@ -753,7 +787,7 @@ impl Router {
                 );
             }
         }
-        Ok(Some(match held.len() {
+        Ok(Some(match dropped.len() {
             1 => "The message that waited for the agent was dropped.".to_owned(),
             count => format!("The {count} messages that waited for the agent were dropped."),
         }))
@@ -772,7 +806,7 @@ impl Router {
             let count = receipt.sequences.len();
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
-            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
         }
         Ok(())
     }
@@ -787,6 +821,26 @@ impl Router {
             self.refused = None;
             let held = &self.held_prompts[&key];
             let update = held.updates.front().context("Empty held prompt queue")?;
+            // `settle_exits` sends or drops these once their agent has exited.
+            if self.state.topics.iter().any(|topic| {
+                topic.conversation_key == key
+                    && matches!(topic.pending, Some(Pending::Terminate { .. }))
+            }) {
+                continue;
+            }
+            if held.behind_last_answer {
+                let topics = &self.state.topics;
+                let Some(index) = topics.iter().position(|topic| {
+                    topic.conversation_key == key && !topic.deleted && !topic.superseded
+                }) else {
+                    self.drop_held(&key)?;
+                    continue;
+                };
+                if topics[index].pending.is_none() {
+                    self.send_held(index)?;
+                }
+                continue;
+            }
             // Held prompts wait behind a marked send being transcribed or a send
             // currently confirming off-thread.
             if self.spoken_pending(&update.destination) || self.sending_pending(&update.destination)

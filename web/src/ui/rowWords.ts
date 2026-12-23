@@ -22,10 +22,15 @@ function usePutAway(topic: Topic | undefined): boolean {
 }
 
 /** `state` as the row shows it: unknown while its host is out of reach; `unread`, for its last words. */
-export function useRowWords(topic: Topic | undefined, state: AgentState | undefined = topic?.state, unread = false): RowWords {
+export const useRowWords = (topic: Topic | undefined, state: AgentState | undefined = topic?.state, unread = false): RowWords => useWords(topic, state, unread, "row");
+
+/** The same on a card, which has room for all it asks. */
+export const useCardWords = (topic: Topic | undefined, state: AgentState | undefined): RowWords => useWords(topic, state, false, "text");
+
+function useWords(topic: Topic | undefined, state: AgentState | undefined, unread: boolean, asks: "row" | "text"): RowWords {
   const preview = useApp((s) => {
     if (!topic || !state) return undefined;
-    if (needsAttention(state)) return chat.asking(s.state, topic.id, state)?.text ?? undefined;
+    if (needsAttention(state)) return chat.asking(s.state, topic.id, state)?.[asks] ?? undefined;
     return topic.master || (unread && (state === "idle" || state === "unknown" || state === "exited")) ? chat.rowPreview(s.state, topic.id, topic.state) : undefined;
   });
   const team = useApp((s) => (topic && !topic.master ? teamStates(s.state, topic.id).join(",") : ""));

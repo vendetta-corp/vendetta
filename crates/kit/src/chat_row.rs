@@ -369,10 +369,53 @@ fn reads_as_argument(line: &str) -> bool {
     })
 }
 
-/// What an approval asks for, in one line: the call it holds. One without an argument adds what
-/// its agent says it is for, in quotes: those are the agent's words, not the call's. None while
-/// nothing is known of it.
+/// What an approval asks for, in one line: the call it holds, under the subagent that makes it
+/// where the main conversation doesn't. None while nothing is known of it.
 pub fn asks(approval: &vendetta_app_wire::Approval) -> Option<String> {
+    let request = request(approval)?;
+    Some(match subagent(approval) {
+        Some(who) => format!("{who} {}", uncapitalized(&request)),
+        None => request,
+    })
+}
+
+/// The same in a list's row, short so its call stays in sight: a subagent goes unnamed there, and
+/// unsaid where several are `waiting`.
+pub fn asks_in_row(approval: &vendetta_app_wire::Approval, waiting: usize) -> Option<String> {
+    let request = request(approval)?;
+    Some(match subagent(approval) {
+        Some(_) if waiting < 2 => format!("Subagent {}", uncapitalized(&request)),
+        _ => among(waiting, request),
+    })
+}
+
+/// What an approval asks, with how many its chat has open where that is not the only one.
+pub fn among(waiting: usize, asks: String) -> String {
+    match waiting {
+        2.. => format!("{waiting} approvals \u{b7} {asks}"),
+        _ => asks,
+    }
+}
+
+/// "Subagent “Link check”", which makes an approval's call. Its task is its agent's words beside
+/// an Allow: in quotes it can't close, nothing in it hidden, and short, so the call stays in sight.
+pub fn subagent(approval: &vendetta_app_wire::Approval) -> Option<String> {
+    let name = crate::secret_card::visible(approval.agent.as_deref().unwrap_or(""));
+    let name = crate::command::clip(&crate::secret_card::single_quotes(&name), 40);
+    (!name.is_empty()).then(|| format!("Subagent \u{201c}{name}\u{201d}"))
+}
+
+/// "wants to run" of "Wants to run", for the middle of a sentence.
+pub fn uncapitalized(text: &str) -> String {
+    let mut rest = text.chars();
+    rest.next()
+        .map(|first| first.to_lowercase().chain(rest).collect())
+        .unwrap_or_default()
+}
+
+/// What an approval asks for, whoever makes its call. One without an argument adds what
+/// its agent says it is for, in quotes: those are the agent's words, not the call's.
+pub fn request(approval: &vendetta_app_wire::Approval) -> Option<String> {
     let call = held(approval);
     let title = on_one_line(approval.title.as_deref().unwrap_or(""));
     if call.detail.is_some() || title.is_empty() {

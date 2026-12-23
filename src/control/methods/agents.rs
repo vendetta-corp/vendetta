@@ -1265,6 +1265,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         return Ok(listing);
     }
+    let unread = history::unread();
     let listed = {
         let mut listed = history::refresh_conversations(&panes, &control.unplaced, &keys);
         listed.truncate(limit);
@@ -1373,14 +1374,77 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_agents::agents::bindings::mark(&mut entries);
     vendetta_agents::agents::annotations::mark(&mut entries);
     let mut listing = json!({ "entries": entries });
+    // This worker's own, not among the entries.
+    let left_out: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| {
+            vendetta_protocol::conversation_identity(key).is_some()
+                || vendetta_protocol::process_identity(key).is_some()
+        })
+        .filter(|key| {
+            listing["entries"]
+                .as_array()
+                .is_none_or(|entries| entries.iter().all(|e| e["conversation_key"] != *key))
+        })
+        .collect();
+    if !left_out.is_empty() {
+        let recorded = history::recorded_of(&left_out);
+        if !recorded.is_empty() {
+            listing["recorded"] = recorded
+                .into_iter()
+                .map(|key| json!({"conversation_key": key}))
+                .collect();
+        }
+    }
+    if history::unread() != unread {
+        listing["incomplete"] = json!(true);
+    }
     vendetta_people::people::remote::sort_history(&mut listing);
     Ok(listing)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::offered;
+    use super::{offered, place_in_teams};
     use serde_json::json;
+
+    /// Each connection lists from a scan of its own, and a slow one's may
+    /// come after a newer one's, which saw the agent's conversation named.
+    #[test]
+    fn a_listing_older_than_an_agents_name_still_shows_its_team() {
+        let _world = crate::world::World::new();
+        let pid = std::process::id();
+        let process = vendetta_protocol::process_key(
+            vendetta_ui_common::process::boot_id(),
+            "fixture",
+            pid,
+            &vendetta_agents::agents::discovery::process_start(pid),
+        );
+        vendetta_agents::agents::teams::update(|teams| {
+            teams.assign("lead", std::slice::from_ref(&process))
+        })
+        .unwrap();
+        vendetta_agents::agents::mutes::update(|mutes| {
+            mutes.insert(process.clone());
+            Ok(())
+        })
+        .unwrap();
+        let named = json!({"process_key": process, "conversation_key": "named"});
+        let unnamed = json!({"process_key": process, "conversation_key": process});
+        let listed = |listed: &serde_json::Value, scan: &str| {
+            let mut agents = [listed.clone()];
+            place_in_teams(&mut agents);
+            assert_eq!(agents[0]["managers"], json!(["lead"]), "{scan}");
+            assert_eq!(agents[0]["muted"], true, "{scan}");
+        };
+        listed(&unnamed, "the first scan");
+        // Named by a newer listing that has not saved its team's change yet.
+        vendetta_agents::agents::joining::rename(&[(process.clone(), "named".to_owned())]);
+        listed(&unnamed, "an older scan, the team not saved");
+        listed(&named, "the newer scan");
+        listed(&unnamed, "an older scan, the team saved");
+    }
 
     fn pair(name: &str, folder: &str) -> (String, String) {
         (name.to_owned(), folder.to_owned())

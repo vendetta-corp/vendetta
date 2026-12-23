@@ -1044,7 +1044,7 @@ Each agent and final reply also has `link`, which opens it in the owner's apps.
 
 Your own conversation\_key, printed alone, for VENDETTA\_AGENT.
 
-Pass it as VENDETTA\_AGENT to a script you start detached, so its `vendetta alert`, `timer`, and `live` are yours: systemd-run --user --setenv=VENDETTA\_AGENT="$(vendetta agent key)" ...
+Pass it as VENDETTA\_AGENT to a script you start detached, so its `vendetta alert`, `timer`, and `live` are yours, and the agents it creates join your team, where it may delete them: systemd-run --user --setenv=VENDETTA\_AGENT="$(vendetta agent key)" ...
 
 ```text
 vendetta agent key [OPTIONS]
@@ -1136,7 +1136,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}]}
+{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1201,7 +1201,7 @@ Options:
 
 ```text
 Prints the `read_agent_messages` answer as JSON:
-{cursor, has_more, id, local_root, messages: [{final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, schedule_run, text}], reset, supported, untrusted}
+{cursor, has_more, held_until_ms, id, local_root, messages: [{final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, schedule_run, text}], reset, supported, untrusted}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 

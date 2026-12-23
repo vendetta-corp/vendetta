@@ -14,14 +14,16 @@ use crate::control::methods::Control;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, mpsc::Receiver},
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::remote::{
-    SECTIONS, extend, restore_id, sort_history, sort_overview, text,
+    SECTIONS, add_recorded, extend, restore_id, sort_history, sort_overview, text,
 };
+use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::{Event, worker_identity};
 
 /// What the coordinator's link needs of the control server.
@@ -116,9 +118,12 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             );
             return Ok(Some(listing));
         }
-        // Another worker's conversation is unknown here, never gone.
+        // Another worker's conversation is unknown here, never gone, while
+        // this host is of the fleet.
         anyhow::ensure!(
-            name != "list_history" || named_elsewhere(args).is_empty(),
+            name != "list_history"
+                || named_elsewhere(args).is_empty()
+                || !vendetta_projects::projects::registry::coordinated(),
             "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it"
         );
         return Ok(None);
@@ -533,6 +538,69 @@ pub(crate) fn enrolled() -> Vec<(String, String)> {
     workers
 }
 
+/// What every other worker's agents run, as each lists them.
+pub(crate) struct OthersRunning {
+    /// By worker, each conversation with its process, in that worker's own keys.
+    listed: std::collections::HashMap<String, Vec<(String, String)>>,
+    silent: Vec<String>,
+}
+
+impl OthersRunning {
+    /// What `worker` runs; `None` while it is enrolled and does not answer. One
+    /// that left the fleet runs nothing here.
+    pub(crate) fn of(&self, worker: &str) -> Option<&[(String, String)]> {
+        (!self.silent.iter().any(|silent| silent == worker))
+            .then(|| self.listed.get(worker).map_or(&[][..], Vec::as_slice))
+    }
+}
+
+/// The conversations `listing`'s agents run, each with its process.
+pub(crate) fn running(listing: &Value) -> Vec<(String, String)> {
+    let key = |agent: &Value, name: &str| agent[name].as_str().map(str::to_owned);
+    listing["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|agent| Some((key(agent, "conversation_key")?, key(agent, "process_key")?)))
+        .collect()
+}
+
+pub(crate) fn others_running() -> OthersRunning {
+    let Asked {
+        answered,
+        unanswered,
+    } = match link() {
+        Some(link) => asked(&link, "list_agents", &json!({})),
+        None => Asked {
+            answered: Vec::new(),
+            unanswered: unlinked(),
+        },
+    };
+    OthersRunning {
+        listed: answered
+            .into_iter()
+            .map(|(id, _, listing)| {
+                let own = unwrapped(running(&listing));
+                (id, own)
+            })
+            .collect(),
+        silent: unanswered.into_iter().map(|worker| worker.id).collect(),
+    }
+}
+
+/// What a worker runs, as it names it itself: the coordinator hands its
+/// listing on with each key wrapped as that worker's.
+fn unwrapped(running: Vec<(String, String)>) -> Vec<(String, String)> {
+    let own = |key: String| match worker_identity(&key) {
+        Some((_, inner)) => inner.to_owned(),
+        None => key,
+    };
+    running
+        .into_iter()
+        .map(|(conversation, process)| (own(conversation), own(process)))
+        .collect()
+}
+
 /// Every enrolled worker as unanswered, for a worker whose link to the
 /// coordinator is down.
 pub(crate) fn unlinked() -> Vec<Unanswered> {
@@ -635,10 +703,10 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
 /// worker, which finds one of any age while its transcript is kept, where the
 /// fleet's listings hold only each worker's newest journals of the week. A
 /// worker that cannot be asked fails the call: its conversation is unknown,
-/// never gone.
+/// never gone. For one that left the fleet the coordinator answers: none.
 fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_history", args.clone())?;
-    let names: std::collections::HashMap<String, String> = enrolled().into_iter().collect();
+    let names: HashMap<String, String> = enrolled().into_iter().collect();
     let mut by_worker: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for key in named_elsewhere(args) {
         let (id, _) = worker_identity(&key).context("Not a worker's key")?;
@@ -661,6 +729,10 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                 LISTING_TIME,
             )
             .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            add_recorded(&mut listing, answer["recorded"].clone());
+            if answer["incomplete"] == true {
+                listing["incomplete"] = json!(true);
+            }
             for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
                 if keys
                     .iter()
@@ -676,12 +748,99 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
     Ok(listing)
 }
 
-/// Whether `list_history` with `args` lists every conversation: no limit, no
-/// chosen ones.
-fn whole_history(args: &Value) -> bool {
-    ["limit", "conversation_key", "conversation_keys"]
-        .iter()
-        .all(|field| args[field].is_null() || args[field] == json!([]))
+/// Has the pictures of conversations that are gone forgotten: each place's
+/// are asked of it by key. It waits on every place that is slow to answer.
+pub(crate) fn sweep_pictures(
+    control: &mut Control,
+    sweep: vendetta_agents::agents::pictures::Sweep,
+) {
+    let mut live: Option<Live> = None;
+    sweep.run(|keys| {
+        let live = live.get_or_insert_with(|| live_agents(control));
+        held(control, live, keys)
+    });
+}
+
+/// Which conversations the place that has `keys`, all of one place, holds,
+/// live or recorded at any age; `None` when that is not certain.
+pub(crate) fn held(control: &mut Control, live: &Live, keys: &[String]) -> Option<HashSet<String>> {
+    let worker = worker_identity(keys.first()?).map(|(id, _)| id);
+    let args = json!({"conversation_keys": keys});
+    let listing = match (worker, link()) {
+        (None, _) => control.call_inner("list_history", args),
+        // One that left the fleet has none: the coordinator says so.
+        (Some(_), Some(link)) => named_history(control, &link, &args),
+        (Some(_), None) if vendetta_projects::projects::registry::coordinated() => return None,
+        // This worker left it.
+        (Some(_), None) => return Some(HashSet::new()),
+    }
+    .ok()?;
+    if listing["incomplete"] == true {
+        return None;
+    }
+    let running = match worker {
+        None => live.here.as_ref()?.clone(),
+        Some(id) => match live.elsewhere.as_ref()?.get(id) {
+            Some(running) => running.as_ref()?.clone(),
+            // Answered for, yet not listed: it left the fleet, unless it was
+            // linked only since.
+            None if others_agents()?.contains_key(id) => return None,
+            None => HashSet::new(),
+        },
+    };
+    Some(
+        conversations_in(&listing["entries"])
+            .chain(conversations_in(&listing["recorded"]))
+            .chain(running)
+            .collect(),
+    )
+}
+
+/// The live conversations everywhere.
+pub(crate) struct Live {
+    /// This worker's with its sandboxes'; `None` when they could not be listed.
+    here: Option<HashSet<String>>,
+    elsewhere: Option<OthersAgents>,
+}
+
+/// Each linked worker's live conversations by its id, `None` for one that
+/// could not list them.
+type OthersAgents = HashMap<String, Option<HashSet<String>>>;
+
+/// The live conversations everywhere: one that just started may be in no
+/// history yet.
+pub(crate) fn live_agents(control: &mut Control) -> Live {
+    let here = control
+        .call_inner("list_agents", json!({}))
+        .ok()
+        .map(|listing| conversations_in(&listing["agents"]).collect());
+    Live {
+        here,
+        elsewhere: others_agents(),
+    }
+}
+
+/// The other workers' live conversations; `None` when the coordinator did
+/// not answer.
+fn others_agents() -> Option<OthersAgents> {
+    let (answered, failed) = listed(&link()?, "list_agents", &json!({})).ok()?;
+    let failed = failed.into_iter().map(|worker| (worker.id, None));
+    Some(
+        answered
+            .into_iter()
+            .map(|(id, _, listing)| (id, Some(conversations_in(&listing["agents"]).collect())))
+            .chain(failed)
+            .collect(),
+    )
+}
+
+/// The keys of the conversations a listing's `entries` are of.
+fn conversations_in(entries: &Value) -> impl Iterator<Item = String> + '_ {
+    entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
 }
 
 fn listing(
@@ -693,16 +852,7 @@ fn listing(
     history: bool,
 ) -> Result<Value> {
     let mut listing = control.call_inner(method, args.clone())?;
-    let (added, answered) = adopted(control, link, method, args, list, history);
-    // A whole history of a worker that answered names all its conversations:
-    // pictures this worker drew for others of its are of deleted ones.
-    if history && whole_history(args) {
-        let listed: std::collections::HashSet<String> = added
-            .iter()
-            .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
-            .collect();
-        vendetta_agents::agents::pictures::prune_workers(&answered, &listed);
-    }
+    let added = adopted(control, link, method, args, list, history);
     extend(&mut listing, list, added);
     if history {
         sort_history(&mut listing);
@@ -711,7 +861,7 @@ fn listing(
 }
 
 /// The other workers' entries of `method`'s `list`, as this worker lists
-/// them, and which workers answered.
+/// them.
 fn adopted(
     control: &mut Control,
     link: &Arc<Link>,
@@ -719,16 +869,14 @@ fn adopted(
     args: &Value,
     list: &str,
     history: bool,
-) -> (Vec<Value>, Vec<String>) {
+) -> Vec<Value> {
     let mut added = Vec::new();
-    let mut answered = Vec::new();
     for (id, name, result) in fleet(link, method, args) {
         for entry in result[list].as_array().cloned().unwrap_or_default() {
             added.push(adopt(control, &id, &name, entry, history));
         }
-        answered.push(id);
     }
-    (added, answered)
+    added
 }
 
 /// The other workers' entries of a listing alone, as [`listing`] adds them
@@ -743,7 +891,7 @@ pub(crate) fn others(
     let Some(link) = link() else {
         return Vec::new();
     };
-    let mut entries = adopted(control, &link, method, args, list, history).0;
+    let mut entries = adopted(control, &link, method, args, list, history);
     // Pictures this worker draws, as `Control::call` marks the routed listing.
     vendetta_agents::agents::pictures::mark(&mut entries);
     entries
@@ -1232,28 +1380,66 @@ pub fn deleted_elsewhere() {
     forget_kept(None);
 }
 
-/// Conversations of this worker's deleted here: the worker the coordinator's
-/// app is relayed to deletes that app's chats of them (`fleet_chats_deleted`),
-/// on a thread of its own, so no deletion waits on the link. Another worker's
-/// or person's are theirs to tell. Keys not yet told wait for the next
-/// deletion or link ([`retell_deleted`]).
-pub fn tell_deleted(gone: &[String]) {
-    let own = gone.iter().filter(|key| {
-        worker_identity(key).is_none() && vendetta_protocol::peer_identity(key).is_none()
-    });
-    {
-        let mut pending = UNTOLD.lock().unwrap_or_else(|p| p.into_inner());
-        pending.extend(own.cloned());
+/// Conversations of this worker's deleted here: the coordinator has its app's
+/// chats of them deleted (`fleet_chats_deleted`), told on a thread of its own,
+/// so no deletion waits on the link. Another worker's or person's are theirs to
+/// tell. Keys not yet told wait, across a restart too, for the next deletion or
+/// link ([`retell_deleted`]).
+pub fn tell_deleted(gone: &[DeletedConversation]) {
+    // Without a coordinator there is none to tell.
+    if vendetta_base::enrollment::worker_id().is_none() {
+        return;
+    }
+    keep_untold(gone);
+    retell_deleted();
+}
+
+fn keep_untold(gone: &[DeletedConversation]) {
+    let own: Vec<DeletedConversation> = gone
+        .iter()
+        .filter(|deleted| {
+            let key = &deleted.conversation;
+            worker_identity(key).is_none() && vendetta_protocol::peer_identity(key).is_none()
+        })
+        .cloned()
+        .collect();
+    if own.is_empty() {
+        return;
+    }
+    untold(|pending| {
+        pending.extend(own);
         let over = pending.len().saturating_sub(UNTOLD_MAX);
         pending.drain(..over);
+    });
+}
+
+/// Runs `change` on the keys not yet told, as saved, and saves what it changed.
+fn untold<T>(change: impl FnOnce(&mut std::collections::VecDeque<DeletedConversation>) -> T) -> T {
+    let path = vendetta_base::enrollment::directory().join("deleted-untold.json");
+    let mut kept = UNTOLD.lock().unwrap_or_else(|p| p.into_inner());
+    let pending = kept.get_or_insert_with(|| {
+        vendetta_protocol_rt::load_json(&path, 16 * 1024 * 1024).unwrap_or_else(|error| {
+            eprintln!("Fleet: deletions the coordinator has not heard of: {error:#}");
+            Default::default()
+        })
+    });
+    let before = pending.clone();
+    let answer = change(pending);
+    if *pending != before {
+        let saved = serde_json::to_vec(pending)
+            .map_err(anyhow::Error::from)
+            .and_then(|raw| vendetta_protocol_rt::write_private(&path, &raw));
+        if let Err(error) = saved {
+            eprintln!("Fleet: keeping deletions the coordinator has not heard of: {error:#}");
+        }
     }
-    retell_deleted();
+    answer
 }
 
 /// Tells the coordinator of deletions it has not heard of yet, when linked:
 /// as the link comes up, and after each deletion.
 pub fn retell_deleted() {
-    if UNTOLD.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+    if untold(|pending| pending.is_empty()) {
         return;
     }
     let Some(link) = link() else {
@@ -1267,11 +1453,11 @@ pub fn retell_deleted() {
         .name("fleet chats deleted".into())
         .spawn(move || {
             loop {
-                let told = tell_untold(|keys| {
+                let told = tell_untold(|deleted| {
                     ask(
                         &link,
                         "fleet_chats_deleted",
-                        json!({"keys": keys}),
+                        json!({"deleted": deleted}),
                         CALL_TIME,
                     )
                     .map(drop)
@@ -1285,7 +1471,7 @@ pub fn retell_deleted() {
                 }
                 // A deletion that came while the last chunk was told, and saw
                 // this thread telling, is told now.
-                let more = !UNTOLD.lock().unwrap_or_else(|p| p.into_inner()).is_empty();
+                let more = !untold(|pending| pending.is_empty());
                 if !more || TELLING.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     return;
                 }
@@ -1298,31 +1484,31 @@ pub fn retell_deleted() {
 
 /// Sends the untold keys, oldest first, [`TELL_CHUNK`] at a time, each
 /// chunk forgotten once told; the first failure keeps it and the rest.
-fn tell_untold(mut send: impl FnMut(&[String]) -> Result<()>) -> Result<()> {
+fn tell_untold(mut send: impl FnMut(&[DeletedConversation]) -> Result<()>) -> Result<()> {
     loop {
-        let chunk: Vec<String> = {
-            let pending = UNTOLD.lock().unwrap_or_else(|p| p.into_inner());
-            pending.iter().take(TELL_CHUNK).cloned().collect()
-        };
+        let chunk: Vec<DeletedConversation> =
+            untold(|pending| pending.iter().take(TELL_CHUNK).cloned().collect());
         if chunk.is_empty() {
             return Ok(());
         }
         send(&chunk)?;
         // Forgets what was told, unless the oldest were dropped meanwhile.
-        let mut pending = UNTOLD.lock().unwrap_or_else(|p| p.into_inner());
-        for key in &chunk {
-            if pending.front() == Some(key) {
-                pending.pop_front();
+        untold(|pending| {
+            for key in &chunk {
+                if pending.front() == Some(key) {
+                    pending.pop_front();
+                }
             }
-        }
+        });
     }
 }
 
 vendetta_instance::instance_local! {
     /// This worker's deleted conversations the coordinator has not heard of,
-    /// oldest first; at most [`UNTOLD_MAX`], the oldest dropped past it.
-    static UNTOLD: Mutex<std::collections::VecDeque<String>> =
-        Mutex::new(std::collections::VecDeque::new());
+    /// oldest first, once read from their file; at most [`UNTOLD_MAX`], the
+    /// oldest dropped past it.
+    static UNTOLD: Mutex<Option<std::collections::VecDeque<DeletedConversation>>> =
+        Mutex::new(None);
 }
 vendetta_instance::instance_local! {
     /// A thread is telling the coordinator of them.
@@ -1331,7 +1517,7 @@ vendetta_instance::instance_local! {
 /// The most keys one `fleet_chats_deleted` names, as the coordinator takes.
 const TELL_CHUNK: usize = 256;
 /// The most untold keys kept while the coordinator does not answer.
-const UNTOLD_MAX: usize = 65_536;
+const UNTOLD_MAX: usize = 8_192;
 
 /// The coordinator's word on whether this worker holds `job` at `epoch`;
 /// `None` while it is down.
@@ -1443,13 +1629,22 @@ mod tests {
 
     #[test]
     fn deletions_are_told_in_chunks_and_what_failed_is_kept_for_the_next_link() {
-        let keys: Vec<String> = (0..600).map(|n| format!("claude:{n}")).collect();
+        let deleted = |key: String| DeletedConversation {
+            conversation: key,
+            processes: vec!["p".into()],
+        };
+        let keys: Vec<DeletedConversation> =
+            (0..600).map(|n| deleted(format!("claude:{n}"))).collect();
         let mut gone = keys.clone();
         let session = vendetta_protocol::conversation_key("boot", "claude", 1, "1", "s");
-        gone.push(vendetta_protocol::worker_key("00112233aabbccdd", &session).unwrap());
-        // Unlinked: nothing is sent, and only this worker's own keys wait.
+        let theirs = vendetta_protocol::worker_key("00112233aabbccdd", &session).unwrap();
+        gone.push(deleted(theirs));
+        // Of no coordinator: there is none to tell.
         tell_deleted(&gone);
-        assert_eq!(UNTOLD.lock().unwrap().len(), 600);
+        assert_eq!(untold(|pending| pending.len()), 0);
+        // Unlinked: nothing is sent, and only this worker's own keys wait.
+        keep_untold(&gone);
+        assert_eq!(untold(|pending| pending.len()), 600);
         let mut sent = Vec::new();
         let failed = tell_untold(|chunk| {
             sent.push(chunk.to_vec());
@@ -1458,8 +1653,10 @@ mod tests {
         });
         assert!(failed.is_err());
         assert_eq!(sent[0], keys[..256]);
+        // The worker restarts before the next link.
+        *UNTOLD.lock().unwrap() = None;
         assert_eq!(
-            UNTOLD.lock().unwrap().len(),
+            untold(|pending| pending.len()),
             344,
             "the failed chunk and the rest wait"
         );
@@ -1471,13 +1668,15 @@ mod tests {
         .unwrap();
         assert_eq!(sent.iter().map(Vec::len).collect::<Vec<_>>(), [256, 88]);
         assert_eq!(sent.concat(), keys[256..]);
-        assert!(UNTOLD.lock().unwrap().is_empty());
+        assert!(untold(|pending| pending.is_empty()));
         // Unanswered for long, the oldest are dropped past the cap.
-        let many: Vec<String> = (0..UNTOLD_MAX + 5).map(|n| format!("claude:{n}")).collect();
-        tell_deleted(&many);
-        let pending = UNTOLD.lock().unwrap();
+        let many: Vec<DeletedConversation> = (0..UNTOLD_MAX + 5)
+            .map(|n| deleted(format!("claude:{n}")))
+            .collect();
+        keep_untold(&many);
+        let pending = untold(|pending| pending.clone());
         assert_eq!(pending.len(), UNTOLD_MAX);
-        assert_eq!(pending.front().map(String::as_str), Some("claude:5"));
+        assert_eq!(pending.front(), Some(&deleted("claude:5".into())));
     }
 
     #[test]

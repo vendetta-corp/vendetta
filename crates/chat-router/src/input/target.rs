@@ -208,6 +208,16 @@ impl Router {
                 .marks
                 .as_ref()
                 .is_some_and(|pending| pending.heard.is_some());
+        if matches!(
+            self.state.topics[index].pending,
+            Some(Pending::Terminate { sequence, .. }) if sequence != update.sequence
+        ) && initial.is_none()
+        {
+            // Held, a reset would go as a prompt.
+            let ordinary = ordinary_prompt && !commands::new_command(text);
+            let restores = self.restores(index, ordinary, queued && !root);
+            return done(self.input_while_exiting(update, index, restores));
+        }
         if matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
             && let Some(refusal) = self
                 .harnesses()
@@ -305,38 +315,30 @@ impl Router {
             return done(self.confirm_delete(index, update.sequence));
         }
         if command == Some("/stop") && self.transport.capabilities().owner_chat {
-            // An approval lets no stop end the agent, but one drops what waits.
-            if self.transport.capabilities().stop_guards_state
-                && self.held_prompts.contains_key(&key)
-                && self
-                    .target(&key, false)
-                    .is_ok_and(|agent| agent.state == AgentState::Approval)
-                && let Some(dropped) = self.drop_held(&key)?
-            {
-                return done(self.notice(
-                    &update.destination,
-                    &format!("The agent waits on an approval, so it was not ended. {dropped}"),
-                ));
-            }
             let ended = self.terminate_topic(index, update.sequence, true)?;
-            let exited = matches!(ended, reset::Terminated::Exited { .. });
-            let (said, continues) = match ended {
+            let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
-                reset::Terminated::Exited { continues } => (
-                    "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it.",
-                    continues,
-                ),
-                reset::Terminated::Stopping { continues } => (
-                    "The agent was told to stop and is still stopping; it is not told again. The conversation and topic are preserved, and this chat is paused for up to 15 minutes.",
-                    continues,
-                ),
+                reset::Terminated::Exited { continues } => (None, continues),
+                reset::Terminated::Stopping { continues } => {
+                    let then = if root || !self.state.topics[index].session_known {
+                        "Messages sent here before it has exited are refused."
+                    } else {
+                        "The conversation and topic are preserved. Messages sent here meanwhile wait, and restore it once it has exited."
+                    };
+                    let said = format!(
+                        "The agent was told to stop and is still stopping; it is not told again. {then}"
+                    );
+                    (Some(said), continues)
+                }
             };
             let dropped = self.drop_held(&key)?;
             // Archived before anything is said: a notice left uncertain holds
-            // the topic back.
-            if exited {
-                self.archive(index)?;
-            }
+            // the topic back. What it could not do now keeps no notice from the
+            // chat: every tick archives it again, and says what is in its way.
+            let said = stopping.unwrap_or_else(|| {
+                let _ = self.archive(index);
+                format!("Agent exit confirmed. {}", self.preserved(index))
+            });
             if let Some(dropped) = dropped {
                 self.notice(&update.destination, &dropped)?;
             }

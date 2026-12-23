@@ -155,8 +155,9 @@ def main():
                     assert receipt.get('submitted') is True, receipt
                     wait(lambda: (agent() or {}).get('state') == 'approval',
                          lambda: f'omp never read approval: {agent()}\n{screen()}', timeout=60)
-                    return wait(lambda: control.call('read_agent_approval', {'id': found['id']})['approval'],
-                                lambda: f'No approval offered to the apps:\n{screen()}', timeout=30)
+                    [open] = wait(lambda: control.call('read_agent_approval', {'id': found['id']})['approvals'],
+                                  lambda: f'No approval offered to the apps:\n{screen()}', timeout=30)
+                    return open
 
                 approval = ask(1)
                 marker = calls[-1]

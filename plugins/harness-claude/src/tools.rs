@@ -145,25 +145,17 @@ pub(crate) fn remove_command(paths: &Paths, name: &str) -> std::process::Command
 
 /// `claude mcp remove -s user NAME`, ended after `REMOVE_LIMIT`.
 fn remove_server(paths: &Paths, name: &str, limit: std::time::Duration) -> Result<()> {
-    let mut child = remove_command(paths, name)
+    let mut command = remove_command(paths, name);
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stderr(std::process::Stdio::null());
+    let mut child = vendetta_protocol_rt::child::LastingChild::spawn(&mut command)
         .context("claude could not start")?;
-    let end = std::time::Instant::now() + limit;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            anyhow::ensure!(status.success(), "claude mcp remove failed: {status}");
-            return Ok(());
-        }
-        if std::time::Instant::now() >= end {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("claude mcp remove timed out");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+    let status = child.wait_until(std::time::Instant::now() + limit)?;
+    let status = status.context("claude mcp remove timed out")?;
+    anyhow::ensure!(status.success(), "claude mcp remove failed: {status}");
+    Ok(())
 }
 
 pub(crate) fn import(paths: &Paths, request: &ImportRequest) -> Result<Imported> {
