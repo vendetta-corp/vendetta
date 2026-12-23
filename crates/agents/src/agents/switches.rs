@@ -89,18 +89,22 @@ pub fn refresh() {
     for (at, switch) in now {
         let gone = crate::agents::discovery::process_start(switch.agent.pid) != switch.start
             || at.elapsed() > KEPT;
-        let newest = (!gone)
+        let inspection = (!gone)
             .then(|| interactive::inspect(&switch.agent, &switch.start).ok()?)
-            .flatten()
-            .and_then(|inspection| inspection.switch);
-        settle(&switch, newest, gone);
+            .flatten();
+        let ended = inspection
+            .as_ref()
+            .is_some_and(|inspection| inspection.settled.contains(&switch.command));
+        let newest = inspection.and_then(|inspection| inspection.switch);
+        settle(&switch, newest, ended, gone);
     }
 }
 
 /// Saves what `newest`, its bridge's, says of `switch`, and follows it no
-/// longer once it is over or its process `gone`.
-fn settle(switch: &Switch, newest: Option<ModelSwitch>, gone: bool) {
-    let (took, over) = look(newest, &switch.command);
+/// longer once it is over or its process `gone`; `ended`, the bridge told that
+/// its run is.
+fn settle(switch: &Switch, newest: Option<ModelSwitch>, ended: bool, gone: bool) {
+    let (took, over) = look(newest, &switch.command, ended);
     // Held while saving, so a choice made meanwhile is saved after it.
     let mut held = followed();
     let Some(index) = held
@@ -159,10 +163,19 @@ fn to_save(ahead: Option<&Ahead>, took: Option<String>, over: bool) -> Option<Sa
 }
 
 /// What the bridge's newest switch says took, even while that one runs or
-/// asks, and whether `command` is over.
-fn look(newest: Option<ModelSwitch>, command: &str) -> (Option<String>, bool) {
+/// asks, and whether `command` is over: it is the newest one, or it `ended`
+/// and another held behind it, which nothing follows, has started since. One
+/// just started tells of nothing that took, though something may have.
+fn look(newest: Option<ModelSwitch>, command: &str, ended: bool) -> (Option<String>, bool) {
     match newest {
-        Some(switch) => (switch.took, !switch.running && switch.id == command),
+        Some(switch) => {
+            let over = if switch.id == command {
+                !switch.running
+            } else {
+                ended && (switch.took.is_some() || !switch.running)
+            };
+            (switch.took, over)
+        }
         None => (None, false),
     }
 }
@@ -205,10 +218,11 @@ mod tests {
                     took: took.map(str::to_owned),
                 }),
                 "haiku's",
+                false,
             )
         };
         let opus = || Some("opus".to_owned());
-        assert_eq!(super::look(None, "haiku's"), (None, false));
+        assert_eq!(super::look(None, "haiku's", false), (None, false));
         assert_eq!(look("opus's", true, None), (None, false));
         // It took, and the one sent meanwhile is still held.
         assert_eq!(look("opus's", false, Some("opus")), (opus(), false));
@@ -299,10 +313,15 @@ mod tests {
             let opus = queue("opus's", "opus");
             assert_eq!(saved(), ["--model=opus"]);
             // The newest its bridge ran is still an earlier one.
-            settle(&opus, told("earlier's", false, Some("sonnet")), false);
-            settle(&opus, told("opus's", true, Some("sonnet")), false);
+            settle(
+                &opus,
+                told("earlier's", false, Some("sonnet")),
+                false,
+                false,
+            );
+            settle(&opus, told("opus's", true, Some("sonnet")), false, false);
             assert_eq!(saved(), ["--model=opus"]);
-            settle(&opus, None, true);
+            settle(&opus, None, false, true);
             assert_eq!(saved(), ["--model=opus"]);
             assert!(followed().is_empty());
         });
@@ -319,7 +338,7 @@ mod tests {
                 assert_eq!(before.concat().replace("--model=", ""), model);
                 let opus = queue("opus's", "opus");
                 assert_eq!(saved(), ["--model=opus"]);
-                settle(&opus, told("opus's", false, None), false);
+                settle(&opus, told("opus's", false, None), false, false);
                 assert_eq!(saved(), before);
                 assert!(followed().is_empty());
             });
@@ -333,9 +352,9 @@ mod tests {
             launched(&["/bin/fixture", "--model=sonnet"], || {
                 queue("opus's", "opus");
                 let haiku = queue("haiku's", "haiku");
-                settle(&haiku, told("opus's", false, after_first), false);
+                settle(&haiku, told("opus's", false, after_first), false, false);
                 assert_eq!(saved(), ["--model=haiku"]);
-                settle(&haiku, told("haiku's", false, after_second), false);
+                settle(&haiku, told("haiku's", false, after_second), false, false);
                 left = saved();
             });
             left
@@ -355,8 +374,35 @@ mod tests {
                 ..opus
             };
             follow(slow.clone());
-            settle(&slow, told("haiku's", false, None), false);
+            settle(&slow, told("haiku's", false, None), false, false);
             assert_eq!(saved(), ["--model=sonnet"]);
+        });
+    }
+
+    #[test]
+    fn a_queued_switch_ends_though_another_command_started_right_behind_it() {
+        for (took, left) in [
+            (Some("sonnet"), "--model=sonnet"),
+            (Some("opus"), "--model=opus"),
+        ] {
+            launched(&["/bin/fixture", "--model=sonnet"], || {
+                let opus = queue("opus's", "opus");
+                // The typed one is held behind it, then runs: what took is told
+                // a moment later.
+                settle(&opus, told("earlier's", false, None), false, false);
+                settle(&opus, told("typed", true, None), true, false);
+                assert_eq!(saved(), ["--model=opus"]);
+                assert_eq!(followed().len(), 1);
+                settle(&opus, told("typed", true, took), true, false);
+                assert_eq!(saved(), [left]);
+                assert!(followed().is_empty());
+            });
+        }
+        // Both refused, with nothing that took before.
+        launched(&["/bin/fixture"], || {
+            let opus = queue("opus's", "opus");
+            settle(&opus, told("typed", false, None), true, false);
+            assert_eq!(saved(), [""; 0]);
         });
     }
 }
