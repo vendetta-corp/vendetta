@@ -1,4 +1,4 @@
-"""Rootless Podman's pause process for a runtime folder of a test's own.
+"""What rootless Podman leaves running of a test's own: its pause process, and containers.
 
 Podman run with an `XDG_RUNTIME_DIR` of its own starts a pause process (`catatonit -P`, in a
 `podman-pause-*.scope`) and names it in `libpod/tmp/pause.pid` there. Removing the folder leaves the
@@ -38,6 +38,24 @@ def stop(pids, timeout=10):
         return [pid for pid in pids if Path(f'/proc/{pid}').exists()]
     waiting.wait(lambda: not running(), lambda: f'pause processes outlived SIGTERM: {running()}',
                  timeout=timeout, every=0.05)
+
+
+def containers(store):
+    """{name: PIDs} of the containers still running from the Podman store at `store`, by the monitor
+    (`conmon`) each has, whether or not that store still knows them: the monitor, then its container's
+    first process."""
+    left = {}
+    for process in Path('/proc').glob('[0-9]*'):
+        try:
+            if (process / 'comm').read_text().strip() != 'conmon':
+                continue
+            words = (process / 'cmdline').read_text().split('\0')
+            children = (process / f'task/{process.name}/children').read_text().split()
+        except OSError:
+            continue
+        if any(word.startswith(f'{store}/') for word in words):
+            left[words[words.index('-n') + 1]] = [int(process.name), *map(int, children)]
+    return left
 
 
 def stop_in(*runtime_dirs):
