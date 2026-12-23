@@ -6026,6 +6026,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "vendetta-kit",
  "vendetta-plugin-rt",
  "vendetta-protocol",

@@ -53,7 +53,7 @@ impl Brain {
         }
         let agent = self.focused(call)?;
         match action {
-            Action::Send(text) => self.link.prompt(&agent.id, &text),
+            Action::Send(text) => self.link.prompt(&agent, &text),
             Action::Stop => {
                 ensure!(agent.state == "running", "it is not running");
                 self.link.interrupt(&agent.id)
@@ -68,7 +68,7 @@ impl Brain {
                     .question(&agent.id)?
                     .context("no question is open")?;
                 let answers = answers(&asked, &reply)?;
-                self.link.answer(&agent.id, &asked.id, answers)
+                self.link.answer(&agent, &asked.id, answers)
             }
             Action::Focus(_) | Action::Skip | Action::Hangup => Ok(()),
         }

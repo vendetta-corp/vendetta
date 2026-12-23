@@ -53,11 +53,11 @@ pub(crate) trait Link: Send + Sync {
     /// The agent's context, as [`View`] holds it.
     fn read(&self, agent: &Agent) -> Result<View>;
     /// Sends `text` to the agent as Voice's; an error says why not.
-    fn prompt(&self, id: &str, text: &str) -> Result<()>;
+    fn prompt(&self, agent: &Agent, text: &str) -> Result<()>;
     fn interrupt(&self, id: &str) -> Result<()>;
     /// The open question, read fresh.
     fn question(&self, id: &str) -> Result<Option<Asked>>;
-    fn answer(&self, id: &str, question: &str, answers: Value) -> Result<()>;
+    fn answer(&self, agent: &Agent, question: &str, answers: Value) -> Result<()>;
     /// Entries numbered past `after` of the activity feed, and the newest number.
     fn activity(&self, after: u64) -> Result<(Vec<Value>, u64)>;
     /// A peer's service method, within `deadline`.
@@ -73,8 +73,9 @@ pub(crate) trait Link: Send + Sync {
     fn talk_command(&self, harness: &str, params: Value) -> Result<Command>;
 }
 
-/// The worker, over three connections: reads and actions, a provider's
-/// `say` (which must never wait behind a slow read), and the other peer calls.
+/// The worker, over three connections: reads and the stop, a provider's `say`
+/// (which must never wait behind a slow read), and the other peer calls. A
+/// prompt and an answer each take one more ([`Worker::own`]).
 pub(crate) struct Worker {
     reads: Client,
     say: Client,
@@ -88,6 +89,20 @@ impl Worker {
             say: Client::connect(socket, "voice-brain")?,
             peers: Client::connect(socket, "voice-brain")?,
         })
+    }
+
+    /// Calls `method` about `agent` on a connection of its own, by its handle
+    /// there: the worker may hold a message or an answer for a sandbox's link,
+    /// and answers a connection's calls in turn.
+    fn own(&self, agent: &Agent, method: &str, mut params: Value) -> Result<()> {
+        let own = self.reads.open_sibling()?.context("no connection")?;
+        let agents = own.request(&ListAgents {})?.agents;
+        let here = agents
+            .into_iter()
+            .find(|one| one.process_key == agent.process_key)
+            .context("the agent is gone")?;
+        params["id"] = json!(here.id);
+        refused(&own.call(method, params)?)
     }
 
     pub(crate) fn closed(&self) -> bool {
@@ -211,12 +226,9 @@ impl Link for Worker {
         })
     }
 
-    fn prompt(&self, id: &str, text: &str) -> Result<()> {
-        let answer = self.reads.call(
-            "plugin_prompt",
-            json!({"id": id, "text": text, "label": "Voice"}),
-        )?;
-        refused(&answer)
+    fn prompt(&self, agent: &Agent, text: &str) -> Result<()> {
+        let params = json!({"text": text, "label": "Voice"});
+        self.own(agent, "plugin_prompt", params)
     }
 
     fn interrupt(&self, id: &str) -> Result<()> {
@@ -241,11 +253,10 @@ impl Link for Worker {
             .and_then(|question| Asked::from_wire(&question)))
     }
 
-    fn answer(&self, id: &str, question: &str, answers: Value) -> Result<()> {
-        let params = vendetta_protocol_rt::with_request_id(
-            json!({"id": id, "question_id": question, "answers": answers}),
-        )?;
-        refused(&self.reads.call("answer_agent_question", params)?)
+    fn answer(&self, agent: &Agent, question: &str, answers: Value) -> Result<()> {
+        let params = json!({"question_id": question, "answers": answers});
+        let params = vendetta_protocol_rt::with_request_id(params)?;
+        self.own(agent, "answer_agent_question", params)
     }
 
     fn activity(&self, after: u64) -> Result<(Vec<Value>, u64)> {
@@ -302,5 +313,70 @@ impl Link for Worker {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
         Ok((argv, env))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::BufReader,
+        os::unix::net::UnixListener,
+        sync::{Arc, Mutex, mpsc::channel},
+        thread,
+    };
+    use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
+
+    /// The worker holds a message or an answer for a sandbox's next link, and
+    /// answers each connection's calls in turn.
+    #[test]
+    fn a_message_or_an_answer_the_worker_holds_keeps_no_read_waiting() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (held, holds) = channel();
+        let (go, gone) = channel::<()>();
+        let gone = Arc::new(Mutex::new(gone));
+        thread::spawn(move || {
+            for (connection, stream) in listener.incoming().flatten().enumerate() {
+                let (held, gone) = (held.clone(), gone.clone());
+                thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    while let Ok(Some(Frame::Request { id, method, params })) =
+                        read_frame(&mut reader)
+                    {
+                        let result = Some(match method.as_str() {
+                            "hello" => json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"}),
+                            // Each connection's handles are its own.
+                            "list_agents" => json!({"agents": [{"id": format!("{connection}-a"),
+                                "provider": "claude", "pid": 7, "process_key": "p1"}]}),
+                            _ => {
+                                held.send((method, params["id"].clone())).unwrap();
+                                let _ = gone.lock().unwrap().recv();
+                                json!({"submitted": true})
+                            }
+                        });
+                        let error = None;
+                        write_frame(&mut writer, &Frame::Response { id, result, error }).unwrap();
+                    }
+                });
+            }
+        });
+        let worker = Arc::new(Worker::connect(&path).unwrap());
+        let agent = worker.agents().unwrap().remove(0);
+        for method in ["plugin_prompt", "answer_agent_question"] {
+            let (link, agent) = (worker.clone(), agent.clone());
+            let asking = thread::spawn(move || match method {
+                "plugin_prompt" => link.prompt(&agent, "hi"),
+                _ => link.answer(&agent, "q1", json!([])),
+            });
+            let (asked, id) = holds.recv().unwrap();
+            assert_eq!(asked, method);
+            let read = worker.agents().unwrap();
+            assert_ne!(id, json!(read[0].id), "the read's own handle");
+            go.send(()).unwrap();
+            asking.join().unwrap().unwrap();
+        }
     }
 }
