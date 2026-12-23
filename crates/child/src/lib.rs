@@ -469,13 +469,14 @@ mod tests {
             let watched = WATCHED.lock().unwrap();
             let own = Pid::from_raw(watched.own as i32).unwrap();
             kill_process_group(own, Signal::KILL).unwrap();
-            let mut input = libc::pollfd {
-                fd: watched.watcher.as_ref().unwrap().as_raw_fd(),
-                events: 0,
-                revents: 0,
-            };
-            // SAFETY: one valid pollfd. An input nobody reads any more has an error.
-            assert_eq!(unsafe { libc::poll(&raw mut input, 1, 10_000) }, 1);
+            // An empty line names no group. A write fails once nobody reads any more, as
+            // it does for the next group's.
+            let mut input = watched.watcher.as_ref().unwrap();
+            let until = Instant::now() + SOON;
+            while input.write_all(b"\n").is_ok() {
+                assert!(Instant::now() < until, "a killed watcher still reads");
+                thread::sleep(Duration::from_millis(1));
+            }
         }
         assert!(own("exit 0").wait().unwrap().success());
         eprintln!("up");
