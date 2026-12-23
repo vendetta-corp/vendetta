@@ -522,8 +522,9 @@ span.row__delete {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.project__open > .project__sandbox {
-  min-width: 12px;
+/* But a sandbox that isn't running keeps its word: its host goes first, then the name is cut. */
+.project__open > .project__sandbox.is-stated {
+  min-width: min-content;
 }
 .state-counts {
   flex: none;

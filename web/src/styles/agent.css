@@ -95,8 +95,7 @@
   white-space: nowrap;
 }
 
-/* A project's sandbox: a box, and why it takes no input. */
-/* Short of room its host goes first, then its state: each wraps out of sight whole, the box stays. */
+/* A project's sandbox: a box, and why it takes no input. Short of room its host wraps out of sight. */
 .sandbox-mark {
   flex: none;
   display: inline-flex;
@@ -111,9 +110,11 @@
   line-height: 1.2;
   white-space: nowrap;
 }
-.sandbox-mark svg {
+.sandbox-mark__is {
   flex: none;
-  height: 1lh;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .sandbox-mark.is-down {
   color: var(--tone-alarm-ink);

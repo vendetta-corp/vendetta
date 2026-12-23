@@ -1,7 +1,7 @@
 // A chat's own marks, team tags, the sandbox's, and a project's.
 import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
-import { type AgentSandbox, type Avatar as ChatAvatar, type SandboxState, sandboxOnItsWay, sandboxWord } from "../../kit/models";
+import { type AgentSandbox, type Avatar as ChatAvatar, type SandboxState, sandboxWord } from "../../kit/models";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import { useApp } from "../../model/store";
@@ -100,14 +100,18 @@ export function WorkerGlyph({ icon, size = 12 }: { icon: string; size?: number }
 }
 
 /** A project's sandbox: a box, its state in a word when it is not running, and the host it is on, where that is not its
-    computer and nothing beneath (`named`) says so already. */
+    computer and nothing beneath (`named`) says so already. Only one out of reach or that can't run is an alarm: a
+    message starts a stopped one. */
 export function SandboxMark({ sandbox, named, className }: { sandbox: AgentSandbox; named?: boolean; className?: string }) {
   const word = sandboxWord(sandbox);
   const on = sandbox.host ? ` on ${sandbox.host}` : "";
+  const down = sandbox.state === "unreachable" || sandbox.state === "unavailable";
   return (
-    <span className={cx("sandbox-mark", word && !sandboxOnItsWay(sandbox) && "is-down", className)} title={`Sandbox ${sandbox.name}${on}: ${sandbox.reason ?? SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${on}${word ? `, ${word}` : ""}`} role="img">
-      <Container size={12} aria-hidden />
-      {word}
+    <span className={cx("sandbox-mark", word && "is-stated", down && "is-down", className)} title={`Sandbox ${sandbox.name}${on}: ${sandbox.reason ?? SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${on}${word ? `, ${word}` : ""}`} role="img">
+      <span className="sandbox-mark__is">
+        <Container size={12} aria-hidden />
+        {word}
+      </span>
       {sandbox.host && !named && (
         <span className="sandbox-mark__on">
           on <ComputerName name={sandbox.host} />

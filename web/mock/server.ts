@@ -780,6 +780,12 @@ const served = Bun.serve<J>({
         sandboxes[topic] = { name, state, ...(host ? { host } : {}), ...(reason ? { reason } : {}) };
         emit({ type: "topic", topic: topics[topic] });
       }
+      const group = groups.find((group) => group.sandbox?.name === name);
+      if (group) {
+        const { host } = group.sandbox;
+        group.sandbox = { name, state, ...(host ? { host } : {}), ...(reason ? { reason } : {}) };
+        emit({ type: "group", group });
+      }
       return new Response(changed.length ? "changed" : "no such sandbox");
     }
     const crowded = crowdedRoute(url);

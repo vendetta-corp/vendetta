@@ -345,7 +345,7 @@ test("clicking a project header opens it and expands its rows; clicking the open
   await waitFor(() => expect(groupRows("acme-art.shop").length).toBeGreaterThan(0));
 });
 
-test("a project header's badges and file-need label shrink before its name does", async () => {
+test("a project header's badges and file-need label shrink before its name does, but not the word of a sandbox that isn't running", async () => {
   const { readFileSync } = await import("node:fs");
   const style = document.createElement("style");
   style.textContent = readFileSync("src/styles/list.css", "utf8");
@@ -356,6 +356,11 @@ test("a project header's badges and file-need label shrink before its name does"
     const shrink = (selector: string) => parseFloat(getComputedStyle(header("garden").querySelector(selector)!).flexShrink);
     expect(shrink(".file-need")).toBeGreaterThan(shrink(".project__name"));
     expect(shrink(".project__sandbox")).toBeGreaterThan(shrink(".project__name"));
+    const box = (project: string) => header(project).querySelector(".project__sandbox")!;
+    expect(box("garden")).toHaveTextContent(/^stopped$/);
+    expect(getComputedStyle(box("garden")).minWidth).toBe("min-content");
+    expect(box("groceries")).toHaveTextContent(/^$/);
+    expect(getComputedStyle(box("groceries")).minWidth).toMatch(/^0(px)?$/);
   } finally {
     style.remove();
   }
