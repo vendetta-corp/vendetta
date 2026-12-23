@@ -218,6 +218,18 @@ def main():
                    and '--effort=high' not in c for c in commands), commands
         print('PASS an idle agent moves to another model and effort, shown at once and kept for restores')
 
+        # Refused at once: told as such, its effort not sent, and nothing saved.
+        refuse.touch()
+        refused = call('set_agent_choice', {'id': found['id'], 'model': 'haiku', 'effort': 'high'}, timeout=30)
+        assert refused.get('rejected') is True and refused['reason'] == 'refused' and refused['changed'] is False, refused
+        assert 'The fixture refuses haiku' in screen() and pair() == ('Sonnet', 'low'), f'{shown()}\n{screen()}'
+        assert not any('--model=haiku' in c or '--effort=high' in c for c in launches()), launches()
+        refuse.unlink()
+        # The one it runs on already is no refusal.
+        again = call('set_agent_choice', {'id': found['id'], 'model': 'sonnet'}, timeout=30)
+        assert again['changed'] is True and again['saved'] is True, f'{again}\n{screen()}'
+        print('PASS a switch refused at once is told as refused and never saved')
+
         # Slower than the worker waits: saved once Claude runs on it, never when it was refused.
         # A second one sent meanwhile and refused leaves the first's.
         refuse.touch()

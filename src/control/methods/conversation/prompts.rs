@@ -578,6 +578,7 @@ pub(super) fn set_agent_choice(
                             vendetta_agents::agents::interactive::inspect(&current, &start)
                                 .ok()
                                 .flatten();
+                        let at_once = submitted.prompt.is_none();
                         let under_way = match submitted.prompt {
                             Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
                                 (!queued).then_some(held)
@@ -590,9 +591,9 @@ pub(super) fn set_agent_choice(
                         }
                         // Sent already: a screen that cannot be read now is no
                         // failure of it.
-                        if inspection.is_some_and(|inspection| {
+                        if inspection.as_ref().is_some_and(|inspection| {
                             vendetta_agents::agents::dialogs::inspected(
-                                &inspection,
+                                inspection,
                                 &current,
                                 pane.as_ref(),
                                 &*control.terminals,
@@ -600,6 +601,17 @@ pub(super) fn set_agent_choice(
                             .is_ok_and(|open| open.is_some())
                         }) {
                             return reject(InputBlockReason::TerminalPrompt);
+                        }
+                        // Its effort is not sent then, and nothing is saved.
+                        if first
+                            && at_once
+                            && let Some(model) = &choice.model
+                            && vendetta_agents::agents::switches::refused(
+                                inspection.as_ref().and_then(|it| it.switch.as_ref()),
+                                model,
+                            )
+                        {
+                            return reject(InputBlockReason::Refused);
                         }
                     }
                     Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {

@@ -98,9 +98,33 @@ fn look(newest: Option<ModelSwitch>, command: &str) -> (Option<String>, bool) {
     }
 }
 
+/// Whether the switch to `model` its bridge ran at once is over with the agent
+/// on another: a hook of the owner's, or Claude itself, refused it. A bridge
+/// that tells of no switch says nothing.
+pub fn refused(newest: Option<&ModelSwitch>, model: &str) -> bool {
+    newest.is_some_and(|switch| !switch.running && switch.took.as_deref() != Some(model.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_over_with_another_model_was_refused() {
+        let refused = |running, took: Option<&str>| {
+            let switch = ModelSwitch {
+                id: "haiku's".into(),
+                running,
+                took: took.map(str::to_owned),
+            };
+            super::refused(Some(&switch), "haiku ")
+        };
+        assert!(refused(false, Some("opus")));
+        assert!(refused(false, None));
+        assert!(!refused(false, Some("haiku")));
+        assert!(!refused(true, Some("opus")));
+        assert!(!super::refused(None, "haiku"));
+    }
 
     #[test]
     fn what_took_is_saved_until_the_newest_switch_is_over() {

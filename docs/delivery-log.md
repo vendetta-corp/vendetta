@@ -106,6 +106,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_after_turn` | Send now found the message still waiting, but the running turn already took an earlier one: it goes when that turn ends; nothing was interrupted. |
 | `worker_busy` | Another key sequence is already being typed into the agent's pane. |
 | `worker_conversation_unknown` | The agent's terminal may show another conversation than the one listed. |
+| `worker_refused` | The agent refused the model it was asked to run on, and keeps its own. |
 
 ## Causes
 

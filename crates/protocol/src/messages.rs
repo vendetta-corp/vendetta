@@ -229,6 +229,8 @@ pub enum InputBlockReason {
     Busy,
     /// The agent's terminal may show another conversation than the one listed.
     ConversationUnknown,
+    /// The agent refused the model it was asked to run on, and keeps its own.
+    Refused,
 }
 
 impl InputBlockReason {
@@ -281,6 +283,9 @@ impl InputBlockReason {
             }
             Self::ConversationUnknown => {
                 "Its terminal may show another conversation than this one; look at the terminal, or try again in a moment."
+            }
+            Self::Refused => {
+                "The agent refused the change and keeps its model; its terminal says why."
             }
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."
