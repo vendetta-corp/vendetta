@@ -1341,6 +1341,87 @@ both! {
         assert!(!resumed.reset && resumed.messages.is_empty());
     }
 
+    fn a_cursor_a_newer_build_wrote_goes_on_where_it_was() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let fields = |cursor: &str| -> Value {
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap()
+        };
+        let encode = |cursor: Value| URL_SAFE_NO_PAD.encode(cursor.to_string());
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let mut write = |id: &str, stop: &str, content: Value| {
+            let record = claude_record(dir.path(), id, "assistant", stop, content);
+            writeln!(file, "{record}").unwrap();
+        };
+        let messages = |cursor: &str| {
+            read("claude", CLAUDE_SESSION, "c", Some(&path), Some(cursor)).unwrap()
+        };
+        let progress = |cursor: Option<&str>| {
+            let content = ProgressContent { tool_calls: true, ..Default::default() };
+            read_progress("claude", CLAUDE_SESSION, "c", Some(&path), cursor, false, content)
+                .unwrap()
+        };
+        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        let begun = progress(None);
+        write("one", "end_turn", json!([{"type":"text","text":"told"}]));
+        write("call", "tool_use", json!([{"type":"text","text":"on it"},
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]));
+        // In the middle of a turn, one reply told and one call open.
+        let read_to = fields(&messages(&base.cursor).cursor);
+        let shown_to = fields(&progress(Some(&begun.cursor)).cursor);
+        let newer = encode(json!({
+            "v": 2, "conversation": "c", "provider": "claude", "session_id": CLAUDE_SESSION,
+            "path_hash": read_to["path_hash"], "inode": read_to["inode"],
+            "offset": read_to["offset"], "anchor": read_to["anchor"], "place": 7,
+            "text_offset": 0, "line_hash": null, "later": {"any": 1}
+        }));
+        let newer_progress = encode(json!({
+            "v": 1, "conversation": "c", "provider": "claude", "session_id": CLAUDE_SESSION,
+            "path_hash": shown_to["path_hash"], "inode": shown_to["inode"],
+            "offset": shown_to["offset"], "anchor": shown_to["anchor"], "place": 7,
+            "baseline_end": shown_to["baseline_end"], "turn_id": shown_to["turn_id"],
+            "closed": false, "later": 1,
+            "calls": [{"id": "t1", "name": "Bash", "detail": "ls", "later": 1}]
+        }));
+        let same = progress(Some(&newer_progress));
+        assert!(!same.reset && same.text.is_empty());
+        assert_eq!(same.tools.len(), 1);
+        write("step", "tool_use", json!([{"type":"text","text":"half way"}]));
+        write("two", "end_turn", json!([{"type":"text","text":"done"}]));
+        let shown = progress(Some(&newer_progress));
+        assert!(!shown.reset && shown.text.contains("half way"), "{}", shown.text);
+        assert!(!shown.text.contains("on it"), "{}", shown.text);
+        // The next reply, and only it, which can be read again by its reference.
+        let next = messages(&newer);
+        assert!(!next.reset);
+        let texts: Vec<_> = next.messages.iter().map(|message| message.text.as_str()).collect();
+        assert_eq!(texts, ["done"]);
+        let reference = next.messages[0].final_reference.as_ref().unwrap();
+        assert_eq!(read_final(reference).unwrap(), "done");
+        // What this build writes itself is in its own form.
+        for cursor in [&next.cursor, &same.cursor, &shown.cursor] {
+            let written = fields(cursor);
+            assert_eq!(written["device"], read_to["device"]);
+            assert!(written.get("place").is_none() && written.get("later").is_none());
+        }
+        // A newer build's reference is of another form: its reply is gone.
+        let mut newer = serde_json::to_value(reference).unwrap();
+        for field in ["device", "inode"] {
+            newer.as_object_mut().unwrap().remove(field);
+        }
+        let gone = read_final(&serde_json::from_value(newer).unwrap()).unwrap_err();
+        assert!(gone.to_string().contains("identity changed"), "{gone:#}");
+        // One waiting for its transcript reads from the first input on.
+        let waiting = encode(json!({
+            "v": 2, "conversation": "c", "provider": "claude", "session_id": CLAUDE_SESSION,
+            "path_hash": 0, "inode": 0, "offset": 0, "anchor": 0, "text_offset": 0,
+            "line_hash": null, "awaiting_user_since_ms": 1
+        }));
+        let first = messages(&waiting);
+        assert!(!first.reset);
+        assert_eq!(first.messages.len(), 2);
+    }
+
     fn claude_large_history_is_incremental_and_reread_is_exact() {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());

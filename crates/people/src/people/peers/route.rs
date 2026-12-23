@@ -908,7 +908,7 @@ mod tests {
         let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
             "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
             "members": [mine, "junk"],
-            "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "sandbox": "groceries"}});
+            "final_reference": {"record_id": "r", "digest": "d", "sandbox": "groceries"}});
         wrap("georgi", &mut value);
         assert_eq!(
             peer_identity(value["conversation_key"].as_str().unwrap()),

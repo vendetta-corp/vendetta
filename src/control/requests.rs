@@ -26,12 +26,27 @@ const WAIT: Duration = Duration::from_secs(30);
 const MAX_ERROR: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Request {
     method: String,
     id: String,
     at_ms: i64,
+    #[serde(deserialize_with = "outcome")]
     outcome: Outcome,
+}
+
+/// One that a newer build wrote and this one does not know is uncertain:
+/// asked again, the command does not run. Such a build may keep an uncertain
+/// error's text alone, which here has to say that it is uncertain.
+fn outcome<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Outcome, D::Error> {
+    let kept = Value::deserialize(input)?;
+    let error = match serde_json::from_value(kept) {
+        Ok(Outcome::Uncertain { error }) if !error.to_lowercase().contains("uncertain") => {
+            format!("Its outcome is uncertain: {error}; check before trying again")
+        }
+        Ok(outcome) => return Ok(outcome),
+        Err(_) => "A newer Vendetta kept how this ended; here its outcome is uncertain, check before trying again".into(),
+    };
+    Ok(Outcome::Uncertain { error })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -388,6 +403,41 @@ mod tests {
             !vendetta_protocol_rt::uncertain(&error),
             "answered, not dropped"
         );
+    }
+
+    #[test]
+    fn what_a_newer_build_kept_is_read_and_none_of_it_runs_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let at_ms = now_ms();
+        let to = json!({"to": "sandbox:groceries:k", "history": true, "cwd": "/w"});
+        let kept = |id: &str, outcome: Value| {
+            json!({"person": "ana", "method": "send_message",
+            "id": id, "at_ms": at_ms, "outcome": outcome, "passed_on": to, "later": 1})
+        };
+        let requests = json!([
+            {"method": "send_message", "id": "mine", "at_ms": at_ms, "outcome": {"refused": {}}},
+            kept("done", json!({"done": {"result": {"submitted": true}}})),
+            kept("refused", json!({"refused": {}})),
+            kept("lost", json!({"uncertain": {"error": "The link ended"}})),
+            kept("running", json!("running")),
+            kept("later", json!("later")),
+        ]);
+        let file = directory.path().join(FILE);
+        vendetta_protocol_rt::write_private(&file, requests.to_string().as_bytes()).unwrap();
+        // Opened, and once more as this build saved it.
+        for _ in 0..2 {
+            let ledger = ledger(&directory);
+            assert_eq!(answer(&ledger, "done").unwrap(), json!({"submitted": true}));
+            for id in ["mine", "refused", "lost", "running", "later"] {
+                let error = answer(&ledger, id).unwrap_err();
+                assert!(uncertain(&error), "{id}: {error:#}");
+            }
+            let error = answer(&ledger, "lost").unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Its outcome is uncertain: The link ended; check before trying again"
+            );
+        }
     }
 
     #[test]

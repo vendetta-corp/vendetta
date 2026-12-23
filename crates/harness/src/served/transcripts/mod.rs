@@ -43,14 +43,17 @@ pub(crate) struct ReadResult {
     pub(crate) held_until_ms: Option<i64>,
 }
 
+/// Where a read goes on. One that a newer build wrote is read, not refused:
+/// what this build does not know is ignored, and a `device` it does not say, 0,
+/// is the one the transcript is on now.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Cursor {
     pub(super) v: u8,
     pub(super) conversation: String,
     pub(super) provider: String,
     pub(super) session_id: String,
     pub(super) path_hash: u64,
+    #[serde(default)]
     pub(super) device: u64,
     pub(super) inode: u64,
     pub(super) offset: u64,
@@ -393,9 +396,11 @@ pub(crate) fn read(
             && previous.offset == 0
         {
             previous.path_hash = identity.path_hash;
-            previous.device = identity.device;
             previous.inode = identity.inode;
             previous.anchor = anchor(&mut file, 0)?.context("Transcript changed while reading")?;
+        }
+        if previous.device == 0 {
+            previous.device = identity.device;
         }
         let mut positioned = previous.path_hash == identity.path_hash
             && previous.device == identity.device

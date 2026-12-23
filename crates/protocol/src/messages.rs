@@ -22,9 +22,10 @@ impl std::fmt::Debug for MessageImage {
     }
 }
 
-/// Durable identity only: never contains assistant text or image data.
+/// Durable identity only: never contains assistant text or image data. One
+/// that a newer build wrote loads, whatever else it says; its reply reads as
+/// gone where it names no `device` and `inode`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct FinalReference {
     pub provider: String,
     pub session_id: String,
@@ -33,7 +34,9 @@ pub struct FinalReference {
     pub record_id: String,
     pub digest: String,
     pub offset: u64,
+    #[serde(default, skip_serializing_if = "unsaid")]
     pub device: u64,
+    #[serde(default, skip_serializing_if = "unsaid")]
     pub inode: u64,
     /// The project sandbox whose transcript `path` is: the host reads it only
     /// through that sandbox, never opening `path` itself.
@@ -48,6 +51,11 @@ pub struct FinalReference {
     /// nothing here opens `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+}
+
+/// Passed on as it came, a reference stays the one its host gave.
+fn unsaid(number: &u64) -> bool {
+    *number == 0
 }
 
 impl FinalReference {
@@ -423,6 +431,20 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<FinalReference>(value).unwrap(),
             sandbox
+        );
+        // One a newer build wrote loads, and goes on as it came.
+        let mut newer = serde_json::json!({
+            "provider":"omp","session_id":"s","conversation":"c",
+            "path":"/tmp/transcript.jsonl","record_id":"r","digest":"0".repeat(64),
+            "offset":1,"sandbox":"groceries"
+        });
+        let read: FinalReference = serde_json::from_value(newer.clone()).unwrap();
+        read.validate().unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), newer);
+        newer["later"] = serde_json::json!({"any": 1});
+        assert_eq!(
+            serde_json::from_value::<FinalReference>(newer).unwrap(),
+            read
         );
         // Another worker's, as the coordinator marks it: read, never refused.
         let mut value = serde_json::to_value(reference()).unwrap();

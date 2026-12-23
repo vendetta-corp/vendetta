@@ -38,14 +38,15 @@ pub(crate) struct ProgressResult {
     pub(crate) path: Option<PathBuf>,
 }
 
+/// Read as a messages cursor is when a newer build wrote it.
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct ProgressCursor {
     v: u8,
     conversation: String,
     provider: String,
     session_id: String,
     path_hash: u64,
+    #[serde(default)]
     device: u64,
     inode: u64,
     offset: u64,
@@ -71,7 +72,6 @@ struct ProgressCursor {
 
 /// A tool call of the open turn awaiting its result.
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct PendingCall {
     id: String,
     #[serde(flatten)]
@@ -99,7 +99,7 @@ pub(crate) fn read_progress(
         !session_id.is_empty() && !conversation.is_empty(),
         "Exact progress identity required"
     );
-    let previous = supplied_cursor.map(decode_progress_cursor).transpose()?;
+    let mut previous = supplied_cursor.map(decode_progress_cursor).transpose()?;
     let path = provider
         .resolve(session_id, hint)?
         .context("Exact transcript is temporarily unavailable")?;
@@ -119,6 +119,9 @@ pub(crate) fn read_progress(
     let len = metadata.len();
     let path_hash = hash_bytes(path.as_os_str().as_bytes());
     let mut reset = false;
+    if let Some(cursor) = previous.as_mut().filter(|cursor| cursor.device == 0) {
+        cursor.device = metadata.dev();
+    }
     let previous = match previous {
         Some(mut cursor)
             if cursor.conversation == conversation

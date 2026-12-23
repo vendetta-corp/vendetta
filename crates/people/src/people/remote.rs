@@ -121,10 +121,8 @@ impl Wrapping {
                         other => self.wrap(name, other),
                     }
                 }
-                if map.contains_key("record_id")
-                    && map.contains_key("digest")
-                    && map.contains_key("inode")
-                {
+                // A final's reference, by the two fields that make it one.
+                if map.contains_key("record_id") && map.contains_key("digest") {
                     map.insert(self.marker.into(), json!(name));
                 }
             }
