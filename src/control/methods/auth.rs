@@ -211,14 +211,17 @@ impl Control {
         claimed: Option<&vendetta_agents::agents::prompts::Origin>,
         text: &str,
     ) -> Option<vendetta_agents::agents::relay::By> {
-        use vendetta_agents::agents::{prompts::OriginKind, relay::By};
-        if self
-            .sending_as
-            .as_ref()
-            .is_some_and(|origin| origin.kind == OriginKind::Group)
-        {
-            return vendetta_protocol::group_prompt::turn_of(text.lines().next()?)
-                .map(|turn| By::Group(turn.to_owned()));
+        use vendetta_agents::agents::{limit_resume, prompts::OriginKind, relay::By};
+        // Set by Vendetta's own code alone.
+        match self.sending_as.as_ref().map(|origin| origin.kind) {
+            Some(OriginKind::Group) => {
+                return vendetta_protocol::group_prompt::turn_of(text.lines().next()?)
+                    .map(|turn| By::Group(turn.to_owned()));
+            }
+            Some(OriginKind::Worker) if limit_resume::is_prompt(text) => {
+                return Some(By::Resume);
+            }
+            _ => {}
         }
         let origin = claimed?;
         let trusted = self.scheduler_caller()
@@ -230,13 +233,26 @@ impl Control {
             .flatten()
     }
 
-    /// Someone other than the relay prompted this agent: its turn is not
-    /// quiet, unless the prompt is `by` what started it.
+    /// This agent was prompted: its turn is not quiet, unless the prompt is
+    /// `by` what started it, or the relay's.
     pub(super) fn prompted(&self, id: &str, by: Option<&vendetta_agents::agents::relay::By>) {
+        use vendetta_agents::agents::relay;
+        let Ok((_, _, conversation, _)) = self.message_target(id) else {
+            return;
+        };
+        if self.relay {
+            relay::updated(&conversation);
+        } else {
+            relay::prompted(&conversation, by);
+        }
+    }
+
+    /// This agent took a command of Vendetta's that asks it nothing.
+    pub(super) fn commanded(&self, id: &str) {
         if !self.relay
             && let Ok((_, _, conversation, _)) = self.message_target(id)
         {
-            vendetta_agents::agents::relay::prompted(&conversation, by);
+            vendetta_agents::agents::relay::commanded(&conversation);
         }
     }
 

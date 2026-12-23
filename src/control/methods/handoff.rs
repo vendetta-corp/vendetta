@@ -367,7 +367,7 @@ impl Control {
                     if loud {
                         // The turn it starts is no quiet one, whatever the last
                         // was; the last one's reply is left as it was until then.
-                        vendetta_agents::agents::relay::end_quiet(&keyed);
+                        vendetta_agents::agents::relay::undo_quiet(&keyed);
                     }
                     return Ok(None);
                 }
@@ -390,7 +390,7 @@ impl Control {
         self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
-            vendetta_agents::agents::relay::end_quiet(&keyed);
+            vendetta_agents::agents::relay::undo_quiet(&keyed);
         }
         refused
     }

@@ -449,7 +449,7 @@ impl Control {
                 ..record(args, State::Sending)
             })?;
             if claimed == Claimed::New {
-                groups.quiet(&args.turn);
+                groups.latest(&args.turn);
             }
             Ok(Some(claimed))
         })?;
@@ -464,7 +464,7 @@ impl Control {
         let state = if answer.taken {
             State::Taken
         } else if answer.rejected {
-            relay::end_quiet(&ready.conversation);
+            relay::undo_group_quiet(&ready.conversation, &args.turn);
             State::Rejected
         } else {
             State::NotConfirmed
@@ -578,13 +578,15 @@ impl Control {
         let Some(agent) = self.running(&turn.conversation, &turn.process)? else {
             return Ok(true);
         };
-        let conversation = text(&agent, "conversation_key");
-        if !relay::runs_group_turn(conversation, &turn.id) {
-            return Ok(true);
-        }
-        // Its own background work goes on, as after any turn.
-        if agent["state"] == "running" && !agent["background"].is_object() {
-            self.call("interrupt_agent", json!({"id": agent["id"]}))?;
+        match relay::standing(text(&agent, "conversation_key"), &turn.id) {
+            relay::Standing::Over => return Ok(true),
+            // It ends by itself.
+            relay::Standing::Joined => {}
+            relay::Standing::Runs => {
+                if agent["state"] == "running" {
+                    self.call("interrupt_agent", json!({"id": agent["id"]}))?;
+                }
+            }
         }
         Ok(false)
     }
@@ -598,7 +600,7 @@ impl Control {
         let stopped = || -> Vec<Turn> {
             let groups = group_members::current();
             let mut turns: Vec<Turn> = groups.turns.clone();
-            turns.retain(|turn| turn.stopped && turn.quiet);
+            turns.retain(|turn| turn.stopped && turn.latest.is_some());
             turns
         };
         let mut watching = WATCHING
@@ -676,8 +678,7 @@ fn record(args: &GroupTurnStart, state: State) -> Turn {
         state,
         cursor: None,
         stopped: false,
-        quiet: false,
-        started_ms: None,
+        latest: None,
         answer: None,
     }
 }
@@ -728,7 +729,7 @@ pub(super) fn sent_again(prompt: &str) -> Result<()> {
         let known = groups.turn(turn).context("No record of this turn")?;
         ensure!(!known.stopped, "This turn was stopped");
         let conversation = known.conversation.clone();
-        groups.quiet(turn);
+        groups.latest(turn);
         Ok(conversation)
     })?;
     relay::begin_group_quiet(&conversation, now_ms_i64(), turn);
@@ -739,7 +740,7 @@ pub(super) fn sent_again(prompt: &str) -> Result<()> {
 fn over(id: &str) {
     let saved = group_members::update(|groups| {
         if let Some(turn) = groups.turn_mut(id) {
-            turn.quiet = false;
+            turn.latest = None;
         }
         Ok(())
     });
@@ -968,7 +969,7 @@ fn group_turn_stop(control: &mut Control, name: &str, arguments: Value) -> Resul
     })?;
     let over = match claimed {
         Claimed::New => true,
-        Claimed::Known(turn) if turn.state == State::Rejected || !turn.quiet => true,
+        Claimed::Known(turn) if turn.state == State::Rejected || turn.latest.is_none() => true,
         Claimed::Known(turn) => {
             let ended = turn.state != State::Sending && control.end_turn(&turn).unwrap_or(false);
             if ended {

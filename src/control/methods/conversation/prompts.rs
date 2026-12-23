@@ -655,7 +655,7 @@ pub(super) fn set_agent_choice(
             )?
             .ok();
         }
-        control.prompted(&id, None);
+        control.commanded(&id);
         return Ok(serde_json::to_value(ChoiceSet {
             id,
             changed: false,
@@ -734,7 +734,7 @@ fn chosen(
     choice: vendetta_agents::agents::harnesses::Choice,
     queued: bool,
 ) -> Result<Value> {
-    control.prompted(&id, None);
+    control.commanded(&id);
     // The change reached the agent: a launch that cannot be updated keeps
     // the agent's new model all the same, and says so.
     let saved = save_choice(control, &id, &choice)?;
