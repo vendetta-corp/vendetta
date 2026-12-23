@@ -172,7 +172,11 @@ function tabs(node: Node): Node {
   const panels = (node.children ?? []).filter(
     (child) => child.type === "containerDirective" && child.name === "tab",
   );
-  const labels = panels.map((panel, index) => takeLabel(panel) ?? panel.attributes?.label ?? `Tab ${index + 1}`);
+  const labels = panels.map((panel) => {
+    const label = takeLabel(panel) ?? panel.attributes?.label;
+    if (!label) throw new Error("a :::tab without a [label]");
+    return label;
+  });
   const buttons = labels
     .map(
       (label, index) =>
@@ -280,16 +284,17 @@ export function remarkVendetta() {
         // What a key sets stands under its type and default rather than in a fourth column.
         const settings = labels[0] === "Key" && labels[1] === "Type";
         parent.children[index] = el("div", { class: settings ? "vt-table vt-settings" : "vt-table" }, [node]);
-        return index;
+        return [SKIP, index];
       }
 
+      // What stands in their place is visited next, and only that: a tab gives its label once.
       if (node.type === "containerDirective" && node.name === "path") {
         parent.children[index] = path(node);
-        return index;
+        return [SKIP, index];
       }
       if (node.type === "containerDirective" && node.name === "tabs") {
         parent.children[index] = tabs(node);
-        return index;
+        return [SKIP, index];
       }
 
       if (node.type === "leafDirective" && (node.name === "clip" || node.name === "still")) {
