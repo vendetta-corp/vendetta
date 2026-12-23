@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+pub(super) fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
     harness
         .lock()
         .calls
@@ -12,14 +12,14 @@ fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
         .collect()
 }
 
-fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
+pub(super) fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
     let mut harness = harness.lock();
     harness.agents[0]["state"] = json!("approval");
-    harness.approval = Some(json!({"id": id, "tool": "Bash",
+    harness.approvals = vec![json!({"id": id, "tool": "Bash",
             "input": {"command": "rm -f /tmp/scratch/archive.zip", "description": "Remove the archive"},
             "full": {"command": "rm -f /tmp/scratch/archive.zip\nls /tmp/scratch",
                 "description": "Remove the archive"},
-            "whole": true, "reason": "rm can delete files"}));
+            "whole": true, "reason": "rm can delete files"})];
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
         assert_eq!(calls[0]["approval_id"], "a".repeat(32));
         assert!(harness.lock().refusals.is_empty());
         assert_eq!(calls[0]["allow"], allow);
-        assert!(router.state.topics[0].approval.is_none());
+        assert!(router.state.topics[0].approvals.is_empty());
         let menus = harness.lock().tracked.clone();
         assert_eq!(harness.lock().cleared_keyboards, menus);
         // The card says how it ended; no notice repeats it.
@@ -88,14 +88,82 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
 }
 
 #[test]
+fn each_open_approval_a_subagents_too_has_a_card_answered_on_its_own() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    // The main loop's, and two subagents'.
+    open_approval(&harness, &"a".repeat(32));
+    for (id, task) in [("b", "Clean up"), ("c", "Review")] {
+        let mut harness = harness.lock();
+        let mut open = harness.approvals[0].clone();
+        open["id"] = json!(id.repeat(32));
+        open["agent"] = json!(task);
+        harness.approvals.push(open);
+    }
+    router.tick().unwrap();
+    let cards: Vec<Value> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter(|sent| sent["approval"].is_object())
+        .cloned()
+        .collect();
+    let agents: Vec<Value> = cards
+        .iter()
+        .map(|card| card["approval"]["agent"].clone())
+        .collect();
+    assert_eq!(agents, [Value::Null, json!("Clean up"), json!("Review")]);
+    let messages: Vec<String> = harness
+        .lock()
+        .tracked
+        .iter()
+        .map(|(_, id)| id.clone())
+        .collect();
+    assert_eq!(messages.len(), 3);
+    // The second's Allow answers the second alone; the others keep theirs.
+    let press = |card: &Value, button: usize| {
+        let data = &card["reply_markup"]["inline_keyboard"][0][button]["callback_data"];
+        data.as_str().unwrap().to_owned()
+    };
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    click(&harness, 1, destination.clone(), &press(&cards[1], 0));
+    router.tick().unwrap();
+    let calls = approval_calls(&harness);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["approval_id"], "b".repeat(32));
+    use crate::app_wire::ApprovalDecision;
+    assert_eq!(
+        harness.lock().settled,
+        [(messages[1].clone(), ApprovalDecision::Allowed)]
+    );
+    assert_eq!(router.state.topics[0].approvals.len(), 2);
+    // The first closes in the terminal; the third is still answered.
+    harness.lock().approvals.remove(0);
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().settled[1],
+        (messages[0].clone(), ApprovalDecision::Closed)
+    );
+    click(&harness, 2, destination, &press(&cards[2], 1));
+    router.tick().unwrap();
+    let calls = approval_calls(&harness);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["approval_id"], "c".repeat(32));
+    assert_eq!(calls[1]["allow"], false);
+    assert!(router.state.topics[0].approvals.is_empty());
+    assert_eq!(harness.lock().tracked.len(), 3, "each shown once");
+}
+
+#[test]
 fn a_card_shows_every_argument_and_says_when_its_harness_left_some_out() {
     let (_directory, harness, mut router) = fixture("idle");
     harness.lock().approval_buttons = true;
     router.tick().unwrap();
     open_approval(&harness, &"a".repeat(32));
-    harness.lock().approval = Some(json!({"id": "a".repeat(32), "tool": "mail_send",
+    harness.lock().approvals = vec![json!({"id": "a".repeat(32), "tool": "mail_send",
             "input": {"description": "Send the summary", "to": "ana@example.com"},
-            "reason": null}));
+            "reason": null})];
     router.tick().unwrap();
     let menu = harness.lock().sent.last().unwrap().clone();
     let text = menu["text"].as_str().unwrap_or_default();
@@ -124,7 +192,7 @@ fn approval_buttons_go_when_the_dialog_closes_or_changes_and_a_refused_answer_sa
     assert_eq!(harness.lock().cleared_keyboards, first);
     assert_eq!(harness.lock().tracked.len(), 2);
     // Answered in the terminal: the buttons go, and nothing is sent.
-    harness.lock().approval = None;
+    harness.lock().approvals.clear();
     harness.lock().agents[0]["state"] = json!("running");
     router.tick().unwrap();
     assert_eq!(harness.lock().cleared_keyboards.len(), 2);
@@ -135,7 +203,7 @@ fn approval_buttons_go_when_the_dialog_closes_or_changes_and_a_refused_answer_sa
             .iter()
             .all(|(_, decision)| *decision == crate::app_wire::ApprovalDecision::Closed)
     );
-    assert!(router.state.topics[0].approval.is_none());
+    assert!(router.state.topics[0].approvals.is_empty());
     assert!(approval_calls(&harness).is_empty());
     // A press the agent refuses sends nothing else and says so.
     open_approval(&harness, &"c".repeat(32));
@@ -1640,7 +1708,7 @@ fn a_chat_whose_agent_cannot_be_read_never_holds_back_the_others_messages() {
     for (sequence, (key, process, destination)) in topics.into_iter().enumerate() {
         let mut update = rich_update(sequence as i64 + 1, destination);
         update.text = Some(format!("for {key}"));
-        router.hold_question_input(&update, &key, &process).unwrap();
+        assert!(router.hold_input(&update, &key, &process, "").unwrap());
     }
     for failing in ["live-a", "live-b"] {
         harness.lock().failing_reads = vec![failing.into()];
@@ -1882,7 +1950,7 @@ fn an_exited_agents_approval_is_answered_by_a_message() {
     }
     router.tick().unwrap();
     assert!(router.state.topics[0].closed);
-    assert!(router.state.topics[0].approval.is_none());
+    assert!(router.state.topics[0].approvals.is_empty());
     assert_eq!(
         harness.lock().unanswerable,
         [(
@@ -1936,4 +2004,110 @@ fn a_dialog_change_a_listing_read_outside_its_event_saw_still_shows() {
     router.tick().unwrap();
     router.tick().unwrap();
     assert_eq!(cards(&harness).len(), 2, "{:?}", sent_text(&harness));
+}
+
+/// Reopens the router as after a restart, the transport still showing
+/// (`Some(true)`), having lost (`Some(false)`), or not saying (`None`) what it sent.
+fn restarted(
+    directory: &TempDir,
+    harness: &Arc<Mutex<Harness>>,
+    router: Router,
+    shown: Option<bool>,
+) -> Router {
+    drop(router);
+    let sent: Vec<String> = harness
+        .lock()
+        .tracked
+        .iter()
+        .map(|(_, id)| id.clone())
+        .chain(["another".into()])
+        .collect();
+    harness.lock().shown = shown.map(|kept| sent.into_iter().filter(|_| kept).collect());
+    reopen(directory, harness)
+}
+
+#[test]
+fn an_open_approval_whose_card_a_restart_lost_is_shown_again_once_and_answered_there() {
+    for (shown, again) in [(None, false), (Some(false), true), (Some(true), false)] {
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        router.tick().unwrap();
+        let mut router = restarted(&directory, &harness, router, shown);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let cards = harness.lock().tracked.len();
+        assert_eq!(cards, if again { 2 } else { 1 }, "{shown:?}");
+        // No notice sends the owner to the terminal instead.
+        assert_eq!(router.state.topics[0].state, Some(AgentState::Approval));
+        assert!(!sends_to_the_terminal(&harness), "{shown:?}");
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "Allow once");
+        click(&harness, 1, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(approval_calls(&harness).len(), 1, "{shown:?}");
+        assert_eq!(approval_calls(&harness)[0]["allow"], true);
+    }
+}
+
+#[test]
+fn an_approval_that_closed_during_a_restart_gets_no_card() {
+    let (directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["state"] = json!("idle");
+        harness.approvals.clear();
+    }
+    let mut router = restarted(&directory, &harness, router, Some(false));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1);
+    assert!(router.state.topics[0].approvals.is_empty());
+}
+
+fn sends_to_the_terminal(harness: &Arc<Mutex<Harness>>) -> bool {
+    harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("approve only in its provider terminal"))
+    })
+}
+
+#[test]
+fn a_notice_of_what_an_agent_waits_on_that_a_restart_lost_is_told_again_once() {
+    for (shown, again) in [(None, false), (Some(false), true), (Some(true), false)] {
+        // An approval whose call cannot be read has a notice, no card.
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        harness.lock().agents[0]["state"] = json!("approval");
+        router.tick().unwrap();
+        assert!(sends_to_the_terminal(&harness));
+        let before = harness.lock().sent.len();
+        let mut router = restarted(&directory, &harness, router, shown);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().sent.len() - before,
+            usize::from(again),
+            "{shown:?}"
+        );
+
+        // A dialog only the terminal answers.
+        let (directory, harness, router) = told_dialog(&"d".repeat(32));
+        let before = harness.lock().sent.len();
+        let mut router = restarted(&directory, &harness, router, shown);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().sent.len() - before,
+            usize::from(again),
+            "{shown:?}"
+        );
+        assert!(router.state.topics[0].dialog.is_some());
+    }
 }

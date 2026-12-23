@@ -32,6 +32,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../integrations/hooks/answers.js"),
     ),
     (
+        "hooks/approvals.js",
+        include_str!("../integrations/hooks/approvals.js"),
+    ),
+    (
         "hooks/bridge.js",
         include_str!("../integrations/hooks/bridge.js"),
     ),
@@ -236,6 +240,20 @@ fn remove_observers(settings: &mut Value) -> Result<bool> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_file_of_the_mod_is_installed() {
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/hooks");
+        for file in fs::read_dir(hooks).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            // The install writes this one, naming its own program.
+            let known = name == "host.js"
+                || FILES
+                    .iter()
+                    .any(|(path, _)| *path == format!("hooks/{name}"));
+            assert!(known, "{name} is not in FILES");
+        }
+    }
 
     #[test]
     fn uninstall_takes_out_the_mod_and_its_observers_and_keeps_the_rest() {

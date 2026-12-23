@@ -3,7 +3,7 @@
 from a release, which never writes the config folder: an owned worker on an owned tmux
 server, real Claude Code against a synthetic loopback model with an owned CLAUDE_CONFIG_DIR
 and a dummy key. `start_master` starts it, its pane stays, it is listed as the Master, and it
-runs with the default prompt. (An owner's own prompt winning is
+runs with the default prompt and with the flags and variables of `[harnesses.claude]`. (An owner's own prompt winning is
 crates/harness's unit test.)"""
 import json
 import os
@@ -48,8 +48,8 @@ def main():
         socket = str(root / 'tmux.sock')
         config = root / 'worker.toml'
         config.write_text(owned_worker.tmux_table(socket)
-                          + f'[harnesses.claude]\nenv = {{ ANTHROPIC_BASE_URL = "{server.base_url}", '
-                            f'ANTHROPIC_API_KEY = "{KEY}" }}\n\n[master.start]\nharness = "claude"\n')
+                          + f'[harnesses.claude]\nargs = ["--verbose"]\nenv = {{ OWNED_MARK = "configured", ANTHROPIC_BASE_URL = "{server.base_url}", '
+                            f'ANTHROPIC_API_KEY = "{KEY}" }}\n\n[master.start]\nharness = "claude"\narguments = ["--debug"]\n')
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(TERM='xterm-256color', VENDETTA_CONFIG=str(config), CLAUDE_CONFIG_DIR=str(claude),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
@@ -76,6 +76,9 @@ def main():
                 assert kept.read_text() == (build.ROOT / 'integrations/master-prompt.md').read_text()
                 command = Path(f'/proc/{found["pid"]}/cmdline').read_bytes().split(b'\0')
                 assert str(kept).encode() in command, command
+                environment = Path(f'/proc/{found["pid"]}/environ').read_bytes().split(b'\0')
+                assert b'OWNED_MARK=configured' in environment, 'It lacks the variables of [harnesses.claude]'
+                assert command.index(b'--verbose') < command.index(b'--debug'), command
                 print('PASS with no master-prompt.md, the Claude Master starts on the default prompt')
         finally:
             tmux_end.kill_server(tmux, env)

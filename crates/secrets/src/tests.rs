@@ -182,7 +182,7 @@ impl Providers for Fixture {
             _ => Vec::new(),
         })
     }
-    fn save(&self, _: &str, args: &SaveArgs, _: &super::Asker, _: &AtomicBool) -> Result<Item> {
+    fn save(&self, _: &str, args: &SaveArgs, _: &super::Asker, _: &AtomicBool) -> Result<Saved> {
         assert!(!args.fields.is_empty());
         assert!(args.fields.values().all(|value| value.expose() == VALUE));
         if let Some(failure) = self.fails.lock().unwrap().take() {
@@ -196,9 +196,12 @@ impl Providers for Fixture {
             .unwrap()
             .saved
             .push((args.vault.clone(), args.title.clone()));
-        Ok(Item {
-            fields: args.fields.keys().cloned().collect(),
-            ..item("i-new", (&args.vault, "?"), &args.title)
+        Ok(Saved {
+            item: Item {
+                fields: args.fields.keys().cloned().collect(),
+                ..item("i-new", (&args.vault, "?"), &args.title)
+            },
+            note_missing: args.note.as_deref() == Some("lost"),
         })
     }
 }
@@ -1360,16 +1363,37 @@ fn two_surfaces_deciding_one_card_leave_one_outcome() {
 #[test]
 fn a_saves_reference_uses_the_id_where_its_title_repeats() {
     let setup = setup();
-    let (reference, item, _) = setup
+    let (reference, saved, _) = setup
         .secrets
         .save(&Who::Owner, save("Private", "Bank"), &stop())
         .unwrap();
-    assert_eq!(reference.to_string(), format!("test://Private/{}", item.id));
+    assert_eq!(
+        reference.to_string(),
+        format!("test://Private/{}", saved.item.id)
+    );
     let (reference, _, _) = setup
         .secrets
         .save(&Who::Owner, save("Private", "Fresh"), &stop())
         .unwrap();
     assert_eq!(reference.to_string(), "test://Private/Fresh");
+}
+
+#[test]
+fn a_save_that_lost_its_note_answers_so() {
+    let setup = setup();
+    let saved = |note: &str| {
+        let ask = serde_json::json!({"vault": "Private", "title": note, "note": note, "fields": {"password": VALUE}});
+        methods::serve_as(
+            &setup.secrets,
+            vendetta_protocol::secrets::SECRET_SAVE,
+            ask,
+            &Who::Owner,
+            &stop(),
+        )
+        .unwrap()
+    };
+    assert_eq!(saved("lost")["note_missing"], true);
+    assert!(saved("kept").get("note_missing").is_none());
 }
 
 #[test]
@@ -1910,7 +1934,7 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
         .unwrap()
         .request
         .unwrap();
-    // Confirmed in Settings: the agent's card holds.
+    // Confirmed by the owner: the agent's card holds.
     let hash = setup
         .secrets
         .policy_view()

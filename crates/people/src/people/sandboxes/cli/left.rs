@@ -47,7 +47,7 @@ pub(super) fn clone_holds(
     // Read as whose it is: the image built last may have another user.
     let user = match whose {
         Some(user) => user,
-        None => context.images_for(sandbox)?.runtime.image_user()?,
+        None => context.images_for(sandbox)?.image_user()?,
     };
     let image = Image { reference, user };
     clone::read(&runtime, sandbox, At::Image(&image), all)

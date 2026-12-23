@@ -130,8 +130,7 @@ extension MockSocket {
             }
             if let attachments = frame["attachments"].array, !attachments.isEmpty {
                 let blobs: [JSON] = attachments.enumerated().map { index, attachment in
-                    if let upload = attachment["upload"].string, let blob = Self.uploads.blob(upload, attachment) { return blob }
-                    return ["id": .string("b\(id)x\(index)"), "mime": attachment["mime"], "size": 1, "duration": attachment["duration"]]
+                    Self.blob(of: attachment, id: "b\(id)x\(index)")
                 }
                 let kind = attachments.first?["kind"].string
                 message["kind"] = attachments.count > 1
@@ -874,10 +873,13 @@ extension MockSocket {
             let held = (Self.olderHeld[frame["topic"].string ?? ""] ?? []).filter {
                 (UInt64($0["id"].string ?? "") ?? 0) < before
             }
-            push([
-                "type": "older_result", "request": frame["request"], "topic": frame["topic"], "before": frame["before"],
-                "messages": .array(Array(held.suffix(limit))), "more": .bool(held.count > limit),
-            ])
+            let answer = {
+                self.push([
+                    "type": "older_result", "request": frame["request"], "topic": frame["topic"], "before": frame["before"],
+                    "messages": .array(Array(held.suffix(limit))), "more": .bool(held.count > limit),
+                ])
+            }
+            if Self.holdsOlder { Self.olderWaiting.append(answer) } else { answer() }
         case "retry_history":
             // As the server: `retrying` at once, then the messages and no `history`, or `failed` again.
             let topic = frame["topic"].string ?? ""

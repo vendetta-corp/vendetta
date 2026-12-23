@@ -13,11 +13,11 @@ use std::{
     collections::HashSet,
     fs::File,
     io::{Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::{LastingChild, OwnedChild};
 
 /// How long moving a bundle may take.
 pub(super) const BUNDLE_TIME: Duration = Duration::from_secs(600);
@@ -91,51 +91,66 @@ impl<R: Read> Read for Said<R> {
     }
 }
 
-/// Runs `command` with these ends, killing its process group past `deadline`.
-/// With no `stdout`, all it prints is passed on as it comes: its progress.
+/// Runs `command` with these ends, ending it with all it started past
+/// `deadline`. Cut off with this process, a copy would leave half of what it
+/// makes: it goes on.
 pub(super) fn run(
     mut command: Command,
     stdin: Stdio,
-    stdout: Option<Stdio>,
+    stdout: Stdio,
     deadline: Duration,
     what: &str,
 ) -> Result<Ended> {
-    let (from, stderr) = std::io::pipe()?;
-    let told = stdout.is_none();
-    let stdout = match stdout {
-        Some(stdout) => stdout,
-        None => stderr.try_clone()?.into(),
-    };
-    let mut child = command
-        .stdin(stdin)
-        .stdout(stdout)
-        .stderr(stderr)
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("{what}: starting"))?;
+    command.stdin(stdin).stdout(stdout);
+    let said = listen(&mut command, false)?;
+    let child = LastingChild::spawn(&mut command);
     // It keeps the pipe's other end, and with it the end of what is read.
     drop(command);
-    let group = child.id() as libc::pid_t;
-    let said = vendetta_instance::spawn(move || {
+    let mut child = child.with_context(|| format!("{what}: starting"))?;
+    let ended = child.wait_until(Instant::now() + deadline)?;
+    drop(child);
+    ended_as(ended, said, what)
+}
+
+/// Runs `command`, passing on all it prints as it comes, its progress: of use
+/// only to this process, it ends with it however that ends, and past
+/// `deadline`.
+pub(super) fn run_told(mut command: Command, deadline: Duration, what: &str) -> Result<Ended> {
+    command.stdin(Stdio::null());
+    let said = listen(&mut command, true)?;
+    let child = OwnedChild::spawn(&mut command);
+    drop(command);
+    let mut child = child.with_context(|| format!("{what}: starting"))?;
+    let ended = child.wait_until(Instant::now() + deadline)?;
+    drop(child);
+    ended_as(ended, said, what)
+}
+
+/// The end of what `command` says to its stderr, read as it comes; with
+/// `told`, of its stdout too, and passed on.
+fn listen(command: &mut Command, told: bool) -> Result<std::thread::JoinHandle<String>> {
+    let (from, to) = std::io::pipe()?;
+    if told {
+        command.stdout(to.try_clone()?);
+    }
+    command.stderr(to);
+    Ok(vendetta_instance::spawn(move || {
         let mut said = Said {
             from,
             told,
             queries: Default::default(),
         };
         String::from_utf8_lossy(&vendetta_provision::tail(&mut said, 64 << 10)).into_owned()
-    });
-    let end = Instant::now() + deadline;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() > end {
-            // SAFETY: kill reads no memory; the group is the child's own.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-            let _ = child.wait();
-            bail!("{what} timed out");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    }))
+}
+
+fn ended_as(
+    ended: Option<std::process::ExitStatus>,
+    said: std::thread::JoinHandle<String>,
+    what: &str,
+) -> Result<Ended> {
+    let Some(status) = ended else {
+        bail!("{what} timed out");
     };
     Ok(Ended {
         code: status.code().unwrap_or(-1),
@@ -145,7 +160,7 @@ pub(super) fn run(
 
 /// [`run`], an error unless it ended well.
 fn checked(command: Command, stdin: Stdio, deadline: Duration, what: &str) -> Result<()> {
-    run(command, stdin, Some(Stdio::null()), deadline, what)?.checked(what)
+    run(command, stdin, Stdio::null(), deadline, what)?.checked(what)
 }
 
 /// Goes before each script that is sent something: puts its input, `$1` bytes,
@@ -469,12 +484,16 @@ pub fn fingerprint(sandbox: &Sandbox) -> String {
 /// itself, as it may be a mount and all there is to write; then puts what is
 /// in it in its place, and `$1`, what was copied, in its mark, last. So a copy
 /// cut off while it is sent or unpacked changes nothing, and one cut off later
-/// is no copy yet. A lock inside holds against an earlier one that runs on
+/// is no copy yet. Where every folder has that mark nothing is written: the
+/// sandbox itself knows, as one that started again may have lost the copy,
+/// whatever its runtime calls it. A lock inside holds against an earlier one that runs on
 /// with its connection gone. Root's copies are root's, whoever unpacked.
 const COPY_IN: &str = r#"PATH=/usr/bin:/bin
 umask 022
 exec 9</etc && flock 9 || exit 1
-m=$1 i=0; shift
+m=$1 i=0 there=1; shift
+for d; do [ "$(cat "$d/.vendetta-copied" 2>/dev/null)" = "$m" ] || there=; done
+[ -z "$there" ] || exit 0
 for d; do
   n=$d/.vendetta-copied.new o=$d/.vendetta-copied.old
   mkdir -p "$d" && rm -rf "$n" "$o" && mkdir "$n" "$o" \
@@ -499,12 +518,6 @@ for d; do
   rm -rf "$n" "$o" && echo "$m" > .vendetta-copied || exit 1
 done"#;
 
-/// Says `same` when each folder `$2`… holds the copy `$1` marks.
-const COPY_THERE: &str = r#"PATH=/usr/bin:/bin
-m=$1; shift
-for d; do [ "$(cat "$d/.vendetta-copied" 2>/dev/null)" = "$m" ] || exit 0; done
-echo same"#;
-
 /// One copy of a sandbox's folders at a time: its worker's link and a command
 /// starting it both copy.
 fn copying(sandbox: &Sandbox) -> Result<File> {
@@ -525,19 +538,10 @@ fn copying(sandbox: &Sandbox) -> Result<File> {
 }
 
 /// Copies the folders in, readable and unwritable by agents, replacing what
-/// was there, unless their copy `now` is there: the sandbox itself is asked, as
-/// one that started again may have lost it, whatever its runtime calls it.
+/// was there, unless their copy `now` is ([`COPY_IN`]).
 pub fn sync(runtime: &Runtime, sandbox: &Sandbox, now: &str) -> Result<()> {
     let _copying = copying(sandbox)?;
     let folders = copied(sandbox);
-    let mut look = vec!["/bin/sh", "-c", COPY_THERE, "sh", now];
-    look.extend(folders.iter().map(|(_, mount, _)| *mount));
-    let said = runtime
-        .exec(&sandbox.container, None, &look)?
-        .checked("Looking for the sandbox's files")?;
-    if said.trim() == "same" {
-        return Ok(());
-    }
     let stage = sandbox.directory.join(".copied");
     let _ = std::fs::remove_dir_all(&stage);
     let result = (|| {
@@ -712,10 +716,8 @@ mod tests {
             )
             .0
         };
-        let there = |mark: &str| inside(COPY_THERE, &[mark, &folders[0], &folders[1]], b"", 0).1;
         std::fs::create_dir(&one).unwrap();
         let folder = std::fs::metadata(&one).unwrap().ino();
-        assert_eq!(there("m1"), "");
         put("0/file", "a");
         put("0/dir/in", "b");
         put("0/.hidden", "c");
@@ -736,7 +738,13 @@ mod tests {
         assert_eq!(holds(&two), [".vendetta-copied=m1\n", "run.sh=e"]);
         let mode = std::fs::metadata(two.join("run.sh")).unwrap().mode();
         assert_eq!(mode & 0o777, 0o755);
-        assert_eq!((there("m1"), there("m2")), ("same".into(), String::new()));
+        // The copy that is there is left as it is, until a folder lost it.
+        std::fs::write(one.join("file"), "kept").unwrap();
+        assert!(copy("m1", &first, first.len()));
+        assert_eq!(std::fs::read(one.join("file")).unwrap(), b"kept");
+        std::fs::remove_file(two.join(".vendetta-copied")).unwrap();
+        assert!(copy("m1", &first, first.len()));
+        assert_eq!(holds(&one), whole);
         // A file for a folder, a folder for a file, and files that go.
         std::fs::remove_dir_all(&stage).unwrap();
         put("0/file/in", "f");
@@ -749,7 +757,6 @@ mod tests {
         std::fs::create_dir_all(one.join(".vendetta-copied.new/half")).unwrap();
         std::fs::create_dir_all(one.join(".vendetta-copied.old/dir")).unwrap();
         std::fs::remove_file(one.join(".vendetta-copied")).unwrap();
-        assert_eq!(there("m1"), "");
         assert!(copy("m2", &second, second.len()));
         assert_eq!(holds(&one), [".vendetta-copied=m2\n", "dir=g", "file/in=f"]);
         assert_eq!(holds(&two), [".vendetta-copied=m2\n"]);

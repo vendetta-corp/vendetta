@@ -6,7 +6,8 @@ use crate::{manifest, scaffold};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
+use vendetta_protocol::rpc::plugins::COMMAND_ANSWER_TIME;
 use vendetta_protocol_rt::Client;
 
 #[derive(Parser)]
@@ -254,7 +255,7 @@ fn call(client: &Client, action: &str, args: Value) -> Result<Value> {
         .call_timeout(
             "plugin_call",
             json!({"plugin": "apps", "action": action, "args": args}),
-            Duration::from_secs(40),
+            COMMAND_ANSWER_TIME,
         )
         .map_err(|error| {
             if format!("{error:#}").contains("plugin") && format!("{error:#}").contains("apps") {

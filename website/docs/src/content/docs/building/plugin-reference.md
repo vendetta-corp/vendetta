@@ -397,7 +397,7 @@ live_keys = false
 harness = false
 # lease = "forges"
 services = []                       # services it serves
-slots = []                          # nav, chat_menu, settings, connections, new_project, people
+slots = []                          # nav, chat_menu, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
 shared = []                         # keys a coordinator may share: "theme", "sync.every"
 
@@ -429,7 +429,11 @@ as it is. Unknown keys are refused, as is a `config` key the core reads.
 List preferences only. Never shareable, whatever it lists: `command` and the core's keys,
 any key whose name holds `path`, `file`, `dir`, `device`, `monitor`, or `socket`,
 `executable`, `binary`, and `vault`; such a manifest is refused. A credential is shared only
-as a `pass://` reference. A worker keeps the shared keys of a plugin installed there.
+as a `pass://` reference. A worker keeps the shared keys of a plugin installed there, and
+checks no value: Vendetta doesn't know your plugin's rules. A Rust plugin that reads its table
+with `vendetta_plugin_rt::checked_table`, giving it those rules, runs without a shared value
+they refuse and logs it. Any other should fall back to its default for a value it can't take,
+since one shared value reaches every worker.
 
 `examples/plugins/alert-log` is a small one: the plugin of
 [Write one](#write-one) with its manifest.
@@ -464,7 +468,9 @@ add an entry to
 - Mark each setting a coordinator may share `#[schemars(extend("x-shared" = true))]`:
   preferences, never what names this host's programs, files, devices, or sockets (the
   never-list above fails its `settings_schema_is_current`). `python3 tests/config_docs.py --write`
-  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`.
+  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`. Read the table with
+  the plugin's own rules in the loader (`checked_table`, `load_config`'s `check`, or the chat
+  router's `validate`), so a shared value that breaks one is left out instead of stopping it.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
@@ -536,7 +542,7 @@ the echo harness (`crates/harness/examples/harness-echo.rs`) is the smallest.
    on `crates/harness`.
 2. `impl Plugin for Name`: `declaration()` says what it is (id, name, icon and its logo
    from the crate's `logo/*.svg`, capabilities, the rules that tell its processes apart,
-   efforts); then only the methods its capabilities promise: launch and resume
+   efforts, and the one-letter names of its model and effort flags); then only the methods its capabilities promise: launch and resume
    arguments, and for transcripts the record methods and `usage()`.
 3. `main` calls `vendetta_harness::run(&Name)`: it serves the socket, declares the
    harness, keeps its heartbeat, exits on a panic, and answers `hook`, `install`, and
@@ -623,7 +629,8 @@ prints one JSON answer on stdout, then exits:
 {"error":"Starting failed: no such container"}
 ```
 
-It finishes within `deadline_ms`; past it, the core kills its process group. Its stderr
+It finishes within `deadline_ms`; past it, the core kills it and every process that
+descends from it, whatever its process group; a daemon that detached stays. Its stderr
 goes to the caller's. Nothing is retried.
 
 | Method | Params | Answer |
@@ -721,9 +728,9 @@ It has to do these itself:
 - **Copied folders.** Mount each of `spec.copied`, empty when the container starts, where agents can
   read it and not write it. `exec` and `exec_command` as `root` write there and do nothing else: run them as
   root, or as the image's user in a second container of the same image that mounts these folders writable. They
-  need the image's programs, a writable `/tmp`, and stdin. The core looks in the sandbox for the copy
-  each time its link starts, and copies again when it is gone or the files changed. It replaces what is in a folder, never the
-  folder, so a folder may be a mount of its own.
+  need the image's programs, a writable `/tmp`, and stdin. The core sends
+  the files at each start and each time its link starts, and writes them only where the copy is gone or they
+  changed. It replaces what is in a folder, never the folder, so a folder may be a mount of its own.
 - **Volumes are the image's user's.** When `create` returns, `spec.user` can write each volume and all that is in it.
   A runtime with root gives them to it there. One without makes them so in `volume_create`, keeps that
   `user`, and answers it from `volume`: the core refuses an image with another user before it takes the old container down.
@@ -767,8 +774,8 @@ worker's `config.toml`, written inside before its first start), and `enroll`: `u
 `code`, `worker_name`, and `tags`, which the host's first boot passes to `vendetta
 coordinator join` and then deletes. The code is single use; it goes on a disk only the VM
 reads, never in an argv, an environment, or a log. `host_loopback` is true only when that
-coordinator listens on this machine's loopback: the VM's default gateway then reaches
-this machine's loopback; otherwise, as for every sandbox, nothing on it does. Each call carries `[vms]` as
+coordinator listens on this machine's loopback: the VM then reaches this machine's
+loopback at `169.254.86.1`; otherwise, as for every sandbox, nowhere. Each call carries `[vms]` as
 `settings`. A host's image is otherwise handled through the same program's sandbox calls
 (`image`, `image_tag`, `pull_command`, `image_remove`): only its build differs.
 

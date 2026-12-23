@@ -261,12 +261,20 @@ pub struct Harness {
     pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
+    /// `delete_history` fails, once its caller's state file shows the intent handed over.
+    pub fail_history_deletion: Option<PathBuf>,
+    /// `list_history` fails after this many answers.
+    pub history_answers: Option<usize>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// How `process_gone` says each process was ended, by its key.
+    pub ended: HashMap<String, &'static str>,
     /// Linked to a coordinator, as `coordinator_status` answers.
     pub linked: bool,
     /// This endpoint's worker id in its fleet, as `coordinator_status` answers.
     pub fleet_id: Option<String>,
+    /// `coordinator_status` fails.
+    pub fail_fleet: bool,
     /// `list_workers`' answer, where the coordinator answers it; refused if none.
     pub workers: Option<Value>,
     pub documents: HashMap<String, Vec<u8>>,
@@ -352,7 +360,7 @@ pub struct Harness {
     /// The worker's answer to `cancel_prompt`; it cancels when none.
     pub cancel_reply: Option<Value>,
     /// The permission dialog open in the agent, as its bridge reads it.
-    pub approval: Option<Value>,
+    pub approvals: Vec<Value>,
     /// The answer's receipt; else accepted for the open dialog.
     pub approval_receipt: Option<Value>,
     /// The agents, by id, whose terminal cannot be read: what is open there

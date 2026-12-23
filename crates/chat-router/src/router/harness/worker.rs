@@ -338,17 +338,45 @@ pub fn open_with(
                 "reason":if harness.idle_eligible { "safely idle" } else { "unsupported or unsafe" },
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
-            "list_history" => Ok(json!({"entries":harness.history})),
+            "list_history" => {
+                if let Some(left) = &mut harness.history_answers {
+                    ensure!(*left > 0, "History is busy");
+                    *left -= 1;
+                }
+                // In a fleet a worker finds only the conversation asked for, by
+                // the key it has here: its own plainly, another's wrapped.
+                let mut entries = harness.history.clone();
+                if harness.fleet_id.is_some()
+                    && let Some(key) = args["conversation_key"].as_str()
+                {
+                    entries.retain(|entry| entry["conversation_key"] == key);
+                }
+                Ok(json!({"entries":entries}))
+            }
             "list_workers" => harness
                 .workers
                 .clone()
                 .context("Unknown method list_workers: this is a worker"),
-            "coordinator_status" => Ok(json!({
-                "state": if harness.linked { "linked" } else { "unreachable" },
-                "worker_id": harness.fleet_id,
-            })),
+            "coordinator_status" => {
+                ensure!(!harness.fail_fleet, "The worker is busy");
+                Ok(json!({
+                    "state": if harness.linked { "linked" } else { "unreachable" },
+                    "worker_id": harness.fleet_id,
+                }))
+            }
             "process_gone" => {
-                Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
+                // Another fleet worker's process is that worker's to judge.
+                let key = args["process_key"].as_str().unwrap_or_default();
+                let elsewhere = vendetta_protocol::worker_identity(key)
+                    .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
+                let mut gone = json!({
+                    "gone": harness.gone.0 && !elsewhere,
+                    "project_removed": harness.gone.1 && !elsewhere,
+                });
+                if let Some(ended) = harness.ended.get(key) {
+                    gone["ended"] = json!(ended);
+                }
+                Ok(gone)
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");
@@ -360,6 +388,12 @@ pub fn open_with(
                 Ok(json!({"plan": {"conversation_key": entry["conversation_key"]}}))
             }
             "delete_history" => {
+                if let Some(path) = &harness.fail_history_deletion {
+                    let state: State = on_disk(path)?;
+                    assert!(state.topics[0].pending.is_none() && state.update.is_some());
+                    harness.lifecycle.push("deletion failed");
+                    anyhow::bail!("Deletion journal is full");
+                }
                 harness.lifecycle.push("conversation deleted");
                 let key = args["plan"]["conversation_key"].clone();
                 harness
@@ -518,24 +552,25 @@ pub fn open_with(
                 Ok(json!({"id":id,"answered":true}))
             }
             "read_agent_approval" => {
-                Ok(json!({"id":args["id"],"approval":harness.approval.clone()}))
+                Ok(json!({"id":args["id"],"approvals":harness.approvals.clone()}))
             }
             "answer_agent_approval" => {
                 if let Some(receipt) = &harness.approval_receipt {
                     return Ok(receipt.clone());
                 }
                 let id = args["id"].as_str().unwrap();
-                if harness
-                    .approval
-                    .as_ref()
-                    .is_none_or(|open| open["id"] != args["approval_id"])
-                {
+                let open = harness.approvals.len();
+                harness
+                    .approvals
+                    .retain(|open| open["id"] != args["approval_id"]);
+                if harness.approvals.len() == open {
                     return Ok(json!({"id":id,"answered":false,"rejected":true}));
                 }
-                harness.approval = None;
-                for agent in &mut harness.agents {
-                    if agent["id"] == id {
-                        agent["state"] = json!("running");
+                if harness.approvals.is_empty() {
+                    for agent in &mut harness.agents {
+                        if agent["id"] == id {
+                            agent["state"] = json!("running");
+                        }
                     }
                 }
                 Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))

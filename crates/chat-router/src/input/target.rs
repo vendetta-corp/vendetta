@@ -127,6 +127,25 @@ impl Router {
                     .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
                 && (update.voice.is_none() || self.transcriber.is_some())
             {
+                // The Master's own restart brings it back: starting one competes.
+                let master = self.state.topics.iter().position(|topic| {
+                    self.last_master.as_ref() == Some(&topic.conversation_key) && !topic.deleted
+                });
+                if let Some(index) = master
+                    && self.restarting(index)
+                {
+                    if !self.holds_behind_approval(index, update) {
+                        return done(self.rejected_input(
+                            update,
+                            Refusal::NoMaster,
+                            "The Master is restarting. Nothing was sent; send it again shortly.",
+                        ));
+                    }
+                    let topic = &self.state.topics[index];
+                    let (key, process) =
+                        (topic.conversation_key.clone(), topic.process_key.clone());
+                    return done(self.hold_for_exit(update, &key, &process));
+                }
                 match self.start_root_master() {
                     Ok(master) => master.conversation_key,
                     Err(error) => return done(self.rejected_input(
@@ -167,7 +186,7 @@ impl Router {
         else {
             return done(self.rejected_input(update, Refusal::NotReady, "The selected agent topic is not ready yet. Nothing was sent; retry after it appears."));
         };
-        if self.local_deletions.contains(&key) {
+        if self.deletion_asked(index) {
             return done(self.rejected_input(update, Refusal::Deleting, "This conversation has an explicit local deletion request. Routing is blocked; inspect its durable deletion receipt."));
         }
         if recovery::quarantined_create(&self.state.topics[index]) {
@@ -208,6 +227,16 @@ impl Router {
                 .marks
                 .as_ref()
                 .is_some_and(|pending| pending.heard.is_some());
+        if matches!(
+            self.state.topics[index].pending,
+            Some(Pending::Terminate { sequence, .. }) if sequence != update.sequence
+        ) && initial.is_none()
+        {
+            // Held, a reset would go as a prompt.
+            let ordinary = ordinary_prompt && !commands::new_command(text);
+            let restores = self.restores(index, ordinary, queued && !root);
+            return done(self.input_while_exiting(update, index, restores));
+        }
         if matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
             && let Some(refusal) = self
                 .harnesses()
@@ -259,7 +288,8 @@ impl Router {
                     && matches!(
                         self.state.topics[index].pending,
                         Some(Pending::Input { .. })
-                    )))))
+                    ))
+                    || self.resume_held(index))))
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {
             return done(self.rejected_input(update, Refusal::Blocked, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery."));
@@ -295,6 +325,10 @@ impl Router {
                     self.target(&key, false)
                 };
                 let agent = self.input_preflight(update, agent)?;
+                if waiting::stopping(&agent) {
+                    let restores = self.restores(index, false, false);
+                    return done(self.input_while_stopping(update, &agent, restores));
+                }
                 return done(self.reset_conversation(index, update, &agent, text));
             }
         }
@@ -305,38 +339,30 @@ impl Router {
             return done(self.confirm_delete(index, update.sequence));
         }
         if command == Some("/stop") && self.transport.capabilities().owner_chat {
-            // An approval lets no stop end the agent, but one drops what waits.
-            if self.transport.capabilities().stop_guards_state
-                && self.held_prompts.contains_key(&key)
-                && self
-                    .target(&key, false)
-                    .is_ok_and(|agent| agent.state == AgentState::Approval)
-                && let Some(dropped) = self.drop_held(&key)?
-            {
-                return done(self.notice(
-                    &update.destination,
-                    &format!("The agent waits on an approval, so it was not ended. {dropped}"),
-                ));
-            }
             let ended = self.terminate_topic(index, update.sequence, true)?;
-            let exited = matches!(ended, reset::Terminated::Exited { .. });
-            let (said, continues) = match ended {
+            let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
-                reset::Terminated::Exited { continues } => (
-                    "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it.",
-                    continues,
-                ),
-                reset::Terminated::Stopping { continues } => (
-                    "The agent was told to stop and is still stopping; it is not told again. The conversation and topic are preserved, and this chat is paused for up to 15 minutes.",
-                    continues,
-                ),
+                reset::Terminated::Exited { continues } => (None, continues),
+                reset::Terminated::Stopping { continues } => {
+                    let then = if root || !self.state.topics[index].session_known {
+                        "Messages sent here before it has exited are refused."
+                    } else {
+                        "The conversation and topic are preserved. Messages sent here meanwhile wait, and restore it once it has exited."
+                    };
+                    let said = format!(
+                        "The agent was told to stop and is still stopping; it is not told again. {then}"
+                    );
+                    (Some(said), continues)
+                }
             };
-            let dropped = self.drop_held(&key)?;
+            let dropped = self.drop_waiting(&key)?;
             // Archived before anything is said: a notice left uncertain holds
-            // the topic back.
-            if exited {
-                self.archive(index)?;
-            }
+            // the topic back. What it could not do now keeps no notice from the
+            // chat: every tick archives it again, and says what is in its way.
+            let said = stopping.unwrap_or_else(|| {
+                let _ = self.archive(index);
+                format!("Agent exit confirmed. {}", self.preserved(index))
+            });
             if let Some(dropped) = dropped {
                 self.notice(&update.destination, &dropped)?;
             }

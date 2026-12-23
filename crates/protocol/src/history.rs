@@ -223,9 +223,19 @@ impl Entry {
 
     /// The worker this conversation runs on, when it is another's.
     pub fn worker(&self) -> Option<&str> {
-        self.server
-            .strip_prefix(WORKER_SERVER)
-            .filter(|id| crate::rpc::coordinator::valid_worker_id(id))
+        self.on_worker().map(|(id, _)| id)
+    }
+
+    /// The other worker it runs on, and that worker's sandbox it runs in.
+    fn on_worker(&self) -> Option<(&str, Option<&str>)> {
+        let server = self.server.strip_prefix(WORKER_SERVER)?;
+        let (id, sandbox) = match server.split_once('/') {
+            Some((id, sandbox)) => (id, Some(sandbox.strip_prefix(SANDBOX_SERVER)?)),
+            None => (server, None),
+        };
+        (crate::rpc::coordinator::valid_worker_id(id)
+            && sandbox.is_none_or(crate::valid_sandbox_name))
+        .then_some((id, sandbox))
     }
 
     /// Whether it ran in a sandbox or on another worker: its process and
@@ -235,10 +245,17 @@ impl Entry {
     }
 
     fn in_sandbox(&self, key: String) -> String {
-        match (self.sandbox(), self.worker()) {
-            (Some(name), _) => crate::sandbox_key(name, &key).unwrap_or(key),
-            (None, Some(id)) => crate::worker_key(id, &key).unwrap_or(key),
-            (None, None) => key,
+        let (worker, sandbox) = match self.on_worker() {
+            Some((id, sandbox)) => (Some(id), sandbox),
+            None => (None, self.sandbox()),
+        };
+        let key = match sandbox {
+            Some(name) => crate::sandbox_key(name, &key).unwrap_or(key),
+            None => key,
+        };
+        match worker {
+            Some(id) => crate::worker_key(id, &key).unwrap_or(key),
+            None => key,
         }
     }
 }

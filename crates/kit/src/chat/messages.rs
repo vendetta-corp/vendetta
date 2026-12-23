@@ -47,7 +47,9 @@ pub struct Asking {
     pub message: Option<String>,
     /// What it asks, in one line.
     pub text: Option<String>,
-    /// Whether that line is all of it (`chat_row::says_all`): an approval may be allowed beside it
+    /// The same as a list's row says it (`chat_row::asks_in_row`).
+    pub row: Option<String>,
+    /// Whether `text` is all of it (`chat_row::says_all`): an approval may be allowed beside it
     /// alone.
     pub whole: bool,
 }
@@ -108,42 +110,63 @@ impl Chat {
     }
 
     /// What a chat waits on the owner for while its agent is in `state`: its newest open
-    /// question or permission dialog. The words beside a chat and the buttons on its card
-    /// both come from here, so a button answers only what stands above it. None in a state
-    /// that asks nothing.
+    /// question, or the permission dialog open longest, so another that opens never takes its
+    /// place under a finger, with how many are open. The words beside a chat and the buttons
+    /// on its card both come from here, so a button answers only what stands above it. None in
+    /// a state that asks nothing.
     pub fn asking(&self, topic: Option<&str>, state: AgentState) -> Option<Asking> {
         let newest = |open: fn(&Message) -> bool| {
             let list = self.list(&key(topic));
             list.iter().rev().find(|message| open(message))
         };
         let shared = topic.and_then(|topic| self.state.topics.get(topic)?.linked());
-        let of = |message: &Message, text| Asking {
+        let of = |message: &Message, text: Option<String>, row| Asking {
             message: crate::question::takes_answer(message, shared).then(|| message.id.clone()),
             text,
+            row,
             whole: message
                 .approval
                 .as_ref()
                 .is_none_or(crate::chat_row::says_all),
         };
         match state {
-            AgentState::Approval => Some(match newest(Message::is_open_approval) {
-                Some(held) => of(held, held.approval.as_ref().and_then(crate::chat_row::asks)),
-                // One only its terminal answers says what it holds, where its card does; the
-                // chat's last words don't.
-                None => Asking {
-                    message: None,
-                    text: newest(Message::is_terminal_approval)
-                        .and_then(|told| told.approval.as_ref().and_then(crate::chat_row::asks)),
-                    whole: false,
-                },
-            }),
+            AgentState::Approval => {
+                let list = self.list(&key(topic));
+                let open = |m: &&Message| m.is_open_approval() || m.is_terminal_approval();
+                let waiting = list.iter().filter(open).count();
+                let text = |m: &Message| {
+                    let asks = crate::chat_row::asks(m.approval.as_ref()?)?;
+                    Some(crate::chat_row::among(waiting, asks))
+                };
+                let row = |m: &Message| crate::chat_row::asks_in_row(m.approval.as_ref()?, waiting);
+                let here = list.iter().filter(|m| m.is_open_approval());
+                let takes = |m: &&Message| crate::question::takes_answer(m, shared);
+                Some(match here.clone().find(takes).or(here.clone().next()) {
+                    Some(held) => of(held, text(held), row(held)),
+                    // One only its terminal answers says what it holds, where its card does;
+                    // the chat's last words don't.
+                    None => Asking {
+                        message: None,
+                        text: list.iter().find(open).and_then(text),
+                        row: list.iter().find(open).and_then(row),
+                        whole: false,
+                    },
+                })
+            }
             AgentState::Question => Some(match newest(Message::is_open_question) {
-                Some(asked) => of(asked, Some(asked.row_preview(state))),
-                None => Asking {
-                    message: None,
-                    text: self.row_preview(topic, state),
-                    whole: false,
-                },
+                Some(asked) => {
+                    let text = asked.row_preview(state);
+                    of(asked, Some(text.clone()), Some(text))
+                }
+                None => {
+                    let text = self.row_preview(topic, state);
+                    Asking {
+                        message: None,
+                        row: text.clone(),
+                        text,
+                        whole: false,
+                    }
+                }
             }),
             _ => None,
         }
@@ -617,9 +640,15 @@ impl Chat {
         }
     }
 
-    /// One saved chat's messages; false when they cannot be read.
+    /// One saved chat's messages, after `load_meta`; false when it has none. What cannot be read
+    /// is the server's to send again: a resumed connection sends only what is new, so the chat
+    /// is one with older messages, asked for once it opens.
     pub fn load_chat(&mut self, k: &str, json: &str) -> bool {
         match serde_json::from_str::<Vec<Message>>(json) {
+            Err(_) => {
+                self.state.older.insert(k.to_owned());
+                false
+            }
             Ok(mut list) if !list.is_empty() => {
                 list.retain(|message| !message.is_hidden());
                 list.iter_mut().for_each(Message::take_marks);

@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -52,9 +52,10 @@ move one. A project's header shows how many live agents it has, those that need 
 its `vendetta.toml` needs; folded, also how many work. Click or tap it to open the project and its
 rows, and again to fold them; its chevron folds and unfolds without opening. On the iPhone the heading
 also has buttons for its tasks, its schedules, and a new agent (+), and a ··· menu for the rest. A project stays listed
-once all its chats are gone; open it to see its history and start a new agent there. A manager's team
-folds under it: on the iPhone tap the chevron at the end of the manager's row, after its team's words
-("1 needs you"), on the web the one under its state. A member of several managers shows beneath each.
+once all its chats are gone; open it to see its history and start a new agent there. A manager's
+team folds under it: on the iPhone tap the chevron at the end of the manager's row, after its team's
+words ("1 needs you"), on the web the one under its state. A search opens folded teams. A member of
+several managers shows beneath each.
 
 Pin or unpin a project or a chat from its menu; pins are the same on every device and in the
 chooser. **Edit pins**, in the web client's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
@@ -184,7 +185,8 @@ included) and Vendetta's.
 Videos and files over 20 MB upload first, up to 256 MB each, with progress, × to stop, and
 **Send again** to go on. On iPhone, Vendetta is in the share sheet: share photos, videos,
 files (up to ten), a link, or text to the Master, a recent chat, or a **New agent** in a
-project.
+project. A share for a new agent joins the form you have open; what one message has no room
+for opens a form of its own after it, and nothing shared goes until you start or cancel.
 
 ## Questions and approvals
 
@@ -200,11 +202,12 @@ A Claude Code or omp agent's permission dialog shows as a card with the whole ca
 command or edit, the file, every other argument, and why it asks, with **Allow once** and
 **Deny**. Allowed, the call runs once; denied, it is refused. A call too long to show whole
 says so, and allowing it asks first. Outside the chat **Allow** stands only beside a request
-you can read whole; **Open** takes you to any other. A Claude subagent's shows the subagent and its
-call without buttons: answer it in the terminal. Other providers' approvals, and omp's while it has
-more than one open, wait in the terminal. A card that can no
-longer be answered loses its buttons and says why: the agent exited, the dialog closed or
-changed in the terminal, or Vendetta can no longer reach the session.
+you can read whole; **Open** takes you to any other. A Claude subagent's card names the subagent,
+and each open dialog has its own card. One that only the terminal can answer says so and has
+no buttons. Other providers' approvals, and omp's while it has more than one open, wait in the
+terminal. A card that can no longer be answered loses its buttons and says why: the agent
+exited, the dialog closed or changed in the terminal, or Vendetta can no longer reach the
+session.
 
 Answers take no press for the first 0.6 seconds after they appear or move, so a press meant for one
 request never answers the next. While a request waits in sight, what comes below it leaves it in
@@ -215,7 +218,8 @@ place, and the button down to the end shows there is more.
 **New agent** opens a message box: what you write is the agent's first message, with photos, files,
 videos, or a voice note. Under it are the choices, each its own menu, in the order they matter:
 
-- the project: Chats, or the project you came from;
+- the project: Chats, or the project you came from. Projects others share with you are listed under
+  your own, each with who shares it; a manager starts only in your own;
 - the host it starts on, by its computer's name, with its sandbox if it runs in one
   ([places](/using/projects/#starting-an-agent)). It always shows, as plain words when there is only one;
 - the harness, and its login where it has several ("Claude on desk", "Codex on the coordinator",
@@ -225,11 +229,11 @@ videos, or a voice note. Under it are the choices, each its own menu, in the ord
 A harness or login the host's [placement rules](/running/configuration/#placement) refuse shows grayed, and
 a line under the choices says why ("Codex can't start here: …"); picking another host moves off a
 refused one. The same line says when a host is unreachable, or that the project is cloned there first.
-A host, sandbox or shared project you picked that goes away stays picked, and **Start** waits until it is back
+A host, sandbox or shared project the form is on that goes away stays there, and **Start** waits until it is back
 or you pick another. A project none of whose places takes the harness you picked shows grayed, with why.
 
 **Start** starts it. A voice note sent where the start is refused stays, to be sent again or removed. **To Master** sends the text to the Master's chat instead. Its title's menu makes
-it a manager: the text is then its request, and its team gets a model and effort of its own. **Ephemeral**,
+it a manager: the message and its files are then its request, and its team gets a model and effort of its own. **Ephemeral**,
 a switch on the web and the flame on iPhone, makes the chat [ephemeral](/using/agents/#ephemeral-chats). Choosing chats and then **New manager** opens
 the manager's sheet with them as its team. **New agent in team** in a manager's chat menu opens it in the
 manager's project: the agent, or a manager under it, starts in that team, muted, and shows beneath
@@ -269,12 +273,6 @@ Agents link a page by the web link `vendetta page link FILE` prints. In a termin
 opens the page in the web client; in the apps, in the chat. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
-
-**Add to Home Screen**, in a page's viewer or menu, pins a page or app. Pins are the same
-on every device and listed in **Settings → Home Screen**. On the iPhone, the Vendetta
-Pins widget shows them on the Home Screen or Lock Screen, with a line the app keeps (a
-page's `glance` state). In the browser, each pin opens at `/?pin=<name>` and installs as
-its own web app.
 
 ## Notifications
 

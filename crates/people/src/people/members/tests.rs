@@ -257,6 +257,20 @@ fn removing_takes_each_sandbox_then_the_workers_then_the_folder() {
 }
 
 #[test]
+fn an_image_got_is_got_though_a_later_look_fails() {
+    let seen = Seen {
+        entry: Some(entry(State::Ready)),
+        ..Default::default()
+    };
+    let image = |ran: &[&'static str]| {
+        let steps = plan().update(&seen, &ran.iter().copied().collect());
+        steps.into_iter().find(|step| step.name == "image").unwrap()
+    };
+    assert_eq!(image(&[]).status, Status::Todo);
+    assert_eq!(image(&["image", "restart"]).status, Status::Done);
+}
+
+#[test]
 fn an_update_needs_a_ready_person() {
     let seen = Seen {
         entry: Some(entry(State::Adding)),

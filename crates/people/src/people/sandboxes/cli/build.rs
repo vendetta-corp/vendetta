@@ -383,6 +383,7 @@ pub(super) fn record(
         revision,
         sources,
         compiled,
+        user: Some(context.runtime.image_user()?),
     };
     let built_path = context.built_path();
     private_directory(built_path.parent().context("No parent")?)?;

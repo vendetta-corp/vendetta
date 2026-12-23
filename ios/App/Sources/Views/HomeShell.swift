@@ -529,7 +529,7 @@ struct CompactTabs: View {
             let stays = model.tab
             model.tab = .voice
             Task { @MainActor in model.tab = stays }
-            model.startVoiceMode(topic: model.homeListing.topics.values.first { $0.master }?.id)
+            model.startVoiceMode(topic: model.homeListing.tree().master?.id)
         } else {
             if tab == .tasks && model.tab != .tasks { UserDefaults.standard.set(false, forKey: "tasksCalendar") }
             model.tab = tab
@@ -555,7 +555,7 @@ struct HomeTabBar: View {
             }
             if listing.transcription {
                 tab("Voice", symbol: "waveform", id: "voice") {
-                    model.startVoiceMode(topic: listing.topics.values.first { $0.master }?.id)
+                    model.startVoiceMode(topic: listing.tree().master?.id)
                 }
             }
             tab("More", symbol: "ellipsis", id: "more", action: more)

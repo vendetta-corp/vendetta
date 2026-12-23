@@ -238,7 +238,8 @@ def main():
                      for command, cost in expected.items() if costs[command] != cost]
             wrong += other
             print(f'{"FAIL" if other else "PASS"} {name}: {len(costs)} commands', flush=True)
-        assert not wrong, '\n'.join(['Another number of runtime calls:', *wrong])
+        assert not wrong, '\n'.join(['Another number of runtime calls:', *wrong, 'If the change is meant, put the '
+                                      '`calls` line into HERE or HOST in this file; else find the extra call.'])
         assert ssh_tree() == before, 'the test changed ~/.ssh'
     finally:
         reaper.end_ssh_masters(short)

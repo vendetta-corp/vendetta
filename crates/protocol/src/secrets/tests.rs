@@ -64,6 +64,7 @@ fn provider_service_shapes_round_trip() {
         "note": "scopes: read; expires 2026-12-18", "reason": "save minted token"}),
     );
     round_trip::<Saved>(json!({"item": item()}));
+    round_trip::<Saved>(json!({"item": item(), "note_missing": true}));
     assert!(
         serde_json::from_value::<ProviderStatus>(json!({"name": "x", "state": "sleepy"})).is_err()
     );
@@ -135,6 +136,8 @@ fn worker_method_shapes_round_trip() {
         "note": "zone:read; expires 2027-01-01", "reason": "save the token I minted"}));
     round_trip::<SecretSaveAnswer>(json!({"reference": "pass://Agents/Cloudflare deploy token",
         "item": item(), "granted": {"by": "grant", "grant": "g2"}}));
+    round_trip::<SecretSaveAnswer>(json!({"reference": "pass://Agents/Cloudflare deploy token",
+        "item": item(), "granted": {"by": "owner"}, "note_missing": true}));
     round_trip::<DecideArgs>(
         json!({"request": "r7", "allow": true, "scope": "project", "minutes": 480}),
     );

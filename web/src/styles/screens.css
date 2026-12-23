@@ -16,12 +16,18 @@
   padding: 0 12px 0 18px;
   border-bottom: 1px solid var(--line);
 }
+/* Short of room, the search box shrinks first, then the words beside the title are cut, then the title. */
 .screen__head h1 {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-lg);
   line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .screen__sub {
+  flex: 0 100000 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--ink-2);
@@ -29,11 +35,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.screen__head > .btn {
+  flex: none;
+}
+/* Whose it is: cut before the title, down to its mark. */
+.screen__head > .shared-mark {
+  flex: 0 1000 auto;
+  min-width: 11px;
+  overflow: hidden;
+}
 .screen__spacer {
   flex: 1;
 }
 .screen__head .search {
-  width: min(240px, 34vw);
+  flex: 0 10000000000 min(240px, 34vw);
+  min-width: 96px;
+}
+/* Room for what is typed. */
+.screen__head .search:is(:focus-within, :has(input:not(:placeholder-shown))) {
+  min-width: 140px;
 }
 .screen__body {
   flex: 1;

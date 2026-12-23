@@ -461,6 +461,47 @@ fn handle(
     Ok(Flow::Stay)
 }
 
+/// A new agent in a project another person shares, in its sharer's sandbox.
+pub(super) fn new_shared_agent(
+    app: &mut App,
+    shared: crate::launch_ui::SharedProject,
+    draft: Option<String>,
+) {
+    let mut dialog =
+        crate::launch_ui::Dialog::new(String::new(), String::new(), Vec::new()).in_shared(shared);
+    if let Some(draft) = draft {
+        dialog = dialog.with_draft(draft);
+    }
+    dialog.seed_provider(&crate::launch_options::default_provider());
+    app.launch_dialog = Some(dialog);
+}
+
+/// The launch dialog in the project a page names by its title.
+pub(super) fn new_agent_in(
+    app: &mut App,
+    launch_terminal: &Option<String>,
+    project: String,
+    draft: Option<String>,
+) -> Result<()> {
+    let own = app.teams.has_project(&project);
+    if !own && let Some(shared) = app.teams.shared_project(&project) {
+        new_shared_agent(app, shared, draft);
+        return Ok(());
+    }
+    if app.select_session(&project) {
+        return new_agent(app, launch_terminal, draft);
+    }
+    if !own {
+        app.error = app.teams.unlisted(&project, None);
+        return Ok(());
+    }
+    // Listed, with no row in the tree as it is filtered.
+    app.chat_place = Some((project, String::new()));
+    let opened = new_agent(app, launch_terminal, draft);
+    app.chat_place = None;
+    opened
+}
+
 /// The launch dialog: for the tagged agents' new manager, where the first
 /// runs, else where the selection is. A page's `draft` starts its first message.
 pub(super) fn new_agent(
@@ -498,18 +539,17 @@ pub(super) fn new_agent(
     let provider = crate::launch_options::default_provider();
     // A collaborator's agent in a shared project starts in its sharer's sandbox.
     if team.is_empty()
+        && app.chat_place.is_none()
         && let Some((sandbox, _)) = app.selected_received()
         && let Some(shared) = &sandbox.shared
     {
-        let mut dialog = crate::launch_ui::Dialog::new(String::new(), String::new(), Vec::new())
-            .in_shared(crate::launch_ui::SharedProject {
-                person: shared.person.clone(),
-                project: sandbox.sharer_project.clone(),
-                by: shared.by.clone(),
-                gone: shared.state == vendetta_protocol::SharedState::Unreachable,
-            });
-        dialog.seed_provider(&provider);
-        app.launch_dialog = Some(dialog);
+        let shared = crate::launch_ui::SharedProject {
+            person: shared.person.clone(),
+            project: sandbox.sharer_project.clone(),
+            by: shared.by.clone(),
+            gone: crate::launch_ui::ShareGone::of(shared.state),
+        };
+        new_shared_agent(app, shared, draft);
         return Ok(());
     }
     let mut dialog =

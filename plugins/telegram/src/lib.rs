@@ -202,6 +202,35 @@ default = "omp"
         assert!(parse::<Settings>("", PLUGIN).unwrap().settings.is_none());
     }
 
+    /// The config's own line, though it is read as one text with the
+    /// coordinator's shared settings.
+    #[test]
+    fn a_wrong_setting_is_named_by_its_file_and_line() {
+        let dir = std::env::temp_dir().join(format!("vendetta-telegram-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let joined = format!("[coordinator]\nurl = 'https://c'\n{TABLE}");
+        let read = |own: &str, shared: &str| {
+            std::fs::write(&path, own).unwrap();
+            std::fs::write(vendetta_protocol::config::shared_path(&path), shared).unwrap();
+            let path = Some(path.clone());
+            let error = vendetta_chat_router::plugin::load(path, PLUGIN, validate).err();
+            format!("{:#}", error.unwrap())
+        };
+        let own = read(&format!("{joined}voice = 5\n"), "icons = 'text'\n");
+        assert!(
+            own.contains("config.toml: line 6, plugins.telegram.voice: "),
+            "{own}"
+        );
+        // A line that is no TOML is not quoted.
+        let broken = read("[plugins.telegram]\ntoken = \"hunter2\n", "");
+        assert!(
+            broken.contains("config.toml: line 2") && !broken.contains("hunter2"),
+            "{broken}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
         let table = |idle: serde_json::Value| json!({"owner_id": 1, "token": {"env": "TEST_TOKEN"}, "idle_timeout": idle});

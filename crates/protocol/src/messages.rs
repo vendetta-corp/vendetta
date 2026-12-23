@@ -305,6 +305,25 @@ impl InputBlockReason {
         }
     }
 
+    /// The reason a receipt's code names; `None` for a code that is none of them.
+    pub fn from_code(code: &str) -> Option<Self> {
+        serde_json::from_value(code.into()).ok()
+    }
+
+    /// What to say of a receipt's code: its sentence, or the text itself when
+    /// it is no code of ours.
+    pub fn words(code: &str) -> &str {
+        Self::from_code(code).map_or(code, |reason| reason.message())
+    }
+
+    /// Why `receipt` says nothing went, to show a person: its own `message`,
+    /// which may say more than the reason's sentence, else the reason in words.
+    pub fn told(receipt: &serde_json::Value) -> Option<&str> {
+        receipt["message"]
+            .as_str()
+            .or_else(|| receipt["reason"].as_str().map(Self::words))
+    }
+
     pub fn from_error(error: anyhow::Error) -> Self {
         error
             .downcast_ref::<Self>()
@@ -324,6 +343,26 @@ impl std::error::Error for InputBlockReason {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reasons_code_is_said_in_words_and_other_text_as_it_is() {
+        assert_eq!(
+            InputBlockReason::words("unknown_state"),
+            InputBlockReason::UnknownState.message()
+        );
+        assert_eq!(InputBlockReason::words("closed"), "closed");
+        assert_eq!(InputBlockReason::from_code("closed"), None);
+        let told = |receipt: serde_json::Value| InputBlockReason::told(&receipt).map(str::to_owned);
+        assert_eq!(
+            told(serde_json::json!({"reason": "unavailable"})).as_deref(),
+            Some(InputBlockReason::Unavailable.message())
+        );
+        assert_eq!(
+            told(serde_json::json!({"reason": "unavailable", "message": "It exited."})).as_deref(),
+            Some("It exited.")
+        );
+        assert_eq!(told(serde_json::json!({"submitted": false})), None);
+    }
 
     fn reference() -> FinalReference {
         FinalReference {

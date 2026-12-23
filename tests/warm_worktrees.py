@@ -186,8 +186,8 @@ def main():
         sccache.chmod(0o755)
         out_dir = new / 'target/debug/build/ours/one/out'
         out_dir.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, 'VENDETTA_FIXED_ROOT': str(fixed), 'VENDETTA_SCCACHE': str(sccache), 'LOG': str(log),
-               'CARGO_MANIFEST_DIR': str(new)}
+        env = {**os.environ, 'VENDETTA_FIXED_ROOT': str(fixed), 'VENDETTA_SCCACHE': str(sccache),
+               'VENDETTA_SCCACHE_PORT': '', 'LOG': str(log), 'CARGO_MANIFEST_DIR': str(new)}
         wrapper = str(new / 'tests/fixtures/rustc-wrapper')
         sibling = f'{new}-wt/lib.rlib'
 

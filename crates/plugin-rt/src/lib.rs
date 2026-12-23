@@ -35,14 +35,27 @@ pub fn config_flag(
         .remove_one("config")
 }
 
-/// Parse the shared config file. A missing default file reads as empty. Each
-/// `[plugins.NAME]` table lacks the keys only the core reads
-/// ([`vendetta_protocol::config::hidden_from_plugin`]).
-pub fn load_config<T: DeserializeOwned>(explicit: Option<&Path>) -> Result<T> {
-    load_with(explicit, |raw| match plugin_view(raw, None)? {
-        None => toml::from_str(raw),
-        Some(file) => toml::Value::Table(file).try_into(),
-    })
+/// Parse the shared config file for plugin `name`, which takes it when `check`
+/// does. A missing default file reads as empty. Each `[plugins.NAME]` table
+/// lacks the keys only the core reads
+/// ([`vendetta_protocol::config::hidden_from_plugin`]). A coordinator's shared
+/// value of the plugin's that does not parse, or that `check` refuses, is left
+/// out and logged ([`vendetta_protocol_rt::config::read_plugin`]).
+pub fn load_config<T: DeserializeOwned>(
+    explicit: Option<&Path>,
+    name: &str,
+    check: impl Fn(&T) -> Result<()>,
+) -> Result<T> {
+    load_with(
+        explicit,
+        name,
+        |raw, lines| match plugin_view(raw, None)? {
+            None if lines => toml::from_str(raw),
+            None => toml::Value::Table(toml::from_str(raw)?).try_into(),
+            Some(file) => toml::Value::Table(file).try_into(),
+        },
+        check,
+    )
 }
 
 /// A plugin's own `[plugins.NAME]` table from the shared config file, and
@@ -60,7 +73,36 @@ pub fn plugin_table<T: DeserializeOwned>(
     explicit: Option<&Path>,
     name: &str,
 ) -> Result<PluginTable<T>> {
-    load_with(explicit, |raw| parse_plugin_table(raw, name))
+    checked_table(explicit, name, |_| Ok(()))
+}
+
+/// [`plugin_table`] of a plugin whose settings have rules of their own, which
+/// `check` holds: every plugin with a shareable key (`x-shared`) and such a rule
+/// reads its table with this, so a shared value that breaks one is left out and
+/// logged ([`vendetta_protocol_rt::config::read_plugin`]) instead of stopping it.
+pub fn checked_table<T: DeserializeOwned>(
+    explicit: Option<&Path>,
+    name: &str,
+    check: impl Fn(&T) -> Result<()>,
+) -> Result<PluginTable<T>> {
+    load_with(
+        explicit,
+        name,
+        |raw, lines| read_plugin_table(raw, name, lines),
+        |table: &PluginTable<T>| table.settings.as_ref().map_or(Ok(()), &check),
+    )
+}
+
+/// [`plugin_table`] of this worker's own file alone, with nothing of a
+/// coordinator's shared layer: whose a setting is.
+pub fn own_table<T: DeserializeOwned>(
+    explicit: Option<&Path>,
+    name: &str,
+) -> Result<PluginTable<T>> {
+    let (path, raw) = config_text(explicit)?;
+    let raw = raw.unwrap_or_default();
+    parse_plugin_table(&raw, name)
+        .map_err(|error| vendetta_protocol_rt::config::misread(&error, "", &path, &raw, &raw))
 }
 
 /// [`plugin_table`] from a config file's text.
@@ -68,25 +110,51 @@ pub fn parse_plugin_table<T: DeserializeOwned>(
     raw: &str,
     name: &str,
 ) -> Result<PluginTable<T>, toml::de::Error> {
+    read_plugin_table(raw, name, true)
+}
+
+fn read_plugin_table<T: DeserializeOwned>(
+    raw: &str,
+    name: &str,
+    lines: bool,
+) -> Result<PluginTable<T>, toml::de::Error> {
     match plugin_view(raw, Some(name))? {
-        None => File(name, PhantomData).deserialize(toml::Deserializer::parse(raw)?),
+        None if lines => File(name, PhantomData).deserialize(toml::Deserializer::parse(raw)?),
+        None => File(name, PhantomData)
+            .deserialize(toml::Value::Table(toml::from_str::<toml::Table>(raw)?)),
         Some(file) => File(name, PhantomData).deserialize(toml::Value::Table(file)),
     }
 }
 
 fn load_with<T>(
     explicit: Option<&Path>,
-    parse: impl Fn(&str) -> Result<T, toml::de::Error>,
+    name: &str,
+    parse: impl Fn(&str, bool) -> Result<T, toml::de::Error>,
+    check: impl Fn(&T) -> Result<()>,
 ) -> Result<T> {
+    let (path, raw) = config_text(explicit)?;
+    let own = raw.as_deref().unwrap_or_default();
+    let read = |text: &str| {
+        let read = parse(text, text == own)
+            .map_err(|error| vendetta_protocol_rt::config::misread(&error, "", &path, own, text))?;
+        check(&read)?;
+        Ok(read)
+    };
+    match raw {
+        Some(_) => vendetta_protocol_rt::config::read_plugin(&path, own, name, read),
+        None => read(""),
+    }
+}
+
+/// The config file at `explicit`, else the one Vendetta uses, and its text;
+/// none for a missing default file.
+fn config_text(explicit: Option<&Path>) -> Result<(PathBuf, Option<String>)> {
     let (path, explicit) = config_path(explicit.map(Path::to_path_buf));
     if !explicit && !path.exists() {
-        return Ok(parse("")?);
+        return Ok((path, None));
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-    let raw = vendetta_protocol_rt::config::layered_text(&path, &raw)?;
-    parse(&raw)
-        .map_err(|error| vendetta_protocol_rt::config::unread(&error, &raw))
-        .with_context(|| format!("Parse {}", path.display()))
+    Ok((path, Some(raw)))
 }
 
 /// The config file, read for one plugin's table.
@@ -337,13 +405,41 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
+        // Its error names the line that is wrong, though a key was left out.
+        for (wrong, line) in [
+            ("other = 1", "other: unknown"),
+            ("name = 5", "name: invalid"),
+        ] {
+            let raw = format!("icons = 'text'\n[plugins.mine]\nsource = 'shipped'\n{wrong}\n");
+            std::fs::write(&path, raw).unwrap();
+            let error = plugin_table::<Settings>(Some(&path), "mine").err().unwrap();
+            let error = format!("{error:#}");
+            assert!(
+                error.contains(&format!("config.toml: line 4, plugins.mine.{line}")),
+                "{error}"
+            );
+        }
+        // Joined, the text read is in no file: still the line of the config.
+        let raw = "[coordinator]\nurl = 'https://c'\n\n[plugins.mine]\nname = 5\n";
+        std::fs::write(&path, raw).unwrap();
+        let shared = dir.path().join("shared.toml");
+        std::fs::write(&shared, "icons = 'text'\n").unwrap();
+        let table = plugin_table::<Settings>(Some(&path), "mine").err().unwrap();
+        let whole = load_config::<Whole>(Some(&path), "mine", |_| Ok(()))
+            .err()
+            .unwrap();
+        for error in [table, whole].map(|error| format!("{error:#}")) {
+            assert!(error.contains("config.toml: line 5, "), "{error}");
+            assert!(error.contains("name: invalid"), "{error}");
+        }
+        std::fs::remove_file(&shared).unwrap();
         std::fs::write(
             &path,
             "[plugins.mine]\nname = 'b'\nsource = 'shipped'\ncommit = '0123'\n\
              [plugins.other]\ncommand = ['x']\n",
         )
         .unwrap();
-        let whole: Whole = load_config(Some(&path)).unwrap();
+        let whole: Whole = load_config(Some(&path), "mine", |_| Ok(())).unwrap();
         assert_eq!(whole.plugins.mine.unwrap().name, "b");
     }
 }

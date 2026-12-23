@@ -78,36 +78,64 @@ args = []
 # env = { NAME = "value" }      # only for the launched process
 ```
 
-To have a provider's host agents run without asking (YOLO), give it its flag. Tools are
-then approved automatically, and Codex runs without its sandbox: use it only in projects
-you trust.
+`args` and `env` are the harness's own flags and variables, passed as written. Every agent
+of that harness Vendetta starts on this host gets them: new, resumed, or restarted, from the
+chooser, the apps, or `vendetta agent create`, by a schedule or a project file, and the
+Master, whose own `[master.start] arguments` come after them. Sandboxes, people's agents, and
+your other hosts never take them.
+
+To have a provider's agents run without asking (YOLO), give it these. Tools are then
+approved automatically, and Codex runs without its sandbox: use it only in projects you
+trust.
 
 ```toml
+[harnesses.claude]
+args = ["--dangerously-skip-permissions"]
+env = { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1" }   # removals too, see below
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
 args = ["--approval-mode=yolo"]
-[harnesses.claude]
-args = ["--dangerously-skip-permissions"]
 [harnesses.opencode]
 env = { OPENCODE_PERMISSION = '"allow"' }
+[harnesses.agy]
+args = ["--dangerously-skip-permissions"]
 ```
 
-- A change applies to launches after it. Each launch saves its arguments, profile,
-  model, and effort, and restoring that conversation reuses them.
+**Claude's removal prompts.** Even with `--dangerously-skip-permissions`, Claude asks before
+an `rm` that could take your home, a project, or a folder it can't work out, such as
+`rm -rf "$DIR"/*`. In the main conversation it denies the command itself after two minutes;
+a background subagent's prompt waits for you. The variable above turns these prompts off,
+for subagents too. You give up two things:
+
+- The last check before a destructive delete: a mistaken `rm -rf ~` then runs.
+- Claude in Chrome's checks. If your account has it, an agent can act on any site in any
+  Chrome connected to that account, logged in as you, without asking.
+
+Claude ignores the variable while its settings have a deny or ask rule for Bash, Edit, or
+Read, or a `PermissionRequest` hook, and goes on ignoring it until it restarts. What else
+stops it is in
+[Claude's docs](https://code.claude.com/docs/en/permission-modes#turn-off-the-critical-path-removal-prompt-in-bypasspermissions-mode);
+Claude's startup message says whether it is on.
+
+- A model or effort picked for an agent stands in for the one in `args`.
+- A running agent takes a change of `args`, `env`, or `command` when it next restarts or
+  resumes: `vendetta agent restart KEY` once it is idle ([Restart](#restart)). Its
+  conversation, profile, model, and effort stay. The Master takes it at its next start:
+  exit it in its terminal, then `vendetta master-start`.
 - Efforts are Claude's `low` to `max`, Codex's `minimal` to `xhigh`, and omp's `off` to
   `max`; OpenCode takes none.
 - `models` replaces the models offered at creation and in a chat's model switch. Unset,
   Claude offers the newest model of each family on the login its agents start on (this
   host's own, as its `/model` picker lists them, or the coordinator's), Codex what its
-  `/model` lists, omp the models its last session started could run, and OpenCode none.
-  Claude's and Codex's lists are renewed when something asks for them and they are an hour
-  old, without using a model: that ask gets the list as it was, and one after the renewal
-  the new list. The chooser asks every few seconds. The iPhone app and the web client ask
-  each time you open a new chat, and again when they reconnect, so after a quiet spell a new
-  model may show only the second time. Codex's list waits while its login is within an hour
-  of its expiry, until Codex refreshes it. Offline, the last lists stay. Any model may be
-  typed.
+  `/model` lists, omp the models it can run on its logins, and OpenCode none.
+  Claude's, Codex's and omp's lists are renewed when something asks for them and they are an
+  hour old, without using a model: that ask gets the list as it was, and one after the renewal
+  the new list. omp's renewal also runs the `!command`s its `models.yml` takes keys from. The
+  chooser asks every few seconds. The iPhone app and the web client ask each time you open a
+  new chat, and again when they reconnect, so after a quiet spell a new model may show only
+  the second time. Codex's list waits while its login is within an hour of its expiry, until
+  Codex refreshes it. Offline, the last lists stay. Any model may be typed.
 - `command` is the program this host runs for the harness, then any arguments that lead
   every launch. A name is found on `PATH`. Launches, schedules, project agents, team
   members, and the Master use it. A harness whose program is missing is not offered.
@@ -125,10 +153,10 @@ Claude's own APIs, and bridges its questions and permission dialogs.
   Vendetta, and joins the next tool result as a typed one does, or runs next if the turn
   ends first. A slash command runs as if typed; one sent mid-turn runs once the turn
   ends. A command Claude doesn't know is refused.
-- **Approvals.** The main loop's permission dialog reaches the iPhone and web apps as a
-  card with **Allow once** and **Deny**. A subagent's shows as a card naming the
-  subagent and its call, and is answered in the terminal. What you send while a dialog is
-  open waits until its call is done.
+- **Approvals.** Each permission dialog reaches the iPhone and web apps and the chooser as
+  a card with **Allow once** and **Deny**; a subagent's names the subagent. Several open at
+  once are answered one by one, in any order. One that only the terminal can answer says so
+  and has no buttons. What you send while a dialog is open waits until its call is done.
 - **Titles.** A session started by a Vendetta prompt is titled at once with a short
   Haiku title, as is the first prompt after `/clear`, and a `/goal` session from its
   goal. A manager is titled from your request. A session started with `--name`, or

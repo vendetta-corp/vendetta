@@ -11,7 +11,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 - Teams are kept by conversation key (process key until the provider names one) and follow resumes. A team started under a process key joins the one its conversation already leads, never replaces it.
 - An agent may have several managers, oldest first. `assign_agents` adds one, never moves a member. Each manager hears its events and may prompt, answer, mute, and release it.
 - Teams nest to any depth, never in a cycle. The Master neither manages nor joins one.
-- An agent another agent (never the Master) creates is a muted member of the creator's team; the creator becomes a manager if it was not. A member's events reach its direct managers only.
+- An agent another agent (never the Master) creates is a muted member of the creator's team; the creator becomes a manager if it was not. A script no agent runs creates and deletes as the agent `VENDETTA_AGENT` names (`caller`). A member's events reach its direct managers only.
 - An agent created in a team is in it from its start: no listing, event, alert, or relay ever sees it without its manager or unmuted. `joining.rs` holds manager and mute in memory from just before launch until saved; readers on other threads wait for a local launch's key, at most 5 s. Another worker gets `managed_by` through the coordinator; a sandbox's host treats an agent new there since the launch began as the joining one until the sandbox answers. This holds for every create path and `place`.
 - An agent releases only its own members; the owner may name any manager, or none (every team).
 - `delete_agent` refuses a member another manager leads, and a manager with members.
@@ -47,7 +47,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it. `world::team_create` holds the team change back with `VENDETTA_TEST_JOIN_HOLD_MS`.
+`world::team_create` holds the team change back with `VENDETTA_TEST_JOIN_HOLD_MS`.
 
 ### Managing
 

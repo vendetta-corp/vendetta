@@ -22,7 +22,7 @@ pub struct Settings {
     pub runtime_path: Option<PathBuf>,
     /// The sandbox image's name.
     pub image: String,
-    /// Where CI publishes the image (`:latest`); empty to build locally.
+    /// Where CI publishes the images, each tagged with its sources' hash; empty to build locally.
     pub registry: String,
     /// Each sandbox's memory, as `podman run --memory` takes it.
     pub memory: String,

@@ -39,9 +39,9 @@ The owner's rules: change them only when asked; add new ones here.
 - Plan review is a native question, `plan`: title and plan (first 48 KiB), an option per
   choice but Refine, whose feedback is the owner's words (`resolvePlanReview`). Prompts wait
   while it is open.
-- Limits: omp's `authStorage.usage.reports()` for the session's account, read at start and
-  turn end, written by provider to `omp-limits.json`, never an email or account id. A usage-limit
-  turn end asks again (`invalidate`) and records `limit_resets_ms`.
+- Limits: omp's `authStorage.usage.reports()` for the session's account, read at start, turn
+  end, and idle once 5 minutes old, written by provider to `omp-limits.json`, never an email or
+  account id. A usage-limit turn end asks again (`invalidate`) and records `limit_resets_ms`.
 - A refused login (never a usage limit) at turn end reads `auth_failed` until the next turn.
 - A deploy that rewrites the extension: `inspect` reports `replaced` (digest differs, editor
   empty); the worker (`agents::restarts`) restarts the agent once, idle a minute with no
@@ -54,11 +54,12 @@ The owner's rules: change them only when asked; add new ones here.
   place once it names the conversation.
 - `--vendetta-name=NAME` (one token) is given to a new root session once with
   `setSessionName`, unless it has a name.
-- The model picker: `ctx.models.list()` at each start, kept per login and source in
-  `omp-models.json` (512 each); `anthropic` is Claude, `openai-codex` ChatGPT, `google-*`
-  Google, the rest `native`. A routed provider's list is the coordinator's. A session replaces
-  only its own logins' lists, an empty one too. Each list names omp's default
-  (`DEFAULT_MODEL_PER_PROVIDER`), run by a start with no model (`agents::harnesses::login_model`).
+- The model picker: `ctx.models.list()` once per process, after omp's refresh behind its start,
+  and from `omp models refresh` (`src/models.rs`, hourly; only that sets `as_of_ms`).
+  Kept per login and source in `omp-models.json`; `anthropic` is Claude, `openai-codex`
+  ChatGPT, `google-*` Google, the rest `native`. A routed provider's list is the
+  coordinator's. A session replaces only its own logins' lists, an empty one too. Each names
+  omp's default, run by a start with no model.
 
 ## Shared logins
 
@@ -85,6 +86,4 @@ The worker gives omp sockets, never a token; without a shared login nothing chan
 ## Validation
 
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts`;
-`cargo test -p vendetta-harness-omp`. Integration tests run at Deploy, not in the gate:
-`python3 tests/run.py --tier deploy FILE...` lists those a change needs; run them by hand
-through `tests/slot --integration`.
+`cargo test -p vendetta-harness-omp`.

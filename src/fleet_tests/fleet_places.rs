@@ -4,7 +4,7 @@
 //! mac clones there as a job, then starts there, and a second starts in the
 //! session the first made; with mac gone, A still offers it, refused
 //! `worker_unreachable` with its checkout, and the fleet's resources list
-//! it unreachable.
+//! it unreachable; removed from the fleet, it is offered no more.
 
 use super::*;
 
@@ -202,5 +202,12 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
             .unwrap()
             .contains(&json!({"id": mac_id, "name": "mac", "unreachable": true})),
         "{fleet}"
+    );
+
+    // mac removed from the fleet: no place any more, with nothing else changed.
+    coordinator.call("coordinator_remove", json!({"id": mac_id}));
+    wait(
+        || format!("A offers mac no more: {:?}", place(&a, "mac")),
+        || place(&a, "mac").is_none().then_some(()),
     );
 }

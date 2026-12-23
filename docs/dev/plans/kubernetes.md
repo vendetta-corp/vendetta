@@ -91,8 +91,8 @@ It passes the `restricted` Pod Security Standard, which the docs' namespace enfo
 - `Spec` gains `copied` (folders the core copies in, agents only read), `user`, `arch`.
 - `exec` as `root` means "as whoever may write `copied`". The copy script stages
   inside the folder, which may be a mount, and renames into place, changing owners only as root. It
-  marks each folder with what it copied, last; a new link asks inside for the mark and copies only
-  when it is gone or the files changed. A container's id would not do: a VM that rebooted keeps it
+  marks each folder with what it copied, last; every new link sends the files, and the script writes them only
+  when the mark is gone or another. A container's id would not do: a VM that rebooted keeps it
   and has lost `/run`.
 - `volume_create` gains `group` (the sandbox: its volumes may share a disk) and `size`. A new
   volume is always empty: the claim records a folder per creation, and the removed ones, which the

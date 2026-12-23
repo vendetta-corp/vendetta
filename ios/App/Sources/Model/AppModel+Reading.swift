@@ -1,5 +1,6 @@
 import Foundation
 import LiveActivity
+import ShareQueue
 import VendettaKit
 import SwiftUI
 import UserNotifications
@@ -43,20 +44,37 @@ extension AppModel {
     }
 
     /// A file another app shared or opened in Vendetta: a new chat opens with
-    /// it attached, or the reason it can't be attached shows.
-    func receiveShared(_ url: URL) {
+    /// it attached, or the reason it can't be attached shows. It waits in `queue`
+    /// as the extension's shares do, so the app may end meanwhile.
+    func receiveShared(_ url: URL, queue: ShareQueue? = .shared()) {
         preparing += 1
         Task {
             defer {
                 preparing -= 1
                 if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
             }
+            if let queue, await Task.detached(operation: { Self.keepShared(url, in: queue) }).value { return takeShares(from: queue) }
             do {
                 let attachment = try await FilePreparation.attachment(at: url)
-                shared = (shared ?? []).prefix(9) + [attachment]
+                shared = (shared ?? []) + [attachment]
             } catch {
                 toast = Toast(text: "\(url.lastPathComponent): \(error.localizedDescription)", isError: true)
             }
+        }
+    }
+
+    /// Leaves the file in `queue` for a new chat; false when it can't, as when it is too large.
+    nonisolated static func keepShared(_ url: URL, in queue: ShareQueue) -> Bool {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let share = try? queue.begin() else { return false }
+        do {
+            try share.add(file: url)
+            try share.commit(target: .newChat(project: nil), caption: "")
+            return true
+        } catch {
+            share.discard()
+            return false
         }
     }
 
@@ -161,10 +179,6 @@ extension AppModel {
     func markRead(chats: [String] = [], projects: [String] = []) -> Int {
         markRead(covering: state.readCovers(chats: chats, projects: projects))
     }
-
-    /// Whether any chat has anything to mark read, as the home list shows them: from the chats'
-    /// feeds, not the state, so the home screen redraws only as one of them changes.
-    var hasHomeUnreadChats: Bool { homeListing.topics.keys.contains { feed($0).homeMarkable } }
 
     /// Mark all as read: every chat with anything unread, teams and shared
     /// chats included, as `ChatState.readAll` lists them, in one `read`.
@@ -381,13 +395,13 @@ extension AppModel {
         openPush(PushTarget(topic: topic, fleetKey: nil))
     }
 
-    /// A voice link: talks to an agent in its chat, to the Master from wherever you are.
-    func openVoice(topic: String?) {
+    /// A voice link: talks to an agent in its chat, to the Master from wherever you are. `input` as `startVoiceMode` takes it.
+    func openVoice(topic: String?, input: (any VoiceInput)? = nil) {
         if let topic { openLink(.topic(topic)) } else { closeCovers() }
         whenReady { [weak self] in
             // Its chat did not open, or the owner left it meanwhile.
             guard let self, topic.map({ (self.wide || self.tab == .inbox) && self.current == .topic($0) }) ?? true else { return }
-            self.startVoiceMode(topic: topic ?? self.listing.tree().master?.id)
+            self.startVoiceMode(topic: topic ?? self.listing.tree().master?.id, input: input)
         }
     }
 

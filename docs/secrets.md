@@ -15,10 +15,6 @@ runs with no table; Proton Pass is turned on with its table:
 [plugins.proton-pass]
 ```
 
-Or press **Turn on Proton Pass** in the app, under Sharing → Passwords, which adds that
-table. The same page lists every credential Vendetta knows of, by name only: config's
-references and commands, and the items in the vaults agents see.
-
 It signs in with a Proton Pass token of its own; [Plugins](plugins.md) lists its
 settings. Any other password manager plugin is asked nothing until you confirm it with
 `vendetta secret confirm`, as below, and again whenever its command changes. Check it:
@@ -87,9 +83,8 @@ plugin can't start and you get an alert. Confirm in a terminal:
 vendetta secret confirm
 ```
 
-or with Confirm in Sharing → Passwords. An agent that changed the config runs
-`vendetta secret confirm` itself: you get a card in its chat in the apps and the chooser,
-listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
+An agent that changed the config runs `vendetta secret confirm` itself: you get a card in
+its chat in the apps and the chooser, listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
 asking. Pointing a plugin at another item, naming a new one, or changing the `command`
 of a table that names one waits for you again. A coordinator's references are confirmed
 on the worker that reads them ([Coordinator](coordinator.md#the-coordinators-config)). A plugin reads only the references in its
@@ -109,7 +104,7 @@ item = "pass://Agents/GitHub PAT"       # read without asking
 projects = ["vendetta"]                 # every project when left out
 ```
 
-Sharing → Passwords edits the same list; the two add up. An agent asking for an item in
+An agent asking for an item in
 another vault is told it doesn't exist, and you see no card.
 
 Changes to `[secrets]` that let agents do more (a vault, an allow entry, YOLO) wait for
@@ -177,8 +172,7 @@ vendetta secret audit           # newest first: reads, saves, requests, decision
 
 The audit names the agent, its project, the item and field, how it was allowed, the
 program that got the value (never its arguments) or the page a fill typed into, and the
-agent's reason. Settings →
-Secrets → Activity shows the same.
+agent's reason.
 
 ## What agents run
 
@@ -213,7 +207,9 @@ keeps the value in the worker's memory for 10 minutes, or until it restarts, and
 disk. It prints a request: the same command with `--request ID` saves the value, to
 another `--vault` or `--field` if need be, without making a new token. A value piped in on
 stdin is kept the same way when its vault is missing, locked or read-only. A note, username
-or URL too long to keep is named: give it again with `--request ID`.
+or URL too long to keep is named: give it again with `--request ID`. An item can be saved
+without its note when the password manager then fails to add it: the command says so, and
+the note is added there.
 
 ## Filling a page in a browser
 
@@ -228,7 +224,7 @@ process or what it starts may fill:
 fillers = ["browser-tool.service"]
 ```
 
-Then confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on a
+Then confirm it (`vendetta secret confirm`). The page must be on a
 site the item's URLs list: `https://accounts.google.com` matches an item for
 `https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the same
 grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`. A fill can also

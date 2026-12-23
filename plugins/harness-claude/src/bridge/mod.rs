@@ -36,14 +36,17 @@ const BEAT: Duration = Duration::from_secs(2);
 /// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
-/// A slash command run while idle: Claude may take a while over one, and the
-/// Mod looks for a dialog it opened meanwhile.
+/// A slash command: Claude may take a while over one it runs at once, and the
+/// Mod looks for a dialog it opened meanwhile. The Mod settles one that still
+/// runs sooner than this, by the `left_ms` it is handed.
 const SLASH_TIME: Duration = Duration::from_secs(8);
 /// An interrupt: the Mod waits up to 2 s for a turn whose tools it refused to
 /// end, then settles; the helper outlasts that wait. The worker allows 10 s.
 const INTERRUPT_TIME: Duration = Duration::from_secs(5);
 const BODY_LIMIT: usize = 256 * 1024;
 const EXTERNAL_LIMIT: usize = 128 * 1024;
+/// What the open approvals an inspection names take of that together.
+const MAX_APPROVALS_BYTES: usize = 96 * 1024;
 /// A command list is larger than any other reply.
 const COMMANDS_LIMIT: usize = 512 * 1024;
 const IO_TIME: Duration = Duration::from_millis(250);
@@ -128,6 +131,10 @@ pub(super) struct Observed {
     /// The id of the dialog open in Claude's terminal; `None` when unknown,
     /// as an earlier helper's record does not say.
     pub(super) dialog: Option<Option<String>>,
+    /// The open approvals' ids; `None` when unknown, as `dialog`.
+    pub(super) approvals: Option<Vec<String>>,
+    /// When the newest of them opened.
+    pub(super) approval_ms: Option<i64>,
     /// The turn it was in, where the Mod named one.
     pub(super) turn: Option<String>,
     /// The permission mode last reported, kept while a snapshot omits it.
@@ -164,6 +171,8 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 question: known.question,
                 session: record.hook.session_id,
                 dialog: None,
+                approvals: None,
+                approval_ms: record.hook.approval_ms,
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 at: record.hook.updated_ms,
@@ -327,7 +336,7 @@ pub(super) fn wait_listeners(
 /// How long the Mod has to settle a command.
 pub(super) fn command_time(command: &Value, slash: bool) -> Duration {
     if slash {
-        SLASH_TIME
+        vendetta_protocol::deadline("CLAUDE_SLASH", SLASH_TIME)
     } else if command["op"] == "interrupt" {
         INTERRUPT_TIME
     } else {

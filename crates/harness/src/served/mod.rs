@@ -192,6 +192,7 @@ impl Harness for Served {
             &read.conversation,
             read.session.hint.as_deref(),
             read.cursor.as_ref().map(|cursor| cursor.0.as_str()),
+            read.ended,
         )?;
         Ok(Messages {
             cursor: Cursor(result.cursor),
@@ -267,6 +268,7 @@ impl Harness for Served {
             read.session.hint.as_deref(),
             read.limit,
             read.content,
+            read.started_ms,
         )
     }
 

@@ -8,8 +8,7 @@ This guide is for a day with agents in several projects at once. At the desk, th
 same questions reach your phone.
 
 The examples follow Mara, a backend developer with agents in `atlas-api`, `atlas-web`,
-`infra`, and `hub`. You need a [paired phone or browser](/start/connect/), with
-**Advanced** turned on in its Settings.
+`infra`, and `hub`. You need a [paired phone or browser](/start/connect/).
 
 ::still{slug=still-overview}
 
@@ -45,8 +44,8 @@ recommended one marked. Tap one. A question with several parts walks you through
 them and ends on a review page with **Submit**.
 
 When Claude Code asks permission for a tool call, the card shows the command or the
-edit and why Claude asks. Read it, then tap **Allow once** or **Deny**. Other
-providers' :term[approvals]{id=approval}, and a Claude subagent's, wait at the terminal.
+edit and why Claude asks. Read it, then tap **Allow once** or **Deny**. A subagent's
+card names the subagent. Other providers' :term[approvals]{id=approval} wait at the terminal.
 
 The app's **Overview** shows the same four lanes as the terminal, and you can answer
 on the cards there too.

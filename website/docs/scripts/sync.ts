@@ -73,8 +73,6 @@ const EMBEDS: Record<string, string> = {
   "using/overview": "::still{slug=still-overview}",
   "using/changes": "::clip{slug=change-diff}",
   "using/webhooks": "::clip{slug=webhook-run}",
-  "running/people": "::still{slug=still-settings-people-focus}",
-  "running/sandboxes": "::clip{slug=sandbox-project}",
 };
 
 /** Every synced page carries this; a page without it was written by hand and is left alone. */
@@ -277,7 +275,7 @@ function lastChange(file: string): string | undefined {
       for (const line of git("status", "--porcelain", "--no-renames", "--", "docs/").split("\n")) {
         if (line.length > 3) changes.dirty.add(line.slice(3).trim());
       }
-      for (const commit of git("log", "--format=%x00%as", "--name-only", "--diff-merges=combined", "--", "docs/").split("\0")) {
+      for (const commit of git("log", "--format=%x00%as", "--name-only", "--no-merges", "--", "docs/").split("\0")) {
         const [date, ...names] = commit.split("\n");
         if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
         for (const name of names) if (name && !changes.dates.has(name)) changes.dates.set(name, date);

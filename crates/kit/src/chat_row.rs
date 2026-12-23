@@ -176,6 +176,11 @@ pub struct Right {
     pub pull: Option<vendetta_app_wire::PullState>,
 }
 
+/// A time an app holds; 0 is none, as of a chat nothing is known to have happened in.
+pub fn known(ms: Option<i64>) -> Option<i64> {
+    ms.filter(|ms| *ms > 0)
+}
+
 /// A span as a row writes it.
 pub fn waited(since_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - since_ms).max(0) / 1000;
@@ -204,7 +209,7 @@ pub fn right(
         _ => (None, None),
     };
     Right {
-        waited: since_ms.map(|since| waited(since, now_ms)),
+        waited: known(since_ms).map(|since| waited(since, now_ms)),
         git: text,
         pull,
     }
@@ -369,10 +374,53 @@ fn reads_as_argument(line: &str) -> bool {
     })
 }
 
-/// What an approval asks for, in one line: the call it holds. One without an argument adds what
-/// its agent says it is for, in quotes: those are the agent's words, not the call's. None while
-/// nothing is known of it.
+/// What an approval asks for, in one line: the call it holds, under the subagent that makes it
+/// where the main conversation doesn't. None while nothing is known of it.
 pub fn asks(approval: &vendetta_app_wire::Approval) -> Option<String> {
+    let request = request(approval)?;
+    Some(match subagent(approval) {
+        Some(who) => format!("{who} {}", uncapitalized(&request)),
+        None => request,
+    })
+}
+
+/// The same in a list's row, short so its call stays in sight: a subagent goes unnamed there, and
+/// unsaid where several are `waiting`.
+pub fn asks_in_row(approval: &vendetta_app_wire::Approval, waiting: usize) -> Option<String> {
+    let request = request(approval)?;
+    Some(match subagent(approval) {
+        Some(_) if waiting < 2 => format!("Subagent {}", uncapitalized(&request)),
+        _ => among(waiting, request),
+    })
+}
+
+/// What an approval asks, with how many its chat has open where that is not the only one.
+pub fn among(waiting: usize, asks: String) -> String {
+    match waiting {
+        2.. => format!("{waiting} approvals \u{b7} {asks}"),
+        _ => asks,
+    }
+}
+
+/// "Subagent “Link check”", which makes an approval's call. Its task is its agent's words beside
+/// an Allow: in quotes it can't close, nothing in it hidden, and short, so the call stays in sight.
+pub fn subagent(approval: &vendetta_app_wire::Approval) -> Option<String> {
+    let name = crate::secret_card::visible(approval.agent.as_deref().unwrap_or(""));
+    let name = crate::command::clip(&crate::secret_card::single_quotes(&name), 40);
+    (!name.is_empty()).then(|| format!("Subagent \u{201c}{name}\u{201d}"))
+}
+
+/// "wants to run" of "Wants to run", for the middle of a sentence.
+pub fn uncapitalized(text: &str) -> String {
+    let mut rest = text.chars();
+    rest.next()
+        .map(|first| first.to_lowercase().chain(rest).collect())
+        .unwrap_or_default()
+}
+
+/// What an approval asks for, whoever makes its call. One without an argument adds what
+/// its agent says it is for, in quotes: those are the agent's words, not the call's.
+pub fn request(approval: &vendetta_app_wire::Approval) -> Option<String> {
     let call = held(approval);
     let title = on_one_line(approval.title.as_deref().unwrap_or(""));
     if call.detail.is_some() || title.is_empty() {
@@ -545,7 +593,7 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
         Some(Strip {
             state,
             text,
-            since_ms,
+            since_ms: known(since_ms),
         })
     };
     if let Some(host) = &facts.away {
@@ -915,8 +963,12 @@ mod right_tests {
             pr: None,
         };
         assert_eq!(
-            right(Some(0), 60_000, Some(&lines)).git.as_deref(),
-            Some("+214 \u{2212}88")
+            right(Some(1), 60_001, Some(&lines)),
+            Right {
+                waited: Some("1m".into()),
+                git: Some("+214 \u{2212}88".into()),
+                pull: None,
+            }
         );
         let pr = TopicGit {
             added: 9,
@@ -938,5 +990,20 @@ mod right_tests {
             pr: None,
         };
         assert_eq!(right(None, 0, Some(&none)).git, None);
+    }
+
+    /// A chat without messages whose creation is not known has the time 0.
+    #[test]
+    fn a_time_of_zero_is_no_time() {
+        let now = 1_798_000_000_000;
+        assert_eq!(right(Some(0), now, None).waited, None);
+        let mut facts = StripFacts {
+            state: Some(AgentState::Approval),
+            since_ms: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(strip(&facts).unwrap().since_ms, None);
+        facts.since_ms = Some(now);
+        assert_eq!(strip(&facts).unwrap().since_ms, Some(now));
     }
 }

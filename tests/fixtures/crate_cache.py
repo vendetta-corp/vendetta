@@ -292,8 +292,17 @@ def option(args, name):
     return None
 
 
-def keep(store, digest, first, args, real, outdir, stderr, seconds, check):
-    """Keeps a compile's outputs under its key and the input list under its first key."""
+def edited(files, since):
+    """Whether one of the files changed since then, or is gone."""
+    try:
+        return any(os.stat(f).st_ctime > since for f in files)
+    except OSError:
+        return True
+
+
+def keep(store, digest, first, args, real, outdir, stderr, began, seconds, check):
+    """Keeps a compile's outputs under its key and the input list under its first key. One whose
+    sources changed while it ran is not kept: it may have read them as they were before."""
     name = f"{option(args, 'crate-name')}{option(args, 'extra-filename') or ''}.d"
     targets, files, env = dep_info(Path(outdir, name).read_text())
     outputs = sorted({os.path.basename(t) for t in targets if os.path.dirname(t) == outdir})
@@ -303,7 +312,8 @@ def keep(store, digest, first, args, real, outdir, stderr, seconds, check):
                   if not (os.path.dirname(f) == outdir and os.path.basename(f) in outputs)})
     inputs = {'files': rel, 'env': sorted(env)}
     key = full_key(digest, first, inputs, real, check)
-    if not key:
+    # Looked at once they are hashed: an edit between the two would be in the key alone.
+    if not key or edited([os.path.join(real, f) for f in rel], began):
         return None
     entry = store / 'e' / key
     if not entry.exists():
@@ -465,7 +475,7 @@ def main(argv):
                 log(store, crate=crate(args), hit=True, seconds=round(time.monotonic() - start, 3),
                     waited=round(waited or 0, 3), saved=meta['seconds'], check=check, first=first, cwd=real)
                 return 0
-    start = time.monotonic()
+    start, began = time.monotonic(), time.time()
     if store is None:
         code = subprocess.run(command, close_fds=False).returncode
         captured = ''
@@ -487,7 +497,7 @@ def main(argv):
     if store is not None and code == 0:
         try:
             text = captured.replace(fixed, FIXED).replace(real, ROOT)
-            key = keep(store, digest, first, args, real, outdir, text, seconds, check)
+            key = keep(store, digest, first, args, real, outdir, text, began, seconds, check)
             digest.save()
             log(store, crate=crate(args), hit=False, seconds=round(seconds, 3), waited=round(waited or 0, 3),
                 kept=bool(key), check=check, first=first, key=key, cwd=real)

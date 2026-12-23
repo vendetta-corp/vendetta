@@ -29,9 +29,10 @@ valid one adds nothing.
 Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
 session started by hand is renamed before its first Vendetta prompt's turn ends.
 Claude Mod lifecycle changes are `python3 tests/claude_deploy.py`'s (Deploy): after the
-deploy, its idle session takes input again after its Mod is rewritten mid-turn, reports again
-within seconds of a reload while a background subagent's call holds the old Mod, and reads idle
-after a helper stopped with requests waiting and a replace while the transcript view shows.
+deploy, its idle session takes input again after its Mod is rewritten mid-turn, reads idle
+after a helper stopped with requests waiting and a replace while the transcript view shows, and
+after those is reported by a reloaded Mod while a background subagent's call holds the old one,
+reading unknown for seconds at most.
 Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
 [NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
 and the worker restarts (from an older build, given its release folder), after its helper is
@@ -57,9 +58,14 @@ Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which ch
 prompt sent while the model answers or a tool runs shows above Claude's prompt within a
 second, and is read once, and `python3 tests/claude_slash.py`, which checks a slash command
 sent while a tool runs settles at once, leaves the session taking prompts, never joins the
-turn as text, and runs once after it ends.
+turn as text, and runs once after it ends, and that one Claude takes longer over than the
+helper waits is accepted.
+Claude Mod approval, launch-argument, and launch-environment changes also run
+`python3 tests/claude_safety_prompts.py`: removals ask in bypass mode, a restarted agent takes the
+variable that ends it, and a project's deny rule keeps both the rule and the owner's dialog.
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
-supervised stand-in for the app decline and approve a real Claude permission dialog.
+supervised stand-in for the app decline and approve a real Claude's permission dialogs, the main
+loop's and two subagents' open at once.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
 reads as an approval that names its call and refuses Vendetta input, and idle once declined in the terminal, and

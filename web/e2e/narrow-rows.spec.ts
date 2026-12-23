@@ -107,6 +107,76 @@ test("under the pointer a row's unread count and age give their place to its but
   await expect(end).toContainText("13");
 });
 
+test("a project's name stays whole while its links, its page's search box and the words beside its title give way", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, "#/project/vendetta");
+  const row = page.locator('.sidebar .project[data-project="vendetta"]');
+  await expect(row.locator(".project__link")).toHaveCount(2);
+  await expect(page.locator(".screen__head .screen__sub")).toHaveText(/working/);
+  // Widths, with `name` for the project's and its page 660 pixels wide.
+  const named = (name: string) =>
+    page.evaluate((name) => {
+      const row = document.querySelector<HTMLElement>('.sidebar .project[data-project="vendetta"]')!;
+      const head = document.querySelector<HTMLElement>(".screen--project .screen__head")!;
+      document.querySelector<HTMLElement>(".screen--project")!.style.cssText = "width: 660px; flex: none";
+      const label = row.querySelector<HTMLElement>(".project__name")!;
+      const title = head.querySelector("h1")!;
+      label.textContent = title.textContent = name;
+      const whole = (el: Element) => el.scrollWidth <= el.clientWidth;
+      const links = row.querySelector(".project__links")!.getBoundingClientRect();
+      // A link is in sight whole or not at all.
+      const shown = [...row.querySelectorAll(".project__link")].map((el) => el.getBoundingClientRect()).filter((r) => r.top < links.bottom && r.bottom > links.top && r.right > links.left);
+      return {
+        label: whole(label),
+        title: whole(title),
+        counts: whole(row.querySelector(".project__counts")!),
+        links: shown.length,
+        cut: shown.filter((r) => r.left < links.left - 0.5).length,
+        search: head.querySelector(".search")!.getBoundingClientRect().width,
+        inside: head.lastElementChild!.getBoundingClientRect().right <= head.getBoundingClientRect().right,
+      };
+    }, name);
+  expect(await named("shop")).toMatchObject({ label: true, title: true, counts: true, links: 2, cut: 0 });
+  expect(await named("northwind-store")).toMatchObject({ label: true, title: true, counts: true, links: 1, cut: 0, search: 96, inside: true });
+  // At any length between, no link is in sight in part.
+  for (let length = 8; length < 36; length++) expect(await named("n".repeat(length)), `${length} letters`).toMatchObject({ counts: true, cut: 0 });
+  // Longer than the row, the name alone is cut.
+  expect(await named("northwind-storefront-checkout-service")).toMatchObject({ label: false, counts: true, links: 0, search: 96, inside: true });
+  // What is searched for has more room than the box at rest.
+  const search = page.locator(".screen__head .search");
+  await search.locator("input").fill("ledger");
+  expect(await search.evaluate((el) => el.getBoundingClientRect().width)).toBe(140);
+});
+
+for (const size of ["compact", "regular", "large"]) {
+  test(`marks with no room beside a project's name go beneath it, whole, its buttons level with the name: ${size} rows`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page, "#/", { rowSize: JSON.stringify(size) });
+    const head = page.locator('.sidebar .project[data-project="garden"]');
+    await expect(head.locator(".file-need")).toHaveText("toml invalid");
+    await expect(head.locator(".sandbox-mark")).toHaveText("stopped");
+    const named = (name: string) =>
+      head.evaluate((head, name) => {
+        const box = (el: Element | string) => (typeof el === "string" ? head.querySelector(el)! : el).getBoundingClientRect();
+        const middle = (el: Element | string) => box(el).top + box(el).height / 2;
+        const label = head.querySelector<HTMLElement>(".project__name")!;
+        label.textContent = name;
+        const [title, open] = [box(".project__title"), box(".project__open")];
+        const marks = [...head.querySelectorAll(".file-need, .sandbox-mark")];
+        return {
+          name: label.scrollWidth <= label.clientWidth ? "whole" : "cut",
+          marks: marks.every((el) => box(el).left >= title.right && Math.abs(middle(el) - middle(label)) < 2) ? "beside" : marks.every((el) => box(el).top >= title.bottom) ? "beneath" : "both",
+          inside: marks.every((el) => el.scrollWidth <= el.clientWidth && box(el).right <= open.right && box(el).bottom <= box(head).bottom),
+          level: [".project__fold", ".project__new", ".project__more"].every((el) => Math.abs(middle(el) - middle(label)) < 1),
+        };
+      }, name);
+    expect(await named("garden")).toEqual({ name: "whole", marks: "beside", inside: true, level: true });
+    expect(await named("northwind-shop")).toEqual({ name: "whole", marks: "beneath", inside: true, level: true });
+    // Longer than its line, the name alone is cut.
+    expect(await named("northwind-storefront-checkout-service")).toEqual({ name: "cut", marks: "beneath", inside: true, level: true });
+  });
+}
+
 test("collapsed projects sit tightly together without a host, and See all opens the project page", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page);
@@ -125,7 +195,7 @@ test("collapsed projects sit tightly together without a host, and See all opens 
   const projectHead = (await page.locator(".screen--project .screen__head").boundingBox())!;
   const projectAgents = (await page.locator('.screen--project .project-group[aria-label="Agents"] h2').boundingBox())!;
   expect(projectAgents.y - (projectHead.y + projectHead.height)).toBeLessThan(120);
-  // At 1280px, a project name keeps its full width before badges/labels like "toml invalid" or "stopped" shrink.
+  // At 1280px a project's name shows whole beside labels like "toml invalid" and "stopped".
   const gardenName = page.locator('.sidebar section.group[aria-label="garden"] .project__name');
   await expect(gardenName).toBeVisible();
   expect(await gardenName.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);

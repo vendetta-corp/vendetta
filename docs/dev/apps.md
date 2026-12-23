@@ -11,7 +11,7 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 - Client logic both apps share goes in `crates/kit` (WebAssembly for web via `web/scripts/kit.sh`, UniFFI for VendettaKit via `ios/scripts/kit.sh`), with iOS's behaviour where the apps differed. Each app keeps its own function names and calls the kit behind them. Calendar days and named time zones stay in each app: the kit has no time-zone database. People, shares, and jobs lists stay in TypeScript on web (`withLists`). iOS never calls the kit while drawing: it reads a page, layout, or list once when its state changes and keeps the result; a reader run on every chat row (a page card's title, its pin) stays in Swift, and a VendettaKit test replays the kit's fixture against it.
 - What a chat row, a team strip and a project header show come from the kit (`chat_row.rs`; declared agents' rows from `declared.rs`). iOS works them out in bulk in the model when what they show changes (`ChatFeed.look`, `TreeSection.teams`, `AppModel.summaries`, `AppModel.placed`); rows read them ready and never call the kit.
 - `crates/list-order`: the list order and its client views (`fixtures/list-order/`), wrapped by the kit's `chat_list.rs`.
-- The kit's chat engine (`chat.rs`) takes frames carrying chat state and reports which chats, topics, and messages changed; others pass through. Snapshots hold 20 messages per chat; apps call `load_older` at a chat's top.
+- The kit's chat engine (`chat.rs`) takes frames carrying chat state and reports which chats, topics, and messages changed; others pass through. Snapshots hold 20 messages per chat; apps call `load_older` at a chat's top, and as one that draws no message opens.
 - iOS: `ChatState` is a copy of the one `ChatEngine` the app owns and takes each report in place; a copy that changes on its own copies the engine first. `AppModel` changes its state only in place.
 - Web (`src/kit/chatState.ts`): each change returns a new state replacing only what the report names; an engine changes only from the newest state it made, so nothing applies twice to one state.
 - After changing the kit's exported API run `ios/scripts/kit.sh bindings` and commit `KitFFI.swift` and `VendettaKitFFI.h`. `crates/kit/src/ffi_c.rs` is declared by hand in `VendettaKitC.h`: change both together.
@@ -40,8 +40,6 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 - Web mock: `web/mock/server.ts`, state in `mock/world.ts`, one file per request area. iOS mock knobs are `MUX_*` environment variables.
 
 ## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).
 - Web: `bun run check`, `bun run test`, `bun run e2e` in `web/`. Each builds the kit to WebAssembly first, needing the `wasm32-unknown-unknown` target and `wasm-bindgen` at the version `crates/kit/Cargo.toml` pins. Without `web/node_modules` every script fails at once.

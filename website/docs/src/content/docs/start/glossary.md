@@ -118,8 +118,6 @@ publish it. The pages for developers also call it the app transport.
 **Pairing.** Connecting one device with a one-time pairing code. Each browser and phone is its own
 paired device, and you can revoke any of them.
 
-**Simple and Advanced.** Two levels of the apps. Simple shows chats and little else; Advanced adds the rest.
-
 **HUD.** Cards over your desktop windows that list agents, tasks, and alerts without taking
 the keyboard.
 

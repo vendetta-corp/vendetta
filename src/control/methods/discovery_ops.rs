@@ -3,7 +3,7 @@
 use super::{
     Agent, Context, Control, HashMap, Pane, Path, PathBuf, Result, Stale, Terminal, TerminalRef,
     agents, ancestors, bail, conversation_key, discovery, ensure, fs, history, merge_live_limits,
-    transcripts,
+    process_key, transcripts,
 };
 use serde_json::{Value, json};
 
@@ -45,6 +45,36 @@ pub(super) const PEEK_RETRY: std::time::Duration = std::time::Duration::from_sec
 pub(super) type DiscoveredSessions = (Vec<TmuxSession>, Vec<(String, String)>);
 
 impl Control {
+    /// Whether the process of the agent or recorded conversation `id` names is
+    /// proven exited.
+    pub(super) fn agent_ended(&self, id: &str) -> bool {
+        let process = if let Some(entry) = self.archives.get(id) {
+            process_key(
+                &entry.boot,
+                &entry.provider,
+                entry.pid,
+                &entry.process_start,
+            )
+        } else if let Ok((_, process)) = self.identity_keys(id) {
+            process
+        } else {
+            return false;
+        };
+        super::process_gone(&process).is_ok_and(|(gone, _)| gone)
+    }
+
+    /// The folder of the agent `id` names, listed and still running, or as its
+    /// history last had it once it has exited: what a read of its files needs.
+    pub(super) fn folder_of(&mut self, id: &str) -> Result<String> {
+        if self.agent_ended(id) {
+            let (provider, session, ..) = self.message_target(id)?;
+            return history::cwd_of(&provider, &session).context("No recorded folder");
+        }
+        let (_, agent) = self.resolve_recent(id)?;
+        self.still(id)?;
+        Ok(agent.cwd)
+    }
+
     pub(super) fn message_target(
         &self,
         id: &str,
@@ -110,6 +140,20 @@ impl Control {
             .iter()
             .any(|entry| vendetta_agents::agents::lifecycle::conversation(entry) == key)
             || !history::recorded(key).is_empty())
+    }
+
+    /// When the process of an agent, or an exited one's last, started. Known within one boot.
+    pub(super) fn process_started_ms(&self, id: &str) -> Option<i64> {
+        let (boot, start) = match self.agents.get(id) {
+            Some(identity) => (&identity.boot, &identity.start),
+            None => {
+                let entry = self.archives.get(id)?;
+                (&entry.boot, &entry.process_start)
+            }
+        };
+        (boot == vendetta_ui_common::process::boot_id())
+            .then(|| vendetta_protocol_rt::process::started_ms(start))
+            .flatten()
     }
 
     /// The provider, session, and transcript hint of the live agent or

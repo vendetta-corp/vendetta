@@ -207,8 +207,7 @@ extension AppModel {
             if let team = topic.manager ? managerColor(topic) : managerColor(id: topic.managers.first) { return team }
             return projectColor(listing.projectName(topic), group: topic.group)
         case .project(let name), .projectTasks(let name), .projectSchedules(let name):
-            // The group the project's page shows, a shared one's included.
-            return projectColor(name, group: listing.groups.values.first { $0.name == name }?.id)
+            return projectColor(name, group: projectGroup(name)?.id)
         default:
             return nil
         }

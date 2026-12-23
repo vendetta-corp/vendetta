@@ -16,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::LastingChild;
 
 pub use crate::token::{Refresh, now_ms};
 
@@ -293,12 +294,11 @@ fn run_refresh(codex: &Path, home: Option<&Path>) -> bool {
     if let Some(home) = home {
         command.env("CODEX_HOME", home);
     }
-    let Ok(mut child) = command.spawn() else {
+    // Cut between the new token and its saving, the login would be lost.
+    let Ok(mut child) = LastingChild::spawn(&mut command) else {
         return false;
     };
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
         return false;
     };
     let (sender, answered) = mpsc::channel();
@@ -321,11 +321,7 @@ fn run_refresh(codex: &Path, home: Option<&Path>) -> bool {
         .iter()
         .all(|line| writeln!(stdin, "{line}").is_ok())
         && stdin.flush().is_ok();
-    let ok = wrote && answered.recv_timeout(DEADLINE).unwrap_or(false);
-    drop(stdin);
-    let _ = child.kill();
-    let _ = child.wait();
-    ok
+    wrote && answered.recv_timeout(DEADLINE).unwrap_or(false)
 }
 
 #[cfg(test)]

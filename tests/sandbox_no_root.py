@@ -53,12 +53,17 @@ runtime_path = "{plain}"
         path = self.boxes.root / 'disks' / project.container / 'disk.json'
         return json.loads(path.read_text()) if path.exists() else None
 
-    def copies(self):
-        """How often files were copied in: the calls that ask for the command are not it."""
+    def sent(self):
+        """How often files were sent: the calls that ask for the command are not it."""
         return sum('--strip-components' in line and '"method"' not in line for line in self.crossed())
 
     def runs(self):
         return sum('"method":"run_once"' in line for line in self.crossed())
+
+
+def written(demo):
+    """When the copy in the sandbox was written."""
+    return demo.inside('stat -c %y /etc/claude-code/.vendetta-copied /run/vendetta-providers/.vendetta-copied')
 
 
 def an_add_says_what_such_a_runtime_needs(world, demo):
@@ -81,10 +86,10 @@ def agents_read_the_copied_files_and_change_none(world, demo):
 
 
 def files_are_copied_again_when_they_changed_or_are_gone(world, demo):
-    """A start copies nothing while the copy is there, what changed when something did, and all after a stop."""
-    copies = world.copies()
+    """A start writes nothing while the copy is there, what changed when something did, and all after a stop."""
+    before = written(demo)
     world.sandbox('start', demo.name)
-    assert world.copies() == copies, 'the same files were copied again'
+    assert written(demo) == before, 'the same files were written again'
     # Files, a folder in a file's place, and one that goes.
     providers = world.state / 'sandboxes' / demo.name / 'providers'
     for change, holds in [
@@ -94,22 +99,21 @@ def files_are_copied_again_when_they_changed_or_are_gone(world, demo):
             (lambda: ((providers / 'two').unlink(), shutil.rmtree(providers / 'one'),
                       (providers / 'one').write_text('again\n')), './one')]:
         change()
-        copies += 1
+        sent = world.sent()
         world.sandbox('start', demo.name)
-        assert world.copies() == copies, 'the change was not copied once'
+        assert world.sent() == sent + 1, 'the change was not sent once'
         found = demo.inside('cd /run/vendetta-providers && find . -type f ! -name .vendetta-copied | sort')
         assert found.split() == holds.split(), found
         assert demo.inside('ls -A /run/vendetta-providers | grep -c vendetta-copied') == '1', 'a stage was left'
     assert demo.inside('cat /run/vendetta-providers/one') == 'again'
     world.sandbox('stop', demo.name)
     world.sandbox('start', demo.name)
-    assert world.copies() == copies + 1, 'the files that went with the container were not copied'
     assert demo.inside('cat /etc/claude-code/CLAUDE.md /run/vendetta-providers/one') == 'Pull first.\nagain'
 
 
 def a_link_copies_only_what_is_gone(world, demo):
-    """The worker's link copies nothing while the copy is there, and all once the container started again."""
-    copies, before = world.copies(), len(world.crossed())
+    """The worker's link writes nothing while the copy is there, and all once the container started again."""
+    sent, before = world.sent(), written(demo)
     env = dict(world.env, VENDETTA_TEST_SANDBOX_UPDATE_MS='3600000')
     with owned_worker.worker(BINARY, world.relay.with_name('none.sock'), world.config, env, world.scratch / 'worker.log'):
         control = Owner(world.relay)
@@ -118,15 +122,15 @@ def a_link_copies_only_what_is_gone(world, demo):
             listed = control.call('list_sandboxes')['sandboxes']
             return any(box['name'] == demo.name and box['state'] == 'running' for box in listed)
         wait(runs, 'the link', timeout=60)
-        wait(lambda: any('echo same' in line for line in world.crossed()[before:]), 'the link to look for the files',
-             timeout=60)
-        assert world.copies() == copies, 'the files that are there were copied again'
+        wait(lambda: world.sent() > sent, 'the link to send the files', timeout=60)
+        # A start sends them too, after the link's: one copies at a time.
+        world.sandbox('start', demo.name)
+        assert written(demo) == before, 'the files that are there were written again'
         # Behind the worker's back, as a runtime that brings one back by itself.
         world.boxes.call('stop', {'name': demo.container})
         world.boxes.call('start', {'name': demo.container})
         wait(lambda: demo.inside('cat /etc/claude-code/CLAUDE.md', check=False) == 'Pull first.',
              'the files to be copied again', timeout=120)
-        assert world.copies() == copies + 1, 'they were copied more than once'
 
 
 def a_disk_grows_at_once_and_never_shrinks(world, demo):
@@ -148,10 +152,12 @@ def an_image_of_another_user_is_refused_first(world, demo):
     demo.work()
     made = demo.made_at()
     world.env['VENDETTA_PROVISION_FAKE_USER'] = '4242:4243'
-    said = world.refused('recreate', demo.name, '--stop')
+    world.sandbox('image', 'build', '--local')
     del world.env['VENDETTA_PROVISION_FAKE_USER']
+    said = world.refused('recreate', demo.name, '--stop')
     assert '4242:4243' in said and '--purge' in said, said
     assert demo.running() and demo.made_at() == made, 'the old container went'
+    world.sandbox('image', 'build', '--local')
     world.sandbox('recreate', demo.name, '--stop')
     assert demo.made_at() != made
     demo.assert_work()

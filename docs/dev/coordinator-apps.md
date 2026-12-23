@@ -41,15 +41,8 @@ worker (the Master's first) and is served there, in the worker's process, as plu
 - Secrets: the relay hello carries the `{ secret }` references of `coordinator.toml`, names only,
   never values. The relay worker reads them as its own, for `coordinator-NAME` alone. The
   coordinator never reads a vault.
-- Shared settings: the relay reads the key a `ui_call` flips (`expected_flip`). The relay worker
-  answers `{shared_set: {key, value}}` and applies nothing; the relay writes the key it read to
-  the untargeted `[[shared]]` only when the answer is for that key. A worker approves; it never
-  names the key.
-- Fleet installs: the relay reads the entry from its app's `ui_call` alone (`expected_install`).
-  The relay worker checks `require_admin` and `require_owner_decision`, answers
-  `{install_confirm: args}`, and installs nothing; the relay records it only when the answer names
-  the entry as `installs.json` holds it, then pins `source` and `commit` in `[[shared]]`. On a
-  worker's own app, Install is refused with "Confirm it in the app paired with your coordinator."
+- No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
+  `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels see only the
   worker's own and never relay.
 - Failover: when the relay worker's link ends, the plugin reconnects to the next linked worker.
@@ -59,8 +52,10 @@ worker (the Master's first) and is served there, in the worker's process, as plu
 - Deletes: the relay worker registers a relayed plugin's service only as `coordinator-app` with
   `bound_topics`, and refuses any other. Only that router acts on deletions tagged with it. A
   worker that deletes its own conversations (any path through `deletion::carry_out`) tells the
-  coordinator (`fleet_chats_deleted`, keys not answered told again later), which has the relay
-  worker delete the plugins' chats of them unless it deleted them itself.
+  coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them
+  (`deleted-chats.json`) until the worker its app is on deleted their chats. One whose worker does
+  not answer waits; one that runs again in a process the deletion never knew keeps its chats and
+  marks. A chat bound by its worker's own key and one by the wrapped key are the same.
 - A worker's newer link closes its older one at once; a reused channel number belongs to the
   newest stream alone.
 
@@ -73,6 +68,8 @@ worker (the Master's first) and is served there, in the worker's process, as plu
   key's subscriptions. A linked worker's otherwise quiet app still pushes to its own key's
   subscriptions when the coordinator's app holds another key. APNs needs no key: the coordinator
   pushes to every iPhone.
+- Only the owner's own workers take part: a host a worker made is sent no devices, only the
+  revoked list, none are adopted from it, and the registry keeps no `app_url` for it.
 - Never drop: devices are merged both ways, never replaced; of a device both hold, the one seen
   later wins (ties: the worker's on the coordinator, the worker's own on the worker). Registering
   a push token, web push subscription, or Live Activity counts as seen.
@@ -81,7 +78,3 @@ worker (the Master's first) and is served there, in the worker's process, as plu
 - One holder per token: an APNs token, push-to-start token, or web push endpoint is one
   install's. Every merge (`app_devices::merged`) and registry read (`Devices::one_holder_each`)
   leaves each with the device seen last, so it is pushed to once.
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).

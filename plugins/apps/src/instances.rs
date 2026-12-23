@@ -99,7 +99,7 @@ pub fn assembled(files: &Files) -> Result<String> {
 }
 
 /// The page with `vendetta-app` and `vendetta-icon` meta tags first in its
-/// head, which Home Screen pins show (docs/app-protocol.md, Pages).
+/// head: which app the page is, and its icon.
 pub fn with_app_meta(html: &str, full: &str, icon: Option<&str>) -> String {
     let mut meta = format!("<meta name=\"vendetta-app\" content=\"{full}\">");
     if let Some(icon) = icon {
@@ -379,7 +379,7 @@ mod tests {
         let pages = &store.paths.pages;
         let html = std::fs::read_to_string(page_file(pages, &page)).unwrap();
         assert!(html.contains("<script>window.x = 1;</script>"), "{html}");
-        // Home Screen pins read the app and its icon from the head.
+        // The head names the app and its icon.
         assert!(
             html.contains(r#"<meta name="vendetta-app" content="vendetta/gym"><meta name="vendetta-icon" content="list">"#),
             "{html}"

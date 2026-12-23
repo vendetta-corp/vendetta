@@ -62,7 +62,7 @@ fn host() -> Host {
             subagents: Vec::new(),
             usage: None,
             stopped: false,
-            approval: None,
+            approvals: Vec::new(),
             dialog: None,
             unseen: None,
             switch: None,
@@ -588,25 +588,24 @@ fn interrupt_needs_a_running_turn_without_a_question() {
     assert!(interrupt(&host).is_err(), "stale");
 }
 #[test]
-fn the_owner_answers_only_the_open_dialog_the_mod_named() {
+fn the_owner_answers_each_open_dialog_the_mod_named() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let id = "c".repeat(32);
-    let state = |seq: usize, approval: Value| {
+    let state = |seq: usize, approvals: Value| {
         serde_json::to_vec(&json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp",
                 "state":"approval","can_submit":false,"question":null,"todos":null,
-                "todos_supported":false,"tools":[],"approval":approval}))
+                "todos_supported":false,"tools":[],"approvals":approvals}))
         .unwrap()
     };
-    host.control(
-        "/state",
-        &state(
-            2,
-            json!({"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null}),
-        ),
-    )
-    .unwrap();
+    // The main loop's and a subagent's, each answered on its own.
+    let subagents = "e".repeat(32);
+    let open = json!([
+        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null},
+        {"id":subagents,"tool":"Bash","input":{"command":"rm -f y"},"reason":null,"agent":"Review"},
+    ]);
+    host.control("/state", &state(2, open)).unwrap();
     let mut inspected = host.response();
     host.operation(
         External {
@@ -617,7 +616,8 @@ fn the_owner_answers_only_the_open_dialog_the_mod_named() {
         &mut inspected,
     )
     .unwrap();
-    assert_eq!(inspected["approval"]["tool"], "Bash");
+    assert_eq!(inspected["approvals"][0]["id"], id);
+    assert_eq!(inspected["approvals"][1]["agent"], "Review");
     let approve = |host: &Host, approval_id: &str| {
         host.operation(
             External {
@@ -632,19 +632,22 @@ fn the_owner_answers_only_the_open_dialog_the_mod_named() {
         )
     };
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
-    assert_eq!(
-        approve(&host, &id).unwrap(),
-        Some(json!({"op":"approve","approval_id":id,"allow":true}))
-    );
-    // A subagent's is told, never answered from here.
-    let told = json!({"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
-        "agent":"Review","terminal":true});
+    for id in [&id, &subagents] {
+        assert_eq!(
+            approve(&host, id).unwrap(),
+            Some(json!({"op":"approve","approval_id":id,"allow":true}))
+        );
+    }
+    // One only the terminal answers is told, never answered from here.
+    let told = json!([{"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
+        "agent":"Review","terminal":true}]);
     host.control("/state", &state(3, told)).unwrap();
     assert!(approve(&host, &id).is_err(), "the terminal's");
     host.healthy = None;
     assert!(approve(&host, &id).is_err(), "stale state");
-    // The Mod names only a dialog it holds, and while it reads as one. One that
-    // can't be shown is the terminal's to answer, and its state still counts.
+    // The Mod names only dialogs it holds, and while it reads as one. One that
+    // can't be shown is the terminal's to answer; its state still counts, and
+    // the others are still told.
     host.healthy = Some(Instant::now());
     for (seq, invalid) in [
         json!({"id":"short","tool":"Bash","input":{},"reason":null}),
@@ -655,13 +658,60 @@ fn the_owner_answers_only_the_open_dialog_the_mod_named() {
     .into_iter()
     .enumerate()
     {
-        host.control("/state", &state(seq + 4, invalid)).unwrap();
+        let beside = json!({"id":subagents,"tool":"Bash","input":{},"reason":null});
+        host.control("/state", &state(seq + 4, json!([invalid, beside])))
+            .unwrap();
         let snapshot = host.snapshot.as_ref().unwrap();
-        assert!(snapshot.state == State::Approval && snapshot.approval.is_none());
+        assert!(snapshot.state == State::Approval);
+        assert_eq!(snapshot.approvals.len(), 1);
+        assert_eq!(snapshot.approvals[0].id, subagents);
         assert!(approve(&host, &id).is_err(), "nothing to answer");
     }
-    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approval":{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}}"#;
+    // As many as an inspection's answer holds.
+    let long = "é".repeat(8 * 1000);
+    let many: Vec<Value> = (0..12)
+        .map(|n| {
+            json!({"id":format!("{n:032x}"),"tool":"Bash","input":{},"full":{"command":long},
+                "whole":true,"reason":null})
+        })
+        .collect();
+    host.control("/state", &state(8, json!(many))).unwrap();
+    let held = &host.snapshot.as_ref().unwrap().approvals;
+    assert!(held.len() > 1 && json!(held).to_string().len() <= MAX_APPROVALS_BYTES);
+    assert_eq!(held[0].id, format!("{:032x}", 0));
+    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
     assert!(host.control("/state", idle).is_err());
+}
+#[test]
+fn an_approval_that_opens_or_closes_beside_another_moves_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let mut seq = 1;
+    let mut open = |ids: &[&str]| {
+        seq += 1;
+        let approvals: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"id":id.repeat(32),"tool":"Bash","input":{},"reason":null}))
+            .collect();
+        let state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp",
+            "state":"approval","can_submit":false,"question":null,"todos":null,
+            "todos_supported":false,"tools":[],"approvals":approvals});
+        // As if a while ago: the next change is told apart by its time.
+        if let Some(observed) = &mut host.observed {
+            observed.at = 1000;
+            observed.approval_ms = observed.approval_ms.map(|_| 1000);
+        }
+        host.control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+        (record.updated_ms > 1000, record.approval_ms > Some(1000))
+    };
+    assert_eq!(open(&["a"]), (true, true));
+    assert_eq!(open(&["a"]), (false, false), "the same one");
+    assert_eq!(open(&["a", "b"]), (true, true), "another beside it");
+    assert_eq!(open(&["b"]), (true, false), "the first closed");
+    assert_eq!(open(&["c"]), (true, true), "another in its place");
 }
 #[test]
 fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {
@@ -913,6 +963,7 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
             dispatched: true,
             queued: None,
             submit: false,
+            approval: None,
         });
         let settle = format!(
             r#"{{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"{status}"}}"#
@@ -942,6 +993,7 @@ fn a_command_waiting_on_a_terminal_dialog_is_told_and_inspected_as_one() {
         dispatched: true,
         queued: None,
         submit: true,
+        approval: None,
     });
     host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"terminal"}"#).unwrap();
     assert!(host.pending.is_none());
@@ -1023,6 +1075,7 @@ fn settlement_requires_dispatch_and_never_replays() {
         dispatched: false,
         queued: None,
         submit: false,
+        approval: None,
     });
     let accepted = br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#;
     assert!(host.control("/settle", accepted).is_err());
@@ -1054,6 +1107,7 @@ fn an_answer_the_mod_refuses_is_invalid_and_rejected() {
         dispatched: true,
         queued: None,
         submit: false,
+        approval: None,
     });
     host.control(
         "/settle",
@@ -1086,6 +1140,7 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
             dispatched: true,
             queued: None,
             submit,
+            approval: None,
         });
         let settle = format!(
             r#"{{"v":1,"id":"{id}","session_id":"session","status":"accepted","delivery":"waiting"}}"#
@@ -1165,6 +1220,7 @@ fn expired_dispatch_cannot_be_accepted() {
         dispatched: true,
         queued: None,
         submit: false,
+        approval: None,
     });
     assert!(host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#).is_err());
     host.finish(Settlement::Uncertain, None, None);
@@ -1372,6 +1428,7 @@ fn poll_never_dispatches_an_expired_queued_command() {
         dispatched: false,
         queued: None,
         submit: false,
+        approval: None,
     });
     let response = host
         .control("/poll", br#"{"v":1,"session_id":"session"}"#)
@@ -1383,6 +1440,35 @@ fn poll_never_dispatches_an_expired_queued_command() {
         serde_json::from_slice(&read_line(&mut client, EXTERNAL_LIMIT).unwrap()).unwrap();
     assert_eq!(receipt["rejected"], true);
     assert_ne!(receipt["submitted"], true);
+}
+/// A turn may be over in the Mod while this helper still reads it running: the
+/// command then runs at once there, and outlasts what a prompt is given.
+#[test]
+fn a_slash_command_has_its_time_in_a_running_turn_too_and_says_how_long() {
+    for (state, text, time) in [
+        (State::Idle, "/compact", SLASH_TIME),
+        (State::Running, "/compact", SLASH_TIME),
+        (State::Running, "synthetic", COMMAND_TIME),
+    ] {
+        let fixture = SocketFixture::new();
+        let mut host = host();
+        host.hook = fixture.directory.join("native.json");
+        host.snapshot.as_mut().unwrap().state = state;
+        let (stream, mut client) = UnixStream::pair().unwrap();
+        let request = json!({"v": 1, "op": "submit", "identity": host.identity, "text": text, "require_idle": false});
+        writeln!(client, "{request}").unwrap();
+        host.external(stream).unwrap();
+        let poll = host
+            .control("/poll", br#"{"v":1,"session_id":"session"}"#)
+            .unwrap();
+        assert_eq!(poll["command"]["text"], text);
+        let left = poll["command"]["left_ms"].as_u64().unwrap();
+        let whole = time.as_millis() as u64;
+        assert!(
+            left <= whole && left > whole / 2,
+            "{state:?} {text}: {left}"
+        );
+    }
 }
 #[test]
 fn expired_busy_submit_is_accepted_only_by_one_new_native_enqueue_row() {
@@ -1431,6 +1517,7 @@ fn expired_busy_submit_is_accepted_only_by_one_new_native_enqueue_row() {
             dispatched: true,
             queued: Some(queued),
             submit: false,
+            approval: None,
         });
         host.expire();
         assert!(host.pending.is_none());
@@ -1527,6 +1614,7 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
         dispatched: true,
         queued: None,
         submit: false,
+        approval: None,
     });
     assert_eq!(wake_deadline(&host, health), expiry);
     let sooner = Instant::now();
@@ -1548,6 +1636,7 @@ fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
             dispatched,
             queued: None,
             submit: false,
+            approval: None,
         });
         host.invalidate();
         host.persist().unwrap();
@@ -1819,6 +1908,7 @@ fn a_command_the_mod_answered_or_refused_carries_its_output() {
             dispatched: true,
             queued: None,
             submit: true,
+            approval: None,
         });
         let body = json!({"v":1,"id":id,"session_id":"session",
             "status":status,"output":output});

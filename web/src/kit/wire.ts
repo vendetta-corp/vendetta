@@ -1626,7 +1626,7 @@ export interface ChatList {
 export interface Pinned {
 	/** Pinned agents' chats, as topic IDs, in the order pinned. */
 	agents?: string[];
-	/** Pinned projects by name, in pin order. */
+	/** Pinned projects by title (`NAME · SHARER` for a shared one), in pin order. */
 	projects?: string[];
 }
 
@@ -2092,16 +2092,6 @@ export interface ProjectColor {
 export interface ProjectColors {
 	colors: ProjectColor[];
 }
-
-/**
- * Where a settings row's value comes from: a settings page's `toggle_row`
- * bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
- * "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
- * the coordinator's shared layer ("From coordinator"); `here`: this worker's
- * config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
- * is the shared layer every worker takes.
- */
-export type SettingSource = "default" | "coordinator" | "here";
 
 /**
  * Why the worker refused a request about a project sandbox, before

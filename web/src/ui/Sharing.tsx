@@ -7,30 +7,21 @@ import { store } from "../model/store";
 import { cx } from "./common";
 
 /** A chat or project another person shares: two people and their name, as iOS shows it, dimmed while their Vendetta is out of reach. */
-export function SharedMark({ shared, className }: { shared?: SharedFrom; className?: string }) {
+export function SharedMark({ shared }: { shared?: SharedFrom }) {
   if (!shared) return null;
   const down = shared.state !== "linked";
   const title = kit.sharingAccessibility(shared.by, !down);
   return (
-    <span className={cx("shared-mark", down && "is-down", className)} title={title} aria-label={title} role="img">
+    <span className={cx("shared-mark", down && "is-down")} title={title} aria-label={title} role="img">
       <Users size={11} fill="currentColor" aria-hidden />
       <span className="shared-mark__by">{shared.by}</span>
     </span>
   );
 }
 
-/**
- * A project's name as its list shows it, as iOS's group mark: a shared one by its own name with its
- * sharer's mark beside it. `title` is its key in the list.
- */
-export function ProjectName({ title, group, className }: { title: string; group?: ProjectGroup; className?: string }) {
-  const state = sharedStateOf(group);
-  return (
-    <>
-      <span className={className}>{group?.sharedBy ? group.name : title}</span>
-      {group?.sharedBy && <SharedMark shared={{ by: group.sharedBy, state: state ?? "linked" }} className="project__shared" />}
-    </>
-  );
+/** Whose project it is, as iOS's group mark: nothing on one of the owner's own. */
+export function GroupMark({ group }: { group?: ProjectGroup }) {
+  return group?.sharedBy ? <SharedMark shared={{ by: group.sharedBy, state: sharedStateOf(group) ?? "linked" }} /> : null;
 }
 
 /** In place of the composer, why a shared chat takes no input. */

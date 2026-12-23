@@ -33,9 +33,9 @@ Vendetta brings no agent of its own. You bring the providers and their logins.
 
 ## Can I approve a tool call from my phone?
 
-For Claude Code, yes, in the iPhone app or the web client. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny.
+For Claude Code, yes, in the iPhone app or the web client. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny. A :term[subagent]'s has its own card.
 
-Other providers' dialogs, and a Claude :term[subagent]'s, you approve at the terminal, which the chooser can reach over SSH. Telegram, Discord, agents, the Master, and schedules never answer an approval.
+Other providers' dialogs you approve at the terminal, which the chooser can reach over SSH. Telegram, Discord, agents, the Master, and schedules never answer an approval.
 
 ## Do agents that Vendetta starts ask before running tools?
 
@@ -73,7 +73,7 @@ Yes, on macOS 13 or newer, installed the same way as on Linux. See [Install](/st
 
 Not unless you say so. A person's agents use your Claude login through the Claude proxy by default, and count against your plan's limits. A consumer Claude subscription is for one person, so read [Sharing](/running/people/#sharing) first.
 
-To have a person sign in with their own account, turn Claude off for them (`vendetta share NAME --claude --off`); each project then uses its own login (`vendetta sandbox login PROJECT`). Each person connects their own GitHub from Settings → Connections.
+To have a person sign in with their own account, turn Claude off for them (`vendetta share NAME --claude --off`); each project then uses its own login (`vendetta sandbox login PROJECT`). To connect a person's own GitHub, run `vendetta person NAME providers connect github` and send them the address and code it prints.
 
 ## What happens if I message an agent while it's working?
 

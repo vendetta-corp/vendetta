@@ -2,7 +2,7 @@
 # The gate's unit tests, on at most four workers so several gates fit the host: the Node ones
 # (`*.test.ts`) importing the files named (vitest related), or all of them with none, and the
 # app-rendering ones (`*.test.tsx`, about 12 s each) only when named themselves; all of those
-# run with `bun run test`, at Deploy.
+# run with `bun run test`, nightly.
 set -eu
 dom=
 for file in "$@"; do

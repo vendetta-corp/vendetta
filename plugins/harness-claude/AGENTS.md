@@ -37,8 +37,12 @@ The owner's rules: change them only when asked; add new ones here.
 ## Status
 
 - An open permission dialog (root's or any subagent's) reads as an approval from
-  PermissionRequest until its call or turn ends; observed, never answered. A call auto mode
-  runs reads running.
+  PermissionRequest until its call runs or ends, or its turn ends. A call auto mode runs reads
+  running.
+- A Mod that handles PermissionRequest turns Claude's
+  `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` off: with it set, register no handler
+  for that event; `session.state` waiting on a permission prompt tells of dialogs instead, until
+  it waits on nobody.
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
   still takes prompts. The helper adds background shells under Claude the Mod does not name (a
@@ -84,11 +88,12 @@ permission dialog or other dialog, or close a panel.
 - AskUserQuestion: a note goes in `annotations[question].notes`, a multi-select's words after
   its picks; an answer it cannot take settles `invalid`, the question open. Cancelling needs a
   confirmed native abort and tool settlement.
-- The main loop's permission dialog (`answer_agent_approval`, supervised plugins only): the
-  call ends refused, or unrun, its identical repeat approved once where Claude would ask, within
-  2 minutes of its next whole response (an hour in all), in that turn or Vendetta's continuation.
-  Subagents', person-only and capped dialogs, and any of several open, are the terminal's:
-  told (`terminal`, a subagent's with its task), never answered.
+- Every open permission dialog, a subagent's too, is told as one of `approvals` and answered by
+  its id (`answer_agent_approval`, supervised plugins and the chooser): the call ends refused, or
+  unrun, its identical repeat approved once in the same loop, where Claude would ask, within
+  2 minutes of its next whole response (an hour in all), in that turn or Vendetta's continuation
+  (`approvals.js`). Person-only and capped dialogs are the terminal's: told (`terminal`), never
+  answered. A second one moves the record (`approval_ms`), so it is read and alerts.
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set
   `hasCompletedOnboarding` only where absent; on failure Claude asks. Installing never

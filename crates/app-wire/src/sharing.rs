@@ -26,6 +26,25 @@ pub struct Group {
     pub project_id: Option<String>,
 }
 
+impl Group {
+    /// What lists and pins call it.
+    pub fn title(&self) -> String {
+        project_title(&self.name, self.shared_by.as_deref())
+    }
+}
+
+/// What stands between a shared project's name and its sharer's.
+pub const SHARED_BY: &str = " · ";
+
+/// What lists and pins call a project: its name, and for one another person
+/// shares also whose it is, as this person may have one of that name.
+pub fn project_title(name: &str, shared_by: Option<&str>) -> String {
+    match shared_by {
+        Some(by) => format!("{name}{SHARED_BY}{by}"),
+        None => name.to_owned(),
+    }
+}
+
 /// Whether another person's worker answers.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -53,31 +72,6 @@ pub struct ShareTo {
     /// Their display name.
     pub name: String,
 }
-
-/// Where a settings row's value comes from: a settings page's `toggle_row`
-/// bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
-/// "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
-/// the coordinator's shared layer ("From coordinator"); `here`: this worker's
-/// config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
-/// is the shared layer every worker takes.
-#[typeshare]
-#[derive(
-    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SettingSource {
-    #[default]
-    Default,
-    Coordinator,
-    Here,
-}
-
-/// A settings row's action on a shared value: `override_here` copies it into
-/// this worker's config.toml; `reset_to_shared` removes this worker's own, so
-/// the shared value applies. Each is `{action, args: {key}}`, `key` the row's
-/// dotted config key.
-pub const OVERRIDE_HERE: &str = "override_here";
-pub const RESET_TO_SHARED: &str = "reset_to_shared";
 
 /// Where a Claude login comes from: this worker's own, or the coordinator's.
 #[typeshare]

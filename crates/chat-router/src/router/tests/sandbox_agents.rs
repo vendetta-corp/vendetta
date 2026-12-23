@@ -281,6 +281,70 @@ fn a_stopped_sandboxes_topic_waits_for_its_transcript_without_failing_ticks() {
     assert!(router.state.topics[0].closed);
 }
 
+/// Closed before its first message, it left no conversation: its chat ends,
+/// once no listing that lags can name it any more.
+#[test]
+fn an_exited_agent_elsewhere_with_no_conversation_left_ends_its_chat() {
+    for (refusal, ends) in [
+        ("Agent closed or restarted; refresh list_agents", true),
+        ("worker_unreachable: worker b is not linked", true),
+        ("share_none: this is not shared with you", true),
+        ("sandbox_stopped: The sandbox groceries is stopped.", false),
+        ("peer_unreachable: Ana cannot be reached", false),
+    ] {
+        let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+        {
+            let mut h = harness.lock();
+            h.agents.clear();
+            h.refuse_reads = Some(refusal.into());
+        }
+        router.tick().unwrap();
+        assert!(!router.state.topics[0].closed, "{refusal}: closed at once");
+        router.absent_wait = std::time::Duration::ZERO;
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].closed, ends, "{refusal}");
+    }
+}
+
+/// The router starts with the worker, which has yet to reach the sandbox: the
+/// history names the agent only later, and its last answer still comes.
+#[test]
+fn an_agent_that_exited_as_the_worker_restarted_is_waited_for() {
+    let (directory, harness, mut router) = sandbox_fixture("idle", false);
+    router.tick().unwrap();
+    let cursor = router.state.topics[0].cursor.clone();
+    assert!(cursor.is_some());
+    drop(router);
+    let mut entry = harness.lock().agents.remove(0);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert!(!router.state.topics[0].closed);
+    entry["id"] = json!("archive-m");
+    entry["exited"] = json!(true);
+    {
+        let mut h = harness.lock();
+        h.history = vec![entry];
+        h.batches
+            .insert(cursor, batch("end", &[("last", "LAST")], false));
+    }
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["LAST"]);
+    assert!(router.state.topics[0].closed);
+}
+
+/// Listed again after a pass without it, it is waited for anew once it exits.
+#[test]
+fn an_agent_listed_again_is_waited_for_anew() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    harness.lock().refuse_reads = Some("Agent closed or restarted; refresh list_agents".into());
+    let listed = std::mem::take(&mut harness.lock().agents);
+    router.tick().unwrap();
+    assert_eq!(router.absent.len(), 1);
+    harness.lock().agents = listed;
+    router.tick().unwrap();
+    assert!(router.absent.is_empty());
+}
+
 #[test]
 fn a_sandbox_resume_waits_for_the_process_its_receipt_names() {
     let (_directory, harness, mut router) = sandbox_fixture("idle", true);

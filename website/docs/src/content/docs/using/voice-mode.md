@@ -16,7 +16,7 @@ For :term[voice notes]{id=voice-note}, transcription setup, and :term[dictation]
 | Web client | Hover a reply and press the speaker button, **Listen**, or pick **Listen** from the reply's menu |
 | iPhone | Touch and hold a reply, then **Listen** |
 
-Reading starts after the first piece is ready, so a long reply does not wait for the whole of it. Listen is there in Simple and Advanced alike.
+Reading starts after the first piece is ready, so a long reply does not wait for the whole of it.
 
 ### What is read
 
@@ -142,7 +142,7 @@ In another chat the call shows as a small bar with its state, Mute, and End; tap
 | Web client | **Talk to Master** in <kbd>Ctrl</kbd>+<kbd>K</kbd>, or <kbd>V</kbd> ([keys](/using/search-keyboard/#go-to)); on a phone, **Voice** in the tab bar |
 | iPhone | **Voice** in the tab bar |
 
-It needs transcription, as voice mode does, and is hidden in Simple. See [Master, managers, teams](/using/master/) for what the Master can do.
+It needs transcription, as voice mode does. See [Master, managers, teams](/using/master/) for what the Master can do.
 
 ## Command mode
 
@@ -166,7 +166,7 @@ The screen shows the Master's latest reply large and earlier ones smaller above.
 
 ### Questions and approvals
 
-Every open question and approval the feed covers shows as a card pinned at the top until answered, with **Open** for its chat. A new one plays a tone and is read at once, after you finish speaking. An approval card has **Allow once** and **Deny** (<kbd>A</kbd> and <kbd>D</kbd> for the agent open beside the Master, else for the only one waiting). Say "allow" or "deny": the app reads it back ("Allowing Bash: git push… for Release notes") and sends your answer 3 seconds later unless you say "cancel" or "stop", or press **Cancel**. With several waiting, say the agent's name. "Allow" answers a request that you could see, or that had been read to you whole, as you began to speak; any other comes to the screen first, and you say it again. One that can't be shown whole has **Open** instead: allow it in its chat. The Master never answers approvals. **Back to call** sets the waiting cards aside until a new one comes; on the iPhone a question or approval takes the screen with its answers.
+Every open question and approval the feed covers shows as a card pinned at the top until answered, with **Open** for its chat. A new one plays a tone and is read at once, after you finish speaking. An approval card has **Allow once** and **Deny** (<kbd>A</kbd> and <kbd>D</kbd> for the agent open beside the Master, else for the only one waiting). Say "allow" or "deny": the app reads it back ("Allowing Bash: git push… for Release notes") and sends your answer 3 seconds later unless you say "cancel" or "stop", or press **Cancel**. With several waiting, say the agent's name; when one agent has several, no word or key picks among them: press the answer on the card. "Allow" answers a request that you could see, or that had been read to you whole, as you began to speak; any other comes to the screen first, and you say it again. One that can't be shown whole has **Open** instead: allow it in its chat. The Master never answers approvals. **Back to call** sets the waiting cards aside until a new one comes; on the iPhone a question or approval takes the screen with its answers.
 
 ### Words it handles itself
 

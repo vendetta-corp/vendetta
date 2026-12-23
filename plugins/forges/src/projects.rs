@@ -7,39 +7,29 @@ use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_forge::{RepoId, parse_remote};
+use vendetta_protocol_rt::child::OwnedChild;
 
 const GIT_TIME: Duration = Duration::from_secs(5);
 
 /// The remotes' URLs of the repository at `dir`, `origin` first; none when
 /// it is not one or git takes too long.
 pub fn remotes(dir: &Path) -> Vec<String> {
-    let Ok(mut child) = Command::new("git")
-        .arg("-C")
+    let mut git = Command::new("git");
+    git.arg("-C")
         .arg(dir)
         .args(["config", "--get-regexp", r"^remote\..*\.url$"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+        .stderr(Stdio::null());
+    let Ok(mut child) = OwnedChild::spawn(&mut git) else {
         return Vec::new();
     };
-    let deadline = Instant::now() + GIT_TIME;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Vec::new();
-            }
-        }
-    }
+    let Ok(Some(_)) = child.wait_until(Instant::now() + GIT_TIME) else {
+        return Vec::new();
+    };
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {
         let _ = stdout.read_to_string(&mut out);

@@ -502,7 +502,7 @@ class StandIn:
             return {'id': params['id'], 'submitted': True}
         if method == 'read_agent_approval':
             approving = self.approving and params['id'] == 'approver-1'
-            return {'id': params['id'], 'approval': self.approval() if approving else None}
+            return {'id': params['id'], 'approvals': [self.approval()] if approving else []}
         if method == 'answer_agent_approval':
             assert params['id'] == 'approver-1' and params['approval_id'] == APPROVAL_ID, params
             self.approving = False

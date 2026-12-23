@@ -512,7 +512,7 @@ public enum WireSecretScope: String, Codable, Equatable, Sendable {
 	case once
 	/// Every agent of its project, for the time its choice's label names.
 	case project
-	/// Every agent of its project, until the owner removes it in Settings.
+	/// Every agent of its project, until the owner removes it from the allow list.
 	case always
 }
 
@@ -2529,7 +2529,7 @@ public struct WireChatList: Codable, Equatable, Sendable {
 public struct WirePinned: Codable, Equatable, Sendable {
 	/// Pinned agents' chats, as topic IDs, in the order pinned.
 	public let agents: [String]?
-	/// Pinned projects by name, in pin order.
+	/// Pinned projects by title (`NAME · SHARER` for a shared one), in pin order.
 	public let projects: [String]?
 
 	public init(agents: [String]?, projects: [String]?) {
@@ -3211,18 +3211,6 @@ public struct WireProjectColors: Codable, Equatable, Sendable {
 	public init(colors: [WireProjectColor]) {
 		self.colors = colors
 	}
-}
-
-/// Where a settings row's value comes from: a settings page's `toggle_row`
-/// bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
-/// "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
-/// the coordinator's shared layer ("From coordinator"); `here`: this worker's
-/// config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
-/// is the shared layer every worker takes.
-public enum WireSettingSource: String, Codable, Equatable, Sendable {
-	case `default`
-	case coordinator
-	case here
 }
 
 /// Why the worker refused a request about a project sandbox, before

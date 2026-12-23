@@ -226,7 +226,10 @@ impl Provider {
         let shown = view(&call.vault, &item);
         vault.items.push(item);
         store.write(&call.vault, &vault)?;
-        Ok(Saved { item: shown })
+        Ok(Saved {
+            item: shown,
+            note_missing: false,
+        })
     }
 
     fn update(&mut self, call: UpdateArgs, behalf: Option<&str>) -> Result<Saved, Fault> {
@@ -256,7 +259,10 @@ impl Provider {
         item.updated_ms = vendetta_protocol::now_ms();
         let shown = view(&call.vault, item);
         store.write(&call.vault, &vault)?;
-        Ok(Saved { item: shown })
+        Ok(Saved {
+            item: shown,
+            note_missing: false,
+        })
     }
 }
 

@@ -30,7 +30,7 @@ wire_types! {
     ProgressChangeKind, ProgressChange, ProgressUpdate, AgentProgress, ProgressItemRef,
     ProgressItemTarget, Message, Note, NotePerson, Spoken, ProgressDelta, TopicHistory,
     RetryHistory, GetMessage, MessageCopy, Origin, OriginVia, OriginViaKind, OriginKind, Ref,
-    Timer, TimerState, AlertSound, Group, PeerState, SharedFrom, ShareTo, SettingSource,
+    Timer, TimerState, AlertSound, Group, PeerState, SharedFrom, ShareTo,
     LoginSource, LoginProvider, AgentLogin, LaunchLogin, PlacementVerdict, DeniedLogin,
     SandboxState, Declared, ProjectFile, PendingItem, FileSchedule, ProjectFileState,
     DeclaredAgent, DeclaredState, TopicWorker, AgentSandbox, Refusal, Topic, PullState, TopicPull, TopicGit, SettledWhy, Settled, TopicBackground, Pin,

@@ -69,7 +69,7 @@ Tokens for all of these are named in the config as an environment variable, a co
 - Telegram and Discord accept input only from the owner ID in the config.
 
 :::caution
-A paired device of yours can do what you can in the apps, including adding and removing people and their sandboxes. Revoke a lost device at once.
+A paired device of yours can start and prompt your agents and answer their approvals, so it reaches whatever they can on this computer. Revoke a lost device at once: `vendetta app devices`, then `vendetta app revoke ID`.
 :::
 
 ## Approvals
@@ -77,7 +77,7 @@ A paired device of yours can do what you can in the apps, including adding and r
 An :term[approval] is a provider asking before it runs a command or edits a file. Vendetta shows it and carries your answer; it never decides.
 
 - **Who can answer.** You, and no one else. Telegram, Discord, other agents, the Master, and schedules never answer an approval.
-- **Where.** A Claude Code permission dialog shows as a card in the iPhone and web apps, with the command or edit, why Claude asks, and **Allow once** and **Deny**. You can also answer it on the overview or at the agent's terminal. Other providers' dialogs, and a Claude subagent's, are answered at the terminal.
+- **Where.** A Claude Code permission dialog shows as a card in the iPhone and web apps, with the command or edit, why Claude asks, and **Allow once** and **Deny**. You can also answer it on the overview or at the agent's terminal. A subagent's card names the subagent. Other providers' dialogs are answered at the terminal.
 - **While one is open**, the agent takes no remote input.
 
 ### On your host
@@ -88,16 +88,17 @@ What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term
 
 | Provider | Starts without approvals when its table has |
 | --- | --- |
-| Claude Code | `args = ["--dangerously-skip-permissions"]` |
+| Claude Code | `args = ["--dangerously-skip-permissions"]`. It still asks before removals it finds dangerous, unless `env` has `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"`; then even `rm -rf ~` runs, and Claude in Chrome acts on any site in any Chrome connected to your account without asking |
 | Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off Codex's sandbox |
 | omp | `args = ["--approval-mode=yolo"]` |
 | OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }` |
+| agy | `args = ["--dangerously-skip-permissions"]` |
 
-Each launch saves its arguments, and restoring that conversation reuses them. See [Managed agents](/using/agents/#launch-arguments).
+A running agent takes a change when it next restarts or resumes. See [Managed agents](/using/agents/#launch-arguments).
 
 ### In sandboxes
 
-Inside a :term[sandbox], agents run without approvals: Claude runs in bypass mode and nothing asks. The sandbox is the boundary.
+Inside a :term[sandbox], agents run without approvals: the sandbox is the boundary. Claude runs in bypass mode and asks only before removals it finds dangerous. The `args`, `env`, and `command` in your `[harnesses]` never reach a sandbox or a person's agents.
 
 - Every agent in a sandbox runs as the same user and can act as any other agent there.
 - The sandbox gets its clone, three volumes, and its proxy sockets. It gets no Docker socket, no runtime directory, no published ports, and none of your files.

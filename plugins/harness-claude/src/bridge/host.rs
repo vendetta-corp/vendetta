@@ -81,6 +81,10 @@ impl Host {
             let mut response = json!({"v":1,"identity":{"provider":"claude","pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
             if status == Settlement::Accepted {
                 response["submitted"] = json!(true);
+                // Closed: the next state may still be on its way.
+                if let (Some(answered), Some(snapshot)) = (&pending.approval, &mut self.snapshot) {
+                    snapshot.approvals.retain(|open| open.id != *answered);
+                }
                 // An accepted submission names its fate by its command id.
                 if pending.submit
                     && let Some(delivery) = delivery.filter(|d| *d != Delivery::Dropped)
@@ -267,8 +271,9 @@ impl Host {
         );
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes,
-        // a dialog Claude opens in place of another one too, so the worker reads
-        // it (its listing is otherwise the same). Unknown (a restarting helper or
+        // a dialog Claude opens in place of another one or an approval that opens
+        // or closes beside another too, so the worker reads it (its listing is
+        // otherwise the same). Unknown (a restarting helper or
         // a stale Mod) is no activity: it keeps the last known state's time, and
         // so does that state seen again.
         let dialog = self
@@ -279,6 +284,19 @@ impl Host {
             .map(|dialog| dialog.id.clone());
         let fresh = self.snapshot.as_ref().filter(|_| self.fresh());
         let turn = fresh.and_then(|s| s.turn.clone());
+        let approvals: Vec<String> = fresh
+            .map(|s| s.approvals.iter().map(|open| open.id.clone()).collect())
+            .unwrap_or_default();
+        let was = self.observed.as_ref();
+        let approval_ms = was
+            .and_then(|was| was.approval_ms)
+            .filter(|_| {
+                // An earlier helper's record names none: those it told are not new.
+                let known = was.and_then(|was| was.approvals.as_ref());
+                known.is_none_or(|known| approvals.iter().all(|id| known.contains(id)))
+            })
+            .or(Some(now))
+            .filter(|_| !approvals.is_empty());
         let permission_mode = fresh.and_then(|s| s.permission_mode.clone()).or_else(|| {
             self.observed
                 .as_ref()
@@ -291,6 +309,7 @@ impl Host {
                     && was.question == question
                     && was.session == self.identity.session_id
                     && was.dialog.as_ref().is_none_or(|was| *was == dialog)
+                    && was.approvals.as_ref().is_none_or(|was| *was == approvals)
                     && !matches!((&was.turn, &turn), (Some(was), Some(now)) if was != now) =>
             {
                 was.at
@@ -329,6 +348,7 @@ impl Host {
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
+            approval_ms,
         };
         // As shown: a stale record's last state never lets an idle stop through
         // while background work runs.
@@ -413,6 +433,8 @@ impl Host {
                 question,
                 session: self.identity.session_id.clone(),
                 dialog: Some(dialog),
+                approvals: Some(approvals),
+                approval_ms,
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 at: updated_ms,
@@ -440,13 +462,9 @@ impl Host {
                     question.validate()?;
                 }
                 ensure!(
-                    snapshot.approval.is_none() || snapshot.state == State::Approval,
+                    snapshot.approvals.is_empty() || snapshot.state == State::Approval,
                     "An approval outside one"
                 );
-                // One that can't be shown is answered in the terminal: the state still counts.
-                snapshot
-                    .approval
-                    .take_if(|approval| approval.validate().is_err());
                 if let Some(todos) = &snapshot.todos {
                     ensure!(snapshot.todos_supported, "Unsupported todos");
                     todos.validate()?;
@@ -510,11 +528,12 @@ impl Host {
                     self.expire();
                 }
                 let command = self.pending.as_mut().and_then(|pending| {
-                    let command = pending.command.take();
-                    if command.is_some() {
-                        pending.dispatched = true;
-                    }
-                    command
+                    let mut command = pending.command.take()?;
+                    pending.dispatched = true;
+                    // How long until this helper gives up on it.
+                    let left = pending.deadline.saturating_duration_since(Instant::now());
+                    command["left_ms"] = json!(left.as_millis() as u64);
+                    Some(command)
                 });
                 Ok(json!({"v":1,"command":command}))
             }
@@ -593,12 +612,14 @@ impl Host {
                 let queued = (submit && running)
                     .then(|| Queued::new(&self.identity.session_id))
                     .flatten();
+                // Running as this helper last heard, the turn may be over in
+                // the Mod by now, and the command then runs at once there too.
                 let slash = submit
-                    && !running
                     && command["text"]
                         .as_str()
                         .is_some_and(|text| text.trim_start().starts_with('/'));
                 let time = command_time(&command, slash);
+                let approval = command["approval_id"].as_str().map(str::to_owned);
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
@@ -608,6 +629,7 @@ impl Host {
                     dispatched: false,
                     queued,
                     submit,
+                    approval,
                 });
             }
             Ok(None) => respond_external(&mut stream, &response),
@@ -663,10 +685,9 @@ impl Host {
                 };
                 response["stopped"] =
                     json!(self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.stopped));
-                response["approval"] = if self.fresh() {
-                    json!(self.snapshot.as_ref().and_then(|s| s.approval.as_ref()))
-                } else {
-                    Value::Null
+                response["approvals"] = match &self.snapshot {
+                    Some(snapshot) if self.fresh() => json!(snapshot.approvals),
+                    _ => json!([]),
                 };
                 if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh()) {
                     if let Some(dialog) = &snapshot.dialog {
@@ -829,9 +850,8 @@ impl Host {
                 let approval = self
                     .snapshot
                     .as_ref()
-                    .and_then(|s| s.approval.as_ref())
-                    .context("No permission dialog to answer")?;
-                ensure!(approval.id == approval_id, "Stale approval");
+                    .and_then(|s| s.approvals.iter().find(|open| open.id == approval_id))
+                    .context("That permission dialog is not open")?;
                 ensure!(!approval.terminal, "The terminal's approval");
                 Ok(Some(
                     json!({"op":"approve","approval_id":approval_id,"allow":allow}),
