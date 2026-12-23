@@ -840,7 +840,8 @@ pub(super) fn resume_args(shared: &Shared, args: &Value) -> Result<Value> {
     const UNDONE: &str = "Nothing was resumed.";
     let conversation = args["id"].as_str().context("Missing conversation")?;
     let named = json!({"conversation_key": conversation});
-    let history = look(shared, &client(shared)?, "list_history", named, UNDONE)?;
+    let client = client(shared)?;
+    let history = look(shared, &client, "list_history", named, UNDONE)?;
     let entry = history["entries"]
         .as_array()
         .into_iter()

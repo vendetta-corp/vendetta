@@ -462,10 +462,8 @@ pub(in super::super) fn spawn_call(
         };
     // Calls that wait on an agent's terminal, first prompt or sandbox run on
     // their own connection, so the app's other calls do not wait behind them.
-    let alone = matches!(
-        method,
-        "create_agent" | "run_schedule" | "set_agent_choice" | "send_message"
-    );
+    let alone = (method == "create_agent" && arguments["manager"] == true)
+        || matches!(method, "run_schedule" | "set_agent_choice" | "send_message");
     spawn_request_as(
         shared,
         connection,

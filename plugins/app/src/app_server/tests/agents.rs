@@ -124,10 +124,10 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     assert_eq!(calls[9].1, json!({"conversation_key":"conv-coach"}));
 }
 
-/// The worker answers a connection's calls in turn, and holds a launch for a
-/// sandbox's next link: it holds up no other request.
+/// The worker answers a connection's calls in turn, and holds a schedule's
+/// launch for a sandbox's next link: it holds up no other request.
 #[test]
-fn launches_held_for_a_sandbox_hold_up_no_other_request() {
+fn a_run_held_for_a_sandbox_holds_up_no_other_request() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let (held, holds) = std::sync::mpsc::channel();
@@ -135,26 +135,19 @@ fn launches_held_for_a_sandbox_hold_up_no_other_request() {
     let closed = gate.write().unwrap();
     let opened = gate.clone();
     serve_control(socket_path.clone(), move |_, method, _| {
-        if matches!(method, "create_agent" | "run_schedule") {
+        if method == "run_schedule" {
             held.send(()).unwrap();
             let _open = opened.read();
         }
-        Some(Ok(json!({"projects": [], "history": []})))
+        Some(Ok(json!({"projects": []})))
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let (mut socket, _, _) = pair(&fixture);
-    let create = json!({"placement": "terminal", "cwd": "/tmp"});
-    for (kind, action, args) in [
-        ("agents", "create", create),
-        ("schedule", "run", json!({"id": "s-1"})),
-    ] {
-        write(
-            &mut socket,
-            json!({"type":kind,"request":action,"action":action,"args":args}),
-        );
-        holds.recv_timeout(PATIENCE).expect("a launch was not run");
-    }
-    // Both held, and a read is answered meanwhile.
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"run","action":"run","args":{"id":"s-1"}}),
+    );
+    holds.recv_timeout(PATIENCE).expect("nothing ran");
     write(
         &mut socket,
         json!({"type":"agents","request":"read","action":"projects"}),
@@ -162,14 +155,8 @@ fn launches_held_for_a_sandbox_hold_up_no_other_request() {
     let read = next_of(&mut socket, "agents_result");
     assert_eq!(read["request"], "read", "{read}");
     drop(closed);
-    let mut left = vec!["create", "run"];
-    while !left.is_empty() {
-        let reply = next(&mut socket);
-        if let Some(at) = left.iter().position(|request| reply["request"] == *request) {
-            assert_eq!(reply["ok"], true, "{reply}");
-            left.remove(at);
-        }
-    }
+    let ran = next_of(&mut socket, "schedule_result");
+    assert_eq!((&ran["request"], &ran["ok"]), (&json!("run"), &json!(true)));
 }
 
 #[test]
