@@ -28,8 +28,8 @@ use vendetta_link::{Channels, Line, Pipes, Side, read_line};
 
 /// The link's own protocol version; the host refuses a reporter that speaks
 /// another. 3: pipes numbered in each end's own range (`vendetta_link::Side`).
-/// 4: the hello names its `sandbox`.
-pub const LINK_PROTOCOL: u32 = 4;
+/// 4: the hello names its `sandbox`. 5: a failed op says when it may have run.
+pub const LINK_PROTOCOL: u32 = 5;
 
 /// A line host to reporter.
 pub type Down = Line<ToSandbox>;
