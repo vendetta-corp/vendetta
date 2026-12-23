@@ -122,9 +122,20 @@ impl Router {
         }
         if destination.thread.is_none() && self.has_master {
             let agents = self.discover()?;
-            return Ok(self
-                .master(&agents)
-                .map(|agent| (agent.conversation_key.clone(), agent.process_key.clone())));
+            if let Some(master) = self.master(&agents) {
+                return Ok(Some((
+                    master.conversation_key.clone(),
+                    master.process_key.clone(),
+                )));
+            }
+            // Its restart brings it back.
+            let master = self.state.topics.iter().position(|topic| {
+                self.last_master.as_ref() == Some(&topic.conversation_key) && !topic.deleted
+            });
+            return Ok(master.filter(|index| self.restarting(*index)).map(|index| {
+                let topic = &self.state.topics[index];
+                (topic.conversation_key.clone(), topic.process_key.clone())
+            }));
         }
         Ok(None)
     }
@@ -388,10 +399,13 @@ impl Router {
                 Err(_) => {
                     album.rejection.get_or_insert(Rejection::BindingUnavailable);
                 }
-                Ok(binding) if binding != album.target => {
+                Ok(binding) if binding == album.target => {}
+                Ok(binding) if self.replaced_by_restart(&album.target, &binding) => {
+                    update.album_target = binding;
+                }
+                Ok(_) => {
                     album.rejection.get_or_insert(Rejection::BindingChanged);
                 }
-                Ok(_) => {}
             }
             if let Some(reason) = album.rejection {
                 self.rejected_input(&update, Refusal::Album(reason), reason.message())?;
@@ -423,6 +437,8 @@ impl Router {
             destination: update.destination.clone(),
         });
         self.save()?;
+        let followed = self.over_restart(update);
+        let update = followed.as_ref().unwrap_or(update);
         if let Err(error) = self.handle(update) {
             delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
             self.active()?;

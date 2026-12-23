@@ -68,16 +68,7 @@ impl Router {
                 &format!("The agent is still stopping. {why}"),
             );
         }
-        if !self.hold_input(update, &key, &process, "16 messages already wait for the agent to exit. This one was not sent or held; send it again once this chat says that it exited.")? {
-            return Ok(());
-        }
-        if !self.show_waiting(update)? {
-            self.notice(
-                &update.destination,
-                "Held: it goes to the agent once it has exited and its conversation is restored.",
-            )?;
-        }
-        Ok(())
+        self.hold_for_exit(update, &key, &process)
     }
 
     /// Finishes each stop and deletion whose exact process has exited since.
@@ -143,7 +134,7 @@ impl Router {
         });
         let exited = match recorded {
             Some(entry) => entry["exited"] == true,
-            None => self.control.process_gone(&process).0,
+            None => self.control.process_gone(&process).gone,
         };
         Ok(exited.then(|| reset::runs_again(entries, &key, &process)))
     }

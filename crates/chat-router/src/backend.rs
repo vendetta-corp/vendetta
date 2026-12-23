@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use vendetta_protocol::rpc::agents::Gone;
 use vendetta_protocol_rt::{Client, deadline};
 
 #[cfg(any(test, feature = "testing"))]
@@ -93,16 +94,12 @@ impl Backend {
     }
 
     /// Whether the core proves this exact process exited, and whether because
-    /// its project was removed. Any failure is "no proof".
-    pub(crate) fn process_gone(&self, process_key: &str) -> (bool, bool) {
+    /// its project was removed, and how its worker ended it. Any failure is
+    /// "no proof".
+    pub(crate) fn process_gone(&self, process_key: &str) -> Gone {
         self.call("process_gone", json!({"process_key": process_key}))
-            .map(|reply| {
-                (
-                    reply["gone"].as_bool().unwrap_or(false),
-                    reply["project_removed"].as_bool().unwrap_or(false),
-                )
-            })
-            .unwrap_or((false, false))
+            .and_then(|reply| Ok(serde_json::from_value(reply)?))
+            .unwrap_or_default()
     }
 
     /// Whether worker `id`'s conversations are in this side's listings now:

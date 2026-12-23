@@ -61,4 +61,5 @@ mod slash;
 mod tick_events;
 mod topic_names;
 mod voice_notes;
+mod waiting;
 mod wizard;

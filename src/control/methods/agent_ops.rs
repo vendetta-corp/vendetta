@@ -358,7 +358,7 @@ impl Control {
         id: &str,
         guard_state: bool,
     ) -> Result<vendetta_protocol::rpc::agents::Closed> {
-        use vendetta_protocol::rpc::agents::Closed;
+        use vendetta_protocol::rpc::agents::{Closed, EndedBy};
         let closed = |terminated: bool| Closed {
             id: id.to_owned(),
             terminated,
@@ -402,9 +402,12 @@ impl Control {
         // Its conversation's work ends with it; not stopped after all, it is not stopping.
         let terminate = || {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
-            process
-                .terminate()
-                .inspect_err(|_| stopping::forget(&key))?;
+            let before = stopping::ended(&key);
+            stopping::set_ended(&key, Some(EndedBy::Stopped));
+            process.terminate().inspect_err(|_| {
+                stopping::forget(&key);
+                stopping::set_ended(&key, before);
+            })?;
             anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
         };
         // A declared agent the owner stops is paused; nobody else stops one.

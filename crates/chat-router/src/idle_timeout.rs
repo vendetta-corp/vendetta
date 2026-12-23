@@ -40,7 +40,11 @@ impl Stop {
 
 pub(super) struct HeldPrompt {
     pub(super) updates: std::collections::VecDeque<Incoming>,
-    process_key: String,
+    pub(super) process_key: String,
+    /// It waits for that process to exit, and goes to the conversation after.
+    pub(super) after_exit: bool,
+    /// Since when that process takes nothing, for a reason not known yet.
+    pub(super) lost: Option<Instant>,
     /// Its agent has exited, and its last answer is not known to have arrived:
     /// once that settles, the first restores the conversation.
     pub(super) behind_last_answer: bool,
@@ -598,6 +602,8 @@ impl Router {
             HeldPrompt {
                 updates: [retained].into(),
                 process_key,
+                after_exit: false,
+                lost: None,
                 behind_last_answer: false,
             },
         );
@@ -648,6 +654,8 @@ impl Router {
             .or_insert_with(|| HeldPrompt {
                 updates: Default::default(),
                 process_key: process_key.into(),
+                after_exit: false,
+                lost: None,
                 behind_last_answer: false,
             })
             .updates;
@@ -753,13 +761,8 @@ impl Router {
         Ok(true)
     }
 
-    /// Drops all that waits for the agent, never sent, for the owner's
-    /// `/stop`: what the chat says of it, when anything waited.
-    pub(super) fn drop_held(&mut self, key: &str) -> Result<Option<String>> {
-        self.drop_held_before(key, i64::MAX)
-    }
-
-    /// [`Self::drop_held`] for what came before the update `sequence`.
+    /// Drops what waits for the agent and came before the update `sequence`,
+    /// never sent: what the chat says of it, when anything did.
     pub(super) fn drop_held_before(&mut self, key: &str, sequence: i64) -> Result<Option<String>> {
         let Some(held) = self.held_prompts.get_mut(key) else {
             return Ok(None);
@@ -771,26 +774,7 @@ impl Router {
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        if dropped.is_empty() {
-            return Ok(None);
-        }
-        for update in &dropped {
-            self.release_held_input(key, update.sequence);
-        }
-        self.save()?;
-        for update in &dropped {
-            if let Some(message) = update.message_id.as_deref() {
-                let _ = self.effect()?.input_delivery(
-                    &update.destination,
-                    message,
-                    Some(crate::app_wire::Receipt::Cancelled),
-                );
-            }
-        }
-        Ok(Some(match dropped.len() {
-            1 => "The message that waited for the agent was dropped.".to_owned(),
-            count => format!("The {count} messages that waited for the agent were dropped."),
-        }))
+        self.dropped(key, &dropped)
     }
 
     pub(super) fn recover_held_inputs(&mut self) -> Result<()> {
@@ -828,58 +812,54 @@ impl Router {
             }) {
                 continue;
             }
-            if held.behind_last_answer {
-                let topics = &self.state.topics;
-                let Some(index) = topics.iter().position(|topic| {
+            // Without its topic, `settle_lost` says what becomes of them.
+            if held.behind_last_answer
+                && let Some(index) = self.state.topics.iter().position(|topic| {
                     topic.conversation_key == key && !topic.deleted && !topic.superseded
-                }) else {
-                    self.drop_held(&key)?;
-                    continue;
-                };
-                if topics[index].pending.is_none() {
+                })
+            {
+                if self.state.topics[index].pending.is_none() {
                     self.send_held(index)?;
                 }
                 continue;
             }
             // Held prompts wait behind a marked send being transcribed or a send
             // currently confirming off-thread.
-            if self.spoken_pending(&update.destination) || self.sending_pending(&update.destination)
-            {
+            let destination = update.destination.clone();
+            if self.spoken_pending(&destination) || self.sending_ahead(&destination)?.is_some() {
                 continue;
             }
-            let index = self
-                .state
-                .topics
-                .iter()
-                .position(|topic| topic.conversation_key == key);
-            let valid_topic = index.is_some_and(|index| {
-                let topic = &self.state.topics[index];
-                !topic.deleted
+            let held = &self.held_prompts[&key];
+            let update = held.updates.front().context("Empty held prompt queue")?;
+            let bound = self.state.topics.iter().position(|topic| {
+                topic.conversation_key == key
+                    && !topic.deleted
                     && !topic.superseded
                     && topic.destination.as_ref() == Some(&update.destination)
             });
-            let agent = agents.iter().find(|agent| agent.conversation_key == key);
-            if !valid_topic
-                || agent.is_none_or(|agent| {
-                    agent.process_key != held.process_key || !unique(&agents, agent)
-                })
-            {
-                let held = self.held_prompts.remove(&key).unwrap();
-                self.state
-                    .held_inputs
-                    .retain(|receipt| receipt.conversation_key != key);
-                self.save()?;
-                self.notice(&held.updates[0].destination, "The resumed process or conversation binding changed before readiness. The held prompts were not submitted and have been discarded. Inspect the terminal, then resend them in order to the intended conversation.")?;
+            let listed = agents.iter().find(|agent| agent.conversation_key == key);
+            let alone = listed.is_some_and(|agent| unique(&agents, agent));
+            let same = listed.is_some_and(|agent| agent.process_key == held.process_key);
+            let (Some(index), true) = (
+                bound,
+                (same && alone) || { self.settle_lost(&key, listed, alone)? },
+            ) else {
+                continue;
+            };
+            let agent = listed.unwrap();
+            // It is ending: `settle_lost` sees what becomes of what waits.
+            if waiting::stopping(agent) {
                 continue;
             }
-            let index = index.unwrap();
+            let held = self.held_prompts.get_mut(&key).unwrap();
+            held.lost = None;
+            let update = held.updates.front().context("Empty held prompt queue")?;
             let resuming = match self.state.topics[index].pending {
                 None => false,
                 Some(Pending::Resume { sequence, .. }) if sequence == update.sequence => true,
                 _ => continue, // An uncertain submission blocks all following input.
             };
             let command = super::asking::is_command(update);
-            let agent = agent.unwrap();
             // What is typed waits for the card's own reading to show the
             // dialog gone; its worker is not asked meanwhile.
             if !resuming && self.terminal_holds(&key) && self.typed(agent, command) {
@@ -898,8 +878,16 @@ impl Router {
                 self.active()?;
                 continue;
             }
+            if self.held_prompts[&key].after_exit && agent.stopping_ms.is_some() {
+                self.notice(&destination, "The agent was told to stop 15 minutes ago and still runs. What waited here goes to it now.")?;
+            }
             let mut held = self.held_prompts.remove(&key).unwrap();
-            let update = held.updates.pop_front().unwrap();
+            held.after_exit = false;
+            let mut update = held.updates.pop_front().unwrap();
+            // The agent it waited for is this one, whatever process it was then.
+            if let Some(target) = &mut update.album_target {
+                *target = (key.clone(), agent.process_key.clone());
+            }
             if let Some(receipt) = self
                 .state
                 .held_inputs

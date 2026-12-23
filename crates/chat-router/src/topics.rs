@@ -753,6 +753,28 @@ impl Router {
             self.state.rekey_idle_records(&destination, &old, key);
             self.state.rekey_launch(&destination, &old, key);
         }
+        // What waits for its agent, and the dialog it waits on, go on.
+        if let Some(held) = self.held_prompts.remove(&old) {
+            self.held_prompts.insert(key.to_owned(), held);
+        }
+        for send in self.spoken.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+        }
+        for send in self.sending.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+        }
+        if let Some(dialog) = self.dialogs.remove(&old) {
+            self.dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(dialog) = self.left_dialogs.remove(&old) {
+            self.left_dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(since) = self.unread_held.remove(&old) {
+            self.unread_held.insert(key.to_owned(), since);
+        }
+        if self.screen_held.remove(&old) {
+            self.screen_held.insert(key.to_owned());
+        }
         self.handles.remove(&old);
         self.synced_titles.remove(&old);
         self.archived_names.remove(&old);
