@@ -7,8 +7,10 @@ use super::plan::{
 use super::registry::{Instance, Registry, State, Store};
 use super::system::{self, System};
 use super::{Admin, Settings, has_master, podman, registered, root_of, write_folder};
+use crate::people::sandboxes::cli::{LOSING_WITHIN, Losing, installed_exe, losing_unread};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io::{BufRead, IsTerminal};
 use std::path::Path;
 use vendetta_library::store::remove_tree;
@@ -260,6 +262,20 @@ fn build_image(admin: &Admin) -> Result<()> {
     crate::people::sandboxes::cli::obtain_for_people(&context)
 }
 
+/// What of `name`'s work goes with them, as their own Vendetta counts it. An
+/// error says nothing of why: it may hold a name of theirs.
+fn losing(name: &str) -> Losing {
+    let exe = installed_exe().unwrap_or_else(|_| "vendetta".into());
+    let argv = [exe.as_os_str()]
+        .into_iter()
+        .chain(["person", name, "sandbox", "losing"].map(OsStr::new))
+        .map(OsStr::to_owned)
+        .collect::<Vec<_>>();
+    crate::people::admin::jobs::run_now(&argv, LOSING_WITHIN)
+        .and_then(|said| Ok(serde_json::from_str(&said)?))
+        .unwrap_or_else(|_| losing_unread(&format!("{name}'s projects")))
+}
+
 /// What removing a person takes, as lines, and a digest of them without the
 /// folder's size, which changes while nothing else does.
 pub(super) fn removal_lines(
@@ -268,6 +284,7 @@ pub(super) fn removal_lines(
     seen: &Seen,
     archive: Option<&Path>,
     size: &str,
+    losing: &Losing,
 ) -> (Vec<String>, String) {
     let root = root_of(name);
     let display = entry.display_name.as_deref().unwrap_or(name);
@@ -316,6 +333,16 @@ pub(super) fn removal_lines(
         }
         both(line.clone(), line);
     }
+    // Last, what of their work is nowhere else.
+    let kept = archive.map_or(&losing.kept[..], |_| &[]);
+    for loss in kept.iter().chain(&losing.gone) {
+        stable.extend(loss.agreed.clone());
+    }
+    lines.extend(kept.iter().map(|loss| loss.said.clone()));
+    if !kept.is_empty() {
+        lines.push("--keep-state keeps all of this".into());
+    }
+    lines.extend(losing.gone.iter().map(|loss| loss.said.clone()));
     let digest = {
         use sha2::Digest;
         let digest = sha2::Sha256::digest(format!("{name}\n{}", stable.join("\n")).as_bytes());
@@ -390,7 +417,15 @@ pub(super) fn remove(
     } else {
         "already gone".into()
     };
-    let (lines, digest) = removal_lines(name, &entry, &seen, archive.as_deref(), &size);
+    if !removal.plan {
+        println!("Reading what {name}'s projects hold");
+    }
+    let losing = if seen.root {
+        losing(name)
+    } else {
+        Losing::default()
+    };
+    let (lines, digest) = removal_lines(name, &entry, &seen, archive.as_deref(), &size, &losing);
     if removal.plan {
         println!(
             "{}",

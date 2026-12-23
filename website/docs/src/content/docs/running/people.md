@@ -215,6 +215,13 @@ Sharing list, and their folder with their conversations, chats, paired devices, 
 clones. `--keep-state` keeps the folder as `people/.removed/NAME-DATE`, with each
 project's volumes exported beside it (`NAME-DATE.volumes/*.tar`).
 
+The list ends with the work that would be lost, read as [a project's
+removal](/running/sandboxes/#what-a-removal-would-lose) reads it: for each project, how many changes are not
+committed, how many commits not pushed, and how many files are in no repository. You see how much there
+is and the project's name, never their branches, files, or messages. A project that could not be read is
+named too. None of this stops the removal, and `--keep-state` keeps it all, except changes that only a
+container has, such as a worktree in its `/tmp`: those have a line of their own.
+
 Only people `add` made are touched; the record is `instances.json` in your state
 directory.
 

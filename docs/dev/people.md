@@ -21,7 +21,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A sandbox sees only its own clone, volumes, and target sockets: never a link or control socket, nor another person's.
 - Their Chats is their `chats` sandbox project (`CHATS_SANDBOX`), listed as Chats; their Master is the agent in its `master` folder there, marked `master`; chats go in `chats/YYYY-MM-DD-ID`. A launch with no project and no cwd, or naming Chats, starts a chat. The Master starts only in its folder, once, while on. Chats is never shared and is not one of their slots. Nothing treats a chat as the Master.
 - The admin may turn a person's Master off (`--master off`, asks first): no `[master.start]`, Chats sandbox stopped, its chats resumable, the Master's not.
-- Removal plans list each sandbox and remove only what was planned; `--keep-state` exports volumes first.
+- Removal plans list each sandbox and remove only what was planned; `--keep-state` exports volumes first. Work that would be lost is counted in the person's own Vendetta (`sandbox losing`): the admin sees counts and the names the plan has already, never the person's own words (branch, file, path, commit, stash title, error text).
 - A link rereads only what the linked worker's event names, at most every 300 ms, everything at least every 15 s. A prompts event is passed on only when prompts changed, so two linked workers never bounce one.
 - A sandbox's `Notes` event makes its link read `agent_notes` once: only notes of chats of agents the sandbox lists reach the host, under `sandbox_key`, one line each; any other key is dropped.
 

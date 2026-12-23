@@ -1466,7 +1466,7 @@ these. None needs root.
 | `people_rename {name, display_name}` | `{name, display_name}`, the name lists show: the login name where another person has that display name. |
 | `people_master {name, on}` | A job (`people_update`): their own Master on or off. |
 | `people_update {name?}` | A job: their configuration and workers on the admin's install. |
-| `people_remove_plan {name}` | `{plan, lines}`: what goes, as `people remove` lists it, first that their home goes with their conversations, chats, devices, and sandbox projects. |
+| `people_remove_plan {name}` | `{plan, lines}`: what goes, as `people remove` lists it, first that their home goes with their conversations, chats, devices, and sandbox projects, and last, in counts, [the work that would be lost](people.md#removing-someone). |
 | `people_remove {plan}` | A job, only while the plan is unchanged; their sharing entries go with them. |
 
 ### Sharing

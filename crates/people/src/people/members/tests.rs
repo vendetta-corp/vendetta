@@ -4,6 +4,7 @@ use super::ops::removal_lines;
 use super::plan::{Plan, RESTART_DROP_IN, Seen, Status, Step, choose_port, unit_texts};
 use super::registry::{Instance, State};
 use super::valid_name;
+use crate::people::sandboxes::cli::{Losing, Loss};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -246,14 +247,59 @@ fn removing_takes_each_sandbox_then_the_workers_then_the_folder() {
         sandboxes
             .contains(&"vendetta person ana sandbox remove pinebox --purge --force".to_owned())
     );
-    let (lines, digest) = removal_lines("ana", &entry(State::Ready), &seen, None, "1G");
+    let none = Losing::default();
+    let (lines, digest) = removal_lines("ana", &entry(State::Ready), &seen, None, "1G", &none);
     assert!(
         lines
             .iter()
             .any(|line| line.contains("vendetta.ana.pinebox"))
     );
-    let (_, again) = removal_lines("ana", &entry(State::Ready), &seen, None, "2G");
+    let (_, again) = removal_lines("ana", &entry(State::Ready), &seen, None, "2G", &none);
     assert_eq!(digest, again, "the size is not part of the plan");
+}
+
+#[test]
+fn a_removals_plan_says_what_work_would_be_lost_and_what_keeps_it() {
+    let seen = Seen {
+        entry: Some(entry(State::Ready)),
+        root: true,
+        ..Default::default()
+    };
+    let loss = |said: &str, agreed: bool| Loss {
+        said: said.into(),
+        agreed: agreed.then(|| said.to_owned()),
+    };
+    let losing = |changes: usize, files: usize| Losing {
+        kept: vec![
+            loss(&format!("{changes} changes"), true),
+            loss(&format!("{files} files"), false),
+        ],
+        gone: vec![loss("alone", true)],
+    };
+    let archive = PathBuf::from("/s/people/.removed/ana-20261111");
+    let plan = |losing: &Losing, archive: Option<&PathBuf>| {
+        let entry = entry(State::Ready);
+        let archive = archive.map(PathBuf::as_path);
+        let (lines, plan) = removal_lines("ana", &entry, &seen, archive, "1G", losing);
+        // After its folder and workers.
+        (lines[2..].to_vec(), plan)
+    };
+    let (lines, first) = plan(&losing(1, 1), None);
+    assert_eq!(
+        lines,
+        [
+            "1 changes",
+            "1 files",
+            "--keep-state keeps all of this",
+            "alone"
+        ]
+    );
+    // New work is another plan; files alone are not.
+    assert_eq!(plan(&losing(1, 2), None).1, first);
+    assert_ne!(plan(&losing(2, 1), None).1, first);
+    // Kept, only what is not is said.
+    assert_eq!(plan(&losing(1, 1), Some(&archive)).0, ["alone"]);
+    assert!(plan(&Losing::default(), None).0.is_empty());
 }
 
 #[test]

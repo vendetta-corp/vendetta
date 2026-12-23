@@ -8,10 +8,11 @@ and a sandbox of the same name as the other's. Checked: the Master and a chat, o
 Master, never shared; each one's apps plugin; Master off and on; their names and
 labels never meet; how many sandboxes; neither's worker acts on the other's
 container; her project file is hers to trust; the admin's instructions; Claude
-through her own target, counted against it; Claude and Git per project; and removal
-taking only that person's. tests/sandboxes.py --people keeps what only rootless
-Podman shows: people's image, the limits, what a sandbox can reach, and removal
-keeping one's state.
+through her own target, counted against it; Claude and Git per project; a removal's
+plan counting the work that would be lost, in none of her words; and removal taking
+only that person's. tests/sandboxes.py --people keeps what only rootless Podman
+shows: people's image, the limits, what a sandbox can reach, and removal keeping
+one's state.
 
 Usage: tests/sandbox_people_logic.py [--keep]
 """
@@ -20,6 +21,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -320,6 +322,46 @@ listen = "{relay_socket}"
         assert (people.root(bo) / 'targets/git/demo').is_dir(), 'his git folder went with Git'
         print('PASS Claude and Git per project: a project of his given Claude while he has none, his Master '
               'without it, taken away at once, and every target folder mounted')
+
+        # What of her work is nowhere else, the admin reads in counts: none of her words.
+        def plan(*more):
+            said = people.people('remove', '--plan', *more, '--', ana).stdout
+            assert 'secret' not in said, said
+            plan = json.loads(said)
+            about = [line for line in plan['lines'] if line.startswith(('In demo, ', 'Some of demo '))]
+            return plan['plan'], about, plan['lines']
+
+        def counted(lines):
+            """Of demo's first line, its changes and its commits not pushed."""
+            found = [re.search(rf'(\d+) {what}', lines[0]) if lines else None
+                     for what in ('changes? not committed', 'commits? not pushed')]
+            return [int(one[1]) if one else 0 for one in found]
+
+        her = f'vendetta.{ana}.demo'
+        inside = lambda script: run([*boxes.enter(her), 'sh', '-ec', f'cd "$1"; {script}', 'sh', clone])
+        before, lines, _ = plan()
+        changes, commits = counted(lines)
+        commit = 'git -c user.name=a -c user.email=a@x commit -q --allow-empty -m'
+        inside(f'git switch -q -c secret-branch; {commit} secret-one; {commit} secret-two; echo x > secret-file; '
+               'git worktree add -q --detach /tmp/secret-tree; echo x > /tmp/secret-tree/secret-file')
+        now, lines, everything = plan()
+        assert counted(lines) == [changes + 1, commits + 2], lines
+        alone = 'In demo, 1 change not committed would be lost, with --keep-state too: only its container has them'
+        assert lines[1:] == [alone], lines
+        assert everything.index('--keep-state keeps all of this') < everything.index(alone), everything
+        refused = people.people('remove', '--confirm', ana, '--expect', before, '--', ana, check=False)
+        assert refused.returncode != 0 and 'changed' in refused.stderr, refused.stderr
+        assert state(her) == 'running' and people.root(ana).exists(), 'removed on a plan that said less'
+        # Kept, only what is in no volume goes.
+        assert plan('--keep-state')[1] == [alone], plan('--keep-state')
+        # Pushed from inside, though never fetched, a commit is not lost.
+        inside('git init -q --bare /tmp/secret-forge; git remote add forge /tmp/secret-forge; '
+               'git push -q forge secret-branch; git worktree remove --force /tmp/secret-tree')
+        assert counted(plan()[1]) == [changes + 1, commits], plan()
+        # Stopped, it is read all the same.
+        person(ana, 'sandbox', 'stop', 'demo')
+        assert counted(plan()[1]) == [changes + 1, commits], plan()
+        print('PASS the plan of a removal counts the work that would be lost, in none of her words')
 
         # Removal takes only that person's (keeping one's state is a real runtime's:
         # tests/sandboxes.py --people).

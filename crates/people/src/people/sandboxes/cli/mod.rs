@@ -8,6 +8,7 @@ mod build;
 mod image;
 mod left;
 mod lifecycle;
+mod losing;
 mod project;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,7 @@ use lifecycle::{
     create, finish_box, linked, make_mount_points, remove, status, update, volumes_ready,
 };
 pub use lifecycle::{fetch, start, updating};
+pub(crate) use losing::{Losing, WITHIN as LOSING_WITHIN, unread as losing_unread};
 pub use project::ProjectCommand;
 use project::project;
 #[cfg(test)]
@@ -145,6 +147,10 @@ pub enum Command {
         /// The sandbox project's name.
         name: String,
     },
+    /// What of their work a person's removal would lose, in counts: what
+    /// `vendetta people remove` asks of the person's own Vendetta.
+    #[command(hide = true)]
+    Losing,
     /// The host's attach pane: the attach command, run again whenever the
     /// sandbox runs again, a placeholder meanwhile.
     #[command(hide = true)]
@@ -490,6 +496,9 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Detach { name } = command {
         return super::attached::detach(&name);
     }
+    if let Command::Losing = command {
+        return losing::print(config);
+    }
     if let Command::Runtimes = command {
         let settings = super::settings(config)?;
         let listed = super::runtimes::listed(&settings, |name| {
@@ -613,6 +622,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::AttachPane { .. } => unreachable!(),
         Command::UpdateAll { .. }
         | Command::Runtimes
+        | Command::Losing
         | Command::Project { .. }
         | Command::Attach { .. }
         | Command::Detach { .. }

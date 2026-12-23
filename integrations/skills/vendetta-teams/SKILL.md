@@ -183,7 +183,7 @@ vendetta people add NAME [--display-name TEXT]
 vendetta people connect NAME                  # address, pairing code, QR, invite
 vendetta people rename NAME DISPLAY
 vendetta people update [NAME] [--master on|off]
-vendetta people remove NAME --confirm NAME    # --plan first shows what goes
+vendetta people remove NAME --confirm NAME    # --plan first shows what goes, and what work would be lost
 ```
 
 `add`, `update`, and `remove` take `--dry-run` and print their steps; running a failed
