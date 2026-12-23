@@ -198,7 +198,28 @@ impl Control {
             ))
         })?;
         if let Some(unknown) = unlisted(keys, &live, &history) {
-            bail!("Unknown agent conversation {unknown}");
+            let rows = |listing: &Value, field: &str| -> Vec<String> {
+                listing[field]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|row| {
+                        format!(
+                            "{} {} {} {} exited {}",
+                            row["pid"],
+                            row["state"],
+                            row["session_id"],
+                            row["conversation_key"],
+                            row["exited"]
+                        )
+                    })
+                    .collect()
+            };
+            bail!(
+                "Unknown agent conversation {unknown}; live {:#?} history {:#?}",
+                rows(&live, "agents"),
+                rows(&history, "entries")
+            );
         }
         Ok(known(keys, &live, &history))
     }

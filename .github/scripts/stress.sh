@@ -35,6 +35,7 @@ case $1 in
   quar1) side 6 app_media coordinator_apps claude_slash tmux_control ;;
   quar2) side 6 project_file project_file_idle tmux_chats tmux_telegram_lifecycle ;;
   world) cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
+  team) NEXTEST_TEST_THREADS=12 cargo nextest run --locked -p vendetta -E 'test(world::sandbox_team_updates)' --stress-count 25 --no-fail-fast ;;
   load) NEXTEST_TEST_THREADS=16 cargo nextest run --locked -p vendetta -E "$world" --stress-count 12 --no-fail-fast ;;
   claude) build && build -p vendetta-provision-fake; for i in 1 2 3; do repeat 6 claude_deploy > "/tmp/set-$i" & done; wait; cat /tmp/set-* ;;
   ssh*) build && build -p vendetta-provision-fake; repeat 4 sandboxes_ssh ;;

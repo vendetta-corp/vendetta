@@ -68,7 +68,7 @@ jobs:
           all='[{"group":"other","shard":"1/4"},{"group":"other","shard":"2/4"},{"group":"other","shard":"3/4"},
             {"group":"other","shard":"4/4"},{"group":"web","shard":"1/2"},{"group":"web","shard":"2/2"},{"group":"containers","shard":"1/1"},
             {"group":"vm","shard":"1/2"},{"group":"vm","shard":"2/2"},{"group":"desktop","shard":"1/1"},
-            {"group":"stress","shard":"world"},{"group":"stress","shard":"load"},{"group":"stress","shard":"claude"},{"group":"stress","shard":"slow"},{"group":"stress","shard":"quar1"},{"group":"stress","shard":"quar2"},
+            {"group":"stress","shard":"world"},{"group":"stress","shard":"load"},{"group":"stress","shard":"claude"},{"group":"stress","shard":"slow"},{"group":"stress","shard":"quar1"},{"group":"stress","shard":"quar2"},{"group":"stress","shard":"team"},
             {"group":"stress","shard":"ssh1"},{"group":"stress","shard":"ssh2"},{"group":"stress","shard":"ssh3"}]'
           pick='($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
             | [.[] | select((($names | length) == 0 and .group != "stress")
