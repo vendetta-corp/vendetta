@@ -219,7 +219,12 @@ fn sandbox_row(sandbox: &SandboxUsage) -> Value {
         .filter(|_| running)
         .map_or_else(|| DASH.into(), format::percent);
     let disk = sandbox.disk.map_or_else(|| DASH.into(), format::bytes);
-    let mut row = json!({"cells": [sandbox.name, capitalized(&sandbox.state), cpu, memory, disk]});
+    // As every client words it: the computer answers, and it can't run there.
+    let state = match sandbox.state.as_str() {
+        "unavailable" => "not running",
+        state => state,
+    };
+    let mut row = json!({"cells": [sandbox.name, capitalized(state), cpu, memory, disk]});
     if !running {
         row["tone"] = json!("muted");
     }

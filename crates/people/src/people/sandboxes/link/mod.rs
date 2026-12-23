@@ -598,13 +598,13 @@ impl Link {
                 )
             }
             Some(SandboxState::Unavailable) => bail!(
-                "sandbox_unavailable: {}",
+                "sandbox_unavailable: {name} is not running: {}",
                 known
                     .error
-                    .unwrap_or_else(|| "the container runtime cannot be used".into())
+                    .unwrap_or_else(|| "the container runtime can't be used".into())
             ),
             Some(SandboxState::Running | SandboxState::Unreachable) => {
-                bail!("sandbox_unreachable: {name}'s link is down")
+                bail!("sandbox_unreachable: {name} is unreachable: its link is down")
             }
             Some(SandboxState::Updating) => bail!(
                 "sandbox_updating: {name} is being updated onto Vendetta's new image; \

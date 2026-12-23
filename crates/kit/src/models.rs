@@ -991,11 +991,15 @@ impl Message {
             && media == self.blobs.len()
     }
 
-    /// Whether a send that failed or was refused offers Send again: never one
-    /// the worker refused for a project sandbox, which says why instead.
+    /// Whether a send that failed or was refused offers Send again. One the
+    /// worker refused says why instead, but where that says to try again.
     pub fn offers_send_again(&self) -> bool {
+        use vendetta_app_wire::Refusal;
         matches!(self.delivery, Some(Delivery::Failed | Delivery::Rejected))
-            && self.refusal.is_none()
+            && matches!(
+                self.refusal,
+                None | Some(Refusal::SandboxStarting | Refusal::Updating | Refusal::Busy)
+            )
     }
 
     /// What sending a dropped prompt again sends: its text, or a voice note's

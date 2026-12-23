@@ -1,5 +1,5 @@
 // What a chat's row shows, as the kit decides it (crates/kit/src/chat_row.rs).
-import { type AgentState, type Topic, sandboxDown, unreachableWorker } from "./models";
+import { type AgentState, type Topic, sandboxDown, sandboxOnItsWay, unreachableWorker } from "./models";
 import * as kit from "./rust";
 
 /** What a row is drawn from. */
@@ -7,7 +7,7 @@ export interface RowFacts {
   state?: AgentState;
   away?: boolean;
   sandbox_down?: boolean;
-  /** Its sandbox is on its way up. */
+  /** Its sandbox is on its way: starting, or being updated. */
   sandbox_starting?: boolean;
   unlinked?: boolean;
   muted?: boolean;
@@ -52,14 +52,16 @@ export function rowLook(facts: RowFacts): RowLook {
 
 /** What keeps an agent from hearing anything: its host (`away`), its sandbox or its share out of reach. */
 export function reach(topic: Topic | undefined, away: boolean): Pick<RowFacts, "away" | "sandbox_down" | "sandbox_starting" | "unlinked"> {
-  const starting = topic?.sandbox?.state === "starting";
+  const starting = sandboxOnItsWay(topic?.sandbox);
   return { away, sandbox_down: !starting && sandboxDown(topic?.sandbox), sandbox_starting: starting, unlinked: !!topic?.shared && topic.shared.state !== "linked" };
 }
 
-/** Whether a chat's agent is out of reach: nothing in it is answered or replied to. A new agent whose sandbox is still on its way
-    is not: what is written waits for its start. */
+/** Whether a chat's agent is out of reach: nothing in it is answered or replied to. An ended one's message starts a stopped
+    sandbox again, and what is written to a new one waits for a sandbox on its way. */
 export function outOfReach(topic: Topic | undefined, endpoints: Parameters<typeof unreachableWorker>[1]): boolean {
-  return rowLook({ state: topic?.state === "exited" ? "exited" : "idle", ...reach(topic, !!unreachableWorker(topic, endpoints)), header: true }).state === "unknown" || (topic?.state !== "exited" && topic?.sandbox?.state === "starting" && !topic.start);
+  const exited = topic?.state === "exited";
+  const { away, unlinked } = reach(topic, !!unreachableWorker(topic, endpoints));
+  return !!away || (!!unlinked && !exited) || (!!topic?.sandbox && kit.sandboxHolds(topic.sandbox.state, exited, !!topic.start));
 }
 
 /** The kit's words for marks drawn apart from a chat's row, as a history entry's or a chat header's. */

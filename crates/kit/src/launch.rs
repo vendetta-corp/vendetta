@@ -102,8 +102,8 @@ pub fn status(place: &ProjectPlace, chats: bool) -> String {
         return reason.into();
     }
     match place.refused {
-        Some(ProjectRefusal::ProjectNoCheckout) => "No checkout there, and it cannot be cloned",
-        Some(ProjectRefusal::ProjectUnreachable) => "Its remote does not answer from there",
+        Some(ProjectRefusal::ProjectNoCheckout) => "No checkout there, and it can't be cloned",
+        Some(ProjectRefusal::ProjectUnreachable) => "Its remote doesn't answer from there",
         Some(ProjectRefusal::WorkerUnreachable) => "Not reachable now",
         Some(ProjectRefusal::PlaceUnknown) => "No longer listed",
         Some(ProjectRefusal::ProjectUnknown) => "No such project",

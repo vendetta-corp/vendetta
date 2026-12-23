@@ -55,6 +55,7 @@ const CODES: &[&str] = &[
     "read_only",
     "sandbox_attached",
     "sandbox_busy",
+    "sandbox_starting",
     "sandbox_stopped",
     "sandbox_unavailable",
     "sandbox_unknown",

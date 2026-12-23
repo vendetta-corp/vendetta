@@ -1,7 +1,7 @@
 // The chat list in sections, Snooze's choices, a row's right column and words, and where an agent runs, as the
 // kit decides them (crates/kit/src/list_state.rs, snooze.rs, chat_row.rs, place.rs). The apps draw what these
 // return and never sort.
-import type { AgentState } from "./models";
+import type { AgentState, SandboxState } from "./models";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
@@ -148,8 +148,7 @@ export interface PlaceFacts {
   /** The host can't be reached. */
   away?: boolean;
   sandbox?: string;
-  /** Its state in a word while it is not running: "stopped", "starting". */
-  sandboxDown?: string;
+  sandboxState?: SandboxState;
   /** The computer or cluster the sandbox is on, where that is not the host. */
   sandboxHost?: string;
   project?: string;
@@ -174,6 +173,21 @@ export interface PlacePart {
 /** Where an agent runs and on what: "arch · vendetta · fix-login". */
 export const placeLine = kept<PlaceFacts, PlacePart[]>(kit.placeLine, []);
 
+export interface PlaceFit {
+  parts: readonly PlacePart[];
+  room: number;
+  /** How wide each letter is. */
+  advances: Record<string, number>;
+  /** How wide a sandbox's box is, with the gap after it. */
+  box?: number;
+  between?: string;
+  /** A chat's title, over a message box that says the state too. */
+  title?: boolean;
+}
+
+/** That line cut to the room it has. */
+export const placeFit = kept<PlaceFit, PlacePart[]>(kit.placeFit, []);
+
 export interface StripFacts {
   state?: AgentState;
   /** A card in the chat takes the answer it waits for (`chatState.asking` names its message). */
@@ -183,7 +197,9 @@ export interface StripFacts {
   /** Its host's name, when it can't be reached. */
   away?: string;
   sandbox?: string;
-  sandboxDown?: string;
+  sandboxState?: SandboxState;
+  /** Why it does not run, in the worker's words. */
+  sandboxReason?: string;
   /** The plan's step in hand. */
   step?: string;
   /** The call in flight of a running turn. */
@@ -201,6 +217,8 @@ export interface StripFacts {
 export interface StripLine {
   state: AgentState;
   text: string;
+  /** Under it, on lines of its own: why its sandbox stopped, and what starts it. */
+  why?: string;
   /** Counted up from here beside the text; none where the text says the time. */
   sinceMs?: number;
 }

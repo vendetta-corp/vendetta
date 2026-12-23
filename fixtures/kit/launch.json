@@ -137,7 +137,7 @@
    },
    "project": "vendetta",
    "view": {
-    "note": "Can't start here: Its remote does not answer from there",
+    "note": "Can't start here: Its remote doesn't answer from there",
     "starts": false
    }
   },
@@ -198,7 +198,7 @@
    "chats": true,
    "view": {
     "starts": false,
-    "note": "Can't start here: Its remote does not answer from there"
+    "note": "Can't start here: Its remote doesn't answer from there"
    }
   }
  ],

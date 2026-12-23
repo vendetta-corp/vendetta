@@ -218,10 +218,10 @@ impl Links {
         // Nothing starts a sandbox whose runtime cannot be used.
         if known.state == Some(SandboxState::Unavailable) {
             bail!(
-                "sandbox_unavailable: {}",
+                "sandbox_unavailable: {name} is not running: {}",
                 known
                     .error
-                    .unwrap_or_else(|| "The container runtime cannot be used.".into())
+                    .unwrap_or_else(|| "the container runtime can't be used".into())
             );
         }
         // Relink at once, whatever the backoff says.

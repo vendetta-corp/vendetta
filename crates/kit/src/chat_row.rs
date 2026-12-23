@@ -6,6 +6,7 @@
 use crate::models::AgentState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use vendetta_app_wire::SandboxState;
 
 /// How a state is coloured: each app maps a tone to its own colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -54,9 +55,9 @@ pub struct RowFacts {
     pub state: Option<AgentState>,
     /// Its worker is out of reach.
     pub away: bool,
-    /// Its sandbox is not running, and nor is it on its way up.
+    /// Its sandbox is not running, and nor is it on its way.
     pub sandbox_down: bool,
-    /// Its sandbox is on its way up.
+    /// Its sandbox is on its way: starting, or being updated.
     pub sandbox_starting: bool,
     /// Shared with the owner, and the share is not linked.
     pub unlinked: bool,
@@ -484,6 +485,9 @@ pub fn words(facts: &WordFacts) -> Words {
 pub struct Strip {
     pub state: AgentState,
     pub text: String,
+    /// Under it, on lines of its own: why its sandbox stopped, and what starts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
     /// The app counts up from here beside the text; none where the text says the time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<i64>,
@@ -495,9 +499,10 @@ pub struct StripFacts {
     pub state: Option<AgentState>,
     /// Its host's name, when it can't be reached.
     pub away: Option<String>,
-    /// Its sandbox's name and the state it is in while it is not running.
     pub sandbox: Option<String>,
-    pub sandbox_down: Option<String>,
+    pub sandbox_state: SandboxState,
+    /// Why it does not run, in the worker's words.
+    pub sandbox_reason: Option<String>,
     /// A card in the chat takes the answer it waits for (`Chat::asking` names its message):
     /// the card says so, and the line isn't there to say it again.
     pub asked: bool,
@@ -549,22 +554,37 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
         Some(Strip {
             state,
             text,
+            why: None,
             since_ms,
         })
     };
     if let Some(host) = &facts.away {
         return say(AgentState::Unknown, format!("{host} is unreachable"), None);
     }
-    // An ended one runs nowhere: its sandbox down says nothing of it.
-    if let (Some(sandbox), Some(why)) = (&facts.sandbox, &facts.sandbox_down)
-        && state != AgentState::Exited
-    {
-        let state = if why == crate::place::STARTING {
+    let down = facts.sandbox_state;
+    if let (Some(sandbox), Some(word), false) = (
+        &facts.sandbox,
+        crate::place::sandbox_word(down),
+        facts.over && state == AgentState::Exited,
+    ) {
+        let text = format!("{sandbox} is {word}");
+        if down == SandboxState::Stopped && state == AgentState::Exited {
+            let starts = "a message starts it again";
+            let Some(reason) = &facts.sandbox_reason else {
+                return say(state, format!("{text}, {starts}"), None);
+            };
+            let reason = crate::connect::sentence(reason);
+            return say(state, text, None).map(|strip| Strip {
+                why: Some(format!("{reason} A message starts it again.")),
+                ..strip
+            });
+        }
+        let state = if crate::place::on_its_way(down) {
             AgentState::Starting
         } else {
             AgentState::Unknown
         };
-        return say(state, format!("{sandbox} is {why}"), None);
+        return say(state, text, None);
     }
     let step = || {
         facts

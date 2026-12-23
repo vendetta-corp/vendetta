@@ -56,7 +56,7 @@ describe("project records", () => {
     expect(placeDetail(shop.places![0])).toBe("Linux · gpu, big");
     expect(placeDetail(notes.places![0])).toBe("");
     expect(shop.places!.map((p) => statusThere(p, false))).toEqual(["Clones it there first", "In ~/work/shop", "forge.test does not answer from mac"]);
-    expect(statusThere(notes.places![1], false)).toBe("No checkout there, and it cannot be cloned");
+    expect(statusThere(notes.places![1], false)).toBe("No checkout there, and it can't be cloned");
     const unlinked: Wire.ProjectPlace = { place: "edge", os: "linux", tags: [], clonable: false, refused: "worker_unreachable" };
     expect(statusThere(unlinked, false)).toBe("Not reachable now");
     expect(startsThere(unlinked, false)).toBe(false);

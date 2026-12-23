@@ -9,34 +9,32 @@ use vendetta_app_wire::SandboxState;
 
 /// The place a terminal row shows before its folder: `arch`, `arch/home` for a
 /// sandbox on a worker, `home` for one off a coordinator, `arch/home on lab`
-/// for one on another host; none for a host's own agent off a coordinator. The
-/// names share `room` cells, each cut in its middle.
+/// for one on another host, cut to `room` cells ([`crate::place_fit`]); none
+/// for a host's own agent off a coordinator.
 pub fn short(
     worker: Option<String>,
     sandbox: Option<String>,
     on: Option<String>,
     room: usize,
 ) -> Option<String> {
-    let on = named(on);
-    let names = [named(worker), named(sandbox), on.clone()];
-    let lengths = names
-        .clone()
-        .map(|name| name.map_or(0, |name| name.chars().count()));
-    let widths = if on.is_some() {
-        shares(&lengths, room.saturating_sub("/ on ".len()))
+    let parts = line(&Facts {
+        host: worker,
+        sandbox,
+        sandbox_host: on,
+        ..Facts::default()
+    });
+    let parts = if parts.iter().any(|part| part.on.is_some()) {
+        crate::place_fit::fit(&crate::place_fit::Fit {
+            parts,
+            room: room as f64,
+            between: "/".into(),
+            ..Default::default()
+        })
     } else {
-        lengths.to_vec()
+        parts
     };
-    let cut = |at: usize| {
-        names[at]
-            .as_deref()
-            .map(|name| cut_middle(name, widths[at]))
-    };
-    let place = match (cut(0), cut(1)) {
-        (Some(worker), Some(sandbox)) => format!("{worker}/{sandbox}"),
-        (worker, sandbox) => worker.or(sandbox)?,
-    };
-    Some(at(place, None, cut(2).as_deref()))
+    let texts: Vec<String> = parts.into_iter().map(|part| part.text).collect();
+    (!texts.is_empty()).then(|| texts.join("/"))
 }
 
 /// The place a chat's header and details show, and search matches:
@@ -61,8 +59,7 @@ pub struct Facts {
     /// The host can't be reached.
     pub away: bool,
     pub sandbox: Option<String>,
-    /// Its state in a word while it is not running: "stopped", "starting".
-    pub sandbox_down: Option<String>,
+    pub sandbox_state: SandboxState,
     /// The computer or cluster the sandbox is on, where that is not the host.
     pub sandbox_host: Option<String>,
     /// Left out where a heading already names it.
@@ -74,7 +71,7 @@ pub struct Facts {
     pub manager: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PartOf {
     Host,
@@ -85,10 +82,9 @@ pub enum PartOf {
 }
 
 /// One piece of the line, in the order it reads; a line short of width gives
-/// up the last first, the host never. Once a sandbox says what it is `on`, the
-/// names of the host, the sandbox and that computer are all kept: each is cut
-/// in its middle, the longest first, as names alike tell apart by their ends.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// up the last first, the host never. One whose sandbox says what it is `on`
+/// is cut by [`crate::place_fit`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
     pub kind: PartOf,
     /// All of it: "garden stopped on lab".
@@ -100,57 +96,52 @@ pub struct Part {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
     /// It says something is wrong: an unreachable host, a stopped sandbox. One
-    /// on its way up is not.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// on its way is not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub down: bool,
 }
 
-/// The word of a sandbox on its way up, which is nothing wrong.
-pub const STARTING: &str = "starting";
+/// A state as the wire names it; one this kit does not know is out of reach, as
+/// the agents with it are.
+pub fn sandbox_state(state: &str) -> SandboxState {
+    serde_json::from_value(state.into()).unwrap_or(SandboxState::Unreachable)
+}
 
-/// The word for a sandbox that is not running; none for one that is.
+/// A sandbox that will run without anyone's help: nothing is wrong with it.
+pub fn on_its_way(state: SandboxState) -> bool {
+    matches!(state, SandboxState::Starting | SandboxState::Updating)
+}
+
+/// Whether a chat's sandbox keeps it read-only. A stopped one does not keep an
+/// `exited` conversation so: a message starts both. Nor does one on its way
+/// keep a `new` agent's: what is written waits for its start.
+pub fn holds(state: SandboxState, exited: bool, new: bool) -> bool {
+    match state {
+        SandboxState::Running => false,
+        SandboxState::Stopped => !exited,
+        state => !(new && on_its_way(state)),
+    }
+}
+
+/// The word for a sandbox that does not run, the same in a row, over a message
+/// box and in a refusal; none for one that does. "Unreachable" is only one that
+/// does not answer; one its computer can't run is "not running".
 pub fn sandbox_word(state: SandboxState) -> Option<&'static str> {
     match state {
         SandboxState::Running => None,
         SandboxState::Stopped => Some("stopped"),
         SandboxState::Unreachable => Some("unreachable"),
-        SandboxState::Unavailable => Some("unavailable"),
+        SandboxState::Unavailable => Some("not running"),
         SandboxState::Updating => Some("updating"),
-        SandboxState::Starting => Some(STARTING),
+        SandboxState::Starting => Some("starting"),
     }
 }
 
 /// "garden", "garden stopped", "garden stopped on lab".
-fn at(name: String, word: Option<&str>, on: Option<&str>) -> String {
+pub(crate) fn at(name: String, word: Option<&str>, on: Option<&str>) -> String {
     let word = word.map(|word| format!(" {word}")).unwrap_or_default();
     let on = on.map(|on| format!(" on {on}")).unwrap_or_default();
     format!("{name}{word}{on}")
-}
-
-/// `name` in at most `width` characters, cut in its middle: "rack-2…node-a".
-pub fn cut_middle(name: &str, width: usize) -> String {
-    let chars: Vec<char> = name.chars().collect();
-    if chars.len() <= width {
-        return name.to_owned();
-    }
-    let kept = width.saturating_sub(1);
-    let head = kept.div_ceil(2);
-    let tail = &chars[chars.len() - (kept - head)..];
-    chars[..head]
-        .iter()
-        .chain(&['\u{2026}'])
-        .chain(tail)
-        .collect()
-}
-
-/// The widths `names` get when they may take `room` characters in all: the
-/// longest give up theirs first.
-pub fn shares(names: &[usize], room: usize) -> Vec<usize> {
-    let mut widest = names.iter().copied().max().unwrap_or(0);
-    while widest > 1 && names.iter().map(|n| (*n).min(widest)).sum::<usize>() > room {
-        widest -= 1;
-    }
-    names.iter().map(|n| (*n).min(widest)).collect()
 }
 
 /// Branches that say nothing: the one everything starts from.
@@ -162,27 +153,22 @@ const DEFAULT_BRANCHES: [&str; 4] = ["main", "master", "trunk", "HEAD"];
 /// someone else's says whose it is where the host doesn't: "groceries · Ana".
 pub fn line(facts: &Facts) -> Vec<Part> {
     let mut parts = Vec::new();
-    let mut add = |kind, name: Option<String>, word: Option<String>, on: Option<String>| {
+    let mut add = |kind, name: Option<String>, word: Option<&str>, on: Option<String>| {
         if let Some(name) = name {
             parts.push(Part {
                 kind,
-                text: at(name.clone(), word.as_deref(), on.as_deref()),
-                down: word.as_deref().is_some_and(|word| word != STARTING),
+                text: at(name.clone(), word, on.as_deref()),
+                down: word.is_some()
+                    && !(kind == PartOf::Sandbox && on_its_way(facts.sandbox_state)),
                 name,
-                word,
+                word: word.map(str::to_owned),
                 on,
             });
         }
     };
     let host = named(facts.host.clone());
     let sharer = named(facts.shared_by.clone()).filter(|name| host.as_ref() != Some(name));
-    add(
-        PartOf::Host,
-        host,
-        facts.away.then(|| "offline".into()),
-        None,
-    );
-    let state = named(facts.sandbox_down.clone());
+    add(PartOf::Host, host, facts.away.then_some("offline"), None);
     let sandbox = named(facts.sandbox.clone());
     let project = named(facts.project.clone()).and_then(|name| {
         let own = (sandbox.as_ref() != Some(&name)).then_some(name);
@@ -192,7 +178,7 @@ pub fn line(facts: &Facts) -> Vec<Part> {
     add(
         PartOf::Sandbox,
         sandbox,
-        state,
+        sandbox_word(facts.sandbox_state),
         named(facts.sandbox_host.clone()),
     );
     add(PartOf::Project, project, None, None);
@@ -233,7 +219,7 @@ mod tests {
                 s("rack-2-node-a"),
                 32
             ),
-            s("work…x-01/groceries on rack…de-a")
+            s("worksh…-01/groce… on rac…-node-a")
         );
         assert_eq!(full(s("arch"), s("home"), None), s("arch · sandbox home"));
         assert_eq!(
@@ -277,7 +263,7 @@ mod tests {
         );
         let off = Facts {
             away: true,
-            sandbox_down: s("stopped"),
+            sandbox_state: SandboxState::Stopped,
             branch: s("main"),
             manager: None,
             ..all
@@ -305,26 +291,42 @@ mod tests {
         };
         assert_eq!(read(on_lab.clone()), "desk · groceries on lab · meal-plan");
         let stopped = Facts {
-            sandbox_down: s("stopped"),
+            sandbox_state: SandboxState::Stopped,
             branch: None,
             ..on_lab.clone()
         };
         assert_eq!(read(stopped), "desk · !groceries stopped on lab");
-        // On its way up is nothing wrong.
-        let starting = Facts {
-            sandbox_down: s("starting"),
+        // Its computer answers and can't run it: that is not "unreachable".
+        let broken = Facts {
+            sandbox_state: SandboxState::Unavailable,
             branch: None,
-            ..on_lab
+            ..on_lab.clone()
         };
-        assert_eq!(read(starting), "desk · groceries starting on lab");
+        assert_eq!(read(broken), "desk · !groceries not running on lab");
+        // On its way is nothing wrong.
+        for (state, reads) in [
+            (SandboxState::Starting, "desk · groceries starting on lab"),
+            (SandboxState::Updating, "desk · groceries updating on lab"),
+        ] {
+            let coming = Facts {
+                sandbox_state: state,
+                branch: None,
+                ..on_lab.clone()
+            };
+            assert_eq!(read(coming), reads);
+        }
     }
 
     #[test]
-    fn long_names_are_cut_in_their_middle_the_longest_first() {
-        assert_eq!(cut_middle("lab", 9), "lab");
-        assert_eq!(cut_middle("rack-2-east-node-a", 11), "rack-…ode-a");
-        assert_eq!(shares(&[28, 4, 27], 40), [18, 4, 18]);
-        assert_eq!(shares(&[4, 9, 3], 40), [4, 9, 3]);
+    fn a_chat_is_read_only_while_its_sandbox_takes_nothing() {
+        use SandboxState::*;
+        // An ended conversation's message starts a stopped sandbox, and no other.
+        assert!(!holds(Stopped, true, false) && holds(Stopped, false, false));
+        for state in [Unreachable, Unavailable, Updating, Starting] {
+            assert!(holds(state, true, false) && holds(state, false, false));
+        }
+        assert!(!holds(Starting, false, true) && holds(Unavailable, false, true));
+        assert!(!holds(Running, false, false));
     }
 
     #[test]

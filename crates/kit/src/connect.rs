@@ -403,9 +403,14 @@ pub fn worker_unreachable_note(name: &str, direct: bool) -> String {
 /// says: the worker's `reason` in a sentence, then what that means here.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "sandbox_down_note"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sandboxDownNote))]
-pub fn sandbox_down_note(name: &str, reason: Option<String>) -> String {
+pub fn sandbox_down_note(name: &str, state: &str, reason: Option<String>) -> String {
     let why = reason.map(|reason| sentence(&reason)).unwrap_or_default();
-    format!("{why} This chat is read-only until {name} runs again.")
+    // One that doesn't answer may well be running.
+    let back = match crate::place::sandbox_state(state) {
+        vendetta_app_wire::SandboxState::Unreachable => "answers",
+        _ => "runs",
+    };
+    format!("{why} This chat is read-only until {name} {back} again.")
         .trim_start()
         .to_owned()
 }
@@ -433,12 +438,24 @@ mod tests {
             "box isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
         );
         assert_eq!(
-            sandbox_down_note("groceries", None),
+            sandbox_down_note("groceries", "updating", None),
             "This chat is read-only until groceries runs again."
         );
         assert_eq!(
-            sandbox_down_note("groceries", Some("lab ran out of memory".into())),
-            "lab ran out of memory. This chat is read-only until groceries runs again."
+            sandbox_down_note(
+                "groceries",
+                "unavailable",
+                Some("groceries ran out of its 8 GB of memory".into())
+            ),
+            "groceries ran out of its 8 GB of memory. This chat is read-only until groceries runs again."
+        );
+        assert_eq!(
+            sandbox_down_note(
+                "groceries",
+                "unreachable",
+                Some("lab doesn't answer".into())
+            ),
+            "lab doesn't answer. This chat is read-only until groceries answers again."
         );
     }
 

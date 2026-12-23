@@ -149,6 +149,36 @@ pub fn place_line(json: String) -> String {
     serde_json::to_string(&crate::place::line(&facts)).unwrap_or_default()
 }
 
+/// That line cut to the room it has, from `place_fit::Fit` as JSON:
+/// `place::Part`s as JSON.
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = placeFit))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn place_fit(json: String) -> String {
+    let ask: crate::place_fit::Fit = serde_json::from_str(&json).unwrap_or_default();
+    serde_json::to_string(&crate::place_fit::fit(&ask)).unwrap_or_default()
+}
+
+/// The word for a sandbox in `state` that does not run (`place::sandbox_word`).
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = sandboxWord))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn sandbox_word(state: String) -> Option<String> {
+    crate::place::sandbox_word(crate::place::sandbox_state(&state)).map(str::to_owned)
+}
+
+/// Whether that is on its way without anyone's help (`place::on_its_way`).
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = sandboxOnItsWay))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn sandbox_on_its_way(state: String) -> bool {
+    crate::place::on_its_way(crate::place::sandbox_state(&state))
+}
+
+/// Whether it keeps a chat read-only (`place::holds`).
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = sandboxHolds))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn sandbox_holds(state: String, exited: bool, fresh: bool) -> bool {
+    crate::place::holds(crate::place::sandbox_state(&state), exited, fresh)
+}
+
 /// The line on a message box's top edge, from `chat_row::StripFacts` as JSON:
 /// a `chat_row::Strip` as JSON; none for an agent that is simply ready.
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = stripLine))]

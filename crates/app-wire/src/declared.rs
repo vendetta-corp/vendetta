@@ -309,8 +309,8 @@ impl Refusal {
     pub fn sentence(self) -> &'static str {
         match self {
             Self::Stopped => "This agent's sandbox is stopped.",
-            Self::Unreachable => "This agent's sandbox cannot be reached right now.",
-            Self::Unavailable => "The container runtime on this host cannot be used.",
+            Self::Unreachable => "This agent's sandbox is unreachable.",
+            Self::Unavailable => "This agent's sandbox is not running.",
             Self::Unsupported => "Project sandboxes do not support this.",
             Self::Busy => "This sandbox is busy; nothing was sent. Try again shortly.",
             Self::Updating => {

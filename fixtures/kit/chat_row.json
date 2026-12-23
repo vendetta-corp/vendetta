@@ -229,7 +229,14 @@
     {"name": "a limit says when it resets", "facts": {"state": "limited", "resetsMs": 1700007800000, "nowMs": 1700000000000, "sinceMs": 5}, "strip": {"state": "limited", "text": "Usage limit · resets in 2h 10m"}},
     {"name": "a manager whose team works", "facts": {"state": "team_working", "team": ["running", "idle", "running"]}, "strip": {"state": "team_working", "text": "Its team is working, 2 of 3"}},
     {"name": "a host out of reach comes before its last state", "facts": {"state": "running", "away": "arch", "sinceMs": 5}, "strip": {"state": "unknown", "text": "arch is unreachable"}},
-    {"name": "a sandbox that is down", "facts": {"state": "idle", "sandbox": "home", "sandboxDown": "stopped"}, "strip": {"state": "unknown", "text": "home is stopped"}},
-    {"name": "an ended one runs nowhere, its sandbox down or not", "facts": {"state": "exited", "sandbox": "home", "sandboxDown": "stopped"}, "strip": {"state": "exited", "text": "Ended, a message starts it again"}}
+    {"name": "a sandbox that stopped under its agent", "facts": {"state": "idle", "sandbox": "home", "sandboxState": "stopped"}, "strip": {"state": "unknown", "text": "home is stopped"}},
+    {"name": "a message starts an ended one and its sandbox", "facts": {"state": "exited", "sandbox": "home", "sandboxState": "stopped"}, "strip": {"state": "exited", "text": "home is stopped, a message starts it again"}},
+    {"name": "why it stopped, on lines of its own", "facts": {"state": "exited", "sandbox": "home", "sandboxState": "stopped", "sandboxReason": "home ran out of its 8 GB of memory"}, "strip": {"state": "exited", "text": "home is stopped", "why": "home ran out of its 8 GB of memory. A message starts it again."}},
+    {"name": "one that can't go on only that it ended, its sandbox down or not", "facts": {"state": "exited", "over": true, "sandbox": "home", "sandboxState": "stopped"}, "strip": {"state": "exited", "text": "Ended"}},
+    {"name": "one whose computer can't run it", "facts": {"state": "exited", "sandbox": "home", "sandboxState": "unavailable", "sandboxReason": "podman isn't running"}, "strip": {"state": "unknown", "text": "home is not running"}},
+    {"name": "one that doesn't answer", "facts": {"state": "running", "sandbox": "home", "sandboxState": "unreachable"}, "strip": {"state": "unknown", "text": "home is unreachable"}},
+    {"name": "one on its way", "facts": {"state": "question", "sandbox": "home", "sandboxState": "starting"}, "strip": {"state": "starting", "text": "home is starting"}},
+    {"name": "being updated too", "facts": {"state": "idle", "sandbox": "home", "sandboxState": "updating"}, "strip": {"state": "starting", "text": "home is updating"}},
+    {"name": "one that runs says nothing of it", "facts": {"state": "exited", "sandbox": "home", "sandboxState": "running"}, "strip": {"state": "exited", "text": "Ended, a message starts it again"}}
   ]
 }

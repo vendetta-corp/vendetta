@@ -56,6 +56,7 @@ pub mod passed;
 pub mod photo_edit;
 pub mod pins;
 pub mod place;
+pub mod place_fit;
 pub mod placement;
 pub mod plan_bar;
 pub mod push;

@@ -1,7 +1,7 @@
 // Local views of the app protocol's generated wire types (wire.ts).
 import type * as Wire from "./wire";
 import { type Timer } from "./timers";
-import { agentNeedsAttention, agentStateLabel, agentWaitsOnOwner, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, messageFromWire, originTitle as kitOriginTitle, placeFull, subagentTool as kitSubagentTool, toolCallLine, toolKind, topicTool } from "./rust";
+import { agentNeedsAttention, agentStateLabel, agentWaitsOnOwner, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, messageFromWire, originTitle as kitOriginTitle, placeFull, sandboxOnItsWay as kitSandboxOnItsWay, sandboxWord as kitSandboxWord, subagentTool as kitSubagentTool, toolCallLine, toolKind, topicTool } from "./rust";
 import { type Ref } from "./references";
 import { type PeerState, type ShareTo, type SharedFrom } from "./sharing";
 
@@ -183,8 +183,12 @@ export function parseSandbox(value: unknown): AgentSandbox | undefined {
   return { name, state, ...(host ? { host } : {}), ...(reason ? { reason } : {}) };
 }
 
-/** A sandbox agent that takes no input now: its sandbox is stopped, out of reach, starting, being updated, or its runtime is unusable. */
+/** A sandbox that takes no input now. */
 export const sandboxDown = (sandbox?: AgentSandbox): boolean => !!sandbox && sandbox.state !== "running";
+/** The word for that: "stopped", "not running"; none while it runs. */
+export const sandboxWord = (sandbox?: { state: SandboxState }): string | undefined => sandbox && kitSandboxWord(sandbox.state);
+/** It will run without anyone's help: starting, or being updated. */
+export const sandboxOnItsWay = (sandbox?: { state: SandboxState }): boolean => !!sandbox && kitSandboxOnItsWay(sandbox.state);
 
 const REFUSALS: Wire.Refusal[] = [
   "sandbox_stopped",

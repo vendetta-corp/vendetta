@@ -1,12 +1,13 @@
 // Which endpoint the app connects to: its paired server, or a worker of that
 // coordinator directly while it does not answer (crates/kit/src/connect.rs).
 import * as kit from "./rust";
+import type { AgentSandbox } from "./models";
 import type { WorkerAddress } from "./wire";
 
 export type { WorkerAddress };
 
-/** What stands in a chat's message box while its sandbox `name` is not running: why, in the worker's words, then what that means. */
-export const sandboxDownNote = (name: string, reason?: string): string => kit.sandboxDownNote(name, reason);
+/** What stands in a chat's message box while its sandbox takes nothing: why, in the worker's words, then what that means. */
+export const sandboxDownNote = ({ name, state, reason }: AgentSandbox): string => kit.sandboxDownNote(name, state, reason);
 
 /** Where to connect now: `fresh` when it is another endpoint than the last connection's. */
 export interface Target {

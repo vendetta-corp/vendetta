@@ -29291,6 +29291,17 @@ public func placeDeclared(rows: [KitDeclaredChat], files: [KitDeclaredFile], key
 })
 }
 /**
+ * That line cut to the room it has, from `place_fit::Fit` as JSON:
+ * `place::Part`s as JSON.
+ */
+public func placeFit(json: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_place_fit(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+/**
  * The place a chat's header and details show, and search matches:
  * `arch`, `arch · sandbox home`, `arch · sandbox home on lab`, `sandbox home`; none as [`short`].
  */
@@ -29547,11 +29558,44 @@ public func rowWords(json: String) -> String  {
  * The same while its sandbox `name` is not running, which the chat's strip
  * says: the worker's `reason` in a sentence, then what that means here.
  */
-public func sandboxDownNote(name: String, reason: String?) -> String  {
+public func sandboxDownNote(name: String, state: String, reason: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sandbox_down_note(
         FfiConverterString.lower(name),
+        FfiConverterString.lower(state),
         FfiConverterOptionString.lower(reason),$0
+    )
+})
+}
+/**
+ * Whether it keeps a chat read-only (`place::holds`).
+ */
+public func sandboxHolds(state: String, exited: Bool, fresh: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_holds(
+        FfiConverterString.lower(state),
+        FfiConverterBool.lower(exited),
+        FfiConverterBool.lower(fresh),$0
+    )
+})
+}
+/**
+ * Whether that is on its way without anyone's help (`place::on_its_way`).
+ */
+public func sandboxOnItsWay(state: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_on_its_way(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+/**
+ * The word for a sandbox in `state` that does not run (`place::sandbox_word`).
+ */
+public func sandboxWord(state: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_word(
+        FfiConverterString.lower(state),$0
     )
 })
 }
@@ -31192,6 +31236,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_place_declared() != 56144) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_place_fit() != 15644) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_place_full() != 51429) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -31264,7 +31311,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_row_words() != 58099) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sandbox_down_note() != 56940) {
+    if (uniffi_vendetta_kit_checksum_func_sandbox_down_note() != 33086) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_holds() != 59356) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_on_its_way() != 2721) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_word() != 15298) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 26834) {

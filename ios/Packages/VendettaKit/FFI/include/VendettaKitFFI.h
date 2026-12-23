@@ -2162,6 +2162,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_pins_with_project(RustBuffer pins, RustBu
 RustBuffer uniffi_vendetta_kit_fn_func_place_declared(RustBuffer rows, RustBuffer files, RustBuffer keys, RustBuffer elsewhere, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FIT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FIT
+RustBuffer uniffi_vendetta_kit_fn_func_place_fit(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FULL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FULL
 RustBuffer uniffi_vendetta_kit_fn_func_place_full(RustBuffer worker, RustBuffer sandbox, RustBuffer on, RustCallStatus *_Nonnull out_status
@@ -2285,7 +2290,22 @@ RustBuffer uniffi_vendetta_kit_fn_func_row_words(RustBuffer json, RustCallStatus
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_DOWN_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_DOWN_NOTE
-RustBuffer uniffi_vendetta_kit_fn_func_sandbox_down_note(RustBuffer name, RustBuffer reason, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_sandbox_down_note(RustBuffer name, RustBuffer state, RustBuffer reason, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_HOLDS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_HOLDS
+int8_t uniffi_vendetta_kit_fn_func_sandbox_holds(RustBuffer state, int8_t exited, int8_t fresh, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_ON_ITS_WAY
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_ON_ITS_WAY
+int8_t uniffi_vendetta_kit_fn_func_sandbox_on_its_way(RustBuffer state, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_WORD
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_WORD
+RustBuffer uniffi_vendetta_kit_fn_func_sandbox_word(RustBuffer state, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SAVE_AS_APP_DRAFT
@@ -4050,6 +4070,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_place_declared(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_FIT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_FIT
+uint16_t uniffi_vendetta_kit_checksum_func_place_fit(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_FULL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_FULL
 uint16_t uniffi_vendetta_kit_checksum_func_place_full(void
@@ -4197,6 +4223,24 @@ uint16_t uniffi_vendetta_kit_checksum_func_row_words(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_DOWN_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_DOWN_NOTE
 uint16_t uniffi_vendetta_kit_checksum_func_sandbox_down_note(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_HOLDS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_HOLDS
+uint16_t uniffi_vendetta_kit_checksum_func_sandbox_holds(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_ON_ITS_WAY
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_ON_ITS_WAY
+uint16_t uniffi_vendetta_kit_checksum_func_sandbox_on_its_way(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_WORD
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SANDBOX_WORD
+uint16_t uniffi_vendetta_kit_checksum_func_sandbox_word(void
     
 );
 #endif

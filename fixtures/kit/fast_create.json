@@ -796,7 +796,7 @@
       "reload_pending": false,
       "start": {
        "phase": "sandbox",
-       "reason": "garage is pulling its image, 2.1 of 3.4 GB",
+       "reason": "garage is pulling the sandbox's image, 2.1 of 3.4 GB",
        "since_ms": 1700000000000
       },
       "state": "starting",
@@ -950,7 +950,7 @@
     },
     "start": {
      "phase": "failed",
-     "reason": "Its sandbox was not made: garage does not answer.",
+     "reason": "Its sandbox wasn't made: garage doesn't answer.",
      "retry": true,
      "since_ms": 1700000004000
     },
@@ -996,7 +996,7 @@
       "reload_pending": false,
       "start": {
        "phase": "sandbox",
-       "reason": "garage is pulling its image, 2.1 of 3.4 GB",
+       "reason": "garage is pulling the sandbox's image, 2.1 of 3.4 GB",
        "since_ms": 1700000000000
       },
       "state": "starting",
@@ -1036,7 +1036,7 @@
       "reload_pending": false,
       "start": {
        "phase": "failed",
-       "reason": "Its sandbox was not made: garage does not answer.",
+       "reason": "Its sandbox wasn't made: garage doesn't answer.",
        "retry": true,
        "since_ms": 1700000004000
       },
@@ -1182,11 +1182,11 @@
    "now_ms": 1700000003000,
    "start": {
     "phase": "sandbox",
-    "reason": "garage is pulling its image, 2.1 of 3.4 GB",
+    "reason": "garage is pulling the sandbox's image, 2.1 of 3.4 GB",
     "since_ms": 1700000000000
    },
    "view": {
-    "detail": "garage is pulling its image, 2.1 of 3.4 GB.",
+    "detail": "garage is pulling the sandbox's image, 2.1 of 3.4 GB.",
     "phase": "sandbox",
     "queues": true,
     "retry": false,
