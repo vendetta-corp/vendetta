@@ -378,7 +378,11 @@ fn deliver(
             events.len()
         ),
         None => {
-            arm(&batch.manager, &shown, now_ms);
+            arm(
+                &batch.manager,
+                &shown,
+                chrono::Utc::now().timestamp_millis(),
+            );
             taken.extend(events.iter().map(|told| told.id));
         }
     }

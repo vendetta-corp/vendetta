@@ -206,6 +206,16 @@ fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner
     assert_eq!(lead.len(), 1);
     assert_eq!(lead[0].1.len(), 1);
     assert_eq!(lead[0].1[0].text, "Second.");
+    // A changed period counts for what waits already.
+    arm(
+        "remind-lead",
+        &[member("remind-a", Kind::Error, "Failed.")],
+        4_000,
+    );
+    REMIND_AFTER_MS.store(10_000, Ordering::Relaxed);
+    assert_eq!(mine(take_due(13_999)), vec![]);
+    assert_eq!(mine(take_due(14_000)).len(), 1);
+    REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
     // Off: nothing is set, and what waited is dropped.
     arm(
         "remind-lead",
@@ -644,6 +654,32 @@ fn a_reply_counts_as_read_only_when_read_after_its_turn_ended() {
     assert!(!already_read("m1", "b", &anchor, 1_500), "another member");
     read_at("m1", "a", (0..40).map(|n| n.to_string()), 3_000);
     assert!(!already_read("m1", "a", &anchor, 1_500), "bounded");
+}
+
+/// A notice of two projects: one's reminders being off leaves the other's.
+#[test]
+fn each_member_is_reminded_of_as_its_own_project_says() {
+    crate::agents::above::stand_in();
+    let told = |member: &str, project: &str| Event {
+        member: member.into(),
+        project: project.into(),
+        ..event(Kind::Finished, "Docs pass", "Done.")
+    };
+    arm(
+        "projects-lead",
+        &[
+            told("projects-off", crate::agents::above::UNREMINDED),
+            told("projects-on", "web"),
+        ],
+        1_000,
+    );
+    let due: Vec<_> = take_due(i64::MAX)
+        .into_iter()
+        .filter(|(manager, _)| manager == "projects-lead")
+        .flat_map(|(_, events)| events)
+        .map(|event| event.member)
+        .collect();
+    assert_eq!(due, ["projects-on"]);
 }
 
 #[test]
