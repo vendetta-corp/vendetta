@@ -49,6 +49,10 @@
 }
 .screen__head .search {
   flex: 0 10000000000 min(240px, 34vw);
+  min-width: 96px;
+}
+/* Room for what is typed. */
+.screen__head .search:is(:focus-within, :has(input:not(:placeholder-shown))) {
   min-width: 140px;
 }
 .screen__body {

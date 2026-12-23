@@ -318,7 +318,9 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// A sparse ext4 of `size` at `path`, its root owned by `owner`, filled from
-/// `tar` when given (owners and modes as the tar has them).
+/// `tar` when given (owners and modes as the tar has them). Made aside and
+/// moved in whole: a disk at `path` is one mke2fs finished. One maker at a
+/// time, its caller's to see to.
 pub(crate) fn make_ext4(
     path: &Path,
     size: u64,
@@ -327,12 +329,18 @@ pub(crate) fn make_ext4(
     label: &str,
 ) -> Result<()> {
     ensure!(size >= 1 << 20, "A disk under 1 MiB");
+    ensure!(!path.exists(), "{} exists", path.display());
     use std::os::unix::fs::OpenOptionsExt;
+    let aside = path.with_file_name(format!(
+        ".{}.making",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let _ = std::fs::remove_file(&aside);
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)
+        .open(&aside)
         .with_context(|| format!("Making {}", path.display()))?;
     file.set_len(size)?;
     drop(file);
@@ -355,12 +363,14 @@ pub(crate) fn make_ext4(
         args.push("-d".into());
         args.push(tar.into());
     }
-    args.push(path.into());
-    let made = run("mke2fs", &args, WHOLE_IMAGE);
+    args.push(aside.clone().into());
+    let made = run("mke2fs", &args, WHOLE_IMAGE).and_then(|_| {
+        std::fs::rename(&aside, path).with_context(|| format!("Making {}", path.display()))
+    });
     if made.is_err() {
-        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(&aside);
     }
-    made.map(drop)
+    made
 }
 
 /// Fails unless this host's mke2fs takes a tarball for `-d`: 1.47.1 or newer.

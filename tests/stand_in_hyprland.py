@@ -2,12 +2,14 @@
 
 It never reaches the owner's desktop: it serves `RUNTIME/hypr/SIGNATURE/.socket.sock`
 under a runtime directory the test owns, records every `eval` and `dispatch`, answers
-the keepalive the way Hyprland does, failing it once the binds are gone, and answers
+the keepalive the way Hyprland does, failing it once the binds are gone, answers a script
+that ran but named a key in `unknown` with an error, its other binds held, and answers
 `j/clients` and `j/activewindow` from `windows`, the focused one first.
 """
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 import socket as sockets
 import threading
@@ -15,6 +17,7 @@ import time
 
 ARM = "-- Vendetta's desktop-wide keys"
 ALIVE = 'assert(vendetta_shortcuts, "gone").alive = true'
+MARKED = r'assert\(vendetta_shortcuts and vendetta_shortcuts\.mark == "(\w+)", "gone"\)'
 STOP = 'if vendetta_shortcuts then vendetta_shortcuts.stop() end'
 
 
@@ -28,6 +31,7 @@ class Hyprland:
         self.alives = 0
         self.stops = 0
         self.armed = False
+        self.unknown = set()
         self.dispatches = []
         self.windows = []
         self.lock = threading.Lock()
@@ -80,6 +84,12 @@ class Hyprland:
             if code.startswith(ARM):
                 self.arms.append(code)
                 self.armed = True
+                refused = [key for key in sorted(self.unknown) if f'hl.bind("{key}",' in code]
+                if refused:
+                    return f'error: Unknown key: {", ".join(refused)}'.encode()
+            elif marked := re.fullmatch(MARKED, code):
+                if not self.armed or f'mark = "{marked[1]}"' not in self.arms[-1]:
+                    return b'error: [string "..."]:1: gone'
             elif code == ALIVE:
                 if not self.armed:
                     return b'error: [string "..."]:1: gone'

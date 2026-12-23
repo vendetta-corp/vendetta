@@ -548,8 +548,7 @@ fn unfinished(name: &str) -> Result<()> {
 /// Finishes each create a restart cut off, once, as its own job; a create
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
-    let config = vendetta_base::config::running().map(ToOwned::to_owned);
-    for name in crate::people::sandboxes::container::cut_off(config) {
+    for name in crate::people::sandboxes::container::cut_off() {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
             continue;
