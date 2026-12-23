@@ -18,6 +18,7 @@ pub mod plan;
 pub mod plugin_settings;
 pub mod plugin_shared_keys;
 pub mod project_file;
+pub mod prompt_lines;
 mod questions;
 pub mod reference;
 pub mod relayed;
@@ -50,9 +51,10 @@ pub use config::{CONFIG_ENV, Icons, PERSON_ENV, TEST_HARNESS_HOME_ENV, test_harn
 pub use dictation::Dictation;
 pub use harness::{
     Blocker, Capability, DIALOG_CANCEL, DIALOG_ESCAPE, DIALOG_LEAVE, Declaration, Detect, Dialog,
-    DialogAnswer, DialogChoice, DialogKey, DialogOption, HarnessIcon, HarnessInfo, Harnesses,
-    IconRef, LoginProvider, Logo, LogoFormat, LogoRef, MAX_DIALOG_TEXT, PaneTitle, ProviderId,
-    Refusals, Runtime, Script, Services, SharedServer, TitleStep,
+    DialogAnswer, DialogChoice, DialogKey, DialogOption, FieldText, HarnessIcon, HarnessInfo,
+    Harnesses, IconRef, LoginProvider, Logo, LogoFormat, LogoRef, MAX_DIALOG_PICKS,
+    MAX_DIALOG_TEXT, PaneTitle, ProviderId, Refusals, Runtime, Script, Services, SharedServer,
+    TitleStep,
 };
 pub use keys::{
     conversation_identity, conversation_key, key_provider, peer_identity, peer_key,

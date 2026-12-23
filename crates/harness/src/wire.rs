@@ -162,19 +162,24 @@ pub struct Peek {
     pub messages: Vec<HistoryEntry>,
 }
 
-/// Whether a transcript past `offset` shows a prompt whose text hashes to `digest`.
+/// Whether a transcript past `offset` shows a prompt of so many `lines` whose
+/// text hashes to `digest`, or that a turn was stopped before it did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputWatch {
     pub path: PathBuf,
     pub offset: u64,
     pub digest: u64,
+    pub lines: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputSeen {
     pub found: bool,
+    /// Not found, and what waited to be read in a turn since is not any more.
+    #[serde(default)]
+    pub stopped: bool,
     /// Past the last whole line read.
     pub offset: u64,
 }

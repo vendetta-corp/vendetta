@@ -39,8 +39,13 @@ pub(crate) fn peer_answers(
     })
 }
 
+/// What a stand-in worker was asked: each method with its params.
+pub(crate) type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
 /// A person's worker on the socket the admin's link calls: `answers` by method.
-pub(crate) fn stand_in_peer(path: &Path, answers: Value) {
+pub(crate) fn stand_in_peer(path: &Path, answers: Value) -> Asked {
+    let asked = Asked::default();
+    let kept = asked.clone();
     for folder in path.ancestors().skip(1).take(3) {
         private(folder);
     }
@@ -48,7 +53,7 @@ pub(crate) fn stand_in_peer(path: &Path, answers: Value) {
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let answers = answers.clone();
+            let (answers, asked) = (answers.clone(), kept.clone());
             std::thread::spawn(move || {
                 use std::io::{BufRead, Write};
                 let mut writer = stream.try_clone().unwrap();
@@ -61,6 +66,10 @@ pub(crate) fn stand_in_peer(path: &Path, answers: Value) {
                         continue;
                     }
                     let method = frame["method"].as_str().unwrap_or_default();
+                    asked
+                        .lock()
+                        .unwrap()
+                        .push((method.to_owned(), frame["params"].clone()));
                     let result = if method == "hello" {
                         json!({"protocol": 1, "tmux_socket": "/nonexistent"})
                     } else {
@@ -77,6 +86,7 @@ pub(crate) fn stand_in_peer(path: &Path, answers: Value) {
             });
         }
     });
+    asked
 }
 
 /// A person's app endpoint that answers every request.

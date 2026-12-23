@@ -130,7 +130,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   normal prompt and never an interrupt. In the root chat it goes to the Master.
   Telegram reacts 👍 when the agent accepts a message and 👎 when it rejects one.
   A message the agent accepted but will never read, as when Claude drops it after
-  Escape in its terminal, turns 👎 with a "Not delivered" notice (Discord gives
+  Escape in its terminal or Codex's turn is stopped before it, turns 👎 with a "Not delivered" notice (Discord gives
   the notice alone); send it again to retry. Nothing is resent for you.
 - **Replies** from omp, Codex, Claude, and Antigravity come from their transcripts,
   formatted. OpenCode sends labelled terminal snapshots instead.
@@ -172,13 +172,27 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   for. A form's checkbox is ticked when you press Accept. Vendetta types your answer into Claude's terminal and checks the dialog closed;
   if it did not see it close, the chat says so and you check the terminal. Messages you send
   meanwhile wait.
+- **Codex's questions** in its terminal, one the agent or an MCP server asks, come to
+  every chat as a question card when Codex runs in tmux or Kitty, with their options and
+  Cancel (Esc), which for the agent's own question also ends its turn, or closes the notes
+  open there. Pick an option, or reply with your own words where it takes them: Vendetta
+  types them into Codex's field, in place of what is there. If Codex does not take them, a new card says why. Messages you send meanwhile wait.
+  Codex tells of an MCP server's question only in its terminal title: if you set
+  `tui.terminal_title` in Codex's config, keep `activity` in it.
+  Codex's newest models can also ask without waiting: that question comes as the agent's
+  message, and your next message answers it.
 - **Something open in Claude's, Codex's, or Antigravity's terminal** when your message arrives: a view
   that only shows in Claude (`/mcp`, settings, `/memory`, `/hooks`, `/help`) is closed
   with Esc and your message sent, with one line saying so. A picker or dialog with
   numbered options becomes a card with those options and Cancel (Esc). Anything else
-  Claude reports, and Codex's `/resume` list or agents overview, shows its text with Dismiss
-  (Esc) and Leave it. Your message waits until it closes; nothing is typed into it. A
-  screen Vendetta does not recognise holds nothing. If Vendetta cannot read the terminal, a
+  Claude reports, and Codex's lists and longer menus, shows its text with Dismiss
+  (Esc, or in Codex's transcript the key that closes it) and Leave it. Your message waits until it closes; nothing is typed into it. A
+  screen Vendetta does not recognise holds nothing, except in Codex, where a message is typed
+  only into its empty message box: while a draft or anything else is there, it waits, and
+  the chat says why. A form an MCP server opens in the instant a message is entered may take
+  its Enter; the chat then tells you to look at the terminal.
+  A message to a Codex conversation its background server runs goes past an open menu, its
+  card showing or not; a slash command waits. If Vendetta cannot read the terminal, a
   message it has to type is not sent and the chat says why; send it again, or type it there.
   A card already shown stays until the terminal shows its dialog closed. In omp and OpenCode your
   messages go past anything open in their terminal; only a slash command waits behind one of

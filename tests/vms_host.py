@@ -15,7 +15,7 @@ destroy is refused while it runs. Closed and removed, the host goes: its worker 
 from the coordinator, its VM and disks gone, the folder empty after `vendetta vm prune`.
 
 The coordinator listens on loopback, as every coordinator does: host create gives the guest
-its URL at its gateway, which passt takes to this host's loopback.
+its URL at the address passt takes to this host's loopback, and nothing else leads there.
 
 Skipped, with the reason, without a writable /dev/kvm, the KIND's VMM, passt, rootless
 Podman, the Dockerfile's host stage, or the sandbox image's binaries. With no registry, the
@@ -42,12 +42,6 @@ from vms_sandbox import (Vms, end_pause, end_session, install, left_in, libvirt_
                          systemctl_stand_in)
 
 HOST = 'box'
-
-
-def default_gateway():
-    """Whether this host has an IPv4 default route: the guest's gateway, which passt takes to
-    this host's loopback, where the coordinator listens."""
-    return any(line.split()[1:2] == ['00000000'] for line in Path('/proc/net/route').read_text().splitlines()[1:])
 
 
 def inside_host(vms, script, user='root', stdin=None, timeout=60, check=False):
@@ -124,9 +118,6 @@ def main():
     preflight(kind)
     if ' AS host' not in (build.ROOT / 'integrations/sandbox/Dockerfile').read_text():
         print('SKIP: integrations/sandbox/Dockerfile has no host stage')
-        return
-    if not default_gateway():
-        print('SKIP: no default route, through which the guest reaches the coordinator on this host')
         return
     prefix = f'vt-vmh-{os.getpid()}-'
     short = Path(tempfile.mkdtemp(prefix='vth-', dir='/tmp'))
@@ -229,6 +220,15 @@ listen = "{relay_socket}"
                     assert invited not in path.read_text(errors='replace'), path
             print(f'PASS host create makes {HOST} as a {kind}: it boots, enrolls with the code made for it, '
                   'and links as the parent\'s')
+
+            # The coordinator's address inside is no network's, so it stays when this host moves.
+            # A connection only: it answers no plain HTTP request.
+            reached = inside_host(vms, (
+                f'opens() {{ timeout 5 bash -c "exec 3<>/dev/tcp/$1/{port}" 2>/dev/null && echo "$2"; }}; '
+                'opens 169.254.86.1 mapped; '
+                'opens "$(ip -4 route show default | cut -d" " -f3 | head -1)" gateway')).split()
+            assert reached == ['mapped'], reached
+            print('PASS the coordinator on this host\'s loopback is reached at its own address, not at the gateway')
 
             # An agent on box: Claude through the coordinator's proxy, over box's link.
             # At once: box's worker waits for its terminal while it starts (#137).

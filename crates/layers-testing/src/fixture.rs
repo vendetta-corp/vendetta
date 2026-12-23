@@ -228,6 +228,9 @@ impl Plugin for Fixture {
         }
         arguments
     }
+    fn stops_turn(&self, value: &Value) -> bool {
+        value["type"] == "stopped"
+    }
     fn user_text(&self, value: &Value) -> Option<String> {
         let message = &value["message"];
         if value["type"] != "message" || message["role"] != "user" {

@@ -6,11 +6,11 @@ folder-trust question it starts with, its composer, and its numbered model picke
 as Codex does, and logs each prompt and pick it is given:
 
 - Just started, its trust question open: the owner's message is refused
-  `terminal_prompt` and reaches nothing; a readiness check says the same; the
+  `question_pending` and reaches nothing; a readiness check says the same; the
   question is mirrored with its options; and once its owner takes it there, with
   the Enter it asks for, the message goes.
 - The model picker opened over its composer: the same, but the owner answers its
-  card, and nobody else may; their pick types its digit.
+  card, and nobody else may; their pick is entered with the cursor on it.
 - Its terminal cannot be read: the message is refused `screen_unread`, nothing typed,
   and so says the readiness check; whether a dialog is open is said to be unknown, an
   answer is refused, and the message goes once it can.
@@ -37,6 +37,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import shutil
 import signal
 import socket as sockets
@@ -45,7 +46,7 @@ import tempfile
 import threading
 
 import owned_worker
-from fixtures import build  # noqa: E402
+from fixtures import build, codex_screen  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -55,33 +56,34 @@ KITTY_PLUGIN = build.BIN / 'vendetta-terminal-kitty'
 KIND = 'standin'
 
 CODEX = r'''
-import json, os, subprocess, sys, tty
+import json, os, re, subprocess, sys, tty
 LOG, HOOK = sys.argv[1], sys.argv[2]
+sys.path.append(sys.argv[3])
+from codex_screen import Screen
 HEAD = ["╭──────────────────────────────╮", "│ >_ OpenAI Codex (v0.153.4)   │",
         "╰──────────────────────────────╯", ""]
 VIEWS = {
-    "composer": ["› Ask Codex to do anything", "", "  gpt-6 xhigh · ~/project"],
     "trust": ["> You are in /project", "", "  Do you trust the contents of this directory?", "",
               "› 1. Yes, continue", "  2. No, quit", "", "  Press enter to continue"],
     "picker": ["  Select Model and Effort", "", "› 1. alpha-model (default)  The first model.",
                "  2. beta-model  The second model.", "", "  Press enter to confirm or esc to go back"],
-    # One that only highlights a digit's row.
+    # One that stays open at the first Enter.
     "stuck": ["  Choose a Row", "", "› 1. first", "  2. second", "", "  Press enter to confirm"],
 }
-view, typed = "trust", ""
+view, typed, at, entered = "trust", "", 0, False
 
 def log(**entry):
     with open(LOG, "a") as out:
         out.write(json.dumps(entry) + "\n")
 
 def draw():
-    lines = HEAD + VIEWS[view]
-    if view == "composer" and typed:
-        lines = HEAD + ["› " + typed] + VIEWS[view][1:]
-    sys.stdout.write("\x1b[H\x1b[2J" + "\r\n".join(lines))
-    sys.stdout.flush()
+    if view == "composer":
+        return screen.draw([*HEAD, *screen.composer(typed), "", "  gpt-6 xhigh · ~/project"])
+    screen.draw(HEAD + [f"{'›' if int(line[2]) == at + 1 else ' '} {line[2:]}" if re.match("[› ] [0-9]", line) else line
+                        for line in VIEWS[view]])
 
 tty.setraw(0)
+screen = Screen()
 # What the terminal held before it: history to scroll back into.
 sys.stdout.write("".join(f"earlier line {n}\r\n" for n in range(200)))
 draw()
@@ -89,30 +91,32 @@ while True:
     data = os.read(0, 4096).decode(errors="replace")
     if not data:
         break
-    for key in data.replace("\x1b[200~", "").replace("\x1b[201~", ""):
+    data = data.replace("\x1b[200~", "").replace("\x1b[201~", "")
+    for key in re.findall("\x1b[[O][AB]|.", data, re.S):
         if view != "composer":
-            if view == "trust" and key == "1":
-                pass  # Codex only highlights it: Enter takes it.
+            if key[1:] in ("[A", "[B", "OA", "OB"):
+                at = max(0, min(1, at + (1 if key.endswith("B") else -1)))
             elif view == "trust" and key == "\r":
                 log(trusted=True)
                 # Its SessionStart hook runs only past the question.
                 subprocess.run([HOOK, "hook"], input=json.dumps({"session_id": "dialogs-session",
                                "hook_event_name": "SessionStart"}), text=True, timeout=30)
                 view = "composer"
-            elif view == "stuck" and key.isdigit():
-                log(highlighted=key)
             elif view == "stuck" and key == "\r":
-                view = "composer"
-            elif view == "picker" and (key == "\r" or key.isdigit()):
-                log(picked=key)
+                log(entered=at + 1)
+                view = "composer" if entered else view
+                entered = True
+            elif view == "picker" and key == "\r":
+                log(picked=at + 1)
                 view = "composer"
             elif key == "\x1b":
                 view = "composer"
             else:
                 log(stray=key, view=view)
         elif key in "\r\n":
+            typed = typed.strip()  # As Codex does.
             if typed in ("/model", "/stuck"):
-                view = {"/model": "picker", "/stuck": "stuck"}[typed]
+                view, at, entered = {"/model": "picker", "/stuck": "stuck"}[typed], 0, False
             elif typed:
                 log(prompt=typed)
             typed = ""
@@ -208,7 +212,7 @@ while data := os.read(0, 64).decode(errors="replace"):
 class StandIn:
     """A terminal of one pane, served over the terminal protocol: a pseudo-terminal
     whose screen is what was drawn since it was last cleared. `reads` turned off, it
-    answers a capture with an error, as a terminal that cannot be read does."""
+    answers a capture or a screen with an error, as a terminal that cannot be read does."""
 
     def __init__(self, env, command, cwd):
         self.reads = True
@@ -241,8 +245,15 @@ class StandIn:
             while chunk := os.read(self.master, 65536):
                 self.drawn = (self.drawn + chunk).rpartition(b'\x1b[2J')[2]
 
+    def shown(self):
+        """What is on the screen, its attributes with it, and the cursor's column and row where it shows."""
+        text = self.drawn.decode(errors='replace').replace('\r\n', '\n')
+        text, at, _ = text.partition('\x1b[?25h')
+        text, _, place = text.rpartition('\x1b[') if at else (text, '', '')
+        return text, [int(part) - 1 for part in place[:-1].split(';') if part][::-1]
+
     def text(self):
-        return self.drawn.decode(errors='replace').replace('\r\n', '\n')
+        return re.sub('\x1b\\[[\\d;]*m', '', self.shown()[0])
 
     def serve(self):
         with contextlib.suppress(OSError):
@@ -283,11 +294,16 @@ class StandIn:
         if method == 'capture' and self.reads:
             assert params['pane']['server'] == self.server, params
             return self.text()
+        if method == 'screen' and self.reads:
+            text, cursor = self.shown()
+            column, row = cursor or (0, 0)
+            return {'text': text, 'width': 80, 'height': 24, 'cursor_x': column, 'cursor_y': row,
+                    'cursor_visible': bool(cursor), 'title': 'codex'}
         if method == 'input':
             assert params['pin']['pid'] == self.pid, params
             (kind, value), = params['input'].items()
             if kind == 'key':
-                value = {'enter': '\r', 'escape': '\x1b'}.get(value['key'], value['key'])
+                value = {'enter': '\r', 'escape': '\x1b', 'up': '\x1b[A', 'down': '\x1b[B'}.get(value['key'], value['key'])
             os.write(self.master, (value + '\r' * (kind == 'submit')).encode())
             return None
         raise ValueError(f'This terminal cannot do {method}')
@@ -388,9 +404,9 @@ def check(terminal, env, log):
     models = ['alpha-model (default)', 'beta-model', 'Cancel (Esc)', 'Leave it']
 
     wait(lambda: 'Do you trust' in terminal.text(), lambda: f'The question never showed:\n{terminal.text()}')
-    wait(lambda: (found := agent()) and found['state'] == 'idle' and found['pane'],
-         lambda: f'Not listed idle in its terminal: {agent()}')
-    refused('THE FIRST MESSAGE', 'terminal_prompt')
+    wait(lambda: (found := agent()) and found['question_pending'] and found['pane'],
+         lambda: f'Its question is not listed: {agent()}')
+    refused('THE FIRST MESSAGE', 'question_pending')
     mirrored(trust, 'Do you trust the contents')
     terminal.type('\r')
     wait(lambda: 'Ask Codex' in terminal.text(), lambda: f'No composer:\n{terminal.text()}')
@@ -405,7 +421,7 @@ def check(terminal, env, log):
 
     open_picker()
     refused('AFTER THE PICK', 'terminal_prompt')
-    answered(models, 'beta-model', 'Select Model and Effort', {'picked': '2'})
+    answered(models, 'beta-model', 'Select Model and Effort', {'picked': 2})
     reached('AFTER THE PICK')
     print('PASS a picker over the composer holds messages until its pick, which is the owner\'s alone')
 
@@ -414,7 +430,7 @@ def check(terminal, env, log):
         terminal.scroll('start')
         assert 'Select Model' not in terminal.text(), 'The window did not scroll back'
         refused('SCROLLED BACK', 'terminal_prompt')
-        answered(models, 'alpha-model (default)', 'Select Model and Effort', {'picked': '1'})
+        answered(models, 'alpha-model (default)', 'Select Model and Effort', {'picked': 1})
         reached('SCROLLED BACK')
         terminal.scroll('end')
         print('PASS a dialog holds messages while its window is scrolled back')
@@ -431,7 +447,7 @@ def check(terminal, env, log):
         assert len(logged()) == picked, logged()
     finally:
         terminal.readable(True)
-    answered(models, 'beta-model', 'Select Model and Effort', {'picked': '2'})
+    answered(models, 'beta-model', 'Select Model and Effort', {'picked': 2})
     reached('UNSEEN')
     print('PASS a terminal that cannot be read is not typed into, and is again once it can')
 
@@ -443,7 +459,7 @@ def check(terminal, env, log):
     answer = {**pick(shown, 'second'), 'id': listed['id']}
     answering = threading.Thread(target=lambda: given.append(other.call('answer_agent_dialog', answer)))
     answering.start()
-    wait(lambda: {'highlighted': '2'} in logged(), lambda: f'The pick was not typed: {given}, {logged()}', every=.02)
+    wait(lambda: {'entered': 2} in logged(), lambda: f'The pick was not typed: {given}, {logged()}', every=.02)
     terminal.readable(False)
     try:
         answering.join(30)
@@ -566,7 +582,7 @@ def main():
             script.write_text(body)
             command = temp / 'bin' / name
             command.write_text(f'#!{sys.executable}\nimport runpy, sys\n'
-                               f'sys.argv[1:] = [{str(log)!r}, {str(tool)!r}]\n'
+                               f'sys.argv[1:] = [{str(log)!r}, {str(tool)!r}, {str(Path(codex_screen.__file__).parent)!r}]\n'
                                f'runpy.run_path({str(script)!r}, run_name="__main__")\n')
             command.chmod(0o755)
             return command

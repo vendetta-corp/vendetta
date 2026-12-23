@@ -17,6 +17,8 @@ futures-core = "0.3"
 gtk4 = { version = "0.11.4", features = ["v4_20"] }
 gtk4-layer-shell = { version = "0.8.0", features = ["v1_3"] }
 image-webp = "0.2"
+icu_normalizer = "2"
+icu_properties = "2"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
 libc = "0.2.189"
 polling = "3.11"

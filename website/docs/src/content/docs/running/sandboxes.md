@@ -55,7 +55,7 @@ state directory, changed only through `vendetta sandbox project`:
 |---|---|
 | `vendetta sandbox project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
-| `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
+| `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. `-` for URL reads it from stdin. |
 | `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. |
 | `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
@@ -172,8 +172,8 @@ vendetta sandbox detach groceries          # forget it here; it keeps running th
 | `[sandboxes] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[hosts.NAME]` | none | An [SSH host](#on-another-host): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its sandboxes' tags; `vendetta = true` (and `vendetta_path`) for one whose own Vendetta's sandboxes are [attached to](#attach-to-another-vendettas-sandbox). |
 | `[worker] tags` | `[]` | This host's tags, as a place agents run. |
-| `[sandboxes] image` | `"vendetta-sandbox"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
-| `[sandboxes] registry` | `ghcr.io/vendetta-corp/vendetta-sandbox` | Where CI publishes the image as `:latest`. `""` builds it locally. |
+| `[sandboxes] image` | `"vendetta-sandbox"` | Local image name; builds are tagged with the Vendetta version, pulls with their sources' hash. |
+| `[sandboxes] registry` | `ghcr.io/vendetta-corp/vendetta-sandbox` | Where CI publishes the images, each tagged with its sources' hash. `""` builds it locally. |
 | `[sandboxes] cpus`, `pids` | unlimited | Each sandbox's CPUs and processes. |
 | `[sandboxes] max_projects` | unlimited | The most sandbox projects. |
 | `[sandboxes] memory` | `"2g"` | Each sandbox's memory limit. A sandbox is never unlimited. Each idle Claude takes about 200 MiB. |
@@ -197,7 +197,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox image build` | Gets [this install's image](#the-image). |
 | `vendetta sandbox image build --local [--claude VERSION]` | Builds it here with this install's Vendetta. |
 | `vendetta sandbox update-all [--wait]` | [Moves every sandbox onto this install's image](#updates): what the worker does by itself after an install. |
-| `vendetta sandbox image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped sandboxes onto it, counting one whose runtime calls it running as stopped when this host proves its process gone (never for a runtime on another host or in a VM); running ones are named, never stopped. On a person's worker, it waits up to 15 minutes for that worker to move its running sandboxes itself as their agents finish, and fails, so `people update` does, only for one still on an old image then. |
+| `vendetta sandbox image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped sandboxes onto it, counting one whose runtime calls it running as stopped when this host proves its process gone (never for a runtime on another host or in a VM); running ones are named, never stopped. On a person's worker, it waits up to 15 minutes for that worker to move its running sandboxes itself as their agents finish. One whose agents are busy longer is named, and moves later the same way; it fails, and `people update` with it, when a stopped one could not be recreated, or when that worker's own update failed or it does not answer. |
 | `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container, or whichever of these is missing after one that failed. |
 | `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not restored. A person's Master that ran starts again, turn or not. |
@@ -212,10 +212,10 @@ project already has it, which the refusal names.
 ## The image
 
 CI builds the image from each push to `main` that changes what it is built from and
-publishes one tag, `[sandboxes] registry`:latest, labeled with its commit and a hash of
-those sources (`integrations/sandbox/sources.sh`). An install pulls it and uses it only
-when the hash is its own, which `install.sh` records from a clean checkout. Otherwise it
-says which commit `:latest` is and stops: wait for CI and run
+publishes it in `[sandboxes] registry`, tagged with a hash of those sources
+(`integrations/sandbox/sources.sh`) and labeled with its commit. It keeps them for 14
+days, and a release's for good. An install pulls the one with its own hash, which
+`install.sh` records from a clean checkout. Where there is none, it says so and stops: wait for CI and run
 `vendetta sandbox image refresh`, or build it here with `vendetta sandbox image build
 --local`, which an install of an unpushed commit or uncommitted changes, or a change to
 `integrations/sandbox/`, needs.
@@ -233,8 +233,8 @@ until the install's image sources change.
 ## Updates
 
 After an install, the worker moves every sandbox onto the new image by itself, a minute
-after it starts and every 15 minutes while one is behind. A run that failed because CI had
-not published this install's image yet is tried again then; any other failure waits for the
+after it starts and every 15 minutes while one is behind. A run that failed because this
+install's image could not be pulled yet is tried again then; any other failure waits for the
 worker's next start or `update-all`. `vendetta sandbox update-all`
 starts the same job now; `--wait` waits for it to end. The job:
 
@@ -316,7 +316,10 @@ Git LFS included.
 - Agents in a sandbox clone, fetch, and push every repo your login can, as you. A host with
   `push = false` takes clones and fetches only.
 - A sandbox made with the git login has its clone's `origin` set to your repo's own
-  remote when that remote is on one of the hosts, so agents can `git push origin`.
+  remote when that remote is on one of the hosts, so agents can `git push origin`. It is
+  the URL without user info (`https://USER:PASSWORD@HOST/…` becomes `https://HOST/…`), and
+  over `https://HOST/…` for an `http://` remote, and for an SSH one with a port or a user
+  other than `git`.
 - `vendetta git-proxy status` counts each sandbox's git requests and refusals.
 - Without the plugin, git in a sandbox has no login for those hosts. It needs no Claude
   proxy, nor the Claude proxy it.

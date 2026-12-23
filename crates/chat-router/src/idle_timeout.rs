@@ -831,6 +831,12 @@ impl Router {
         if let Some(since) = self.unread_held.remove(old) {
             self.unread_held.insert(key.to_owned(), since);
         }
+        if let Some(why) = self.uncarded.remove(old) {
+            self.uncarded.insert(key.to_owned(), why);
+        }
+        if let Some(retried) = self.retried.remove(old) {
+            self.retried.insert(key.to_owned(), retried);
+        }
         if self.screen_held.remove(old) {
             self.screen_held.insert(key.to_owned());
         }
@@ -922,9 +928,11 @@ impl Router {
                 _ => continue, // An uncertain submission blocks all following input.
             };
             let command = super::asking::is_command(update);
-            // What is typed waits for the card's own reading to show the
-            // dialog gone; its worker is not asked meanwhile.
-            if !resuming && self.terminal_holds(&key) && self.typed(agent, command) {
+            // What is typed, or was refused by the terminal, waits for the
+            // card's own reading to show it free; its worker is not asked
+            // meanwhile.
+            let refused = self.uncarded.contains_key(&key);
+            if !resuming && self.terminal_holds(&key) && (refused || self.typed(agent, command)) {
                 continue;
             }
             if agent.question_pending
@@ -971,6 +979,7 @@ impl Router {
             self.state.topics[index].closing = false;
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
+            self.retry(&key, &update);
             let mut result = self.handle_input(&update, Some(agent));
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),

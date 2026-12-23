@@ -156,7 +156,7 @@ fn fetch(source: &Source, into: &std::path::Path, quiet: bool) -> Result<String>
     }
     argv.extend([
         "--".into(),
-        source.url.clone(),
+        source.fetched(),
         into.to_string_lossy().into_owned(),
     ]);
     super::run(&argv, None, super::FETCH_TIME, quiet)

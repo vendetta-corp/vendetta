@@ -370,6 +370,10 @@ pub struct Harness {
     pub unread_dialog: Option<Value>,
     /// The agents, by id, `read_agent` fails for whatever it is asked.
     pub failing_reads: Vec<String>,
+    /// Why the terminal takes no message though no dialog is open there.
+    pub terminal_held: Option<String>,
+    /// Messages reach the agent past its terminal: a background server has them.
+    pub past_terminal: bool,
     /// The dialog `read_agent_dialog` answers with.
     pub dialog: Option<Value>,
     /// `read_agent_dialog` fails.
@@ -379,6 +383,8 @@ pub struct Harness {
     pub closes_once_asked: bool,
     /// `answer_agent_dialog`'s receipt; else answered for the open dialog.
     pub dialog_receipt: Option<Value>,
+    /// The dialog the agent opens once the open one is answered.
+    pub next_dialog: Option<Value>,
     /// A dialog the bridge finds holding the terminal as the next message
     /// is sent: that message is refused `terminal_prompt`, the agent reads
     /// `input`, and this is open.

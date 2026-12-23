@@ -206,6 +206,8 @@ fn choice(region: &[&str]) -> Option<Blocker> {
     Some(Blocker::Choice {
         question: (!question.is_empty()).then_some(question),
         options,
+        cursor: None,
+        words: None,
     })
 }
 
@@ -296,7 +298,10 @@ mod tests {
     #[test]
     fn numbered_options_are_a_choice() {
         let model = "  Select model\n  Your pick is the default for new sessions.\n\n  ❯ 1. Default (recommended) ✔  Use the default model\n    2. Opus                     Opus 5.5 · Best for everyday\n    3. Haiku                    Haiku 5.5 · Fastest\n\n  Enter to save · Esc to cancel";
-        let Some(Blocker::Choice { question, options }) = blocker(&under(model)) else {
+        let Some(Blocker::Choice {
+            question, options, ..
+        }) = blocker(&under(model))
+        else {
             panic!("not a choice");
         };
         assert_eq!(
@@ -367,7 +372,10 @@ mod tests {
         // The real one under such a quote is still read, its own words alone.
         let ask = "  Switch model?\n  Real\n\n  ❯ 1. Yes, switch to Opus 5.6\n    2. No, go back\n\n  enter to confirm · esc\n  to cancel";
         let real = format!("{quoted}\n\n{named}\n{RULE}\n{ask}\n");
-        let Some(Blocker::Choice { question, options }) = blocker(&real) else {
+        let Some(Blocker::Choice {
+            question, options, ..
+        }) = blocker(&real)
+        else {
             panic!("not a choice");
         };
         assert_eq!(question.as_deref(), Some("Switch model?\nReal"));
@@ -381,7 +389,10 @@ mod tests {
             "────────────────── ok-wild-naur ─",
         ] {
             let screen = "❯ PROMPT\n● earlier words\nRULE\n  Session paused\n\n  Fable 5.2's safeguards flagged this message.\n\n  ❯ 1. Switch to Opus 4.8\n    2. Edit prompt and retry with Fable 5.2\n\n  enter to confirm · esc to cancel\n".replace("RULE", rule);
-            let Some(Blocker::Choice { question, options }) = blocker(&screen) else {
+            let Some(Blocker::Choice {
+                question, options, ..
+            }) = blocker(&screen)
+            else {
                 panic!("not a choice");
             };
             assert_eq!(

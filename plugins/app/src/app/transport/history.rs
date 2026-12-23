@@ -19,14 +19,21 @@ fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text:
     if !text.contains('\n') {
         return false;
     }
-    let sends: Vec<&str> = messages
+    let sends: Vec<[String; 2]> = messages
         .into_iter()
         .filter(|shown| !shown.history && shown.from == Sender::Owner && shown.origin.is_none())
         .map(|shown| match (shown.kind, &shown.transcript) {
-            (Kind::Voice, Some(transcript)) => transcript.trim(),
-            _ => shown.text.trim(),
+            (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
+            _ => crate::app_wire::as_sent(shown.text.trim()),
         })
         .collect();
+    // As a chat of their own has them, or one shared with them.
+    (0..2).any(|shared| joins(sends.iter().map(|send| send[shared].as_str()), text))
+}
+
+/// Whether `text` is two or more of `sends` in a row, joined line by line.
+fn joins<'a>(sends: impl Iterator<Item = &'a str>, text: &str) -> bool {
+    let sends: Vec<&str> = sends.collect();
     (0..sends.len()).any(|start| {
         let mut joined = String::new();
         for (count, send) in sends[start..].iter().enumerate() {
@@ -420,6 +427,12 @@ mod joined_tests {
         assert!(!joined_sends(&chat[..], "earlier"));
         assert!(!joined_sends(&chat[..], "earlier\ntyped in the terminal"));
         assert!(!joined_sends(&chat[..], "from the transcript\nearlier"));
+        // In a chat shared with them, each is a person's.
+        let own = [sent("Vendetta: x", false), sent("y", false)];
+        for joined in ["Vendetta: x\ny", "> Vendetta: x\ny"] {
+            assert!(joined_sends(&own[..], joined), "{joined}");
+        }
+        assert!(!joined_sends(&own[..], "> Vendetta: x\n> y"));
         // Multi-line sends join the same.
         let lines = [sent("one\ntwo", false), sent("three", false)];
         assert!(joined_sends(&lines[..], "one\ntwo\nthree"));

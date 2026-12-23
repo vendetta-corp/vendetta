@@ -5,7 +5,8 @@ owned folders and local repositories.
 Checks: the built-in skills are always listed and cannot be removed; review
 prints a source whole and installs nothing; install pins the commit reviewed
 and is refused when the source moved, without --yes or a terminal, and to a
-caller that is not the owner; a flagged file installs only confirmed by its
+caller that is not the owner; a source with user info is listed without it and
+still installed and updated by what the listing shows; a flagged file installs only confirmed by its
 path and SHA-256; the skill reaches the host target's folder in Claude's
 plugin layout as a read-only copy, and an update swaps it and removes the
 old copy; a live folder is read as it changes; a skill linked from a git checkout is imported without the checkout losing a file; the CLI's import without a confirmation removes nothing and says why a blocked or stdio server is not taken; remove takes it away.
@@ -84,6 +85,11 @@ def main():
         first = git(repo, 'rev-parse', 'HEAD').strip()
         source = f'{repo}//skills'
 
+        gitconfig = root / 'gitconfig'
+        gitconfig.write_text(f'[url "file://{repo}"]\n'
+                             '\tinsteadOf = https://me:invented-pw@git.example.test/o/skills.git\n')
+        env['GIT_CONFIG_GLOBAL'] = str(gitconfig)
+
         def vendetta(*args, check=True):
             ran = subprocess.run([str(BINARY), '--config', str(config), *args], env=env, capture_output=True,
                                  text=True, stdin=subprocess.DEVNULL, timeout=180)
@@ -98,7 +104,8 @@ def main():
         with owned_worker.worker(BINARY, socket, config, env, log):
             control = owned_worker.Control(env)
 
-            # The built-ins are there, and Vendetta's.
+            # The library answers once its plugin runs; the built-ins are there, and Vendetta's.
+            wait_for(lambda: vendetta('skill', 'list', check=False).returncode == 0, 'the library answers')
             wait_for(lambda: sorted(listed()) == BUILT_IN, 'the built-in skills are listed')
             assert all(row['builtin'] for row in listed().values())
             refused = vendetta('skill', 'remove', 'vendetta', '--yes', check=False)
@@ -146,6 +153,23 @@ def main():
             assert listed()['pass']['commit'] == second
             wait_for(lambda: 'v2' in (copy / 'SKILL.md').read_text() and not old_copy.exists(),
                      'the update swaps the copy and removes the old one')
+
+            # A source with user info is listed and reviewed without it, and fetched with it: by
+            # its review's own words and by what the listing shows. Git finds this one with it alone.
+            shown = 'https://git.example.test/o/skills.git//more'
+            with_login = shown.replace('https://', 'https://me:invented-pw@')
+            for name in ('one', 'two'):
+                skill(repo / 'more', name, f'{name} of a private repository')
+            git(repo, 'add', '.')
+            git(repo, 'commit', '-qm', 'more')
+            vendetta('skill', 'install', with_login, '--skill', 'one', '--yes')
+            assert listed()['one']['source'] == shown, listed()['one']
+            assert json.loads(vendetta('skill', 'review', shown, '--json').stdout)['source'] == shown
+            vendetta('skill', 'install', shown, '--skill', 'two', '--yes')
+            skill(repo / 'more', 'two', 'changed')
+            git(repo, 'commit', '-qam', 'two changed')
+            vendetta('skill', 'update', 'two', '--yes')
+            print('PASS  a source with user info is listed without it, and reviewed, installed and updated by it')
 
             # A flagged file installs only confirmed by its path and digest.
             skill(repo / 'skills', 'keyed', 'has a key')

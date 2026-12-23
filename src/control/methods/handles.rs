@@ -9,6 +9,7 @@ use vendetta_agents::agents::handle::{self as agents, Open};
 use vendetta_agents::terminals::terminal::{Pane, Terminals};
 use vendetta_people::people::handle as people;
 use vendetta_projects::projects::handle as projects;
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::agents::{ClosedIdle, Restarted};
 
 impl Control {
@@ -98,8 +99,8 @@ impl agents::Handle for Control {
         Control::send_as(self, id, text, origin)
     }
 
-    fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value> {
-        Control::send_as_worker(self, id, text, name)
+    fn send_as_worker(&mut self, id: &str, text: &str, own: Own) -> Result<Value> {
+        Control::send_as_worker(self, id, text, own)
     }
 
     fn stop_and_delete(
@@ -112,8 +113,8 @@ impl agents::Handle for Control {
         Ok(deleted.map(|(topics, _)| topics))
     }
 
-    fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
-        Control::tell_master(self, text, name)
+    fn tell_master(&mut self, text: &str, own: Own) -> Option<String> {
+        Control::tell_master(self, text, own)
     }
 
     fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {

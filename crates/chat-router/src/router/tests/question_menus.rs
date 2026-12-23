@@ -1603,6 +1603,82 @@ fn a_picker_only_codexs_screen_shows_becomes_a_card_and_holds_messages_until_it_
     assert!(sent[2].contains("second while it is open"));
 }
 
+/// Codex has no bridge for its questions: its terminal shows them, for the
+/// owner to answer from the chat as any dialog there.
+#[test]
+fn a_question_codex_asks_in_its_terminal_is_a_card_and_messages_wait_for_its_answer() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.question_cards = true;
+        h.holds_behind_questions = true;
+        h.agents[0]["provider"] = json!("codex");
+    }
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    router.dialog_drawn_wait = std::time::Duration::from_secs(3600);
+    let bridgeless = |harness: &Arc<Mutex<Harness>>| {
+        let said = sent_texts(harness);
+        said.iter()
+            .any(|text| text.contains("no active native question bridge"))
+    };
+    // Told by its hook before its terminal draws it.
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["question_pending"] = json!(true);
+        h.agents[0]["updated_ms"] = json!(5);
+    }
+    router.tick().unwrap();
+    assert!(cards(&harness).is_empty() && !bridgeless(&harness));
+    harness.lock().dialog = Some(screen_dialog(&"e".repeat(32)));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 1);
+    let mut message = rich_update(1, destination.clone());
+    message.text = Some("sent while it asks".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    assert!(sent_prompts(&harness).is_empty(), "it waits");
+    // It asks another at once, which its state does not tell.
+    harness.lock().next_dialog = Some(screen_dialog(&"f".repeat(32)));
+    click(&harness, 2, destination, &button(&harness, "2"));
+    router.tick().unwrap();
+    assert_eq!(dialog_calls(&harness)[0]["option"], 1);
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 2);
+    assert!(
+        sent_prompts(&harness).is_empty(),
+        "it waits for this one too"
+    );
+    // Answered in the terminal, and gone before it was looked at again.
+    {
+        let mut h = harness.lock();
+        h.dialog = None;
+        h.agents[0]["question_pending"] = json!(false);
+        h.agents[0]["updated_ms"] = json!(9);
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let sent = sent_prompts(&harness);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("sent while it asks"));
+    assert!(!bridgeless(&harness));
+    // One no terminal of its shows is told of, once.
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["question_pending"] = json!(true);
+        h.agents[0]["updated_ms"] = json!(12);
+    }
+    router.tick().unwrap();
+    assert!(!bridgeless(&harness));
+    router.dialog_drawn_wait = std::time::Duration::ZERO;
+    router.tick().unwrap();
+    assert!(bridgeless(&harness));
+}
+
 #[test]
 fn a_card_stays_while_its_terminal_cannot_be_read_and_goes_once_it_shows_no_dialog() {
     let (_directory, harness, mut router) = fixture("idle");
@@ -1816,7 +1892,7 @@ fn a_dialog_answered_in_the_terminal_closes_its_card_and_one_that_stays_open_is_
             .lock()
             .callbacks
             .iter()
-            .any(|(_, text)| text.contains("Nothing was typed")),
+            .any(|(_, text)| text.contains("Nothing was answered")),
         "{:?}",
         harness.lock().callbacks
     );

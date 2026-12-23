@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-22
 lead: false
 ---
 
@@ -106,6 +106,8 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_stopped` | Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there. |
 | `worker_working` | The agent is working, and what was asked waits for it to be idle. |
 | `worker_terminal_prompt` | A dialog in the agent's terminal waits for an answer there. |
+| `worker_terminal_draft` | The message box of the agent's terminal has something else unsent in it. |
+| `worker_terminal_unknown` | The agent's terminal shows neither its message box nor a dialog its harness knows. |
 | `worker_screen_unread` | The agent's terminal could not be read, so a dialog could be open there. |
 | `worker_harness_unavailable` | The plugin that knows the agent's screens did not answer, so a dialog could be open there. |
 | `worker_status_only` | A program that only reports its status: it is sent no prompts or answers. |

@@ -36,6 +36,7 @@ mod guards;
 mod health;
 mod held_approvals;
 mod held_commands;
+mod held_terminals;
 mod hostless;
 mod idle;
 mod late_exit;

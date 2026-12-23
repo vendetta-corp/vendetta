@@ -117,7 +117,9 @@ fn write_files(folder: &Path, files: &[(String, String)]) -> Result<()> {
 fn write_record(record: &Record) -> Result<()> {
     let path = root().join(&record.name).join(RECORD);
     let temporary = path.with_extension("json.partial");
-    std::fs::write(&temporary, serde_json::to_vec_pretty(record)?)?;
+    let mut kept = serde_json::to_value(record)?;
+    kept["source"]["text"] = record.source.given().into();
+    std::fs::write(&temporary, serde_json::to_vec_pretty(&kept)?)?;
     std::fs::rename(&temporary, &path)?;
     Ok(())
 }
@@ -202,7 +204,7 @@ pub fn install(
         projects,
         ..Configured::default()
     });
-    table.source = Some(review.staged.source.text.clone());
+    table.source = Some(review.staged.source.given());
     table.git_ref = review.staged.source.git_ref.clone();
     table.path = None;
     write_table(config_path, &name, &table)?;
@@ -404,5 +406,82 @@ mod tests {
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0], "--- a.md\n+++ a.md\n one\n-two\n+2\n three\n");
         assert!(changes[1].contains("+new"));
+    }
+
+    #[test]
+    fn a_refused_install_names_its_sources_without_user_info() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(
+            repo.join("vendetta-workflow.toml"),
+            "vendetta_workflow = 1\nname = \"plain\"\nversion = \"0.1.0\"\n\n[instructions]\nagent = \"agent.md\"\n",
+        )
+        .unwrap();
+        std::fs::write(repo.join("agent.md"), "Say what you changed.\n").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "one",
+            ],
+        ] {
+            let mut git = vendetta_instance::command("git");
+            assert!(
+                git.arg("-C")
+                    .arg(&repo)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let url = |login: &str, name: &str| format!("https://{login}git.example.test/o/{name}.git");
+        let (one, renewed) = (url("me:invented-pw@", "one"), url("me:renewed-pw@", "one"));
+        let two = url("me:invented-pw@", "two");
+        let gitconfig = temp.path().join("gitconfig");
+        std::fs::write(
+            &gitconfig,
+            format!(
+                "[url \"file://{}\"]\n\tinsteadOf = {one}\n\tinsteadOf = {renewed}\n\tinsteadOf = {two}\n",
+                repo.display()
+            ),
+        )
+        .unwrap();
+        let instance = vendetta_instance::Instance::new("workflow-source");
+        instance.set_var("XDG_DATA_HOME", temp.path().join("data"));
+        instance.set_var("GIT_CONFIG_GLOBAL", &gitconfig);
+        let config = temp.path().join("config.toml");
+        instance.run(|| {
+            let review = |url: &str| review(&Source::parse(url, None).unwrap()).unwrap();
+            let refused = |url: &str, commit: Option<&str>| {
+                let error = install(&review(url), commit, None, &config).unwrap_err();
+                let error = error.to_string();
+                assert!(!error.contains("invented-pw"), "{error}");
+                error
+            };
+            let moved = refused(&one, Some(&"0".repeat(40)));
+            assert!(
+                moved.contains(&format!("changed: {} is at", url("", "one"))),
+                "{moved}"
+            );
+            install(&review(&one), None, None, &config).unwrap();
+            let other = refused(&two, None);
+            assert!(
+                other.contains(&url("", "one")) && other.contains(&url("", "two")),
+                "{other}"
+            );
+            // Another login to the same repository is no other source.
+            install(&review(&renewed), None, None, &config).unwrap();
+            assert_eq!(record("plain").unwrap().unwrap().source.given(), renewed);
+            let config = std::fs::read_to_string(&config).unwrap();
+            assert!(config.contains(&renewed), "{config}");
+        });
     }
 }

@@ -19,7 +19,7 @@ import team_relay  # noqa: E402
 
 BINARY = team_relay.BINARY
 wait_for = team_relay.wait_for
-PROMPT = 'Your usage limit has reset. Continue where you left off'
+PROMPT = 'Vendetta usage limit: it has reset. Continue where you left off'
 SCAN = .25
 # How far ahead each limit resets, and the worker's grace after it.
 AHEAD_MS = 3000
