@@ -280,7 +280,13 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   }
   // Nothing reads as empty while the chats, a resumed transcript, or a starting agent are still loading.
   // A new agent's start says itself in its message box.
-  const loading = !synced ? "Loading the chat" : awaitingHistory ? "Loading history" : info?.state === "starting" && !info.start ? stateLabel.starting : undefined;
+  // Nor while it asks for the messages Vendetta holds of it.
+  const loading = !synced ? "Loading the chat"
+    : awaitingHistory ? "Loading history"
+    : info?.state === "starting" && !info.start ? stateLabel.starting
+    : scroll.older ? "Loading messages"
+    : undefined;
+  const nothing = !messages.length && !info?.history && !loading;
 
   const voiceHere = voiceTopic !== null && (voiceTopic || undefined) === topic;
   // The command screen's line stands for voice mode there.
@@ -364,7 +370,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               Show earlier messages
             </button>
           )}
-          {start === 0 && scroll.older && (
+          {start === 0 && messages.length > 0 && scroll.older && (
             <div className="older" data-testid="older-messages" aria-hidden={!scroll.loadingOlder}>
               {scroll.loadingOlder && (
                 <>
@@ -375,8 +381,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           )}
           {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
           {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {!messages.length && !info?.history && !loading && away && <Empty title={`${away.name} can't be reached`}>{pairedWorker ? undefined : direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
-          {!messages.length && !info?.history && !loading && !info?.start && !away && (
+          {nothing && away && <Empty title={`${away.name} can't be reached`}>{pairedWorker ? undefined : direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
+          {nothing && !info?.start && !away && (
             <Empty title="No messages yet">
               {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}
             </Empty>

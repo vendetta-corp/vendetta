@@ -6,7 +6,7 @@ import type { J } from "./base";
 import { emit } from "./engine";
 import { historyEntries } from "./agents";
 import { pinnedField } from "./pins";
-import { groups, projectFiles, sharing, shownState, topics } from "./world";
+import { groups, projectFiles, shownState, topics } from "./world";
 
 /** The owner's manual order, by chat ID, as `agents reorder` keeps it. */
 export const manualOrder: string[] = [];

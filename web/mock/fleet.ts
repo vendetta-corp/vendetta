@@ -92,10 +92,10 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
 
 /** The coordinator's workers; `own`: as a worker's app names them, without endpoints. */
 const workers = (own = false) =>
-  [
+  ([
     { ...WORKER, url: fleet.url, state: "linked" },
     { ...VM, state: fleet.vm },
-  ].map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
+  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
 
 /** Whether the endpoint socket `ws` is on is worker desk's own app. */
 const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;

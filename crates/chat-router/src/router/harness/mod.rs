@@ -261,6 +261,10 @@ pub struct Harness {
     pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
+    /// `delete_history` fails, once its caller's state file shows the intent handed over.
+    pub fail_history_deletion: Option<PathBuf>,
+    /// `list_history` fails after this many answers.
+    pub history_answers: Option<usize>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
     /// Linked to a coordinator, as `coordinator_status` answers.
@@ -325,6 +329,10 @@ pub struct Harness {
     pub fail_delete: bool,
     pub fail_close: bool,
     pub reject_close: bool,
+    /// A closed agent does not exit in time.
+    pub close_stopping: bool,
+    /// Why a closed agent's turn goes on without it.
+    pub close_continues: Option<String>,
     pub lifecycle: Vec<&'static str>,
     pub deletions: Vec<Deletion>,
     pub replaced: Vec<(String, String)>,

@@ -20,7 +20,7 @@ type J = Record<string, any>;
 
 export interface Copy {
   mime: string;
-  bytes: Buffer;
+  bytes: Buffer<ArrayBuffer>;
   file_name: string;
   /** An uploaded document: its URL always answers as a download. */
   attachment?: boolean;
@@ -36,7 +36,7 @@ export const mediaRanges: string[] = [];
 let lifetime = 3_600_000;
 
 /** Keeps bytes as a copy named by their hash, and returns its blob reference with `extra` (sizes, duration); an `attachment` always downloads. */
-export function keep(bytes: Buffer, mime: string, file_name: string, extra: J = {}, attachment = false): J {
+export function keep(bytes: Buffer<ArrayBuffer>, mime: string, file_name: string, extra: J = {}, attachment = false): J {
   const id = "m-" + createHash("sha256").update(bytes).digest("hex").slice(0, 32);
   keptMedia[id] = { mime, bytes, file_name, ...(attachment ? { attachment } : {}) };
   removed.delete(id);

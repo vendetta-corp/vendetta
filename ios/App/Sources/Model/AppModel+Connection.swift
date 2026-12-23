@@ -18,6 +18,7 @@ extension AppModel {
         return id
     }
 
+    /// The lock screen's answers run here, even when iOS started the app only for
     /// one: installed at launch, before any window, and connecting on demand.
     func installLiveAnswers() {
         LiveAnswer.handler = { [weak self] topic, message, data in
@@ -523,7 +524,7 @@ extension AppModel {
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
         // Applied in place; only what the engine says changed redraws, so a
-        // frame that changes nothing, such as a pong, redraws no view.
+        // frame that changes nothing redraws no view.
         let (epoch, seq) = (chat.epoch, chat.seq)
         // A snapshot, a resumed connection's welcome, and a harnesses event each
         // list the harnesses, whose efforts and live changes the launch choices
@@ -766,10 +767,12 @@ extension AppModel {
         persistence.saveNow(chat.reading)
     }
 
+    /// Frames go out in the order they are sent, all at one priority so none passes another on its way to the session.
+    /// `saysLost`: false also when its link ended before it was written, for what nothing sends again.
     @discardableResult
-    func send(_ frame: JSON) -> Task<Bool, Never> {
+    func send(_ frame: JSON, saysLost: Bool = false) -> Task<Bool, Never> {
         let session = session
-        return Task { await session?.send(frame) ?? false }
+        return Task(priority: .userInitiated) { await session?.send(frame, saysLost: saysLost) ?? false }
     }
 
     /// Sends a message the owner wrote, checking a silent link first.
@@ -789,7 +792,7 @@ extension AppModel {
     private func write(_ clientId: String) {
         guard let frame = unanswered[clientId]?.frame else { return }
         let session = session
-        Task { [weak self] in
+        Task(priority: .userInitiated) { [weak self] in
             let delivery = await session?.sendChecked(frame) ?? .notSent
             guard let self, let entry = unanswered[clientId] else { return }
             switch delivery {

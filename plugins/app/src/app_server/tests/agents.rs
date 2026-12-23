@@ -875,6 +875,9 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
             "agent": "conv-busy", "deleted": false, "rejected": true,
             "reason": "It is working, asking, or waiting on an approval; wait for it, or interrupt it first"
         }))),
+        "delete_agent" if params["agent"] == "conv-old" => Some(Ok(
+            json!({"agent":"conv-old","deleted":true,"topics":1,"continues":"Its turn may go on."}),
+        )),
         "delete_agent" => Some(Ok(
             json!({"agent":params["agent"],"deleted":true,"topics":1}),
         )),
@@ -904,7 +907,7 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(
         reply["value"],
-        json!({"conversation_key":"conv-old"}),
+        json!({"conversation_key":"conv-old","continues":"Its turn may go on."}),
         "{reply}"
     );
     // The worker's refusal changed nothing and reaches the app as an error.

@@ -223,7 +223,7 @@ export function peekOf(e: J): J[] {
     .filter((m) => m.topic === e.topic && m.kind === "text" && (m.from === "owner" || m.from === "agent"))
     .slice(-3)
     // Never the agent's thinking.
-    .map((m) => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
+    .map((m): J => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
     .filter((m) => m.text)
     .map((m) => ({ owner: m.from === "owner", response: false, text: excerpt(String(m.text)), ts_ms: m.ts }));
   if (e.state === "running") said.push({ owner: false, response: true, text: custom.runningLine?.(e.topic) ?? "Wiring the ranking into the overview next.", ts_ms: Date.now() });
@@ -708,7 +708,7 @@ export function handleAgents(ws: any, frame: J) {
     }
     case "start_declared": {
       const file = projectFiles.find((f) => f.folder === frame.args?.folder);
-      const agent = file?.agents.find((a) => a.id === frame.args?.id);
+      const agent = file?.agents.find((a: J) => a.id === frame.args?.id);
       if (!file || !agent) return fail("No such declared agent");
       if (agent.state !== "paused" && agent.state !== "failed") return fail("It is neither paused nor failed");
       agent.state = "running";
@@ -1067,7 +1067,7 @@ export function handleAgents(ws: any, frame: J) {
 }
 
 /** A read's answer as the server tags it when the request names an `etag`: `{etag, value}`, or `{etag, unchanged: true}`. */
-function tagged(args: { etag?: unknown } | undefined, value: unknown): unknown {
+function tagged(args: { etag?: unknown } | undefined, value: J): J {
   if (typeof args?.etag !== "string") return value;
   const etag = createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
   return etag === args.etag ? { etag, unchanged: true } : { etag, value };

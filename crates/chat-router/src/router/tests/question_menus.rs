@@ -1640,7 +1640,7 @@ fn a_chat_whose_agent_cannot_be_read_never_holds_back_the_others_messages() {
     for (sequence, (key, process, destination)) in topics.into_iter().enumerate() {
         let mut update = rich_update(sequence as i64 + 1, destination);
         update.text = Some(format!("for {key}"));
-        router.hold_question_input(&update, &key, &process).unwrap();
+        assert!(router.hold_input(&update, &key, &process, "").unwrap());
     }
     for failing in ["live-a", "live-b"] {
         harness.lock().failing_reads = vec![failing.into()];
@@ -1936,4 +1936,110 @@ fn a_dialog_change_a_listing_read_outside_its_event_saw_still_shows() {
     router.tick().unwrap();
     router.tick().unwrap();
     assert_eq!(cards(&harness).len(), 2, "{:?}", sent_text(&harness));
+}
+
+/// Reopens the router as after a restart, the transport still showing
+/// (`Some(true)`), having lost (`Some(false)`), or not saying (`None`) what it sent.
+fn restarted(
+    directory: &TempDir,
+    harness: &Arc<Mutex<Harness>>,
+    router: Router,
+    shown: Option<bool>,
+) -> Router {
+    drop(router);
+    let sent: Vec<String> = harness
+        .lock()
+        .tracked
+        .iter()
+        .map(|(_, id)| id.clone())
+        .chain(["another".into()])
+        .collect();
+    harness.lock().shown = shown.map(|kept| sent.into_iter().filter(|_| kept).collect());
+    reopen(directory, harness)
+}
+
+#[test]
+fn an_open_approval_whose_card_a_restart_lost_is_shown_again_once_and_answered_there() {
+    for (shown, again) in [(None, false), (Some(false), true), (Some(true), false)] {
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        router.tick().unwrap();
+        let mut router = restarted(&directory, &harness, router, shown);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let cards = harness.lock().tracked.len();
+        assert_eq!(cards, if again { 2 } else { 1 }, "{shown:?}");
+        // No notice sends the owner to the terminal instead.
+        assert_eq!(router.state.topics[0].state, Some(AgentState::Approval));
+        assert!(!sends_to_the_terminal(&harness), "{shown:?}");
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "Allow once");
+        click(&harness, 1, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(approval_calls(&harness).len(), 1, "{shown:?}");
+        assert_eq!(approval_calls(&harness)[0]["allow"], true);
+    }
+}
+
+#[test]
+fn an_approval_that_closed_during_a_restart_gets_no_card() {
+    let (directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["state"] = json!("idle");
+        harness.approval = None;
+    }
+    let mut router = restarted(&directory, &harness, router, Some(false));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1);
+    assert!(router.state.topics[0].approval.is_none());
+}
+
+fn sends_to_the_terminal(harness: &Arc<Mutex<Harness>>) -> bool {
+    harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("approve only in its provider terminal"))
+    })
+}
+
+#[test]
+fn a_notice_of_what_an_agent_waits_on_that_a_restart_lost_is_told_again_once() {
+    for (shown, again) in [(None, false), (Some(false), true), (Some(true), false)] {
+        // An approval whose call cannot be read has a notice, no card.
+        let (directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        harness.lock().agents[0]["state"] = json!("approval");
+        router.tick().unwrap();
+        assert!(sends_to_the_terminal(&harness));
+        let before = harness.lock().sent.len();
+        let mut router = restarted(&directory, &harness, router, shown);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().sent.len() - before,
+            usize::from(again),
+            "{shown:?}"
+        );
+
+        // A dialog only the terminal answers.
+        let (directory, harness, router) = told_dialog(&"d".repeat(32));
+        let before = harness.lock().sent.len();
+        let mut router = restarted(&directory, &harness, router, shown);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().sent.len() - before,
+            usize::from(again),
+            "{shown:?}"
+        );
+        assert!(router.state.topics[0].dialog.is_some());
+    }
 }

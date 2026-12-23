@@ -647,20 +647,19 @@ impl Connection {
                 continue;
             };
             let kind = frame["type"].as_str().unwrap_or_default().to_owned();
-            if kind == "error"
-                && let Some(code) = frame["code"].as_str()
-                && ["unauthorized", "pairing", "busy"].contains(&code)
-            {
-                // A busy server is temporary; a refused device is not.
-                if code == "busy" {
+            if kind == "error" {
+                // One of a request's own settles that request, in the model.
+                let refusal = vendetta_kit::link::refused(&vendetta_kit::link::heard_frame(&frame));
+                if refusal.busy {
                     return Ended::Dropped;
                 }
-                let message = frame["message"].as_str().unwrap_or("Refused").to_owned();
-                let _ = self.reporter.report(Incoming::Link(Link::Refused {
-                    code: code.to_owned(),
-                    message,
-                }));
-                return self.wait_for_stop();
+                if let Some(code) = refusal.refused {
+                    let message = refusal.message;
+                    let _ = self
+                        .reporter
+                        .report(Incoming::Link(Link::Refused { code, message }));
+                    return self.wait_for_stop();
+                }
             }
             if kind == "paired"
                 && let Some(token) = frame["token"].as_str()
@@ -1025,5 +1024,93 @@ mod tests {
         assert_eq!(saved.url, "ws://127.0.0.1:1/v1");
         let old: Device = serde_json::from_str(r#"{"token":"t"}"#).unwrap();
         assert!(old.url.is_empty());
+    }
+
+    /// A server's next connection, whose client said hello, and the session
+    /// linked to it.
+    fn linked() -> (std::net::TcpListener, WebSocket<TcpStream>, Session) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let session = Session::start(
+            Settings {
+                url: format!("ws://{}/v1", listener.local_addr().unwrap()),
+                local: None,
+                own_worker: None,
+                credentials: Credentials::Token("t".into()),
+                keep: false,
+                timers: Timers::default(),
+                live_diffs: true,
+            },
+            None,
+        );
+        let served = welcomed(&listener);
+        (listener, served, session)
+    }
+
+    fn welcomed(listener: &std::net::TcpListener) -> WebSocket<TcpStream> {
+        let mut served = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+        served
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let hello = served.read().unwrap().into_text().unwrap();
+        assert!(hello.contains("\"hello\""), "{hello}");
+        say(
+            &mut served,
+            &json!({"type": "welcome", "epoch": "e", "seq": 0}),
+        );
+        served
+    }
+
+    fn say(served: &mut WebSocket<TcpStream>, frame: &Value) {
+        served.send(Message::text(frame.to_string())).unwrap();
+    }
+
+    /// The next report `wanted` takes.
+    fn reported(session: &Session, wanted: impl Fn(&Incoming) -> bool) -> Incoming {
+        loop {
+            let incoming = session
+                .incoming
+                .recv_timeout(Duration::from_secs(30))
+                .expect("a report");
+            if wanted(&incoming) {
+                return incoming;
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_refused_as_busy_keeps_the_link_and_a_busy_server_ends_it() {
+        let (listener, mut served, session) = linked();
+        reported(&session, |incoming| {
+            matches!(incoming, Incoming::Link(Link::Online))
+        });
+        say(
+            &mut served,
+            &json!({"type": "error", "code": "busy", "request": "agents", "id": "r1",
+                    "message": "Too many requests at once; try again shortly"}),
+        );
+        let next = reported(&session, |incoming| {
+            matches!(incoming, Incoming::Link(_))
+                || matches!(incoming, Incoming::Frame(frame) if frame["type"] == "error")
+        });
+        assert!(
+            matches!(&next, Incoming::Frame(frame) if frame["id"] == "r1"),
+            "the request's refusal reaches the model"
+        );
+        // The same connection still carries frames both ways.
+        session.send(&json!({"type": "read", "topic": "t"}));
+        assert!(served.read().unwrap().into_text().unwrap().contains("read"));
+        // Refused as a connection, it links again.
+        say(
+            &mut served,
+            &json!({"type": "error", "code": "busy", "message": "Too many failed attempts"}),
+        );
+        reported(&session, |incoming| {
+            matches!(incoming, Incoming::Link(Link::Waiting(_)))
+        });
+        welcomed(&listener);
+        reported(&session, |incoming| {
+            matches!(incoming, Incoming::Link(Link::Online))
+        });
     }
 }

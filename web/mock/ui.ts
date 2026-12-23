@@ -522,7 +522,7 @@ export function handleUi(ws: any, frame: J): boolean {
         const on = publishedOn(frame);
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
         if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
-        void Promise.resolve(connections.act(frame.plugin, frame.page, on.action, on.args ?? {}, frame.context ?? {})).then((body) => setTimeout(() => reply(body), 100));
+        void Promise.resolve(connections.act(frame.plugin, frame.page, on.action, frame.context ?? {})).then((body) => setTimeout(() => reply(body), 100));
         return true;
       }
       if (frame.plugin === "dashboard" && frame.page === "projects") {

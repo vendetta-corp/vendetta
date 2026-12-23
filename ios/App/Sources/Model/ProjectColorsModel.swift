@@ -53,7 +53,7 @@ extension AppModel {
             "type": "press", "topic": message.topic.map(JSON.string) ?? .null,
             "message": .string(message.id), "data": .string(button.data), "request": .string(UUID().uuidString),
         ]
-        guard await send(frame).value else {
+        guard await send(frame, saysLost: true).value else {
             Haptics.error()
             answerErrors[key] = "Offline. Choice not sent."
             return

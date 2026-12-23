@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -52,6 +52,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `not_bound` | The chat has no live agent conversation. |
 | `not_ready` | The chat is not ready yet. |
 | `deleting` | — |
+| `stopping` | The agent was told to stop and has not exited yet. |
 | `quarantined` | — |
 | `blocked` | An uncertain operation or a superseded identity blocks the chat. |
 | `agent_changed` | The agent changed or became unavailable before anything was sent. |

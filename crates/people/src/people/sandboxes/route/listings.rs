@@ -270,7 +270,7 @@ fn sandbox_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) ->
 /// follows its agent to the conversation its provider since named, each is
 /// listed with its host managers and mute too, and a host manager works for
 /// its team while they do (`team_working`).
-fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
+pub(super) fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
     let named: Vec<(String, String)> = added
         .iter()
         .filter_map(|agent| {
@@ -306,10 +306,8 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
         let joining = sandbox_identity(&process).and_then(|(sandbox, _)| {
             vendetta_agents::agents::joining::sandbox_member(sandbox, &process)
         });
-        let mut host = teams.managers_of(&conversation);
-        if host.is_empty() {
-            host = teams.managers_of(&process);
-        }
+        let keys = vendetta_agents::agents::joining::keys(&conversation, &process);
+        let mut host = teams.managers_of_any(&keys);
         if let Some(manager) = &joining {
             host = vec![manager.as_str()];
             agent["muted"] = json!(true);
@@ -325,7 +323,7 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
             }
         }
         agent["managers"] = Value::Array(managers);
-        if vendetta_agents::agents::mutes::muted(&mutes, &conversation, &process) {
+        if keys.iter().any(|key| mutes.contains(key)) {
             agent["muted"] = json!(true);
         }
     }
@@ -514,13 +512,25 @@ fn history_entry(
 /// key (`VENDETTA_TEST_SANDBOX_NAMED_CALL_MS`).
 const NAMED_CALL: Duration = Duration::from_secs(10);
 
+/// What a sandbox has of conversations named by key: its own entries, the
+/// host's keys of others it still records, and whether that is all of them,
+/// as the host's copy holds only its newest.
+struct Named {
+    state: SandboxState,
+    entries: Vec<Value>,
+    recorded: Value,
+    whole: bool,
+}
+
 /// The sandbox's entries of the conversations `keys` names (its own keys):
 /// a running one is asked, as its listing holds only its newest journals of
 /// the week while it resumes one of any age; another's from the host's copy.
-fn sandbox_named(link: &Link, keys: &[&str]) -> Result<(SandboxState, Vec<Value>)> {
+fn sandbox_named(link: &Link, keys: &[&str]) -> Result<Named> {
     match link.known().state {
         Some(state @ SandboxState::Running) => {
             let mut entries = Vec::new();
+            let mut whole = true;
+            let mut recorded = json!([]);
             for keys in keys.chunks(256) {
                 let listed = link
                     .call(
@@ -532,16 +542,42 @@ fn sandbox_named(link: &Link, keys: &[&str]) -> Result<(SandboxState, Vec<Value>
                     .map_err(|error| {
                         anyhow::anyhow!("sandbox_unreachable: {}: {error:#}", link.sandbox.name)
                     })?;
+                whole &= listed["incomplete"] != true;
+                crate::people::remote::take_recorded(&mut recorded, &listed);
                 entries.extend(listed["entries"].as_array().cloned().unwrap_or_default());
             }
-            Ok((state, entries))
+            super::wrap(&link.sandbox.name, &mut recorded);
+            Ok(Named {
+                state,
+                entries,
+                recorded,
+                whole,
+            })
         }
         _ => {
             let (state, mut entries) = sandbox_history(link, usize::MAX);
             entries.retain(|entry| keys.contains(&text(entry, "conversation_key")));
-            Ok((state, entries))
+            let whole = entries.len() >= keys.len();
+            Ok(Named {
+                state,
+                entries,
+                recorded: Value::Null,
+                whole,
+            })
         }
     }
+}
+
+/// The conversations `list_history`'s `args` name by key.
+fn named_in(args: &Value) -> Vec<&str> {
+    crate::people::remote::keys_in(args, &["conversation_key", "conversation_keys"])
+}
+
+/// Whether `list_history`'s `args` name a sandbox's conversation.
+pub(super) fn names_a_sandbox(args: &Value) -> bool {
+    named_in(args)
+        .iter()
+        .any(|key| sandbox_identity(key).is_some())
 }
 
 pub(super) fn list_history(
@@ -552,7 +588,8 @@ pub(super) fn list_history(
     let mut listing = control.call("list_history", args.clone())?;
     let limit = args["limit"].as_u64().unwrap_or(256).clamp(1, 2000) as usize;
     let mut added = Vec::new();
-    let named = crate::people::remote::keys_in(args, &["conversation_key", "conversation_keys"]);
+    let named = named_in(args);
+    let mut linked = std::collections::BTreeSet::new();
     for link in links.all() {
         let (state, entries) = if named.is_empty() {
             sandbox_history(&link, limit)
@@ -566,13 +603,33 @@ pub(super) fn list_history(
             if inner.is_empty() {
                 continue;
             }
-            sandbox_named(&link, &inner)?
+            let found = sandbox_named(&link, &inner)?;
+            linked.insert(link.sandbox.name.clone());
+            crate::people::remote::add_recorded(&mut listing, found.recorded);
+            if !found.whole {
+                listing["incomplete"] = json!(true);
+            }
+            (found.state, found.entries)
         };
         for entry in entries {
             if let Some(entry) = history_entry(control, &link, state, entry) {
                 added.push(entry);
             }
         }
+    }
+    // A sandbox that exists and is not linked now may still hold its own.
+    let mut unlinked = named
+        .iter()
+        .filter_map(|key| sandbox_identity(key))
+        .map(|(name, _)| name)
+        .filter(|name| !linked.contains(*name))
+        .peekable();
+    if unlinked.peek().is_some()
+        && links.settings().map_or(true, |settings| {
+            unlinked.any(|name| settings.projects.contains_key(name))
+        })
+    {
+        listing["incomplete"] = json!(true);
     }
     marked(&mut added);
     crate::people::remote::extend(&mut listing, "entries", added);

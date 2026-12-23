@@ -9,7 +9,7 @@ import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
 import { pinnedField } from "./pins";
 import { listAfter, listField } from "./list";
-import { add, addLive, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
+import { addLive, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -89,7 +89,7 @@ function wireTopic(t: J): J {
 export function change(next: J): J {
   const index = messages.findIndex((m) => m.id === next.id && (m.topic ?? null) === (next.topic ?? null));
   const before = index >= 0 ? messages[index] : undefined;
-  const after = { ...next, rev: (before?.rev ?? 0) + 1 };
+  const after: J = { ...next, rev: (before?.rev ?? 0) + 1 };
   if (index >= 0) messages[index] = after;
   const old: string[] = before?.responses ?? [];
   const now: string[] = after.responses ?? [];
@@ -104,7 +104,7 @@ export function change(next: J): J {
     type: "progress",
     ...(after.topic ? { topic: after.topic } : {}),
     id: after.id,
-    base: before.rev ?? 0,
+    base: before?.rev ?? 0,
     rev: after.rev,
     from,
     responses: now.slice(from),
@@ -135,12 +135,14 @@ export function emit(frame: J) {
   for (const m of managersAbove(frame.topic.id)) if (sentState.get(m) !== shownState(topics[m])) emit({ type: "topic", topic: topics[m] });
 }
 
-/** As the server: each chat's newest `size` messages in a snapshot, the rest read by `older`; 0 sends every one. `/window?n=20` sets it. */
-export const windowing = { size: 0 };
+/** As the server: each chat's newest `size` messages in a snapshot, the rest read by `older`; 0 sends every one. `/window?n=20` sets it; `/unsent?topic=ID` leaves out all of that chat's. */
+export const windowing = { size: 0, unsent: "" };
 
 /** The messages a snapshot sends, and the chats (`""` the root) whose older ones it leaves for `older`. */
 function windowed(): { sent: J[]; older: string[] } {
-  if (!windowing.size) return { sent: messages, older: [] };
+  if (!windowing.size && !windowing.unsent) return { sent: messages, older: [] };
+  const size = windowing.size || Infinity;
+  const unsent = (k: string) => k !== "" && k === windowing.unsent;
   const counts = new Map<string, number>();
   for (const m of messages) counts.set(m.topic ?? "", (counts.get(m.topic ?? "") ?? 0) + 1);
   const seen = new Map<string, number>();
@@ -148,9 +150,9 @@ function windowed(): { sent: J[]; older: string[] } {
     const k = m.topic ?? "";
     const n = (seen.get(k) ?? 0) + 1;
     seen.set(k, n);
-    return n > counts.get(k)! - windowing.size;
+    return n > counts.get(k)! - size && !unsent(k);
   });
-  return { sent, older: [...counts].filter(([, n]) => n > windowing.size).map(([k]) => k) };
+  return { sent, older: [...counts].filter(([k, n]) => n > size || unsent(k)).map(([k]) => k) };
 }
 
 /** The full state, without transcript history the client already holds in the

@@ -11,7 +11,7 @@
 //!   reads in both listings at once;
 //! - the history names its entries with wrapped keys and their sandbox.
 
-use super::sandbox::Host;
+use super::sandbox::{Host, PREFIX};
 use super::wait;
 use serde_json::{Value, json};
 
@@ -84,6 +84,17 @@ fn a_sandbox_agent_is_listed_filed_and_scheduled_as_the_hosts_view_of_it() {
             broken,
             "{key}: {checked}"
         );
+    }
+    // An @mention carries its key as the host or a coordinator names it: the
+    // CLI inside takes either, as its own listing's.
+    let fleet = vendetta_protocol::worker_key("00112233aabbccdd", key).unwrap();
+    for key in [inside, key, &fleet] {
+        let command = ["vendetta", "agent", "info", key].map(str::to_owned);
+        let ran = host
+            .boxes
+            .vendetta(Some(&format!("{PREFIX}{NAME}")), &command)
+            .unwrap();
+        assert_eq!(ran.code, 0, "{key}: {}", ran.stderr);
     }
     // The container's processes never show as the host's own agents.
     let listed = host.worker.call("list_agents", json!({})).unwrap();

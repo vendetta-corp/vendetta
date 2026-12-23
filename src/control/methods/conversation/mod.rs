@@ -113,6 +113,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         hint.as_deref(),
         args.cursor.as_deref(),
         since_ms,
+        control.agent_ended(&args.id),
     )?;
     if let Some(path) = &result.path {
         control
@@ -149,10 +150,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         // In a sandbox, its own images go out as bytes: the host
         // never opens a path of the sandbox's. So do they for a reader away
         // from this disk (another worker, the coordinator's app).
-        let cwd = control
-            .resolve_recent(&args.id)
-            .map(|(_, agent)| agent.cwd)
-            .unwrap_or_default();
+        let cwd = control.folder_of(&args.id).unwrap_or_default();
         for (shown, message) in messages.iter_mut().zip(&result.messages) {
             if message.image_refs.is_empty() {
                 continue;
@@ -178,6 +176,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         reset: result.reset,
         untrusted: true,
         local_root,
+        held_until_ms: result.held_until_ms,
     })?)
 }
 

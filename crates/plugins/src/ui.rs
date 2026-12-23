@@ -40,8 +40,6 @@ pub(crate) const CALL_TIME: Duration = Duration::from_secs(10);
 pub(crate) const LIST_TIME: Duration = Duration::from_secs(30);
 /// The name the worker publishes its own UI under; no plugin may take it.
 pub const WORKER: &str = "vendetta";
-/// How long a plugin command waits for its plugin.
-pub const COMMAND_TIME: Duration = Duration::from_secs(30);
 /// How long opening a page built on request waits for it.
 pub const WANTED_TIME: Duration = Duration::from_secs(8);
 

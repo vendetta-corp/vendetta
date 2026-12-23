@@ -617,9 +617,15 @@ impl Chat {
         }
     }
 
-    /// One saved chat's messages; false when they cannot be read.
+    /// One saved chat's messages, after `load_meta`; false when it has none. What cannot be read
+    /// is the server's to send again: a resumed connection sends only what is new, so the chat
+    /// is one with older messages, asked for once it opens.
     pub fn load_chat(&mut self, k: &str, json: &str) -> bool {
         match serde_json::from_str::<Vec<Message>>(json) {
+            Err(_) => {
+                self.state.older.insert(k.to_owned());
+                false
+            }
             Ok(mut list) if !list.is_empty() => {
                 list.retain(|message| !message.is_hidden());
                 list.iter_mut().for_each(Message::take_marks);

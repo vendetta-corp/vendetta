@@ -366,12 +366,15 @@ fn orphaned_from(
         .collect())
 }
 
-/// Whose `key` is: `server` as an entry of that worker or sandbox has it
-/// (empty: this worker's own), and the key there.
+/// Whose `key` is: `server` as an entry of that worker or sandbox, or of
+/// another worker's sandbox, has it (empty: this worker's own), and the key there.
 fn origin(key: &str) -> (String, &str) {
     use vendetta_protocol::history::{SANDBOX_SERVER, WORKER_SERVER};
     if let Some((worker, inner)) = vendetta_protocol::worker_identity(key) {
-        return (format!("{WORKER_SERVER}{worker}"), inner);
+        return match origin(inner) {
+            (sandbox, own) if sandbox.is_empty() => (format!("{WORKER_SERVER}{worker}"), own),
+            (sandbox, own) => (format!("{WORKER_SERVER}{worker}/{sandbox}"), own),
+        };
     }
     match vendetta_protocol::sandbox_identity(key) {
         Some((sandbox, inner)) => (format!("{SANDBOX_SERVER}{sandbox}"), inner),
@@ -440,32 +443,15 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
     if let Some(process) = process {
         args["process_key"] = process.into();
     }
-    let serving = |listed: &serde_json::Value| -> Vec<(String, String)> {
-        listed["services"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|service| {
-                service["methods"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|method| method["name"] == BOUND_TOPICS)
-            })
-            .filter_map(|service| {
-                Some((
-                    service["name"].as_str()?.to_owned(),
-                    service["plugin"].as_str()?.to_owned(),
-                ))
-            })
-            .collect()
-    };
+    if let Some(worker) = vendetta_base::enrollment::worker_id() {
+        args["worker"] = worker.into();
+    }
     let parse = |service: &str, answer: serde_json::Value| -> Result<Vec<BoundTopic>> {
         serde_json::from_value(answer["topics"].clone())
             .with_context(|| format!("{service} answered bound_topics with an unknown shape"))
     };
     let mut topics = Vec::new();
-    let serving = serving(&vendetta_plugins::services::list());
+    let serving = binders();
     if serving.is_empty() && vendetta_base::harnesses::in_process() {
         // Tests have no plugins, and keep out of the state folder.
         return Ok(topics);
@@ -488,6 +474,48 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
         }));
     }
     Ok(topics)
+}
+
+/// The services that say now which chats are bound (`bound_topics`), each with
+/// its plugin.
+fn binders() -> Vec<(String, String)> {
+    vendetta_plugins::services::list()["services"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|service| {
+            service["methods"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|method| method["name"] == BOUND_TOPICS)
+        })
+        .filter_map(|service| {
+            Some((
+                service["name"].as_str()?.to_owned(),
+                service["plugin"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// Whether `plugin` says now which of its chats are bound.
+pub fn binds_chats(plugin: &str) -> bool {
+    binders().iter().any(|(_, binder)| binder == plugin)
+}
+
+/// The topics a deletion already on its way deletes.
+pub fn on_their_way() -> Result<Vec<TopicRef>> {
+    Ok(list(&directory())?
+        .iter()
+        .filter(|request| {
+            matches!(
+                request.state,
+                State::Prepared | State::Ready | State::Uncertain
+            )
+        })
+        .flat_map(|request| request.topics.iter().cloned())
+        .collect())
 }
 
 /// The plugins that served `bound_topics`, remembered in the state folder:
@@ -771,6 +799,36 @@ mod tests {
         let requests = prepare_from(&directory, &[(found[0].clone(), confirmed)], &keyed).unwrap();
         assert_eq!(requests[0].conversation_key, conversation);
         assert!(processes_exited(&requests)[0]);
+    }
+
+    #[test]
+    fn chats_of_another_workers_sandboxs_conversation_become_its_exited_entries() {
+        let theirs = entry();
+        let wrap = |key: String| {
+            let inside = vendetta_protocol::sandbox_key("shop", &key).unwrap();
+            vendetta_protocol::worker_key("00112233aabbccdd", &inside).unwrap()
+        };
+        let conversation = wrap(conversation(&theirs));
+        let bound = |process_key: String, thread: &str| BoundTopic {
+            process_key,
+            ..topic(thread, "app", "Owned")
+        };
+        let found = orphaned_from(&conversation, &|asked| {
+            assert_eq!(asked, conversation);
+            // The second is that worker's own, in no sandbox.
+            let outside = vendetta_protocol::worker_key("00112233aabbccdd", &process(&theirs));
+            Ok(vec![
+                bound(wrap(process(&theirs)), "a"),
+                bound(outside.unwrap(), "b"),
+            ])
+        })
+        .unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].exited && found[0].process_exited());
+        assert_eq!(found[0].worker(), Some("00112233aabbccdd"));
+        assert_eq!(found[0].sandbox(), None, "no sandbox of this worker's");
+        assert_eq!(super::conversation(&found[0]), conversation);
+        assert_eq!(super::process(&found[0]), wrap(process(&theirs)));
     }
 
     #[test]

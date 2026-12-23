@@ -3162,7 +3162,9 @@ fn archive_refresh_and_deletion_preserve_other_conversations() {
         app.selected_entry().unwrap().agent_key(),
         second.agent_key()
     );
-    app.remove_history(&first);
+    app.deleted_history.insert(first.agent_key());
+    app.rows_stale = true;
+    app.settle_rows();
     assert_eq!(
         app.selected_entry().unwrap().agent_key(),
         second.agent_key()

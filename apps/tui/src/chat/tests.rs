@@ -275,6 +275,38 @@ fn rename_and_delete_go_through_agents_requests_after_asking() {
 }
 
 #[test]
+fn stop_restart_and_delete_say_when_the_agents_turn_goes_on() {
+    const WHY: &str = "Its turn may go on.";
+    for (action, said) in [
+        ("stop", WHY.to_owned()),
+        ("restart", format!("Restarted Audit. {WHY}")),
+        ("delete", format!("Deleted. {WHY}")),
+    ] {
+        let mut view = view(&fixture("sync.json")[..1]);
+        view.model.outbox.clear();
+        match action {
+            "stop" => view.model.stop("t2"),
+            "delete" => view.model.delete("t2"),
+            _ => view.model.agent_action(
+                "t2",
+                action,
+                json!({"topic": "t2"}),
+                vendetta_kit::agent_toasts::ToastSubject {
+                    name: "Audit".into(),
+                    ..Default::default()
+                },
+            ),
+        }
+        let request = view.model.outbox[0]["request"].clone();
+        view.model.apply(Incoming::Frame(
+            json!({"type": "agents_result", "request": request, "action": action, "ok": true,
+                   "value": {"continues": WHY}}),
+        ));
+        assert_eq!(view.model.toast, Some((said, true)), "{action}");
+    }
+}
+
+#[test]
 fn once_the_open_chat_is_deleted_a_digit_opens_a_listed_one() {
     for drawn_since in [false, true] {
         let mut view = view(&fixture("sync.json")[..1]);
@@ -737,6 +769,76 @@ fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
         .position(|l| l.contains("Looking"))
         .expect("a message");
     assert!(note < message, "{lines:#?}");
+}
+
+#[test]
+fn a_chat_holding_none_of_its_messages_asks_for_them_as_it_opens() {
+    let snapshot = |older: Value, state: &str| {
+        let mut snapshot = fixture("sync.json")[0].clone();
+        for topic in snapshot["topics"].as_array_mut().unwrap() {
+            if topic["id"] == "t1" {
+                topic["state"] = json!(state);
+            }
+        }
+        snapshot["messages"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|m| m["topic"] != "t1");
+        snapshot["older"] = older;
+        snapshot
+    };
+    let asked = |view: &ChatView| -> Vec<Value> {
+        let frames = view.model.outbox.iter();
+        frames.filter(|f| f["type"] == "older").cloned().collect()
+    };
+    let mut view = view(&[snapshot(json!(["t1"]), "idle")]);
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    let asks = asked(&view);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(
+        (&asks[0]["topic"], &asks[0]["before"]),
+        (&json!("t1"), &json!(""))
+    );
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading messages…"), "{screen}");
+    assert!(!screen.contains("No messages"), "{screen}");
+    // The link drops before the page comes: it still waits for them, and the next link asks again, once.
+    view.model.outbox.clear();
+    view.model.apply(Incoming::Link(Link::Waiting(3.0)));
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading messages…"), "{screen}");
+    view.model.apply(Incoming::Link(Link::Online));
+    view.model.outbox.clear();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "welcome", "epoch": "e1", "seq": 10, "device": "d1", "features": {}}),
+    ));
+    assert_eq!(asked(&view).len(), 1);
+    view.model.outbox.clear();
+    view.model.apply(Incoming::Frame(json!({
+        "type": "older_result", "request": asks[0]["request"], "topic": "t1", "before": "", "more": true,
+        "messages": [{"id": "90", "topic": "t1", "from": "agent", "ts": 1_700_000_000_000_i64,
+            "kind": "text", "format": "plain", "text": "Asked for."}],
+    })));
+    view.generation += 1;
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Asked for."), "{screen}");
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    // Opened offline, PgUp loads nothing: it says what it waits for, above a running turn too.
+    let mut view = self::view(&[snapshot(json!(["t1"]), "running")]);
+    view.model.apply(Incoming::Link(Link::Waiting(3.0)));
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading messages…"), "{screen}");
+    assert!(!screen.contains("PgUp for earlier"), "{screen}");
+    // One with none to ask for is empty, as it was.
+    let mut view = self::view(&[snapshot(json!([]), "idle")]);
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(asked(&view), [] as [Value; 0]);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("No messages yet"), "{screen}");
 }
 
 #[test]

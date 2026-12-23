@@ -5,7 +5,8 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
+use vendetta_protocol::rpc::plugins::COMMAND_ANSWER_TIME;
 
 #[derive(Parser)]
 #[command(
@@ -123,7 +124,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let answer = client.call_timeout(
         "plugin_call",
         json!({"plugin": "diff", "action": action, "args": args}),
-        Duration::from_secs(40),
+        COMMAND_ANSWER_TIME,
     )?;
     if diff.json {
         println!("{}", serde_json::to_string_pretty(&answer)?);

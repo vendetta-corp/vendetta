@@ -12,6 +12,10 @@ final class ChatFeed {
     let id: String?
     /// The chat's messages, oldest first.
     private(set) var messages: [Message]
+    /// Vendetta holds older messages of the chat than this device does.
+    private(set) var hasOlder: Bool
+    /// They are on their way.
+    private(set) var loadingOlder: Bool
     /// The chat, without its tool calls; nil for the root chat or one that is gone.
     private(set) var topic: Topic?
     /// The tool calls the chat's running agent has in flight, as `Topic.tools`.
@@ -189,6 +193,8 @@ final class ChatFeed {
     init(topic id: String?, state: ChatState) {
         self.id = id
         messages = state.messages[ChatState.key(id)] ?? []
+        hasOlder = state.hasOlder(id)
+        loadingOlder = state.loadingOlder(id)
         let summary = ChatSummary(state, topic: id)
         (topic, tools, subagents) = Self.split(summary.topic)
         latest = summary.latest
@@ -224,6 +230,9 @@ final class ChatFeed {
             prerendered = []
             requote(state)
         }
+        let (older, loading) = (state.hasOlder(id), state.loadingOlder(id))
+        if hasOlder != older { hasOlder = older }
+        if loadingOlder != loading { loadingOlder = loading }
         let summary = ChatSummary(state, topic: id)
         let (chat, calls, working) = Self.split(summary.topic)
         if topic != chat { topic = chat }

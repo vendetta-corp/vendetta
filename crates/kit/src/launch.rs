@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use vendetta_app_wire::{PlaceKind, ProjectPlace, ProjectRefusal};
 
+use crate::agent_toasts::AgentToast;
+
 /// The worker's own place.
 pub const HOST: &str = "host";
 
@@ -540,16 +542,46 @@ pub fn deletion_words(titles: &[String]) -> DeletionWords {
     }
 }
 
-/// What the toast says once deletions are done: those `deleted` of `total`,
-/// and the first refusal when any was refused.
-pub fn deletion_outcome(deleted: &[String], total: u32, error: Option<&str>) -> String {
-    match error {
-        None => match deleted {
-            [one] => format!("Deleted {one}"),
-            _ => format!("Deleted {} chats", deleted.len()),
-        },
-        Some(error) if total == 1 || deleted.is_empty() => error.into(),
-        Some(error) => format!("Deleted {} of {total}; {error}", deleted.len()),
+/// A chat the owner deleted, as the toast names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct DeletedChat {
+    pub title: String,
+    /// Why what its agent was doing goes on without it (the answer's `continues`).
+    #[serde(default)]
+    pub continues: Option<String>,
+}
+
+/// The toast once deletions are done: those `deleted` of `total`, the first
+/// refusal when any was refused, and whose work goes on, named among several.
+pub fn deletion_outcome(deleted: &[DeletedChat], total: u32, error: Option<&str>) -> AgentToast {
+    let mut text = match (error, deleted) {
+        (None, [one]) => format!("Deleted {}", one.title),
+        (None, _) => format!("Deleted {} chats", deleted.len()),
+        (Some(error), _) if total == 1 || deleted.is_empty() => error.into(),
+        (Some(error), _) => format!("Deleted {} of {total}; {error}", deleted.len()),
+    };
+    let mut goes_on = false;
+    for chat in deleted {
+        let Some(why) = chat.continues.as_deref().filter(|why| !why.is_empty()) else {
+            continue;
+        };
+        goes_on = true;
+        text += if text.ends_with('.') { " " } else { ". " };
+        if total > 1 {
+            text += &format!("{}: ", chat.title);
+        }
+        text += why;
+    }
+    let tone = match error {
+        Some(_) => "error",
+        None if goes_on => "warning",
+        None => "done",
+    };
+    AgentToast {
+        text,
+        tone: tone.into(),
+        stays: goes_on,
     }
 }
 
@@ -594,10 +626,13 @@ mod tests {
 
     #[derive(Deserialize)]
     struct DeletionCase {
-        deleted: Vec<String>,
+        deleted: Vec<DeletedChat>,
         total: u32,
         error: Option<String>,
-        toast: String,
+        toast: (String, String),
+        /// It stays as long as a warning.
+        #[serde(default)]
+        stays: bool,
     }
 
     #[derive(Deserialize)]
@@ -674,10 +709,9 @@ mod tests {
     #[test]
     fn deletions_say_what_went() {
         for case in fixture().deletions {
-            assert_eq!(
-                deletion_outcome(&case.deleted, case.total, case.error.as_deref()),
-                case.toast
-            );
+            let said = deletion_outcome(&case.deleted, case.total, case.error.as_deref());
+            assert_eq!(said.stays, case.stays, "{}", said.text);
+            assert_eq!((said.text, said.tone), case.toast);
         }
         let one = deletion_words(&["Release".into()]);
         assert_eq!(one.question, "Delete Release?");

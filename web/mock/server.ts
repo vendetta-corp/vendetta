@@ -63,7 +63,7 @@ const ringers = new Map<string, () => void>();
 
 function reset() {
   ringers.clear();
-  windowing.size = 0;
+  Object.assign(windowing, { size: 0, unsent: "" });
   Object.assign(olderDelay, { ms: 0, hold: false, held: [] });
   olderRequests.length = 0;
   Object.assign(historyRetry, { ms: 600, fails: false });
@@ -167,7 +167,7 @@ function handle(ws: any, frame: J) {
     case "press":
       return handlePress(ws, frame);
     case "read":
-      return handleRead(ws, frame);
+      return handleRead(frame);
     case "fetch":
       return handleFetch(ws, frame);
     case "media":
@@ -232,10 +232,8 @@ if (process.env.MOCK_RUN) {
   // A finished turn in "Review open PRs" (t4): in-between work before its final reply, for Reply mode.
   const minute = 60_000;
   const at = Date.now();
-  const work = [
-    add({ topic: "t4", from: "agent", ts: at - 94 * minute, text: "Listing the open PRs first.\n\n⏺ Bash(gh pr list --state open)", format: "progress" }),
-    add({ topic: "t4", from: "agent", ts: at - 93 * minute, text: "Reading the two that touch auth.\n\n⏺ Read(src/auth/lease.rs)\n⏺ Read(src/auth/session.rs)", format: "progress" }),
-  ];
+  add({ topic: "t4", from: "agent", ts: at - 94 * minute, text: "Listing the open PRs first.\n\n⏺ Bash(gh pr list --state open)", format: "progress" });
+  add({ topic: "t4", from: "agent", ts: at - 93 * minute, text: "Reading the two that touch auth.\n\n⏺ Read(src/auth/lease.rs)\n⏺ Read(src/auth/session.rs)", format: "progress" });
   // The final reply comes after the work: it is added again, so its id follows theirs.
   const at4 = messages.findIndex((m) => m.topic === "t4" && String(m.text).includes("reviewed the four"));
   const [reply] = messages.splice(at4, 1);
@@ -251,7 +249,7 @@ if (process.env.MOCK_WORLD) {
   resetProjects(groups.filter((g) => g.name !== "Chats").map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })));
 }
 
-const served = Bun.serve({
+const served = Bun.serve<J>({
   port,
   hostname: "127.0.0.1",
   fetch(request, server) {
@@ -439,7 +437,6 @@ const served = Bun.serve({
     if (url.pathname === "/topics") {
       // More agents in one project, as if started elsewhere.
       const group = url.searchParams.get("group") ?? "g-shop";
-      const name = groups.find((g) => g.id === group)?.name ?? "project";
       for (let i = 0; i < Number(url.searchParams.get("n") ?? 1); i++) {
         const id = "t" + newId();
         topics[id] = { id, title: `Extra agent ${i + 1}`, state: "idle", group, master: false, read: "0", created_ms: Date.now() - i * 1000 };
@@ -653,6 +650,10 @@ const served = Bun.serve({
       olderDelay.ms = Number(url.searchParams.get("delay") ?? 0);
       olderDelay.hold = url.searchParams.has("hold");
       return new Response("windowed");
+    }
+    if (url.pathname === "/unsent") {
+      windowing.unsent = url.searchParams.get("topic") ?? "";
+      return new Response("unsent");
     }
     if (url.pathname === "/older-release") {
       // The held `older` replies go, and the next ones answer as `/window` said, unheld.
