@@ -73,12 +73,17 @@ def mask(path):
                     "-alpha", "off", "-compose", "CopyOpacity", "-composite", "-strip", path], check=True)
 
 
+def quantize(path):
+    """PATH with a palette (pngquant, visually the same): the Mac Simulator's stills run to 600 KB, past
+    the 500 KiB a tracked file may have."""
+    subprocess.run(["pngquant", "--quality", "80-98", "--strip", "--force", "--output", path, path], check=True)
+
+
 def copy(shot, path):
-    """SHOT written to PATH with its corners cut (mask) and quantized (pngquant, visually the same):
-    the Mac Simulator's stills run to 600 KB, past the 500 KiB a tracked file may have."""
+    """SHOT written to PATH with its corners cut (mask) and quantized."""
     shutil.copyfile(shot, path)
     mask(path)
-    subprocess.run(["pngquant", "--quality", "80-98", "--strip", "--force", "--output", path, path], check=True)
+    quantize(path)
 
 
 def still(slug):
@@ -134,6 +139,7 @@ def docs():
             raise SystemExit(f"{path}: no capture at {shot}")
         subprocess.run(["magick", shot, "-resize", f"{width}x", "-strip", os.path.join(REPO, path)], check=True)
         mask(os.path.join(REPO, path))
+        quantize(os.path.join(REPO, path))
         print("published", path)
 
 

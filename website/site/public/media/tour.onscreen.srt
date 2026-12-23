@@ -44,7 +44,7 @@ A webhook starts a run
 
 12
 00:00:57,500 --> 00:01:04,000
-Share a project with someone
+Someone shares a project with you
 
 13
 00:01:04,000 --> 00:01:08,000

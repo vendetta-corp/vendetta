@@ -137,9 +137,10 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
 
 - **Claude** on or off reaches a running project when it is next recreated; the list says
   "Applies when PROJECT restarts". A project without Claude uses its own login
-  (`vendetta sandbox login NAME`). A consumer Claude
-  subscription is for one person: serving another person's Claude from yours is account
-  sharing under Anthropic's terms.
+  (`vendetta sandbox login PROJECT`; for a person's project,
+  `vendetta person NAME sandbox login PROJECT`). A consumer Claude subscription is for one
+  person: serving another person's Claude from yours is account sharing under Anthropic's
+  terms.
 - **Codex**, **Antigravity**, **Git**, **Voice**, skills, and passwords apply at once.
   A sandbox gets Codex's and Antigravity's sockets; the sandbox image runs neither CLI yet.
 - **MCP tools**: `--mcp NAME` for a whole server and `--tool SERVER/TOOL` for one tool
