@@ -50,7 +50,8 @@ describe("snooze and the right column", () => {
   });
 
   it("writes the wait, then changes or the pull request", () => {
-    expect(rowRight(0, 5 * 60_000, { added: 14, removed: 2 })).toEqual({ waited: "5m", git: "+14 −2", pull: null });
+    expect(rowRight(1, 5 * 60_000 + 1, { added: 14, removed: 2 })).toEqual({ waited: "5m", git: "+14 −2", pull: null });
     expect(rowRight(undefined, 1000, { added: 0, removed: 0, pr: { number: 412, state: "merged" } })).toMatchObject({ git: "#412", pull: "merged" });
+    expect(rowRight(0, Date.now(), undefined).waited).toBeNull();
   });
 });

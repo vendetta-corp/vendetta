@@ -79,7 +79,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
     vendetta_protocol_rt::private_state_directory(&directory)?;
     match command {
         AppCommand::Pair { json } => {
-            let loaded = plugin::load::<Settings>(config, PLUGIN)?;
+            let loaded = plugin::load(config, PLUGIN, |_: &Settings, _| Ok(()))?;
             let mut app = loaded
                 .settings
                 .context("Configure [plugins.app] before pairing a device")?;

@@ -32,7 +32,7 @@ pub(super) struct Command<'u> {
 pub(super) struct InFlightSend {
     pub(super) update: Incoming,
     pub(super) key: String,
-    agent: Agent,
+    pub(super) agent: Agent,
     images_empty: bool,
     voice_transcript: Option<String>,
     cut: Vec<(&'static str, Option<u32>, u32)>,

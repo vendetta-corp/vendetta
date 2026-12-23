@@ -437,9 +437,11 @@ span.row__delete {
   grid-template-columns: minmax(0, 1fr);
 }
 .project {
+  /* Its name's line, which its buttons stand on; marks with no room beside the name go beneath it. */
+  --project-line: 30px;
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   margin: 14px var(--space-xs) 2px;
   border-radius: var(--radius-control);
 }
@@ -461,7 +463,7 @@ span.row__delete {
   display: grid;
   place-items: center;
   width: calc(var(--glyph) + 18px);
-  height: 30px;
+  height: var(--project-line);
   margin-right: -2px;
   padding: 0;
   border: 0;
@@ -489,12 +491,12 @@ span.row__delete {
 .project__open {
   flex: 1 1 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   min-width: 0;
-  min-height: 30px;
   overflow: hidden;
-  padding: 0 6px 0 0;
+  padding: calc((var(--project-line) - 1lh) / 2) 6px calc((var(--project-line) - 1lh) / 2) 0;
   border: 0;
   background: none;
   color: var(--ink);
@@ -504,8 +506,16 @@ span.row__delete {
   text-align: left;
   cursor: pointer;
 }
+/* As on the iPhone: its marks share its line while 120 pixels of a long name still show, else go beneath it, whole. */
+.project__title {
+  flex: 1 1 120px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: max-content;
+}
 .project__name {
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -515,12 +525,11 @@ span.row__delete {
   flex: none;
   color: var(--ink-3);
 }
-/* What stands beside the name gives way before it does. */
-.project__open > :is(.file-need, .project__sandbox, .project__shared) {
-  flex: 0 10000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.project__marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
 }
 .state-counts {
   flex: none;
@@ -557,6 +566,7 @@ span.row__delete {
   justify-content: flex-end;
   min-width: 0;
   height: 24px;
+  margin-top: calc((var(--project-line) - 24px) / 2);
   overflow: hidden;
 }
 /* The first link folds away too where it does not fit whole. */
@@ -587,6 +597,7 @@ span.row__delete {
   flex: none;
   width: 24px;
   height: 24px;
+  margin-top: calc((var(--project-line) - 24px) / 2);
   color: var(--ink-3);
 }
 :root.js .project__more {
@@ -717,13 +728,11 @@ span.row__delete {
   --line-gap: 2px;
 }
 @media (min-width: 641px) {
-  .sidebar--rows-compact :is(.project__open, .project__fold) {
-    min-height: 26px;
-    height: 26px;
+  .sidebar--rows-compact .project {
+    --project-line: 26px;
   }
-  .sidebar--rows-large :is(.project__open, .project__fold) {
-    min-height: 34px;
-    height: 34px;
+  .sidebar--rows-large .project {
+    --project-line: 34px;
   }
 }
 @media (pointer: coarse) {
@@ -802,10 +811,8 @@ span.row__delete {
   .group:first-child > .project {
     margin: 14px var(--space-xs) 2px;
   }
-  .project__fold,
-  .project__open {
-    min-height: 40px;
-    height: 40px;
+  .project {
+    --project-line: 40px;
   }
   .project__fold::after {
     inset: -2px -4px;

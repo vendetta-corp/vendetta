@@ -36,7 +36,7 @@ pub fn create(
     crate::disk::check_name(name)?;
     let lock = budget.lock(layout)?;
     let path = layout.volume(name);
-    if path.exists() {
+    if path.try_exists()? {
         return Ok(());
     }
     budget.check(&lock, layout, 1 << 20)?;
@@ -60,7 +60,11 @@ pub fn create(
 /// Its labels, `None` when there is no such volume.
 pub fn labels(layout: &Layout, name: &str) -> Result<Option<BTreeMap<String, String>>> {
     crate::disk::check_name(name)?;
-    if !layout.volume(name).exists() {
+    let path = layout.volume(name);
+    if !path
+        .try_exists()
+        .with_context(|| format!("Looking for {}", path.display()))?
+    {
         return Ok(None);
     }
     match std::fs::read(layout.volume_labels(name)) {

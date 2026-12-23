@@ -140,6 +140,8 @@ pub(crate) mod topics;
 mod usage;
 #[path = "../voice.rs"]
 mod voice;
+#[path = "../waiting.rs"]
+mod waiting;
 
 mod personal;
 mod reply_media;
@@ -282,11 +284,32 @@ pub struct Router {
     /// Conversations whose terminal held a message with a dialog only its
     /// screen shows (Codex): looked at each tick until it closes.
     screen_held: HashSet<String>,
+    /// Those of them no card can show, and why: a draft half written in the
+    /// message box, or a screen its harness does not know.
+    uncarded: HashMap<String, vendetta_protocol::InputBlockReason>,
+    /// The message each conversation last tried again after it waited, and how
+    /// often in a row since a terminal refused it that then read as free.
+    retried: HashMap<String, (i64, u32)>,
+    /// When each terminal was last read for its card or for what waits on it.
+    terminal_read: HashMap<String, std::time::Instant>,
+    /// How often that is while nothing waits behind a card, and while a
+    /// message waits that no card can show for.
+    pub(crate) card_every: std::time::Duration,
+    pub(crate) uncarded_every: std::time::Duration,
     /// Conversations with messages waiting on a terminal's dialog that cannot
     /// be checked: since when, `None` once the chat was told of that card.
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long held input waits for an agent nothing lists or proves gone.
+    pub(crate) lost_wait: std::time::Duration,
+    /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
+    outlived: HashSet<String>,
+    /// The conversation of the Master listed last.
+    last_master: Option<String>,
+    /// Since when the new process of each restarted one is missed; none once it
+    /// was waited for in vain.
+    restarts: HashMap<String, Option<Instant>>,
     /// Dialogs no card can show yet, by conversation: their id and when
     /// first seen, looked at each tick until drawn or told.
     young_dialogs: HashMap<String, (String, std::time::Instant)>,
@@ -509,8 +532,17 @@ impl Router {
             dialogs: HashMap::new(),
             left_dialogs: HashMap::new(),
             screen_held: HashSet::new(),
+            uncarded: HashMap::new(),
+            retried: HashMap::new(),
+            terminal_read: HashMap::new(),
+            card_every: std::time::Duration::from_secs(5),
+            uncarded_every: std::time::Duration::from_secs(1),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            lost_wait: waiting::LOST_WAIT,
+            outlived: HashSet::new(),
+            last_master: None,
+            restarts: HashMap::new(),
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
             absent: HashMap::new(),

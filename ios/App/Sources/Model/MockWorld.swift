@@ -236,7 +236,7 @@ extension MockSocket {
 
     /// A reference link to a conversation, or to one reply in it.
     static func link(_ conversation: String, reply: String? = nil) -> String {
-        "vendetta://conversation/\(VendettaKit.conversationHash(key: conversation))" + (reply.map { "/reply/\($0)" } ?? "")
+        "vendetta://conversation/\(hash(conversation))" + (reply.map { "/reply/\($0)" } ?? "")
     }
 
     /// Fixed for the app's run, so every snapshot names the same messages.

@@ -250,7 +250,9 @@ impl Control {
         // or reading past any dismissible prompt blocker (agy's survey);
         // read-only callers ignore blockers that `clear_key` can dismiss
         // without pressing keys.
-        let blocker = if !native && let Some(lock) = typing_lock {
+        let blocker = if self.goes_to_server(&agent, pane.as_ref(), command) {
+            Ok(None)
+        } else if !native && let Some(lock) = typing_lock {
             if let Some(pane) = &pane {
                 vendetta_agents::agents::screen_input::ensure_pane_lock(lock, pane)
                     .map_err(|_| InputBlockReason::Busy)?;
@@ -268,13 +270,9 @@ impl Control {
             {
                 return Err(InputBlockReason::Busy);
             }
-            vendetta_agents::agents::dialogs::settled_blocker(
-                &agent,
-                pane.as_ref(),
-                &*self.terminals,
-            )
+            vendetta_agents::agents::dialogs::settled_hold(&agent, pane.as_ref(), &*self.terminals)
         } else if !native {
-            vendetta_agents::agents::dialogs::settled_undismissible_blocker(
+            vendetta_agents::agents::dialogs::settled_undismissible_hold(
                 &agent,
                 pane.as_ref(),
                 &*self.terminals,
@@ -289,8 +287,8 @@ impl Control {
         if has_mod || !native {
             newly_unread(agent.pid, &start, None);
         }
-        if blocker.is_some() {
-            return Err(InputBlockReason::TerminalPrompt);
+        if let Some(held) = blocker {
+            return Err(held);
         }
         let target = match &pane {
             _ if native => None,
@@ -308,6 +306,20 @@ impl Control {
             return Err(InputBlockReason::QuestionPending);
         }
         Ok(target)
+    }
+
+    /// Whether a message goes past what holds `agent`'s terminal, to the server
+    /// that runs its conversation; a `command` is always typed.
+    fn goes_to_server(&self, agent: &Agent, pane: Option<&Pane>, command: bool) -> bool {
+        let provider = agent.provider.as_str();
+        let held = || vendetta_agents::agents::dialogs::held(agent, pane, &*self.terminals);
+        !command
+            && vendetta_agents::agents::harness::capabilities(provider).terminal_holds
+            && !matches!(held(), Ok(None))
+            && matches!(
+                discovery::still_shows(provider, agent.pid, &*self.terminals, &agent.session_id),
+                Some(discovery::Runs::Shared { .. })
+            )
     }
 
     pub(super) fn shutdown_target(
@@ -342,7 +354,7 @@ impl Control {
         id: &str,
         guard_state: bool,
     ) -> Result<vendetta_protocol::rpc::agents::Closed> {
-        use vendetta_protocol::rpc::agents::Closed;
+        use vendetta_protocol::rpc::agents::{Closed, EndedBy};
         let closed = |terminated: bool| Closed {
             id: id.to_owned(),
             terminated,
@@ -386,9 +398,12 @@ impl Control {
         // Its conversation's work ends with it; not stopped after all, it is not stopping.
         let terminate = || {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
-            process
-                .terminate()
-                .inspect_err(|_| stopping::forget(&key))?;
+            let before = stopping::ended(&key);
+            stopping::set_ended(&key, Some(EndedBy::Stopped));
+            process.terminate().inspect_err(|_| {
+                stopping::forget(&key);
+                stopping::set_ended(&key, before);
+            })?;
             anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
         };
         // A declared agent the owner stops is paused; nobody else stops one.

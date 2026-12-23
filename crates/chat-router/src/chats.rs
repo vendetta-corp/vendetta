@@ -201,9 +201,17 @@ fn standing(
 
 impl Router {
     /// Tells the transport its bound chats after any change: live agents'
-    /// flags from `agents`, exited ones' from history. A failed history read
-    /// changes nothing this time.
+    /// flags from `agents`, exited ones' from history. A failed history read,
+    /// or a relay that does not say which worker it is, changes nothing this time.
     pub(super) fn sync_chats(&mut self, agents: &[Agent]) {
+        if self.fleet_id.is_none()
+            && (0..self.state.topics.len()).any(|index| {
+                let topic = &self.state.topics[index];
+                bound(topic) && listing(agents, topic).is_none() && self.elsewhere(index)
+            })
+        {
+            return;
+        }
         let exited = if self
             .state
             .topics
@@ -342,8 +350,11 @@ impl Router {
             .state
             .topics
             .iter()
-            .filter(|topic| bound(topic) && listing(agents, topic).is_none())
-            .map(|topic| (topic.conversation_key.clone(), topic.process_key.clone()))
+            .enumerate()
+            .filter(|(index, topic)| {
+                bound(topic) && listing(agents, topic).is_none() && !self.elsewhere(*index)
+            })
+            .map(|(_, topic)| (topic.conversation_key.clone(), topic.process_key.clone()))
             .filter(|(key, _)| {
                 !listed.contains_key(key)
                     && vendetta_protocol::worker_identity(key).is_none()
@@ -390,7 +401,8 @@ impl Router {
     /// Why a conversation its history no longer resumes can't continue, said
     /// plainly: what the person can do from here.
     pub(super) fn ended_sentence(&self, process_key: &str) -> &'static str {
-        match self.control.process_gone(process_key) {
+        let gone = self.control.process_gone(process_key);
+        match (gone.gone, gone.project_removed) {
             (true, true) => {
                 "This conversation's project was removed; delete it or start a new chat"
             }

@@ -184,6 +184,7 @@ mod tests {
             cursor_x: 0,
             cursor_y: 0,
             cursor_visible: true,
+            title: None,
         }
     }
 

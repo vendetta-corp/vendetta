@@ -50,11 +50,11 @@ changed (ios/scripts/isim-impact.py), or the build alone; `--all` runs all. A te
 paths in the map is run by hand and never selected. `--run` runs the `before` commands one
 by one and each test as soon as its own are built, several at once (`--jobs`, default
 VENDETTA_INTEGRATION_SLOTS or 6; tests/slot caps how many run across checkouts and runs a map
-entry with `exclusive = true` alone; one whose `exclusive = "NAME"` another of its checks holds
+entry with `exclusive = true` alone among its kind: web, iOS, the others; one whose `exclusive = "NAME"` another of its checks holds
 waits for it here, leaving its place to one that can run), the longest expected first by the timings file; the
 cargo checks wait for every build. A test's output prints when it ends. It goes on past
 failures, and stops a check running past its time limit (its entry's `timeout = SECONDS`, else three
-times its usual time and at least 30 minutes), which fails; then it runs each failed check once more, alone (its entry's
+times its usual time and at least 30 minutes), which fails; then it runs each failed check once more, alone among its kind (its entry's
 `rerun` command instead when it has one: the tests that failed, not the whole suite again; a gate whose tests
 are over their time budget not at all, as it measured them again itself): one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
@@ -466,8 +466,8 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
     asked = time.time()
     # tests/slot marks the check with it, and ends what the check leaves before its slot is free.
     token = uuid.uuid4().hex
-    timed_out, told, ending = False, 0, None
-    process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, 'VENDETTA_SLOT_TOKEN': token, 'PYTHONUNBUFFERED': '1'}, start_new_session=True,
+    timed_out, killed, told, ending, waits = False, False, 0, None, ''
+    process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, 'VENDETTA_SLOT_TOKEN': token, 'VENDETTA_SLOT_SAYS': str(started), 'PYTHONUNBUFFERED': '1'}, start_new_session=True,
                                **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
     began, own_seconds = asked, None
     try:
@@ -477,8 +477,18 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
                 break
             except subprocess.TimeoutExpired:
                 now = time.time()
-                with contextlib.suppress(OSError, ValueError):
-                    if timeout and ending is None and now - float(started.read_text()) > timeout:
+                # What tests/slot waits for, until the command writes when it started.
+                with contextlib.suppress(OSError):
+                    says = started.read_text()
+                    try:
+                        late = timeout and ending is None and now - float(says) > timeout
+                    except ValueError:
+                        late = False
+                        if says not in ('', waits):
+                            with PRINTING:
+                                print(f'(waiting for {says}: {command})', flush=True)
+                            waits = says
+                    if late:
                         relay.send(process, signal.SIGTERM)
                         timed_out, ending = True, now
                 if told < (told := relay.pass_on(process, told)):
@@ -486,6 +496,17 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
                 # tests/slot ends what it leaves.
                 if ending and now - ending > ENDING:
                     relay.send(process, signal.SIGKILL)
+                    killed = True
+        # What a stopped check said as well, before this process ends of the signal.
+        with PRINTING:
+            if capture:
+                print(f'\n$ {command}', flush=True)
+                sys.stdout.buffer.write(output)
+            if timed_out:
+                print(f'(stopped {command!r}: still running after {timeout:.0f} s, its time limit)')
+            if killed:
+                print(f'(killed {command!r}: still running {ENDING:.0f} s after it was told to end)')
+            sys.stdout.flush()
         relay.stop_if_heard()
         with contextlib.suppress(OSError, ValueError):
             began = float(started.read_text())
@@ -497,13 +518,6 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
             shutil.rmtree(folder, ignore_errors=True)
     code = TIMED_OUT if timed_out else process.returncode
     ended = time.time()
-    if capture:
-        with PRINTING:
-            print(f'\n$ {command}', flush=True)
-            sys.stdout.buffer.write(output)
-            sys.stdout.flush()
-    if timed_out:
-        print(f'(stopped {command!r}: still running after {timeout:.0f} s, its time limit)', flush=True)
     timing = {'command': command, 'seconds': ended - began, 'waited': max(0.0, began - asked),
               'code': code, 'load': os.getloadavg()[0]}
     if own_seconds is not None:
@@ -779,7 +793,7 @@ def gate(before):
             if isinstance(entry.get('exclusive'), str):
                 print(f'      exclusive: one at a time with other {entry["exclusive"]} checks')
             elif entry.get('exclusive'):
-                print('      exclusive: runs alone')
+                print('      exclusive: runs alone among its kind (web, iOS, the others)')
             if entry.get('dirs') == 'real':
                 print('      dirs: the real XDG folders, for rootless Podman')
             if entry.get('note'):

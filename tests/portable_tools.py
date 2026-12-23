@@ -2,10 +2,9 @@
 """The test tooling's paths for hosts without /proc, systemd and util-linux (macOS), forced on Linux:
 VENDETTA_PORTABLE=1 and a PATH without flock, nproc, md5sum, bwrap, systemd-run and systemctl.
 
-tests/fixtures/portable/flock stands in for flock(1): an exclusive or shared lock on an open file
-descriptor, which its holder keeps. tests/slot finds the cores without nproc, runs bare with that flock,
-and lets a new integration test in on the load average. The reaper (tests/fixtures/reaper.py)
-finds a check's leftovers and an orphaned fixture tmux server through ps.
+tests/slot finds the cores without nproc, runs bare, and lets a new integration test in on the load
+average. The reaper (tests/fixtures/reaper.py) finds a check's leftovers and an orphaned fixture tmux
+server through ps.
 
 Run: python3 tests/portable_tools.py
 """
@@ -19,7 +18,6 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FLOCK = ROOT / 'tests/fixtures/portable/flock'
 MISSING = {'flock', 'nproc', 'md5sum', 'bwrap', 'systemd-run', 'systemctl'}
 
 
@@ -47,33 +45,14 @@ def portable_env(path, locks):
     return env
 
 
-def flock(*args, on):
-    """The stand-in's exit code for `args`, the open file `on` its last."""
-    return subprocess.run([str(FLOCK), *args, str(on.fileno())], pass_fds=(on.fileno(),), timeout=30).returncode
-
-
-def check_flock(temp):
-    with open(temp / 'lock', 'a') as other:
-        with open(temp / 'lock', 'a') as held:
-            # The lock is the open file's: it stays once the flock that took it has exited.
-            assert flock(on=held) == 0
-            assert flock('-n', on=other) == 1 and flock('-n', '-s', on=other) == 1
-            assert flock('-s', on=held) == 0
-            assert flock('-n', '-s', on=other) == 0 and flock('-n', on=other) == 1
-        assert flock('-n', on=other) == 0
-    print('PASS the flock stand-in: exclusive and shared, -n, held until the file closes')
-
-
 def check_slot(temp, path):
     env = portable_env(path, temp / 'locks')
     cores = subprocess.run(['getconf', '_NPROCESSORS_ONLN'], capture_output=True, text=True).stdout.strip()
-    done = subprocess.run([str(ROOT / 'tests/slot'), 'sh', '-c', 'echo "$VENDETTA_CORES $CARGO_BUILD_JOBS"; command -v flock'],
+    done = subprocess.run([str(ROOT / 'tests/slot'), 'sh', '-c', 'echo "$VENDETTA_CORES $CARGO_BUILD_JOBS"'],
                           cwd=temp, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
-    counted, jobs, found = done.stdout.split()
+    counted, jobs = done.stdout.split()
     assert counted == cores and int(jobs) == max(int(cores) // 8, 1), done.stdout
-    assert found == str(FLOCK), found
-    # The build slots are the stand-in's locks: with both held, a third waits for one.
     assert {path.name for path in (temp / 'locks').iterdir()} >= {'slot1'}, list((temp / 'locks').iterdir())
     done = subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c',
                            'import os; print(os.environ["XDG_RUNTIME_DIR"])'],
@@ -149,7 +128,6 @@ def main():
     with tempfile.TemporaryDirectory(prefix='vt-port-') as temp:
         temp = Path(temp)
         path = stub_path(temp / 'bin')
-        check_flock(temp)
         check_slot(temp, path)
         check_reaper(temp, path)
     return 0

@@ -1,0 +1,507 @@
+//! What waits in a chat for an agent (behind a dialog, a resume, a voice note
+//! or a send) once that agent's process stops: dropped by a Stop from
+//! anywhere, carried over a restart, and otherwise said not to have gone.
+
+use super::*;
+use vendetta_protocol::rpc::agents::EndedBy;
+
+/// How long input waits for an agent that left the listing without proof of
+/// its exit, or for a restarted one's new process.
+pub(super) const LOST_WAIT: Duration = Duration::from_secs(120);
+
+/// What becomes of the input held for a process that no longer takes it.
+enum Lost {
+    /// It may be back: ask again.
+    Wait,
+    /// Its conversation runs in this new process, which takes it.
+    Moved(String),
+    /// It goes as if it came now, which restores the conversation.
+    Send,
+    /// It is dropped, for this reason.
+    Drop(&'static str),
+}
+
+/// Whether a Stop or restart is ending `agent` now. One that did not in the
+/// time an uncertain operation may block a chat is given up: it runs on, takes
+/// messages, and may be stopped again.
+pub(super) fn stopping(agent: &Agent) -> bool {
+    agent.stopping_ms.is_some() && !outlived_stop(agent)
+}
+
+fn outlived_stop(agent: &Agent) -> bool {
+    let most = i64::try_from(fence_expiry::FENCE_TIMEOUT.as_millis()).unwrap_or(i64::MAX);
+    agent
+        .stopping_ms
+        .is_some_and(|since| vendetta_protocol::now_ms_i64().saturating_sub(since) >= most)
+}
+
+impl Router {
+    /// Whether a Stop ended `process`, or is ending it now. One that outlived
+    /// its stop is not being ended, also while a listing misses it.
+    pub(super) fn stopped(&mut self, process: &str) -> bool {
+        let gone = self.control.process_gone(process);
+        gone.ended == Some(EndedBy::Stopped)
+            && (gone.gone
+                || !(self.outlived.contains(process)
+                    || self.discover().is_ok_and(|agents| {
+                        agents
+                            .iter()
+                            .any(|agent| agent.process_key == process && outlived_stop(agent))
+                    })))
+    }
+
+    /// Whether a restart is bringing the conversation of topic `index` back: its
+    /// process is no longer listed, and the new one not yet. Resuming it here
+    /// would compete. Not one looked for in vain for `lost_wait`.
+    pub(super) fn restarting(&mut self, index: usize) -> bool {
+        let topic = &self.state.topics[index];
+        let (key, process) = (topic.conversation_key.clone(), topic.process_key.clone());
+        if self.control.process_gone(&process).ended != Some(EndedBy::Restarted)
+            || self
+                .discover()
+                .is_ok_and(|agents| agents.iter().any(|agent| agent.conversation_key == key))
+        {
+            return false;
+        }
+        let since = self
+            .restarts
+            .entry(process)
+            .or_insert_with(|| Some(Instant::now()));
+        since.is_some_and(|since| since.elapsed() < self.lost_wait)
+    }
+
+    /// Whether a restart ended `process`, also one that did not resume it.
+    pub(super) fn ended_by_restart(&mut self, process: &str) -> bool {
+        self.control
+            .process_gone(process)
+            .ended
+            .is_some_and(EndedBy::restart)
+    }
+
+    /// Whether a chat bound to the conversation and process `before` is bound to
+    /// `now` only since a restart replaced that process.
+    pub(super) fn replaced_by_restart(
+        &mut self,
+        before: &Option<(String, String)>,
+        now: &Option<(String, String)>,
+    ) -> bool {
+        matches!((before, now), (Some((key, process)), Some((same, _)))
+            if key == same && self.ended_by_restart(process))
+    }
+
+    /// An album bound to a process that a restart replaced since, bound to the
+    /// new one instead; none for any other input, or before that one is listed.
+    pub(super) fn over_restart(&mut self, update: &Incoming) -> Option<Incoming> {
+        let (key, process) = update.album_target.as_ref()?;
+        if !self.ended_by_restart(process) {
+            return None;
+        }
+        let agents = self.discover().ok()?;
+        let agent = agents.iter().find(|agent| agent.conversation_key == *key)?;
+        if agent.process_key == *process || !unique(&agents, agent) {
+            return None;
+        }
+        let index = self.state.topics.iter().position(|topic| {
+            topic.conversation_key == *key && !topic.deleted && !topic.superseded
+        })?;
+        self.follow(index, agent).ok()?;
+        let mut update = update.clone();
+        update.album_target = Some((agent.conversation_key.clone(), agent.process_key.clone()));
+        Some(update)
+    }
+
+    /// Whether an earlier message to this chat is still being sent, for later
+    /// ones to wait behind. One to an agent stopped since holds nothing back:
+    /// what comes after the stop is not for that agent.
+    pub(super) fn sending_ahead(&mut self, destination: &Destination) -> Result<Option<usize>> {
+        for index in 0..self.sending.len() {
+            let send = &self.sending[index];
+            if send.update.destination != *destination {
+                continue;
+            }
+            let (key, sequence) = (send.key.clone(), send.update.sequence);
+            let process = send.agent.process_key.clone();
+            if !self.stopped(&process) {
+                return Ok(Some(index));
+            }
+            // As this chat's own /stop does: its message still says how it went.
+            for topic in &mut self.state.topics {
+                if topic.conversation_key == key
+                    && matches!(topic.pending, Some(Pending::Input { sequence: sent }) if sent == sequence)
+                {
+                    topic.pending = None;
+                }
+            }
+            self.save()?;
+        }
+        Ok(None)
+    }
+
+    /// Every process input waits for in the conversation `key`, but not for
+    /// input that already waits for its exit.
+    fn waited_processes(&self, key: &str) -> Vec<String> {
+        let held = self
+            .held_prompts
+            .get(key)
+            .filter(|held| !held.after_exit)
+            .map(|held| held.process_key.clone());
+        let spoken = self
+            .spoken
+            .iter()
+            .filter(|send| send.key == key)
+            .map(|send| send.agent.1.clone());
+        let sending = self
+            .sending
+            .iter()
+            .filter(|send| send.key == key && !send.held.is_empty())
+            .map(|send| send.agent.process_key.clone());
+        held.into_iter().chain(spoken).chain(sending).collect()
+    }
+
+    /// Drops all that waits in the conversation `key`, unsent, for a stop or
+    /// deletion of its agent: also a voice note being transcribed. What the
+    /// chat says of it, when anything waited. A send under way is not taken
+    /// back; its receipt says how it went.
+    pub(super) fn drop_waiting(&mut self, key: &str) -> Result<Option<String>> {
+        let mut dropped: Vec<Incoming> = Vec::new();
+        let mut index = 0;
+        while index < self.spoken.len() {
+            if self.spoken[index].key != key {
+                index += 1;
+                continue;
+            }
+            // Its transcription ends with it.
+            let send = self.spoken.remove(index);
+            if send.job.is_some() {
+                self.state.spoken.retain(|receipt| {
+                    receipt.destination != send.update.destination
+                        || receipt.sequence != send.update.sequence
+                });
+                dropped.push(send.update);
+            }
+            dropped.extend(send.held);
+        }
+        for send in self.sending.iter_mut().filter(|send| send.key == key) {
+            dropped.extend(send.held.drain(..));
+        }
+        if let Some(held) = self.held_prompts.remove(key) {
+            dropped.extend(held.updates);
+        }
+        self.dropped(key, &dropped)
+    }
+
+    /// Drops what waited for the agent of the conversation `key` if a Stop
+    /// ended it, from any chat or app, and says so.
+    pub(super) fn end_waiting(&mut self, key: &str) -> Result<()> {
+        let stopped = self
+            .waited_processes(key)
+            .iter()
+            .any(|process| self.stopped(process));
+        if !stopped {
+            return Ok(());
+        }
+        let destination = self.waiting_destination(key);
+        if let (Some(dropped), Some(destination)) = (self.drop_waiting(key)?, destination) {
+            self.notice_unless_deleted(&destination, &format!("The agent was stopped. {dropped}"))?;
+        }
+        Ok(())
+    }
+
+    /// The conversation that input of the chat `destination` waits in.
+    pub(super) fn waiting_at(&self, destination: &Destination) -> Option<String> {
+        let at = |update: &Incoming| update.destination == *destination;
+        let held = self
+            .held_prompts
+            .iter()
+            .find(|(_, held)| !held.after_exit && held.updates.iter().any(at))
+            .map(|(key, _)| key);
+        let spoken = self.spoken.iter().find(|send| at(&send.update));
+        let sending = self.sending.iter().find(|send| at(&send.update));
+        held.or(spoken.map(|send| &send.key))
+            .or(sending.map(|send| &send.key))
+            .cloned()
+    }
+
+    fn waiting_destination(&self, key: &str) -> Option<Destination> {
+        let held = self
+            .held_prompts
+            .get(key)
+            .and_then(|held| held.updates.front());
+        let spoken = self.spoken.iter().find(|send| send.key == key);
+        let sending = self.sending.iter().find(|send| send.key == key);
+        held.or(spoken.map(|send| &send.update))
+            .or(sending.map(|send| &send.update))
+            .map(|update| update.destination.clone())
+    }
+
+    fn notice_unless_deleted(&mut self, destination: &Destination, text: &str) -> Result<()> {
+        let deleted = self
+            .state
+            .topics
+            .iter()
+            .any(|topic| topic.deleted && topic.destination.as_ref() == Some(destination));
+        if deleted {
+            return Ok(());
+        }
+        self.notice(destination, text)
+    }
+
+    /// [`Self::end_waiting`] wherever the process waited for is being stopped
+    /// or is no longer listed: before a tick's input, which then goes on.
+    pub(super) fn settle_stops(&mut self, agents: &[Agent]) -> Result<()> {
+        let mut keys: Vec<String> = self.held_prompts.keys().cloned().collect();
+        keys.extend(self.spoken.iter().map(|send| send.key.clone()));
+        keys.extend(self.sending.iter().map(|send| send.key.clone()));
+        keys.sort();
+        keys.dedup();
+        let waited: Vec<String> = keys
+            .iter()
+            .flat_map(|key| self.waited_processes(key))
+            .collect();
+        self.outlived.retain(|process| waited.contains(process));
+        for agent in agents.iter().filter(|agent| outlived_stop(agent)) {
+            self.outlived.insert(agent.process_key.clone());
+        }
+        let mut result = Ok(());
+        for key in keys {
+            let runs = self.waited_processes(&key).iter().all(|process| {
+                agents
+                    .iter()
+                    .any(|agent| agent.process_key == *process && !stopping(agent))
+            });
+            if !runs {
+                result = result.and(self.end_waiting(&key));
+            }
+        }
+        result
+    }
+
+    /// Input for an agent that a Stop or restart from elsewhere is ending: what
+    /// `restores` its conversation waits for the exit, as after this chat's own
+    /// `/stop`; anything else is refused, with why.
+    pub(super) fn input_while_stopping(
+        &mut self,
+        update: &Incoming,
+        agent: &Agent,
+        restores: std::result::Result<(), &str>,
+    ) -> Result<()> {
+        if let Err(why) = restores {
+            return self.rejected_input(
+                update,
+                Refusal::Stopping,
+                &format!("The agent is still stopping. {why}"),
+            );
+        }
+        self.hold_for_exit(update, &agent.conversation_key, &agent.process_key)
+    }
+
+    /// Holds a message until `process` has exited: then it restores the
+    /// conversation.
+    pub(super) fn hold_for_exit(
+        &mut self,
+        update: &Incoming,
+        key: &str,
+        process: &str,
+    ) -> Result<()> {
+        if !self.hold_input(update, key, process, "16 messages already wait for the agent to exit. This one was not sent or held; send it again once the agent has exited.")? {
+            return Ok(());
+        }
+        if let Some(held) = self.held_prompts.get_mut(key) {
+            held.after_exit = true;
+        }
+        if !self.show_held(update)? {
+            self.notice(
+                &update.destination,
+                "Held: it goes to the agent once it has exited and its conversation is restored.",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Whether both name one process, each as some worker's relay lists it.
+    pub(super) fn same_process(&self, one: &str, other: &str) -> bool {
+        let relay = self.fleet_id.as_deref();
+        topics::fleet_form(one, relay) == topics::fleet_form(other, relay)
+    }
+
+    /// What becomes of the input held in the conversation `key`, whose process
+    /// is not the one agent `listed` there; `alone`, one agent runs it.
+    fn lost(&mut self, key: &str, listed: Option<&Agent>, alone: bool) -> Lost {
+        let held = &self.held_prompts[key];
+        let (process, after_exit) = (held.process_key.clone(), held.after_exit);
+        let gone = self.control.process_gone(&process);
+        if !after_exit && self.stopped(&process) {
+            return Lost::Drop("The agent was stopped.");
+        }
+        let restarted = gone.ended == Some(EndedBy::Restarted);
+        let carried = after_exit || gone.ended.is_some_and(EndedBy::restart);
+        let replaced = listed.filter(|agent| agent.process_key != process);
+        if let Some(agent) = replaced.filter(|_| alone) {
+            return if carried {
+                Lost::Moved(agent.process_key.clone())
+            } else {
+                Lost::Drop(
+                    "The agent that this waited for has exited, and another now runs its conversation.",
+                )
+            };
+        }
+        // A restart resumes the conversation itself: a second resume would compete.
+        if gone.gone && listed.is_none() && !restarted {
+            return if carried {
+                Lost::Send
+            } else {
+                Lost::Drop("The agent exited before what waited here could go.")
+            };
+        }
+        let held = self.held_prompts.get_mut(key).unwrap();
+        if held.lost.get_or_insert_with(Instant::now).elapsed() < self.lost_wait {
+            Lost::Wait
+        } else if gone.gone {
+            Lost::Send
+        } else if listed.is_some() {
+            Lost::Drop("More than one agent runs this conversation.")
+        } else {
+            Lost::Drop("The agent can no longer be found.")
+        }
+    }
+
+    /// Settles the input held in the conversation `key` for a process that no
+    /// longer takes it. True when a new process takes it from here.
+    pub(super) fn settle_lost(
+        &mut self,
+        key: &str,
+        listed: Option<&Agent>,
+        alone: bool,
+    ) -> Result<bool> {
+        let index =
+            self.state.topics.iter().position(|topic| {
+                topic.conversation_key == key && !topic.deleted && !topic.superseded
+            });
+        let destination = self.waiting_destination(key);
+        let bound = index.filter(|index| self.state.topics[*index].destination == destination);
+        let Some(index) = bound else {
+            // Its chat was deleted, or is another conversation's now.
+            let dropped = self.drop_waiting(key)?;
+            if let (Some(dropped), Some(destination)) = (dropped, destination) {
+                self.notice_unless_deleted(
+                    &destination,
+                    &format!(
+                        "This chat no longer shows the conversation your input was for. {dropped}"
+                    ),
+                )?;
+            }
+            return Ok(false);
+        };
+        // What this relay says of its process may be of another worker's.
+        if listed.is_none() && self.elsewhere(index) {
+            return Ok(false);
+        }
+        // The same process, listed from another worker's side now.
+        if let Some(agent) = listed.filter(|_| alone)
+            && self.same_process(&agent.process_key, &self.held_prompts[key].process_key)
+        {
+            let process = agent.process_key.clone();
+            self.held_prompts.get_mut(key).unwrap().process_key = process;
+            return Ok(true);
+        }
+        match self.lost(key, listed, alone) {
+            Lost::Wait => Ok(false),
+            Lost::Moved(process) => {
+                let held = self.held_prompts.get_mut(key).unwrap();
+                held.process_key = process;
+                held.after_exit = false;
+                held.lost = None;
+                Ok(true)
+            }
+            Lost::Send => {
+                // Not waited for again.
+                let topics = &self.state.topics;
+                self.restarts
+                    .retain(|process, _| topics.iter().any(|topic| topic.process_key == *process));
+                self.restarts
+                    .insert(topics[index].process_key.clone(), None);
+                self.unblock_resume(index);
+                self.save()?;
+                // The chat takes no input while its last answer may or may not have come.
+                if matches!(
+                    self.state.topics[index].pending,
+                    Some(Pending::Reply { .. })
+                ) {
+                    self.held_prompts.get_mut(key).unwrap().behind_last_answer = true;
+                } else {
+                    self.send_held(index)?;
+                }
+                Ok(false)
+            }
+            Lost::Drop(why) => {
+                let destination = destination.context("Empty held prompt queue")?;
+                if let Some(dropped) = self.drop_waiting(key)? {
+                    self.notice(
+                        &destination,
+                        &format!("{why} {dropped} Send again what should still go."),
+                    )?;
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    /// The resumed process that topic `index` waits for takes nothing more: its
+    /// first prompt, held here, was never submitted, so nothing is uncertain.
+    fn unblock_resume(&mut self, index: usize) {
+        let topic = &mut self.state.topics[index];
+        if matches!(topic.pending, Some(Pending::Resume { .. })) {
+            topic.pending = None;
+        }
+    }
+
+    /// Whether topic `index` waits for a resumed agent whose first prompt is
+    /// held here, so it was never submitted.
+    pub(super) fn resume_held(&self, index: usize) -> bool {
+        let topic = &self.state.topics[index];
+        let Some(Pending::Resume { sequence, .. }) = topic.pending else {
+            return false;
+        };
+        self.held_prompts
+            .get(&topic.conversation_key)
+            .is_some_and(|held| {
+                held.updates
+                    .iter()
+                    .any(|update| update.sequence == sequence)
+            })
+    }
+
+    /// The dropped inputs' records go, and each message shows it was cancelled:
+    /// what the chat says of them.
+    pub(super) fn dropped(&mut self, key: &str, dropped: &[Incoming]) -> Result<Option<String>> {
+        if dropped.is_empty() {
+            return Ok(None);
+        }
+        for update in dropped {
+            self.release_held_input(key, update.sequence);
+        }
+        for topic in &mut self.state.topics {
+            // A resume's first prompt that never went leaves nothing uncertain.
+            if topic.conversation_key == key
+                && matches!(topic.pending, Some(Pending::Resume { sequence, .. })
+                    if dropped.iter().any(|update| update.sequence == sequence))
+            {
+                topic.pending = None;
+            }
+        }
+        self.save()?;
+        for update in dropped {
+            if let Some(message) = update.message_id.as_deref() {
+                self.end_held(
+                    &update.destination,
+                    message,
+                    Some(crate::app_wire::Receipt::Cancelled),
+                );
+            }
+        }
+        Ok(Some(match dropped.len() {
+            1 => "The message that waited for the agent was dropped.".to_owned(),
+            count => format!("The {count} messages that waited for the agent were dropped."),
+        }))
+    }
+}

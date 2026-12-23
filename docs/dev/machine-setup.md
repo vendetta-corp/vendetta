@@ -19,7 +19,7 @@ What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md
 ## tests/slot
 
 Slots are `flock`s under `$XDG_RUNTIME_DIR/vendetta-slots` (else `/tmp`), shared by every checkout;
-counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_INTEGRATION_SLOTS`.
+first come, first served; counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_INTEGRATION_SLOTS`.
 
 - Linux with a systemd user manager: it runs under `vendetta_tests.slice` (idle CPU priority, capped
   CPU and memory). A new integration test waits while the slice's CPU pressure is over

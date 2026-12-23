@@ -321,9 +321,9 @@ impl Router {
         }
     }
 
-    /// After a held message was handed over: neither held again nor behind a
-    /// send to its chat still on its way, it is settled, so it waits no longer.
-    /// One on its way, or behind it, settles with its own receipt.
+    /// After a held message was handed over: neither held again, nor on its way
+    /// or behind a send that is, it is settled, so it waits no longer. One on
+    /// its way, or behind it, settles with its own receipt.
     pub(super) fn settle_held(&mut self, key: &str, update: &Incoming) {
         let again = self.held_prompts.get(key).is_some_and(|held| {
             held.updates
@@ -331,8 +331,7 @@ impl Router {
                 .any(|held| held.sequence == update.sequence)
         });
         if !again
-            && !self.sending_pending(&update.destination)
-            && !self.spoken_pending(&update.destination)
+            && !self.in_flight(update.sequence)
             && let Some(message) = update.message_id.as_deref()
         {
             self.end_held(&update.destination, message, None);

@@ -11,7 +11,7 @@ fn album_member(sequence: i64, destination: Destination) -> Incoming {
     update
 }
 
-fn quiet_album(router: &mut Router) {
+pub(super) fn quiet_album(router: &mut Router) {
     for album in &mut router.albums {
         album.last = Instant::now() - crate::router::album::QUIET - Duration::from_secs(1);
     }

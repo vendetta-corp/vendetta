@@ -176,6 +176,22 @@ impl Router {
         Ok(true)
     }
 
+    /// [`Self::release_unconfirmed`] for a send whose fence a stop took: only
+    /// its message and, unless its chat is `deleted`, the chat say it.
+    pub(in super::super) fn settle_unconfirmed(
+        &mut self,
+        update: &Incoming,
+        error: &anyhow::Error,
+        deleted: bool,
+    ) -> Result<()> {
+        delivery_event(DeliveryEvent::Unconfirmed, update, Some(error));
+        self.input_outcome(update, InputOutcome::Rejected)?;
+        if deleted || self.notice_pending(&update.destination) {
+            return Ok(());
+        }
+        self.notice(&update.destination, UNCONFIRMED)
+    }
+
     /// Settles a prompt delivery an earlier update left unconfirmed (a restart
     /// while it was sent): it never holds the chat's next message.
     pub(in super::super) fn release_earlier_input(

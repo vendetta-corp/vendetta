@@ -6,6 +6,7 @@
 
 mod build;
 mod image;
+mod left;
 mod lifecycle;
 mod project;
 #[cfg(test)]
@@ -20,23 +21,26 @@ pub use image::install_as;
 use image::refresh;
 pub use image::{Built, ImageCommand, REVISION, image_current};
 pub(crate) use image::{
-    GUEST_SUFFIX, SOURCES, binary_key, built_file, built_file_for, built_is_current,
-    container_runtime, current_images, host_image, image_runtime, installed_exe, obtain,
-    obtain_for_people,
+    GUEST_SUFFIX, HOST_SUFFIX, SOURCES, binary_key, built_file, built_file_for, built_is_current,
+    container_runtime, current_images, host_image, image_runtime, installed_exe, installed_sources,
+    obtain, obtain_for_people, published,
 };
 #[cfg(test)]
 use image::{
     Target, built_matches, context_files_of, context_hash, pinned_claude, refreshed, sources_of,
     tag_prefix, wait_moved,
 };
+pub(crate) use left::{Left, Loss, left, unfetched_here};
 pub(super) use lifecycle::recreate;
-use lifecycle::{create, finish_box, linked, status, update};
-pub(crate) use lifecycle::{ensure_created, proxies_ready, unfetched_in};
-pub use lifecycle::{fetch, finished, remove, start, unfetched, updating};
 #[cfg(test)]
 use lifecycle::{
-    mount_points_in_volumes, proxied_prefixes, remove_folder, take_down, valid_branch,
+    Held, clone, mount_points_in_volumes, proxied_prefixes, remove_folder, take_down, valid_branch,
 };
+pub(crate) use lifecycle::{Purge, ensure_created, finished, proxies_ready, untouched};
+use lifecycle::{
+    create, finish_box, linked, make_mount_points, remove, status, update, volumes_ready,
+};
+pub use lifecycle::{fetch, start, updating};
 pub use project::ProjectCommand;
 use project::project;
 #[cfg(test)]
@@ -95,7 +99,8 @@ pub enum Command {
         /// Also delete its volumes (login, transcripts, history) and its clone.
         #[arg(long)]
         purge: bool,
-        /// With --purge, even when branches were not fetched.
+        /// With --purge, even when work would be lost: branches not fetched,
+        /// what is not committed or on no branch, or what could not be read.
         #[arg(long, requires = "purge")]
         force: bool,
     },
@@ -352,24 +357,23 @@ impl Sandboxes {
     }
 
     /// Whether `container` runs the image last built: on a host, as the host
-    /// names its copy.
+    /// names its copy. A host that did not say is an error, never "another".
     pub(crate) fn runs_built(
         &self,
         sandbox: &Sandbox,
         container: &super::provisioner::Container,
         built: &Built,
-    ) -> bool {
+    ) -> Result<bool> {
         if !sandbox.remote() {
             // The runtime's socket and its CLI may word one id with or
             // without its digest's name.
             let id = |id: &str| id.trim_start_matches("sha256:").to_owned();
-            return id(&container.image) == id(&built.id);
+            return Ok(id(&container.image) == id(&built.id));
         }
-        self.on(sandbox)
-            .and_then(|runtime| runtime.image_id(&built.tag))
-            .ok()
-            .flatten()
-            .is_some_and(|id| super::ssh_hosts::same_image(&id, &container.image))
+        Ok(self
+            .on(sandbox)?
+            .image_id(&built.tag)?
+            .is_some_and(|id| super::ssh_hosts::same_image(&id, &container.image)))
     }
 
     /// The image new containers run, once it is known to exist.
@@ -385,32 +389,87 @@ impl Sandboxes {
         Ok(built)
     }
 
-    /// Makes and starts its container. Returns whether its Claude is its
-    /// own login: as the admin's resolver says when it is made.
-    fn run(&self, sandbox: &Sandbox) -> Result<bool> {
+    /// What `sandbox`'s container is made of, in place and checked before
+    /// anything of an earlier one goes: its image where it runs, with room
+    /// there for a container, its proxies' folders and instructions, and its
+    /// volumes.
+    fn ready(&self, sandbox: &Sandbox) -> Result<Ready> {
         let images = self.images_for(sandbox)?;
-        let built = images.image()?;
+        let image = images.image()?.tag;
+        if super::is_vm(&sandbox.runtime) {
+            super::container::runs_here(&self.settings, &sandbox.runtime)?;
+        }
         let mut sandbox = sandbox.clone();
         sandbox.own_claude = proxies_ready(&sandbox)?;
         sandbox.write_instructions(&self.settings.instructions)?;
-        let runtime = self.on(&sandbox)?;
-        if sandbox.remote() {
-            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &built.tag)?;
-            super::ssh_hosts::own_volumes(&runtime, &sandbox, &built.tag)?;
-        }
         // A VM's OS disk is its project's size.
-        runtime
-            .with_disk(sandbox.disk.as_deref())
-            .create(super::provisioner::spec(
-                &sandbox,
-                &built.tag,
-                &self.instance,
-            ))?;
+        let runtime = self.on(&sandbox)?.with_disk(sandbox.disk.as_deref());
+        if sandbox.remote() {
+            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &image)?;
+        }
+        runtime.prepare(&image, &sandbox.container)?;
+        volumes_ready(self, &sandbox)?;
+        make_mount_points(self, &sandbox, &image)?;
+        Ok(Ready {
+            sandbox,
+            runtime,
+            image,
+        })
+    }
+
+    /// Makes and starts its container. Returns whether its Claude is its
+    /// own login: as the admin's resolver says when it is made.
+    fn run(&self, ready: Ready) -> Result<bool> {
+        let Ready {
+            sandbox,
+            runtime,
+            image,
+        } = ready;
+        let own = if sandbox.remote() {
+            super::ssh_hosts::own_volumes(&runtime, &sandbox, &image)
+        } else {
+            Ok(())
+        };
+        let made = own.and_then(|()| {
+            runtime.create(super::provisioner::spec(&sandbox, &image, &self.instance))
+        });
+        if let Err(error) = made {
+            // Half made, the next create would find it and start it as it is.
+            let undone = self.owned(&sandbox).and_then(|half| match half {
+                Some(_) => runtime.remove(&sandbox.container, true),
+                None => Ok(()),
+            });
+            return Err(error.context(match undone {
+                Ok(()) => format!(
+                    "{0} has no container now, and what its volumes hold stays: \
+                     vendetta sandbox create {0} makes it",
+                    sandbox.name
+                ),
+                Err(unknown) => format!(
+                    "Whether {0} has a container now is not known ({unknown:#}), and what its \
+                     volumes hold stays: vendetta sandbox start {0} starts it if it has, and \
+                     says what makes it if not",
+                    sandbox.name
+                ),
+            }));
+        }
         if !sandbox.mounts() {
-            finish_box(self, &sandbox)?;
+            finish_box(self, &sandbox).with_context(|| {
+                format!(
+                    "{0} runs, but is not finished: vendetta sandbox start {0} finishes it",
+                    sandbox.name
+                )
+            })?;
         }
         Ok(sandbox.own_claude)
     }
+}
+
+/// What [`Sandboxes::ready`] put in place for [`Sandboxes::run`].
+struct Ready {
+    sandbox: Sandbox,
+    runtime: Runtime,
+    image: String,
 }
 
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
@@ -537,8 +596,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Fetch { name, .. } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "fetched from")?;
-            let fetched = fetch(&context, &sandbox)?;
-            println!("Fetched {fetched} branches into refs/remotes/sandbox/");
+            println!("{}", fetch(&context, &sandbox)?.said());
             Ok(())
         }
         Command::Update {

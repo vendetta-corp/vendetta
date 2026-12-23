@@ -82,8 +82,14 @@ def main():
         bin_dir.mkdir()
         fake = teams.FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks))
         (bin_dir / 'omp').write_text(fake)
+        head, ready, reads = fake.partition('    os.write(1, ')
+        assert ready and reads.endswith('        log.write(data)\n'), 'The fixture reads its terminal another way'
+        # Codex is typed into only where its message box shows.
         (bin_dir / 'codex').write_text(
-            fake.replace('b"omp"', 'b"codex"').replace('provider="omp"', 'provider="codex"'))
+            head.replace('b"omp"', 'b"codex"').replace('provider="omp"', 'provider="codex"')
+            + f'    sys.path.append({str(Path(__file__).parent / "fixtures")!r})\n'
+              '    from codex_screen import Box\n'
+              '    Box().serve(log)\n')
         for name in ('omp', 'codex'):
             (bin_dir / name).chmod(0o755)
         env['PATH'] = str(bin_dir) + os.pathsep + env['PATH']

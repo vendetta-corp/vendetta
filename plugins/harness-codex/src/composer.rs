@@ -1,21 +1,28 @@
-//! What Codex's composer holds, read off its terminal's cells. How 0.179 draws
+//! What has the keys of Codex's terminal, read off its cells: its composer, by
+//! what is in it, or else what `view.rs` makes of the screen. How 0.179 draws
 //! one turns on what it knows of the terminal: between two rules, on a shade,
 //! or on nothing at all. Always its text starts by a `›` at the edge of its
 //! pane, and the cursor shows there while it has the keys; no menu, question or
 //! approval shows the cursor at such a place.
 
 use unicode_width::UnicodeWidthChar;
-use vendetta_harness::native::{Drawn, Typed};
+use vendetta_harness::native::{Drawn, Holds};
 
 /// What stands between a conversation and what is open beside it: the agents
 /// overview, a diff, a side chat.
-const DIVIDER: &str = "\u{2502}";
-const RULE: &str = "\u{2500}";
+pub(crate) const DIVIDER: &str = "\u{2502}";
+pub(crate) const RULE: &str = "\u{2500}";
+/// What marks what has the keys: the composer, the row of a list, a field.
+pub(crate) const MARK: &str = "\u{203a}";
 /// What marks the composer, the second at the highest effort.
-const MARKS: &[&str] = &["\u{203a}", "\u{bb}"];
+const MARKS: &[&str] = &[MARK, "\u{bb}"];
+/// What marks it instead while what is typed there runs in the shell: the
+/// first character of its text.
+const SHELL: &str = "!";
 /// The columns from there to its text.
 const INDENT: usize = 2;
-/// What an empty composer says, dim: no text in it is dim.
+/// What an empty composer says, dim: no text in it is dim. As much of it as
+/// fits.
 const EMPTY: &[&str] = &["Ask Codex to do anything", "Ask a follow-up question"];
 /// What the last line under it says while the transcript is browsed.
 const BROWSING: &str = "Browsing";
@@ -35,6 +42,9 @@ pub(crate) struct Composer {
     /// The cursor is in it, not hidden.
     keyed: bool,
     empty: bool,
+    /// It says something else that is not in it, as one that takes no text does.
+    says: bool,
+    shell: bool,
 }
 
 impl Composer {
@@ -67,10 +77,10 @@ struct Pane {
     right: usize,
 }
 
-struct Screen<'a>(Vec<Vec<Cell<'a>>>);
+pub(crate) struct Screen<'a>(Vec<Vec<Cell<'a>>>);
 
 impl<'a> Screen<'a> {
-    fn of(drawn: &'a Drawn) -> Self {
+    pub(crate) fn of(drawn: &'a Drawn) -> Self {
         let row = |runs: &'a Vec<vendetta_harness::native::Run>| {
             let mut cells: Vec<Cell> = Vec::new();
             for run in runs {
@@ -90,6 +100,17 @@ impl<'a> Screen<'a> {
             cells
         };
         Self(drawn.rows.iter().map(row).collect())
+    }
+
+    /// The text of each cell, by row.
+    pub(crate) fn texts(&self) -> Vec<Vec<&'a str>> {
+        let texts = |row: &Vec<Cell<'a>>| row.iter().map(|cell| cell.text).collect();
+        self.0.iter().map(texts).collect()
+    }
+
+    pub(crate) fn dim(&self, column: usize, row: usize) -> bool {
+        let cell = self.0.get(row).and_then(|row| row.get(column));
+        cell.is_some_and(|cell| cell.dim)
     }
 
     /// The columns of the dividers in `row`.
@@ -123,20 +144,26 @@ impl<'a> Screen<'a> {
         // The overview's divider has a column after it, a side chat's none.
         let edge = usize::from(left > 0 && blank(marked.first()));
         let mark = marked.get(edge)?;
-        if !MARKS.contains(&mark.text) || !blank(marked.get(edge + 1)) {
+        let shell = mark.text == SHELL && cursor.is_some();
+        if !(shell || MARKS.contains(&mark.text)) || !blank(marked.get(edge + 1)) {
             return None;
         }
-        // Over it is its rule or a blank row, and so only the dividers.
-        let over = row.checked_sub(1)?;
-        let right = self.dividers(over).len().checked_sub(left)?;
+        // Over it is its rule or a blank row, and so only the dividers; a low
+        // terminal has no room for that.
+        let beside = row.checked_sub(1).unwrap_or(row);
+        let right = self.dividers(beside).len().checked_sub(left)?;
         let pane = Pane { left, right };
-        let over = text(self.part(over, pane)?);
-        let ruled = ruled(&over);
-        if !ruled && !over.trim().is_empty() {
-            return None;
-        }
         let part = |row: usize| self.part(row, pane).unwrap_or_default();
         let line = |row: usize| text(part(row));
+        let ruled = if beside < row {
+            let over = text(self.part(beside, pane)?);
+            if !self::ruled(&over) && !over.trim().is_empty() {
+                return None;
+            }
+            self::ruled(&over)
+        } else {
+            (row + 1..self.0.len()).any(|row| self::ruled(&line(row)))
+        };
         let last = cursor.unwrap_or(row);
         let mut later = row + 1..self.0.len();
         let end = if ruled {
@@ -154,8 +181,10 @@ impl<'a> Screen<'a> {
         if last >= end {
             return None;
         }
-        let first = part(row).get(edge + INDENT);
-        let mut rows = vec![text(part(row).get(edge + INDENT..).unwrap_or_default())];
+        let own = part(row).get(edge + INDENT..).unwrap_or_default();
+        let dim = own.iter().take_while(|cell| cell.dim).count();
+        let says = text(&own[..dim]);
+        let mut rows = vec![text(own)];
         for row in row + 1..end {
             let (indent, own) = part(row).split_at((edge + INDENT).min(part(row).len()));
             if !text(indent).trim().is_empty() {
@@ -166,11 +195,18 @@ impl<'a> Screen<'a> {
         while rows.len() > 1 && rows.last().is_some_and(|row| row.trim().is_empty()) {
             rows.pop();
         }
-        let empty = first.is_some_and(|cell| cell.dim)
-            && EMPTY.iter().any(|empty| rows[0].starts_with(empty));
+        let empty = |empty: &&str| says.starts_with(empty) || empty.starts_with(&says);
+        let empty = dim > 0 && EMPTY.iter().any(empty);
         let under = (end..self.0.len()).map(line);
         let under = under.filter(|line| !line.trim().is_empty() && !self::ruled(line));
         let mut under: Vec<String> = under.collect();
+        // The field of a view of its own stands at the edge too.
+        if under
+            .first()
+            .is_some_and(|line| crate::field::submits(line) || crate::field::opens(line))
+        {
+            return None;
+        }
         if under.len() > UNDER {
             under.clear();
         }
@@ -178,7 +214,9 @@ impl<'a> Screen<'a> {
             rows,
             under,
             keyed: cursor.is_some(),
-            empty,
+            empty: empty && !shell,
+            says: dim > 0,
+            shell,
         })
     }
 }
@@ -207,29 +245,60 @@ pub(crate) fn composer(drawn: &Drawn) -> Option<Composer> {
     (!left_it).then_some(composer)
 }
 
-/// Whether `text` is all that the composer that has the keys on `drawn` holds,
-/// unsent, or the one that takes what is pasted holds nothing; none for
-/// anything else.
-pub(crate) fn typed(drawn: &Drawn, text: &str) -> Option<Typed> {
-    let composer = composer(drawn)?;
+/// What has the keys on `drawn`, and for the composer whether `text` is all it
+/// holds, unsent; none for a screen that shows neither it nor a view.
+pub(crate) fn holds(drawn: &Drawn, text: &str) -> Option<Holds> {
+    let Some(composer) = composer(drawn).filter(Composer::takes) else {
+        return crate::view::view(drawn, text);
+    };
     if composer.empty {
-        return composer.takes().then_some(Typed::Absent);
+        return Some(Holds::Empty);
     }
+    if composer.says {
+        return None;
+    }
+    let mark = if composer.shell { SHELL } else { "" };
+    Some(if whole(&composer.rows, mark, text) {
+        Holds::Text
+    } else {
+        Holds::Draft {
+            command: !composer.shell && composer.rows[0].trim_start().starts_with('/'),
+            starts: starts(&composer.rows, mark, text),
+        }
+    })
+}
+
+/// Whether `mark` and the `rows` after it are all of `text`, or as much of its
+/// end as a field shows of it.
+pub(crate) fn whole(rows: &[String], mark: &str, text: &str) -> bool {
     let (text, length) = (solid(text), text.chars().count());
-    // Its arrows say it is scrolled.
-    let arrows = ['\u{2191}', '\u{2193}'];
-    let scrolled = |row: &String| solid(row.trim_end().trim_end_matches(arrows));
     let whole = |holds: String| {
         let long = holds
             .strip_prefix(&solid(LONG_PASTE))
             .and_then(|rest| rest.strip_suffix("chars]")?.parse().ok());
         holds == text
-            || (composer.rows.len() >= SCROLLS && !holds.is_empty() && text.ends_with(&holds))
+            || (rows.len() >= SCROLLS && !holds.is_empty() && text.ends_with(&holds))
             || long == Some(length)
     };
-    let rows = &composer.rows;
-    let holds = whole(solid(&rows.concat())) || whole(rows.iter().map(scrolled).collect());
-    (composer.keyed && holds).then_some(Typed::InPrompt)
+    whole(mark.to_owned() + &solid(&rows.concat()))
+        || whole(mark.to_owned() + &rows.iter().map(|row| scrolled(row)).collect::<String>())
+}
+
+/// `row` without the arrows that say it is scrolled.
+fn scrolled(row: &str) -> String {
+    solid(row.trim_end().trim_end_matches(['\u{2191}', '\u{2193}']))
+}
+
+/// By how many characters `mark` and the `rows` after it are the start of
+/// `text`, or as much of that start's end as a field shows of it; else 0.
+fn starts(rows: &[String], mark: &str, text: &str) -> usize {
+    let holds = mark.to_owned() + &rows.iter().map(|row| scrolled(row)).collect::<String>();
+    let text = solid(text);
+    if text.starts_with(&holds) || (rows.len() >= SCROLLS && text.contains(&holds)) {
+        holds.chars().count()
+    } else {
+        0
+    }
 }
 
 fn text(cells: &[Cell]) -> String {
@@ -238,7 +307,7 @@ fn text(cells: &[Cell]) -> String {
 }
 
 /// Whether `line` is one of the rules around the composer.
-fn ruled(line: &str) -> bool {
+pub(crate) fn ruled(line: &str) -> bool {
     let line = line.trim();
     line.chars().count() > 1 && line.replace(RULE, "").is_empty()
 }

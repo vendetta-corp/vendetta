@@ -34,9 +34,9 @@ minutes). Sizes default to `[vms]`'s ([below](#the-vm-folder)). One host is
 made at a time per worker.
 
 The VM reaches the coordinator at `[coordinator] url`. A coordinator on this machine, on
-loopback, it reaches at this machine's default gateway, which its network then maps to
-this machine's loopback: such a host reaches every service listening there, so prefer a
-coordinator URL it reaches over the network. With no default route, or a coordinator on
+loopback, it reaches at `169.254.86.1`, on whatever network this machine is: its network
+takes that address to this machine's loopback. Such a host reaches every service listening
+there, so prefer a coordinator URL it reaches over the network. With a coordinator on
 `[::1]` (give it a 127.0.0.1 address), such a host cannot be made. Any other VM, and every
 VM sandbox, reaches nothing on this machine's loopback.
 
@@ -61,9 +61,8 @@ paired only with the host's own app gets no pushes while the host is linked.
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 
 Each command but `shell` takes `--at WORKER` to make or manage the hosts another worker of
-the fleet makes, through the coordinator. The apps make and manage every worker's hosts in Settings → Fleet → Hosts, on the admin's
-devices. Every host counts against
-`[vms] budget` and `min_free`.
+the fleet makes, through the coordinator. Every host counts against `[vms] budget` and
+`min_free`.
 
 A full VM host runs its sandboxes in its rootless Podman (`[sandboxes] runtime = "podman"`);
 a micro VM host runs none (`runtime = "none"`).

@@ -63,7 +63,9 @@ for line in sys.stdin:
 # A harmless idle "codex": its status record says idle, and it logs what its
 # terminal receives.
 AGENT = r'''
-import ctypes, json, os, pathlib, sys, time, tty
+import ctypes, json, os, pathlib, sys, time
+sys.path.append(FIXTURES)
+from codex_screen import Box
 received, hooks = sys.argv[1:]
 ctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)
 pid = os.getpid()
@@ -73,12 +75,10 @@ record = dict(provider='codex', pid=pid, process_start=start, session_id=f'dicta
 path = pathlib.Path(hooks) / f'{pid}.json'
 path.with_suffix('.tmp').write_text(json.dumps(record))
 path.with_suffix('.tmp').replace(path)
-tty.setraw(0)
+print('\x1b[2J\x1b[HDICTATION FIXTURE READY')
 with open(received, 'ab', buffering=0) as log:
-    os.write(1, b'\x1b[2J\x1b[?2004h\x1b[HDICTATION FIXTURE READY')
-    while data := os.read(0, 4096):
-        log.write(data)
-'''
+    Box().serve(log)
+'''.replace('FIXTURES', repr(str(Path(__file__).parent / 'fixtures')))
 
 MASTER = owned_worker.CHATS
 

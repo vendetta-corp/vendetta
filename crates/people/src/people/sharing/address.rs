@@ -50,7 +50,7 @@ pub fn of(display: &str, public_url: &str, target: Option<&Value>, up: bool) -> 
             .trim_start_matches("https://")
             .trim_start_matches("http://")
             .trim_end_matches('/');
-        format!("{display} can use {bare} until then; Connect a device shows it.")
+        format!("{display} can use {bare} until then.")
     });
     match state {
         "answering" => Address {
@@ -128,7 +128,7 @@ mod tests {
         assert_eq!(fix["steps"], steps);
         assert_eq!(
             fix["note"],
-            "Boris can use host.example.ts.net:8745 until then; Connect a device shows it."
+            "Boris can use host.example.ts.net:8745 until then."
         );
         assert_eq!(
             address.fallback.as_deref(),

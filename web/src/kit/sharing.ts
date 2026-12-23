@@ -26,8 +26,8 @@ export function parseShared(value: unknown): SharedFrom | undefined {
 
 /**
  * A project's key in the list, its route and its colour: a shared one is keyed with its sharer, so it
- * never merges with one of this person's of the same name. It is drawn by its own name with the
- * sharer's mark beside it (`ProjectName`), as on iOS.
+ * never merges with one of this person's of the same name. It is drawn by its own name with its
+ * sharer's mark (`GroupMark`), as on iOS.
  */
 export function groupTitle(group: { name: string; sharedBy?: string }): string {
   return group.sharedBy ? `${group.name} · ${group.sharedBy}` : group.name;

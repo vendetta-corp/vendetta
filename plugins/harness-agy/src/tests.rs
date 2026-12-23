@@ -410,18 +410,23 @@ fn planner_responses_carry_thinking_and_interim_commentary_in_history_and_peek()
             "created_at": "2026-12-14T14:00:05Z", "model": "gemini-4-hydrogen-high",
             "thinking": "Only tools here",
             "tool_calls": [{"name": "read_file", "args": {"Path": "/w/app/PRIVATE_PATH"}}]}),
+        // One tool step stopped, and the agent goes on.
+        json!({"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "CANCELED",
+            "created_at": "2026-12-14T14:00:06Z"}),
         json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
             "created_at": "2026-12-14T14:00:08Z", "model": "gemini-4-hydrogen-high",
             "thinking": "Wrap up", "content": "Done"}),
         json!({"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "CANCELED",
             "created_at": "2026-12-14T14:00:10Z", "thinking": "Canceled thought",
             "content": "Canceled commentary", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "x"}}]}),
+        json!({"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "CANCELED",
+            "created_at": "2026-12-14T14:00:10Z"}),
     ];
     let text: String = records.iter().map(|record| format!("{record}\n")).collect();
     std::fs::write(&path, text).unwrap();
 
     let harness = vendetta_harness::testing::harness(&Agy);
-    let read = |reasoning| {
+    let read = |reasoning, hidden| {
         vendetta_harness::testing::history_of(
             harness,
             CONV,
@@ -430,7 +435,7 @@ fn planner_responses_carry_thinking_and_interim_commentary_in_history_and_peek()
             vendetta_harness::wire::HistoryContent {
                 responses: true,
                 reasoning,
-                hidden: false,
+                hidden,
             },
         )
         .unwrap()
@@ -443,7 +448,7 @@ fn planner_responses_carry_thinking_and_interim_commentary_in_history_and_peek()
             .collect::<Vec<_>>()
     };
 
-    let without = read(false);
+    let without = read(false, false);
     assert_eq!(
         shown(&without),
         [
@@ -453,7 +458,7 @@ fn planner_responses_carry_thinking_and_interim_commentary_in_history_and_peek()
         ]
     );
 
-    let with = read(true);
+    let with = read(true, false);
     assert_eq!(
         shown(&with),
         [
@@ -466,6 +471,11 @@ fn planner_responses_carry_thinking_and_interim_commentary_in_history_and_peek()
         ]
     );
     assert!(with.iter().all(|entry| !entry.text.contains("PRIVATE_")));
+    // Where the owner stopped it, not where one tool step was.
+    let hidden = read(false, true);
+    let marks: Vec<bool> = hidden.iter().map(|entry| entry.interrupted).collect();
+    assert_eq!(marks, [false, false, false, true]);
+    assert!(hidden[3].text.is_empty());
     assert!(with[1].key < with[2].key);
     assert!(with[4].key < with[5].key);
 
@@ -760,5 +770,199 @@ fn a_tests_own_home_holds_agys_tools_plugin_and_not_its_hooks() {
     assert_ne!(
         crate::install::plugin_dir().unwrap(),
         crate::install::tools_plugin_dir().unwrap()
+    );
+}
+
+/// The texts of the last `limit` history entries of a conversation with `records`, each a source,
+/// type, status and content; a record's place is its step.
+fn history_texts(
+    conversation: &str,
+    records: &[(&str, &str, &str, String)],
+    limit: usize,
+    hidden: bool,
+) -> Vec<String> {
+    let entries = history_entries(conversation, records, limit, hidden).into_iter();
+    entries.map(|entry| entry.text).collect()
+}
+
+fn history_entries(
+    conversation: &str,
+    records: &[(&str, &str, &str, String)],
+    limit: usize,
+    hidden: bool,
+) -> Vec<vendetta_harness::wire::HistoryEntry> {
+    let path = transcript(&index::data_dir(None).unwrap(), conversation);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let state = vendetta_protocol_rt::state_directory();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join(format!("7-{conversation}.json")),
+        r#"{"cwd": "/w/app"}"#,
+    )
+    .unwrap();
+    let lines = records
+        .iter()
+        .enumerate()
+        .map(|(step, (source, kind, status, content))| {
+            let record = json!({"step_index": step, "source": source, "type": kind,
+                "status": status, "created_at": "2026-12-14T14:00:00Z", "content": content});
+            format!("{record}\n")
+        });
+    std::fs::write(&path, lines.collect::<String>()).unwrap();
+    let harness = vendetta_harness::testing::harness(&Agy);
+    let content = vendetta_harness::wire::HistoryContent {
+        responses: false,
+        reasoning: false,
+        hidden,
+    };
+    vendetta_harness::testing::history_of(harness, conversation, Some(&path), limit, content)
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn a_prompt_after_what_agy_goes_on_with_joins_it_and_one_after_a_hooks_note_does_not() {
+    const CONV: &str = "4a1d8b7e-2c3f-4a9b-8e12-5f6a7b8c9d79";
+    let started = || {
+        let text =
+            format!("Tool is running as a background task with task id: {CONV}/task-1\nLog:");
+        ("MODEL", "GENERIC", "RUNNING", text)
+    };
+    let told = |content: &str| ("SYSTEM", "SYSTEM_MESSAGE", "DONE", content.to_owned());
+    let ended = |step: u32| {
+        told(&format!(
+            "[Message] sender={CONV}/task-{step} content=Task id \"{CONV}/task-{step}\" finished"
+        ))
+    };
+    let note = "The following system message was injected by a PreInvocation hook:\nPRIVATE";
+    for (then, joins) in [
+        (ended(1), true),
+        (ended(900), true),
+        (told("Stop hook blocked termination: go on"), true),
+        (told("[Message] sender=another content=PRIVATE_MAIL"), true),
+        (told(note), false),
+    ] {
+        let turn = [
+            asks("one"),
+            started(),
+            replies("Done"),
+            then.clone(),
+            asks("two"),
+        ];
+        let entries = history_entries(CONV, &turn, 20, true).into_iter();
+        let joined = entries.filter(|entry| entry.joined);
+        let joined: Vec<_> = joined.map(|entry| entry.text).collect();
+        assert_eq!(joined, if joins { vec!["two"] } else { vec![] }, "{then:?}");
+    }
+}
+
+fn asks(text: &str) -> (&'static str, &'static str, &'static str, String) {
+    let text = format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>");
+    ("USER_EXPLICIT", "USER_INPUT", "DONE", text)
+}
+
+fn replies(text: &str) -> (&'static str, &'static str, &'static str, String) {
+    ("MODEL", "PLANNER_RESPONSE", "DONE", text.into())
+}
+
+#[test]
+fn history_gives_as_many_entries_as_asked_for_past_stopped_steps() {
+    const CONV: &str = "4a1d8b7e-2c3f-4a9b-8e12-5f6a7b8c9d77";
+    let mut records = Vec::new();
+    for n in 0..10 {
+        records.extend([asks(&format!("p{n}")), replies(&format!("r{n}"))]);
+    }
+    records.push(asks("last"));
+    records.extend(std::iter::repeat_n(
+        ("MODEL", "GENERIC", "CANCELED", String::new()),
+        3,
+    ));
+    records.push(replies("answer"));
+    for hidden in [false, true] {
+        assert_eq!(
+            history_texts(CONV, &records, 8, hidden),
+            ["p7", "r7", "p8", "r8", "p9", "r9", "last", "answer"]
+        );
+    }
+}
+
+#[test]
+fn a_system_message_opens_a_turn_unless_it_ends_a_task_of_the_same_one() {
+    const CONV: &str = "4a1d8b7e-2c3f-4a9b-8e12-5f6a7b8c9d78";
+    let started = |step: u32| {
+        let text =
+            format!("Tool is running as a background task with task id: {CONV}/task-{step}\nLog:");
+        ("MODEL", "GENERIC", "RUNNING", text)
+    };
+    let told = |content: &str| ("SYSTEM", "SYSTEM_MESSAGE", "DONE", content.to_owned());
+    let ended = |step: u32| {
+        told(&format!(
+            "[Message] sender={CONV}/task-{step} content=Task id \"{CONV}/task-{step}\" finished"
+        ))
+    };
+    let failed = || ("SYSTEM", "ERROR_MESSAGE", "DONE", String::new());
+    let canceled = || ("MODEL", "GENERIC", "CANCELED", String::new());
+    let records = [
+        asks("Run it"),
+        started(1),
+        replies("Started"),
+        ended(1),
+        replies("Finished"),
+        // One of an earlier turn, and another agent's message.
+        ended(900),
+        replies("PRIVATE_TASK"),
+        told("[Message] sender=another content=PRIVATE_MAIL"),
+        replies("PRIVATE_REPLY"),
+        // Another's task, before any work on the prompt.
+        asks("And this"),
+        ended(901),
+        replies("Not yet"),
+        told("Stop hook blocked termination: go on"),
+        replies("Whole"),
+        // A step stopped, one of the turn's own tasks ending with it.
+        asks("Stop it"),
+        started(2),
+        canceled(),
+        ended(2),
+        replies("Stopped it"),
+        // Another agent's message, after a stop that may have been the owner's.
+        asks("And that"),
+        canceled(),
+        told("[Message] sender=another content=PRIVATE_MAIL"),
+        replies("PRIVATE_REPLY"),
+        // A request tried again, and one given up.
+        asks("Go on"),
+        failed(),
+        replies("Went on"),
+        asks("Once more"),
+        failed(),
+        told("[Message] sender=another content=PRIVATE_MAIL"),
+        replies("PRIVATE_REPLY"),
+    ];
+    assert_eq!(
+        history_texts(CONV, &records, 30, true),
+        [
+            "Run it",
+            "Started",
+            "Finished",
+            "",
+            "PRIVATE_TASK",
+            "",
+            "PRIVATE_REPLY",
+            "And this",
+            "Not yet",
+            "Whole",
+            "Stop it",
+            "Stopped it",
+            "And that",
+            "",
+            "PRIVATE_REPLY",
+            "Go on",
+            "Went on",
+            "Once more",
+            "",
+            "",
+            "PRIVATE_REPLY"
+        ]
     );
 }

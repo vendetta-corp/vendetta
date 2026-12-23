@@ -151,7 +151,7 @@ export const TopicRow = memo(function TopicRow({
   const waited = useApp((s) => chat.activity(s.state, topic));
   // How long it has waited; its changes or pull request.
   const minute = useMinute();
-  const right = useMemo(() => rowRight(waited || undefined, Date.now(), topic.git), [waited, topic.git, minute]);
+  const right = useMemo(() => rowRight(waited, Date.now(), topic.git), [waited, topic.git, minute]);
   const project = useApp((s) => (topic.group && s.state.groups[topic.group] ? groupTitle(s.state.groups[topic.group]) : undefined));
   const place = usePlace(topic, heading !== undefined && heading === project ? UNDER_HEADING : ELSEWHERE);
   const words = useRowWords(topic, look.state, look.unread);

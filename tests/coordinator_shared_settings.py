@@ -9,7 +9,8 @@ shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key re
 both; a plugin the coordinator does not ship reaches A, which installed it, with only the
 keys its manifest declares, and B not at all; the coordinator refuses a never-list key; a
 shared `source`, `commit`, and `secret_approvals` start pictures and keep terminal-tmux
-running, both refusing unknown keys."""
+running, both refusing unknown keys. A shared key tmux doesn't have is left out alone and
+logged, and a changed one is bound with no restart."""
 import contextlib
 import os
 from pathlib import Path
@@ -44,6 +45,8 @@ settings.harnesses.resume_after_limit = true
 settings.plugins.terminal-tmux.tab_label_width = 30
 settings.plugins.notes.theme = "dark"
 settings.plugins.notes.width = 3
+settings.plugins.terminal-tmux.keys.chooser = "nonsense"
+settings.plugins.terminal-tmux.keys.history = "alt+d"
 
 # The keys the core reads, which plugins that refuse unknown keys never see.
 [[shared]]
@@ -126,7 +129,7 @@ def main():
                                                                     capture_output=True))
             stack.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
             workers[name] = dict(env=env, config=config, shared=temp / name / 'shared.toml',
-                                 control=owned_worker.Control(env, f'shared-{name}'))
+                                 control=owned_worker.Control(env, f'shared-{name}'), tmux=tmux)
         for name in ('a', 'b'):
             invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
                                      capture_output=True, text=True, timeout=30)
@@ -187,6 +190,28 @@ def main():
             logged = (temp / f'{name}.log').read_text(errors='replace')
             assert 'unknown field' not in logged, logged[-3000:]
         print('PASS a shared source, commit, and secret_approvals start plugins that refuse unknown keys')
+
+        # tmux has no key `nonsense`: that one alone is left out, and said once.
+        def bound(worker):
+            keys = subprocess.run([*worker['tmux'], 'list-keys', '-T', 'root'], env=worker['env'],
+                                  capture_output=True, text=True, timeout=30).stdout
+            return {key for key in ('M-d', 'M-g') for line in keys.splitlines()
+                    if key in line.split() and 'vendetta' in line}
+
+        def logged(name):
+            return (temp / f'{name}.log').read_text(errors='replace')
+        refused = 'a shared setting ignored: plugins.terminal-tmux.keys.chooser does not apply here'
+        for name, worker in workers.items():
+            waiting.wait(lambda: bound(worker) == {'M-d'},
+                         lambda: f'{name}: {bound(worker)}\n{logged(name)[-3000:]}', 30)
+            assert logged(name).count(refused) == 1, logged(name)[-3000:]
+        # A changed one is bound by the running plugin.
+        coordinator_config.write_text(coordinator_config.read_text().replace('"alt+d"', '"alt+g"'))
+        for name, worker in workers.items():
+            waiting.wait(lambda: bound(worker) == {'M-g'},
+                         lambda: f'{name}: {bound(worker)}\n{logged(name)[-3000:]}', 30)
+            assert 'terminal-tmux=running' in status(worker), status(worker)
+        print('PASS a shared key tmux does not have is left out alone, and a changed one is bound with no restart')
 
         # A's own value wins over the shared one, which stays in shared.toml.
         a['config'].write_text(a['config'].read_text() + '\n[auto_delete]\nafter = "1h"\n')

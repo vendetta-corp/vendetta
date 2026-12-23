@@ -132,6 +132,9 @@ pub struct HistoryRead {
     pub session: SessionRef,
     pub limit: usize,
     pub content: HistoryContent,
+    /// When the agent's process started: what one before it was at is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
 }
 
 /// What history includes besides prompts and final replies.
@@ -142,7 +145,8 @@ pub struct HistoryContent {
     pub responses: bool,
     /// Readable thinking and reasoning summaries.
     pub reasoning: bool,
-    /// The owner's input it shows no prompt for, as entries with no text.
+    /// What starts a turn without a prompt, and where one was stopped or failed, as entries with
+    /// no text; and which prompts joined a turn.
     #[serde(default)]
     pub hidden: bool,
 }
@@ -158,19 +162,24 @@ pub struct Peek {
     pub messages: Vec<HistoryEntry>,
 }
 
-/// Whether a transcript past `offset` shows a prompt whose text hashes to `digest`.
+/// Whether a transcript past `offset` shows a prompt of so many `lines` whose
+/// text hashes to `digest`, or that a turn was stopped before it did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputWatch {
     pub path: PathBuf,
     pub offset: u64,
     pub digest: u64,
+    pub lines: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputSeen {
     pub found: bool,
+    /// Not found, and what waited to be read in a turn since is not any more.
+    #[serde(default)]
+    pub stopped: bool,
     /// Past the last whole line read.
     pub offset: u64,
 }

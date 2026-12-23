@@ -1,10 +1,9 @@
-"""Keeps tests/slot's locks, which it was started with, until the command has ended.
+"""Keeps tests/slot's locks until the command it becomes, and what that left running, have ended.
 
-    python3 tests/fixtures/slot_hold.py PID TOKEN COMMAND...
-
-PID is tests/slot's, which becomes the command once this returns: the locks are then held by a
-process of its own session, which no signal to the command's group reaches. When PID has ended it
-ends what the command left, whatever carries VENDETTA_TEST_RUN=TOKEN, and only then lets go."""
+`hold(TOKEN, COMMAND)` is called by the process that has the locks and is about to become the command:
+they are then held by a process of its own session, which no signal to the command's group reaches. When
+the command has ended it ends what that left, whatever carries VENDETTA_TEST_RUN=TOKEN, and only then
+lets go."""
 
 import os
 import select
@@ -14,13 +13,17 @@ import sys
 import reaper
 
 
-def main(pid, token, *command):
+def hold(token, command):
+    """Returns once the holder watches this process. One that failed says nothing, and nothing may run."""
+    pid = os.getpid()
     ready, tell = os.pipe()
     if os.fork():
-        # tests/slot waits for this, so PID is still its own when the holder starts to watch it. A
-        # holder that failed says nothing, and tests/slot then runs nothing.
+        # The holder sees this still running, so PID is not another's by then.
         os.close(tell)
-        sys.exit(not os.read(ready, 1))
+        if not os.read(ready, 1):
+            sys.exit(1)
+        os.close(ready)
+        return
     os.setsid()
     for number in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):
         signal.signal(number, signal.SIG_IGN)
@@ -41,7 +44,4 @@ def main(pid, token, *command):
     if token and (left := reaper.kill_marked(reaper.RUN, token)):
         names = ', '.join(f'{pid} {comm}' for pid, comm in sorted(left.items()))
         print(f'tests/slot: stopped what {" ".join(command)[:120]!r} left running: {names}', file=sys.stderr)
-
-
-if __name__ == '__main__':
-    main(int(sys.argv[1]), *sys.argv[2:])
+    sys.exit()

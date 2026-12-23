@@ -995,6 +995,64 @@ fn agent_info_reads_an_exact_listed_conversation() {
 }
 
 #[test]
+fn an_exited_agents_process_start_is_known_within_its_boot() {
+    let (dir, mut control) = plugin_control(false);
+    let mut entry = crate::test_support::exited_entry(dir.path());
+    entry.boot = vendetta_ui_common::process::boot_id().into();
+    entry.process_start = vendetta_agents::agents::discovery::process_start(std::process::id());
+    let start = vendetta_protocol_rt::process::started_ms(&entry.process_start);
+    assert!(start.is_some());
+    let mut earlier = entry.clone();
+    earlier.boot = "earlier".into();
+    control.archives.insert("now".into(), Arc::new(entry));
+    control.archives.insert("earlier".into(), Arc::new(earlier));
+    assert_eq!(control.process_started_ms("now"), start);
+    assert_eq!(control.process_started_ms("earlier"), None);
+    assert_eq!(control.process_started_ms("unknown"), None);
+}
+
+#[test]
+fn an_exited_agents_relative_images_are_read_in_its_folder() {
+    vendetta_layers_testing::serve();
+    let (dir, mut control) = plugin_control(false);
+    let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d70";
+    let folder = dir.path().join("sessions/-project");
+    fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join(format!("2026-10-30T01-00-00-000Z_{id}.jsonl"));
+    let header = json!({"type":"session","version":3,"id":id,"cwd":dir.path()});
+    fs::write(&transcript, format!("{header}\n")).unwrap();
+    let mut entry = crate::test_support::exited_entry(dir.path());
+    entry.provider = "fixture".into();
+    entry.session_id = id.into();
+    entry.session_file = transcript.to_string_lossy().into_owned();
+    entry.cwd = dir.path().to_string_lossy().into_owned();
+    vendetta_agents::agents::history::save_before_idle_stop(&entry).unwrap();
+    control.archives.insert("history-1".into(), Arc::new(entry));
+    let start = control
+        .call("read_agent_messages", json!({"id":"history-1"}))
+        .unwrap();
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(PNG)
+        .unwrap();
+    fs::write(dir.path().join("chart.png"), png).unwrap();
+    let reply = json!({"type":"message","id":"m","timestamp":"2026-10-30T01:00:00Z","message":{
+        "role":"assistant","stopReason":"stop",
+        "content":[{"type":"text","text":"![chart](chart.png)"}]}});
+    fs::write(&transcript, format!("{header}\n{reply}\n")).unwrap();
+    let read = control
+        .call(
+            "read_agent_messages",
+            json!({"id":"history-1","cursor":start["cursor"],"load_images":true}),
+        )
+        .unwrap();
+    let message = &read["messages"][0];
+    assert!(message["images_error"].is_null(), "{read}");
+    assert_eq!(message["images"][0]["mime_type"], "image/png", "{read}");
+}
+
+#[test]
 fn agent_commands_lists_a_recorded_conversations_provider_commands() {
     vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
@@ -2109,6 +2167,14 @@ struct Prompting {
     unread: std::ops::Range<usize>,
     prompt: String,
     did: Vec<String>,
+    /// What fails when it is typed.
+    fails: &'static str,
+}
+
+fn menu() -> vendetta_harness::native::Blocker {
+    vendetta_harness::native::Blocker::Unknown {
+        text: "Select Model".into(),
+    }
 }
 
 impl Asking {
@@ -2119,6 +2185,7 @@ impl Asking {
             unread: 0..0,
             prompt: prompt.into(),
             did: Vec::new(),
+            fails: "",
         })))
     }
 
@@ -2127,26 +2194,53 @@ impl Asking {
         self
     }
 
-    fn holds(&self, text: &str) -> Result<Option<vendetta_harness::native::Typed>> {
-        use vendetta_harness::native::Typed;
+    fn fails(self, typed: &'static str) -> Self {
+        self.0.lock().unwrap().fails = typed;
+        self
+    }
+
+    fn holds(&self, text: &str) -> Result<Option<vendetta_harness::native::Holds>> {
+        use vendetta_harness::native::Holds;
         let mut its = self.0.lock().unwrap();
         its.looks += 1;
         if its.unread.contains(&its.looks) {
             return Err(anyhow::anyhow!("cannot be read").context(InputBlockReason::ScreenUnread));
         }
         if its.looks >= its.opens {
-            return Ok(None);
+            return Ok(Some(Holds::View(menu())));
         }
         if its.prompt.is_empty() {
-            return Ok(Some(Typed::Absent));
+            return Ok(Some(Holds::Empty));
         }
-        Ok((its.prompt == text).then_some(Typed::InPrompt))
+        Ok(Some(if its.prompt == text {
+            Holds::Text
+        } else {
+            Holds::Draft {
+                command: false,
+                starts: if text.starts_with(&its.prompt) {
+                    its.prompt.len()
+                } else {
+                    0
+                },
+            }
+        }))
     }
 
     /// What typing `text` there answers, and all that was typed.
     fn takes(&self, text: &str, shows: impl Fn() -> bool) -> (String, Vec<String>) {
+        self.takes_asked(text, shows, false)
+    }
+
+    /// The same, its title saying whether it `asks` its owner.
+    fn takes_asked(
+        &self,
+        text: &str,
+        shows: impl Fn() -> bool,
+        asks: bool,
+    ) -> (String, Vec<String>) {
         let holds = |text: &str| self.holds(text);
-        let took = super::conversation::submit_seen(self, text, None, holds, shows, false);
+        let took =
+            super::conversation::submit_seen(self, text, None, holds, (shows, || asks), false);
         let said = match took {
             Ok(Ok(())) => "sent".to_owned(),
             Ok(Err(error)) => error.to_string(),
@@ -2163,12 +2257,14 @@ impl vendetta_agents::terminals::terminal::Input for Asking {
     fn key(&self, key: vendetta_agents::terminals::terminal::KeyPress) -> Result<()> {
         let mut its = self.0.lock().unwrap();
         its.did.push(key.key);
+        ensure!(its.did.last().unwrap() != its.fails, "lost");
         its.prompt.clear();
         Ok(())
     }
     fn paste(&self, text: &str) -> Result<()> {
         let mut its = self.0.lock().unwrap();
         its.did.push(text.into());
+        ensure!(text != its.fails, "lost");
         if its.looks < its.opens {
             its.prompt.push_str(text);
         }
@@ -2199,7 +2295,7 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let held = format!("{:?}", InputBlockReason::TerminalPrompt);
     assert_eq!(
         Asking::new(1, "").takes("/status", shows),
-        (held.clone(), nothing.clone())
+        (held, nothing.clone())
     );
     // Looked at before the paste, then until it stands there, then once more.
     for opens in 2..4 {
@@ -2207,8 +2303,25 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
         assert!(said.starts_with("Not sent"), "{opens}: {said}");
         assert_eq!(did, ["/status"], "{opens}");
     }
+    // An MCP server's form comes with no wait, so between the last look and the
+    // Enter too: never told as sent. A command opens its own.
+    for (text, asks, sent) in [
+        ("go on", false, false),
+        ("/home/me/app/log says why", false, false),
+        ("/compact", true, false),
+        ("/compact", false, true),
+    ] {
+        let (said, did) = Asking::new(4, "").takes_asked(text, shows, asks);
+        assert_eq!(said == "sent", sent, "{text}: {said}");
+        assert!(
+            sent || said.contains("Enter may have answered it"),
+            "{said}"
+        );
+        assert_eq!(did.last().unwrap(), "enter");
+    }
     let draft = Asking::new(9, "half a message").takes("/status", shows);
-    assert_eq!(draft, (held, nothing.clone()), "a draft is left alone");
+    let half = format!("{:?}", InputBlockReason::TerminalDraft);
+    assert_eq!(draft, (half, nothing.clone()), "a draft is left alone");
     let unknown = format!("{:?}", InputBlockReason::ConversationUnknown);
     assert_eq!(
         Asking::new(9, "").takes("/status", || false),
@@ -2220,10 +2333,48 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let (said, did) = Asking::new(9, "").takes("/status", leaves);
     assert!(said.starts_with("Not sent"), "{said}");
     assert_eq!(did, ["/status"]);
+    // Shown again, its prompt holds the paste alone: taken back, nothing went,
+    // and the message can be sent again.
+    let asked = std::cell::Cell::new(0);
+    let returns = || asked.replace(asked.get() + 1) != 1;
+    let (said, did) = Asking::new(99, "").takes("/status", returns);
+    assert_eq!(said, format!("{:?}", InputBlockReason::TerminalUnknown));
+    assert!(
+        did[1..].iter().all(|key| key == "u" || key == "k"),
+        "{did:?}"
+    );
+    // The path of an image would be taken for the image.
+    for (text, first, rest) in [
+        ("/tmp/shot.png", "/tmp/shot.pn", "g"),
+        ("shot.png", "shot.pn", "g "),
+        ("'/tmp/a shot.png'", "'/tmp/a shot.png", "' "),
+        ("/tmp/a\\ shot.png", "/tmp/a\\ shot.pn", "g "),
+    ] {
+        let (said, did) = Asking::new(9, "").takes(text, shows);
+        assert_eq!(said, "sent", "{text}");
+        assert_eq!(did, [first, rest, "enter"], "{text}");
+    }
+    let (_, did) = Asking::new(9, "").takes("read a/b.png, please", shows);
+    assert_eq!(did[0], "read a/b.png, please ");
     // A space ends what a list under the prompt would complete.
     for text in ["see @src", "@src", "/review it", "over\\"] {
         let (said, did) = Asking::new(9, "").takes(text, shows);
         assert_eq!((said.as_str(), &did[0]), ("sent", &format!("{text} ")));
+    }
+}
+
+/// A paste or an Enter that fails may have reached the terminal: it says so, and
+/// the next send looks for what is left.
+#[test]
+fn typing_that_fails_never_passes_for_nothing_typed() {
+    let _entered = typing_quickly();
+    for (text, fails, says) in [
+        ("/status", "enter", "The terminal did not take"),
+        ("/status", "/status", "Not sent"),
+        ("/tmp/shot.png", "g", "Not sent"),
+    ] {
+        let (said, _) = Asking::new(99, "").fails(fails).takes(text, || true);
+        assert!(said.starts_with(says), "{text} {fails}: {said}");
     }
 }
 

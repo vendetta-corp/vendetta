@@ -162,10 +162,10 @@ SCRIPT, BUILD = ['sh', '-c', LEAVES], ['cargo', 'test']
 KINDS = {
     'script': (SCRIPT, [], '', {'slot1'}, False),
     'build': (BUILD, [], '', {'slot1'}, True),
-    'exclusive': (SCRIPT, ['--integration', '--exclusive'], '', {'integration', 'integration-gate'}, True),
+    'exclusive': (SCRIPT, ['--integration', '--exclusive'], '', {'integration', 'integration-slot1'}, True),
     'parallel': (SCRIPT, ['--integration', '--exclusive=desk'], '',
                  {'integration', 'integration-slot1', 'resource-desk'}, True),
-    'web': (SCRIPT, ['--integration'], '# bun run e2e', {'web'}, True),
+    'web': (SCRIPT, ['--integration'], '# bun run e2e', {'web', 'web-checks'}, True),
     'ios': (SCRIPT, ['--integration'], '# isim', {'ios', 'ios-checkout', 'ios-slot1'}, True),
 }
 
@@ -181,7 +181,7 @@ class Started(subprocess.Popen):
 def held(locks):
     """The names of the locks there that somebody holds."""
     names = set()
-    for lock in locks.iterdir():
+    for lock in filter(Path.is_file, locks.iterdir()):
         with open(lock) as file:
             try:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -192,7 +192,7 @@ def held(locks):
 
 def freed(locks):
     """Waits until nobody holds any of them."""
-    for lock in locks.iterdir():
+    for lock in filter(Path.is_file, locks.iterdir()):
         with open(lock) as file:
             fcntl.flock(file, fcntl.LOCK_EX)
 
@@ -218,6 +218,7 @@ def leaves(directory, kind):
         alive = {name for name, pid in pids.items() if procs.alive(pid)}
         assert alive == {'kept', 'shared', 'network'} | (set() if ends else {'left'}), (kind, alive, err, time.monotonic() - began)
         assert (f'{pids["left"]} ' in err) == ends, (kind, err)
+        assert kind != 'web' or "stopped what 'sh -c " in err, err
     finally:
         for pid in pids.values():
             if procs.alive(pid):
@@ -261,12 +262,13 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, {str(ROOT / 'tests')!r})
 import run
-folder, check, limit = sys.argv[1:]
+folder, check, limit, jobs = sys.argv[1:]
 run.slot = lambda: {str(ROOT / 'tests/slot')!r}
 run.ROOT, run.MAP = Path(folder), Path(folder, "map.toml")
 run.record, run.sweep = lambda timing: None, lambda: None
+run.keep_run = lambda *_, **__: None
 run.MAP.write_text(f"[before]\\n[helpers]\\nfiles = []\\n[[test]]\\nrun = {{json.dumps(check)}}\\npaths = ['x']\\ntier = 'nightly'\\n")
-sys.argv[1:] = ["--tier", "nightly", "--run", "--jobs", "1", "x"]
+sys.argv[1:] = ["--tier", "nightly", "--run", "--jobs", jobs, "x"]
 run.run(check, True, [], timeout=float(limit)) if float(limit) else run.main()
 '''
 
@@ -289,7 +291,7 @@ def cut_off(directory, how, flags):
             (folder / 'cargo').write_text(f'#!/bin/sh\nexec {shlex.join(command)}\n')
             (folder / 'cargo').chmod(0o755)
         check = 'cargo test' if flags == ['cargo'] else shlex.join(command)
-        command = [sys.executable, '-c', RUN, str(folder), check, '5' if how == 'limit' else '0']
+        command = [sys.executable, '-c', RUN, str(folder), check, '5' if how == 'limit' else '0', '1']
     else:
         command = [*(['timeout', str(PATIENCE)] if how == 'timeout' else []), str(ROOT / 'tests/slot'), *flags, *command]
     env = slot_env(locks, RUSTC_WRAPPER='true')
@@ -324,18 +326,38 @@ def cut_off(directory, how, flags):
 
 
 def stuck(directory):
-    """A check that does not end when tests/run.py is told to is killed, and tests/run.py ends."""
+    """A check that does not end when tests/run.py is told to is killed, and tests/run.py ends. It says
+    so, and what the check said, though it keeps that until a check ends when several run at once."""
     folder, locks = directory / 'stuck', directory / 'locks-stuck'
     folder.mkdir()
-    check = 'import signal, time; signal.signal(15, signal.SIG_IGN); print("up", flush=True); time.sleep(300)'
-    with Started([sys.executable, '-c', RUN, str(folder), shlex.join([sys.executable, '-c', check]), '0'],
+    os.mkfifo(folder / 'up')
+    check = shlex.join([sys.executable, '-c', 'import signal, sys, time; signal.signal(15, signal.SIG_IGN); '
+                        'print("said", flush=True); open(sys.argv[1], "w").close(); time.sleep(300)', str(folder / 'up')])
+    with Started([sys.executable, '-c', RUN, str(folder), check, '0', '2'],
                  env=slot_env(locks, VENDETTA_TEST_GRACE_MS='500', VENDETTA_TEST_ENDING_MS='1000'), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                  text=True, start_new_session=True) as process:
-        while process.stdout.readline() != 'up\n':
-            assert process.poll() is None
+        (folder / 'up').read_text()
         process.terminate()
-        assert process.wait(timeout=PATIENCE) == -signal.SIGTERM, process.returncode
+        out, _ = process.communicate(timeout=PATIENCE)
+        assert process.returncode == -signal.SIGTERM, process.returncode
+        assert 'said' in out.splitlines() and f'(killed {check!r}: ' in out, out
     freed(locks)
+
+
+def waits(directory):
+    """tests/run.py says at once what a check waits for, also when it runs several."""
+    folder, locks = directory / 'waits', directory / 'locks-waits'
+    folder.mkdir()
+    locks.mkdir()
+    with open(locks / 'integration', 'a') as running:
+        fcntl.flock(running, fcntl.LOCK_EX)
+        with Started([sys.executable, '-c', RUN, str(folder), 'echo ran', '0', '2'], env=slot_env(locks),
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) as process:
+            said = next(line for line in process.stdout if 'waiting' in line)
+            assert said == '(waiting for a test that runs alone to end: echo ran)\n', said
+            fcntl.flock(running, fcntl.LOCK_UN)
+            out = process.stdout.read()
+            assert process.wait(timeout=PATIENCE) == 0 and 'ran' in out.splitlines(), (process.returncode, out)
 
 
 # Has a port, and is slow to end (`large`, `killed`) or has a name cut in the middle of a letter.
@@ -571,7 +593,7 @@ def checks():
                 # Not `--gate`: there `timeout` signals the command itself, twice.
                 cases += [pool.submit(cut_off, temp, f'timeout-term{again}', ['--integration']) for again in range(4)
                           if shutil.which('timeout')]
-                cases += [pool.submit(nested, temp), pool.submit(stuck, temp)]
+                cases += [pool.submit(nested, temp), pool.submit(stuck, temp), pool.submit(waits, temp)]
         for case in cases:
             case.result()
         print('PASS a slot is held until its command and what a check left ended, also when cut off, and free after')

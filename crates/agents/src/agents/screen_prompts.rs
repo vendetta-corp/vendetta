@@ -9,8 +9,16 @@
 //! background task its screen shows makes it running. An agent whose Mod says
 //! its command may open a dialog the Mod cannot see (`unseen`: Claude's model
 //! switch) is read once a second while that command runs, and is input while
-//! the dialog shows. A pane that cannot be read keeps what it last showed, and
-//! is read again after 10 s. Reading types nothing.
+//! the dialog shows. One whose harness tells what has its terminal's keys
+//! (`terminal_holds`, Codex) is read once a second while its pane's title asks
+//! for the owner, as not every question or approval has an event: it asks what
+//! the screen does, and is read every 5 s once its prompt keeps the keys, as
+//! under a question that can wait. One that never reported is read every 10 s,
+//! as it may ask whether to trust its folder first, and once a second while it
+//! asks. One in a pane the owner named, whose listed title is that name, has
+//! its own read with its screen: every 5 s in a turn, else every 10 s, and once
+//! a second while it asks. A pane that cannot be read keeps what it last
+//! showed, and is read again after 10 s. Reading types nothing.
 
 use crate::agents::discovery::Agent;
 use crate::terminals::terminal::{Pane, Terminal};
@@ -20,7 +28,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vendetta_harness::native::{self, Blocker, Dialog};
+use vendetta_harness::native::{self, Blocker, Dialog, Holds};
 use vendetta_protocol::State;
 
 /// How long a running agent's status stays unchanged before its pane is read.
@@ -31,6 +39,10 @@ const EVERY: Duration = Duration::from_secs(1);
 /// background task running, which only its screen shows; and one that could
 /// not be read, as each try may wait out its terminal.
 const EVERY_IDLE: Duration = Duration::from_secs(10);
+/// How often one whose title asks is read once its prompt has kept the keys for
+/// [`SETTLED`] readings, and one in a turn whose title is not listed.
+const EVERY_LATER: Duration = Duration::from_secs(5);
+const SETTLED: u32 = 3;
 /// How long a reading is kept for an agent no longer asked about.
 const KEPT: Duration = Duration::from_secs(60);
 
@@ -40,6 +52,8 @@ pub(crate) const DETAIL: &str = "Permission needed";
 #[derive(Clone, Debug, PartialEq)]
 enum Shown {
     Prompt,
+    Question,
+    Approval,
     Idle(String),
     Running(String),
     Neither,
@@ -51,6 +65,31 @@ struct Reading {
     at: Instant,
     shown: Shown,
     read: bool,
+    /// How many readings in a row showed just that.
+    times: u32,
+}
+
+/// How often a pane is read, by what it shows.
+#[derive(Clone, Copy)]
+enum Pace {
+    Every(Duration),
+    /// Its title says that it asks.
+    Titled,
+    /// Nothing listed says whether it asks: this often until it does.
+    Untold(Duration),
+}
+
+impl Pace {
+    fn after(self, last: &Reading) -> Duration {
+        match self {
+            _ if !last.read => EVERY_IDLE,
+            Self::Every(every) => every,
+            Self::Titled if last.shown == Shown::Neither && last.times >= SETTLED => EVERY_LATER,
+            Self::Titled => EVERY,
+            Self::Untold(every) if last.shown == Shown::Neither => every,
+            Self::Untold(_) => EVERY,
+        }
+    }
 }
 
 /// The last reading of each agent's pane, by its PID, pane, and the time of
@@ -70,7 +109,7 @@ pub fn apply(pane: &mut Pane, host: &dyn Terminal, unseen: &HashMap<u32, Dialog>
         if let Some(unseen) = unseen.get(&agent.pid) {
             // One with its own question or approval open is told that alone.
             if matches!(agent.state, State::Idle | State::Running | State::Limited)
-                && shown(&pane.id, agent, &unseen.id, EVERY, || {
+                && shown(&pane.id, agent, &unseen.id, Pace::Every(EVERY), || {
                     let asks = crate::agents::dialogs::on_pane(unseen, agent, Some(pane), host)?;
                     Ok(if asks { Shown::Prompt } else { Shown::Neither })
                 }) == Shown::Prompt
@@ -80,32 +119,48 @@ pub fn apply(pane: &mut Pane, host: &dyn Terminal, unseen: &HashMap<u32, Dialog>
             }
             continue;
         }
-        if !crate::agents::harness::capabilities(agent.provider.as_str()).screen_prompts {
+        let its = crate::agents::harness::capabilities(agent.provider.as_str());
+        if its.terminal_holds {
+            if let Some(pace) = may_ask(agent, pane, now) {
+                let read = || asked(pane, agent, host);
+                match shown(&pane.id, agent, "", pace, read) {
+                    Shown::Question => asks(&mut pane.agents[index], State::Input),
+                    Shown::Approval => asks(&mut pane.agents[index], State::Approval),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if !its.screen_prompts {
             continue;
         }
         if candidate(agent, now) {
-            match shown(&pane.id, agent, "", EVERY, || read(pane, agent, host)) {
+            match shown(&pane.id, agent, "", Pace::Every(EVERY), || {
+                read(pane, agent, host)
+            }) {
                 Shown::Prompt => prompted(&mut pane.agents[index], DETAIL.into()),
                 Shown::Idle(detail) => idled(&mut pane.agents[index], detail),
                 Shown::Running(detail) => pane.agents[index].detail = detail,
-                Shown::Neither => {}
+                Shown::Question | Shown::Approval | Shown::Neither => {}
             }
         } else if waiting(agent, now)
             && let Shown::Running(detail) =
-                shown(&pane.id, agent, "", EVERY_IDLE, || read(pane, agent, host))
+                shown(&pane.id, agent, "", Pace::Every(EVERY_IDLE), || {
+                    read(pane, agent, host)
+                })
         {
             working(&mut pane.agents[index], detail);
         }
     }
 }
 
-/// What `agent`'s pane shows, read at most once in `every`, for the dialog
+/// What `agent`'s pane shows, read at most as often as `pace` says, for the dialog
 /// `unseen` names apart: one command's is never taken for the next one's.
 fn shown(
     pane: &str,
     agent: &Agent,
     unseen: &str,
-    every: Duration,
+    pace: Pace,
     read: impl FnOnce() -> Result<Shown>,
 ) -> Shown {
     let status = if unseen.is_empty() {
@@ -119,15 +174,15 @@ fn shown(
         let known = known.get_or_insert_with(HashMap::new);
         known.retain(|_, reading| reading.at.elapsed() < KEPT);
         match known.get(&key) {
-            Some(last) if last.at.elapsed() < if last.read { every } else { EVERY_IDLE } => {
-                return last.shown.clone();
-            }
-            last => last.map(|last| last.shown.clone()),
+            Some(last) if last.at.elapsed() < pace.after(last) => return last.shown.clone(),
+            last => last.map(|last| (last.shown.clone(), last.times)),
         }
     };
     let now = read();
     let read = now.is_ok();
-    let shown = now.unwrap_or_else(|_| last.unwrap_or(Shown::Neither));
+    let (before, times) = last.unwrap_or((Shown::Neither, 0));
+    let shown = now.unwrap_or_else(|_| before.clone());
+    let times = if shown == before { times + 1 } else { 1 };
     READ.lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .get_or_insert_with(HashMap::new)
@@ -137,6 +192,7 @@ fn shown(
                 at: Instant::now(),
                 shown: shown.clone(),
                 read,
+                times,
             },
         );
     shown
@@ -149,6 +205,73 @@ pub(crate) fn expire() {
     for reading in known.iter_mut().flat_map(|known| known.values_mut()) {
         reading.at -= EVERY_IDLE;
     }
+}
+
+/// How often `agent`, whose harness tells what has its terminal's keys, is
+/// read for a question or an approval it reported nowhere: none while nothing
+/// says that it may ask one.
+fn may_ask(agent: &Agent, pane: &Pane, now_ms: i64) -> Option<Pace> {
+    let told = agent.question_pending
+        || !matches!(
+            agent.state,
+            State::Idle | State::Input | State::Running | State::Limited
+        );
+    if told {
+        return None;
+    }
+    if !pane.title_fixed && titled_asking(agent, &pane.title)? {
+        return Some(Pace::Titled);
+    }
+    if agent.session_id.is_empty() && agent.state == State::Idle {
+        return Some(Pace::Untold(EVERY_IDLE));
+    }
+    let every = if agent.state == State::Running {
+        EVERY_LATER
+    } else {
+        EVERY_IDLE
+    };
+    (pane.title_fixed && now_ms - agent.updated_ms >= QUIET_MS).then_some(Pace::Untold(every))
+}
+
+/// Whether `title`, of `agent`'s pane, says that it asks its owner; none for a
+/// harness that is gone.
+fn titled_asking(agent: &Agent, title: &str) -> Option<bool> {
+    let harness = vendetta_base::harnesses::get(agent.provider.as_str())?;
+    let asks = &harness.declaration.pane_title;
+    Some(asks.asks(crate::agents::titles::terminal(title)))
+}
+
+/// Whether the title of `pane`, read with its screen, says that `agent` asks
+/// its owner, as no menu a command opened does; none when that is not known.
+pub fn asks_now(agent: &Agent, pane: &Pane, host: &dyn Terminal) -> Option<bool> {
+    titled_asking(agent, &host.screen(pane).ok()?.title?)
+}
+
+fn asked(pane: &Pane, agent: &Agent, host: &dyn Terminal) -> Result<Shown> {
+    // Its first question, on its folder, comes before it sets any title.
+    let own = pane.title_fixed && !agent.session_id.is_empty();
+    if pane.dead || own && asks_now(agent, pane, host) == Some(false) {
+        return Ok(Shown::Neither);
+    }
+    Ok(
+        match crate::agents::screen_input::holds(agent, Some(pane), host, "")? {
+            Some(Holds::Approval) => Shown::Approval,
+            Some(Holds::View(_)) => Shown::Question,
+            _ => Shown::Neither,
+        },
+    )
+}
+
+/// It waits for the owner in its terminal, by its harness's words for it.
+fn asks(agent: &mut Agent, state: State) {
+    agent.state = state;
+    agent.question_pending = state == State::Input;
+    agent.detail = if state == State::Input {
+        "Question needs an answer"
+    } else {
+        "Permission needed"
+    }
+    .into();
 }
 
 fn read(pane: &Pane, agent: &Agent, host: &dyn Terminal) -> Result<Shown> {
@@ -229,10 +352,31 @@ mod tests {
                 ("next", Shown::Neither),
                 ("first", Shown::Neither)
             ]
-            .map(|(unseen, now)| shown("%1", &agent, unseen, EVERY_IDLE, || Ok(now))),
+            .map(|(unseen, now)| shown(
+                "%1",
+                &agent,
+                unseen,
+                Pace::Every(EVERY_IDLE),
+                || Ok(now)
+            )),
             [Shown::Prompt, Shown::Neither, Shown::Prompt],
             "one command's dialog was taken for the next one's"
         );
+        let reading = |shown, times| Reading {
+            at: Instant::now(),
+            shown,
+            read: true,
+            times,
+        };
+        for (pace, shown, times, every) in [
+            (Pace::Titled, Shown::Question, 9, EVERY),
+            (Pace::Titled, Shown::Neither, 1, EVERY),
+            (Pace::Titled, Shown::Neither, SETTLED, EVERY_LATER),
+            (Pace::Untold(EVERY_IDLE), Shown::Question, 1, EVERY),
+            (Pace::Untold(EVERY_IDLE), Shown::Neither, 1, EVERY_IDLE),
+        ] {
+            assert_eq!(pace.after(&reading(shown, times)), every);
+        }
         idled(&mut agent, "Interrupted".into());
         assert_eq!(
             (agent.state, agent.detail.as_str()),

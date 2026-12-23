@@ -548,8 +548,7 @@ fn unfinished(name: &str) -> Result<()> {
 /// Finishes each create a restart cut off, once, as its own job; a create
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
-    let config = vendetta_base::config::running().map(ToOwned::to_owned);
-    for name in crate::people::sandboxes::container::cut_off(config) {
+    for name in crate::people::sandboxes::container::cut_off() {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
             continue;
@@ -766,7 +765,7 @@ pub(super) fn pair_here() -> Result<Value> {
 }
 
 /// How long an added person's Vendetta has to link before their job ends
-/// without a way to connect; the apps then offer Connect a device.
+/// without a way to connect; `vendetta people connect` then gives one.
 const FIRST_LINK: Duration = Duration::from_secs(60);
 
 /// Whether a new person's Vendetta links in time.

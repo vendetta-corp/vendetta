@@ -107,6 +107,18 @@ def hyprland():
                 wait_for(lambda: 'SUPER + SHIFT' not in desktop.last(), 'An action no longer offered kept its key')
                 print('PASS a changed key and an action no longer offered are bound again within a second')
 
+                desktop.unknown = {'SUPER + pageup'}
+                arms = len(desktop.arms)
+                write({**KEYS, 'vendetta:chooser': 'super+pageup'})
+                wait_for(lambda: 'hl.bind("SUPER + pageup",' in desktop.last(), 'The new keys were not sent')
+                time.sleep(2)  # sleep-ok: a window in which the same binds must not be sent again
+                assert len(desktop.arms) == arms + 1, f'Binds sent {len(desktop.arms) - arms} times'
+                said = (temp / 'worker.log').read_text(errors='replace').count('Unknown key: SUPER + pageup')
+                assert said == 1, f'The refused key was logged {said} times'
+                write({**KEYS, 'vendetta:chooser': 'alt+x'})
+                wait_for(lambda: 'hl.bind("ALT + X",' in desktop.last(), 'A key was not bound after a refused one')
+                print('PASS a key Hyprland refuses is logged once, and the binds are not sent again')
+
                 arms = len(desktop.arms)
                 write({**KEYS, 'vendetta:chooser': 'alt+x', 'vendetta:history': 'alt+x'})
                 time.sleep(2)  # sleep-ok: a window in which a key set twice must not change the binds

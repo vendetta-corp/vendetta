@@ -36,4 +36,4 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it. "Real OMP" tests use an isolated model configuration and synthetic loopback model traffic.
+"Real OMP" tests use an isolated model configuration and synthetic loopback model traffic.

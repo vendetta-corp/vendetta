@@ -345,22 +345,6 @@ test("clicking a project header opens it and expands its rows; clicking the open
   await waitFor(() => expect(groupRows("acme-art.shop").length).toBeGreaterThan(0));
 });
 
-test("a project header's badges and file-need label shrink before its name does", async () => {
-  const { readFileSync } = await import("node:fs");
-  const style = document.createElement("style");
-  style.textContent = readFileSync("src/styles/list.css", "utf8");
-  document.head.appendChild(style);
-  try {
-    await openApp("#/", { width: 390, height: 844 });
-    await waitFor(() => expect(header("garden").querySelector(".file-need")).toBeInTheDocument());
-    const shrink = (selector: string) => parseFloat(getComputedStyle(header("garden").querySelector(selector)!).flexShrink);
-    expect(shrink(".file-need")).toBeGreaterThan(shrink(".project__name"));
-    expect(shrink(".project__sandbox")).toBeGreaterThan(shrink(".project__name"));
-  } finally {
-    style.remove();
-  }
-});
-
 test("limits how many agents each project lists, from Settings", async () => {
   const { user } = await openApp("#/settings");
   await mock("/topics?group=g-shop&n=4");

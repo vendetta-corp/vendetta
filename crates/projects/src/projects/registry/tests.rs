@@ -259,7 +259,7 @@ fn a_sandbox_files_its_checkouts_on_its_place_and_nothing_else() {
     assert!(merge_in(&state, HOST, &reports, 11).is_err());
 }
 
-/// "Run in a Sandbox" on a project's checkout moves the project into a
+/// `sandbox project add --existing` on a project's checkout moves the project into a
 /// sandbox of its own (#161): the sandbox's own project takes the name
 /// and colour of the record it emptied, which goes, whether the sandbox
 /// reports first or the folder is seen here first. A record that keeps

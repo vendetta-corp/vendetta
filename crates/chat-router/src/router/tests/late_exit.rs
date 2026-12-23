@@ -296,9 +296,13 @@ fn what_waits_through_a_restart_is_said_to_be_unsent_and_the_pause_still_ends() 
 #[test]
 fn what_waits_for_an_agent_that_never_exits_goes_to_it_after_the_timeout() {
     let (_directory, harness, mut router) = stopping("/stop");
+    let now = vendetta_protocol::now_ms_i64();
+    harness.lock().agents[0]["stopping_ms"] = json!(now);
+    harness.lock().ended.insert("process-a".into(), "stopped");
     say(&mut router, &harness, 11, "waiting");
     router.tick().unwrap();
     backdate_fences(&mut router);
+    harness.lock().agents[0]["stopping_ms"] = json!(now - 16 * 60 * 1000);
     harness.lock().agents[0]["state"] = json!("idle");
     router.tick().unwrap();
     assert_eq!(said(&harness, "An earlier stop here"), 1);
