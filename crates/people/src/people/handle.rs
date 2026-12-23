@@ -45,6 +45,9 @@ pub trait Handle: vendetta_agents::agents::handle::Handle {
     fn pass_on(&mut self, method: &str, to: PassedOn, args: &mut Value) -> Result<()>;
     /// Where the `method` being asked was passed on when first asked.
     fn passed_on(&self, method: &str) -> Option<PassedOn>;
+    /// Where `person`'s `method` under request ID `id` was passed on, however
+    /// it ended.
+    fn went(&self, person: &str, method: &str, id: &str) -> Option<PassedOn>;
 }
 
 /// What a routed `read_agent_tool` asks before anything is forwarded: its

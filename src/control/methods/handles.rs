@@ -182,6 +182,10 @@ impl people::Handle for Control {
     fn passed_on(&self, method: &str) -> Option<PassedOn> {
         Control::passed_on(self, method)
     }
+
+    fn went(&self, person: &str, method: &str, id: &str) -> Option<PassedOn> {
+        crate::control::requests::went(person, method, id)
+    }
 }
 
 impl vendetta_people::people::peers::route::Handle for Control {

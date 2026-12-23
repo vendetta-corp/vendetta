@@ -145,4 +145,18 @@ fn a_persons_prompt_cut_off_on_its_way_is_uncertain_and_asked_again_runs_once() 
     assert!(why.starts_with("share_none"), "{refused}");
     assert_ne!(refused["uncertain"], true, "{refused}");
     assert_eq!(took("the last one"), 1);
+
+    // Their share ended: not even their own result, and no word that nothing ran.
+    host.worker
+        .run(|| {
+            shares::update(|shares| {
+                shares.retain(|share| share.person != "ana");
+                Ok(())
+            })
+        })
+        .unwrap();
+    let ended = ana.answer("send_message", ask(anas));
+    let why = ended["error"].as_str().unwrap_or_default();
+    assert!(why.contains("share_revoked"), "{ended}");
+    assert_eq!(ended["uncertain"], true, "{ended}");
 }

@@ -594,11 +594,23 @@ impl Session {
     /// [`Self::call`], a retried method under a request ID run at most once.
     fn asked(&mut self, method: &str, mut params: Value) -> Result<Value> {
         let person = self.person.name.clone();
+        let id = params["request_id"].as_str().map(str::to_owned);
         let asked = self
             .control
             .begin_asked(Some(&person), method, &mut params)?;
         if let Some(answer) = asked {
-            return answer;
+            // An ended share gives nothing more, their own result included.
+            let went = id.and_then(|id| self.control.went(&person, method, &id));
+            return match went {
+                Some(went) if !self.shares().reaches(&person, &went.to) => {
+                    Err(vendetta_protocol::Uncertain(
+                        "share_revoked: this is no longer shared with you, so what became of it is not told"
+                            .into(),
+                    )
+                    .into())
+                }
+                _ => answer,
+            };
         }
         let result = self.call(method, params);
         self.control.end_asked(result)
