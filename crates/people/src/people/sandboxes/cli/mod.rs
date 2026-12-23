@@ -30,7 +30,7 @@ use image::{
     tag_prefix, wait_moved,
 };
 pub(super) use lifecycle::recreate;
-use lifecycle::{create, finish_box, linked, status, update};
+use lifecycle::{create, finish_box, finish_recreate, linked, status, update};
 pub(crate) use lifecycle::{ensure_created, proxies_ready, unfetched_in};
 pub use lifecycle::{fetch, finished, remove, start, unfetched, updating};
 #[cfg(test)]
@@ -505,9 +505,12 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Recreate { name, stop, .. } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "updated")?;
+            ensure!(
+                !updating(&sandbox),
+                "{name} is being recreated already: wait until it is done"
+            );
             let Some(container) = context.owned(&sandbox)? else {
-                // An earlier one was cut after the old container went.
-                ensure_created(&context, &sandbox)?;
+                finish_recreate(&context, &sandbox)?;
                 linked(&context, &sandbox);
                 println!("Recreated {name}");
                 return Ok(());

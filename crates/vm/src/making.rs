@@ -1,6 +1,6 @@
-//! A VM while it is made, aside in `making/NAME`, and renamed to `disks/NAME` once whole:
-//! what is in `disks/` has its record and every disk. What a killed make or removal left
-//! there never booted, or was to go, and the next one deletes it.
+//! A VM while it is made, aside in `disks/.making/NAME`, and renamed to `disks/NAME` once
+//! whole: each there has its record and every disk. What a killed make or removal left
+//! aside never booted, or was to go, and the next one deletes it.
 
 use crate::{
     budget,
@@ -32,7 +32,11 @@ impl Making {
         ensure!(!to.exists(), "{name} already exists: {}", to.display());
         let aside = layout.making();
         let dir = aside.disks(name);
-        ensure!(!dir.exists(), "{name} is being made");
+        ensure!(
+            !dir.exists(),
+            "{name} is being made, or what is left of it cannot be removed: {}",
+            dir.display()
+        );
         private_dir(&dir)?;
         let held = File::open(&dir)?;
         held.try_lock()
@@ -65,7 +69,8 @@ impl Drop for Making {
     }
 }
 
-/// Deletes what is aside and nobody makes; the bytes freed. The VM folder's lock is held.
+/// Deletes what is aside and nobody makes; the bytes freed. One that cannot be deleted
+/// stands in the way of its own name only. The VM folder's lock is held.
 pub(crate) fn sweep(layout: &Layout) -> Result<u64> {
     let aside = layout.making();
     let mut freed = 0;
@@ -73,9 +78,13 @@ pub(crate) fn sweep(layout: &Layout) -> Result<u64> {
         let dir = aside.disks(&name);
         // One that failed removes its own.
         let left = File::open(&dir).is_ok_and(|dir| dir.try_lock().is_ok());
-        if left {
-            freed += allocated(&dir)?;
-            std::fs::remove_dir_all(&dir).with_context(|| format!("Removing {}", dir.display()))?;
+        if !left {
+            continue;
+        }
+        let bytes = allocated(&dir).unwrap_or(0);
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => freed += bytes,
+            Err(error) => eprintln!("Removing {}, left over: {error}", dir.display()),
         }
     }
     Ok(freed)

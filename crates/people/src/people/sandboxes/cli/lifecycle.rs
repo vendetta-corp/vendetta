@@ -582,6 +582,12 @@ pub(in crate::people::sandboxes) fn recreate(
     Ok(())
 }
 
+/// [`recreate`] with no container: an earlier one was cut after the old one went.
+pub(super) fn finish_recreate(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
+    let _updating = Updating::begin(sandbox)?;
+    ensure_created(context, sandbox)
+}
+
 /// A container gone for a recreate, in one go. Its runtime may still call it
 /// running though this host proved its process gone (`lost`, its conmon
 /// killed): then its stop fails ("conmon exited prematurely") yet leaves it

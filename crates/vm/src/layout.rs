@@ -1,4 +1,4 @@
-//! The VM folder: `bases/ID/`, `disks/NAME/`, `making/NAME/`,
+//! The VM folder: `bases/ID/`, `disks/NAME/`, `disks/.making/NAME/`,
 //! `volumes/VOLUME.{img,json}`, and `vms.lock`, which everything that allocates holds.
 
 use std::path::{Path, PathBuf};
@@ -18,11 +18,12 @@ impl Layout {
         }
     }
 
-    /// The same folder, its VMs those being made (`crate::making`).
+    /// The same folder, its VMs those being made (`crate::making`): in `disks/`, which may
+    /// be a file system of its own, and no VM's name.
     pub fn making(&self) -> Self {
         Self {
             root: self.root.clone(),
-            vms: "making",
+            vms: "disks/.making",
         }
     }
 

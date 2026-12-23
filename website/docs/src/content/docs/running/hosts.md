@@ -58,7 +58,7 @@ paired only with the host's own app gets no pushes while the host is linked.
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
 | `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
-| `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
+| `vendetta vm prune` | Removes VM base images nothing uses and what a create or removal that was cut off left, and says what the VM folder holds. |
 
 Each command but `shell` takes `--at WORKER` to make or manage the hosts another worker of
 the fleet makes, through the coordinator. The apps make and manage every worker's hosts in Settings → Fleet → Hosts, on the admin's
@@ -88,5 +88,5 @@ VM hosts and [VM sandboxes](/running/sandboxes/#in-a-vm) share one folder and it
 ```
 
 A create past `budget`, or below `min_free`, is refused `vm_disk_budget`, naming the
-figures. `vendetta vm prune` removes base images no disk uses; `sandbox update-all` does
-too.
+figures. `vendetta vm prune` removes base images no disk uses, and what a create or removal
+that was cut off left; `sandbox update-all` does too.

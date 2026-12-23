@@ -5,7 +5,7 @@ Hosts a worker makes as VMs (`hosts`, docs/hosts.md). Read with `sandboxes.md` a
 ## Rules
 
 - The enrollment code goes from the coordinator's answer into `HostSpec.enroll` and the provisioner's stdin only: never an argv, log, error, job step, or `made.json`.
-- Both VM provisioners keep their VMs in the one `[vms] dir`. A VM is made aside (`vendetta_vm::making`) and renamed into `disks/` when whole; only the provisioner whose record it holds removes it. One with its record and no domain or unit is off, never unfinished: it may hold a host's home.
+- A VM is made aside (`vendetta_vm::making`). In `disks/` it is whole: without a domain it is off, and may hold a home.
 - A create's record is written before the provisioner runs and removed when it fails with no VM left.
 - A create needs this worker joined and linked; one at a time (the coordinator keeps one pending invite). A link timeout (`VENDETTA_TEST_HOST_LINK_MS`) leaves the VM up.
 - A call with `at` is checked as the owner's here, then forwarded through the coordinator, which passes on `route::HOST_CALLS` only.

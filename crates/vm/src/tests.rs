@@ -311,12 +311,20 @@ fn a_vm_is_in_its_place_only_when_whole() {
     // What killed ones left goes with the next, whichever it is.
     write(&layout.making(), "lab");
     write(&layout.making(), "other");
-    let whole = Making::begin(&layout, "lab").unwrap();
+    drop(Making::begin(&layout, "lab").unwrap());
     assert_eq!(walk(layout.root()), ["vms.lock"]);
+
+    // One that cannot be deleted stops no other.
+    write(&layout.making(), "stuck");
+    let stuck = layout.making().disks("stuck");
+    let mode = |mode| std::fs::set_permissions(&stuck, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o500);
+    let whole = Making::begin(&layout, "lab").unwrap();
+    mode(0o700);
     write(whole.layout(), "lab");
     whole.finish().unwrap();
     assert_eq!(disk::names(&layout).unwrap(), ["lab"]);
-    assert!(disk::names(&layout.making()).unwrap().is_empty());
+    assert!(!layout.making().disks("lab").exists());
     assert!(refused().contains("already exists"));
 
     // Removed the same way, past what a killed removal left.

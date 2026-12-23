@@ -198,7 +198,8 @@ def sandbox(provisioner, image):
     ran = provisioner.call('run_once', {**once, 'args': ['-c', 'id -un; echo first > ~/.claude/once']})
     assert ran['code'] == 0 and ran['stdout'].strip() == 'agent', ran
     assert not units(), units()
-    assert not any((provisioner.dir / 'disks').iterdir()), list((provisioner.dir / 'disks').iterdir())
+    kept = [path for path in (provisioner.dir / 'disks').rglob('*') if path.name != '.making']
+    assert not kept, kept
     provisioner.call('create', {'spec': spec})
     # Now the running sandbox holds it: the run goes there and sees the first one's file.
     ran = provisioner.call('run_once', {**once, 'args': ['-c', 'cat ~/.claude/once; hostname']})
@@ -302,6 +303,10 @@ def teardown(provisioner, made):
         subprocess.run(['podman', 'image', 'rm', '--force', image], capture_output=True)
     left = []
     if provisioner.dir.exists():
+        # Where VMs are made and removed: it stays, empty.
+        aside = provisioner.dir / 'disks/.making'
+        if aside.exists() and not any(aside.iterdir()):
+            aside.rmdir()
         for folder in ('disks', 'volumes'):
             left += [str(path) for path in (provisioner.dir / folder).glob('*')]
         # Bases are pruned by the core (`vendetta vm prune`); the test removes its own.

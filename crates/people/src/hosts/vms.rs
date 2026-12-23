@@ -106,7 +106,10 @@ pub fn prune(settings: &VmSettings) -> Result<u64> {
 pub(crate) fn prune_command(config: Option<std::path::PathBuf>) -> Result<()> {
     let config = vendetta_base::config::Config::load(config)?;
     let freed = prune(&config.vms)?;
-    println!("Freed {} MiB of VM bases nothing uses", freed >> 20);
+    println!(
+        "Freed {} MiB of VM bases nothing uses, and what a cut create or removal left",
+        freed >> 20
+    );
     let budget = budget(&config.vms);
     println!(
         "{} of {} used in {}",

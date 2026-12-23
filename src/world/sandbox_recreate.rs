@@ -125,7 +125,8 @@ fn recreate_stop_resumes_a_running_sandbox_that_does_not_answer() {
     });
 }
 
-/// One cut after the old container went, before the new one was made.
+/// One cut after the old container went, before the new one was made; not while another
+/// recreate is between the two.
 #[test]
 fn recreate_makes_the_container_that_a_cut_one_left_out() {
     let host = Host::start("host", &["again"], "");
@@ -136,12 +137,27 @@ fn recreate_makes_the_container_that_a_cut_one_left_out() {
         force: false,
     })
     .unwrap();
-    host.sandbox(Command::Recreate {
-        name: "again".into(),
-        stop: false,
-        person: None,
-    })
-    .unwrap();
+    let recreate = || {
+        host.sandbox(Command::Recreate {
+            name: "again".into(),
+            stop: false,
+            person: None,
+        })
+    };
+    let mark = host.worker.run(|| {
+        vendetta_protocol_rt::state_directory()
+            .join("sandboxes/again")
+            .join(".updating")
+    });
+    // As this process, which runs, would write it.
+    let pid = std::process::id();
+    let start = vendetta_protocol_rt::process::process_start(pid);
+    std::fs::write(&mark, format!("{pid} {start}\n")).unwrap();
+    let refused = recreate().unwrap_err().to_string();
+    assert!(refused.contains("being recreated already"), "{refused}");
+    std::fs::remove_file(&mark).unwrap();
+    recreate().unwrap();
+    assert!(!mark.exists());
     host.wait_state("again", "running");
     create_agent(&host);
     wait("an agent in it idle", || {

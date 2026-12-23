@@ -3921,7 +3921,7 @@ vendetta vm [OPTIONS] <COMMAND>
 
 ### `vendetta vm prune`
 
-Remove VM bases no disk uses, and say what the VM folder holds
+Remove VM bases no disk uses and what a cut create or removal left, and say what the VM folder holds
 
 ```text
 vendetta vm prune [OPTIONS]
