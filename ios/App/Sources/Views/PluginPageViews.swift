@@ -396,7 +396,7 @@ struct PhoneHeader: View {
 
     private func button(_ key: String) -> some View {
         UiButton(node: data.nodes[key] ?? .null, read: data.read(key), key: key, plugin: scope.plugin, page: scope.pageID) {
-            scope.setFilter(scope.filter.adding($0))
+            scope.setFilter(scope.filter.setting($0))
         }
     }
 }

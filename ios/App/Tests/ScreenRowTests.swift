@@ -843,7 +843,7 @@ final class ScreenRowTests: XCTestCase {
         let head = try XCTUnwrap(page.nodes["head"])
         XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter()).narrow), ["old"])
         guard case .filter(let picks)? = page.read("old").on else { return XCTFail("it filters") }
-        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter().adding(picks)).narrow), ["old", "close"])
+        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter().setting(picks)).narrow), ["old", "close"])
     }
 
     /// Schedules with no time ahead: those run on demand apart from those whose hours never come.
