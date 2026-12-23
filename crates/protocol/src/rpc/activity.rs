@@ -28,6 +28,10 @@ pub struct Activity {
     /// The newest entry's number, or 0 before any; page on with it.
     #[serde(default)]
     pub seq: u64,
+    /// When this worker's feed began, in Unix milliseconds: another time says
+    /// a restarted worker numbers its entries from 1 again.
+    #[serde(default)]
+    pub began_ms: i64,
 }
 
 #[derive(

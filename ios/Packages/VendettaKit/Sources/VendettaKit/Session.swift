@@ -71,6 +71,8 @@ public actor Session {
     var trial: SocketConnection?
     var socket: SocketConnection?
     var task: Task<Void, Never>?
+    /// The frame sent last, written or given up: the next one is written after it.
+    private(set) var last: Task<SendDelivery, Never>?
     /// The closed link is being replaced on purpose: connect again without waiting.
     var replacing = false
     var wake: CheckedContinuation<Void, Never>?
@@ -165,16 +167,40 @@ public actor Session {
         await onState(state)
     }
 
-    /// Send a request on the live connection; false when offline.
+    /// Writes a frame after those sent before it, as a later one may take back an earlier: command mode
+    /// off after on. It takes its place now, while it or one before may still wait for `ready`, the link
+    /// checked, and all check at the same time. With `own`, it goes on that connection or not at all.
+    private func write(
+        _ frame: JSON, on own: SocketConnection? = nil, once ready: @escaping () async -> Bool = { true }
+    ) async -> SendDelivery {
+        let before = last
+        let text = frame.serialized()
+        let write = Task { () -> SendDelivery in
+            let live = await ready()
+            _ = await before?.value
+            guard live, state == .online, let socket, own == nil || own === socket else { return .notSent }
+            do {
+                try await socket.send(text)
+                return .written
+            } catch {
+                socket.close()
+                return .unconfirmed
+            }
+        }
+        last = write
+        return await write.value
+    }
+
+    /// Send a request on the live connection; false when offline. One whose connection ends while it waits
+    /// its turn is lost with it. That is true as for one just written to it, which is lost too: whoever asks
+    /// again once the link is back must not hear of the first by then. With `saysLost`, it is false.
     @discardableResult
-    public func send(_ frame: JSON) async -> Bool {
+    public func send(_ frame: JSON, saysLost: Bool = false) async -> Bool {
         guard state == .online, let socket else { return false }
-        do {
-            try await socket.send(frame.serialized())
-            return true
-        } catch {
-            socket.close()
-            return false
+        switch await write(frame, on: socket) {
+        case .written: return true
+        case .notSent: return !saysLost
+        case .unconfirmed: return false
         }
     }
 
@@ -186,15 +212,8 @@ public actor Session {
         _ frame: JSON, staleAfter: Double = LinkHealth.checkAfter, pingWait: Double = LinkHealth.pingWait,
         reconnectWait: Double = LinkHealth.reconnectWait
     ) async -> SendDelivery {
-        guard await live(staleAfter: staleAfter, pingWait: pingWait, reconnectWait: reconnectWait),
-            state == .online, let socket
-        else { return .notSent }
-        do {
-            try await socket.send(frame.serialized())
-            return .written
-        } catch {
-            socket.close()
-            return .unconfirmed
+        await write(frame) {
+            await self.live(staleAfter: staleAfter, pingWait: pingWait, reconnectWait: reconnectWait)
         }
     }
 
@@ -206,8 +225,8 @@ public actor Session {
             let heard = lastFrame
             try? await socket.send(#"{"type":"ping"}"#)
             if await wait(pingWait, until: { $0.lastFrame > heard && $0.state == .online }) { return true }
-            // Silent: the link is dead without knowing it. Replace it.
-            reconnect()
+            // Silent: the link is dead without knowing it. Replace it, unless another send already did.
+            if self.socket == nil || self.socket === socket { reconnect() }
         } else {
             nudge()
         }
@@ -310,6 +329,8 @@ public actor Session {
             lastFrame = Date()
             guard let frame = try? JSON.parse(text) else { continue }
             let type = frame["type"].string
+            // The answer to a ping only says the link lives: the app has nothing to do for it.
+            if type == "pong" { continue }
             let welcomedBefore = link.welcomed()
             var heard: Heard?
             if let type, ["error", "paired", "welcome", "snapshot"].contains(type) {

@@ -10,7 +10,7 @@
 //! the one joining (`sandbox_member`).
 use crate::agents::{mutes::Mutes, teams::Teams};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Condvar, Mutex},
     thread::{self, ThreadId},
     time::{Duration, Instant},
@@ -111,9 +111,41 @@ impl Drop for Joining {
     }
 }
 
+vendetta_instance::instance_local! {
+    /// The conversation each process key's agent was last listed under.
+    static NAMED: Mutex<HashMap<String, String>> = Mutex::new(HashMap::new());
+}
+/// Past this many, the conversations of processes long gone are dropped.
+const MAX_NAMED: usize = 4096;
+
+/// The keys the team and mute of the agent listed as `conversation` and
+/// `process` may be saved under, its conversation's first: a listing whose
+/// scan is older knows only its process while a newer one named its
+/// conversation, and the saved key follows a moment after that.
+pub fn keys(conversation: &str, process: &str) -> Vec<String> {
+    // Only for a listing that names none: after `/clear` the process's last
+    // known conversation is another one, with a team of its own.
+    let conversation = if conversation.is_empty() || conversation == process {
+        NAMED.lock().unwrap().get(process).cloned()
+    } else {
+        Some(conversation.to_owned())
+    };
+    let mut keys: Vec<String> = conversation.into_iter().collect();
+    keys.push(process.to_owned());
+    keys.retain(|key| !key.is_empty());
+    keys
+}
+
 /// A joining agent's process key follows it to the conversation its
 /// provider named, as the saved teams' and mutes' keys do.
 pub fn rename(named: &[(String, String)]) {
+    {
+        let mut known = NAMED.lock().unwrap();
+        if known.len() > MAX_NAMED {
+            known.clear();
+        }
+        known.extend(named.iter().cloned());
+    }
     let mut pending = PENDING.lock().unwrap();
     for entry in &mut pending.entries {
         if let Some((_, conversation)) = named
@@ -203,6 +235,14 @@ pub fn sandbox_member(sandbox: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_listing_without_a_conversation_takes_the_processs_last_known_one() {
+        rename(&[("cleared".to_owned(), "c1".to_owned())]);
+        assert_eq!(keys("cleared", "cleared"), ["c1", "cleared"]);
+        assert_eq!(keys("", "cleared"), ["c1", "cleared"]);
+        assert_eq!(keys("c2", "cleared"), ["c2", "cleared"]);
+    }
 
     // One test: the overlay is process-wide.
     #[test]

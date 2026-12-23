@@ -202,10 +202,12 @@ fn a_message_shows_until_the_hub_restarts() {
         .unwrap();
     assert_eq!(app.shows_message(&destination, &id), Some(true));
     assert_eq!(app.shows_message(&destination, "1"), Some(false));
+    assert_eq!(app.shows_any(&destination), Some(true));
     // Chats keep their messages in memory: a restarted hub holds none of them.
     let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
     let app = App::with_hub(reopened, Arc::new(AtomicBool::new(false)));
     assert_eq!(app.shows_message(&destination, &id), Some(false));
+    assert_eq!(app.shows_any(&destination), Some(false));
 }
 
 #[test]

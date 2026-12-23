@@ -1,6 +1,8 @@
 //! Caller authorization, owner gates, prompt origin attribution, and process ancestry.
 
-use super::{Control, HashMap, Owner, Refusal, Result, bail, conversation_key, discovery, ensure};
+use super::{
+    Context, Control, HashMap, Owner, Refusal, Result, bail, conversation_key, discovery, ensure,
+};
 use serde_json::{Value, json};
 
 pub(crate) fn decode_image(mime_type: &str, data: &str) -> Result<vendetta_media::Image> {
@@ -71,6 +73,58 @@ impl Control {
     /// Who makes this call; an error while a worker just started cannot tell, and for
     /// a process that has ended.
     pub(crate) fn called_by(&mut self) -> Result<CalledBy> {
+        if let Some(named) = &self.named_caller {
+            let key = named["conversation_key"].as_str().unwrap_or_default();
+            return Ok(CalledBy::Agent(key.to_owned()));
+        }
+        self.run_by()
+    }
+
+    /// Runs `call`, a create or delete, for the agent `caller` names when no
+    /// agent runs it: a script an agent started detached, whose process has
+    /// left the agent's. An agent's own process is that agent's, whatever it
+    /// names. A caller no listing or history has is refused, so nothing starts
+    /// outside the team it was meant for.
+    pub(super) fn called_for<T>(
+        &mut self,
+        caller: &str,
+        call: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if matches!(self.run_by()?, CalledBy::Agent(_) | CalledBy::Unlisted(_)) {
+            return call(self);
+        }
+        let find = |live: &Value, history: &Value| {
+            let entries = |listing: &Value, field: &str| {
+                listing[field].as_array().cloned().unwrap_or_default()
+            };
+            crate::worker::origin::named(
+                caller,
+                &entries(live, "agents"),
+                &entries(history, "entries"),
+                false,
+            )
+            .cloned()
+        };
+        let live = self.call_host("list_agents", json!({}))?;
+        let entry = match find(&live, &Value::Null) {
+            Some(entry) => entry,
+            None => {
+                let history = self.call_host("list_history", json!({"limit": 2000}))?;
+                find(&live, &history).with_context(|| {
+                    format!(
+                        "Unknown caller {caller}: VENDETTA_AGENT names no agent of this worker's"
+                    )
+                })?
+            }
+        };
+        self.named_caller = Some(entry);
+        let result = call(self);
+        self.named_caller = None;
+        result
+    }
+
+    /// Who runs this call's process, whatever agent the call names.
+    fn run_by(&mut self) -> Result<CalledBy> {
         let why = match self.owner_check() {
             Ok(()) => return Ok(CalledBy::Owner),
             Err(why @ (Refusal::Starting | Refusal::Gone)) => bail!("{why}"),
@@ -78,7 +132,7 @@ impl Control {
         };
         // Asked first: an agent listed after it is found below.
         let listed = crate::control::server::ensure_listed();
-        let agent = self.calling_agent();
+        let agent = self.running_agent();
         let key = agent
             .as_ref()
             .and_then(|agent| agent["conversation_key"].as_str());
@@ -516,10 +570,16 @@ impl Control {
         }
     }
 
-    /// The calling agent's `list_agents` entry.
+    /// The calling agent's `list_agents` entry: the one that runs the call,
+    /// else the one it names ([`Self::called_for`]).
+    pub(crate) fn calling_agent(&mut self) -> Option<Value> {
+        self.running_agent().or_else(|| self.named_caller.clone())
+    }
+
+    /// The `list_agents` entry of the agent that runs this call.
     /// A caller newer than the scan the listing reused, such as an agent that
     /// calls as it starts, is looked for once more in a fresh scan.
-    pub(crate) fn calling_agent(&mut self) -> Option<Value> {
+    fn running_agent(&mut self) -> Option<Value> {
         let caller = self.caller();
         let chain = ancestors(caller);
         let find = |listing: &Value| {

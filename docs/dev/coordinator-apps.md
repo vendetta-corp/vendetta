@@ -59,8 +59,10 @@ worker (the Master's first) and is served there, in the worker's process, as plu
 - Deletes: the relay worker registers a relayed plugin's service only as `coordinator-app` with
   `bound_topics`, and refuses any other. Only that router acts on deletions tagged with it. A
   worker that deletes its own conversations (any path through `deletion::carry_out`) tells the
-  coordinator (`fleet_chats_deleted`, keys not answered told again later), which has the relay
-  worker delete the plugins' chats of them unless it deleted them itself.
+  coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them
+  (`deleted-chats.json`) until the worker its app is on deleted their chats. One whose worker does
+  not answer waits; one that runs again in a process the deletion never knew keeps its chats and
+  marks. A chat bound by its worker's own key and one by the wrapped key are the same.
 - A worker's newer link closes its older one at once; a reused channel number belongs to the
   newest stream alone.
 

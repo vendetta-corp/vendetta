@@ -9,6 +9,14 @@ const RUNNING_RETRIES: u32 = 5;
 const RUNNING_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 impl Router {
+    /// Asks which worker this endpoint is in its fleet now; a status not read
+    /// keeps the one known.
+    pub(crate) fn learn_fleet(&mut self) {
+        if let Ok(status) = self.call("coordinator_status", json!({})) {
+            self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
+        }
+    }
+
     pub(crate) fn discover(&mut self) -> Result<Vec<Agent>> {
         // Persisted older topics may not have project metadata. Resolve the
         // unique configured master from current discovery, never its topic name.
@@ -39,8 +47,8 @@ impl Router {
             .topics
             .iter()
             .any(|topic| wrapped(&topic.conversation_key));
-        if fleet && let Ok(status) = self.call("coordinator_status", json!({})) {
-            self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
+        if fleet {
+            self.learn_fleet();
         }
         let values = result["agents"]
             .as_array()

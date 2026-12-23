@@ -7,6 +7,9 @@ use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
 type Answer = std::result::Result<Value, String>;
 
+/// An answer that waits for [`Sandboxed::release`].
+const HELD: &str = "held";
+
 /// The far end of a link: says hello, answers each request from `answers`
 /// (else `{}`; an unknown method `hold` never), each op ok, and keeps what
 /// it was asked.
@@ -14,6 +17,8 @@ struct Sandboxed {
     up: Mutex<UnixStream>,
     asked: Mutex<Vec<(String, Value)>>,
     answers: Mutex<HashMap<String, Answer>>,
+    /// The connection and id of each request answered [`HELD`], by method.
+    held: Mutex<Vec<(String, u32, u64)>>,
 }
 
 impl Sandboxed {
@@ -36,6 +41,27 @@ impl Sandboxed {
         self.answers.lock().unwrap().insert(method.into(), answer);
     }
 
+    /// Answers `method`'s held requests, and those to come, with `result`.
+    fn release(&self, method: &str, result: Value) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.insert(method.into(), Ok(result.clone()));
+        let (held, other) = std::mem::take(&mut *self.held.lock().unwrap())
+            .into_iter()
+            .partition(|(held, ..)| held == method);
+        *self.held.lock().unwrap() = other;
+        for (_, c, id) in held {
+            let result = Some(result.clone());
+            self.frame(
+                c,
+                &Frame::Response {
+                    id,
+                    result,
+                    error: None,
+                },
+            );
+        }
+    }
+
     fn asked(&self, method: &str) -> Vec<Value> {
         let asked = self.asked.lock().unwrap();
         asked
@@ -55,13 +81,29 @@ impl Sandboxed {
                     else {
                         continue;
                     };
+                    let after = params["after"].as_u64().unwrap_or(0);
                     self.asked.lock().unwrap().push((method.clone(), params));
                     if method == "hold" {
                         continue;
                     }
-                    let answer = self.answers.lock().unwrap().get(&method).cloned();
+                    let answers = self.answers.lock().unwrap();
+                    let answer = answers.get(&method).cloned();
+                    if answer == Some(Err(HELD.into())) {
+                        self.held.lock().unwrap().push((method, c, id));
+                        continue;
+                    }
+                    drop(answers);
                     let (result, error) = match answer.unwrap_or_else(|| Ok(json!({}))) {
-                        Ok(result) => (Some(result), None),
+                        Ok(mut result) => {
+                            // Paged as a worker's feed is.
+                            if method == "activity"
+                                && let Some(events) =
+                                    result.get_mut("events").and_then(Value::as_array_mut)
+                            {
+                                events.retain(|entry| entry["seq"].as_u64() > Some(after));
+                            }
+                            (Some(result), None)
+                        }
                         Err(error) => (None, Some(error)),
                     };
                     self.frame(c, &Frame::Response { id, result, error });
@@ -118,10 +160,14 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
     answers
         .entry("list_projects".into())
         .or_insert_with(|| Err("not here".into()));
+    answers
+        .entry("agent_notes".into())
+        .or_insert_with(|| Ok(json!({"notes": []})));
     let scripted = Arc::new(Sandboxed {
         up: Mutex::new(far.try_clone().unwrap()),
         asked: Mutex::default(),
         answers: Mutex::new(answers),
+        held: Mutex::default(),
     });
     {
         let scripted = scripted.clone();
@@ -291,6 +337,90 @@ fn a_sandboxes_activity_is_queued_under_its_keys_and_what_came_before_the_link_i
             .iter()
             .any(|params| params["after"] == 3)
     );
+    // A restarted worker's numbers may have passed the last one read already:
+    // all it has is news.
+    let from_start = || {
+        let asked = linked.sandbox.asked("activity");
+        asked.iter().filter(|params| params["after"] == 0).count()
+    };
+    let before = from_start();
+    linked.sandbox.answer(
+        "activity",
+        Ok(json!({"seq": 6, "began_ms": 9, "events": [entry(1, &inner), entry(6, &inner)]})),
+    );
+    linked.sandbox.event(Event::Activity { seq: 6 });
+    let mut taken = Vec::new();
+    wait("the restarted worker's entries", || {
+        taken.extend(take_activity());
+        !taken.is_empty()
+    });
+    assert_eq!(taken.len(), 2, "{taken:?}");
+    assert_eq!(from_start(), before + 1);
+}
+
+#[test]
+fn a_new_link_reads_nothing_else_until_it_has_its_activitys_number() {
+    let linked = linked(&[("activity", Err("busy".into()))]);
+    wait("a first read that fails", || {
+        !linked.sandbox.asked("activity").is_empty()
+    });
+    // An event has it try again at once.
+    linked.sandbox.event(Event::Agents);
+    wait("the read tried again", || {
+        linked.sandbox.asked("activity").len() > 1
+    });
+    assert!(linked.sandbox.asked("list_agents").is_empty());
+    linked
+        .sandbox
+        .answer("activity", Ok(json!({"seq": 3, "events": []})));
+    linked.sandbox.event(Event::Agents);
+    running(&linked);
+}
+
+#[test]
+fn a_turn_that_ends_while_a_new_links_listings_are_read_is_news() {
+    let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "c1");
+    let process_key = vendetta_protocol::process_key("boot", "claude", 7, "9");
+    let linked = linked(&[
+        ("activity", Ok(json!({"seq": 3, "events": []}))),
+        ("list_agents", Err(HELD.into())),
+    ]);
+    wait("its listing asked for", || {
+        !linked.sandbox.asked("list_agents").is_empty()
+    });
+    let ended = ActivityEntry {
+        seq: 4,
+        kind: ActivityKind::Finished,
+        conversation_key: inner.clone(),
+        process_key: process_key.clone(),
+        provider: "claude".into(),
+        text: "done".into(),
+        ..ActivityEntry::default()
+    };
+    linked
+        .sandbox
+        .answer("activity", Ok(json!({"seq": 4, "events": [ended]})));
+    linked.sandbox.answer(
+        "agent_notes",
+        Ok(json!({"notes": [{"id": 1, "conversation_key": inner, "text": "written meanwhile"}]})),
+    );
+    linked.sandbox.release(
+        "list_agents",
+        json!({"agents": [{"process_key": process_key, "conversation_key": inner}]}),
+    );
+    running(&linked);
+    let mut taken = Vec::new();
+    wait("the turn that ended meanwhile", || {
+        taken.extend(take_activity());
+        !taken.is_empty()
+    });
+    assert_eq!(taken[0].text, "done", "{taken:?}");
+    wait("the note written meanwhile", || {
+        vendetta_agents::agents::annotations::notes()
+            .notes
+            .iter()
+            .any(|note| note.text == "written meanwhile")
+    });
 }
 
 #[test]

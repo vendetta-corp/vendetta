@@ -154,3 +154,114 @@ fn agents_created_in_a_team_list_in_it_muted_from_their_start() {
         assert!(error.contains(why), "{error}");
     }
 }
+
+/// A process no agent runs, as a script an agent started detached is, with
+/// its connection to the worker.
+struct Script {
+    process: std::process::Child,
+    control: Control,
+}
+
+impl Script {
+    fn start(world: &World) -> Self {
+        let mut command = std::process::Command::new("sleep");
+        command
+            .arg("600")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // SAFETY: setsid only leaves this test's terminal, where the script
+        // would be the owner; nothing else runs before exec.
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            command.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        let process = command.spawn().unwrap();
+        let control = Control::new(world.terminals.clone())
+            .owner(Owner::Gate(Arc::new(Gate::new(process.id()))))
+            .peer(process.id());
+        Self { process, control }
+    }
+}
+
+impl Drop for Script {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// `VENDETTA_AGENT` names the agent a detached script creates and deletes for:
+/// what it starts joins that agent's team, muted, and it deletes it there.
+#[test]
+fn a_detached_script_creates_and_deletes_in_the_team_of_the_agent_it_names() {
+    let world = World::with_tmux();
+    world.configure("[master.start]\n");
+    let work = world.project("work");
+    let lead = world.start("work", "lead", &work, "lead");
+    let other = world.start("work", "other", &work, "other");
+    let mut script = Script::start(&world);
+    let created = |caller: Value| json!({"cwd": work, "provider": "fixture", "caller": caller});
+
+    let receipt = script
+        .control
+        .call("create_agent", created(json!(lead.key())))
+        .unwrap();
+    assert_eq!(receipt["muted"], true, "{receipt}");
+    let member = world.created(&receipt);
+    let listed = world.listed(&member).unwrap();
+    assert_eq!(listed["managers"], json!([lead.key()]), "{listed}");
+    assert_eq!(listed["muted"], true, "{listed}");
+
+    // An agent nobody knows starts nothing.
+    let before = world.agents().len();
+    let unknown = script
+        .control
+        .call("create_agent", created(json!("gone")))
+        .unwrap_err();
+    assert!(unknown.to_string().contains("Unknown caller"), "{unknown}");
+    assert_eq!(world.agents().len(), before);
+
+    // An agent's own process stays that agent, whatever it names.
+    let own = world
+        .call_as(&other, "create_agent", created(json!(lead.key())))
+        .unwrap();
+    let own = world.created(&own);
+    assert_eq!(
+        world.listed(&own).unwrap()["managers"],
+        json!([other.key()])
+    );
+    world
+        .call_as(&other, "create_agent", {
+            let mut stray = created(json!("gone"));
+            stray["check_only"] = json!(true);
+            stray
+        })
+        .unwrap();
+
+    // It deletes the members of the agent it names, no one else's, and
+    // unnamed none.
+    let mut delete = |agent: &Agent, caller: Value| {
+        script
+            .control
+            .call(
+                "delete_agent",
+                json!({"agent": agent.key(), "caller": caller}),
+            )
+            .unwrap()
+    };
+    let refused = delete(&own, json!(lead.key()));
+    assert_eq!(refused["rejected"], true, "{refused}");
+    let refused = delete(&member, Value::Null);
+    assert_eq!(refused["rejected"], true, "{refused}");
+    wait("the member idle", || {
+        world
+            .listed(&member)
+            .is_some_and(|it| it["state"] == "idle")
+    });
+    let gone = delete(&member, listed["managers"][0].clone());
+    assert_eq!(gone["deleted"], true, "{gone}");
+}

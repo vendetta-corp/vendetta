@@ -377,6 +377,10 @@ pub struct Acknowledged {
 pub struct DeleteAgent {
     /// The agent's conversation_key or process_key.
     pub agent: String,
+    /// The agent that deletes it, by conversation or process key, for a caller
+    /// no agent runs: `VENDETTA_AGENT`. The agent that runs the caller wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
 }
 
 request!(DeleteAgent = "delete_agent" => AgentDeleted);
