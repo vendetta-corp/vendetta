@@ -219,8 +219,8 @@ pub(crate) fn credit(
     history: impl FnOnce() -> Vec<Value>,
     live_only: bool,
 ) -> Origin {
-    if let Some(origin) =
-        crate::worker::alerts::caller_entry(caller.peer, processes, live, start).and_then(agent)
+    if let Some(origin) = crate::worker::alerts::caller_at(caller.peer, processes, live, start)
+        .and_then(|at| agent(&live[at]))
     {
         return origin;
     }

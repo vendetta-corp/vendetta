@@ -370,9 +370,14 @@ impl Control {
             _ => return Ok(claimed.unwrap_or_else(Origin::owner)),
         };
         let name = key.as_deref().and_then(|key| {
-            let listing = self.call("list_agents", json!({})).ok()?;
-            let mut agents = listing["agents"].as_array()?.iter();
-            let title = agents.find(|agent| agent["conversation_key"] == key)?["title"].as_str()?;
+            let agent = self
+                .host_agent(|agents| {
+                    agents
+                        .iter()
+                        .position(|agent| agent["conversation_key"] == key)
+                })
+                .ok()??;
+            let title = agent["title"].as_str()?;
             (!title.is_empty()).then(|| title.to_owned())
         });
         Ok(Origin {
@@ -582,17 +587,11 @@ impl Control {
     fn running_agent(&mut self) -> Option<Value> {
         let caller = self.caller();
         let chain = ancestors(caller);
-        let find = |listing: &Value| {
-            crate::worker::alerts::caller_entry(
-                caller,
-                &chain,
-                listing["agents"].as_array()?,
-                discovery::process_start,
-            )
-            .cloned()
+        // Only a process of this host's calls, so no other agent is listed.
+        let find = |agents: &[Value]| {
+            crate::worker::alerts::caller_at(caller, &chain, agents, discovery::process_start)
         };
-        let listing = self.call("list_agents", json!({})).ok()?;
-        if let Some(entry) = find(&listing) {
+        if let Some(entry) = self.host_agent(find).ok()? {
             return Some(entry);
         }
         let scanned = self.scanned_processes()?;
@@ -602,8 +601,7 @@ impl Control {
             return None;
         }
         self.forget_scan();
-        let listing = self.call("list_agents", json!({})).ok()?;
-        find(&listing)
+        self.host_agent(find).ok()?
     }
 
     /// The `list_agents` entry whose conversation or process key is `key`:
@@ -613,26 +611,27 @@ impl Control {
         if key.is_empty() {
             return None;
         }
-        let find = |listing: &Value| {
-            listing["agents"]
-                .as_array()?
-                .iter()
-                .find(|entry| {
-                    entry["conversation_key"].as_str() == Some(key)
-                        || entry["process_key"].as_str() == Some(key)
-                })
-                .cloned()
+        let find = |agents: &[Value]| {
+            agents.iter().position(|entry| {
+                entry["conversation_key"].as_str() == Some(key)
+                    || entry["process_key"].as_str() == Some(key)
+            })
         };
-        if let Some(entry) = self
-            .call("list_agents", json!({}))
-            .ok()
-            .as_ref()
-            .and_then(find)
-        {
+        // A sandbox's agent is in the merged listing; one of this host's is
+        // found without the rest of it.
+        let merged = vendetta_protocol::sandbox_identity(key).is_some();
+        let mut look = |control: &mut Self| {
+            if !merged {
+                return control.host_agent(find).ok()?;
+            }
+            let mut listing = control.call("list_agents", json!({"local": true})).ok()?;
+            let agents = listing["agents"].as_array_mut()?;
+            find(agents).map(|at| agents.swap_remove(at))
+        };
+        if let Some(entry) = look(self) {
             return Some(entry);
         }
         self.forget_scan();
-        let listing = self.call("list_agents", json!({})).ok()?;
-        find(&listing)
+        look(self)
     }
 }

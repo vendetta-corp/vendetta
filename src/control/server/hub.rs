@@ -100,18 +100,6 @@ pub(super) struct Shown {
 pub(super) const MAX_SHOWN: usize = 1024;
 
 vendetta_instance::instance_local! {
-    /// How many events the worker has published, of any topic: what a reader
-    /// remembers a result by, to tell whether anything changed since.
-    static PUBLISHED: AtomicU64 = AtomicU64::new(0);
-}
-
-/// The events published so far: unchanged, nothing the worker reports
-/// changed.
-pub(crate) fn published() -> u64 {
-    PUBLISHED.load(Ordering::Acquire)
-}
-
-vendetta_instance::instance_local! {
     /// How many `tasks` events the worker has published.
     static TASKS_PUBLISHED: AtomicU64 = AtomicU64::new(0);
 }
@@ -167,7 +155,6 @@ impl Hub {
     /// Delivers an event to this worker's subscribers: of another worker's
     /// with `fleet`.
     pub(super) fn deliver_to(&mut self, event: &Event, fleet: bool) {
-        PUBLISHED.fetch_add(1, Ordering::AcqRel);
         if matches!(event, Event::Tasks) {
             TASKS_PUBLISHED.fetch_add(1, Ordering::AcqRel);
         }
@@ -541,7 +528,16 @@ pub(super) fn credit(
     agent: Option<&str>,
     live_only: bool,
 ) -> Result<vendetta_protocol::rpc::alerts::Origin> {
-    let listing = control.call("list_agents", json!({}))?;
+    // Only a key of another worker's names an agent this one does not have.
+    let fleet = agent.is_some_and(|key| vendetta_protocol::worker_identity(key.trim()).is_some());
+    let listing = control.call(
+        "list_agents",
+        if fleet {
+            json!({})
+        } else {
+            json!({"local": true})
+        },
+    )?;
     let agents = listing["agents"]
         .as_array()
         .map(Vec::as_slice)
@@ -595,10 +591,12 @@ pub(super) fn alert(
 /// The conversation of the agent among the peer and its ancestors.
 pub(crate) fn agent_key(control: &mut Control, params: Value) -> Result<Value> {
     let _: vendetta_protocol::rpc::alerts::AgentKey = serde_json::from_value(params)?;
-    // A listing that fails is no sign that no agent calls.
-    control.call("list_agents", json!({}))?;
     let conversation_key = control
-        .calling_agent()
+        .one_moment(|control| {
+            // A listing that fails is no sign that no agent calls.
+            control.call("list_agents", json!({"local": true}))?;
+            anyhow::Ok(control.calling_agent())
+        })?
         .and_then(|agent| agent["conversation_key"].as_str().map(str::to_owned))
         .filter(|key| !key.is_empty())
         .context("No agent runs this command; `vendetta agent key` works only inside an agent")?;

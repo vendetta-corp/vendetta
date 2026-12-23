@@ -20,6 +20,10 @@ pub(crate) enum Count {
     Answered(&'static str),
     /// A listing reused the fleet's answer kept since its last change.
     Kept(&'static str),
+    /// The whole of one of this worker's own listings built.
+    Built(&'static str),
+    /// The process table and the terminals read whole.
+    Scanned,
     /// A control request served: its method, and the plugin or program that asked.
     Served(&'static str, &'static str),
 }
@@ -32,6 +36,8 @@ impl Count {
             Self::Asked(method) => format!("asked the fleet {method}"),
             Self::Answered(method) => format!("answered the fleet {method}"),
             Self::Kept(method) => format!("reused the fleet {method}"),
+            Self::Built(method) => format!("built {method}"),
+            Self::Scanned => "scanned the processes".into(),
             Self::Served(method, caller) => format!("served {method} to {caller}"),
         }
     }
@@ -59,6 +65,13 @@ struct Total {
 /// Counts one of `count`.
 pub(crate) fn count(count: Count) {
     COUNTS.lock().unwrap().0.entry(count).or_default().n += 1;
+}
+
+/// How many of `count` there were since the counts were last logged.
+#[cfg(test)]
+pub(crate) fn counted(count: Count) -> u64 {
+    let counts = COUNTS.lock().unwrap();
+    counts.0.get(&count).map_or(0, |total| total.n)
 }
 
 /// Counts one of `count` when dropped, with the processor time this thread

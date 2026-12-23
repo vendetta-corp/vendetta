@@ -45,13 +45,8 @@ impl Control {
         }
         let inputs = HistoryInputs {
             arguments: arguments.to_string(),
-            listing: crate::control::server::listing_published(),
-            state: state_generation(),
-            teams: vendetta_agents::agents::teams::current(),
-            mutes: vendetta_agents::agents::mutes::current(),
-            kept: vendetta_agents::agents::kept::current(),
+            listing: super::built::Inputs::now(self),
             resumed: self.resumed.len(),
-            master: self.master_project(),
         };
         let scan = self.recent_scan(recent_read()).map(|scan| scan.id);
         if let Some(kept) = &self.history_reply

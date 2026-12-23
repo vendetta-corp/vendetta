@@ -107,30 +107,11 @@ vendetta_instance::instance_local! {
 pub(super) const HISTORY_REPLY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What a whole history answer was read from, besides its scan.
+#[derive(PartialEq)]
 pub(super) struct HistoryInputs {
     pub(super) arguments: String,
-    pub(super) listing: u64,
-    pub(super) state: u64,
-    pub(super) teams: Arc<vendetta_agents::agents::teams::Teams>,
-    pub(super) mutes: Arc<vendetta_agents::agents::mutes::Mutes>,
-    pub(super) kept: Arc<vendetta_agents::agents::kept::Kept>,
+    pub(super) listing: super::built::Inputs,
     pub(super) resumed: usize,
-    /// The Master's project, which marks its conversations.
-    pub(super) master: Option<&'static str>,
-}
-
-impl PartialEq for HistoryInputs {
-    /// Teams, mutes and kept conversations are each replaced whole on a change.
-    fn eq(&self, other: &Self) -> bool {
-        self.arguments == other.arguments
-            && self.listing == other.listing
-            && self.state == other.state
-            && Arc::ptr_eq(&self.teams, &other.teams)
-            && Arc::ptr_eq(&self.mutes, &other.mutes)
-            && Arc::ptr_eq(&self.kept, &other.kept)
-            && self.resumed == other.resumed
-            && self.master == other.master
-    }
 }
 
 pub(super) struct HistoryReply {
@@ -382,6 +363,7 @@ impl Control {
             },
             None => None,
         };
+        crate::control::load::count(crate::control::load::Count::Scanned);
         // Of the generation it starts in: a change while it runs makes it stale.
         let (generation, launches) = (scan_generation(), launch_generation());
         let names = vendetta_agents::agents::names::current();

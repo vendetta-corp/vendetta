@@ -28,6 +28,7 @@ pub(crate) use vendetta_protocol::{
 
 mod agent_ops;
 mod auth;
+mod built;
 mod deletion_ops;
 mod discovery_ops;
 mod dispatch;
@@ -40,6 +41,7 @@ pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
+pub(in crate::control::methods) use built::Built;
 pub(in crate::control::methods) use deletion_ops::{
     ArchiveKey, process_gone, replaced_process_exited,
 };

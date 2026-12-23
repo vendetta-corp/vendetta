@@ -513,7 +513,7 @@ impl Control {
         anchors: Vec<String>,
     ) {
         let caller = self.caller();
-        let Ok(listing) = self.call("list_agents", json!({})) else {
+        let Ok(listing) = self.call("list_agents", json!({"local": true})) else {
             return;
         };
         let Some(agents) = listing["agents"].as_array() else {

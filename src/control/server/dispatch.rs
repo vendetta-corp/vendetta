@@ -277,14 +277,19 @@ pub(super) fn try_handle(
             vendetta_people::people::sandboxes::host_calls::reply(args.call, result)?;
             Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
         })(),
-        // In a sandbox, its host's link asks after a caller its copy of the
-        // agents does not name yet: looked for again in a fresh scan.
+        // The coordinator's link asks for its handle of the agent a relayed
+        // call names; in a sandbox, its host's link after a caller its copy
+        // of the agents does not name yet. One the newest scan misses is
+        // looked for again in a fresh one.
         "agent_known" => (|| -> Result<Value> {
-            ensure!(reporter, "agent_known is only for this sandbox's host");
+            ensure!(
+                reporter || control.is_coordinator_link(),
+                "agent_known is only for the coordinator and this sandbox's host"
+            );
             let args: vendetta_protocol::rpc::ui::AgentKnown = serde_json::from_value(params)?;
             Ok(serde_json::to_value(
                 vendetta_protocol::rpc::ui::KnownAgent {
-                    agent: control.known_agent(&args.key),
+                    agent: control.read(|control| control.known_agent(&args.key)),
                 },
             )?)
         })(),
@@ -336,8 +341,10 @@ pub(super) fn try_handle(
         })(),
         vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
             let listed = super::ensure_listed();
+            // Its process is all the token names, checked by its start time as
+            // it is found, so the newest scan serves: bridges ask all day.
             let agent = (!reporter && secrets_plugin(peer).is_none())
-                .then(|| control.calling_agent())
+                .then(|| control.read(Control::calling_agent))
                 .flatten();
             if agent.is_none() {
                 listed?;

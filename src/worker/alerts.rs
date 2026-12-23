@@ -255,23 +255,23 @@ pub(crate) fn caller(
     agents: &[Value],
     start: impl Fn(u32) -> String,
 ) -> Option<String> {
-    caller_entry(pid, processes, agents, start)?["conversation_key"]
+    agents[caller_at(pid, processes, agents, start)?]["conversation_key"]
         .as_str()
         .filter(|key| !key.is_empty())
         .map(str::to_owned)
 }
 
-/// The listing entry of the nearest agent among `pid` and its ancestors, as
-/// [`caller`] finds it.
-pub(crate) fn caller_entry<'a>(
+/// Where in `agents` the nearest agent among `pid` and its ancestors is
+/// listed, as [`caller`] finds it.
+pub(crate) fn caller_at(
     pid: u32,
     processes: &HashMap<u32, (u32, String)>,
-    agents: &'a [Value],
+    agents: &[Value],
     start: impl Fn(u32) -> String,
-) -> Option<&'a Value> {
+) -> Option<usize> {
     let mut current = pid;
     for _ in 0..128 {
-        let matching = agents.iter().find(|agent| {
+        let matching = agents.iter().position(|agent| {
             agent["process_key"]
                 .as_str()
                 .and_then(vendetta_protocol::process_identity)
