@@ -108,6 +108,35 @@ impl Pinned {
         Ok(())
     }
 
+    /// No thread running or waiting in the kernel past interruption. `SSTOP` would not do:
+    /// `kill` itself sets it, with the threads still where they were.
+    pub fn stands_still(&self) -> bool {
+        let Some(task) = pid_info::<libc::proc_taskinfo>(self.pid, libc::PROC_PIDTASKINFO, 0)
+        else {
+            return true;
+        };
+        // Room for threads started meanwhile.
+        let mut threads = vec![0_u64; task.pti_threadnum.max(0) as usize + 16];
+        // SAFETY: the kernel writes at most the vector's size in bytes into it.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                self.pid,
+                PROC_PIDLISTTHREADS,
+                0,
+                threads.as_mut_ptr().cast(),
+                mem::size_of_val(threads.as_slice()) as c_int,
+            )
+        };
+        threads.truncate(written.max(0) as usize / mem::size_of::<u64>());
+        threads.into_iter().all(|thread| {
+            pid_info::<libc::proc_threadinfo>(self.pid, libc::PROC_PIDTHREADINFO, thread)
+                .is_none_or(|thread| {
+                    let state = thread.pth_run_state;
+                    state != libc::TH_STATE_RUNNING && state != libc::TH_STATE_UNINTERRUPTIBLE
+                })
+        })
+    }
+
     pub fn wait(&self, timeout: Duration) -> io::Result<bool> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -137,27 +166,27 @@ struct VnodeWithPath {
 }
 
 const PROC_PIDFDVNODEPATHINFO: c_int = 2;
+/// Also from `<sys/proc_info.h>`.
+const PROC_PIDLISTTHREADS: c_int = 6;
 
 /// `proc_pidinfo`'s argument that has it find a process that ended and is not
 /// reaped yet; without it such a one reads as gone.
 const ENDED_TOO: u64 = 1;
 
+/// One of `proc_pidinfo`'s plain structs, `T` being the one of `flavor`.
+fn pid_info<T: Copy>(pid: c_int, flavor: c_int, argument: u64) -> Option<T> {
+    // SAFETY: an all-zero one is valid, being integers only, and the kernel writes at
+    // most `size` bytes into it.
+    let mut info: T = unsafe { mem::zeroed() };
+    let size = mem::size_of::<T>() as c_int;
+    let into = (&mut info as *mut T).cast();
+    let written = unsafe { libc::proc_pidinfo(pid, flavor, argument, into, size) };
+    (written == size).then_some(info)
+}
+
 fn bsd(pid: u32) -> Option<libc::proc_bsdinfo> {
     super::opened();
-    // SAFETY: an all-zero proc_bsdinfo is valid, and the kernel writes at
-    // most `size` bytes into it.
-    let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
-    let size = mem::size_of::<libc::proc_bsdinfo>() as c_int;
-    let written = unsafe {
-        libc::proc_pidinfo(
-            pid as c_int,
-            libc::PROC_PIDTBSDINFO,
-            ENDED_TOO,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            size,
-        )
-    };
-    (written == size).then_some(info)
+    pid_info(pid as c_int, libc::PROC_PIDTBSDINFO, ENDED_TOO)
 }
 
 /// Microseconds after the epoch, as the kernel stamped the start: one

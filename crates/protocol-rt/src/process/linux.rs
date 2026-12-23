@@ -14,18 +14,22 @@ use std::{
 };
 
 /// A pidfd: it names one process for as long as it is open.
-pub struct Pinned(OwnedFd);
+pub struct Pinned {
+    pid: u32,
+    fd: OwnedFd,
+}
 
 impl Pinned {
     pub fn pin(pid: u32) -> io::Result<Self> {
-        let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+        let id = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
         // pidfd_open atomically sets CLOEXEC and never signals the target.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, id, 0) };
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
         // This newly opened descriptor has one owner on every return path.
-        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd as i32) }))
+        let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        Ok(Self { pid, fd })
     }
 
     pub fn terminate(&self) -> io::Result<()> {
@@ -42,7 +46,7 @@ impl Pinned {
         let result = unsafe {
             libc::syscall(
                 libc::SYS_pidfd_send_signal,
-                self.0.as_raw_fd(),
+                self.fd.as_raw_fd(),
                 signal,
                 std::ptr::null::<libc::siginfo_t>(),
                 0,
@@ -54,12 +58,26 @@ impl Pinned {
         Ok(())
     }
 
+    /// Every thread stopped or ended. A signal undoes a fork under way only if it kills.
+    pub fn stands_still(&self) -> bool {
+        let Ok(threads) = fs::read_dir(format!("/proc/{}/task", self.pid)) else {
+            return true;
+        };
+        threads.flatten().all(|thread| {
+            let stat = thread.path().join("stat");
+            stat.to_str().and_then(read_small).is_none_or(|stat| {
+                let state = stat.rsplit_once(") ").map_or("", |(_, tail)| tail);
+                state.starts_with(['T', 't', 'Z', 'X', 'x'])
+            })
+        })
+    }
+
     /// The pidfd reads as ready once the process has exited, and hangs up
     /// once it has been reaped.
     pub fn wait(&self, timeout: Duration) -> io::Result<bool> {
         let deadline = Instant::now() + timeout;
         let mut fd = libc::pollfd {
-            fd: self.0.as_raw_fd(),
+            fd: self.fd.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };

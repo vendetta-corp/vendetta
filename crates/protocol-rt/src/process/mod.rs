@@ -388,6 +388,13 @@ impl Pinned {
         self.0.signal(libc::SIGSTOP)
     }
 
+    /// Whether it does nothing more, a while after [`Pinned::stop`]: until each thread is
+    /// out of the kernel, a fork under way there goes on, and only then lists the child.
+    /// So does one that is gone, or that is not ours to look at.
+    pub(crate) fn stands_still(&self) -> bool {
+        self.0.stands_still()
+    }
+
     pub(crate) fn resume(&self) -> std::io::Result<()> {
         self.0.signal(libc::SIGCONT)
     }
