@@ -707,6 +707,7 @@ impl Boxes {
                     .collect();
                 json!(found)
             }
+            Request::Prepare { .. } => null,
             Request::Create { spec } => {
                 self.create(spec)?;
                 null

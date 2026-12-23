@@ -7,6 +7,7 @@
 //! may answer as `host REQUEST`. Shared OCI runtime (`oci`) and SSH (`ssh`)
 //! helpers live here for provisioner binaries and VM backends.
 
+pub mod ended;
 pub mod host;
 pub mod oci;
 pub mod ssh;
@@ -298,6 +299,13 @@ pub enum Request {
     Containers {
         names: Vec<String>,
     },
+    /// Makes what `create` needs that no container is part of, and looks
+    /// whether there is room for the container `name` once an earlier one of
+    /// that name is gone, so `create` does not fail for want of either then.
+    Prepare {
+        image: String,
+        name: String,
+    },
     Create {
         spec: Spec,
     },
@@ -438,6 +446,7 @@ impl Request {
             Self::ImageUser => "image_user",
             Self::Describe => "describe",
             Self::Containers { .. } => "containers",
+            Self::Prepare { .. } => "prepare",
             Self::Create { .. } => "create",
             Self::Start { .. } => "start",
             Self::Stop { .. } => "stop",
@@ -888,13 +897,10 @@ fn bounded_input(
         let _ = (&mut stdout).take(max_stdout).read_to_end(&mut text);
         text
     });
-    let err = child.stderr.take().map(|mut stderr| {
-        vendetta_instance::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
-            text
-        })
-    });
+    let err = child
+        .stderr
+        .take()
+        .map(|mut stderr| vendetta_instance::spawn(move || tail(&mut stderr, 1 << 20)));
     let Some(status) = child.wait_until(Instant::now() + deadline)? else {
         drop(child);
         bail!(
@@ -913,6 +919,25 @@ fn bounded_input(
             .map(|err| String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned())
             .unwrap_or_default(),
     })
+}
+
+/// All of `from` read, its last `most` bytes kept: an error's own words come last.
+pub fn tail(from: &mut impl Read, most: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    let mut chunk = vec![0; 64 << 10];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => text.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+        if text.len() > 2 * most {
+            text.drain(..text.len() - most);
+        }
+    }
+    text.drain(..text.len().saturating_sub(most));
+    text
 }
 
 /// The end of what a command killed past its deadline printed: its readers

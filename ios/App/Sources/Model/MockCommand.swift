@@ -17,17 +17,43 @@ extension MockSocket {
     nonisolated(unsafe) static var commandReplied = ProcessInfo.processInfo.environment["MUX_COMMAND_QUIET"] != nil
 
     /// A chat's conversation hash, as the router makes it from the conversation key.
-    static func conversationHash(_ topic: String) -> String { VendettaKit.conversationHash(key: conversationKey(topic)) }
+    static func conversationHash(_ topic: String) -> String { hash(conversationKey(topic)) }
+
+    /// The kit's hash of a conversation `key`.
+    static func hash(_ key: String) -> String { hashes.of(key) }
+
+    private static let hashes = AskedOnce { VendettaKit.conversationHash(key: $0) }
+    /// A folder as the kit shortens it.
+    static let shortPaths = AskedOnce(ProjectPlace.shortPath)
+
+    /// What the kit makes of a text, asked for once: every snapshot says the same of each chat, and a late one
+    /// must not cost a test that counts the kit's calls.
+    final class AskedOnce: @unchecked Sendable {
+        private let ask: (String) -> String
+        private let lock = NSLock()
+        private var known: [String: String] = [:]
+
+        init(_ ask: @escaping (String) -> String) { self.ask = ask }
+
+        func of(_ text: String) -> String {
+            lock.withLock {
+                if let said = known[text] { return said }
+                let said = ask(text)
+                known[text] = said
+                return said
+            }
+        }
+    }
 
     /// The hash a link names a chat by when it was written before links read
     /// the same everywhere: only the server knows the chat by it.
-    static func oldHash(_ topic: String) -> String { VendettaKit.conversationHash(key: "old-\(conversationKey(topic))") }
+    static func oldHash(_ topic: String) -> String { hash("old-\(conversationKey(topic))") }
 
     /// What `agents` `conversation` answers for a link's hash, as the server finds it.
     static func linkedChat(_ hash: String, topics: [String], entries: [JSON]) -> JSON {
         let named = { (topic: String) in [conversationHash(topic), oldHash(topic)].contains(hash) }
         if let topic = topics.first(where: named) { return ["topic": .string(topic)] }
-        if entries.contains(where: { VendettaKit.conversationHash(key: $0["conversation_key"].string ?? "") == hash }) {
+        if entries.contains(where: { Self.hash($0["conversation_key"].string ?? "") == hash }) {
             return ["reason": "That conversation has no chat in the app"]
         }
         return ["reason": deletedTopics.contains(where: named) ? "That conversation was deleted" : "Vendetta can't find that conversation"]

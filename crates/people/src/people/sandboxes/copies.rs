@@ -3,7 +3,11 @@
 //! gitconfigs and shared files, never a socket), copied in while its agents
 //! run, each only where the sandbox does not hold it as it is here.
 
-use super::{Sandbox, provisioner::Runtime, ssh_hosts::run};
+use super::{
+    Sandbox,
+    provisioner::Runtime,
+    ssh_hosts::{Sent, run, send},
+};
 use anyhow::{Result, ensure};
 use sha2::Digest;
 use std::{
@@ -160,6 +164,7 @@ pub(super) fn sync(
     has: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
     // One copy at a time, from here: a command's or the worker's.
+    vendetta_protocol_rt::private_state_directory(&sandbox.directory)?;
     let end = Instant::now() + TIME;
     let _copying = loop {
         let lock = vendetta_protocol_rt::lock_state_file(&sandbox.directory, ".copied.lock")?;
@@ -188,23 +193,27 @@ pub(super) fn sync(
             put(&stage, folder, mount, *skip, &now[*mount])?;
         }
         let packed = stage.join("tar");
+        let what = "Packing the sandbox's files";
+        let into = File::create(&packed)?;
         run(
             pack(&stage, &mounts),
             Stdio::null(),
-            File::create(&packed)?.into(),
+            into.into(),
             TIME,
-            "Packing the sandbox's files",
-        )?;
-        let length = std::fs::metadata(&packed)?.len().to_string();
-        let time = TIME.as_secs().to_string();
-        let mut arguments = vec!["/bin/sh", "-c", PLACE, "sh", &time, &length];
-        arguments.extend(&mounts);
-        run(
-            runtime.pipe_command(&sandbox.container, true, &arguments)?,
-            File::open(&packed)?.into(),
-            Stdio::null(),
-            TIME,
-            "Copying the sandbox's files",
+            what,
+        )?
+        .checked(what)?;
+        send(
+            runtime,
+            sandbox,
+            Sent {
+                input: &packed,
+                script: PLACE,
+                args: &mounts,
+                root: true,
+                deadline: TIME,
+                what: "Copying the sandbox's files",
+            },
         )
     })();
     let _ = std::fs::remove_dir_all(&stage);
@@ -245,23 +254,12 @@ fn pack(stage: &Path, mounts: &[&str]) -> Command {
     tar
 }
 
-/// Puts what [`pack`] packed, `$2` bytes, in place in each folder named after
-/// it, while agents read them: what is no longer there goes, and each new file
-/// is renamed over the old one. The folder itself stays, as it may be a mount,
-/// and nothing beside it is written. Files are given to root only by root.
-///
-/// A connection that was cut reads as the end, so fewer bytes than said change
-/// nothing; one that hangs may never end, so all is read before any lock, in
-/// `$1` seconds: the host waits no longer.
+/// Puts what [`pack`] packed in place in each folder named after it, while
+/// agents read them: what is no longer there goes, and each new file is renamed
+/// over the old one. The folder itself stays, as it may be a mount, and nothing
+/// beside it is written. Files are given to root only by root.
 const PLACE: &str = r#"set -e
 umask 022
-time=$1
-length=$2
-shift 2
-packed=$(mktemp)
-trap 'rm -f "$packed"' EXIT
-timeout "$time" head -c "$length" > "$packed"
-[ "$(wc -c < "$packed")" -eq "$length" ] || { echo "the copy was cut" >&2; exit 1; }
 lock=3
 for d in "$@"; do
   [ -d "$d" ] || mkdir -p "$d"
@@ -270,7 +268,7 @@ for d in "$@"; do
   lock=$((lock + 1))
   rm -rf "$d/.next" "$d/.next.mark"
 done
-tar -x --no-same-owner --no-same-permissions -C / -f "$packed"
+tar -x --no-same-owner --no-same-permissions -C / -f "$f"
 for d in "$@"; do
   cd "$d"
   chmod -R u=rwX,go=rX .next .next.mark
@@ -300,6 +298,8 @@ done
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::people::sandboxes::ssh_hosts::TAKE;
 
     #[test]
     fn the_claude_folder_leaves_the_tools_folder_to_its_own_mount() {
@@ -405,8 +405,8 @@ mod tests {
             use std::io::Write;
             std::fs::create_dir_all(self.temporary()).unwrap();
             let mut place = Command::new("/bin/sh")
-                .args(["-c", PLACE, "sh", &time.as_secs().to_string()])
-                .arg(length.to_string())
+                .args(["-c", &format!("{TAKE}{PLACE}"), "sh"])
+                .args([length.to_string(), time.as_secs().to_string()])
                 .arg(&self.inside)
                 .env("TMPDIR", self.temporary())
                 .stdin(Stdio::piped())

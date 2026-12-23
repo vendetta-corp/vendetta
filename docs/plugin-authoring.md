@@ -627,13 +627,14 @@ goes to the caller's. Nothing is retried.
 | `describe` | | `{os, arch, no_binds?, vm?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}` |
 | `containers` | `names` | `{NAME: {status, image, labels, lost}}` for those that exist; `status` is `running`, `stopped`, or `busy`; `lost` is true when the runtime says running but this host proved its process gone, `status` then `stopped` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
-| `create` | `spec` | `null`: makes and starts the container `spec` describes |
+| `prepare` | `image`, `name` | `null`: makes what `create` needs besides the container, such as a VM's base disk, and fails when there is no room for the container `name`, counting an earlier one's as free. The core calls it before it takes that one down |
+| `create` | `spec` | `null`: makes and starts the container `spec` describes. What a failed one leaves, the core removes |
 | `start`, `stop` | `name` | `null` |
 | `remove` | `name`, `force` | `null` |
 | `volume_create` | `name`, `labels` | `null` |
-| `volume` | `name` | `{labels}`, or `null` when there is none |
+| `volume` | `name` | `{labels}`, or `null` only when the runtime says there is none |
 | `volume_remove` | `name` | `null` |
-| `image` | `reference` | `{id}`, or `null` when there is none |
+| `image` | `reference` | `{id}`, or `null` only when the runtime says there is none |
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
 | `image_tag` | `source`, `target` | `null` |
 | `image_remove` | `reference` | `null`; refused while a container uses it |
@@ -646,6 +647,13 @@ goes to the caller's. Nothing is retried.
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
 | `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
 | `endpoint` | | `{socket}`: the runtime's Engine API socket on this host, or `null` |
+
+`exec` and `run_once` answer a `code` only for a command that ran to its end: its own.
+When the runtime could not run it (no such container, one that is stopped, a lost
+connection), the answer is an `error`, whatever its CLI exited with, since the core acts
+on what the command said. The shipped provisioners run the command through a shell that
+writes a mark and the code as the last line on stderr, and take an answer without the
+mark for a failure (`vendetta_provision::ended`).
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`

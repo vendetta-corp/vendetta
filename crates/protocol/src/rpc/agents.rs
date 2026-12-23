@@ -236,6 +236,9 @@ pub struct Gone {
     pub gone: bool,
     /// Its sandbox's project was removed.
     pub project_removed: bool,
+    /// Its conversation was deleted here, once it exited.
+    #[serde(default, skip_serializing_if = "off")]
+    pub deleted: bool,
     /// How the worker ended it, or is ending it now; none for an exit of its
     /// own, a deletion, and one from before the worker's last start.
     #[serde(default, skip_serializing_if = "Option::is_none")]

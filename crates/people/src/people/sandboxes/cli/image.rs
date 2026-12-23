@@ -452,8 +452,14 @@ pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
                 continue;
             }
         };
-        if context.runs_built(&sandbox, &container, built) {
-            continue;
+        match context.runs_built(&sandbox, &container, built) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("{name}: {error:#}");
+                failed.push(name.clone());
+                continue;
+            }
         }
         match container.status {
             Status::Stopped => {
@@ -536,7 +542,9 @@ fn runs_current(
         return true;
     };
     match context.owned(&sandbox) {
-        Ok(Some(container)) => context.runs_built(&sandbox, &container, built),
+        Ok(Some(container)) => context
+            .runs_built(&sandbox, &container, built)
+            .unwrap_or(true),
         Ok(None) | Err(_) => true,
     }
 }

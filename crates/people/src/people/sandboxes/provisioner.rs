@@ -328,9 +328,6 @@ impl Runtime {
         Ok(self.inspect_all(&[container.to_owned()])?.remove(container))
     }
 
-    /// Every named container that exists: through the runtime's Engine API
-    /// socket when it serves one, as the reporter runs, so a poll starts no
-    /// provisioner and runtime CLI process; else in one provisioner call.
     /// Each running container's CPU and memory, and each sized one's
     /// writable layer (`Request::Stats`), by container name.
     pub fn stats(
@@ -347,6 +344,9 @@ impl Runtime {
         })
     }
 
+    /// Every named container that exists: through the runtime's Engine API
+    /// socket when it serves one, as the reporter runs, so a poll starts no
+    /// provisioner and runtime CLI process; else in one provisioner call.
     pub(crate) fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
         if names.is_empty() {
             return Ok(HashMap::new());
@@ -372,6 +372,21 @@ impl Runtime {
             .filter(|(name, _)| names.contains(name))
             .map(|(name, container)| (name, container.into()))
             .collect())
+    }
+
+    /// What a container `name` of `image` needs that can be made before it, a
+    /// VM's base disk, and room for it once an earlier one is gone: `create`
+    /// then does not fail for want of either.
+    pub fn prepare(&self, image: &str, name: &str) -> Result<()> {
+        self.driver
+            .call::<serde_json::Value>(
+                Request::Prepare {
+                    image: image.into(),
+                    name: name.into(),
+                },
+                CREATE_DEADLINE,
+            )
+            .map(|_| ())
     }
 
     pub fn create(&self, spec: Spec) -> Result<()> {
@@ -426,10 +441,6 @@ impl Runtime {
             let label = |name: &str| info.labels.get(name).cloned().unwrap_or_default();
             (label(LABEL_INSTANCE), label(LABEL_SANDBOX))
         }))
-    }
-
-    pub(crate) fn volume_exists(&self, volume: &str) -> Result<bool> {
-        Ok(self.volume_owner(volume)?.is_some())
     }
 
     pub fn volume_remove(&self, volume: &str) -> Result<()> {

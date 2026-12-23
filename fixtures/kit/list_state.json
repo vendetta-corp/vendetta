@@ -665,5 +665,29 @@
       }
     ],
     "master": "m"
+  },
+  {
+    "name": "by state: a wait since 0, no known time, comes after the known ones",
+    "view": "state",
+    "now_ms": 10000,
+    "list": {
+      "master": null,
+      "sections": [
+        {
+          "id": "g1",
+          "title": "web",
+          "rows": [
+            { "topic": "none", "depth": 0, "band": "live" },
+            { "topic": "ap", "depth": 0, "band": "live" }
+          ]
+        }
+      ]
+    },
+    "chats": [
+      { "topic": "none", "state": "question", "sinceMs": 0 },
+      { "topic": "ap", "state": "approval", "sinceMs": 500 }
+    ],
+    "master": null,
+    "want": [{ "kind": "needs_you", "count": 2, "rows": ["ap", "none"] }]
   }
 ]

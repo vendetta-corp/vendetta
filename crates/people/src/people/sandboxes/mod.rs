@@ -7,6 +7,7 @@
 pub mod attach;
 pub mod attached;
 pub mod cli;
+pub mod clone;
 pub mod container;
 mod copies;
 pub mod engine;
