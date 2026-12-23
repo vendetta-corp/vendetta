@@ -44,7 +44,7 @@ export default defineConfig({
       lastUpdated: true,
       pagination: true,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
-      customCss: ["./src/styles/theme.css", "./src/styles/content.css", "./src/styles/looks.css"],
+      customCss: ["./src/styles/theme.css", "./src/styles/content.css"],
       sidebar: sidebar(),
       components: {
         Header: "./src/components/Header.astro",

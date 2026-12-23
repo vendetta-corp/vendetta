@@ -276,17 +276,36 @@ const where: Record<string, string> = {
     display: grid;
     gap: var(--s-gap);
   }
+  /* A group's card is lit in its colour from the corner its sign stands in. */
   .tg {
-    padding: 26px 28px 20px;
+    padding: 32px 34px 24px;
     border: 1px solid var(--edge);
     border-radius: var(--r-card);
-    background: var(--card);
+    background:
+      radial-gradient(520px 260px at 0% 0%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%),
+      radial-gradient(420px 200px at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 76%),
+      var(--card);
     box-shadow: var(--lift);
   }
   .tg-head {
     display: flex;
-    gap: 14px;
-    margin-bottom: 14px;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 20px;
+  }
+  .tg .ic {
+    width: 52px;
+    height: 52px;
+    border-radius: 17px;
+  }
+  .tg .ic :global(svg) {
+    width: 26px;
+    height: 26px;
+  }
+  .tg h3 {
+    font-size: 1.5rem;
+    letter-spacing: -0.024em;
+    line-height: 1.2;
   }
   .tg h3 button {
     display: flex;
@@ -312,6 +331,10 @@ const where: Record<string, string> = {
     font-size: var(--s-ui);
     line-height: 1.45;
     color: var(--ink-2);
+  }
+  .tg .blurb {
+    margin-top: 3px;
+    font-size: 1rem;
   }
   ul {
     columns: 2 240px;
@@ -384,6 +407,17 @@ const where: Record<string, string> = {
     stroke-linecap: round;
     stroke-linejoin: round;
   }
+  .tg li {
+    padding: 14px 16px 16px 14px;
+  }
+  .tg li.on {
+    background: color-mix(in oklab, var(--tone) 13%, transparent);
+    box-shadow: none;
+  }
+  .tg li b {
+    font-size: 1.0625rem;
+    letter-spacing: -0.014em;
+  }
   li small {
     grid-column: 2;
     margin-top: 6px;
@@ -449,10 +483,8 @@ const where: Record<string, string> = {
     gap: 22px;
     height: min(700px, 100vh - var(--s-nav) - 32px);
     padding: 24px;
-    border: 1px solid var(--tint-edge);
     border-radius: var(--r-card);
-    background: var(--tint);
-    transition: background-color 240ms ease-out, border-color 240ms ease-out;
+    background: var(--lit);
   }
   .pv.empty {
     visibility: hidden;
@@ -699,11 +731,23 @@ const where: Record<string, string> = {
       gap: 8px;
     }
     .tg {
-      padding: 6px 14px;
+      padding: 8px 16px;
     }
     .tg-head {
-      align-items: center;
+      gap: 14px;
       margin: 0;
+    }
+    .tg .ic {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+    }
+    .tg .ic :global(svg) {
+      width: 21px;
+      height: 21px;
+    }
+    .tg h3 {
+      font-size: 1.1875rem;
     }
     .tg-head > div {
       flex: 1;

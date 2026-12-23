@@ -101,8 +101,15 @@ const outbound = [
 </Base>
 
 <style>
+  /* The page opens in the light of the app's state colours, up behind the nav. */
   .hero {
-    padding-top: clamp(40px, 5.6vw, 84px);
+    margin-top: calc(-1 * var(--s-nav));
+    padding-top: calc(var(--s-nav) + clamp(44px, 5.4vw, 84px));
+    text-align: center;
+    background:
+      radial-gradient(48% 62% at 8% 4%, color-mix(in oklab, var(--tone-live) 24%, transparent), transparent 72%),
+      radial-gradient(56% 70% at 94% 0%, color-mix(in oklab, var(--tone-ready) 32%, transparent), transparent 72%),
+      radial-gradient(60% 46% at 52% 78%, color-mix(in oklab, var(--tone-ask) 22%, transparent), transparent 76%);
   }
   h1 {
     font-size: var(--s-h1);
@@ -113,6 +120,7 @@ const outbound = [
     display: block;
   }
   .hero .actions {
+    justify-content: center;
     margin-top: 32px;
   }
   .hero-note {
@@ -125,10 +133,8 @@ const outbound = [
     border-radius: var(--r-card);
     background: var(--card);
     box-shadow: var(--lift);
+    text-align: left;
     overflow: hidden;
-  }
-  .part {
-    margin-top: var(--s-section);
   }
   .part h2 {
     margin-bottom: 24px;
@@ -252,6 +258,12 @@ const outbound = [
     }
   }
   @media (max-width: 760px) {
+    /* A narrow screen shows two of the colours, wide enough to stay a wash. */
+    .hero {
+      background:
+        radial-gradient(120% 42% at 0% 0%, color-mix(in oklab, var(--tone-live) 26%, transparent), transparent 76%),
+        radial-gradient(120% 46% at 100% 2%, color-mix(in oklab, var(--tone-ready) 34%, transparent), transparent 76%);
+    }
     .hero .actions {
       margin-top: 24px;
     }

@@ -6,7 +6,7 @@ const lines = code.replace(/\n$/, "").split("\n");
 const isComment = (line: string) => /^\s*#/.test(line);
 ---
 <div class:list={["code", lang === "sh" && "sh", file && "has-file", cls]}>
-  {file && <div class="code-file">{file}</div>}
+  {file && <div class="code-file">{file.split(/(?<=\/)/).map((part) => <>{part}<wbr /></>)}</div>}
   <button class="code-copy" type="button" data-copy={code.replace(/\n$/, "")}>Copy</button>
   <pre><code>{lines.map((line, i) => (
     <Fragment>{lang === "sh" && line && !isComment(line) && <span class="prompt">$ </span>}{isComment(line) ? <span class="comment">{line}</span> : line}{i < lines.length - 1 ? "\n" : ""}</Fragment>

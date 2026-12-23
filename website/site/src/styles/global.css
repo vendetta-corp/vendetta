@@ -4,9 +4,9 @@
 @import "../../../shared/look.css";
 
 :root {
-  --s-h1: clamp(2.5rem, 1.5rem + 4.2vw, 4.5rem);
-  --s-h1-page: clamp(2.25rem, 1.75rem + 2.1vw, 3.25rem);
-  --s-h2: clamp(1.625rem, 1.35rem + 1.2vw, 2.25rem);
+  --s-h1: clamp(2.625rem, 1.5rem + 5vw, 5.25rem);
+  --s-h1-page: clamp(2.375rem, 1.75rem + 2.6vw, 3.75rem);
+  --s-h2: clamp(1.75rem, 1.4rem + 1.7vw, 2.75rem);
   --s-h2-page: clamp(1.375rem, 1.3rem + 0.35vw, 1.625rem);
   --s-h3: 1.1875rem;
   --s-lead: clamp(1.0625rem, 1rem + 0.3vw, 1.25rem);
@@ -18,7 +18,7 @@
   --s-gutter: 32px;
   --s-page: 1200px;
   --s-gap: 16px;
-  --s-section: clamp(72px, 8vw, 112px);
+  --s-section: clamp(80px, 10vw, 144px);
   --s-block: 28px;
   --s-nav: 64px;
 
@@ -32,11 +32,11 @@
 @media (max-width: 760px) {
   :root {
     --s-gutter: 16px;
-    --s-section: 64px;
     --s-block: 20px;
     --s-gap: 12px;
     --s-nav: 56px;
     --s-body: 1rem;
+    --r-card: 22px;
   }
 }
 
@@ -135,6 +135,10 @@ h4 {
   line-height: 1.35;
   letter-spacing: -0.01em;
 }
+/* A heading in two parts opens quieter, in a shade of its part's colour. */
+:is(h1, h2) > span:first-child:not(.ic):not(:only-child) {
+  color: color-mix(in oklab, var(--ink-3) 58%, var(--tone-ink));
+}
 p {
   text-wrap: pretty;
 }
@@ -210,9 +214,66 @@ main {
   line-height: 1.5;
 }
 
-/* A page's head: its name, a sentence, and what to do. */
+/* A part of the home page stands in a wash of its own colour, from one side and then the other. */
+.part {
+  --from: 6%;
+  position: relative;
+  margin-top: var(--s-section);
+}
+.part:nth-of-type(even) {
+  --from: 94%;
+}
+.part::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: calc(-0.7 * var(--s-section));
+  width: 100vw;
+  height: calc(100% + 1.4 * var(--s-section));
+  max-height: 1100px;
+  transform: translateX(-50%);
+  background: radial-gradient(52% 50% at var(--from) 42%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%);
+  pointer-events: none;
+}
+
+/* A page's head: its name, a sentence, and what to do, in a wash of its page's colour that runs up
+   behind the nav. A page with no colour takes the home page's first two. */
 .page-head {
-  padding-top: clamp(40px, 5.5vw, 80px);
+  --wash-a: var(--tone-live);
+  --wash-b: var(--tone-ready);
+  position: relative;
+  padding-top: clamp(48px, 6vw, 92px);
+}
+[data-tone] .page-head,
+.page-head[data-tone] {
+  --wash-a: var(--tone);
+  --wash-b: var(--tone);
+}
+.page-head::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: calc(-1 * var(--s-nav));
+  width: 100vw;
+  height: 620px;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(52% 78% at 10% 0%, color-mix(in oklab, var(--wash-a) 28%, transparent), transparent 74%),
+    radial-gradient(46% 70% at 96% 4%, color-mix(in oklab, var(--wash-b) 22%, transparent), transparent 74%);
+}
+/* A narrow screen takes wider washes: the same ones would read as stripes. */
+@media (max-width: 760px) {
+  .part::before {
+    background: radial-gradient(120% 44% at var(--from) 40%, color-mix(in oklab, var(--tone) 20%, transparent), transparent 78%);
+  }
+  .page-head::before {
+    height: 520px;
+    background:
+      radial-gradient(130% 78% at 0% 0%, color-mix(in oklab, var(--wash-a) 30%, transparent), transparent 76%),
+      radial-gradient(110% 66% at 100% 6%, color-mix(in oklab, var(--wash-b) 22%, transparent), transparent 76%);
+  }
 }
 .page-head h1 {
   max-width: 17em;
@@ -383,8 +444,8 @@ main {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 20px;
+  height: 48px;
+  padding: 0 24px;
   border: 1px solid transparent;
   border-radius: var(--r-btn);
   background: var(--ink);
@@ -406,17 +467,17 @@ main {
   font-size: var(--s-ui);
 }
 
-/* An icon on its tone's tint */
+/* A sign on its part's colour */
 .ic {
   display: grid;
   place-items: center;
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: var(--r-in);
-  background: var(--tint);
-  box-shadow: inset 0 0 0 1px var(--tint-edge);
-  color: var(--tone-ink);
+  border-radius: 12px;
+  background: var(--sign-ground);
+  box-shadow: 0 8px 18px -8px var(--tone);
+  color: var(--on-tone);
 }
 .ic svg {
   width: 19px;
@@ -457,20 +518,25 @@ main {
   color: var(--ink);
 }
 
-/* Nav */
+/* Nav. At the top the page's light runs up behind it; later what scrolls under it blurs and fades. */
 .nav {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  background: color-mix(in oklab, var(--page) 86%, transparent);
-  backdrop-filter: blur(16px) saturate(1.4);
-  border-bottom: 1px solid transparent;
-  transition: border-color 150ms ease-out;
 }
-.nav.scrolled {
-  border-bottom-color: var(--line);
+.nav.scrolled::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -18px;
+  background: color-mix(in oklab, var(--page) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-mask: linear-gradient(#000 70%, transparent);
+  mask: linear-gradient(#000 70%, transparent);
+  pointer-events: none;
 }
 .nav-in {
+  position: relative;
   height: var(--s-nav);
   display: flex;
   align-items: center;
@@ -494,8 +560,18 @@ main {
   fill: var(--cursor);
 }
 .nav-links {
+  position: absolute;
+  left: 50%;
   display: flex;
   gap: 2px;
+  width: max-content;
+  transform: translateX(-50%);
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-btn);
+  background: color-mix(in oklab, var(--card) 86%, transparent);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--lift);
   color: var(--ink-2);
   font-weight: 500;
 }
@@ -517,8 +593,8 @@ main {
   flex: 1;
 }
 .nav .btn {
-  height: 36px;
-  padding: 0 16px;
+  height: 38px;
+  padding: 0 18px;
 }
 /* Light or dark: shows the sun in the dark, the moon in the light. */
 .nav-mode {
@@ -777,7 +853,7 @@ html.zoom-open body {
 }
 .frame {
   border: 1px solid var(--line-2);
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--card);
   overflow: hidden;
   box-shadow: var(--shadow-float);
@@ -883,12 +959,11 @@ html.zoom-open body {
   line-height: 1.5;
   color: var(--ink-2);
 }
-/* The ground a capture stands on: its part's tint. */
+/* The ground a capture stands on */
 .stage {
   padding: clamp(16px, 3.4vw, 44px);
-  border: 1px solid var(--tint-edge);
   border-radius: var(--r-card);
-  background: var(--tint);
+  background: var(--lit);
 }
 
 /* Code: a command is a terminal, a file is a page. */
@@ -896,19 +971,21 @@ html.zoom-open body {
   position: relative;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--r-in);
+  border-radius: 18px;
   background: var(--code);
 }
 .code pre {
-  padding: 16px 18px;
-  padding-right: 88px;
+  padding: 20px 96px 20px 22px;
   overflow-x: auto;
   font: 400 var(--s-small) / 1.7 var(--font-mono);
   color: var(--ink);
   tab-size: 2;
 }
+.code pre code {
+  font-size: inherit;
+}
 .code.has-file pre {
-  padding-right: 18px;
+  padding-right: 22px;
 }
 .code.sh {
   border-color: light-dark(transparent, var(--line-2));
@@ -918,12 +995,11 @@ html.zoom-open body {
   color: var(--terminal-ink);
 }
 .code-file {
-  display: flex;
-  align-items: center;
-  height: 40px;
-  padding: 0 18px;
+  min-height: 44px;
+  align-content: center;
+  padding: 8px 88px 8px 22px;
   border-bottom: 1px solid var(--line);
-  font: 400 0.8125rem / 1 var(--font-mono);
+  font: 400 0.8125rem / 1.5 var(--font-mono);
   color: var(--ink-2);
 }
 .code .comment {
@@ -935,8 +1011,8 @@ html.zoom-open body {
 }
 .code-copy {
   position: absolute;
-  right: 9px;
-  top: 9px;
+  right: 14px;
+  top: 14px;
   height: 30px;
   min-width: 62px;
   padding: 0 12px;
@@ -954,7 +1030,7 @@ html.zoom-open body {
   inset: -8px;
 }
 .code.has-file .code-copy {
-  top: 5px;
+  top: 7px;
 }
 .code.sh .code-copy {
   border-color: var(--s-film-rule-2);
@@ -967,18 +1043,31 @@ html.zoom-open body {
 .code.sh .code-copy:hover {
   background: #2a2e33;
 }
-@media (max-width: 560px) {
-  .code:not(.has-file) pre {
-    padding-top: 48px;
-    padding-right: 18px;
-  }
-}
-/* On a phone a long command wraps inside its box. */
+/* On a phone a long command wraps inside its box, its first line beside Copy. */
 @media (max-width: 700px) {
-  .code pre {
+  .code pre,
+  .code.has-file pre {
+    padding: 18px;
+    font-size: 0.8125rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow-x: visible;
+  }
+  .code:not(.has-file) pre::before {
+    content: "";
+    float: right;
+    width: 66px;
+    height: 20px;
+  }
+  .code-file {
+    padding-left: 18px;
+  }
+  .code-copy {
+    right: 10px;
+  }
+  .code:not(.has-file) .code-copy {
+    top: 10px;
+    height: 28px;
   }
 }
 html:not(.js) .code-copy {
@@ -1025,9 +1114,8 @@ html:not(.js) .code-copy {
 }
 .path-visual {
   padding: 28px 16px;
-  border: 1px solid var(--tint-edge);
   border-radius: var(--r-card);
-  background: var(--tint);
+  background: var(--lit);
 }
 @media (min-width: 900px) {
   .path-step:has(.path-visual) {
@@ -1183,13 +1271,14 @@ table.pairs tr:first-child td {
   margin-top: clamp(32px, 4vw, 56px);
 }
 .page-head .ic {
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   margin-bottom: 20px;
+  border-radius: 18px;
 }
 .page-head .ic svg {
-  width: 23px;
-  height: 23px;
+  width: 28px;
+  height: 28px;
 }
 .crumb {
   display: flex;
@@ -1268,7 +1357,7 @@ table.pairs tr:first-child td {
   display: block;
   aspect-ratio: 16 / 9;
   padding: 20px 20px 0;
-  background: var(--tint);
+  background: var(--lit);
   overflow: hidden;
 }
 .tile .shot img {

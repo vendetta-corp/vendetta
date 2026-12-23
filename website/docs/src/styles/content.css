@@ -220,7 +220,7 @@
 .vt-code pre {
   margin: 0;
   border: 0;
-  padding: 16px 18px;
+  padding: 18px 22px;
   background: none !important;
   color: var(--ink);
   font: 400 14px/1.65 var(--font-mono);
@@ -239,7 +239,7 @@
 }
 .vt-code-title {
   border-bottom: 1px solid var(--line);
-  padding: 9px 18px;
+  padding: 9px 22px;
   color: var(--ink-2);
   font: 400 13px/1.5 var(--font-mono);
   letter-spacing: 0;
@@ -249,8 +249,8 @@
   top: 10px;
   inset-inline-end: 10px;
   border: 1px solid var(--line-2);
-  border-radius: 7px;
-  padding: 4px 10px;
+  border-radius: var(--r-btn);
+  padding: 4px 12px;
   background: var(--float);
   color: var(--ink);
   font: 500 12.5px/18px var(--font-body);
@@ -454,10 +454,10 @@
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   gap: 2px 12px;
-  border: 1px solid color-mix(in oklab, var(--note) 32%, transparent);
+  border: 0;
   border-radius: var(--r-in);
-  padding: 14px 18px 15px 16px;
-  background: color-mix(in oklab, var(--note) 9%, var(--card));
+  padding: 15px 19px 16px 17px;
+  background: color-mix(in oklab, var(--note) 12%, var(--card));
   color: var(--read);
 }
 .starlight-aside--tip {
@@ -528,10 +528,9 @@
 /* Clips, films, and stills, on the group's colour */
 .vt-media {
   margin-top: 28px;
-  border: 1px solid var(--tint-edge);
   border-radius: var(--r-card);
   padding: clamp(14px, 3vw, 28px);
-  background: var(--tint);
+  background: var(--lit);
 }
 .vt-frame {
   border: 1px solid var(--line-2);
@@ -636,7 +635,7 @@
   width: fit-content;
   max-width: 100%;
   border: 1px solid var(--line);
-  border-radius: var(--r-in);
+  border-radius: var(--r-btn);
   padding: 3px;
   background: var(--well);
   overflow-x: auto;
@@ -645,7 +644,7 @@
 .vt-tablist [role="tab"] {
   margin: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-btn);
   padding: 6px 14px;
   background: none;
   color: var(--ink-2);
@@ -673,13 +672,19 @@
   margin-top: 0;
 }
 
-/* The front page: a part per group, in its colour */
+/* The front page: a card per group, lit in its colour from the corner its sign stands in */
 .vt-index section {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  column-gap: 18px;
-  border-top: 1px solid var(--line);
-  padding: 28px 0 30px;
+  grid-template-columns: 52px minmax(0, 1fr);
+  column-gap: 20px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-card);
+  padding: 30px 34px 32px;
+  background:
+    radial-gradient(520px 240px at 0% 0%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%),
+    radial-gradient(420px 180px at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 76%),
+    var(--card);
+  box-shadow: var(--lift);
 }
 .vt-index section > * {
   grid-column: 2;
@@ -688,30 +693,28 @@
   content: "";
   grid-column: 1;
   grid-row: 1 / span 2;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background:
-    linear-gradient(var(--tone-ink), var(--tone-ink)) center / 0 no-repeat,
-    var(--tint);
-  box-shadow: inset 0 0 0 1px var(--tint-edge);
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+  background: var(--sign-ground);
+  box-shadow: 0 8px 18px -8px var(--tone);
 }
 .vt-index section::after {
   content: "";
   grid-column: 1;
   grid-row: 1;
-  width: 22px;
-  height: 22px;
-  margin: 11px;
-  background: var(--tone-ink);
+  width: 26px;
+  height: 26px;
+  margin: 13px;
+  background: var(--on-tone);
   -webkit-mask: var(--sign) center / contain no-repeat;
   mask: var(--sign) center / contain no-repeat;
 }
 .sl-markdown-content .vt-index section + section {
-  margin-top: 0;
+  margin-top: 16px;
 }
 .sl-markdown-content .vt-index h2 {
-  font-size: 1.25rem;
+  font-size: 1.5rem;
   line-height: 1.3;
 }
 .sl-markdown-content .vt-index h2 + p {
@@ -738,6 +741,27 @@
   color: var(--tone-ink);
 }
 @media (max-width: 49.99rem) {
+  .vt-index section {
+    grid-template-columns: 44px minmax(0, 1fr);
+    column-gap: 14px;
+    padding: 22px 20px 16px;
+  }
+  .vt-index section::before {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+  }
+  .vt-index section::after {
+    width: 22px;
+    height: 22px;
+    margin: 11px;
+  }
+  .sl-markdown-content .vt-index h2 {
+    font-size: 1.25rem;
+  }
+  .sl-markdown-content .vt-index section + section {
+    margin-top: 10px;
+  }
   .vt-index section > ul {
     grid-column: 1 / -1;
   }

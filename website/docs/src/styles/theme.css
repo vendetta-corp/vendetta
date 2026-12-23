@@ -60,11 +60,6 @@
   --tone-ink: light-dark(#4d5f76, #a9bbd2);
   --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v16'/%3E%3Cpath d='M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z'/%3E%3C/svg%3E");
 }
-.top-level > li,
-.vt-index section {
-  --tint: color-mix(in oklab, var(--tone) 11%, var(--card));
-  --tint-edge: color-mix(in oklab, var(--tone) 34%, transparent);
-}
 
 :root,
 :root[data-theme="light"] {
@@ -104,7 +99,7 @@
 
   --sl-text-body: 1rem;
   --sl-text-code: 0.875rem;
-  --sl-text-h1: 2.5rem;
+  --sl-text-h1: 3rem;
   --sl-text-h2: 1.625rem;
   --sl-text-h3: 1.1875rem;
   --sl-text-h4: 1rem;
@@ -116,7 +111,7 @@
   --vt-width: 1480px;
   --vt-side: max(0px, calc((100vw - var(--vt-width)) / 2));
 
-  --sl-nav-height: 60px;
+  --sl-nav-height: 68px;
   --sl-nav-pad-x: 16px;
   --sl-nav-pad-y: 0px;
   --sl-sidebar-width: 280px;
@@ -150,13 +145,59 @@ body {
   background: color-mix(in oklab, var(--mine) 26%, transparent);
 }
 
+/* A page opens in a wash of its group's colour, the front page in every group's. */
+.main-frame::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 640px;
+  background:
+    radial-gradient(44% 74% at 30% 0%, color-mix(in oklab, var(--tone) 34%, transparent), transparent 74%),
+    radial-gradient(40% 62% at 96% 4%, color-mix(in oklab, var(--tone) 18%, transparent), transparent 74%);
+}
+:root:has(.vt-index) .main-frame::before {
+  background:
+    radial-gradient(38% 70% at 12% 0%, color-mix(in oklab, var(--tone-live) 28%, transparent), transparent 74%),
+    radial-gradient(44% 76% at 92% 0%, color-mix(in oklab, var(--tone-ready) 34%, transparent), transparent 74%),
+    radial-gradient(40% 46% at 52% 30%, color-mix(in oklab, var(--tone-ask) 18%, transparent), transparent 76%);
+}
+@media (max-width: 49.99rem) {
+  .main-frame::before,
+  :root:has(.vt-index) .main-frame::before {
+    height: 520px;
+    background:
+      radial-gradient(110% 66% at 0% 0%, color-mix(in oklab, var(--tone) 30%, transparent), transparent 76%),
+      radial-gradient(90% 60% at 100% 8%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 76%);
+  }
+}
+
 /* ── Nav bar ───────────────────────────────────────────────────────────────── */
 
+/* What scrolls under the bar blurs and fades rather than ending at a line. */
 .page > .header {
-  border-bottom: 1px solid var(--line);
+  border: 0;
   padding-inline-start: calc(var(--vt-side) + var(--sl-nav-pad-x));
-  background: color-mix(in oklab, var(--page) 84%, transparent);
-  backdrop-filter: blur(16px) saturate(1.4);
+  background: none;
+}
+.page > .header::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -18px;
+  background: color-mix(in oklab, var(--page) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-mask: linear-gradient(#000 70%, transparent);
+  mask: linear-gradient(#000 70%, transparent);
+  pointer-events: none;
+}
+/* With "On this page" in a bar under it, the two are one ground. */
+@media (max-width: 1159px) {
+  :root:has(mobile-starlight-toc) .page > .header::before {
+    inset: 0;
+    -webkit-mask: none;
+    mask: none;
+  }
 }
 
 .vt-nav {
@@ -209,8 +250,8 @@ body {
   display: inline-flex;
   align-items: center;
   flex: none;
-  height: 36px;
-  padding: 0 16px;
+  height: 38px;
+  padding: 0 18px;
   border-radius: var(--r-btn);
   background: var(--ink);
   color: var(--panel);
@@ -266,6 +307,7 @@ site-search button[data-open-modal] {
   border: 1px solid var(--edge);
   border-radius: var(--r-btn);
   background: var(--card);
+  box-shadow: var(--lift);
   color: var(--ink-2);
   font-size: 14px;
   cursor: pointer;
@@ -286,6 +328,8 @@ site-search button[data-open-modal] svg {
 @media (max-width: 49.99rem) {
   :root,
   :root[data-theme="light"] {
+    --r-card: 22px;
+    --sl-nav-height: 64px;
     --sl-menu-button-size: 44px;
   }
   .vt-nav .vt-mode {
@@ -505,6 +549,13 @@ site-search button[data-open-modal] svg {
   background: var(--card);
   box-shadow: var(--lift);
 }
+/* The front page's groups are cards themselves. */
+:root:has(.vt-index) .main-pane main {
+  --sl-content-pad-x: 8px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
 .content-panel {
   padding: 24px var(--sl-content-pad-x);
 }
@@ -551,7 +602,7 @@ site-search button[data-open-modal] svg {
   margin-top: 16px;
 }
 .content-panel h1 {
-  font-size: clamp(2rem, 1.6rem + 1.6vw, 2.625rem);
+  font-size: clamp(2.25rem, 1.7rem + 2vw, 3.125rem);
   font-weight: 640;
   line-height: 1.08;
   letter-spacing: -0.032em;
@@ -665,10 +716,10 @@ mobile-starlight-toc nav {
 }
 mobile-starlight-toc summary {
   height: var(--sl-mobile-toc-height);
-  border-bottom: 1px solid var(--line);
+  border: 0;
   padding-inline: 16px;
-  background: color-mix(in oklab, var(--page) 84%, transparent);
-  backdrop-filter: blur(16px) saturate(1.4);
+  background: color-mix(in oklab, var(--page) 90%, transparent);
+  backdrop-filter: blur(10px);
   font-size: 14px;
 }
 mobile-starlight-toc .toggle {
@@ -840,7 +891,7 @@ site-search dialog::backdrop {
 #starlight__search .pagefind-ui__result-title,
 #starlight__search .pagefind-ui__result-nested {
   border: 0;
-  border-radius: var(--r-btn);
+  border-radius: 12px;
   background: none;
 }
 #starlight__search .pagefind-ui__result-link {
@@ -851,7 +902,7 @@ site-search dialog::backdrop {
 #starlight__search .pagefind-ui__result-nested .pagefind-ui__result-link {
   font-weight: 450;
 }
-#starlight__search .pagefind-ui__result-title:has(a:hover, a:focus-visible),
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title:has(a:hover, a:focus-visible),
 #starlight__search .pagefind-ui__result-nested:has(a:hover, a:focus-visible) {
   outline: 0;
   background: var(--press);
