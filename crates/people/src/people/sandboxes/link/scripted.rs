@@ -265,7 +265,7 @@ fn a_sandbox_event_rereads_what_it_names_and_publishes_the_change() {
         .answer("list_agents", Ok(json!({"agents": [agent]})));
     linked.sandbox.event(Event::Agents);
     wait("the new agent", || {
-        linked.link.agents_and_teams().0 == [agent.clone()]
+        *linked.link.agents_and_teams().0 == [agent.clone()]
     });
     wait("the change published", || {
         linked.published.lock().unwrap().contains(&Event::Agents)

@@ -88,10 +88,34 @@ walk. One scan serves every reader: `Control::read` and the recent scan (`src/co
   The coordinator's link now reads on a scan up to a second old whatever changed but a launch
   (`RELAYED_READ`): 0 opens (#348). A new reader must not add a scan of its own; one that can
   live with a scan a second old says so explicitly.
+- `secret_caller`, which agents' MCP bridges ask once or twice a second, scanned on every call
+  and made every other connection's listing stale with it. It names a process, checked by its
+  start time as it is found, so the newest scan serves. `process_gone`, asked every 2 s for a
+  chat not bound yet, dropped every scan; now only one that still lists the process.
+- `wait_for_agent` scanned five times a second for as long as it waited. It waits on the newest
+  scan, which a status change makes stale, and checks its own process each time.
 - `deletions_list` read each request's process, twice; many requests name one process. Each
   process is read once per call: 201 requests of 2 processes, 400 → 2 opens.
 - `vendetta_protocol_rt::process::opens()` (feature `test-hooks`) counts this thread's `/proc`
   opens: tests hold a read to its cost with it.
+
+## Build a listing once for everyone
+
+One event wakes every subscribed client, and each asks for the same listing. `list_agents` and
+the whole `list_history` are built once and shared (`src/control/methods/built.rs`): kept while
+the scan and everything else they show (`Inputs`) are as they were, and a connection that asks
+during a build waits for it. Only each connection's handles are its own.
+
+- Both caches were there and never held anything: they compared the listing events' count with
+  the count of every event. A cache needs a test that counts its builds (`load::counted`).
+- A new method that only reads belongs in `is_read_method`: any other drops both listings.
+- Find one agent without listing them all: `Control::host_agent` for one of this host's,
+  `{"local": true}` where a sandbox's may be meant. The whole fleet's listing is for showing it.
+- What a sandbox or another person last listed is shared (`Snapshot`'s `Arc`s), as are the
+  fleet's kept answers and the host's panes: every `list_agents` copied each sandbox's whole
+  history to read its agents.
+
+BENCH
 
 ## Memoize per pass, or for a few seconds
 
@@ -317,6 +341,10 @@ linked workers, 20 status writes and history changes a second for 10 s:
   1.3 → 0.5, its relayed history reads 1.2 → 0.4.
 - A client reading `list_agents`, `list_history` and `overview` after each of its worker's own
   changes, 58 reads each: 58 → 1 relayed asks of each.
+
+A relayed call needs the other worker's own handle for its agent. The coordinator listed all that
+worker's agents for it, before every read: at 65 agents ~150 KB, eight times a second on the
+owner's host. It asks `agent_known` for the one (link protocol 8).
 
 ## Keep JSON as text
 
