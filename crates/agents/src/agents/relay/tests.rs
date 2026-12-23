@@ -807,7 +807,7 @@ fn a_groups_turn_is_known_after_a_restart_and_one_that_ran_meanwhile_is_private(
                 groups.turn_mut("t").unwrap().latest = Some(group_members::Latest {
                     started_ms: Some(1_100),
                     ended_ms,
-                    joined: false,
+                    ..group_members::Latest::default()
                 });
                 Ok(())
             })
@@ -830,6 +830,102 @@ fn a_groups_turn_is_known_after_a_restart_and_one_that_ran_meanwhile_is_private(
     restarted(Some(2_000), || {
         assert!(!listed_as("running", Some(4_000), 5_000));
         assert_eq!(kept(), None);
+    });
+}
+
+#[test]
+fn a_groups_turn_that_runs_over_a_restart_goes_on_by_its_harnesss_id() {
+    use crate::agents::{discovery::saw_running, group_members};
+    let process = vendetta_protocol::process_key("boot", "codex", 41, "9");
+    // Lists `m` as its record says since `updated_ms`: running its harness's
+    // turn `id`.
+    let runs = |id: Option<&str>, updated_ms: i64, now_ms: i64| {
+        let started_ms = saw_running((41, "9".into(), "s".into()), id, updated_ms);
+        let agent = serde_json::json!({"state": "running", "updated_ms": updated_ms,
+            "turn_started_ms": started_ms, "process_key": process, "session_id": "s"});
+        listed(agent, now_ms)
+    };
+    let restarted = |ended_ms, test: &dyn Fn()| {
+        member(|| {
+            group_members::update(|groups| {
+                groups.turn_mut("t").unwrap().latest = Some(group_members::Latest {
+                    started_ms: Some(1_100),
+                    harness_turn: Some("h1".into()),
+                    ended_ms,
+                    joined: false,
+                });
+                Ok(())
+            })
+            .unwrap();
+            test();
+        });
+    };
+    // Its record changed since it started: that is all the next worker sees.
+    restarted(None, &|| {
+        assert!(runs(Some("h1"), 4_000, 5_000));
+        assert_eq!(standing("m", "t"), Standing::Runs);
+        assert_eq!(kept().unwrap().started_ms, Some(4_000));
+        // It ends as any does, and what follows is the agent's own.
+        assert!(listed_as("idle", None, 6_000));
+        assert_eq!(standing("m", "t"), Standing::Over);
+        assert!(!runs(Some("h2"), 7_000, 7_100));
+    });
+    // At a card first, which names no turn.
+    restarted(None, &|| {
+        assert!(listed_as("approval", None, 4_500));
+        assert!(runs(Some("h1"), 5_000, 5_100));
+        assert_eq!(standing("m", "t"), Standing::Runs);
+    });
+    // Another turn, one that may be, and one after its end.
+    for (ended_ms, id) in [
+        (None, Some("h2")),
+        (None, None),
+        (Some(2_000), Some("h1")),
+        (Some(2_000), Some("h2")),
+    ] {
+        restarted(ended_ms, &|| {
+            assert!(!runs(id, 4_000, 5_000), "{ended_ms:?} {id:?}");
+            assert_eq!(standing("m", "t"), Standing::Over);
+            assert_eq!(kept(), None);
+        });
+    }
+    // The id is learnt as the turn runs, and a record without one keeps it.
+    member(|| {
+        begin_group_quiet("m", 1_000, "t");
+        assert!(runs(None, 1_100, 1_200));
+        assert_eq!(kept().unwrap().harness_turn, None);
+        assert!(runs(Some("h1"), 1_250, 1_300));
+        assert!(runs(None, 1_350, 1_400));
+        assert_eq!(kept().unwrap().harness_turn.as_deref(), Some("h1"));
+        // Going on after a limit it is another of its harness's.
+        prompted("m", Some(&By::Resume));
+        assert!(runs(Some("h2"), 2_000, 2_100));
+        assert_eq!(kept().unwrap().harness_turn.as_deref(), Some("h2"));
+    });
+}
+
+#[test]
+fn a_prompt_after_a_groups_turn_is_private_though_the_clock_stepped_back() {
+    const HOUR: i64 = 3_600_000;
+    member(|| {
+        begin_group_quiet("m", 2 * HOUR, "t");
+        assert!(listed_as("running", Some(2 * HOUR + 100), 2 * HOUR + 200));
+        assert!(listed_as("idle", None, 2 * HOUR + 5_000));
+        // An hour back: the next turn's times are all from before it.
+        listed_as("running", Some(HOUR), HOUR + 100);
+        let later = HOUR + 200 + QUIET_START_MS;
+        assert!(!listed_as("running", Some(HOUR), later));
+        assert_eq!(kept(), None);
+    });
+    // One that runs meanwhile stays the group's, also when it shows no change.
+    member(|| {
+        begin_group_quiet("m", 2 * HOUR, "t");
+        let runs = serde_json::json!({"state": "running", "updated_ms": 2 * HOUR + 100,
+            "turn_started_ms": 2 * HOUR + 100});
+        assert!(listed(runs.clone(), 2 * HOUR + 200));
+        assert!(listed(runs, HOUR));
+        assert!(listed_as("idle", None, HOUR + 1_000));
+        assert_eq!(standing("m", "t"), Standing::Over);
     });
 }
 

@@ -947,7 +947,9 @@ pub use shared::{
     Ended, Looks, Runs, above_server, conversation_unknown, end_turn, look_through, prompt,
     still_shows, switching,
 };
-pub use turns::{approval_opened, failed as failed_turn};
+#[cfg(test)]
+pub(crate) use turns::saw_running;
+pub use turns::{approval_opened, failed as failed_turn, running as running_turn};
 
 /// Whether open file `path` is a live transcript named by `prefix`: the
 /// start of its name, or with a `/`, of its folder's name and its own

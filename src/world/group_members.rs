@@ -106,6 +106,26 @@ fn team(names: &[&str], tmux: bool, config: &str) -> Team {
     team
 }
 
+/// `name` works on turn `n`, which its harness calls `tN`, and its record has
+/// changed since that started.
+fn works(team: &Team, name: &str, n: u64) {
+    let runs = |detail: &str| {
+        let harness_turn = format!("t{n}");
+        team.set(
+            name,
+            json!({"state": "running", "detail": detail, "turn": harness_turn}),
+        );
+    };
+    runs("Working");
+    wait("the turn is known by its harness's id", || {
+        team.listed(name);
+        let groups = team.worker.run(group_members::current);
+        let latest = groups.turn(&turn(n)).unwrap().latest.as_ref();
+        latest.is_some_and(|latest| latest.harness_turn.is_some())
+    });
+    runs("Tool: build");
+}
+
 /// What `agent` took of the group's.
 fn group_prompts(agent: &Agent) -> Vec<String> {
     let mut taken = agent.received();
@@ -304,6 +324,7 @@ fn a_groups_turn_is_quiet_in_its_own_chat_also_over_a_restart_until_the_next_pro
     wait("the listing names the turn", || {
         team.listed("api")["group_turn"] == shown
     });
+    works(&team, "api", 1);
     team.worker.seen_running(team.agent("api"));
 
     let team = team.restarted();
@@ -313,7 +334,10 @@ fn a_groups_turn_is_quiet_in_its_own_chat_also_over_a_restart_until_the_next_pro
     });
     worker.seen_running(agent);
     worker.record(&agent.session, "assistant", "GROUP_REPLY");
-    worker.status(agent, json!({"state": "idle", "detail": "Done"}));
+    worker.status(
+        agent,
+        json!({"state": "idle", "detail": "Done", "turn": null}),
+    );
     worker.seen_ended(agent);
 
     // The owner's own prompt next: its reply alerts them, the group's did not.
@@ -483,6 +507,46 @@ fn a_stop_ends_its_own_turn_and_one_not_seen_yet_never_starts() {
     wait("the owner's turn runs", || team.state("api") == "running");
     assert!(ask(&team.worker, &stop(&key, 1, 3)).over);
     assert!(!interrupted.exists());
+}
+
+#[test]
+fn a_turn_that_runs_over_a_restart_is_stopped_whenever_that_was_asked() {
+    let mut team = team(&["api"], true, "");
+    let key = team.key["api"].clone();
+    join(&team.worker, &key, 1);
+    let interrupted = team
+        .worker
+        .agents_dir()
+        .join(format!("interrupted-{}", team.agent("api").pid));
+    for (n, before) in [(1, true), (2, false)] {
+        assert!(ask(&team.worker, &start(&key, 1, n, "Build it")).taken);
+        works(&team, "api", n);
+        if before {
+            // At a card, so it waits.
+            team.set("api", json!({"state": "approval", "detail": "Run it?"}));
+            wait("the card shows", || team.state("api") == "approval");
+            assert!(!ask(&team.worker, &stop(&key, 1, n)).over);
+        }
+        team = team.restarted();
+        assert_eq!(
+            team.listed("api")["group_turn"],
+            json!({"group": GROUP, "no": 1, "turn": turn(n)})
+        );
+        assert!(!interrupted.exists());
+        if before {
+            team.set("api", json!({"state": "running", "detail": "Working"}));
+        } else {
+            assert!(!ask(&team.worker, &stop(&key, 1, n)).over);
+        }
+        wait("the turn is interrupted", || interrupted.exists());
+        wait("its turn is over", || team.state("api") == "idle");
+        assert!(ask(&team.worker, &stop(&key, 1, n)).over);
+        std::fs::remove_file(&interrupted).unwrap();
+        team.set(
+            "api",
+            json!({"state": "idle", "detail": "Done", "turn": null}),
+        );
+    }
 }
 
 #[test]

@@ -68,6 +68,18 @@ pub fn failed(process: &str) -> Option<(String, i64)> {
     failed.get(&(pid, start.to_owned())).cloned()
 }
 
+/// What the harness of `process`, a process key, calls the turn it runs in
+/// conversation `session`, if that is the one listed as started at
+/// `started_ms`: an older listing never learns a newer turn's id.
+pub fn running(process: &str, session: &str, started_ms: i64) -> Option<String> {
+    let (_, _, pid, start) = vendetta_protocol::process_identity(process)?;
+    let turns = TURNS.lock().unwrap();
+    let (at, id) = turns
+        .as_ref()?
+        .get(&(pid, start.to_owned(), session.to_owned()))?;
+    id.clone().filter(|_| *at == started_ms)
+}
+
 /// Keeps when the newest approval `signal` waits on opened: beside another
 /// one its state stays the same.
 pub(super) fn note_approval(pid: u32, start: &str, signal: &Signal) {
@@ -185,6 +197,19 @@ pub(super) fn step(known: Option<i64>, signal: &Signal, now: i64) -> (Option<i64
         State::Input if signal.question_pending => (known, None),
         _ => (None, None),
     }
+}
+
+/// Takes in a record of `key` that says since `updated_ms` that it runs turn
+/// `id`. Returns the start its listing shows.
+#[cfg(test)]
+pub(crate) fn saw_running(key: Key, id: Option<&str>, updated_ms: i64) -> Option<i64> {
+    let signal = Signal {
+        state: State::Running,
+        turn: id.map(str::to_owned),
+        updated_ms,
+        ..Signal::default()
+    };
+    started(key, &signal, updated_ms)
 }
 
 #[cfg(test)]

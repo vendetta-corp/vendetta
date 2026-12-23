@@ -153,6 +153,9 @@ pub struct Latest {
     /// When the harness says its turn started, once a listing showed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
+    /// What its harness calls it, where it names its turns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness_turn: Option<String>,
     /// When it ended, once a listing showed it over.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<i64>,

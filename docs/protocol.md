@@ -823,12 +823,13 @@ and a resume, keeps the conversation from auto-delete, and ends with `group_leav
 conversation is deleted, or when the coordinator no longer counts its keeper among the
 owner's workers. A link that is down ends none.
 
-A member's turn is [quiet](#teams) in its own chat, over a restart too, until it ends or
-another prompt reaches it: its managers hear nothing of it, and what the owner must know of
-it (a question, an approval, an error) goes to the owner even when a manager has it muted. A
-turn that leaves only background work running has ended; what that work wakes is a turn of
-the agent's own and alerts as any does. While it is the agent's current or latest turn, the
-agent's `list_agents` entry carries `group_turn: {group, no, turn}`.
+A member's turn is [quiet](#teams) in its own chat, over a restart too while its status names
+the harness's turn, until it ends or another prompt reaches it: its managers hear nothing of
+it, and what the owner must know of it (a question, an approval, an error) goes to the owner
+even when a manager has it muted. A turn that leaves only background work running has ended;
+what that work wakes is a turn of the agent's own and alerts as any does. While it is the
+agent's current or latest turn, the agent's `list_agents` entry carries
+`group_turn: {group, no, turn}`.
 
 ### Group prompts
 

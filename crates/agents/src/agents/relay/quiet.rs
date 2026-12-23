@@ -1,7 +1,10 @@
 //! Quiet-turn tracking for manager team updates, quiet schedules, and turns
 //! a group chat started.
 
-use crate::agents::group_members::{self, Latest};
+use crate::agents::{
+    discovery,
+    group_members::{self, Latest},
+};
 use std::{collections::HashMap, sync::Mutex};
 use vendetta_protocol::rpc::groups::ListedTurn;
 
@@ -34,6 +37,8 @@ struct Quiet {
     ended_ms: i64,
     /// The latest `turn_started_ms` a listing showing it running had.
     started_ms: Option<i64>,
+    /// What its harness calls it, once a listing that showed it running knew.
+    harness_turn: Option<String>,
     /// When a listing first showed it over, by the worker's clock; 0 when that
     /// was the worker before this one.
     ended_seen_ms: i64,
@@ -54,6 +59,7 @@ impl Quiet {
             ended: false,
             ended_ms: 0,
             started_ms: None,
+            harness_turn: None,
             ended_seen_ms: 0,
             by,
             joined: false,
@@ -94,6 +100,9 @@ impl Quiet {
     /// Takes in how a listing shows its agent. Returns whether the agent's
     /// current or latest turn is still this one.
     fn observe(&mut self, agent: &serde_json::Value, now_ms: i64) -> bool {
+        // The clock stepped back: count from now.
+        self.sent_ms = self.sent_ms.min(now_ms);
+        self.ended_seen_ms = self.ended_seen_ms.min(now_ms);
         let group = self.group().is_some();
         // When the turn that left the background work ended, all that runs now:
         // a group's turn is over with it, and what that work wakes is not its.
@@ -103,17 +112,13 @@ impl Quiet {
         let updated_ms = updated_ms.unwrap_or(0);
         let turn_started_ms = agent["turn_started_ms"].as_i64();
         let changed = updated_ms > self.sent_ms;
-        if group && !changed {
+        if group && !changed && !self.ended {
             // From before its prompt: it says nothing of it, or that it never
             // started a turn.
             return self.ran || now_ms - self.sent_ms <= QUIET_START_MS;
         }
         // Its start, when that is not the one known of this turn.
         let later = turn_started_ms.filter(|at| self.started_ms.is_none_or(|bound| *at > bound));
-        if self.ended && now_ms < self.ended_seen_ms {
-            // The clock stepped back: count from now.
-            self.ended_seen_ms = now_ms;
-        }
         if self.ended && self.ended_seen_ms == 0 {
             if updated_ms > self.ended_ms {
                 // Something ran while no worker looked.
@@ -153,12 +158,20 @@ impl Quiet {
                 None => {}
             }
         } else if running {
-            if self.started_ms.is_some() && later.is_some() {
-                // A later start than the quiet turn's own: the next turn.
+            let named = turn_started_ms.and_then(|at| named(agent, at));
+            let next = match (&self.harness_turn, &named) {
+                // Whatever its start: a worker that started in the middle of
+                // a turn takes it to have started later than it did.
+                (Some(known), Some(named)) => known != named,
+                // A later start than the quiet turn's own.
+                _ => self.started_ms.is_some() && later.is_some(),
+            };
+            if next {
                 return false;
             }
             self.ran = true;
             self.started_ms = later.or(self.started_ms);
+            self.harness_turn = named.or_else(|| self.harness_turn.take());
         } else if paused(agent) {
             // An approval or a question holds the turn, never ends it.
         } else if self.ran || changed {
@@ -202,6 +215,7 @@ fn recorded() -> Turns {
         let quiet = Quiet {
             ran: turn.state == group_members::State::Taken,
             started_ms: latest.started_ms,
+            harness_turn: latest.harness_turn.clone(),
             ended: latest.ended_ms.is_some(),
             ended_ms: latest.ended_ms.unwrap_or(0),
             joined: latest.joined,
@@ -217,6 +231,7 @@ fn groups_of(turns: &Turns) -> HashMap<String, Latest> {
     let latest = |turn: &Quiet| {
         let latest = Latest {
             started_ms: turn.started_ms,
+            harness_turn: turn.harness_turn.clone(),
             ended_ms: turn.ended.then_some(turn.ended_ms),
             joined: turn.joined,
         };
@@ -466,6 +481,13 @@ pub fn flag(agent: &str) -> bool {
 fn paused(agent: &serde_json::Value) -> bool {
     matches!(agent["state"].as_str(), Some("approval" | "unknown"))
         || agent["state"] == "input" && agent["question_pending"] == true
+}
+
+/// What the harness of a listed agent calls the turn it runs since
+/// `started_ms`.
+fn named(agent: &serde_json::Value, started_ms: i64) -> Option<String> {
+    let process = agent["process_key"].as_str()?;
+    discovery::running_turn(process, agent["session_id"].as_str()?, started_ms)
 }
 
 /// Follows each quiet turn through a full `list_agents` listing, and marks
