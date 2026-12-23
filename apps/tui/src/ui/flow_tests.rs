@@ -714,9 +714,9 @@ fn waiting_app(flow: &Flow) -> App {
     );
     flow.worker.reply(
         "read_agent_approval",
-        json!({"id": "h0", "approval": {"id": "a1", "tool": "Bash",
+        json!({"id": "h0", "approvals": [{"id": "a1", "tool": "Bash",
             "input": {"command": "cargo test"}, "full": {"command": "cargo test --all"},
-            "whole": true, "reason": null}}),
+            "whole": true, "reason": null}]}),
     );
     flow.worker.reply(
         "answer_agent_question",
@@ -957,8 +957,8 @@ fn k_peeks_at_the_selected_approval_in_the_tree_and_escape_sends_nothing() {
 fn asks(flow: &Flow, tool: &str, full: Value, whole: bool) {
     flow.worker.reply(
         "read_agent_approval",
-        json!({"id": "h0", "approval": {"id": "a1", "tool": tool, "input": {}, "full": full,
-            "whole": whole, "reason": null}}),
+        json!({"id": "h0", "approvals": [{"id": "a1", "tool": tool, "input": {}, "full": full,
+            "whole": whole, "reason": null}]}),
     );
 }
 
@@ -1017,6 +1017,88 @@ fn a_peek_answers_an_approval_only_once_all_of_it_was_on_screen() {
         let calls = flow.worker.calls_of("answer_agent_approval");
         assert_eq!(calls.len(), usize::from(allowed));
     }
+}
+
+/// Agent 0 waits on its own approval, which only its terminal answers, and on two subagents'.
+fn subagents_ask(flow: &Flow) {
+    let one = |id: &str, command: &str| {
+        json!({"id": id, "tool": "Bash", "input": {"command": command},
+            "full": {"command": command}, "whole": true, "reason": null})
+    };
+    let mut open = vec![one("a1", "make"), one("a2", "rm -rf out"), one("a3", "ls")];
+    open[0]["terminal"] = json!(true);
+    open[1]["agent"] = json!("Clean up");
+    open[2]["agent"] = json!("Review");
+    flow.worker.reply(
+        "read_agent_approval",
+        json!({"id": "h0", "approvals": open}),
+    );
+}
+
+#[test]
+fn a_peek_shows_one_subagents_approval_at_a_time_and_says_how_many_wait() {
+    let flow = Flow::new();
+    let mut app = waiting_app(&flow);
+    subagents_ask(&flow);
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.pane == Some(0) && row.kind != Kind::Session)
+        .unwrap();
+    flow.key_with(&mut app, KeyCode::Char('K'), KeyModifiers::SHIFT);
+    let screen = rendered(&mut app, 100, 24);
+    for part in [
+        "Approve Bash?",
+        "Subagent: Clean up",
+        "rm -rf out",
+        "2 more approvals wait, 1 of them in its terminal.",
+    ] {
+        assert!(screen.contains(part), "{part}: {screen}");
+    }
+    flow.key(&mut app, KeyCode::Char('2'));
+    assert_eq!(
+        flow.worker.calls_of("answer_agent_approval"),
+        vec![json!({"id": "h0", "approval_id": "a2", "allow": false})]
+    );
+    // Closed: a second press answers nothing unread.
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(
+        app.notice
+            .ends_with("2 more approvals wait, 1 of them in its terminal."),
+        "{}",
+        app.notice
+    );
+}
+
+#[test]
+fn b_lists_each_subagents_approval_and_leaves_the_terminals() {
+    let flow = Flow::new();
+    let mut app = waiting_app(&flow);
+    subagents_ask(&flow);
+    app.tags = app
+        .rows
+        .iter()
+        .filter(|row| row.kind != Kind::Session && row.pane == Some(0))
+        .map(|row| row.key.clone())
+        .collect();
+    flow.key_with(&mut app, KeyCode::Char('B'), KeyModifiers::SHIFT);
+    let screen = rendered(&mut app, 100, 24);
+    for part in [
+        "Allow 2 approvals once",
+        "Subagent “Clean up” wants to run rm -rf out",
+        "Subagent “Review” wants to run ls",
+        "Answer Agent 0's in its terminal.",
+    ] {
+        assert!(screen.contains(part), "{part}: {screen}");
+    }
+    flow.key(&mut app, KeyCode::Enter);
+    let ids: Vec<Value> = flow
+        .worker
+        .calls_of("answer_agent_approval")
+        .iter()
+        .map(|call| call["approval_id"].clone())
+        .collect();
+    assert_eq!(ids, ["a2", "a3"]);
 }
 
 #[test]

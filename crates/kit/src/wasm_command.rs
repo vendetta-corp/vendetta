@@ -62,6 +62,7 @@ fn read_card(value: &serde_json::Value) -> Option<PriorityCard> {
         topic: text("topic")?,
         message: text("message")?,
         ts: value.get("ts")?.as_f64()? as i64,
+        who: text("who").or_else(|| text("title"))?,
         title: text("title")?,
         text: text("text")?,
         headline: text("headline").unwrap_or_default(),
@@ -78,6 +79,7 @@ fn read_card(value: &serde_json::Value) -> Option<PriorityCard> {
             .unwrap_or_default(),
         announcement: text("announcement").unwrap_or_default(),
         said: value.get("said").and_then(|v| v.as_bool()) == Some(true),
+        beside: value.get("beside").and_then(|v| v.as_bool()) == Some(true),
     })
 }
 
@@ -85,7 +87,7 @@ fn read_card(value: &serde_json::Value) -> Option<PriorityCard> {
 impl WebChatEngine {
     /// Every open question and approval the command feed covers that can be answered from here,
     /// newest first, as JSON `[{kind, topic, message, ts, title, text, headline, tool?, call?,
-    /// code?, allow?, deny?, options, announcement, said}]`. `away`: the hosts out of reach.
+    /// code?, allow?, deny?, options, announcement, said, who, beside?}]`. `away`: the hosts out of reach.
     #[wasm_bindgen(js_name = priorityCards)]
     pub fn priority_cards(&self, away: Vec<String>) -> String {
         json(&command::priority_cards(

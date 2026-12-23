@@ -1351,23 +1351,133 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline && model.synced }
         let held = model.state.messages["t-pantry"]?.count ?? 0
-        XCTAssertTrue(model.hasOlder("t-pantry"))
+        XCTAssertTrue(model.feed("t-pantry").hasOlder)
         model.loadOlder("t-pantry")
-        XCTAssertTrue(model.loadingOlder("t-pantry"))
+        XCTAssertTrue(model.feed("t-pantry").loadingOlder)
         model.loadOlder("t-pantry")
         let first = await wait { model.state.messages["t-pantry"]?.count == held + 50 }
         XCTAssertTrue(first, "a page of 50 older messages joined the chat")
         XCTAssertEqual(MockSocket.olderRequests.count, 1, "one request while one is on its way")
-        XCTAssertFalse(model.loadingOlder("t-pantry"))
-        XCTAssertTrue(model.hasOlder("t-pantry"))
+        XCTAssertFalse(model.feed("t-pantry").loadingOlder)
+        XCTAssertTrue(model.feed("t-pantry").hasOlder)
         XCTAssertEqual(model.feed("t-pantry").messages, model.state.messages["t-pantry"])
         model.loadOlder("t-pantry")
         let rest = await wait { model.state.messages["t-pantry"]?.count == held + 70 }
         XCTAssertTrue(rest)
         XCTAssertEqual(MockSocket.olderRequests.last?["before"].string, model.state.messages["t-pantry"]?[20].id)
-        XCTAssertFalse(model.hasOlder("t-pantry"), "the server holds no more")
+        XCTAssertFalse(model.feed("t-pantry").hasOlder, "the server holds no more")
         let ids = model.state.messages["t-pantry"]!.map { UInt64($0.id) ?? 0 }
         XCTAssertEqual(ids, ids.sorted())
+    }
+
+    /// The pantry chat on screen, holding none of its messages while Vendetta has them, its page held back.
+    @MainActor
+    final class OpenedEmpty {
+        let model: AppModel
+        private let window: UIWindow
+
+        init(_ model: AppModel) throws {
+            self.model = model
+            window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first))
+            window.frame = CGRect(x: 0, y: 0, width: 402, height: 800)
+            window.rootViewController = UIHostingController(
+                rootView: NavigationStack { ChatView(topic: "t-pantry") }.environment(model).environment(AudioPlayback()))
+            window.makeKeyAndVisible()
+        }
+
+        func close() {
+            window.rootViewController = nil
+            window.isHidden = true
+            MockSocket.unsent = []
+            MockSocket.olderHeld = [:]
+            MockSocket.olderRequests = []
+            MockSocket.holdsOlder = false
+            MockSocket.olderWaiting = []
+        }
+
+        private func list(_ view: UIView) -> ChatCollectionView? {
+            view as? ChatCollectionView ?? view.subviews.lazy.compactMap(list).first
+        }
+
+        /// The chat's entries, by ID, with what those that are no message show.
+        /// Reading them lays the window out, which the test's window waits for to redraw.
+        var shown: [String: String] {
+            window.layoutIfNeeded()
+            let items = list(window)?.scroll?.items ?? []
+            return Dictionary(items.map { item in
+                if case .line(let line) = item.look { return (item.id, line) }
+                return (item.id, "")
+            }) { a, _ in a }
+        }
+
+        func answer() {
+            let waiting = MockSocket.olderWaiting
+            MockSocket.olderWaiting = []
+            waiting.forEach { $0() }
+        }
+    }
+
+    /// Opens it; `held` false: Vendetta turns out to hold no message of it either.
+    func openedEmpty(paths: PathSource? = nil, held: Bool = true) async throws -> OpenedEmpty {
+        MockSocket.unsent = ["t-pantry"]
+        MockSocket.olderRequests = []
+        MockSocket.holdsOlder = true
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertNil(model.state.messages["t-pantry"])
+        if !held { MockSocket.olderHeld["t-pantry"] = [] }
+        let chat = try OpenedEmpty(model)
+        let asked = await wait { !chat.shown.isEmpty && !MockSocket.olderWaiting.isEmpty }
+        XCTAssertTrue(asked, "asked with no scroll: \(chat.shown)")
+        XCTAssertEqual(MockSocket.olderRequests.map { $0["before"].string }, [""])
+        XCTAssertEqual(chat.shown, ["~empty": "loading"])
+        return chat
+    }
+
+    /// Nothing scrolls in a chat without a row: it asks as it opens, and never reads as empty meanwhile.
+    func testAChatHoldingNoneOfItsMessagesAsksForThemAsItOpens() async throws {
+        let chat = try await openedEmpty()
+        defer { chat.close() }
+        chat.answer()
+        let read = await wait { chat.shown.values.filter(\.isEmpty).count == 2 }
+        XCTAssertTrue(read, "its two messages: \(chat.shown)")
+        XCTAssertNil(chat.shown["~empty"])
+        XCTAssertEqual(MockSocket.olderRequests.count, 1)
+    }
+
+    /// An answer with no messages changes none, and still ends the loading.
+    func testAnEmptyAnswerShowsTheChatEmpty() async throws {
+        let chat = try await openedEmpty(held: false)
+        defer { chat.close() }
+        chat.answer()
+        let empty = await wait { chat.shown["~empty"]?.hasPrefix("none") == true }
+        XCTAssertTrue(empty, "no messages yet: \(chat.shown)")
+        XCTAssertEqual(MockSocket.olderRequests.count, 1)
+    }
+
+    /// The page asked for on a link that dropped never comes: the next link, resumed, asks again, once.
+    func testALinkThatDropsWhileAChatAsksForItsMessagesAsksAgain() async throws {
+        defer { MockSocket.resumes = false }
+        let paths = FakePaths()
+        let chat = try await openedEmpty(paths: paths)
+        defer { chat.close() }
+        MockSocket.olderWaiting = []
+        MockSocket.resumes = true
+        let (first, welcomes) = (try XCTUnwrap(MockSocket.live), MockSocket.welcomes)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        // Without reading the screen: laying it out all the while holds the link up in isim.
+        let back = await wait { MockSocket.live !== first && chat.model.isOnline }
+        XCTAssertTrue(back)
+        let again = await wait { !chat.shown.isEmpty && !MockSocket.olderWaiting.isEmpty }
+        XCTAssertTrue(again, "asked on the new link: \(chat.shown)")
+        XCTAssertEqual(MockSocket.welcomes, welcomes + 1, "resumed, not resynced")
+        XCTAssertEqual(chat.shown, ["~empty": "loading"])
+        chat.answer()
+        let read = await wait { chat.shown.values.filter(\.isEmpty).count == 2 }
+        XCTAssertTrue(read, "its two messages: \(chat.shown)")
+        XCTAssertEqual(MockSocket.olderRequests.map { $0["before"].string }, ["", ""])
     }
 
     func testAReconnectFillsTheGapASnapshotLeft() async throws {
@@ -1393,7 +1503,7 @@ final class AppModelTests: XCTestCase {
         let filled = await wait { model.state.messages["t-pantry"]?.count == held + 80 }
         XCTAssertTrue(filled, "every message between what was held and the snapshot")
         XCTAssertEqual(MockSocket.olderRequests.count, 2, "two pages, asked without scrolling")
-        XCTAssertFalse(model.loadingOlder("t-pantry"))
+        XCTAssertFalse(model.feed("t-pantry").loadingOlder)
     }
 
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
@@ -1967,9 +2077,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-approval"]?.count, count)
     }
 
-    /// A subagent's dialog says who asks and what for, takes no answer here, and needs no banner over the chat.
-    func testASubagentsApprovalIsToldAndNeverAnsweredHere() async throws {
-        MockSocket.openApproval = "subagent"
+    /// Each subagent's dialog has a card naming it, answered on its own while the others stay open.
+    func testSubagentsApprovalsAreEachAnsweredOnTheirOwn() async throws {
+        MockSocket.openApproval = "subagents"
+        defer { MockSocket.openApproval = nil; MockSocket.approvalDecisions["review"] = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        func open() -> [Message] {
+            (model.state.messages["t-approval"] ?? []).filter { $0.approval != nil && $0.approval?.decision == nil }
+        }
+        XCTAssertEqual(open().map { Approvals.card($0)?.agent }, [nil, "Release notes review", "Link check"])
+        XCTAssertTrue(open().allSatisfy { !$0.buttons.isEmpty && Approvals.card($0)?.note == nil })
+        let review = open()[1]
+        model.press(try XCTUnwrap(review.buttons.flatMap { $0 }.first { $0.text == "Allow once" }), on: review)
+        let answered = await wait { model.state.find("t-approval", id: review.id)?.approval?.decision == .allowed }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(open().map { Approvals.card($0)?.agent }, [nil, "Link check"])
+    }
+
+    /// A dialog only the terminal answers says who asks and what for, takes no answer here, and needs no banner over the chat.
+    func testAnApprovalOfTheTerminalsIsToldAndNeverAnsweredHere() async throws {
+        MockSocket.openApproval = "terminal"
         defer { MockSocket.openApproval = nil }
         let model = model()
         model.start()

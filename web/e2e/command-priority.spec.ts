@@ -137,6 +137,23 @@ test("what waits shows pinned atop the Master; a new approval comes after a tone
   await expect(deploy).toHaveCount(0);
 });
 
+test("one agent's several approvals offer no word and no key, which could not tell them apart", async ({ page }) => {
+  await owner(page);
+  const presses = sentFrames(page, ["press"]);
+  await open(page, "#/");
+  await enter(page);
+  await fetch(`${MOCK}/command-approval?topic=t4&call=review`);
+  const copies = card(page, "Checkout copy");
+  await expect(copies.locator(".priority-card__hint")).toHaveText("or say allow or deny with its name");
+  await fetch(`${MOCK}/command-approval?topic=t4&call=links`);
+  await expect(copies).toHaveCount(2);
+  await expect(copies.locator(".priority-card__hint")).toHaveText(["", ""]);
+  await copies.first().getByRole("button", { name: /Open/ }).click();
+  await expect(copies.first().getByRole("button", { name: /Close/ })).toBeVisible();
+  await expect(copies.locator("kbd")).toHaveCount(0);
+  expect(presses).toEqual([]);
+});
+
 test("Back to call sets the waiting cards aside until a new one comes, as on iOS", async ({ page }) => {
   await owner(page);
   await open(page, "#/");

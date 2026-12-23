@@ -712,16 +712,46 @@ fn router_resume_owned_control_smoke() {
         assert!(router.discover().unwrap().is_empty());
     }
     println!("RESUME_SMOKE_NO_EAGER_RESTORE");
-    assert_eq!(
-        router
-            .state
-            .topics
-            .iter()
-            .find(|topic| topic.conversation_key == key)
-            .unwrap()
-            .cursor,
-        cursor
-    );
+    // The chat read its exited agent's transcript to the end. What omp wrote
+    // past the cursor as it closed holds no answer, so none was passed untold,
+    // and those from before the chat are not told now.
+    let cursor_of = |router: &Router| {
+        let topics = &router.state.topics;
+        let topic = topics.iter().find(|topic| topic.conversation_key == key);
+        topic.unwrap().cursor.clone()
+    };
+    let history = router
+        .call("list_history", json!({"conversation_key": key}))
+        .unwrap();
+    let exited = history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["conversation_key"] == key.as_str())
+        .unwrap();
+    let passed = router
+        .call(
+            "read_agent_messages",
+            json!({"id": exited["id"], "cursor": cursor}),
+        )
+        .unwrap();
+    // A reset would skip to the end, over any answer on the way.
+    assert_eq!(passed["reset"], false);
+    assert_eq!(passed["messages"], json!([]));
+    assert_eq!(passed["has_more"], false);
+    let ended = cursor_of(&router);
+    assert_eq!(passed["cursor"].as_str(), ended.as_deref());
+    // Another restart reads nothing more.
+    drop(router);
+    let mut router = make_router();
+    router.tick().unwrap();
+    assert_eq!(cursor_of(&router), ended);
+    assert!(!harness.lock().sent.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("OWNED_RESUME_CONFIRMED_"))
+    }));
+    println!("RESUME_SMOKE_NO_ANSWER_PASSED_UNTOLD");
     harness.lock().sent.clear();
     harness
         .lock()

@@ -78,7 +78,7 @@ struct DashboardCardView: View {
             agent: agent, ended: ended, now: now,
             active: chat.map { model.listing.lastActive($0) } ?? agent.updated_ms,
             place: feed?.place ?? PlacePart.of(sandbox: agent.sandbox, project: agent.project, shared: agent.shared),
-            words: feed?.words ?? RowWords(),
+            words: feed?.cardWords ?? RowWords(), request: feed?.asking,
             doing: feed?.strip.flatMap { $0.state == .running && $0.text != AgentState.running.label ? $0.text : nil },
             picture: chat?.picture,
             unread: feed.flatMap { $0.look.unread ? $0.look.count ?? "1" : nil },
@@ -346,6 +346,8 @@ struct AskFold: Equatable {
 /// What an agent waits for: a long one is cut at four lines, and opens to all of it.
 struct AskLine: View {
     var text: String
+    /// The message that asks it, where one does: opened, it stays so however many come to wait beside it.
+    var request: String?
     @Binding var fold: AskFold
     /// Whether "Show all" stands among the answers, in place of the one it is needed for.
     var opensBelow = false
@@ -377,7 +379,7 @@ struct AskLine: View {
                 .buttonStyle(.plain)
             }
         }
-        .onChange(of: text) { fold.open = false }
+        .onChange(of: request ?? text) { fold.open = false }
     }
 
     private func line(_ limit: Int?) -> some View {
@@ -396,6 +398,8 @@ struct CardBody: View, Equatable {
     var place: [PlacePart]
     /// What waits on the owner, its team, its subagents.
     var words: RowWords
+    /// The message that asks it, also where only its chat answers it.
+    var request: String?
     /// Its plan's step or its call while it works, as its message box says it.
     var doing: String?
     var picture: ChatPicture?
@@ -421,7 +425,7 @@ struct CardBody: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static func == (a: CardBody, b: CardBody) -> Bool {
-        a.agent == b.agent && a.ended == b.ended && a.ago == b.ago && a.place == b.place && a.words == b.words
+        a.agent == b.agent && a.ended == b.ended && a.ago == b.ago && a.place == b.place && a.words == b.words && a.request == b.request
             && a.doing == b.doing && a.picture == b.picture && a.unread == b.unread
             && a.answer == b.answer && a.error == b.error && a.restarting == b.restarting && a.away == b.away && a.pinned == b.pinned
             && a.muted == b.muted && a.fullReply == b.fullReply && a.hasReplyPeek == b.hasReplyPeek
@@ -491,7 +495,7 @@ struct CardBody: View, Equatable {
     /// What it asks, whole; what it is doing; or its last reply.
     @ViewBuilder private var line: some View {
         if state.waitsOnOwner {
-            AskLine(text: words.ask ?? agent.detail, fold: $ask, opensBelow: asksApproval, linkBelow: linkBelow)
+            AskLine(text: words.ask ?? agent.detail, request: request, fold: $ask, opensBelow: asksApproval, linkBelow: linkBelow)
         } else if state == .running || state == .starting {
             let text = doing ?? agent.detail
             if !text.isEmpty { Text(text).secondLine().lineLimit(1) }

@@ -43,8 +43,10 @@ vendetta alert --cancel 1793400457188000
 
 A script you start in the background outside your process tree (`systemd-run`,
 `setsid`, `nohup`, a cron job) is no longer yours: its `vendetta alert`,
-`timer`, and `live` land in the root chat. Pass it your key as `VENDETTA_AGENT`
-so they land in your chat and the owner can tap through to you:
+`timer`, and `live` land in the root chat, and the agents it creates join no team,
+so you cannot delete them. Pass it your key as `VENDETTA_AGENT`: alerts land in your
+chat, where the owner can tap through to you, and `vendetta agent create` and
+`delete` act for you:
 
 ```sh
 systemd-run --user --unit=build-watch \

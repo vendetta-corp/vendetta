@@ -12,7 +12,7 @@ use vendetta_protocol::{
     secrets::{
         Access, Actor, AuditAction, AuditItem, Changed, ErrorCode, GrantedBy, Item, KEPT,
         MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, RequestState, SaveArgs, SaveTarget,
-        SearchArgs, SecretRef, VaultName,
+        Saved, SearchArgs, SecretRef, VaultName,
     },
 };
 
@@ -45,7 +45,7 @@ impl Secrets {
         who: &Who,
         mut ask: SaveAsk,
         stop: &AtomicBool,
-    ) -> Result<(SecretRef, Item, GrantedBy)> {
+    ) -> Result<(SecretRef, Saved, GrantedBy)> {
         if matches!(who, Who::Plugin { .. }) {
             bail!("owner_only: secret_save is for agents and the owner");
         }
@@ -307,7 +307,7 @@ impl Secrets {
         ask: SaveAsk,
         unsaved: &mut Option<Unsaved>,
         stop: &AtomicBool,
-    ) -> Result<(SecretRef, Item, GrantedBy)> {
+    ) -> Result<(SecretRef, Saved, GrantedBy)> {
         let reason = ask
             .reason
             .as_deref()
@@ -370,10 +370,10 @@ impl Secrets {
             eprintln!("Secrets: a save was not recorded: {error:#}");
         }
         self.changed(&[Changed::Audit, Changed::Grants]);
-        let item = outcome?;
+        let saved = outcome?;
         Ok((
-            self.reference_to(sure, &vault, &item, &asker, stop),
-            item,
+            self.reference_to(sure, &vault, &saved.item, &asker, stop),
+            saved,
             granted,
         ))
     }

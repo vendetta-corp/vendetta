@@ -9,6 +9,7 @@
 pub mod client;
 mod clients;
 pub mod credentials;
+pub mod deleted_chats;
 pub mod enroll;
 pub mod installs;
 pub mod leases;

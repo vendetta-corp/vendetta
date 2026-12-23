@@ -566,7 +566,8 @@ fn launch(
             if receipt["briefed"] == false {
                 let why = receipt["brief_error"]
                     .as_str()
-                    .unwrap_or("it did not take input");
+                    .unwrap_or("it did not take input")
+                    .trim_end_matches('.');
                 state.notice(
                     topic,
                     &format!(

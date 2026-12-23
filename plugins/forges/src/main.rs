@@ -134,7 +134,8 @@ struct State {
     /// A host that cannot be read at all, and why.
     host_problems: BTreeMap<String, String>,
     changed: bool,
-    hurry: bool,
+    /// When the owner last asked for a Refresh no pass has taken yet.
+    hurry: Option<u64>,
     /// A change the cache on disk lacks.
     unsaved: bool,
     /// The terminal listed sessions at least once: until then the
@@ -157,6 +158,27 @@ struct Fetched {
 }
 
 impl State {
+    /// The repos a pass reads those due of, a Refresh asked since the last one taken.
+    fn next_pass(&mut self) -> Vec<RepoId> {
+        let wanted = self.wanted();
+        let hurry = self.hurry.take();
+        if self.listed {
+            let before = self.repos.len();
+            self.repos.retain(|repo, _| wanted.contains(repo));
+            if self.repos.len() != before {
+                self.changed = true;
+                self.unsaved = true;
+            }
+        }
+        for repo in &wanted {
+            let cache = self.repos.entry(repo.clone()).or_default();
+            if let Some(asked) = hurry {
+                cache.hurry(asked);
+            }
+        }
+        wanted
+    }
+
     /// The repos to read: mapped and configured, at most `poll::MAX_REPOS`.
     fn wanted(&self) -> Vec<RepoId> {
         let mut wanted: Vec<RepoId> = self.projects.keys().cloned().collect();
@@ -369,26 +391,7 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
             closed_since_ms: now.saturating_sub(poll::CLOSED_DAYS * 24 * 3_600_000),
             limit: poll::LIMIT,
         };
-        let wanted = {
-            let mut state = state.lock().unwrap();
-            let wanted = state.wanted();
-            let hurry = std::mem::take(&mut state.hurry);
-            if state.listed {
-                let before = state.repos.len();
-                state.repos.retain(|repo, _| wanted.contains(repo));
-                if state.repos.len() != before {
-                    state.changed = true;
-                    state.unsaved = true;
-                }
-            }
-            for repo in &wanted {
-                let cache = state.repos.entry(repo.clone()).or_default();
-                if hurry {
-                    cache.hurry(now);
-                }
-            }
-            wanted
-        };
+        let wanted = state.lock().unwrap().next_pass();
         for forge in &mut forges {
             serve_details(&state, forge.as_mut(), &heartbeat);
             let host = forge.host().to_owned();
@@ -694,7 +697,7 @@ fn run() -> Result<()> {
                 let taken = client.call_timeout("ui_take", json!({"call": call}), CALL_TIME)?;
                 let reply = match taken["action"].as_str() {
                     Some("refresh") => {
-                        state.lock().unwrap().hurry = true;
+                        state.lock().unwrap().hurry = Some(now_ms());
                         remap_now = true;
                         json!({"call": call, "result": {"notice": "Refreshing"}})
                     }
@@ -745,6 +748,35 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pass over many repos takes longer than the shortest time between two
+    /// reads: a Refresh asked while it ran is judged by when it was asked.
+    #[test]
+    fn a_refresh_asked_during_a_long_pass_reads_no_repo_twice() {
+        let now = now_ms();
+        let asked = now - 3 * poll::MIN_REFRESH_MS;
+        let repo = |path: &str| RepoId {
+            host: "git.example.dev".into(),
+            path: path.into(),
+        };
+        let mut state = State {
+            extra: vec![repo("me/early"), repo("me/late")],
+            hurry: Some(asked),
+            ..State::default()
+        };
+        for (path, read) in [
+            ("me/early", asked - 2 * poll::MIN_REFRESH_MS),
+            ("me/late", asked + poll::MIN_REFRESH_MS),
+        ] {
+            let mut cache = poll::Repo::default();
+            cache.record(read, Ok(Listing::NotModified));
+            state.repos.insert(repo(path), cache);
+        }
+        state.next_pass();
+        assert!(state.repos[&repo("me/early")].due(now));
+        assert!(!state.repos[&repo("me/late")].due(now), "read since");
+        assert!(state.hurry.is_none());
+    }
 
     #[test]
     fn settings_schema_is_current() {

@@ -137,6 +137,12 @@ pub struct Coordinator {
     /// Plugins installed where they are enabled (`installs.rs`), shared with
     /// the app's relay, which records the owner's confirmation.
     pub installs: Arc<super::installs::Installs>,
+    /// Deleted agents whose chats its app may still hold.
+    pub deleted_chats: super::deleted_chats::DeletedChats,
+    /// Whether it runs an app of its own.
+    pub runs_app: bool,
+    /// Where that app is relayed to, while it is connected.
+    pub app_relay: std::sync::Mutex<Option<super::plugins::AppRelay>>,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
@@ -244,6 +250,10 @@ pub fn serve() -> Result<()> {
         installs: Arc::new(super::installs::Installs::open(
             state.join("installs.json"),
         )?),
+        deleted_chats: super::deleted_chats::DeletedChats::open(state.join("deleted-chats.json"))?,
+        runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
+            .any(|(name, _)| name == vendetta_plugins::APP),
+        app_relay: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
@@ -313,6 +323,16 @@ pub fn serve() -> Result<()> {
                 }
             })?;
     }
+    {
+        let coordinator = coordinator.clone();
+        vendetta_instance::Builder::new()
+            .name("coordinator deleted chats".into())
+            .spawn(move || {
+                coordinator
+                    .deleted_chats
+                    .run(|keys| super::plugins::delete_chats(&coordinator, keys));
+            })?;
+    }
     super::plugins::copy_devices(coordinator.clone())?;
     // Its plugins that need no worker (password managers, proxies) start now;
     // those relayed to one start once the first links.
@@ -348,7 +368,7 @@ pub fn serve() -> Result<()> {
                 // The app starts with the Master's worker's devices, if it tells them soon;
                 // without an app the plugins start at once.
                 super::plugins::wait_adopted(if config.plugins.contains_key("app") {
-                    Duration::from_secs(10)
+                    vendetta_protocol::deadline("ADOPT_DEVICES", Duration::from_secs(10))
                 } else {
                     Duration::ZERO
                 });
@@ -924,6 +944,21 @@ pub(super) fn worker_call(
     }
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
+    }
+    // A worker removed from the fleet has no conversations any more; one that
+    // is only not linked now is refused below.
+    if method == "fleet_call"
+        && params["method"] == "list_history"
+        && let Some((worker, _)) = params["key"]
+            .as_str()
+            .and_then(vendetta_protocol::worker_identity)
+        && !coordinator
+            .registry
+            .records()
+            .iter()
+            .any(|record| record.id == worker)
+    {
+        return Ok(json!({"entries": []}));
     }
     if method.starts_with("fleet_") {
         let owner_caller = coordinator.registry.is_owner_worker(id);

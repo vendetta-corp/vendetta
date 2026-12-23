@@ -63,14 +63,7 @@ struct ApprovalCardView: View {
 
     /// What the provider asked to run: its title, then the call.
     @ViewBuilder private var call: some View {
-        if let agent = card.agent {
-            Text("Subagent: \(agent)")
-                .font(.footnote)
-                .foregroundStyle(Quiet.ink2)
-                .unhyphenated()
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("approval-agent")
-        }
+        CallMaker(card: card)
         Text(card.title)
             .font(.callout.weight(.semibold))
             .foregroundStyle(Quiet.ink)
@@ -161,6 +154,23 @@ struct ApprovalCardView: View {
         Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             if pressed == button.data { pressed = nil }
+        }
+    }
+}
+
+/// The subagent that makes the call, by its task, where the main conversation doesn't: over the call, wherever it is
+/// answered.
+struct CallMaker: View {
+    let card: ApprovalCard
+
+    var body: some View {
+        if let agent = card.agent {
+            Text("Subagent: \(agent)")
+                .font(.footnote)
+                .foregroundStyle(Quiet.ink2)
+                .unhyphenated()
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("approval-agent")
         }
     }
 }
@@ -533,8 +543,11 @@ extension ApprovalCard {
     /// What its line says once answered; `opened`, the title stands under it.
     func settled(opened: Bool) -> String {
         if opened { return titled ? tool : "" }
-        return titled ? "\(tool) · \(title)" : tool
+        return [tool, titled ? title : nil, agent].compactMap(\.self).joined(separator: " · ")
     }
 
-    var spoken: String { "\(outcome ?? ""): \(titled ? "\(tool), \(title)" : tool)" }
+    var spoken: String {
+        let said = [tool, titled ? title : nil, agent.map { "subagent \($0)" }].compactMap(\.self)
+        return "\(outcome ?? ""): \(said.joined(separator: ", "))"
+    }
 }

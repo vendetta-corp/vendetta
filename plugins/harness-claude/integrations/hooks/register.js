@@ -80,7 +80,7 @@ const OWNER_NOTE = 'The owner may follow and answer this session away from this 
 export const register = on => {
   const bridge = new NativeBridge();
   const readiness = new ComposerReadiness();
-  const continuation = new Continuation({ sending: () => bridge.approvalsContinued(), none: () => bridge.approvalsLeftOver() });
+  const continuation = new Continuation({ sending: () => bridge.approved.continued(), none: () => bridge.approved.leftOver() });
   let turn = null;
   const bind = async api => {
     // Unread, the session is bound by the heartbeat: an idle one may see no
@@ -90,8 +90,8 @@ export const register = on => {
     bridge.start(api);
   };
 
-  // Observed: the dialog is the owner's, in the terminal or, for the main
-  // loop's call, from Vendetta (bridge.approve). A Mod that handles this event
+  // Observed: the dialog is the owner's, in the terminal or from Vendetta
+  // (bridge.approve). A Mod that handles this event
   // turns Claude's own variable off, which runs its dangerous removals with no
   // prompt: set, the session's dialogs are read from its state instead.
   let dialogsHeard = false;
@@ -157,7 +157,7 @@ export const register = on => {
   on('prompt.submit', async ($, e, next) => {
     const api = nativeApi($);
     const before = { state: bridge.state, epoch: bridge.epoch, waiting: readiness.waiting };
-    if (!isContinuation(e.origin)) { continuation.reset(); bridge.approvalsLeftOver(); }
+    if (!isContinuation(e.origin)) { continuation.reset(); bridge.approved.leftOver(); }
     readiness.activity();
     const generation = readiness.generation;
     bridge.activePrompts++;
@@ -185,12 +185,13 @@ export const register = on => {
     // A subagent's run is not the main loop's turn, which its end must close;
     // the session waits on it.
     if (e.agentId !== undefined) {
+      bridge.agentApproved.delete(e.agentId);
       const result = await next(e);
       void bridge.agentsChanged(nativeApi($));
       return result;
     }
     const api = nativeApi($);
-    bridge.approvalsTurnStarted(continues(e.text));
+    bridge.approved.turnStarted(continues(e.text));
     readiness.activity();
     bridge.activity++;
     bridge.limit = null;
@@ -219,7 +220,7 @@ export const register = on => {
     readiness.activity();
     bridge.activity++;
     bridge.turnOver = e.turnId;
-    bridge.approvalsTurnEnded(e.reason);
+    bridge.approved.turnEnded(e.reason);
     await bind(api);
     const epoch = bridge.epoch;
     const generation = readiness.generation;
@@ -338,7 +339,7 @@ export const register = on => {
   on('session.append', { door: 'prompt' }, ($, e, next) => {
     const own = isContinuation(e.origin);
     const continuation = own && continues(e.message.content[0]?.text);
-    if (e.agentId === undefined && (continuation || !own)) bridge.approvalsRow(continuation);
+    if (e.agentId === undefined && (continuation || !own)) bridge.approved.row(continuation);
     return next(e);
   });
 
@@ -356,10 +357,11 @@ export const register = on => {
   on('turn.step', async function* ($, e, next) {
     if (bridge.interruptsStep(e)) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
     const api = nativeApi($);
-    const approvals = e.agentId === undefined && bridge.stepStarted();
+    const approved = bridge.approvedIn(e.agentId);
+    const watched = approved?.stepStarted();
     let stopReason = null;
-    const result = yield* (approvals ? watchStop(next(e), reason => { stopReason = reason; }) : next(e));
-    if (approvals) await bridge.stepAnswered(api, stopReason);
+    const result = yield* (watched ? watchStop(next(e), reason => { stopReason = reason; }) : next(e));
+    if (watched) await approved.stepAnswered(api, stopReason);
     void bridge.responded(api);
     return result;
   });
@@ -369,10 +371,18 @@ export const register = on => {
   // next has settled the native validated result, never from the inner race.
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) {
-      bridge.callStarted(e);
-      void bridge.publish(nativeApi($));
-      try { return await next(e); }
-      finally { if (bridge.callEnded(e.tool_use_id)) void bridge.publish(nativeApi($)); }
+      const api = nativeApi($);
+      const { entry, ended } = bridge.callStarted(e);
+      void bridge.publish(api);
+      let failed = true;
+      // The owner's answer returns while next is pending, which closes the
+      // dialog beneath as Escape does.
+      try { const result = await Promise.race([next(e), ended]); failed = false; return result; }
+      finally {
+        const changed = bridge.callEnded(e.tool_use_id);
+        await bridge.answered(api, entry, failed);
+        if (changed) void bridge.publish(api);
+      }
     }
     // A call Claude queued behind one the owner interrupted never starts.
     const refused = bridge.refusesCall(e);
@@ -446,8 +456,17 @@ export const register = on => {
     return next(e);
   });
   on('tool.check', async ($, e, next) => {
-    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) {
+    // The call the owner approved from Vendetta, made again: allowed where
+    // Claude would ask, never where it refuses.
+    const decided = async () => {
       const result = await next(e);
+      if (result.decision !== 'ask' || e.approver !== 'person') return result;
+      let now;
+      try { now = Math.floor(await nativeApi($).clock.now()); } catch { return result; /* Unknown time approves nothing. */ }
+      return bridge.takeApproval(e, result, now) ? { decision: 'allow', reason: 'The owner approved this call from Vendetta.' } : result;
+    };
+    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) {
+      const result = await decided();
       if (bridge.checked(e, result)) bridge.dialogShown(nativeApi($), typeof e.agentId === 'string' ? [e.agentId] : []);
       return result;
     }
@@ -458,14 +477,7 @@ export const register = on => {
     entry.checking = true;
     void bridge.publish(api);
     try {
-      let result = await next(e);
-      // The call the owner approved from Vendetta, made again: allowed where
-      // Claude would ask, never where it refuses.
-      if (result.decision === 'ask' && e.approver === 'person') {
-        let now = null;
-        try { now = Math.floor(await api.clock.now()); } catch { /* Unknown time approves nothing. */ }
-        if (now !== null && bridge.takeApproval(e, now)) result = { decision: 'allow', reason: 'The owner approved this call from Vendetta.' };
-      }
+      const result = await decided();
       bridge.checked(e, result);
       // An allowed call takes queued prompts again: told now, not at the next heartbeat.
       if (result.decision === 'allow') { entry.checking = false; void bridge.publish(api); }

@@ -16,8 +16,9 @@ use std::{
 };
 use vendetta_protocol_rt::child::LastingChild;
 
-/// No git call runs longer: below the main loop's heartbeat limit.
+/// No git call runs longer: below the main loop's heartbeat limit, and what `vendetta diff` waits.
 pub(crate) const LIMIT: Duration = Duration::from_secs(60);
+const _: () = assert!(LIMIT.as_secs() < vendetta_protocol::rpc::plugins::COMMAND_TIME.as_secs());
 /// Parallel git calls reading a range's per-commit counts, and the fewest commits one reads.
 const NUMSTAT_JOBS: usize = 4;
 const NUMSTAT_MIN: usize = 25;

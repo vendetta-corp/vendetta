@@ -874,10 +874,13 @@ extension MockSocket {
             let held = (Self.olderHeld[frame["topic"].string ?? ""] ?? []).filter {
                 (UInt64($0["id"].string ?? "") ?? 0) < before
             }
-            push([
-                "type": "older_result", "request": frame["request"], "topic": frame["topic"], "before": frame["before"],
-                "messages": .array(Array(held.suffix(limit))), "more": .bool(held.count > limit),
-            ])
+            let answer = {
+                self.push([
+                    "type": "older_result", "request": frame["request"], "topic": frame["topic"], "before": frame["before"],
+                    "messages": .array(Array(held.suffix(limit))), "more": .bool(held.count > limit),
+                ])
+            }
+            if Self.holdsOlder { Self.olderWaiting.append(answer) } else { answer() }
         case "retry_history":
             // As the server: `retrying` at once, then the messages and no `history`, or `failed` again.
             let topic = frame["topic"].string ?? ""

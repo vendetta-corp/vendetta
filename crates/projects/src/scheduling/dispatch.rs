@@ -16,6 +16,7 @@ use vendetta_agents::agents::handle::Open;
 use vendetta_agents::terminals::terminal::{
     LaunchDestination, LaunchReceipt, Terminal, TerminalRef,
 };
+use vendetta_protocol::InputBlockReason;
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use vendetta_scheduler::{DispatchUncertain, Placement, Schedule, uncertain, validate_prompt};
 
@@ -1146,7 +1147,7 @@ fn await_startup(
         .context("Missing launched pane identity")?
         .1;
     let deadline = Instant::now() + startup_timeout();
-    let mut last_reason = String::from("no exact durable conversation discovered");
+    let mut last_reason = String::from("No exact durable conversation was discovered.");
     loop {
         let mut value = control.schedule_agents_launching(Some((&location.server, pane)))?;
         let current: Vec<Value> = serde_json::from_value(value["agents"].take())
@@ -1216,10 +1217,10 @@ fn await_startup(
                             .downcast_ref::<vendetta_agents::agents::listed::Stale>()
                             .is_some() =>
                     {
-                        last_reason = "the launched process changed before it took input".into();
+                        last_reason = "The launched process changed before it took input.".into();
                         ensure!(
                             Instant::now() < deadline,
-                            "Timed out waiting for safe input on launched pane {pane}: {last_reason}; no prompt sent"
+                            "Timed out waiting for safe input on launched pane {pane}; no prompt sent. {last_reason}"
                         );
                         thread::sleep(Duration::from_millis(200));
                         continue;
@@ -1238,27 +1239,44 @@ fn await_startup(
                         },
                     );
                 }
-                last_reason = status["input_blocked_reason"].to_string();
+                last_reason = blocked_words(&status);
                 ensure!(
                     !matches!(
                         status["input_blocked_reason"].as_str(),
                         Some("approval" | "question_pending")
                     ),
-                    "Scheduled startup requires human interaction ({last_reason}); no prompt sent"
+                    "Scheduled startup requires human interaction; no prompt sent. {last_reason}"
                 );
             }
         }
         ensure!(
             Instant::now() < deadline,
-            "Timed out waiting for safe input on launched pane {pane}: {last_reason}; no prompt sent"
+            "Timed out waiting for safe input on launched pane {pane}; no prompt sent. {last_reason}"
         );
         thread::sleep(Duration::from_millis(200));
     }
 }
 
+/// Why a launched agent takes no input yet, as a sentence.
+fn blocked_words(status: &Value) -> String {
+    status["input_blocked_reason"]
+        .as_str()
+        .map_or("It is not ready.", InputBlockReason::words)
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launch_not_ready_says_why_in_words() {
+        assert_eq!(
+            blocked_words(&json!({"input_blocked_reason": "not_foreground"})),
+            InputBlockReason::NotForeground.message()
+        );
+        assert_eq!(blocked_words(&json!({})), "It is not ready.");
+    }
 
     #[test]
     fn a_run_whose_prompt_failed_or_was_held_back_did_not_go_out() {

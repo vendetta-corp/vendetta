@@ -792,6 +792,21 @@ fn a_failed_create_says_so_and_neither_the_title_nor_the_note_is_why() {
 }
 
 #[test]
+fn a_save_whose_note_fails_says_the_note_is_missing() {
+    let mut fixture = Fixture::new();
+    let save = json!({"vault": "s-agents", "title": "CI", "note": "zone:read",
+        "fields": {"password": "pp-fixture-739"}, "reason": "r"});
+    fixture.write(
+        "fail.json",
+        r#"{"command": "item update", "stderr": "Error: weird"}"#,
+    );
+    let saved = fixture.call("save", save).unwrap();
+    assert_eq!(saved["item"]["title"], "CI");
+    assert_eq!(saved["note_missing"], true);
+    fixture.clean();
+}
+
+#[test]
 fn pass_cli_failures_are_codes_and_fixed_words() {
     let mut fixture = Fixture::new();
     let reveal =

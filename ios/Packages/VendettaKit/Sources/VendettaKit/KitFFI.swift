@@ -5293,7 +5293,11 @@ public struct Asking {
      */
     public var text: String?
     /**
-     * Whether that line is all of it (`chat_row::says_all`): an approval may be allowed beside it
+     * The same as a list's row says it (`chat_row::asks_in_row`).
+     */
+    public var row: String?
+    /**
+     * Whether `text` is all of it (`chat_row::says_all`): an approval may be allowed beside it
      * alone.
      */
     public var whole: Bool
@@ -5309,11 +5313,15 @@ public struct Asking {
          * What it asks, in one line.
          */text: String?, 
         /**
-         * Whether that line is all of it (`chat_row::says_all`): an approval may be allowed beside it
+         * The same as a list's row says it (`chat_row::asks_in_row`).
+         */row: String?, 
+        /**
+         * Whether `text` is all of it (`chat_row::says_all`): an approval may be allowed beside it
          * alone.
          */whole: Bool) {
         self.message = message
         self.text = text
+        self.row = row
         self.whole = whole
     }
 }
@@ -5331,6 +5339,9 @@ extension Asking: Equatable, Hashable {
         if lhs.text != rhs.text {
             return false
         }
+        if lhs.row != rhs.row {
+            return false
+        }
         if lhs.whole != rhs.whole {
             return false
         }
@@ -5340,6 +5351,7 @@ extension Asking: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(message)
         hasher.combine(text)
+        hasher.combine(row)
         hasher.combine(whole)
     }
 }
@@ -5355,6 +5367,7 @@ public struct FfiConverterTypeAsking: FfiConverterRustBuffer {
             try Asking(
                 message: FfiConverterOptionString.read(from: &buf), 
                 text: FfiConverterOptionString.read(from: &buf), 
+                row: FfiConverterOptionString.read(from: &buf), 
                 whole: FfiConverterBool.read(from: &buf)
         )
     }
@@ -5362,6 +5375,7 @@ public struct FfiConverterTypeAsking: FfiConverterRustBuffer {
     public static func write(_ value: Asking, into buf: inout [UInt8]) {
         FfiConverterOptionString.write(value.message, into: &buf)
         FfiConverterOptionString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.row, into: &buf)
         FfiConverterBool.write(value.whole, into: &buf)
     }
 }
@@ -19108,6 +19122,15 @@ public struct PriorityCard {
      * All of an approval's call is said then, so it can be allowed by who only heard it.
      */
     public var said: Bool
+    /**
+     * Who asks, in a sentence: its title, "subagent “Link check” of Release notes".
+     */
+    public var who: String
+    /**
+     * Another approval of the same chat waits: no name or key tells the two apart, so each is
+     * answered on its card alone.
+     */
+    public var beside: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -19144,7 +19167,14 @@ public struct PriorityCard {
          */announcement: String, 
         /**
          * All of an approval's call is said then, so it can be allowed by who only heard it.
-         */said: Bool) {
+         */said: Bool, 
+        /**
+         * Who asks, in a sentence: its title, "subagent “Link check” of Release notes".
+         */who: String, 
+        /**
+         * Another approval of the same chat waits: no name or key tells the two apart, so each is
+         * answered on its card alone.
+         */beside: Bool) {
         self.kind = kind
         self.topic = topic
         self.message = message
@@ -19160,6 +19190,8 @@ public struct PriorityCard {
         self.options = options
         self.announcement = announcement
         self.said = said
+        self.who = who
+        self.beside = beside
     }
 }
 
@@ -19215,6 +19247,12 @@ extension PriorityCard: Equatable, Hashable {
         if lhs.said != rhs.said {
             return false
         }
+        if lhs.who != rhs.who {
+            return false
+        }
+        if lhs.beside != rhs.beside {
+            return false
+        }
         return true
     }
 
@@ -19234,6 +19272,8 @@ extension PriorityCard: Equatable, Hashable {
         hasher.combine(options)
         hasher.combine(announcement)
         hasher.combine(said)
+        hasher.combine(who)
+        hasher.combine(beside)
     }
 }
 
@@ -19260,7 +19300,9 @@ public struct FfiConverterTypePriorityCard: FfiConverterRustBuffer {
                 deny: FfiConverterOptionTypeCardButton.read(from: &buf), 
                 options: FfiConverterSequenceTypeCardButton.read(from: &buf), 
                 announcement: FfiConverterString.read(from: &buf), 
-                said: FfiConverterBool.read(from: &buf)
+                said: FfiConverterBool.read(from: &buf), 
+                who: FfiConverterString.read(from: &buf), 
+                beside: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -19280,6 +19322,8 @@ public struct FfiConverterTypePriorityCard: FfiConverterRustBuffer {
         FfiConverterSequenceTypeCardButton.write(value.options, into: &buf)
         FfiConverterString.write(value.announcement, into: &buf)
         FfiConverterBool.write(value.said, into: &buf)
+        FfiConverterString.write(value.who, into: &buf)
+        FfiConverterBool.write(value.beside, into: &buf)
     }
 }
 

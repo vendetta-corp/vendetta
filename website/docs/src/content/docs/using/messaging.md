@@ -124,7 +124,7 @@ Discord layout and behavior:
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
 | `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
-| `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. For Claude, use `/clear` locally. |
+| `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. While its last answer is still on its way, nothing is reset and the chat asks to send it again. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
 | `/keep`, `/unkeep` | Keep the topic's conversation from auto-delete, or stop keeping it |
 
@@ -282,8 +282,8 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 - `/stop`, crashes, and the [idle timeout](/using/agents/#idle-timeout) keep the conversation
   and topic. A new message restores the conversation. An agent that `/stop` does not end
   at once is said to be still stopping: what you send meanwhile waits, and restores the
-  conversation once the agent has exited. `/queue`, and messages in the root
-  chat, are refused until then.
+  conversation once the agent has exited, or up to 15 minutes later when its last answer
+  may not have arrived. `/queue`, and messages in the root chat, are refused until then.
 - An agent that waits on an approval or a question is not ended by `/stop` or `/delete` in
   Telegram and the app: the chat says so, and you answer it first.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic

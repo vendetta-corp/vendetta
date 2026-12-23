@@ -29,7 +29,7 @@ use std::{
 use vendetta_media::photo_cache::Cache as PhotoCache;
 use vendetta_plugin_rt::{config_flag, plugin_table};
 use vendetta_protocol::{
-    AgentInfo, Event, Topic,
+    AgentInfo, Event, InputBlockReason, Topic,
     rpc::{
         Request as RpcRequest,
         agents::{HistoryListing, ListAgents, ListHistory},
@@ -720,7 +720,8 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                                     &feed,
                                     Some(&conversation_key),
                                     &format!(
-                                        "Telegram group {chat_id}: the agent refused a member's message ({reason})."
+                                        "Telegram group {chat_id}: the agent refused a member's message. {}",
+                                        InputBlockReason::words(&reason)
                                     ),
                                 );
                             }
