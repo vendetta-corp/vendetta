@@ -22,6 +22,8 @@ const MAX_PAGES: usize = 3;
 #[derive(Debug)]
 pub(super) struct SandboxRefused {
     sentence: String,
+    /// The worker's code; none for a refusal the router itself makes.
+    reason: Option<Refusal>,
     /// The conversation it names can't continue: its record or transcript is gone.
     pub(super) gone: bool,
 }
@@ -31,6 +33,7 @@ impl SandboxRefused {
     pub(crate) fn new(sentence: &str) -> Self {
         Self {
             sentence: sentence.to_owned(),
+            reason: None,
             gone: false,
         }
     }
@@ -50,8 +53,9 @@ impl SandboxRefused {
             return None;
         }
         let text = error.to_string();
-        let (_, sentence) = Refusal::parse(&text)?;
+        let (reason, sentence) = Refusal::parse(&text)?;
         Some(Self {
+            reason: Some(reason),
             sentence: sentence
                 .chars()
                 .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -73,6 +77,23 @@ impl std::error::Error for SandboxRefused {}
 /// The sandbox refusal anywhere in an error's chain.
 pub(super) fn refused(error: &anyhow::Error) -> Option<&SandboxRefused> {
     error.chain().find_map(|source| source.downcast_ref())
+}
+
+/// Whether a read by handle says that its agent, or the sandbox, worker or
+/// share it was on, is there no more. One that only cannot be asked now is not.
+pub(super) fn not_there(error: &anyhow::Error) -> bool {
+    match refused(error) {
+        Some(refused) => matches!(
+            refused.reason,
+            Some(
+                Refusal::Unavailable
+                    | Refusal::WorkerUnreachable
+                    | Refusal::ShareNone
+                    | Refusal::ShareRevoked
+            )
+        ),
+        None => super::delivery_diagnostics::unknown_agent(error),
+    }
 }
 
 /// The conversation a final reference names, as this host keys it: a

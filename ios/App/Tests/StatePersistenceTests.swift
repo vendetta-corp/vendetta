@@ -52,6 +52,32 @@ final class StatePersistenceTests: XCTestCase {
         XCTAssertEqual(StatePersistence(url: url).load(), state)
     }
 
+    /// The state is current without it, so Vendetta sends none of it on its own: it is asked for, and its file goes.
+    func testAChatWhoseFileCannotBeReadIsAskedForAgain() throws {
+        let url = directory.appendingPathComponent("state.json")
+        let persistence = StatePersistence(url: url)
+        persistence.saveNow(state())
+        let files = chats(persistence).map { persistence.directory.appendingPathComponent($0) }
+        func file(_ text: String) throws -> URL {
+            try XCTUnwrap(files.first { (try? String(contentsOf: $0, encoding: .utf8))?.contains(text) == true })
+        }
+        let (cut, gone) = (try file("one"), try file("two"))
+        try Data(contentsOf: cut).dropLast(9).write(to: cut)
+        // One that opens as no file does.
+        try FileManager.default.removeItem(at: gone)
+        try FileManager.default.createDirectory(at: gone, withIntermediateDirectories: true)
+        let opened = StatePersistence(url: url)
+        let restored = try XCTUnwrap(opened.load())
+        XCTAssertEqual(restored.messages.values.flatMap { $0 }.map(\.text), ["root"])
+        XCTAssertTrue(restored.hasOlder("t1") && restored.hasOlder("t2"))
+        XCTAssertFalse(restored.hasOlder(nil))
+        opened.saveNow(restored)
+        XCTAssertEqual(chats(opened).count, 1)
+        // Known until it is answered, whatever the launch.
+        let again = try XCTUnwrap(StatePersistence(url: url).load())
+        XCTAssertTrue(again.hasOlder("t1") && again.hasOlder("t2"))
+    }
+
     /// A chat saved by a build whose kit did not know the tool lines' key marks draws none of them.
     func testAChatSavedWithToolKeyMarksDrawsWithoutThem() throws {
         let url = directory.appendingPathComponent("state.json")

@@ -717,9 +717,14 @@ impl ChatView {
             shown.insert(0, line);
             origin.insert(0, None);
         };
-        if start == 0 && (drawn.earlier || self.model.chat.has_older(Some(&topic.id))) {
-            let loading = self.model.chat.loading_older(Some(&topic.id));
-            let note = if loading {
+        let older = self.model.chat.has_older(Some(&topic.id));
+        // Asked for as it opens, or once the link is back.
+        let bare = older && self.model.chat.list(&topic.id).is_empty();
+        // A history being read, or not read, says so alone below.
+        if start == 0 && (drawn.earlier || older) && !(bare && topic.history.is_some()) {
+            let note = if bare {
+                "Loading messages…"
+            } else if self.model.chat.loading_older(Some(&topic.id)) {
                 "Loading earlier messages…"
             } else {
                 "PgUp for earlier messages"

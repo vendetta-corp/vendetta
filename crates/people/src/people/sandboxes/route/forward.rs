@@ -84,6 +84,10 @@ pub(super) fn by_id(
                     | "agent_commands"
                     | "rename_agent"
                     | "read_agent_history"
+                    // What a chat still reads of an agent that has exited.
+                    | "read_agent_messages"
+                    | "read_agent_page"
+                    | "read_agent_file_image"
             ),
         "Unknown agent handle; call list_agents first"
     );

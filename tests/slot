@@ -115,17 +115,54 @@ ExecStart=$sc
 ExecStartPost=/bin/bash -c 'for i in {1..100}; do (: </dev/tcp/127.0.0.1/4226) 2>/dev/null && exit 0; sleep 0.1; done; exit 1'
 Restart=on-failure
 RestartSec=10"
+  # A server can hang with its port open, whoever started it: vendetta-sccache-watch.service asks
+  # it for the stats every minute, kills one silent to three asks in a row, and starts the unit.
+  # It runs outside the slice, whose load would make its own asks slow.
+  watch='holder() { ss -Hltnp sport = :4226 | grep -o sccache.,pid=[0-9]* | grep -o [0-9]*$; }; '
+  watch+='silent() { timeout 10 "$0" --show-stats >/dev/null 2>&1; [ $? = 124 ]; }; '
+  watch+='while sleep 60; do pid=$(holder) && silent && silent && silent && [ "$(holder)" = "$pid" ] && '
+  watch+='kill -KILL $pid && systemctl --user restart vendetta-sccache.service; done'
+  wunit=${sunit%.service}-watch.service
+  wwant="[Unit]
+Description=Ends a hung sccache server of Vendetta builds (tests/slot)
+
+[Service]
+ExecStart=/bin/bash -c '${watch//\$/\$\$}' $sc
+Restart=on-failure
+RestartSec=10"
+  hung="building without it"
   if [ -n "$sc" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && [ "$portable" != 1 ] && [ -z "${SCCACHE_SERVER_PORT:-}" ] \
     && systemctl --user show-environment >/dev/null 2>&1; then
     if [ "$(cat "$sunit" 2>/dev/null)" != "$swant" ]; then
       mkdir -p "${sunit%/*}" && printf '%s\n' "$swant" > "$sunit" && systemctl --user daemon-reload
     fi
+    if [ "$(cat "$wunit" 2>/dev/null)" != "$wwant" ]; then
+      printf '%s\n' "$wwant" > "$wunit" && systemctl --user daemon-reload \
+        && systemctl --user restart vendetta-sccache-watch.service
+    fi
+    systemctl --user is-active --quiet vendetta-sccache-watch.service \
+      || systemctl --user start vendetta-sccache-watch.service 2>/dev/null
+    # While the unit's server is away, a compile goes without it (tests/fixtures/rustc-wrapper).
+    export VENDETTA_SCCACHE_PORT=4226
     systemctl --user is-active --quiet vendetta-sccache.service \
       || (: </dev/tcp/127.0.0.1/4226) 2>/dev/null \
       || systemctl --user start vendetta-sccache.service 2>/dev/null \
       || env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
   elif [ -n "$sc" ]; then
     env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
+    hung="$hung; if it stays so, end it: kill -KILL \$(lsof -ti tcp:${SCCACHE_SERVER_PORT:-4226} -sTCP:LISTEN)"
+  fi
+  # A server that takes a build's compiles and never answers would hold it for good.
+  if [ -n "$sc" ]; then
+    exec 3< <(exec env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --show-stats --stats-format json 2>/dev/null)
+    asker=${!:-} stats=
+    IFS= read -r -t 5 stats <&3
+    exec 3<&-
+    if [ -z "$stats" ]; then
+      [ -n "$asker" ] && kill "$asker" 2>/dev/null
+      echo "tests/slot: the compile cache (sccache) does not answer; $hung" >&2
+      RUSTC_WRAPPER=
+    fi
   fi
 fi
 # Our crates compile with the checkout at one fixed path, so a copy of one checkout's target is
