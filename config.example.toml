@@ -520,7 +520,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 
 # Your app endpoint and each person's on the tailnet, by port and at its own name
 # (svc:vendetta-HOST, svc:vendetta-HOST-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
-# Your own GitHub, as a provider (docs/plugins.md#github); connect from Settings → Connections.
+# Your own GitHub, as a provider (docs/plugins.md#github); connect with `vendetta providers connect github`.
 # [plugins.github]
 # client_id = "Ov23li..." # Your GitHub OAuth App's client ID, Device Flow enabled; no secret.
 # host = "github.com" # Or a GitHub Enterprise Server's host name.
@@ -717,12 +717,12 @@ skip_projects = [] # regexes; a match is never auto-deleted, whatever projects s
 ephemeral_after = "30m" # 1m to 6d
 
 # Sandboxes (docs/sandboxes.md): a sandbox project runs its agents in its
-# sandbox, a container on a private clone. `vendetta sandbox project add` and the apps make them.
+# sandbox, a container on a private clone. `vendetta sandbox project add` makes them.
 # [sandboxes]
 # runtime = "docker" # new projects': "podman" (rootless), "vm", "microvm", or "none": the provisioner vendetta-provision-NAME
 # memory = "2g"      # each sandbox's limit
 # image = "vendetta-sandbox"
-# registry = "ghcr.io/vendetta-corp/vendetta-sandbox" # CI's :latest; "" builds locally
+# registry = "ghcr.io/vendetta-corp/vendetta-sandbox" # where CI publishes them; "" builds locally
 # prefix = "vendetta-"
 # claude_proxy = "socket" # or "token" for a Claude whose socket mode broke
 # checkouts = "~/projects" # where new and cloned sandbox projects go

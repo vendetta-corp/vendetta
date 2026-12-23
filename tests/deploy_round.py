@@ -263,13 +263,13 @@ class Remote:
         host = {"name": "m", "place": "mac", "worker_id": "w1", "cwd": str(self.cwd), **keys}
         return ["bash", str(SCRIPTS / "agent_after.sh"), commit, tag, str(self.state), json.dumps(host), "start"]
 
-    def step(self, cmd: list[str], env: dict | None = None) -> subprocess.CompletedProcess[str]:
+    def step(self, cmd: list[str], env: dict | None = None, **kwargs) -> subprocess.CompletedProcess[str]:
         """Runs CMD and waits for all it leaves running: each holds the pipe's other end."""
         done, low = os.pipe()
         held = fcntl.fcntl(low, fcntl.F_DUPFD, 100)  # the scripts open their locks on 8 and 9
         os.close(low)
         try:
-            res = run(cmd, env=env or self.env, timeout=30, pass_fds=(held,), stdin=subprocess.DEVNULL)
+            res = run(cmd, env=env or self.env, timeout=30, pass_fds=(held,), stdin=subprocess.DEVNULL, **kwargs)
         finally:
             os.close(held)
         try:
@@ -305,12 +305,14 @@ class Remote:
                 "LOG_DIR": str(self.state / "logs"), "COMMIT": self.second, "LAST": self.first, "dry_run": "0",
                 "REPO": str(self.repo), "WORKTREE": str(self.base / "wt"), "BIN_DIR": str(self.base / "bin"),
                 "SLICE": "s", "ROLLBACK_DIR": str(self.state / "rollback-t1"), "QUIET_WAIT": "1",
+                "BUSY_MAX": "4", "BUSY_WAIT": "1",
                 "COMMIT_FILE": str(self.base / "commit"), "WORKER_UNIT": "w.service"}
         (self.state / "logs").mkdir(parents=True, exist_ok=True)
         remote = f'[ ! -f {SCRIPTS}/remote.sh ] || . {SCRIPTS}/remote.sh\n'
         # No quiet window to wait for: the proxy a real check would find is this host's own.
         script = f"set -euo pipefail\n{remote}{''.join(parts)}combined_active_check() {{ :; }}\n{before}\n{call}"
-        return self.step(["bash", "-c", script], env)
+        # A group of its own, so a test can end what outlives it.
+        return self.step(["bash", "-c", script], env, start_new_session=True)
 
     def log(self, name: str) -> tuple[str, str]:
         text = (self.state / "logs" / f"{name}.log").read_text()
@@ -566,6 +568,24 @@ def the_round_verifies_every_host(r: Remote) -> None:
     assert "no route to host" in error and "differ" not in error, error
     r.clear("ssh.fails")
     assert not verify()
+    # The old proxy, its binary replaced, still answers its last requests.
+    for name, waited in (("vendetta-claude-proxy", True), ("vendetta-app", False)):
+        old = r.base / name
+        # By a process of its own: a test forking meanwhile would hold a file open for writing here.
+        run(["cp", "/usr/bin/sleep", str(old)], check=True)
+        with subprocess.Popen([str(old), "300"]) as process:
+            try:
+                old.unlink()
+                r.stand_in("pgrep", f"echo {process.pid}")
+                r.stand_in("sleep", "")
+                r.clear("bin/.vendetta-commit")
+                stale = f"one: {process.pid} runs a replaced binary: "
+                assert stale in verify()
+                r.stand_in("sleep", f"kill {process.pid}")
+                assert not verify() if waited else stale in verify()
+                r.write("bin/.vendetta-commit")
+            finally:
+                process.kill()
 
 
 def a_rollback_brings_back_what_the_install_removed(r: Remote) -> None:
@@ -606,7 +626,7 @@ def a_check_that_reads_nothing_fails(r: Remote) -> None:
     res = r.round_step("step_after_install", {"hosts": {}})
     assert res.returncode != 0 and "cannot read the worker's status" in res.stderr, res.stdout + res.stderr
     r.write("stop")
-    res = run([sys.executable, str(SCRIPTS / "watch_claude.py"), str(r.base / "stop")], env=r.env, timeout=30)
+    res = run([sys.executable, str(SCRIPTS / "watch_claude.py"), str(r.base / "stop"), str(os.getpid())], env=r.env, timeout=30)
     assert res.returncode == 1 and "no sample could be read" in res.stdout, res.stdout
 
 
@@ -616,6 +636,87 @@ def an_unreadable_proxy_is_not_quiet(r: Remote) -> None:
         r.stand_in("ss", f"exit {ss}")
         res = run(["bash", str(SCRIPTS / "remote_active.sh")], env=r.env, timeout=30)
         assert (res.returncode, res.stdout.strip()) == (code, out), f"{res.returncode} {res.stdout!r}"
+
+
+def the_switch_takes_a_busy_moment_only_after_the_quiet_wait(r: Remote) -> None:
+    # Each reading of the clock is 100 s later, each sample the next one; the last stays.
+    r.stand_in("date", '[ "$1" = +%s ] || exec /usr/bin/date "$@"; '
+               'n=$(($(cat "$T/clock") + 100)); echo $n | tee "$T/clock"')
+    r.stand_in("sample", 'head -1 "$T/samples"; [ "$(wc -l < "$T/samples")" = 1 ] || sed -i 1d "$T/samples"')
+
+    def gate(samples: str, most: int = 4) -> tuple[int, str]:
+        r.write("clock", "0")
+        r.write("samples", "".join(f"{s} 9\n" for s in samples.split()))
+        res = run(["bash", str(SCRIPTS / "gate_then.sh"), "250", str(most), "300", "sample", "--", "echo", "switched"],
+                  env=r.env, timeout=30)
+        assert ("switched" in res.stdout.splitlines()) == (res.returncode == 0), res.stdout + res.stderr
+        return res.returncode, res.stdout + res.stderr
+
+    code, out = gate("9 0")
+    assert code == 0 and " quiet window (0 9): " in out, out
+    # 3 comes within the quiet wait, 5 is one too many.
+    code, out = gate("9 3 5 4 0")
+    assert code == 0 and " busy window (4 9, at most 4 active after 400s): " in out, out
+    code, out = gate("9 3 5 6 7 8")
+    assert code == 2 and "TIMEOUT [gate_then]" in out and "(least 3, last 8 9)" in out, out
+    code, out = gate("9 3 5 1 1 0", most=0)
+    assert code == 0 and " quiet window (0 9): " in out, out
+    # The round is killed while it waits: nothing is switched, however quiet it gets.
+    r.stand_in("sample", 'kill -KILL $ROUND 2>/dev/null; [[ "$(ps -o stat= -p $ROUND)" == [!Z]* ]] && echo 9 9 || echo 0 9')
+    r.write("round", f"export ROUND=$$; bash {SCRIPTS}/gate_then.sh 9999999 4 1 sample -- echo switched; true\n")
+    # Its parent reaps it at once, or, as `run` does, only once the gate has ended.
+    for parent in (["bash", "-c", 'bash "$T/round"; true'], ["bash", str(r.base / "round")]):
+        res = run(parent, env=r.env, timeout=30)
+        assert "the round is gone" in res.stderr and "switched" not in res.stdout, res.stdout + res.stderr
+
+
+def nothing_beside_a_round_outlives_it(r: Remote) -> None:
+    """`step` waits for all a round leaves running: its watcher of Claude agents and its request probes."""
+    cfg = {"hosts": {}, "probes": {"sockets": ["claude.sock"]}}
+    r.stand_in("curl", 'echo asked >> "$T/requests"; printf 200')
+    (r.base / "bin" / ".rename-stage").mkdir()
+
+    def switch(call: str, code: int) -> None:
+        r.write("bin/.rename-stage/vendetta-hud", "new")
+        r.write("requests")
+        try:
+            # The round ends only once both run.
+            res = r.round_step(call, cfg, before='echo $$ > "$T/round.pid"\n'
+                               'both() { until [ -s "$T/requests" ] && [ -e "$LOG_DIR/watch-t1.log" ]; do :; done; }')
+            assert res.returncode == code, f"{call}: {res.returncode} {res.stdout}{res.stderr}"
+        finally:
+            try:
+                os.killpg(int(r.read("round.pid")), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    for call, code in (("step_switch; both", 0), ("step_switch; both; exit 1", 1),
+                       ("step_switch; both; kill -TERM $$", -signal.SIGTERM),
+                       ("step_switch; both; kill -KILL $$", -signal.SIGKILL)):
+        switch(call, code)
+    r.write("restart.fails", "--user restart w.service\n")
+    switch("step_switch", 1)
+
+
+def the_request_probes_rest_while_a_gate_waits(r: Remote) -> None:
+    r.stand_in("curl", 'echo asked >> "$T/requests"; printf 200')
+    r.write("requests")
+    paused = r.state / "logs" / "requests-t1.stop.pause"
+    # The worker's binary was replaced; the gate opens at its second look, and no request came between.
+    r.stand_in("python3", 'echo "STALE 1 vendetta w.service x"; echo "0 current"')
+    r.stand_in("sample", """
+if [ -e "$T/looked" ]; then sleep 1; wc -l < "$T/requests" > "$T/second"; echo 0 1; exit; fi
+[ -e "$PAUSE" ] && touch "$T/looked"; /usr/bin/sleep 1; wc -l < "$T/requests" > "$T/first"; echo 9 9""")
+    r.env["PAUSE"] = str(paused)
+    res = r.round_step(
+        "combined_active_check() { echo sample; }; BUSY_WAIT=600\n"
+        f"bash {SCRIPTS}/request_probe.sh $LOG_DIR/requests-t1.stop $$ m a.sock >$T/probes &\n"
+        'until [ -s "$T/requests" ]; do :; done\nstep_after_install\n'
+        'n=$(wc -l < "$T/requests"); until [ "$(wc -l < "$T/requests")" -gt "$n" ]; do :; done; echo asks again',
+        {"hosts": {}})
+    assert res.returncode == 0 and "asks again" in res.stdout, res.stdout + res.stderr
+    assert r.read("first") == r.read("second"), f"asked while the gate waited: {r.read('first')}, {r.read('second')}"
+    assert "--user restart w.service" in r.read("systemctl.calls") and not paused.exists()
 
 
 def an_update_installs_only_over_a_worker_that_is_down(r: Remote) -> None:
@@ -826,6 +927,9 @@ REMOTE_TESTS = [
     a_rollback_names_what_failed,
     a_check_that_reads_nothing_fails,
     an_unreadable_proxy_is_not_quiet,
+    the_switch_takes_a_busy_moment_only_after_the_quiet_wait,
+    nothing_beside_a_round_outlives_it,
+    the_request_probes_rest_while_a_gate_waits,
     an_update_installs_only_over_a_worker_that_is_down,
     settings_that_cannot_be_read_are_said,
     testflight_waits_and_runs_with_a_limit,
@@ -883,6 +987,7 @@ port = 9999
 
 [deploy]
 repo = "{repo}"
+busy_max_active = 2
 
 [deploy.hosts.primary]
 role = "local"
@@ -935,6 +1040,9 @@ ios_after_checks = true
         res = run([sys.executable, str(SCRIPTS / "config.py"), "--config", str(bad_cfg), "check"], env=env)
         assert res.returncode != 0
         assert "requires 'ssh'" in res.stderr
+        bad_cfg.write_text('[deploy]\nbusy_max_active = "4"\n[deploy.hosts.x]\nrole = "local"\n')
+        res = run([sys.executable, str(SCRIPTS / "config.py"), "--config", str(bad_cfg), "check"], env=env)
+        assert res.returncode != 0 and "[deploy] busy_max_active must be a whole number" in res.stderr, res.stderr
 
         # 3. Full dry-run round
         res = run(["bash", str(SCRIPTS / "round.sh"), commit, "r1", "--config", str(cfg_path), "--dry-run"], env=env)
@@ -945,7 +1053,7 @@ ios_after_checks = true
             "[dry-run] build_ssh.sh",
             "[dry-run] tests/run.py --tier deploy",
             "[dry-run] staged rollback dir",
-            "[dry-run] gate_then.sh",
+            "[dry-run] gate_then.sh 300 2 1800 ",
             "remote_active.sh",
             "[dry-run] tests/slot ./install.sh",
             "[dry-run] tests/slot scripts/deploy-web.sh --url http://127.0.0.1:9999/",

@@ -302,7 +302,7 @@ fn people_overview_shows_each_person_their_address_and_how_to_connect() {
     assert_eq!(
         fix["note"],
         format!(
-            "Boris can use host.example.ts.net:{} until then; Connect a device shows it.",
+            "Boris can use host.example.ts.net:{} until then.",
             ports["boris"]
         )
     );

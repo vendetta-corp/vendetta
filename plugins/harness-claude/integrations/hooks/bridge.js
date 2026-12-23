@@ -7,8 +7,10 @@ import { localCommand, answerCommand, refusal } from './answers.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
-// Claude's: accepted, well before the helper's deadline (SLASH_TIME, 8 s).
+// Claude's: accepted, and that at least SETTLED_MS before the helper gives up
+// on it, `left_ms` after it handed the command over.
 const COMMAND_RUNNING_MS = 4500;
+const SETTLED_MS = 2000;
 // Characters the band above the prompt shows of each held prompt.
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
@@ -1453,6 +1455,13 @@ export class NativeBridge {
   async runCommand(api, command, socket, name, args) {
     this.pending = command;
     let status = 'rejected';
+    // Counted from here: Claude may take its time over the list as well.
+    const limit = Math.min(COMMAND_RUNNING_MS, Math.max(0, (command.left_ms ?? Infinity) - SETTLED_MS));
+    let timer = null;
+    const running = new Promise(resolve => {
+      // With no timer, the run and its dialog alone decide.
+      try { timer = api.clock.after(limit, () => resolve('running')); } catch { /* Awaited alone. */ }
+    });
     try {
       // Claude leaves /reload-plugins out of the list mods read, yet runs it:
       // Vendetta reloads the plugin of what the admin shares.
@@ -1464,17 +1473,12 @@ export class NativeBridge {
           return;
         }
         const started = this.startCommand(api, command.id, name, args);
-        let timer = null;
-        const running = new Promise(resolve => {
-          // With no timer, the run and its dialog alone decide.
-          try { timer = api.clock.after(COMMAND_RUNNING_MS, () => resolve('running')); } catch { /* Awaited alone. */ }
-        });
         const came = await Promise.race([started.ran, started.told, running]);
-        timer?.cancel();
         status = came === 'read' || (came === 'running' && this.command === started) ? 'accepted'
           : came === 'terminal' ? came : 'uncertain';
       }
     } catch { /* A failed run is never retried. */ }
+    finally { timer?.cancel(); }
     if (this.pending === command) this.pending = null;
     // The state goes first: a caller told the command settled sends its next
     // prompt at once, and the state it reads must already take it.

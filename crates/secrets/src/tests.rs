@@ -1934,7 +1934,7 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
         .unwrap()
         .request
         .unwrap();
-    // Confirmed in Settings: the agent's card holds.
+    // Confirmed by the owner: the agent's card holds.
     let hash = setup
         .secrets
         .policy_view()

@@ -15,8 +15,8 @@ The owner's rules: change them only when asked; add new ones here.
 - A name becomes the address in use only once it answers from this host, and goes back to the
   port after three misses at least five seconds apart; only a target's own port or name
   address changes. The port entry stays while the target lives, so no paired device loses its
-  address. A name waiting for approval says so, with the one-time step, in `instance list` and
-  the apps' People.
+  address. A name waiting for approval says so, with the one-time step, in
+  `vendetta people list`.
 - Funnel publishes a whole port: a public path goes on 8443 only while that port serves
   nothing the plugin didn't add, and only for a plugin `[plugins.tailscale] public` names.
   Never port 443.

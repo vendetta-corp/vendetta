@@ -8,7 +8,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity log
 - Sockets and the HTTP relay are `crates/socket-proxy`'s (`listen.rs`, `http.rs`), shared with
   the git proxy (`plugins/git-proxy/AGENTS.md`). `codex/` and `agy/` serve `codex.sock` and
   `agy.sock`; `login_proxy.rs` is both's connection loop.
-- `claude_proxy`: every target and its login source; `claude_login`: the Settings Logins page.
+- `claude_proxy`: every target and its login source; `claude_login`: what `vendetta claude-proxy status` prints.
 - `people::login_bridge`: the worker's loopback port for its host's Codex and agy agents.
 - `people::sandboxes::proxy_check`: the image build's check of Claude's socket mode.
 - Coordinators: `docs/dev/coordinator-proxies.md`.

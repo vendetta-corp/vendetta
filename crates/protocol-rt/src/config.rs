@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
+use toml::de::{DeTable, DeValue};
 use vendetta_protocol::config::{ENFORCED, joined, merge, shared_path};
 use vendetta_protocol::shared_keys::{PLUGIN_CORE_KEYS, leaves};
 
@@ -370,6 +371,100 @@ pub fn unread(error: &toml::de::Error, text: &str) -> anyhow::Error {
     }
 }
 
+/// Why the config file at `path` was not read as asked, in its table `within` (dotted; empty
+/// for the whole file). `raw` is that file's text and `read` the one parsed: the same, or what
+/// [`read_plugin`] makes of it, then as a table, since its lines are in no file. It names the
+/// file that sets the key, this one before the shared layer's, and the line there.
+pub fn misread(
+    error: &toml::de::Error,
+    within: &str,
+    path: &std::path::Path,
+    raw: &str,
+    read: &str,
+) -> anyhow::Error {
+    let parse = |path: &std::path::Path| format!("Parse {}", path.display());
+    if raw == read && within.is_empty() && error.span().is_some() {
+        return unread(error, raw).context(parse(path));
+    }
+    let key = key_in(error, within);
+    let why = without_strings(error.message());
+    let shared_path = shared_path(path);
+    let shared = (raw != read)
+        .then(|| std::fs::read_to_string(&shared_path).ok())
+        .flatten();
+    let own = line_of(raw, &key).map(|found| (found, path));
+    let shared = shared
+        .and_then(|text| line_of(&text, &key))
+        .map(|found| (found, shared_path.as_path()));
+    // The one that has more of the key.
+    let set = match (own, shared) {
+        (Some(own), Some(shared)) if shared.0.0 > own.0.0 => Some(shared),
+        (own, shared) => own.or(shared),
+    };
+    let key = if key.is_empty() { key } else { key + ": " };
+    match set {
+        Some(((_, line), path)) => anyhow::anyhow!("line {line}, {key}{why}").context(parse(path)),
+        None => anyhow::anyhow!("{key}{why}").context(parse(path)),
+    }
+}
+
+/// The dotted key a value's `error` names below `within`: a parsed table has no lines.
+fn key_in(error: &toml::de::Error, within: &str) -> String {
+    let said = error.to_string();
+    let below = said
+        .rsplit_once("\nin `")
+        .and_then(|(_, key)| key.trim_end().strip_suffix('`'));
+    // The table is named, not its key that is not known.
+    let unknown = error
+        .message()
+        .strip_prefix("unknown field `")
+        .and_then(|rest| rest.split('`').next());
+    [Some(within).filter(|key| !key.is_empty()), below, unknown]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// How much of the dotted `key` `text` sets, and the line that does. A value that is no table
+/// counts as all of it, as it replaces the other file's whole. An error names no item of a list:
+/// where several set the key, the line is the list's own.
+fn line_of(text: &str, key: &str) -> Option<(usize, usize)> {
+    fn find(table: &DeTable<'_>, key: &str) -> Option<(usize, usize)> {
+        let set = table.iter().filter_map(|(name, value)| {
+            let here = name.get_ref().len();
+            let at = name.span().start;
+            let rest = key.strip_prefix(name.get_ref().as_ref())?;
+            if rest.is_empty() {
+                return Some((here, at));
+            }
+            let rest = rest.strip_prefix('.')?;
+            Some(match value.get_ref().as_table() {
+                Some(table) => {
+                    find(table, rest).map_or((here, at), |(set, at)| (here + 1 + set, at))
+                }
+                None => (key.len(), only_item(value.get_ref(), rest).unwrap_or(at)),
+            })
+        });
+        set.max_by_key(|(set, _)| *set)
+    }
+    fn only_item(list: &DeValue<'_>, key: &str) -> Option<usize> {
+        let items = list.as_array()?.iter().map(|item| item.get_ref());
+        let set = items.filter_map(|item| match item.as_table() {
+            Some(table) => find(table, key),
+            None => only_item(item, key).map(|at| (key.len(), at)),
+        });
+        let set: Vec<_> = set.collect();
+        let most = set.iter().map(|(set, _)| *set).max()?;
+        let mut most = set.into_iter().filter(|(set, _)| *set == most);
+        let (_, at) = most.next()?;
+        most.next().is_none().then_some(at)
+    }
+    let (set, at) = find(DeTable::parse(text).ok()?.get_ref(), key)?;
+    let before = text.bytes().take(at);
+    Some((set, before.filter(|byte| *byte == b'\n').count() + 1))
+}
+
 /// The key `line` sets, when it is sure to be one: bare, with a value after it. A token
 /// may stand on a line of its own, or end in `=`, before a quote that was opened above.
 fn key_of(line: &str) -> Option<&str> {
@@ -712,6 +807,30 @@ mod layer_tests {
         assert_eq!((found.unwrap().as_str(), reads), ("transcription voice", 3));
     }
 
+    /// Why a shared setting is left out names its line in the shared file.
+    #[test]
+    fn a_shared_setting_left_out_is_named_by_its_own_line() {
+        #[derive(serde::Deserialize)]
+        struct Typed {
+            #[serde(default)]
+            icons: bool,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let raw = "[coordinator]\nurl = 'https://c'\n";
+        std::fs::write(shared_path(&path), "\nicons = 'hunter2'\n").unwrap();
+        let icons = read_plugin(&path, raw, "app", |text| {
+            let typed = toml::Value::Table(table(text)).try_into::<Typed>();
+            typed
+                .map(|typed| typed.icons)
+                .map_err(|error| misread(&error, "", &path, raw, text))
+        });
+        assert!(!icons.unwrap());
+        let logged = logged().join(" ");
+        assert!(logged.contains("shared.toml: line 2, icons: "), "{logged}");
+        assert!(!logged.contains("hunter2"), "{logged}");
+    }
+
     /// No pair of settings is tried on a base that is wrong itself.
     #[test]
     fn a_wrong_base_costs_no_search_of_pairs() {
@@ -748,6 +867,60 @@ mod layer_tests {
             layered_text(&path, "icons = 'auto'\n").unwrap(),
             "icons = 'auto'\n"
         );
+        // What is wrong in the merged text is named where it is set.
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Item {
+            id: i64,
+        }
+        #[derive(Debug, serde::Deserialize)]
+        #[allow(dead_code)]
+        struct Typed {
+            #[serde(default)]
+            icons: bool,
+            #[serde(default)]
+            teams: Vec<Item>,
+        }
+        let icons = "icons = 'text'\n";
+        // One item that sets the key is no match for a list of its own, which replaces it.
+        let item = "[[teams]]\nid = 7\nx = 8\n";
+        let two = "icons = true\n[[teams]]\nid = 1\n[[teams]]\nid = ";
+        for (own, shared, place) in [
+            ("icons = 'hunter2'\n", icons, "config.toml: line 4, icons: "),
+            (
+                "[launch]\nicons = 'x'\n",
+                icons,
+                "shared.toml: line 1, icons: ",
+            ),
+            // In a list: the item that alone sets it, else the list.
+            (
+                &format!("{two}2\nx = 'hunter2'\n"),
+                item,
+                "config.toml: line 9, teams.x: ",
+            ),
+            (
+                &format!("{two}'hunter2'\n"),
+                item,
+                "config.toml: line 5, teams.id: ",
+            ),
+            (
+                "icons = true\n[[teams]]\n",
+                item,
+                "config.toml: line 5, teams: missing",
+            ),
+            ("icons = true\n", item, "shared.toml: line 3, teams.x: "),
+        ] {
+            std::fs::write(shared_path(&path), shared).unwrap();
+            let own = format!("coordinator.url = 'https://c'\n\n\n{own}");
+            let text = layered_text(&path, &own).unwrap();
+            assert_ne!(text, own);
+            let error = toml::Value::Table(table(&text)).try_into::<Typed>();
+            let error = misread(&error.unwrap_err(), "", &path, &own, &text);
+            let said = format!("{error:#}");
+            assert!(said.contains(place), "{said}");
+            assert!(!said.contains("hunter2"), "{said}");
+        }
         std::fs::write(shared_path(&path), "icons = [").unwrap();
         assert!(layered_text(&path, raw).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
