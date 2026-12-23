@@ -65,10 +65,11 @@ pub struct Record {
     /// The owner's pick of its icon; none, its OS's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// The harness its Master starts on, as its last link said.
+    /// The harness its Master starts on, as it last said: in its
+    /// link's hello, then on each change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_harness: Option<String>,
-    /// What that harness starts with there, as its last link said.
+    /// What that harness starts with there, as it last said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_logins: Option<vendetta_protocol::rpc::coordinator::MasterLogins>,
     /// The worker that made this one's host (`coordinator_invite_for`): it
