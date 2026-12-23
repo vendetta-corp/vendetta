@@ -241,7 +241,9 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
             # Keys go only to the chooser as drawn at its new size: before that redraw its
             # first, smaller layout may show no history rows, and a hint key there selects nothing.
-            wait_for(lambda: any(len(line.rstrip()) >= width - 1 for line in screen().splitlines()),
+            # Drawn, a row is painted to its end (-N keeps the painted blanks).
+            wait_for(lambda: any(len(line) >= width for line in
+                                 tmux("capture-pane", "-p", "-N", "-t", chooser).splitlines()),
                      "the chooser did not redraw at its new size")
             if compact:
                 wait_for(lambda: "Sessions" in screen() and "History" in screen() and "○ alpha:0" in screen(), "compact history did not load")
@@ -536,8 +538,12 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         assert pane_ids() == panes_before, "history deletion closed a pane"
         os.kill(reused_pid, 0)
         assert conversation_file.read_text() == "owned conversation sentinel\n"
-        receipts = [item for item in deletion_receipts() if item["entry"]["session_id"] == "archive-reused"]
-        assert all(receipt["state"] == "ready" for receipt in receipts), receipts
+        # The row goes first, then each receipt is readied.
+        def readied():
+            found = [item for item in deletion_receipts() if item["entry"]["session_id"] == "archive-reused"]
+            return found if found and all(item["state"] == "ready" for item in found) else None
+
+        receipts = wait_for(readied, "the deletion receipts were not readied")
         assert sorted(receipt["topics"][0]["destination"]["thread"] for receipt in receipts) == ["55", "777"], receipts
         press("q")
         open_history('tui.focus = "history"\n')
@@ -817,7 +823,10 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         pane_input.quiet()
         assert "Preview · %" not in screen(), "archive previewed the surviving shell"
         escaped = tmux("capture-pane", "-p", "-e", "-t", chooser)
-        assert any("1: ShellArchiveTask" in line and "38;2;127;132;156" in line
+        # An ended agent's row has the chooser's muted colour.
+        muted = re.search(r"pub const MUTED: Color = Color::Rgb\((\d+), (\d+), (\d+)\)",
+                          (ROOT / "apps/tui/src/dialog.rs").read_text()).groups()
+        assert any("1: ShellArchiveTask" in line and "38;2;" + ";".join(muted) in line
                    for line in escaped.split("Activity history", 1)[0].splitlines()), repr(escaped)
         tmux("respawn-pane", "-k", "-t", shell_pane, "sleep", "300")
         wait_for(lambda: tmux("display-message", "-p", "-t", shell_pane, "#{pane_current_command}") == "sleep",

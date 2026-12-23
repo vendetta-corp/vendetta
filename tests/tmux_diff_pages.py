@@ -28,16 +28,28 @@ import time
 
 import owned_worker
 from fixtures import pane_input  # noqa: E402
-from fixtures import build  # noqa: E402
+from fixtures import build, codex_screen  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 # The fixture agent: what it is sent goes to a file; a command the test
 # leaves runs as its child, as an agent's tool would.
 AGENT = r'''
-import ctypes, json, os, pathlib, select, subprocess, sys
+import ctypes, json, os, pathlib, select, subprocess, sys, tty
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
-command, received = map(pathlib.Path, sys.argv[1:])
-print("diff fixture agent ready", flush=True)
+command, received, fixtures = map(pathlib.Path, sys.argv[1:])
+sys.path.append(str(fixtures))
+from codex_screen import Screen
+tty.setraw(0)
+screen = Screen()
+typed, pasting = "", False
+
+
+def draw():
+    """Codex's prompt with what is typed in it: Vendetta types only into one it sees."""
+    screen.draw(["diff fixture agent ready", "", *screen.composer(typed.replace("\n", "\r\n  ")), "  gpt-6 xhigh"])
+
+
+draw()
 while True:
     if select.select([0], [], [], .1)[0]:
         data = os.read(0, 65536)
@@ -45,6 +57,17 @@ while True:
             break
         with received.open("ab") as out:
             out.write(data)
+        for part in data.decode(errors="replace").replace("\x1b[200~", "\0(").replace("\x1b[201~", "\0)").split("\0"):
+            if part[:1] in ("(", ")"):
+                pasting, part = part[0] == "(", part[1:]
+            for key in part:
+                if key in "\r\n":
+                    typed = typed + "\n" if pasting or key == "\n" else ""
+                elif key == "\x7f":
+                    typed = typed[:-1]
+                elif key >= " ":
+                    typed += key
+        draw()
     if command.exists():
         argv = json.loads(command.read_text())
         command.unlink()
@@ -117,13 +140,11 @@ def text(value):
     pane_input.read_by(tmux, chooser)
 
 
-def selected():
-    """The row the focus is on: drawn with the focus bar."""
-    lines = screen().splitlines()
-    # A menu's row over the page, else the page's.
-    boxed = [line.split('│▌', 1)[1] for line in lines if '│▌' in line]
-    return boxed[0] if boxed else next((line.split('▌', 1)[1] for line in lines if '▌' in line), '')
-
+def selected(menu=False):
+    """The row the focus is on, drawn with the focus bar: the page's, or in the `menu` open over
+    it, below the row it was opened from."""
+    marked = [line.split('▌', 1)[1] for line in screen().splitlines() if '▌' in line]
+    return marked[-1 if menu else 0] if marked else ''
 
 def show(name):
     if args.shots:
@@ -174,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix='vt-dp-') as temp:
         agent_script.write_text(AGENT)
         command_file, received = temp / 'agent-command.json', temp / 'received.txt'
         tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'login', '-n', 'agents', '-c', str(project),
-             '-x', '160', '-y', '50', f'exec {sys.executable} {agent_script} {command_file} {received}')
+             '-x', '160', '-y', '50', f'exec {sys.executable} {agent_script} {command_file} {received} {Path(codex_screen.__file__).parent}')
         pane = tmux('display-message', '-p', '-t', 'login:agents', '#{pane_id}')
         tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 600')
         socket = tmux('display-message', '-p', '#{socket_path}')
@@ -245,10 +266,10 @@ with tempfile.TemporaryDirectory(prefix='vt-dp-') as temp:
         menu = screen()
         assert menu.rindex('Changes') > menu.index('Close its terminal'), menu
         for _ in range(12):
-            if 'Changes' in selected():
+            if 'Changes' in selected(menu=True):
                 break
             key('Down')
-        assert 'Changes' in selected(), screen()
+        assert 'Changes' in selected(menu=True), screen()
         key('Enter')
         wait_for(lambda: "Login fixer's changes" in screen() and 'Retry the run' in screen(),
                  "the menu's Changes did not open the agent's changes")
@@ -390,12 +411,12 @@ with tempfile.TemporaryDirectory(prefix='vt-dp-') as temp:
         key('Enter')
         wait_for(lambda: 'Revision 1 ▴' in screen() and 'Revision 2 · latest' in screen(),
                  'Enter did not open the picker')
-        assert '✓ Revision 1' in selected(), 'it opens on the revision shown\n' + screen()
+        assert '✓ Revision 1' in selected(menu=True), 'it opens on the revision shown\n' + screen()
         shown = screen()
         assert shown.index('Revision 2 · latest') < shown.index('✓ Revision 1'), 'newest first\n' + shown
         show('revision-picker')
         key('Up')
-        assert 'Revision 2 · latest' in selected(), screen()
+        assert 'Revision 2 · latest' in selected(menu=True), screen()
         key('Enter')
         wait_for(lambda: 'Revision  Revision 2 · latest ▾' in screen() and 'is newer' not in screen(),
                  'picking revision 2 did not open it')

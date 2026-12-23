@@ -14,6 +14,7 @@ import termios
 import time
 
 import owned_worker
+from fixtures import chooser_rows  # noqa: E402
 from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 
@@ -410,7 +411,7 @@ jump_digits = '1234567890'
         wait_for(lambda: "Activity history  0/0" in screen() and "g projects/history" in screen(),
                  "g did not switch to history")
         key("g")
-        wait_for(lambda: any("›" in row.split("││")[0] and "beta" in row for row in screen().splitlines()),
+        wait_for(lambda: "beta" in chooser_rows.selected(screen()),
                  "g did not return to the projects")
         key("q")
         print("PASS projects view: each project's agents beneath it, Enter/Right/Left, Tab, hints, search, Esc, g, open")
