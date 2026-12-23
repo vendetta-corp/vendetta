@@ -30,6 +30,7 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import chooser_rows  # noqa: E402
 from fixtures import pane_input  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -141,7 +142,7 @@ def main():
             if chooser is None:
                 return ''
             shown = tmux('capture-pane', '-p', '-t', chooser).replace(' ', ' ')
-            picked = next((row.split('││')[0].rstrip() for row in shown.splitlines() if row.startswith('│›')), None)
+            picked = chooser_rows.selected(shown) or None
             if not trail or trail[-1][1] != picked:
                 trail.append((round(time.monotonic(), 2), picked))
             return shown
@@ -153,7 +154,7 @@ def main():
 
         def line(text, *, after=None):
             """The first tree row naming `text`, beside no preview."""
-            lines = [row.split('││')[0] for row in screen().splitlines()]
+            lines = chooser_rows.left(screen())
             start = 0 if after is None else next(i for i, row in enumerate(lines) if after in row) + 1
             return next((row for row in lines[start:] if text in row), None)
 
@@ -168,8 +169,8 @@ def main():
         def tree():
             """The tree's rows in order, each with how deep it is indented."""
             rows = []
-            for row in screen().splitlines():
-                found = re.match(r'^│.\s+\S*\s(.)\s(\s*)([▾▸└])\s(.*?)\s*│', row.split('││')[0] + '│')
+            for row in chooser_rows.left(screen()):
+                found = re.match(r'^ .\s+\S*\s(.)\s(\s*)([▾▸└])\s(.*)', row)
                 if found:
                     rows.append((len(found.group(2)), found.group(4)))
             return rows
@@ -285,8 +286,7 @@ def main():
             wait_for(lambda: "' its project" in screen(), "the footer did not offer ' beneath the manager")
             key('-l', "'")
             wait_for(lambda: selected('Remote task ↳ Lead task'), "' did not move back to the member's project")
-            print('\n'.join(['Tree, cross-project member:', *[row.split('││')[0].rstrip()
-                                                               for row in screen().splitlines()]]))
+            print('\n'.join(['Tree, cross-project member:', *chooser_rows.left(screen())]))
             # The projects view: the member is among its project's agents, and ' goes
             # into its manager's.
             projects_config = temp / 'projects.toml'
@@ -298,8 +298,8 @@ def main():
             tmux('switch-client', '-c', client_name, '-t', chooser)
 
             def project_row(name):
-                return next((row for row in screen().splitlines()
-                             if re.match(rf'^│.\s+\S*\s+{name}\b', row)), None)
+                return next((row for row in chooser_rows.left(screen())
+                             if re.match(rf'^ .\s+\S*\s+{name}\b', row)), None)
 
             row = wait_for(lambda: project_row('beta'), 'the projects view did not list beta')
             key('-l', row[3:5].strip())
@@ -362,10 +362,10 @@ def main():
             tmux('switch-client', '-c', client_name, '-t', chooser)
 
             def history_rows():
-                lines = [row.split('││')[0] for row in screen().splitlines()]
+                lines = chooser_rows.left(screen())
                 # Titled "Activity history", or "History" when compact.
                 start = next((i for i, row in enumerate(lines)
-                              if 'Activity history' in row or re.match(r'^[─┌ ]*History ', row)), None)
+                              if 'Activity history' in row or row.rstrip() == ' History'), None)
                 return [] if start is None else lines[start + 1:]
 
             def history_row(text):
@@ -380,7 +380,7 @@ def main():
             assert '↳' not in history_row('Worker two') and '[Manager]' not in history_row('Worker two')
             assert '↳' not in history_row('[Manager]'), history_row('[Manager]')
             assert nested_under_lead('Worker one', 'beta / Remote task'), screen()
-            print('\n'.join(['History:', *[row.rstrip() for row in history_rows() if row.strip('│ ')]]))
+            print('\n'.join(['History:', *[row.rstrip() for row in history_rows() if row.strip()]]))
             # Narrow, the name gives way and both tags stay.
             tmux('resize-window', '-t', chooser, '-x', '34')
             wait_for(lambda: history_row('[Manager]') and (row := history_row('↳ Lead task'))
@@ -476,7 +476,7 @@ def main():
                         and sum('Worker two' in label for _, label in rows) == 1)
 
             wait_for(three_levels, 'the chooser did not nest three levels')
-            print('\n'.join(['Three levels:', *[row.split('││')[0].rstrip() for row in screen().splitlines()
+            print('\n'.join(['Three levels:', *[row for row in chooser_rows.left(screen())
                                                  if 'Lead task' in row or 'Worker' in row]]))
             # Never a cycle.
             key('C-t')
@@ -624,7 +624,7 @@ def main():
 
             # E on the manager changes them, provider by provider, through the worker.
             def manager_row():
-                return next((row for row in screen().splitlines() if '[Manager]' in row.split('││')[0]), None)
+                return next((row for row in chooser_rows.left(screen()) if '[Manager]' in row), None)
 
             row = wait_for(manager_row, 'the new manager was not marked in the tree')
             if row[1] != '›':
@@ -640,12 +640,11 @@ def main():
             wait_for(lambda: field('Provider', 'OMP') and field('Model', 'team-model')
                      and field('Effort', 'low'),
                      "the dialog did not show the team's omp choice")
-            # The worker's refusal shows in the dialog, which keeps the values.
+            # A name the worker would refuse is refused in the dialog, which keeps the values.
             key('Tab')
             key('-l', 'x' * 300)
             key('Enter')
-            wait_for(lambda: 'Not saved' in screen() and 'at most 256 bytes' in screen(),
-                     "the worker's refusal was not shown")
+            wait_for(lambda: 'A model name is at most 256 bytes.' in screen(), 'the long name was not refused')
             assert control.call('team', {'manager': manager})['choices'] == launched['choices']
             key('C-u')
             key('-l', 'other-model')
@@ -665,8 +664,8 @@ def main():
             wait_for(lambda: 'Team model & effort' not in screen(), 'Esc did not close the dialog')
             assert control.call('team', {'manager': manager})['choices'] == {
                 'omp': {'model': 'other-model', 'effort': 'medium'}}
-            print("PASS E on a manager shows its team's choice per provider and saves it; the "
-                  "worker's refusals show, and Esc changes nothing")
+            print("PASS E on a manager shows its team's choice per provider and saves it; "
+                  "a name too long is refused, and Esc changes nothing")
             for name in ('two', 'remote'):
                 assert (temp / f'{name}.log').read_bytes() == b'', f'{name} was sent input'
             # Made a sub-manager, Worker one got its brief and nothing else.
