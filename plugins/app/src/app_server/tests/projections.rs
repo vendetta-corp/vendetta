@@ -22,6 +22,10 @@ fn an_overview_agent_reaches_the_app_with_a_clean_title_and_its_app_state() {
         "deletes_ms":99}),
     );
     assert_eq!(ended.title, "Codex");
+    assert_eq!(
+        ended.id, "conv-old",
+        "what `resume` takes, on any connection"
+    );
     assert_eq!(ended.state, wire::TopicState::Exited);
     assert_eq!(ended.topic, None);
     assert_eq!(ended.deletes_ms, Some(99));

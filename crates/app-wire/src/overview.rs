@@ -7,7 +7,7 @@ use typeshare::typeshare;
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewAgent {
-    /// An ended conversation's history handle, which `resume` takes.
+    /// An ended conversation's `conversation_key`, which `resume` takes.
     pub id: String,
     pub title: String,
     pub provider: String,

@@ -444,13 +444,12 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     voice_closed(shared, id);
     page_state::forget(shared, id);
     // Its calls still waiting are dropped unrun.
-    for calls in &shared.calls {
-        calls
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .waiting
-            .retain(|(connection, _)| *connection != id);
-    }
+    shared
+        .calls
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .waiting
+        .retain(|(connection, _)| *connection != id);
     let _ = socket.close(None);
     let _ = socket.flush();
     result

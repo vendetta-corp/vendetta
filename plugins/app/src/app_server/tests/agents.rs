@@ -48,9 +48,18 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     );
     let again = next_of(&mut socket, "agents_result")["value"].clone();
     assert_eq!(again, json!({"etag":etag,"unchanged":true}));
+    // An ended agent as the Overview's card has it, whose handle is another
+    // connection's: the card resumes it by its `id`, as the history does.
+    let card = overview_agent(&json!({"id":"history-9","title":"Personal coach",
+        "provider":"claude","project":"coach","state":"exited","conversation_key":"conv-coach"}));
     for (request, action, args) in [
         ("p", "projects", json!(null)),
-        ("r", "resume", history["value"]["entries"][0].clone()),
+        (
+            "r",
+            "resume",
+            json!({"id":history["value"]["entries"][0]["id"]}),
+        ),
+        ("o", "resume", json!({"id":card.id})),
     ] {
         write(
             &mut socket,
@@ -94,113 +103,72 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
             "list_history",
             "list_history",
             "list_projects",
-            // An entry's handle is one connection's: found on the resume's.
+            // An entry's handle is one connection's: found again to resume.
+            "list_history",
+            "resume_agent",
             "list_history",
             "resume_agent",
             "rename_agent",
             "agent_info"
         ]
     );
-    assert_eq!(calls[4].1, json!({"conversation_key":"conv-coach"}));
-    assert_eq!(calls[5].1, json!({"id":"history-1"}));
+    for resume in [4, 6] {
+        let (found, resumed) = (&calls[resume].1, &calls[resume + 1].1);
+        assert_eq!(found, &json!({"conversation_key":"conv-coach"}));
+        assert_eq!(resumed, &json!({"id":"history-1"}));
+    }
     assert_eq!(
-        calls[6].1,
+        calls[8].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
     );
-    assert_eq!(calls[7].1, json!({"conversation_key":"conv-coach"}));
+    assert_eq!(calls[9].1, json!({"conversation_key":"conv-coach"}));
 }
 
 /// The worker answers a connection's calls in turn, and holds a launch for a
-/// sandbox's next link: as many as run at once hold up no other request.
+/// sandbox's next link: it holds up no other request.
 #[test]
 fn launches_held_for_a_sandbox_hold_up_no_other_request() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
-    let (held, holds) = std::sync::mpsc::channel::<String>();
+    let (held, holds) = std::sync::mpsc::channel();
     let gate = Arc::new(std::sync::RwLock::new(()));
     let closed = gate.write().unwrap();
     let opened = gate.clone();
-    serve_control(socket_path.clone(), move |connection, method, params| {
-        let handle = |kind: &str| json!(format!("{kind}-{connection}"));
-        Some(Ok(match method {
-            "list_agents" => json!({"agents": [{
-                "id": handle("agent"), "conversation_key": "conv-coach",
-                "process_key": "process-coach", "state": "running", "question_pending": false,
-            }]}),
-            "list_history" => json!({"entries": [{
-                "id": handle("entry"), "exited": true, "conversation_key": "conv-coach",
-            }]}),
-            "list_projects" => json!({"projects": []}),
-            _ => {
-                let named = match method {
-                    "restart_agent" => handle("agent"),
-                    "resume_agent" => handle("entry"),
-                    _ => params["id"].clone(),
-                };
-                assert_eq!(params["id"], named, "{method} names another connection's");
-                held.send(method.to_owned()).unwrap();
-                let _open = opened.read();
-                json!({"id": params["id"], "restarted": true, "history": []})
-            }
-        }))
+    serve_control(socket_path.clone(), move |_, method, _| {
+        if matches!(method, "create_agent" | "run_schedule") {
+            held.send(()).unwrap();
+            let _open = opened.read();
+        }
+        Some(Ok(json!({"projects": [], "history": []})))
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
-    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let topic = app.create("▶ coach / Coach", None).unwrap().thread.unwrap();
-    std::fs::write(
-        fixture.directory.join("messaging-app-native-owner.json"),
-        json!({"topics":[{"conversation_key":"conv-coach","destination":{"channel":"app","thread":topic}}]})
-            .to_string(),
-    )
-    .unwrap();
     let (mut socket, _, _) = pair(&fixture);
-    let launches = [
-        (
-            "agents",
-            "create",
-            json!({"placement": "terminal", "cwd": "/tmp"}),
-        ),
-        ("agents", "resume", json!({"id": "conv-coach"})),
-        ("agents", "restart", json!({"topic": topic})),
+    let create = json!({"placement": "terminal", "cwd": "/tmp"});
+    for (kind, action, args) in [
+        ("agents", "create", create),
         ("schedule", "run", json!({"id": "s-1"})),
-    ];
-    let mut asked = std::collections::BTreeSet::new();
-    for (request, (kind, action, args)) in (0..MAX_CALLS).zip(launches.iter().cycle()) {
-        let request = request.to_string();
+    ] {
         write(
             &mut socket,
-            json!({"type":kind,"request":request,"action":action,"args":args}),
+            json!({"type":kind,"request":action,"action":action,"args":args}),
         );
-        asked.insert(holds.recv_timeout(PATIENCE).expect("a launch was not run"));
+        holds.recv_timeout(PATIENCE).expect("a launch was not run");
     }
-    assert_eq!(
-        asked.into_iter().collect::<Vec<_>>(),
-        [
-            "create_agent",
-            "restart_agent",
-            "resume_agent",
-            "run_schedule"
-        ]
-    );
-    // All held, and a read is answered meanwhile.
+    // Both held, and a read is answered meanwhile.
     write(
         &mut socket,
         json!({"type":"agents","request":"read","action":"projects"}),
     );
     let read = next_of(&mut socket, "agents_result");
-    assert_eq!(
-        (&read["request"], &read["ok"]),
-        (&json!("read"), &json!(true))
-    );
+    assert_eq!(read["request"], "read", "{read}");
     drop(closed);
-    for _ in 0..MAX_CALLS {
-        let reply = loop {
-            let frame = next(&mut socket);
-            if frame["request"].is_string() {
-                break frame;
-            }
-        };
-        assert_eq!(reply["ok"], true, "{reply}");
+    let mut left = vec!["create", "run"];
+    while !left.is_empty() {
+        let reply = next(&mut socket);
+        if let Some(at) = left.iter().position(|request| reply["request"] == *request) {
+            assert_eq!(reply["ok"], true, "{reply}");
+            left.remove(at);
+        }
     }
 }
 

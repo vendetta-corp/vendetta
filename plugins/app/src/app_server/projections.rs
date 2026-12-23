@@ -326,8 +326,7 @@ fn history_entries_with(
         .flatten()
         .filter_map(|entry| {
             // Its handle is one connection's: a client names the conversation.
-            let id = entry["conversation_key"].as_str();
-            let id = id.or(entry["id"].as_str())?.to_owned();
+            let id = entry["conversation_key"].as_str()?.to_owned();
             let provider = text(&entry["provider"]);
             let (topic, avatar) = resolve(entry);
             Some(wire::HistoryEntry {
@@ -432,12 +431,18 @@ pub(super) fn peek(value: &Value) -> Vec<wire::OverviewMessage> {
 pub(crate) fn overview_agent(agent: &Value) -> wire::OverviewAgent {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let provider = text(&agent["provider"]);
+    let state = app_state(&agent["state"]);
+    // An ended one's handle is one connection's, as a history entry's.
+    let id = match state {
+        wire::TopicState::Exited => "conversation_key",
+        _ => "id",
+    };
     wire::OverviewAgent {
-        id: text(&agent["id"]),
+        id: text(&agent[id]),
         title: display_title(&agent["title"], &provider),
         project: text(&agent["project"]),
         provider,
-        state: app_state(&agent["state"]),
+        state,
         detail: text(&agent["detail"]),
         updated_ms: agent["updated_ms"].as_i64().unwrap_or_default(),
         topic: agent["topic"].as_str().map(str::to_owned),

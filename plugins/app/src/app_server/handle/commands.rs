@@ -34,16 +34,6 @@ pub(super) fn changes(kind: &str, action: &str) -> bool {
     }
 }
 
-/// Whether a request launches an agent, which the worker may hold for a
-/// sandbox's next link: it runs on a control connection of its own, and is
-/// counted apart from the others.
-pub(super) fn waits(kind: &str, action: &str) -> bool {
-    matches!(
-        (kind, action),
-        ("agents", "create" | "resume" | "restart") | ("schedule", "run")
-    )
-}
-
 /// One `schedule`, `task`, or `agents` request; `recorded`, its device and
 /// ID when it changes something, gets the result of one that runs on.
 pub(super) fn command_request(
@@ -70,20 +60,6 @@ pub(super) fn command_request(
             request,
             action,
             move |worker| restart_agent(worker, &conversation, force),
-        )?;
-        return Ok(None);
-    }
-    if kind == "agents" && action == "resume" {
-        let conversation = args["id"].as_str().context("Missing conversation")?;
-        let conversation = conversation.to_owned();
-        spawn_request_as(
-            shared,
-            connection,
-            recorded,
-            kind,
-            request,
-            action,
-            move |worker| agents::resume(worker, &conversation),
         )?;
         return Ok(None);
     }
@@ -468,7 +444,7 @@ pub(in super::super) fn spawn_call(
     shared: &Arc<Shared>,
     call: ActionCall<'_>,
     method: &'static str,
-    arguments: Value,
+    mut arguments: Value,
     etag: Option<String>,
 ) -> Result<()> {
     let ActionCall {
@@ -486,7 +462,10 @@ pub(in super::super) fn spawn_call(
         };
     // Calls that wait on an agent's terminal, first prompt or sandbox run on
     // their own connection, so the app's other calls do not wait behind them.
-    let alone = waits(kind, &action) || matches!(method, "set_agent_choice" | "send_message");
+    let alone = matches!(
+        method,
+        "create_agent" | "run_schedule" | "set_agent_choice" | "send_message"
+    );
     spawn_request_as(
         shared,
         connection,
@@ -495,6 +474,9 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
+            if method == "resume_agent" {
+                arguments = resume_args(worker, &arguments)?;
+            }
             let mut value = if alone {
                 vendetta_protocol_rt::Client::connect(&worker.control, "messaging")?
                     .call_timeout(method, arguments, timeout)?

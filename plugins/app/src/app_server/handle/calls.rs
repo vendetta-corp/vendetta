@@ -1,6 +1,6 @@
 //! Bounded background worker threads for app requests, timers, tool details, and narration.
 use super::super::*;
-use super::{commands::waits, short_field};
+use super::short_field;
 
 /// Runs one request's `work` off the connection thread and answers that
 /// connection alone with `{kind}_result`. An error marked
@@ -30,8 +30,7 @@ pub(in super::super) fn spawn_request_as(
     work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
 ) -> Result<()> {
     let reply_type = format!("{kind}_result");
-    let launches = waits(kind, &action);
-    spawn_among(shared, launches, connection, move |worker| {
+    spawn_reply(shared, connection, move |worker| {
         let payload = request_reply(worker, reply_type, request, action, work);
         if let Some((device, id)) = recorded {
             let mut state = worker.hub.lock();
@@ -117,18 +116,7 @@ pub(in super::super) fn spawn_reply(
     connection: u64,
     work: impl FnOnce(&Shared) -> Value + Send + 'static,
 ) -> Result<()> {
-    spawn_among(shared, false, connection, work)
-}
-
-/// [`spawn_reply`], among the `launches` or among the other calls.
-fn spawn_among(
-    shared: &Arc<Shared>,
-    launches: bool,
-    connection: u64,
-    work: impl FnOnce(&Shared) -> Value + Send + 'static,
-) -> Result<()> {
-    let among = &shared.calls[usize::from(launches)];
-    let mut calls = among.lock().unwrap_or_else(|p| p.into_inner());
+    let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
     if calls.running >= MAX_CALLS {
         let mine = calls
             .waiting
@@ -147,16 +135,20 @@ fn spawn_among(
     let first: Call = Box::new(work);
     let spawned = thread::Builder::new()
         .name("app-call".into())
-        .spawn(move || run_calls(&worker, launches, connection, first));
+        .spawn(move || run_calls(&worker, connection, first));
     if spawned.is_err() {
-        among.lock().unwrap_or_else(|p| p.into_inner()).running -= 1;
+        shared
+            .calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .running -= 1;
         bail!("Could not start the request");
     }
     Ok(())
 }
 
 /// Runs a call, then each waiting one in turn, until none waits.
-fn run_calls(shared: &Shared, launches: bool, connection: u64, call: Call) {
+pub(in super::super) fn run_calls(shared: &Shared, connection: u64, call: Call) {
     let mut next = Some((connection, call));
     while let Some((connection, call)) = next.take() {
         // A connection that closed while its call waited has nobody to answer.
@@ -168,9 +160,7 @@ fn run_calls(shared: &Shared, launches: bool, connection: u64, call: Call) {
             }
             shared.hub.changed.notify_all();
         }
-        let mut calls = shared.calls[usize::from(launches)]
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
         next = calls.waiting.pop_front();
         if next.is_none() {
             calls.running -= 1;

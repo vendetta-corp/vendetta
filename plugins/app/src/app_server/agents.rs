@@ -33,7 +33,8 @@ fn connection(
 }
 
 /// The agent tool behind an app action: projects to start in, history of live
-/// and exited conversations, starting a new agent, and the projects' colours.
+/// and exited conversations, starting a new agent, resuming an exited one, and
+/// the projects' colours.
 pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_projects",
@@ -41,6 +42,7 @@ pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, V
         "options" => "launch_options",
         "history" => "list_history",
         "create" => "create_agent",
+        "resume" => "resume_agent",
         "project_colors" => "project_colors",
         "project_files" => "project_files",
         "trust_project" => "trust_project",
@@ -700,7 +702,13 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     let id = chat_agent(shared, &client, conversation, "Nothing was stopped.")?;
     // Record restorable metadata before the process exits, so a later prompt
     // in the chat resumes the conversation.
-    look(shared, &client, "list_history", "Nothing was stopped.")?;
+    look(
+        shared,
+        &client,
+        "list_history",
+        json!({}),
+        "Nothing was stopped.",
+    )?;
     let uncertain = || {
         anyhow::Error::new(vendetta_protocol_rt::Uncertain(
             "The stop's outcome is unknown; check the agent before trying again.".into(),
@@ -784,7 +792,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
         vendetta_protocol::peer_identity(conversation).is_none(),
         "sharer_only: Only the person who shares this project can restart its agents. {UNDONE}"
     );
-    let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
+    let client = client(shared)?;
     let id = live_agent(shared, &client, conversation, UNDONE)?;
     let uncertain = || {
         anyhow::Error::new(vendetta_protocol_rt::Uncertain(
@@ -819,25 +827,20 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
 /// A restart waits for the stop, a force stop after it, and the resume.
 const RESTART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Resumes an exited `conversation` in its chat: the worker's `resume_agent`,
-/// by the handle its history has on a connection of the resume's own.
-pub(super) fn resume(shared: &Shared, conversation: &str) -> Result<Value> {
+/// The worker's `resume_agent` for the exited conversation `args` name: by the
+/// handle its history has on this plugin's shared control connection.
+pub(super) fn resume_args(shared: &Shared, args: &Value) -> Result<Value> {
     const UNDONE: &str = "Nothing was resumed.";
-    let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
-    let history = client
-        .call_timeout(
-            "list_history",
-            json!({"conversation_key": conversation}),
-            CALL_TIMEOUT,
-        )
-        .map_err(|error| anyhow::anyhow!("{error}. {UNDONE}"))?;
+    let conversation = args["id"].as_str().context("Missing conversation")?;
+    let named = json!({"conversation_key": conversation});
+    let history = look(shared, &client(shared)?, "list_history", named, UNDONE)?;
     let entry = history["entries"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|entry| entry["conversation_key"] == conversation)
         .with_context(|| format!("That conversation is no longer in the history. {UNDONE}"))?;
-    client.call_timeout("resume_agent", json!({"id": entry["id"]}), CALL_TIMEOUT)
+    Ok(json!({"id": entry["id"]}))
 }
 
 /// One read-only worker call; a lost reply drops the shared connection, and
@@ -846,10 +849,11 @@ pub(super) fn look(
     shared: &Shared,
     client: &vendetta_protocol_rt::Client,
     method: &str,
+    args: Value,
     undone: &str,
 ) -> Result<Value> {
     client
-        .call_timeout(method, json!({}), CALL_TIMEOUT)
+        .call_timeout(method, args, CALL_TIMEOUT)
         .map_err(|error| {
             if error
                 .downcast_ref::<vendetta_protocol_rt::Uncertain>()
@@ -898,7 +902,7 @@ fn listed_agent(
     conversation: &str,
     undone: &str,
 ) -> Result<(String, Value)> {
-    let listed = look(shared, client, "list_agents", undone)?;
+    let listed = look(shared, client, "list_agents", json!({}), undone)?;
     let agents = listed["agents"]
         .as_array()
         .map(Vec::as_slice)

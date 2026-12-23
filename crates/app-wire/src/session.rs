@@ -262,7 +262,7 @@ pub struct LinkedChat {
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HistoryEntry {
-    /// A handle valid until the server lists history again.
+    /// Its `conversation_key`, which `resume` takes.
     pub id: String,
     pub title: String,
     pub provider: String,
