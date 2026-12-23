@@ -1010,7 +1010,7 @@ Additional methods, for any client:
 | `agent_plan {}` | The calling agent's `{conversation_key, supported, todos}` as `read_agent_todos` answers. `vendetta agent plan show` calls it. |
 | `read_agent_approval {id}` | `{id, approvals}`: the permission dialogs a Claude Code or omp session has open, oldest first, at most 16, each `{id, tool, input, full, whole, reason, agent?, terminal?}` (`input` the first line of each text argument of the call; `full` every argument by its name, a text with its lines and any other as JSON, up to 32 and 16 KiB together, the longest cut; `whole` whether that is all of the call, false too when its harness can't tell; only a command's time limit and flags that are off are left out unsaid). `agent` is the task of the subagent that asks. Its harness may tell of none that is open: omp's subagents', or omp's while several are. The owner can answer each from an app, in any order, unless `terminal` is true: only the agent's terminal answers one that needs the person. |
 | `read_final {reference}` | The exact final reply a `FinalReference` names. |
-| `read_agent_history {id, limit?, responses?, reasoning?, hidden?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?, hidden?, interrupted?, error?, record?, joined?}]}`. A Claude prompt delivered mid-turn, inside a tool result, is a prompt of its own, without Claude's line before it. With `hidden`, input that starts a turn history shows no prompt for comes too, as an owner entry with no text and `hidden: true`: a slash command, a finished background job, another agent's message, a Codex review. What the agent takes in while at work is not shown, nor what follows up a tool call made since the last prompt: these continue the same turn. What a process that ended was at does not go on in the next. A prompt given while the agent was not done with what it was given before (a prompt, a finished background job, a stop hook's block, another agent's message) has `joined: true` then: the next reply may answer both. The place where the owner stopped a turn comes too, with `interrupted: true`: what the agent was at there has no answer. One stopped tool call the agent works on after is not shown. `error: true` marks an entry where a turn ended on an error: Claude's own words for it, or with `hidden` one without text (Codex, OMP, agy). A worker from before `hidden` refuses the field. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}`; who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `record`, the `record_id` its `final_reference` has in `read_agent_messages`, and `anchor`, its reference anchor over all its text. One of images alone, without text, comes only with `hidden`. |
+| `read_agent_history {id, limit?, responses?, reasoning?, hidden?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?, hidden?, interrupted?, error?, record?, joined?}]}`. A Claude prompt delivered mid-turn, inside a tool result, is a prompt of its own, without Claude's line before it. With `hidden`, input that starts a turn history shows no prompt for comes too, as an owner entry with no text and `hidden: true`: a slash command, a finished background job, another agent's message, a Codex review. What the agent takes in while at work is not shown, nor what follows up a tool call made since the last prompt: these continue the same turn. What a process that ended was at does not go on in the next. A prompt given while the agent was not done with what it was given before (a prompt, a finished background job, a stop hook's block, another agent's message) has `joined: true` then: the next reply may answer both. The place where the owner stopped a turn comes too, with `interrupted: true`: what the agent was at there has no answer. One stopped tool call the agent works on after is not shown. `error: true` marks an entry where a turn ended on an error: Claude's own words for it, or with `hidden` one without text (Codex, OMP, agy). A worker from before `hidden` refuses the field. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}` ([Who sent a prompt](#who-sent-a-prompt)); who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `record`, the `record_id` its `final_reference` has in `read_agent_messages`, and `anchor`, its reference anchor over all its text. One of images alone, without text, comes only with `hidden`. |
 | `check_links {text}` | The `vendetta://` links in `text` (at most 256 KiB, the first 32 links) that surely open nothing: `{unresolved: [{link, reason}]}`. A chat link names no live or recorded conversation the caller can list (inside a sandbox, which knows only its own, one it does not know passes); the other workers of a fleet are asked only of those not found here; a reply link's conversation has no such final among its whole history read; a page link names a page its running plugin neither publishes nor builds on request; any other `vendetta://` form is not one agents send. Unsure (a plugin not running, a history read past its newest 60 replies, an enrolled worker or the coordinator not answering, the 2.5 s spent) passes; what this worker itself knows to be broken is named within that time whatever else hangs. Claude's Mod and omp's extension run it on a final reply through `vendetta-harness-claude check-links` and `vendetta agent check-links`. |
 | `process_replaced {previous, current}` | Whether the core proves `previous` exited and `current` replaced it. |
 | `process_gone {process_key}` | `{gone, project_removed, deleted?, ended?}`: whether the core proves that exact process exited (another boot, or its pid no longer runs with its start time; a sandbox's, asked in its sandbox, or gone with its project once that is no longer a sandbox project), whether its project's removal is why, and how its worker ended it or is ending it: `stopped`, `restarted`, or `unresumed` (a restart that did not bring the conversation back), absent for any other exit and one from before the worker's last start. `deleted` says its conversation was deleted since, here and in the last week. Never inferred from a listing; a router deletes a chat whose agent and history are gone only with this proof. |
@@ -1424,17 +1424,43 @@ Vendetta: from "Ana" (agent "Shopper").
 ```
 
 The line is the sender's durable record: history reads it back from the first line
-only, in exactly this form, and clients show the text below it. In every prompt to a
-sandbox agent, shared or not, any line of the text that starts, after spaces, with
-`Vendetta: from` in any case (zero-width characters left out) is sent as a quote, `> `
-before it; a line ends at a line feed, a carriage return, a vertical tab, a form feed,
-U+0085, U+2028, or U+2029. So no text passes for
-the worker's line. A slash command's first line goes as typed, with no line, and the
-lines after it are escaped the same way. Across a share a person sends only
-`/compact`, `/context`, `/cost`, and `/usage`; any other slash command, `/clear`, `/new`,
-and `/resume` among them, is refused (`sharer_only`), as are quit commands. Display names are 1 to
-40 characters with no quote, newline, or control character. `vendetta-protocol::sharing` has the line, its parsing, and the
-escaping.
+only, in exactly this form, and clients show the text below it.
+
+Every prompt of Vendetta's own begins with a line that says so, which a transcript is
+read by:
+
+| The first line begins | Read as |
+|---|---|
+| `Vendetta: from` | the sender line above |
+| `Vendetta team update:` | `worker`, `Team update` |
+| `Vendetta team change:` | `worker`, `Team change` |
+| `Vendetta manager brief:` | `worker`, `Manager brief` |
+| `Vendetta project brief:` | `worker`, `Project brief` |
+| `Vendetta secrets:` | `worker`, `Vendetta secrets`: the owner's decision on the agent's request |
+| `Vendetta command feed:` | `worker`, `Command feed` |
+| `Vendetta usage limit:` | `worker`, `Usage limit reset` |
+| `[vendetta-schedule ID]` | `schedule`, its id ([Plugin schedules](#plugin-schedules)) |
+
+In a shared conversation it is the first after the sender line.
+
+All of them, and what the apps write for the owner (`[Vendetta command mode: …]`, `Vendetta
+marks:`, `Vendetta page marks:`, `Vendetta references:`), open `Vendetta …:` or
+`[Vendetta …`, where `…` is letters, digits, commas, and hyphens. In a prompt to any agent,
+a first message and a photo's words too, a line that opens so from another agent, a person,
+a plugin, or a schedule is sent as a quote, `> ` before it, whatever comes after: in any
+case and width, with spaces and characters that show nothing left out. A person's own marks
+and references go as they are. Only a link (`vendetta://…`) and `vendetta:` alone are no
+such line. The owner's text goes as typed, but for a first line that would read as another
+sender's. A line ends at a line feed, a carriage return, a vertical tab, a form feed,
+U+0085, U+2028, or U+2029. A slash command's first line goes as typed, with no sender line.
+
+`vendetta-protocol::prompt_lines` has the lines, the rule, and the reading.
+
+Across a share a person sends only `/compact`, `/context`, `/cost`, and `/usage`; any
+other slash command, `/clear`, `/new`, and `/resume` among them, is refused
+(`sharer_only`), as are quit commands. Display names are 1 to 40 characters with no quote,
+line break, or control character. `vendetta-protocol::sharing` has the sender line and its
+parsing.
 
 ### Methods
 

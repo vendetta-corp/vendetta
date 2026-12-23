@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
+use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
     SECTIONS, add_recorded, extend, restore_id, sort_history, sort_overview, text,
 };
@@ -151,7 +152,16 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
-        "deliver_first" => by_key(&link, name, args, "agent"),
+        "deliver_first" => {
+            let mut args = args.clone();
+            if args["agent"]
+                .as_str()
+                .is_some_and(|key| worker_identity(key).is_some())
+            {
+                write_words(control, &mut args, "prompt")?;
+            }
+            by_key(&link, name, &args, "agent")
+        }
         "process_gone" => by_key(&link, name, args, "process_key"),
         _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
         _ => Ok(None),
@@ -1249,6 +1259,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         forwarded["effort"] = json!(choice.effort);
     }
     forwarded["place"] = json!(rest);
+    write_words(control, &mut forwarded, "prompt")?;
     // That worker puts it in the team as it starts it, so no listing there
     // shows it without its manager: the coordinator holds the one copy.
     if let Some(manager) = &manager {
@@ -1308,6 +1319,9 @@ fn by_id(
     if name == "send_message" {
         // Who sends it is this worker's to say, as for its sandboxes' agents.
         forwarded["origin"] = control.origin_for_sandbox(args.get("origin").cloned())?;
+    }
+    if name == "send_image" {
+        write_words(control, &mut forwarded, "text")?;
     }
     let host_id = args["id"].clone();
     let mut result = ask(

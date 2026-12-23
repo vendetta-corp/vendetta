@@ -333,10 +333,12 @@ impl Control {
         origin: vendetta_agents::agents::prompts::Origin,
     ) -> Result<Value> {
         self.sending_as = Some(origin);
+        self.as_written = true;
         let sent = self.call(
             "send_message",
             json!({"id": id, "text": text, "require_idle": false}),
         );
+        self.as_written = false;
         self.sending_as = None;
         sent
     }

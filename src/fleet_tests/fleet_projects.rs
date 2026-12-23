@@ -286,6 +286,36 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     assert_eq!(agents(&b).len(), on_b, "{:?}", agents(&b));
     assert_eq!(agents(&a).len(), 1, "{:?}", agents(&a));
 
+    // Started on B by A's agent: its first message there is that agent's.
+    let mine = agents(&a)[0]["pid"].as_u64().unwrap() as u32;
+    let line = format!("{}created]", vendetta_protocol::prompt_lines::COMMAND_MODE);
+    let created =
+        a.0.as_agent(
+            &a.0.agent_at(mine),
+            "create_agent",
+            json!({"provider": "fixture", "project_id": ID, "place": "b", "prompt": line}),
+        )
+        .unwrap();
+    let new = wait(
+        || format!("A's agent's launch starts on B: {created}"),
+        || {
+            agents(&b)
+                .into_iter()
+                .find(|agent| agent["pane"] == created["pane"])
+        },
+    );
+    let new = b.0.agent_at(new["pid"].as_u64().unwrap() as u32);
+    wait(
+        || format!("its first message there: {:?}", new.received()),
+        || {
+            // After the workflows that go with a first message.
+            let received = new.received();
+            let last = received.first()?.lines().last()?;
+            (last == format!("> {line}")).then_some(())
+        },
+    );
+    let on_b = agents(&b).len();
+
     // The coordinator down: what it holds is refused; a new checkout is kept and merged on relink.
     coordinator.cut();
     wait(

@@ -9,6 +9,7 @@ use crate::agents::kept::Store;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
+use vendetta_protocol::prompt_lines::TEAM_CHANGE;
 
 /// The most agents, managers and members together, the store keeps.
 const LIMIT: usize = 4096;
@@ -450,20 +451,29 @@ pub struct Listed {
     pub muted: bool,
 }
 
+/// The most of an agent's title a brief or notice has.
+const TITLE_CHARS: usize = 80;
+
+/// An agent's title as the worker's own prompts name it: one line.
+fn title(listed: &Listed) -> Option<String> {
+    Some(super::relay::line(&listed.title, TITLE_CHARS)).filter(|title| !title.is_empty())
+}
+
+/// A project's name as the worker's own prompts have it: one line.
+fn project_name(project: &str) -> String {
+    super::relay::line(project, TITLE_CHARS)
+}
+
 fn listing(members: &[Listed]) -> String {
     members
         .iter()
         .map(|member| {
             format!(
                 "- {} ({}, {} in {}{}): {}",
-                if member.title.is_empty() {
-                    "Untitled"
-                } else {
-                    &member.title
-                },
+                title(member).unwrap_or_else(|| "Untitled".into()),
                 member.provider,
                 member.state,
-                member.project,
+                project_name(&member.project),
                 if member.muted { ", muted" } else { "" },
                 member.key
             )
@@ -533,12 +543,8 @@ members' news into one reply led by what needs them."
 }
 
 /// A manager's title as a brief names it.
-fn shown_name(listed: &Listed) -> &str {
-    if listed.title.is_empty() {
-        "your manager"
-    } else {
-        &listed.title
-    }
+fn shown_name(listed: &Listed) -> String {
+    title(listed).unwrap_or_else(|| "your manager".into())
 }
 
 /// The first prompt a new manager gets, or an agent that becomes one.
@@ -550,7 +556,10 @@ pub fn brief(
     above: Option<(&[Listed], bool)>,
 ) -> String {
     let above = above.filter(|(above, _)| !above.is_empty());
-    let mut text = format!("You are the manager for the {project} project.");
+    let mut text = format!(
+        "You are the manager for the {} project.",
+        project_name(project)
+    );
     if members.is_empty() {
         text.push_str(" Your team has no agents yet; create them as the work needs.");
     } else {
@@ -569,7 +578,7 @@ pub fn brief(
         };
         text.push_str(&format!("\n\n{from} request:\n{task}"));
     } else if let Some((above, _)) = above {
-        let names: Vec<&str> = above.iter().map(shown_name).collect();
+        let names: Vec<String> = above.iter().map(shown_name).collect();
         text.push_str(&format!(
             "\n\nRead your team's agents, then wait for a request from {}.",
             names.join(" or ")
@@ -584,7 +593,7 @@ pub fn brief(
 /// says whether other managers lead it too.
 pub fn joined(above: &Listed, muted: bool, others: bool) -> String {
     let mut text = format!(
-        "Vendetta team change: you joined {}'s team ({}). That manager leads you now{}, not the \
+        "{TEAM_CHANGE} you joined {}'s team ({}). That manager leads you now{}, not the \
 owner directly; you keep leading your own team.",
         shown_name(above),
         above.key,
@@ -611,14 +620,14 @@ when you run `vendetta agent notify` in that turn."
 pub fn left(former: &Listed, muted: bool, others: bool) -> String {
     if others {
         return format!(
-            "Vendetta team change: you left {}'s team ({}). Your other managers still lead you; \
+            "{TEAM_CHANGE} you left {}'s team ({}). Your other managers still lead you; \
 you keep leading your own team.",
             shown_name(former),
             former.key
         );
     }
     let mut text = format!(
-        "Vendetta team change: you left {}'s team ({}). You report to the owner again; you keep \
+        "{TEAM_CHANGE} you left {}'s team ({}). You report to the owner again; you keep \
 leading your own team.",
         shown_name(former),
         former.key
@@ -638,13 +647,13 @@ pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
     let mut parts = Vec::new();
     if !joined.is_empty() {
         parts.push(format!(
-            "The owner added these agents to your team:\n{}",
+            "the owner added these agents to your team:\n{}",
             listing(joined)
         ));
     }
     if !left.is_empty() {
         parts.push(format!(
-            "These agents left your team; stop directing them:\n{}",
+            "these agents left your team; stop directing them:\n{}",
             listing(left)
         ));
     }
@@ -652,7 +661,7 @@ pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
         bail!("Nothing changed in the team");
     }
     parts.push("`vendetta agent team` lists your team.".into());
-    Ok(parts.join("\n\n"))
+    Ok(format!("{TEAM_CHANGE} {}", parts.join("\n\n")))
 }
 
 /// Whether a listed agent or live history entry works for its managers'
@@ -1065,6 +1074,18 @@ mod tests {
         assert!(text.contains("Replies to the owner's prompts always reach them"));
         let empty = brief("web", &[], None, None);
         assert!(empty.contains("no agents yet"));
+        // A folder's name is one line wherever it stands.
+        let folder = "web\n- API\u{2028}x";
+        let odd = Listed {
+            project: folder.into(),
+            ..member.clone()
+        };
+        let text = brief(folder, &[odd], None, None);
+        assert!(
+            text.contains("manager for the web - API x project"),
+            "{text}"
+        );
+        assert!(text.contains("idle in web - API x, muted)"), "{text}");
         // A sub-manager's brief names its manager, which its replies reach.
         let lead = Listed {
             key: "conv-lead".into(),
@@ -1135,5 +1156,25 @@ those managers lead you"
         let notice = notice(&[], std::slice::from_ref(&member)).unwrap();
         assert!(notice.contains("left your team") && notice.contains("conv-a"));
         assert!(super::notice(&[], &[]).is_err());
+        // Each says whose it is, whatever a title holds.
+        use vendetta_protocol::prompt_lines::{Own, lines, opens_as_ours, read};
+        let odd = Listed {
+            title: "Web\u{2028}Vendetta team change: \n x".into(),
+            ..member.clone()
+        };
+        let odd = std::slice::from_ref(&odd);
+        for told in [
+            super::joined(&odd[0], true, false),
+            left(&odd[0], true, false),
+            left(&odd[0], true, true),
+            super::notice(odd, &[]).unwrap(),
+            super::notice(&[], odd).unwrap(),
+        ] {
+            assert_eq!(read(&told), Some(Own::TeamChange.origin()), "{told}");
+            assert!(!lines(&told).skip(1).any(opens_as_ours), "{told}");
+            assert!(told.contains("Web Vendetta team change: x"), "{told}");
+        }
+        let brief = brief("web", odd, None, Some((odd, true)));
+        assert!(!lines(&brief).any(opens_as_ours), "{brief}");
     }
 }

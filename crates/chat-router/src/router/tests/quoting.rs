@@ -59,6 +59,26 @@ fn text_replies_quote_the_replied_to_text_whether_idle_or_mid_turn() {
 }
 
 #[test]
+fn what_a_prompt_quotes_stays_on_its_line() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let quoted = "a\n\u{2028}\u{2029}b";
+    text_reply(&router, &harness, 1, "Why?", quoted, false);
+    router.tick().unwrap();
+    let text = mutations(&harness)[0].1["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let lines: Vec<&str> = text.split(crate::app_wire::LINE_BREAKS).collect();
+    assert_eq!(lines.len(), 5, "{text:?}");
+    assert_eq!(
+        serde_json::from_str::<String>(lines[1]).unwrap(),
+        quoted,
+        "{text:?}"
+    );
+}
+
+#[test]
 fn a_voice_note_replying_to_text_carries_the_quote_and_its_transcript() {
     let (directory, harness, mut router) = voice_fixture("running", "spoken follow-up");
     queue_voice(&router, &harness, 1);

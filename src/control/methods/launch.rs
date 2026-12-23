@@ -1,6 +1,7 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{
     ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
     ToolsHarnessImport, ToolsHarnessImported,
@@ -165,12 +166,12 @@ fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     );
     let feed: MasterFeed = serde_json::from_value(arguments)?;
     anyhow::ensure!(
-        feed.name == vendetta_agents::agents::command_feed::NAME,
+        feed.name == Own::CommandFeed.name(),
         "Not the command feed: {}",
         feed.name
     );
     Ok(serde_json::to_value(Told {
-        refused: control.tell_master(&feed.text, &feed.name),
+        refused: control.tell_master(&feed.text, Own::CommandFeed),
     })?)
 }
 

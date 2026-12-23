@@ -21,6 +21,7 @@ pub(crate) use listings::{keep_harnesses, save_history};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
 
 use super::link::{Link, Links};
+use crate::people::handle::write_words;
 use crate::people::remote::{Bounds, Wrapping};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -226,7 +227,16 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         | "agent_info"
         | "agent_commands"
         | "rename_agent" => return forward::by_id(control, &links, name, args),
-        "deliver_first" => return teams::keys_call(control, &links, name, args, &["agent"]),
+        "deliver_first" => {
+            let mut args = args.clone();
+            if args["agent"]
+                .as_str()
+                .is_some_and(|key| sandbox_identity(key).is_some())
+            {
+                write_words(control, &mut args, "prompt")?;
+            }
+            return teams::keys_call(control, &links, name, &args, &["agent"]);
+        }
         "mute_agents" => return teams::keys_call(control, &links, name, args, &["agents"]),
         // A sandbox manager's own setting is the sandbox's; the global one is
         // the host's, which every running sandbox follows.

@@ -6,6 +6,7 @@ use super::listings::{
     ENTRY_SERVER, is_master_folder, keep_harnesses, kept_harnesses, sandbox_history,
 };
 use super::{Handle, Target, host_key, id_target, link, timeout, unwrap_key, wrap};
+use crate::people::handle::write_words;
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
 use crate::people::sandboxes::report::Op;
@@ -236,6 +237,7 @@ pub(super) fn create(
         "sandbox_unsupported: the sandbox's image has no {provider}"
     );
     let mut forwarded = args.clone();
+    write_words(control, &mut forwarded, "prompt")?;
     // A host agent's agent joins its team here, muted, with its team's model
     // and effort, as one it starts on the host does: the host relays its turns.
     // A manager of the sandbox's own leads it there; one on another worker
