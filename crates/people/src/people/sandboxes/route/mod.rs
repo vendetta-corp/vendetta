@@ -14,8 +14,8 @@ mod teams;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use listings::save_history;
 pub use listings::{ENTRY_SERVER, last_reply, listed_as, sandbox_prompts, tags_of};
+pub(crate) use listings::{kept_history, save_history};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
 
 use super::link::{Link, Links};

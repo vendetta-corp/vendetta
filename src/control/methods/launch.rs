@@ -350,6 +350,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .iter()
         .map(|image| decode_image(&image.mime_type, &image.data))
         .collect::<Result<Vec<_>>>()?;
+    // Who sends the first message: asked now, as the caller may be gone by
+    // the time the agent takes it.
+    let sender =
+        (!args.check_only && !args.defer_prompt && (args.prompt.is_some() || !images.is_empty()))
+            .then(|| control.prompt_origin(None))
+            .transpose()?;
     ensure!(
         !args.ephemeral || args.placement != Placement::Terminal,
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
@@ -659,16 +665,17 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         };
     // The caller's first message, once the agent takes input; a deferred
     // one is the caller's to deliver.
-    if !args.defer_prompt && (args.prompt.is_some() || !images.is_empty()) {
+    if let Some(sender) = sender {
         let prompt = args.prompt.as_deref().unwrap_or_default();
         prompted = Some(match &started {
-            Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
-            Err(error) => (
-                String::new(),
-                super::Handoff::NotSent(format!(
+            Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images, sender),
+            Err(error) => {
+                let why = format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"
-                )),
-            ),
+                );
+                eprintln!("{}: {why}", receipt.target);
+                (String::new(), super::Handoff::NotSent(why))
+            }
         });
     }
     let target = receipt.target.clone();

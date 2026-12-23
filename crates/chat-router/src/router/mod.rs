@@ -427,6 +427,8 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            notes_seen: None,
+            notes_waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
