@@ -48,8 +48,10 @@ extension MockSocket {
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited",
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "sandbox": sandboxes["t-pantry"]!],
-        ] + MockSharing.shared.ended(now: now)
+        ]
+        // Another person's carries no deletion time: theirs to keep and delete.
         return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep).map(withMuted).map(withAvatar)
+            + MockSharing.shared.ended(now: now).map(withAvatar)
     }
 
     /// A history entry's picture, as the worker lists it: its chat's, else
