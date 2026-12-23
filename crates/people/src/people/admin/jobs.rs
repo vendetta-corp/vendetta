@@ -227,6 +227,11 @@ pub fn run(
             let ok = status.is_some_and(|status| status.success());
             let result = done(ok);
             let output = tail.lock().unwrap().trim().to_owned();
+            if ok {
+                for line in left_undone(&output) {
+                    println!("Job {id}: {line}");
+                }
+            }
             update(&id, |job| {
                 if ok {
                     job.state = State::Done;
@@ -242,6 +247,14 @@ pub fn run(
             });
         })?;
     Ok(())
+}
+
+/// What a job that ended well still left undone, which its record has no
+/// place for: a failed one's output is its error.
+fn left_undone(output: &str) -> impl Iterator<Item = &str> {
+    output
+        .lines()
+        .filter(|line| line.starts_with(crate::people::sandboxes::updates::LEFT))
 }
 
 /// Starts the command, with a reader of each of its outputs.
@@ -308,6 +321,15 @@ mod tests {
         assert_eq!(step_of("== groceries: image"), Some("image"));
         assert_eq!(step_of("$ sudo true"), None);
         assert_eq!(step_of("== ana: two words"), None);
+    }
+
+    #[test]
+    fn a_job_that_ended_well_still_names_the_agents_it_did_not_resume() {
+        let output = "== all: sandboxes\nNot resumed Notes (codex:1): it had no turn yet\nPulled";
+        assert_eq!(
+            left_undone(output).collect::<Vec<_>>(),
+            ["Not resumed Notes (codex:1): it had no turn yet"]
+        );
     }
 
     #[test]

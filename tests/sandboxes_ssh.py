@@ -355,7 +355,9 @@ listen = "{relay_socket}"
                  lambda: f'the update job to end: {control.call("jobs")}', timeout=300)
             resumed = wait(lambda: next((a for a in sandbox_agents(control)
                                          if a['conversation_key'] == conversation), None),
-                           'the agent to be resumed on the new image', timeout=120)
+                           lambda: f'the agent to be resumed on the new image: {sandbox_agents(control)}\nworker:\n'
+                           + '\n'.join(line for line in (scratch / 'worker.log').read_text(errors='replace').splitlines()
+                                       if line.startswith('Job ')), timeout=120)
             assert resumed['process_key'] != agent['process_key'], resumed
             remote_tags = remote.podman('images', '--format', '{{.Repository}}:{{.Tag}}').stdout.split()
             assert not [t for t in remote_tags if t.endswith(tag.split('/')[-1])], remote_tags
