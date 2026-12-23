@@ -16,7 +16,9 @@ use vendetta_protocol::{RETRIED, STILL_RUNNING};
 use vendetta_protocol_rt::{Uncertain, deadline, uncertain, with_request_id};
 
 /// How often a command whose link was cut looks for the next one.
-const LOOK: Duration = Duration::from_millis(100);
+fn look() -> Duration {
+    vendetta_protocol::timer("LINK_LOOK", Duration::from_millis(100))
+}
 /// How long a command that no link carried yet tries the next ones: past that
 /// it is refused, certainly not done, before its caller stops listening.
 const UNSENT: Duration = Duration::from_secs(10);
@@ -167,7 +169,7 @@ impl Links {
             };
             // A link that is up and yet did not carry it is not asked in a spin.
             if !cut {
-                thread::sleep(LOOK.min(until.saturating_duration_since(failed)));
+                thread::sleep(look().min(until.saturating_duration_since(failed)));
             }
             let looking = Instant::now();
             lease = match self.next(sandbox, until.min(looking + waits.linkless)) {
@@ -192,7 +194,7 @@ impl Links {
             if let Ok(lease) = deadline::by(until, || link.lease()) {
                 return Some(lease);
             }
-            thread::sleep(LOOK.min(left));
+            thread::sleep(look().min(left));
         }
     }
 }
@@ -211,21 +213,29 @@ mod tests {
 
     #[test]
     fn a_command_whose_link_is_cut_runs_once_and_is_answered_however_often_that_happens() {
+        // SAFETY: nextest runs each test in a process of its own; nothing else reads the environment here.
+        unsafe { std::env::set_var("VENDETTA_TEST_LINK_LOOK_MS", "5") };
         let linked = linked(&[("send_message", Ok(json!({"sent": true})))]);
         running(&linked);
         let _relinking = linked.relinking();
-        let cuts = [Next::CutUnread, Next::CutRun];
-        for round in 0..48_usize {
-            // None to three cuts, before or after it ran, in every order.
-            let next: Vec<Next> = (0..round % 4)
-                .map(|cut| cuts[(round >> (2 + cut)) & 1].clone())
-                .collect();
-            linked.sandbox.next("send_message", &next);
+        let kinds = [Next::CutUnread, Next::CutRun];
+        // None to three cuts, before or after it ran, in every order.
+        let rounds: Vec<Vec<Next>> = (0..=3_usize)
+            .flat_map(|cuts| (0..1_usize << cuts).map(move |order| (cuts, order)))
+            .map(|(cuts, order)| {
+                (0..cuts)
+                    .map(|cut| kinds[(order >> cut) & 1].clone())
+                    .collect()
+            })
+            .collect();
+        for (round, cuts) in rounds.iter().enumerate() {
+            linked.sandbox.next("send_message", cuts);
             assert_eq!(send(&linked, LONG).unwrap(), json!({"sent": true}));
             assert_eq!(linked.sandbox.ran.lock().unwrap().len(), round + 1);
         }
         let asked = linked.sandbox.asked("send_message");
-        assert_eq!(asked.len(), 48 + 12 * (1 + 2 + 3));
+        let cuts: usize = rounds.iter().map(Vec::len).sum();
+        assert_eq!((rounds.len(), asked.len()), (15, 15 + cuts));
         let mut ids: Vec<&str> = asked
             .iter()
             .map(|params| params["request_id"].as_str().unwrap())
@@ -233,7 +243,7 @@ mod tests {
         ids.dedup();
         assert_eq!(
             ids.len(),
-            48,
+            rounds.len(),
             "a new ID each time, the same when asked again"
         );
     }

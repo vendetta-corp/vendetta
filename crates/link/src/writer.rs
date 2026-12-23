@@ -219,23 +219,28 @@ mod tests {
     }
 
     /// The longest line takes a slow link longer than one part, or a ping's
-    /// answer, may.
+    /// answer, may: past that time in the same line, each part taken counts.
     #[test]
     fn a_long_line_a_slow_peer_keeps_taking_is_no_stall() {
-        let (near, far) = UnixStream::pair().unwrap();
+        let (near, mut far) = UnixStream::pair().unwrap();
         let writer = Writer::spawn(near, || {});
-        let line = vec![b'x'; 40 * PART];
-        writer.send(line.clone()).unwrap();
-        let (limit, started) = (Duration::from_millis(1500), Instant::now());
-        let mut far = far;
-        let mut part = vec![0; PART];
-        for _ in 0..40 {
-            far.read_exact(&mut part).unwrap();
-            assert!(!writer.stalled(limit, limit), "{:?}", started.elapsed());
-            // sleep-ok: the peer's pace, no wait for anything.
-            std::thread::sleep(Duration::from_millis(80));
+        writer.send(vec![b'x'; 100 * PART]).unwrap();
+        let (limit, long) = (Duration::from_millis(200), Duration::from_secs(60));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !(writer.stalled(limit, long) && writer.stalled(long, limit)) {
+            assert!(
+                Instant::now() < deadline,
+                "nothing taken never read stalled"
+            );
+            std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(started.elapsed() > 2 * limit);
+        // Well before its end, whose last parts the socket holds.
+        let mut part = vec![0; PART];
+        let goes_on = (0..80).any(|_| {
+            far.read_exact(&mut part).unwrap();
+            !writer.stalled(limit, limit)
+        });
+        assert!(goes_on, "a peer that takes the line reads stalled");
     }
 
     #[test]
