@@ -77,7 +77,7 @@ impl Router {
         &mut self,
         destination: &Destination,
         chunk: usize,
-        send: impl FnOnce(&mut dyn super::Transport) -> Result<T>,
+        send: impl FnOnce(&mut dyn Transport) -> Result<T>,
     ) -> Result<Option<T>> {
         let caller = std::panic::Location::caller();
         self.active()?;
@@ -101,7 +101,7 @@ impl Router {
         &mut self,
         destination: &Destination,
         chunk: usize,
-        part: &super::Rendered,
+        part: &crate::Rendered,
     ) -> Result<Option<String>> {
         self.say(destination, chunk, |transport| {
             let id = transport.send_tracked(destination, part)?;
@@ -148,7 +148,7 @@ impl Router {
     pub(super) fn notice_parts(
         &mut self,
         destination: &Destination,
-        parts: &[super::Rendered],
+        parts: &[crate::Rendered],
     ) -> Result<()> {
         self.tell_parts(destination, parts).map(|_| ())
     }
@@ -218,7 +218,7 @@ impl Router {
     pub(super) fn tell_parts(
         &mut self,
         destination: &Destination,
-        parts: &[super::Rendered],
+        parts: &[crate::Rendered],
     ) -> Result<bool> {
         let footer = self
             .lists_tasks(destination)

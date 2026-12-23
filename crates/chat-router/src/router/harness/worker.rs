@@ -343,22 +343,37 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
-                Ok(json!({"entries":harness.history}))
+                // In a fleet a worker finds only the conversation asked for, by
+                // the key it has here: its own plainly, another's wrapped.
+                let mut entries = harness.history.clone();
+                if harness.fleet_id.is_some()
+                    && let Some(key) = args["conversation_key"].as_str()
+                {
+                    entries.retain(|entry| entry["conversation_key"] == key);
+                }
+                Ok(json!({"entries":entries}))
             }
             "list_workers" => harness
                 .workers
                 .clone()
                 .context("Unknown method list_workers: this is a worker"),
-            "coordinator_status" => Ok(json!({
-                "state": if harness.linked { "linked" } else { "unreachable" },
-                "worker_id": harness.fleet_id,
-            })),
+            "coordinator_status" => {
+                ensure!(!harness.fail_fleet, "The worker is busy");
+                Ok(json!({
+                    "state": if harness.linked { "linked" } else { "unreachable" },
+                    "worker_id": harness.fleet_id,
+                }))
+            }
             "process_gone" => {
-                let mut gone = json!({"gone": harness.gone.0, "project_removed": harness.gone.1});
-                if let Some(ended) = args["process_key"]
-                    .as_str()
-                    .and_then(|key| harness.ended.get(key))
-                {
+                // Another fleet worker's process is that worker's to judge.
+                let key = args["process_key"].as_str().unwrap_or_default();
+                let elsewhere = vendetta_protocol::worker_identity(key)
+                    .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
+                let mut gone = json!({
+                    "gone": harness.gone.0 && !elsewhere,
+                    "project_removed": harness.gone.1 && !elsewhere,
+                });
+                if let Some(ended) = harness.ended.get(key) {
                     gone["ended"] = json!(ended);
                 }
                 Ok(gone)

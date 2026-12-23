@@ -85,6 +85,4 @@ The worker gives omp sockets, never a token; without a shared login nothing chan
 ## Validation
 
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts`;
-`cargo test -p vendetta-harness-omp`. Integration tests run at Deploy, not in the gate:
-`python3 tests/run.py --tier deploy FILE...` lists those a change needs; run them by hand
-through `tests/slot --integration`.
+`cargo test -p vendetta-harness-omp`.

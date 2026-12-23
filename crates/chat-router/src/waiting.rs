@@ -393,6 +393,10 @@ impl Router {
             }
             return Ok(false);
         };
+        // What this relay says of its process may be of another worker's.
+        if listed.is_none() && self.elsewhere(index) {
+            return Ok(false);
+        }
         // The same process, listed from another worker's side now.
         if let Some(agent) = listed.filter(|_| alone)
             && self.same_process(&agent.process_key, &self.held_prompts[key].process_key)
