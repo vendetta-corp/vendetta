@@ -829,6 +829,7 @@ mod tests {
                 capabilities: Vec::new(),
                 detect: Default::default(),
                 efforts: Vec::new(),
+                short_flags: Default::default(),
                 profile_tools: Vec::new(),
                 refusals: Default::default(),
                 status_source: "hook".into(),

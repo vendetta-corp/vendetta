@@ -35,4 +35,6 @@ vendetta-tmux = { path = "../tmux" }
 tempfile.workspace = true
 vendetta-protocol-rt = { path = "../protocol-rt", features = ["test-hooks"] }
 vendetta-layers-testing = { path = "../layers-testing" }
+vendetta-harness-codex = { path = "../../plugins/harness-codex" }
+vendetta-harness-opencode = { path = "../../plugins/harness-opencode" }
 toml.workspace = true

@@ -108,6 +108,8 @@ mod fence_expiry;
 mod idle_timeout;
 #[path = "../input/mod.rs"]
 mod input;
+#[path = "../late_exit.rs"]
+mod late_exit;
 #[path = "../progress.rs"]
 pub mod progress;
 #[path = "../recovery.rs"]

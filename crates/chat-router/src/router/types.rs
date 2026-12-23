@@ -189,6 +189,9 @@ pub enum Pending {
     },
     Terminate {
         sequence: i64,
+        /// Its topic is deleted once the agent has exited.
+        #[serde(default)]
+        delete: bool,
     },
     DeleteTopic {
         sequence: i64,

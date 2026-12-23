@@ -7,8 +7,8 @@ permission; then it starts a background subagent whose shell command asks after
 the main turn has ended. While each dialog is open Vendetta lists the agent as
 needing approval, says which call asks (a subagent's with its task, for the
 terminal alone) and refuses input; the test declines each dialog with Escape,
-as the owner would in the terminal, and the session reads idle again. Nothing is
-ever approved. In auto mode, where Claude's check asks and its review lets the
+as the owner would in the terminal, and the session reads idle again. A subagent's
+call allowed there reads as an approval no more while it still runs. In auto mode, where Claude's check asks and its review lets the
 command run, the session reads running while it runs, never unknown (#225).
 """
 import json
@@ -26,6 +26,7 @@ import owned_worker  # noqa: E402
 from fixtures import tmux_end  # noqa: E402
 import tmux_control  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
+from fixtures import claude_keys  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -36,6 +37,11 @@ SUB_PROMPT = 'SYNTHETIC SUBAGENT PERMISSION PROMPT'
 SUB_LAUNCHED = 'SYNTHETIC SUBAGENT LAUNCHED'
 TASK = 'SYNTHETIC SUBAGENT TASK for the owned fixture'
 REPORT = 'SYNTHETIC SUBAGENT REPORT'
+HELD_PROMPT = 'SYNTHETIC HELD PERMISSION PROMPT'
+HELD_LAUNCHED = 'SYNTHETIC HELD LAUNCHED'
+HELD_TASK = 'SYNTHETIC HELD TASK'
+# Runs until the test lets it end.
+HELD_CALL = 'touch owned-held.txt && until [ -e owned-go.txt ]; do sleep 0.1; done'
 TITLE_ASK = 'Write a title of 3 to 6 words'
 DIALOG = 'Do you want to proceed?'
 AUTO_PROMPT = 'SYNTHETIC AUTO MODE PROMPT'
@@ -48,6 +54,17 @@ def reply(text, request):
     answer = ''
     if TITLE_ASK in text or 'Write the title' in text:
         answer = 'Synthetic permission fixture'
+    elif HELD_PROMPT in text:
+        if 'toolu_owned_held_spawn' in text:
+            answer = HELD_LAUNCHED
+        else:
+            tool = ('toolu_owned_held_spawn', 'Agent', {'description': 'Owned wait', 'prompt': HELD_TASK,
+                                                        'subagent_type': 'general-purpose', 'run_in_background': True})
+    elif HELD_TASK in text:
+        if 'toolu_owned_held_shell' in text:
+            answer = REPORT
+        else:
+            tool = ('toolu_owned_held_shell', 'Bash', {'command': HELD_CALL, 'description': 'Owned fixture wait'})
     elif SUB_PROMPT in text:
         if 'toolu_owned_spawn' in text:
             answer = SUB_LAUNCHED
@@ -184,6 +201,20 @@ def main():
         wait(lambda: state('idle'), lambda: f'Declined, the session did not read idle: {claude()}\n{screen()}', timeout=60)
         assert not (project / 'owned-root.txt').exists() and not (project / 'owned-subagent.txt').exists()
         print('PASS an open permission dialog, the session\'s or a background subagent\'s, reads as an approval')
+
+        # Allowed in the terminal, it is over as the call starts, long before it ends.
+        agent = state('idle')
+        assert call('send_message', {'id': agent['id'], 'text': HELD_PROMPT}).get('submitted') is True
+        wait(lambda: HELD_LAUNCHED in screen() and DIALOG in screen(), lambda: f'No dialog of the second subagent:\n{screen()}', timeout=60)
+        wait(lambda: state('approval'), lambda: f'Its dialog did not read as an approval: {claude()}\n{screen()}')
+        claude_keys.taken(screen, lambda key: tmux('send-keys', '-t', 'permission', key), lambda: f'The dialog took no key:\n{screen()}')
+        tmux('send-keys', '-t', 'permission', '1')
+        wait(lambda: (project / 'owned-held.txt').exists(), lambda: f'The allowed call did not run:\n{screen()}', timeout=60)
+        running = wait(lambda: state('running'), lambda: f'A call that runs still reads as asking: {claude()}\n{screen()}')
+        assert call('read_agent_approval', {'id': running['id']})['approval'] is None
+        (project / 'owned-go.txt').touch()
+        wait(lambda: state('idle'), lambda: f'Its end did not read idle: {claude()}\n{screen()}', timeout=60)
+        print("PASS a background subagent's call allowed in the terminal is no approval while it runs")
 
         # Auto mode: the check asks, Claude's review lets the command run.
         tmux('new-session', '-d', '-s', 'auto', '-x', '160', '-y', '45', '-c', str(project),

@@ -211,7 +211,10 @@ fn pending_delivery_timeout_never_retires_agent_mutations() {
             previous_process: "process-a".into(),
         },
         Pending::Interrupt { sequence: 1 },
-        Pending::Terminate { sequence: 1 },
+        Pending::Terminate {
+            sequence: 1,
+            delete: false,
+        },
         Pending::DeleteTopic { sequence: 1 },
     ] {
         let (_directory, harness, mut router) = fixture("idle");

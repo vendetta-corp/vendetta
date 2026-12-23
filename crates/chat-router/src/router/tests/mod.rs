@@ -38,6 +38,7 @@ mod held_approvals;
 mod held_commands;
 mod hostless;
 mod idle;
+mod late_exit;
 mod loading;
 mod master_start;
 mod muted_chats;

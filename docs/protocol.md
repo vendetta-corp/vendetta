@@ -535,7 +535,7 @@ harness with `set_harness {declaration}`, which answers `{}` once the worker has
 the plugin's harness socket as the plugin's own process. The declaration is what the
 plugin says of itself: `id`, `name`, `icon` (with its `logo` SVGs), `capabilities`,
 `detect` (the executable `names`, runtime `scripts`, and `python_modules` that are its
-agents, its `services`, and `shared_server`, the one of them its agents share), `efforts`, `profile_tools`, `refusals`, `status_source`,
+agents, its `services`, and `shared_server`, the one of them its agents share), `efforts`, `short_flags` (`{"--model": "-m"}`: the one-letter names of the flags that pick a model or an effort, so a picked one replaces a configured one), `profile_tools`, `refusals`, `status_source`,
 `open_transcript_prefix` (how its live transcript is named among an agent's open files: the start of its name, or `FOLDER/START` for one in a folder named `FOLDER`; the harness maps that file to the transcript it stands for),
 and `pane_title` (`steps` that take off what it adds to its pane's title: a `prefix`, a
 `leading` glyph, a `spinner`; `generic` titles the conversation's own replaces;

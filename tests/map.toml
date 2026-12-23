@@ -1195,6 +1195,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_safety_prompts.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/settings/harnesses.rs", "src/control/methods/restart.rs", "tests/claude_safety_prompts.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_answer.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/questions.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/protocol/src/questions.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/agents/native.rs"]

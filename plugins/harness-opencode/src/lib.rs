@@ -65,6 +65,7 @@ impl Plugin for OpenCode {
                 ..Detect::default()
             },
             efforts: Vec::new(),
+            short_flags: [("--model".into(), "-m".into())].into(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "plugin".into(),
