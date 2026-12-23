@@ -28,10 +28,9 @@ impl Router {
             .any(|send| send.update.sequence == sequence)
     }
 
-    fn is_stop_command(&self, update: &Incoming) -> bool {
+    pub(in super::super) fn is_stop_command(&self, update: &Incoming) -> bool {
         update.callback.is_none()
             && update.voice.is_none()
-            && !self.transport.capabilities().owner_chat
             && matches!(
                 commands::parse(
                     update.text.as_deref().unwrap_or_default(),
@@ -51,13 +50,10 @@ impl Router {
         if update.callback.is_some() || self.is_stop_command(update) {
             return Ok(false);
         }
-        let Some(send) = self
-            .sending
-            .iter_mut()
-            .find(|send| send.update.destination == update.destination)
-        else {
+        let Some(index) = self.sending_ahead(&update.destination)? else {
             return Ok(false);
         };
+        let send = &mut self.sending[index];
         if send.held.len() >= crate::spoken::MAX_HELD {
             let why = format!(
                 "Vendetta is still confirming your previous message, and {} more messages already wait behind it. This one was not sent; send it again once that one settles.",
@@ -116,6 +112,11 @@ impl Router {
                     receipt,
                 ));
             }
+            // Stopped since the tick began: what waits for it does not go.
+            if self.sending[index].receiver.is_none() && !self.sending[index].held.is_empty() {
+                let key = self.sending[index].key.clone();
+                result = result.and(self.end_waiting(&key));
+            }
             let mut went = 0;
             while self.sending[index].receiver.is_none()
                 && (went == 0 || started.elapsed() < self.spoken_flush_budget)
@@ -127,13 +128,15 @@ impl Router {
                 let send = self.sending.remove(index);
                 self.release_held_input(&send.key, update.sequence);
                 result = result.and(self.dispatch_collected_input(&update));
-                if let Some(next) = self
-                    .sending
-                    .iter_mut()
-                    .find(|next| next.update.destination == send.update.destination)
-                {
+                // Never behind one to an agent stopped since.
+                let ahead = self.sending_ahead(&send.update.destination);
+                let ahead = ahead.unwrap_or_else(|error| {
+                    result = std::mem::replace(&mut result, Ok(())).and(Err(error));
+                    None
+                });
+                if let Some(next) = ahead {
                     for held in send.held.into_iter().rev() {
-                        next.held.push_front(held);
+                        self.sending[next].held.push_front(held);
                     }
                     continue 'sends;
                 }
@@ -314,7 +317,10 @@ impl Router {
             // and the chat takes the next one at once.
             Err(error) => {
                 self.active()?;
-                self.release_unconfirmed(update, &error)?;
+                if !self.release_unconfirmed(update, &error)? {
+                    // A stop took its fence meanwhile: its message still says so.
+                    self.settle_unconfirmed(update, &error, deleted)?;
+                }
                 return Ok(());
             }
             Ok(receipt) => receipt,
@@ -372,7 +378,9 @@ impl Router {
         }
         if !(receipt["id"] == current.id && receipt["submitted"] == true) {
             let error = anyhow::anyhow!("Invalid agent input receipt; outcome is uncertain");
-            self.release_unconfirmed(update, &error)?;
+            if !self.release_unconfirmed(update, &error)? {
+                self.settle_unconfirmed(update, &error, deleted)?;
+            }
             return Ok(());
         }
         if self.has(current.provider.as_str(), Capability::Transcripts) {

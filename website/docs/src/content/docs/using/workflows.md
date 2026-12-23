@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -141,8 +141,8 @@ manager = "Merge only after I say go."
 claude = { model = "opus", effort = "medium" }
 ```
 
-`vendetta workflow add default manager FILE` and `vendetta workflow disable default` do
-the same. It takes no `source` or `path`, and can't be removed.
+`vendetta workflow add default manager FILE` and `vendetta workflow disable default` do the
+same. It takes no `source` or `path`, and can't be removed.
 
 ## Installing and trust
 

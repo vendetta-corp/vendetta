@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -342,7 +342,7 @@ The plugin serves the worker your Proton Pass vaults as `secrets-pass`, so refer
 GNOME keyring or, on macOS, your login keychain, in its own session under
 `~/.local/state/vendetta/proton-pass`; your own pass-cli session is never touched. It runs
 on demand: a secret call starts it and waits for it, and it stops after 10 minutes without
-one; meanwhile the Secrets page shows what it said last.
+one.
 
 Make the token once, from a pass-cli you are signed in to, and store it without showing it:
 

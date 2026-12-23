@@ -243,7 +243,7 @@ pub fn by_state(list: &ChatList, chats: &[StateChat], now_ms: i64) -> StateList 
             }
             let (project, project_name) = project_of(Some(chat), section, &titles);
             let since = if placed == Kind::NeedsYou {
-                chat.since_ms.unwrap_or(i64::MAX)
+                crate::chat_row::known(chat.since_ms).unwrap_or(i64::MAX)
             } else {
                 i64::MAX
             };

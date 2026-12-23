@@ -99,6 +99,11 @@ impl Router {
         {
             blocked.push(say("a stop", &error));
         }
+        if let Ok(agents) = &discovery
+            && let Err(error) = self.settle_stops(agents)
+        {
+            blocked.push(say("a stop elsewhere", &error));
+        }
         crate::trace::phase("recover");
         self.active()?;
         // A send that failed once heard was settled and told; the tick reports it.
@@ -295,6 +300,11 @@ impl Router {
     }
 
     pub(crate) fn handle(&mut self, update: &Incoming) -> Result<()> {
+        // Stopped from elsewhere since the tick began: what waited goes first,
+        // so this does not wait behind it and go with it.
+        if let Some(key) = self.waiting_at(&update.destination) {
+            self.end_waiting(&key)?;
+        }
         // Input to a chat whose marked send is being transcribed or whose
         // previous send is still confirming waits behind it.
         if self.hold_behind_spoken(update)? || self.hold_behind_sending(update)? {
@@ -350,7 +360,11 @@ impl Router {
         } else {
             None
         };
-        let master = self.master(agents).map(|agent| agent.id.clone());
+        let master = self.master(agents).cloned();
+        if let Some(master) = &master {
+            self.last_master = Some(master.conversation_key.clone());
+        }
+        let master = master.map(|agent| agent.id);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
         self.answered_approvals

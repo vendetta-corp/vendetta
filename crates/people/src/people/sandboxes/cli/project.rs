@@ -277,7 +277,7 @@ pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Resul
             let context = Sandboxes::load(config)?;
             use vendetta_protocol::rpc::people as wire;
             let sandboxes = wire::SandboxList {
-                sandboxes: status_entries(&context, None)?
+                sandboxes: status_entries(&context, None, false)?
                     .into_iter()
                     .map(|entry| wire::SandboxEntry {
                         name: entry["name"].as_str().unwrap_or_default().to_owned(),

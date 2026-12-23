@@ -25,6 +25,7 @@ use vendetta_provision::vm_settings::{VmSettings, bytes};
 use vendetta_provision::{
     Argv, Call, Container, ImageInfo, Provisioner, Ran, Request, Spec, Stats, Status, Terminal,
     Volume, bounded,
+    ended::Ended,
     host::{HostCall, HostInfo, HostRequest, HostSpec, NOT_SUPPORTED},
     oci::{Runtime, image_uid},
 };
@@ -162,12 +163,17 @@ impl Vms {
         Ok(argv)
     }
 
-    /// Runs `args` in its VM, its output read.
+    /// Runs `args` in its VM, its output read. A VM that did not run it to
+    /// its end is an error.
     fn exec_captured(&self, args: &exec::Args, deadline: Duration) -> Result<Ran> {
-        let argv = self.exec_argv(args)?;
+        let ended = Ended::new();
+        let argv = self.exec_argv(&exec::Args {
+            command: ended.wrap(&args.command),
+            ..args.clone()
+        })?;
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]);
-        bounded(command, deadline)
+        ended.read(bounded(command, deadline)?)
     }
 
     /// Waits for `name`'s guest agent to run a command.
@@ -183,10 +189,15 @@ impl Vms {
             }
             std::thread::sleep(Duration::from_millis(250));
         }
+        // Said here: the log goes with a VM whose making failed.
+        let console = self.layout.disks(name).join("console.log");
+        let said = std::fs::read(&console).unwrap_or_default();
+        let said = String::from_utf8_lossy(&said);
         bail!(
-            "{name} started, but its guest agent did not answer in time ({}); its console: {}",
+            "{name} started, but its guest agent did not answer in time ({}); its console, {}, ends: {}",
             last.lines().last().unwrap_or("no answer"),
-            self.layout.disks(name).join("console.log").display()
+            console.display(),
+            said.trim_end().lines().last().unwrap_or("nothing")
         )
     }
 
@@ -328,7 +339,7 @@ impl Vms {
         virsh.destroy(name, self.left())?;
         virsh.undefine(name, self.left())?;
         net::remove(name)?;
-        if self.layout.disks(name).exists() {
+        if self.layout.disks(name).try_exists()? {
             disk::remove(&self.layout, name)?;
         }
         Ok(())
@@ -346,7 +357,7 @@ impl Vms {
         let virsh = self.virsh()?;
         valid_name(name)?;
         ensure!(
-            virsh.state(name, self.left())?.is_none() && !self.layout.disks(name).exists(),
+            virsh.state(name, self.left())?.is_none() && !self.layout.disks(name).try_exists()?,
             "{name} already exists"
         );
         let made = (|| -> Result<()> {
@@ -754,6 +765,9 @@ impl Backend for Vms {
     }
     fn stats(&self, running: &[String], sized: &[String]) -> Result<BTreeMap<String, Stats>> {
         Vms::stats(self, running, sized)
+    }
+    fn prepare(&self, image: &str) -> Result<()> {
+        self.base(image).map(drop)
     }
     fn create(&self, spec: Spec) -> Result<()> {
         self.create_sandbox(spec)

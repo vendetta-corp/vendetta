@@ -429,7 +429,11 @@ as it is. Unknown keys are refused, as is a `config` key the core reads.
 List preferences only. Never shareable, whatever it lists: `command` and the core's keys,
 any key whose name holds `path`, `file`, `dir`, `device`, `monitor`, or `socket`,
 `executable`, `binary`, and `vault`; such a manifest is refused. A credential is shared only
-as a `pass://` reference. A worker keeps the shared keys of a plugin installed there.
+as a `pass://` reference. A worker keeps the shared keys of a plugin installed there, and
+checks no value: Vendetta doesn't know your plugin's rules. A Rust plugin that reads its table
+with `vendetta_plugin_rt::checked_table`, giving it those rules, runs without a shared value
+they refuse and logs it. Any other should fall back to its default for a value it can't take,
+since one shared value reaches every worker.
 
 `examples/plugins/alert-log` is a small one: the plugin of
 [Write one](#write-one) with its manifest.
@@ -464,7 +468,9 @@ add an entry to
 - Mark each setting a coordinator may share `#[schemars(extend("x-shared" = true))]`:
   preferences, never what names this host's programs, files, devices, or sockets (the
   never-list above fails its `settings_schema_is_current`). `python3 tests/config_docs.py --write`
-  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`.
+  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`. Read the table with
+  the plugin's own rules in the loader (`checked_table`, `load_config`'s `check`, or the chat
+  router's `validate`), so a shared value that breaks one is left out instead of stopping it.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
@@ -634,13 +640,14 @@ goes to the caller's. Nothing is retried.
 | `describe` | | `{os, arch, no_binds?, vm?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}` |
 | `containers` | `names` | `{NAME: {status, image, labels, lost}}` for those that exist; `status` is `running`, `stopped`, or `busy`; `lost` is true when the runtime says running but this host proved its process gone, `status` then `stopped` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
-| `create` | `spec` | `null`: makes and starts the container `spec` describes |
+| `prepare` | `image`, `name` | `null`: makes what `create` needs besides the container, such as a VM's base disk, and fails when there is no room for the container `name`, counting an earlier one's as free. The core calls it before it takes that one down |
+| `create` | `spec` | `null`: makes and starts the container `spec` describes. What a failed one leaves, the core removes |
 | `start`, `stop` | `name` | `null` |
 | `remove` | `name`, `force` | `null` |
 | `volume_create` | `name`, `labels` | `null` |
-| `volume` | `name` | `{labels}`, or `null` when there is none |
+| `volume` | `name` | `{labels}`, or `null` only when the runtime says there is none |
 | `volume_remove` | `name` | `null` |
-| `image` | `reference` | `{id}`, or `null` when there is none |
+| `image` | `reference` | `{id}`, or `null` only when the runtime says there is none |
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
 | `image_tag` | `source`, `target` | `null` |
 | `image_remove` | `reference` | `null`; refused while a container uses it |
@@ -653,6 +660,13 @@ goes to the caller's. Nothing is retried.
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
 | `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
 | `endpoint` | | `{socket}`: the runtime's Engine API socket on this host, or `null` |
+
+`exec` and `run_once` answer a `code` only for a command that ran to its end: its own.
+When the runtime could not run it (no such container, one that is stopped, a lost
+connection), the answer is an `error`, whatever its CLI exited with, since the core acts
+on what the command said. The shipped provisioners run the command through a shell that
+writes a mark and the code as the last line on stderr, and take an answer without the
+mark for a failure (`vendetta_provision::ended`).
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`

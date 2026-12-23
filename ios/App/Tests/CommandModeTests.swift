@@ -116,13 +116,16 @@ extension AppModelTests {
         let command = try XCTUnwrap(model.command)
         let listening = await wait { input.listening }
         XCTAssertTrue(listening)
+        // The microphone opens before the server has heard of the line.
+        let told = await wait { !MockSocket.commandFrames.isEmpty }
+        XCTAssertTrue(told)
         let seen = await wait { command.shownCard == nil || !command.inSight.isEmpty }
         XCTAssertTrue(seen)
         return (model, command, input)
     }
 
-    private func endCommand(_ model: AppModel) {
-        model.leaveCommand()
+    private func endCommand(_ model: AppModel) async {
+        await endLine(model)
         CommandMode.cancelSeconds = 3
         CommandMode.speechLag = WordTurn.lead
         MockSocket.approvalDecisions["deploy"] = nil
@@ -159,9 +162,8 @@ extension AppModelTests {
         XCTAssertTrue(closed)
         XCTAssertEqual(MockSocket.commandFrames.last, ["type": "command", "on": true])
         // End: off, and the line is gone.
-        endCommand(model)
-        let off = await wait { MockSocket.commandFrames.last == ["type": "command", "on": false] }
-        XCTAssertTrue(off)
+        await endCommand(model)
+        XCTAssertEqual(MockSocket.commandFrames.last, ["type": "command", "on": false])
         XCTAssertNil(model.command)
     }
 
@@ -196,7 +198,7 @@ extension AppModelTests {
         XCTAssertTrue(allowed)
         let gone = await wait { !command.cards.contains { $0.kind == .approval } }
         XCTAssertTrue(gone)
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// One that can't be seen, under an agent's chat or with the phone locked, comes to the screen to be read first.
@@ -219,7 +221,7 @@ extension AppModelTests {
             await readThrough(model, command, input)
         }
         XCTAssertNil(MockSocket.approvalDecisions["deploy"])
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// Words begun before it came to the screen are not for it.
@@ -237,7 +239,7 @@ extension AppModelTests {
         await readThrough(model, command, input)
         input.say("allow")
         XCTAssertNotNil(command.pending)
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// Nor are words the phone noticed only once it stood there: they began before.
@@ -255,7 +257,7 @@ extension AppModelTests {
         try await Task.sleep(nanoseconds: 1_000_000_000)
         input.say("allow")
         XCTAssertNotNil(command.pending)
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// Words Vendetta makes out after the owner spoke again are for what stood there as they were said.
@@ -284,7 +286,7 @@ extension AppModelTests {
         let unread = await wait { command.voice.read.last?.hasPrefix("unread-") == true }
         XCTAssertTrue(unread)
         XCTAssertNil(command.pending)
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// Said while Vendetta still makes out the turn before, a turn goes right after it, once; one the owner went on
@@ -319,7 +321,7 @@ extension AppModelTests {
         XCTAssertEqual(mine().suffix(2).map(\.kind), [.text, .voice])
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(mine().count, before + 2)
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// In its own chat, one that has just come to stand, or is under a sheet, comes to the screen to be read first.
@@ -348,7 +350,7 @@ extension AppModelTests {
             await readThrough(model, command, input)
         }
         XCTAssertNil(MockSocket.approvalDecisions["deploy"])
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// An approval's card shows its call; one that is not whole has no Allow, on the screen or by voice.
@@ -368,7 +370,7 @@ extension AppModelTests {
         input.say("deny")
         XCTAssertEqual(command.pending?.allow, false)
         XCTAssertNil(MockSocket.approvalDecisions["deploy"])
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// An edit's lines are on its card, so it is allowed there.
@@ -382,7 +384,7 @@ extension AppModelTests {
         XCTAssertNotNil(card.allow)
         XCTAssertEqual(card.sayHint(alone: true), "Say allow or deny.")
         XCTAssertEqual(card.sayHint(alone: false), "Say allow or deny with its name.")
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// No word tells one agent's approvals apart: each is answered on its card, and named with its subagent there.
@@ -395,7 +397,7 @@ extension AppModelTests {
         XCTAssertTrue(cards.allSatisfy { $0.beside && $0.sayHint(alone: false) == nil })
         let links = try XCTUnwrap(cards.first { $0.call?.agent == "Link check" })
         XCTAssertEqual(links.who, "subagent “Link check” of \(links.title)")
-        endCommand(model)
+        await endCommand(model)
     }
 
     func testAllowWithSeveralApprovalsSaysWhichAndAnswersNone() async throws {
@@ -421,7 +423,7 @@ extension AppModelTests {
         input.say("deny cart totals")
         XCTAssertEqual(command.pending?.card.topic, "t-thinking")
         XCTAssertEqual(command.pending?.allow, false)
-        endCommand(model)
+        await endCommand(model)
     }
 
     func testCommandWordsMuteRepeatAndEndTheLine() async throws {
@@ -438,7 +440,7 @@ extension AppModelTests {
         XCTAssertTrue(sent, "sent, and overheard while the Master works")
         input.say("end")
         XCTAssertNil(model.command)
-        endCommand(model)
+        await endCommand(model)
         XCTAssertNil(model.command)
     }
 
@@ -452,7 +454,7 @@ extension AppModelTests {
         XCTAssertNil(command.pending)
         XCTAssertEqual(command.voice.read.last, "cancelled")
         XCTAssertNil(MockSocket.approvalDecisions["deploy"])
-        endCommand(model)
+        await endCommand(model)
     }
 
     func testTalkOverRepliesOffKeepsTheReadingGoing() async throws {
@@ -465,7 +467,7 @@ extension AppModelTests {
         XCTAssertFalse(input.listening, "nobody listens over the reading")
         input.say("cancel")
         XCTAssertEqual(command.pending?.reading, true, "the read-back goes on")
-        endCommand(model)
+        await endCommand(model)
     }
 
     func testTheTickPlaysWhileTheMasterThinksUntilStop() async throws {
@@ -486,7 +488,7 @@ extension AppModelTests {
         let stopped = command.ticks
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(command.ticks, stopped, "Stop ends it")
-        endCommand(model)
+        await endCommand(model)
     }
 
     func testWhileMutedOnlyUnmuteSaidAloudIsHeardAndNothingIsSent() async throws {
@@ -501,7 +503,7 @@ extension AppModelTests {
         XCTAssertTrue(again)
         input.say("unmute")
         XCTAssertNotEqual(command.voice.phase, .muted)
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// The Master names an agent whose chat comes a moment later: its row shows once the chat does.
@@ -519,7 +521,7 @@ extension AppModelTests {
         let row = await wait { command.reply?.rows.map(\.topic) == ["t-later"] }
         XCTAssertTrue(row)
         XCTAssertEqual(command.reply?.text, "Started one more.")
-        endCommand(model)
+        await endCommand(model)
     }
 
     /// The Master acts on the chat on screen, never its session's copy elsewhere.
@@ -540,7 +542,7 @@ extension AppModelTests {
             XCTAssertTrue(sent)
             XCTAssertEqual(MockSocket.commandFrames.last?["looking_at"].string, String(repeating: key, count: 32))
         }
-        endCommand(model)
+        await endCommand(model)
     }
 
     func testACardsAgentOpensByItsChatsOwnConversationHash() async throws {
@@ -554,6 +556,6 @@ extension AppModelTests {
         XCTAssertTrue(sent)
         XCTAssertEqual(MockSocket.commandFrames.last, ["type": "command", "on": true, "looking_at": .string(hash)])
         XCTAssertEqual(command.lookingAt?.topic, "t-approval")
-        endCommand(model)
+        await endCommand(model)
     }
 }

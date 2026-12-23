@@ -977,7 +977,7 @@ final class AppModelTests: XCTestCase {
             window.isHidden = true
         }
         MockSocket.commandFrames = []
-        let asks: [(AppModel) -> Void] = [{ $0.openVoice(topic: nil) }, { $0.openCommand(input: FakeWordInput()) }]
+        let asks: [(AppModel) -> Void] = [{ $0.openVoice(topic: nil, input: FakeVoiceInput()) }, { $0.openCommand(input: FakeWordInput()) }]
         for (index, ask) in asks.enumerated() {
             for inTime in [true, false] {
                 AppModel.pushWaitLimit = inTime ? limit : 400_000_000
@@ -1027,7 +1027,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.voiceMode)
         model.enterCommand(input: FakeWordInput())
         XCTAssertNotNil(model.command)
-        model.openVoice(topic: nil)
+        model.openVoice(topic: nil, input: FakeVoiceInput())
         XCTAssertNotNil(model.asked)
         XCTAssertNil(model.command)
         await endLine(model)
@@ -1041,7 +1041,7 @@ final class AppModelTests: XCTestCase {
         defer { AppModel.pushWaitLimit = limit }
         for shown in [true, false] {
             let model = model()
-            model.openVoice(topic: nil)
+            model.openVoice(topic: nil, input: FakeVoiceInput())
             if !shown { model.setForeground(false) }
             let over = await wait { model.asked == nil }
             XCTAssertTrue(over)
@@ -1056,7 +1056,7 @@ final class AppModelTests: XCTestCase {
     /// asked for again.
     func testWhatTheOwnerStartsThemselvesReplacesAWaitingLink() async throws {
         let model = model()
-        for own in [{ model.startVoiceMode(topic: "t-coach") }, { model.endVoiceMode() }] {
+        for own in [{ model.startVoiceMode(topic: "t-coach", input: FakeVoiceInput()) }, { model.endVoiceMode() }] {
             model.openCommand(input: FakeWordInput())
             XCTAssertNotNil(model.asked)
             own()
@@ -1089,7 +1089,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// Ends the line, and hears the server told, so its frame is no part of the next test.
-    private func endLine(_ model: AppModel) async {
+    func endLine(_ model: AppModel) async {
         model.leaveCommand()
         let told = await wait { MockSocket.commandFrames.last?["on"] == false }
         XCTAssertTrue(told)
@@ -1120,6 +1120,22 @@ final class AppModelTests: XCTestCase {
             let opened = await wait { model.current == .topic("t-coach") }
             XCTAssertTrue(opened, "\(wide)")
         }
+    }
+
+    /// The mock's own answers cost no kit calls after the first, however late they come to a test that counts them.
+    func testTheMockAsksTheKitOnceForWhatItRepeats() {
+        let socket = MockSocket()
+        KitCalls.counting = true
+        defer { KitCalls.counting = false }
+        // The counter counts.
+        let start = KitCalls.count
+        _ = MockSocket.hash("never asked before \(UUID())")
+        XCTAssertGreaterThan(KitCalls.count, start)
+        let first = socket.contributions()
+        let asked = KitCalls.count
+        XCTAssertEqual(socket.contributions(), first)
+        _ = socket.overview()
+        XCTAssertEqual(KitCalls.count, asked, KitCalls.since(asked))
     }
 
     /// The list's rows, a team's members beneath their manager, a stopping

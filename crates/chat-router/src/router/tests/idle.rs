@@ -517,7 +517,7 @@ fn idle_timeout_held_prompt_never_retargets_a_replaced_process() {
     assert!(harness.lock().sent.iter().any(|part| {
         part["text"]
             .as_str()
-            .is_some_and(|text| text.contains("held prompts were not submitted"))
+            .is_some_and(|text| text.contains("another now runs its conversation"))
     }));
 }
 

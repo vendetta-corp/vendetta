@@ -27,7 +27,10 @@ These rules are the owner's: change them only when asked.
 - A sync drops `local:` records no worker has a checkout of, unless trust, a binding, or a schedule names them.
 - Shared settings: the sync writes `shared.toml` whole, only when it changed, and never writes
   `config.toml`. Every load checks the layer against `config.toml` as it is then; a setting that no
-  longer loads is left out and logged. An invalid `coordinator.toml` keeps the last settings.
+  longer loads is left out and logged. A plugin's own rules are checked by the plugin alone, on
+  every load, through the same loader that starts it (`protocol_rt::config::read_plugin`): the
+  worker holds no copy of them. The worker's own mistake is never logged as a shared setting's,
+  and a shared key gives way to the worker's own on the same combination. An invalid `coordinator.toml` keeps the last settings.
 - A plugin's shareable keys: the shipped table (`plugin_shared_keys.rs`, generated from
   `x-shared`), else the installed manifest's `shared`, else host-only. The coordinator, which
   installs none, takes any key but the never-list's. A plugin table only the shared layer gives,

@@ -60,7 +60,10 @@ fn owned_router(has_master: bool) -> (PathBuf, Router) {
     )
     .unwrap();
     let loaded =
-        vendetta_chat_router::plugin::load::<serde::de::IgnoredAny>(None, crate::PLUGIN).unwrap();
+        vendetta_chat_router::plugin::load(None, crate::PLUGIN, |_: &serde::de::IgnoredAny, _| {
+            Ok(())
+        })
+        .unwrap();
     let backend = owned_backend();
     // Voice notes go to the owned worker's loopback transcription service,
     // when the smoke configures one.

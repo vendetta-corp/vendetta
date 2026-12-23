@@ -89,7 +89,8 @@ class Remote:
                    'XDG_RUNTIME_DIR': str(storage / 'xdg'), 'PATH': f'{shims}:{os.environ["PATH"]}'}
         else:
             root.mkdir(parents=True, exist_ok=True)
-        self.env = env
+        # sshd starts a shell with an environment of its own: the reaper finds what runs there by its mark.
+        self.env = {**env, reaper.OWNER: os.environ[reaper.OWNER]}
         exports = ''.join(f'export {key}={value}\n' for key, value in self.env.items())
         wrapper = root / 'remote-shell'
         # An image load's stream is counted on its way in: what crossed SSH.
@@ -127,8 +128,10 @@ ForceCommand {wrapper}
   UserKnownHostsFile {root / "known_hosts"}
   GlobalKnownHostsFile /dev/null
 ''')
-        self.process = subprocess.Popen([SSHD, '-D', '-e', '-f', str(root / 'sshd_config')],
-                                        stdout=subprocess.DEVNULL, stderr=open(root / 'sshd.log', 'w'))
+        # Its title overwrites its environment, mark and all, so the system ends it with this process.
+        self.process = subprocess.Popen(
+            ['setpriv', '--pdeathsig', 'KILL', SSHD, '-D', '-e', '-f', str(root / 'sshd_config')],
+            stdout=subprocess.DEVNULL, stderr=open(root / 'sshd.log', 'w'))
         wait(lambda: subprocess.run(['ssh', '-F', str(self.config), '-o', 'BatchMode=yes', 'remote', 'true'],
                                     capture_output=True).returncode == 0, 'the remote to answer over SSH', timeout=20)
 

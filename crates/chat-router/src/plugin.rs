@@ -23,15 +23,27 @@ pub struct Loaded<T> {
 }
 
 /// Reads `[plugins.NAME]` and `[master]` from the config file Vendetta uses,
-/// or `explicit`; a missing default file reads as empty.
-pub fn load<T: DeserializeOwned>(explicit: Option<PathBuf>, plugin: &str) -> Result<Loaded<T>> {
+/// or `explicit`; a missing default file reads as empty. A coordinator's shared
+/// value of the plugin's that does not parse, or that `validate` refuses, is
+/// left out and logged ([`vendetta_protocol_rt::config::read_plugin`]).
+pub fn load<T: DeserializeOwned>(
+    explicit: Option<PathBuf>,
+    plugin: &str,
+    validate: impl Fn(&T, &Master) -> Result<()>,
+) -> Result<Loaded<T>> {
     let (path, explicit) = vendetta_protocol_rt::config_path(explicit);
     if !explicit && !path.exists() {
         return parse("", plugin);
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-    let raw = vendetta_protocol_rt::config::layered_text(&path, &raw)?;
-    parse(&raw, plugin).with_context(|| format!("Parse {}", path.display()))
+    vendetta_protocol_rt::config::read_plugin(&path, &raw, plugin, |raw| {
+        let loaded =
+            parse::<T>(raw, plugin).with_context(|| format!("Parse {}", path.display()))?;
+        if let Some(settings) = &loaded.settings {
+            validate(settings, &loaded.master)?;
+        }
+        Ok(loaded)
+    })
 }
 
 /// Reads `[plugins.NAME]` and `[master]` from a config file's text; every
@@ -124,11 +136,10 @@ pub fn run<T: DeserializeOwned>(
     apps: fn(&T) -> Option<service::Apps>,
     start: fn(T, Master, &Serving) -> Result<Runtime>,
 ) -> Result<()> {
-    let loaded = load::<T>(config, plugin)?;
+    let loaded = load(config, plugin, validate)?;
     let settings = loaded
         .settings
         .with_context(|| format!("Configure [plugins.{plugin}] before starting it"))?;
-    validate(&settings, &loaded.master)?;
     serve(plugin, apps(&settings), |serving| {
         start(settings, loaded.master, serving).map(Some)
     })
