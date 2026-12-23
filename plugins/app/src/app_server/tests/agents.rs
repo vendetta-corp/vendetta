@@ -152,6 +152,8 @@ fn a_command_held_for_its_sandbox_holds_up_no_other_request() {
                     "keep_agents" => json!({"agents": params["agents"], "kept": true}),
                     "delete_agent" => json!({"agent": params["agent"], "deleted": true}),
                     "agent_commands" => json!({"live": true, "commands": []}),
+                    "set_agent_choice" => json!({"id": "a1", "changed": true, "queued": false,
+                        "model": null, "effort": "low", "saved": true}),
                     _ => json!({}),
                 }))
             }
