@@ -42,16 +42,21 @@ pub(super) const METHODS: &[Method] = &[
 
 fn process_replaced(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ProcessReplaced = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(Replaced {
-        replaced: replaced_process_exited(&args.previous, &args.current),
-    })?)
+    let replaced = replaced_process_exited(&args.previous, &args.current);
+    if replaced {
+        agents_launched();
+    }
+    Ok(serde_json::to_value(Replaced { replaced })?)
 }
 
 /// Whether an exact process is proven gone, for a chat whose agent
 /// and history are: never inferred from its absence from listings.
-fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+fn process_gone(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ProcessGone = serde_json::from_value(arguments)?;
     let (gone, project_removed) = super::process_gone(&args.process_key)?;
+    if gone {
+        control.proven_gone(&args.process_key);
+    }
     Ok(serde_json::to_value(Gone {
         gone,
         project_removed,
@@ -746,7 +751,14 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
     loop {
         // A stopping worker answers no wait: it would hold the stop.
         crate::control::server::ensure_serving()?;
-        let (pane, agent) = match control.resolve(&args.id) {
+        // On the worker's newest scan, which any change of a status makes
+        // stale, with the process itself checked each time: a scan of its
+        // own five times a second cost a third of a core for each wait.
+        let found = match control.still(&args.id) {
+            Ok(()) => control.resolve_recent(&args.id),
+            Err(_) => control.resolve(&args.id),
+        };
+        let (pane, agent) = match found {
             Ok(value) => value,
             Err(error) => {
                 return Ok(serde_json::to_value(Waited {

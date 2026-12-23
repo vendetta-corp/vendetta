@@ -78,7 +78,7 @@ fn fleet_resources(control: &mut Control, name: &str, arguments: Value) -> Resul
             Some(WorkerResources {
                 id,
                 name,
-                result: Some(serde_json::from_value(result).ok()?),
+                result: Some(serde::Deserialize::deserialize(&*result).ok()?),
                 unreachable: false,
             })
         })

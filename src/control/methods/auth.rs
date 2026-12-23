@@ -620,7 +620,7 @@ impl Control {
         // A sandbox's agent is in the merged listing; one of this host's is
         // found without the rest of it.
         let merged = vendetta_protocol::sandbox_identity(key).is_some();
-        let mut look = |control: &mut Self| {
+        let look = |control: &mut Self| {
             if !merged {
                 return control.host_agent(find).ok()?;
             }

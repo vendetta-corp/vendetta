@@ -1596,7 +1596,7 @@ mod tests {
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {
         let args = json!({"limit": 5});
         let answer: Listed = (
-            vec![("w".into(), "mac".into(), json!({"entries": []}))],
+            vec![("w".into(), "mac".into(), json!({"entries": []}).into())],
             Vec::new(),
         );
         let Some((key, Err(generation))) = kept("list_history", &args) else {

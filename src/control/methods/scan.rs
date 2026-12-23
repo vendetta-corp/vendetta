@@ -135,32 +135,54 @@ pub(super) fn is_read_method(name: &str) -> bool {
             name,
             "agent_commands"
                 | "agent_in_window"
+                | "agent_location"
+                | "agent_order"
+                | "agent_place"
+                | "agent_plan"
                 | "app_snapshot"
                 | "auto_delete_plan"
                 | "caller_identity"
                 | "check_links"
                 | "check_project_file"
                 | "coordinator_status"
+                | "credential_list"
                 | "deletions_list"
                 | "expose_targets"
                 | "fleet_resources"
                 | "harness_logo"
                 | "harnesses"
+                | "host_list"
+                | "host_options"
                 | "launch_options"
+                | "list_releases"
+                | "list_schedules"
                 | "list_tmux_sessions"
                 | "list_workers"
+                | "master_location"
+                | "mcp_list"
                 | "notifications"
+                | "owner_agents"
                 | "picture_targets"
                 | "pins"
+                | "plugin_installs"
+                | "prepare_agent_messages"
                 | "preview_schedule"
                 | "process_gone"
                 | "process_replaced"
                 | "project_files"
                 | "prompts"
                 | "read_agent"
+                | "read_agent_file"
+                | "read_agent_file_image"
+                | "read_final"
+                | "resources_snapshot"
+                | "rollout_status"
                 | "sandbox_projects"
+                | "sandbox_runtimes"
                 | "sandbox_stats"
+                | "schedule_history"
                 | "schedule_snapshot"
+                | "scheduler_status"
                 | "screen"
                 | "service_call"
                 | "admin_service_call"
@@ -169,12 +191,18 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "service_take"
                 | "services"
                 | "shares_with_me"
+                | "skill_list"
                 | "team"
                 | "tools_targets"
                 | "ui_contributions"
                 | "ui_page"
                 | "ui_set_page"
+                | "wait_for_agent"
+                | "window_viewports"
+                | "worker_memory"
                 | "worker_status"
+                | "workflow_effective"
+                | "workflows"
         )
 }
 
@@ -226,8 +254,6 @@ pub(super) const CHANGES_AGENTS: &[&str] = &[
     "start_master",
     "confirm_master_start",
     "open_project",
-    "process_gone",
-    "process_replaced",
 ];
 
 /// The reads a connection serves on a recent scan ([`Control::read`]):
@@ -700,6 +726,23 @@ impl Control {
         self.recent
             .clone()
             .filter(|scan| self.usable_scan(scan, age))
+    }
+
+    /// The agent of `process_key` was told gone: a scan that still lists it is
+    /// stale. Its chat asks again every few seconds, so any other scan stands.
+    pub(super) fn proven_gone(&self, process_key: &str) {
+        let Some((_, _, pid, start)) = process_identity(process_key) else {
+            return;
+        };
+        let newest = self.shared.as_ref().and_then(SharedScan::latest);
+        let lists = |scan: &Arc<Scan>| {
+            scan.pid_info
+                .get(&pid)
+                .is_some_and(|(listed, _)| listed == start)
+        };
+        if newest.iter().chain(&self.recent).any(lists) {
+            agents_launched();
+        }
     }
 
     /// That the processes a read reached are still the agent's: its own and

@@ -229,6 +229,25 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_proven_gone_makes_only_a_scan_that_lists_it_stale() {
+        let (_dir, open) = connections();
+        on_scan(&open);
+        let scanned = counted(Count::Scanned);
+        let gone = vendetta_protocol::process_key(
+            vendetta_ui_common::process::boot_id(),
+            "claude",
+            std::process::id(),
+            "1",
+        );
+        let answer = open()
+            .call("process_gone", json!({"process_key": gone}))
+            .unwrap();
+        assert_eq!(answer["gone"], true);
+        on_scan(&open);
+        assert_eq!(counted(Count::Scanned), scanned);
+    }
+
+    #[test]
     fn connections_that_ask_together_share_one_build() {
         let (_dir, open) = connections();
         let (listings, builds) = (Built::<usize>::new(), AtomicUsize::new(0));

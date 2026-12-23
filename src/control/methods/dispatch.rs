@@ -3,7 +3,7 @@
 use super::{
     Arc, CalledBy, Context, Control, HISTORY_REPLY, HistoryInputs, HistoryReply, METHODS, Result,
     agents_launched, bump_state_generation, is_read_method, mark_pictures, recent_read,
-    scan::CHANGES_AGENTS, state_generation,
+    scan::CHANGES_AGENTS,
 };
 use serde_json::{Value, json};
 

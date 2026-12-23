@@ -25,6 +25,8 @@ fn waits_end_on_a_state_a_change_or_their_timeout() {
     let agent = world.spawn(&world.project("work"), "waits");
     let id = id_of(&world, &agent);
     world.status(&agent, json!({"state": "idle"}));
+    let scanned = || crate::control::load::counted(crate::control::load::Count::Scanned);
+    let before = scanned();
     let began = Instant::now();
     let result = world
         .call(
@@ -32,6 +34,8 @@ fn waits_end_on_a_state_a_change_or_their_timeout() {
             json!({"id": id, "state": "running", "timeout_seconds": 1}),
         )
         .unwrap();
+    // A wait looks several times a second, on a scan of now and then.
+    assert!(scanned() - before <= 2, "{} scans", scanned() - before);
     assert_eq!(result["timed_out"], true, "{result}");
     assert_eq!(result["changed"], false, "{result}");
     assert_eq!(result["agent"]["state"], "idle", "{result}");
