@@ -29,6 +29,4 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 tmux fixtures give each project its own `git init` folder and start other sessions outside every repository: a session in this checkout would join its record.
