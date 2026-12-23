@@ -672,6 +672,26 @@ fn uncertain_voice_echo_never_resubmits_or_persists_the_transcript() {
     assert_eq!(harness.lock().transcriptions, 1);
 }
 
+/// As for a typed message: nothing went, so nothing is called uncertain.
+#[test]
+fn a_voice_note_whose_agent_cannot_be_checked_says_nothing_was_sent() {
+    let (_directory, harness, mut router) = voice_fixture("idle", "hello");
+    router.state.topics[0].cursor = None;
+    harness.lock().fail_messages = true;
+    queue_voice(&router, &harness, 1);
+    let _ = tick_voice(&mut router);
+    assert!(mutations(&harness).is_empty());
+    let said = sent_texts(&harness);
+    let told = said
+        .iter()
+        .filter(|text| text.starts_with("Nothing was sent: "));
+    assert_eq!(told.count(), 1, "{said:?}");
+    assert!(
+        !said.iter().any(|text| text.contains("uncertain")),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn unconfirmed_voice_input_keeps_no_audio_or_text_and_is_never_replayed() {
     let (directory, harness, mut router) = voice_fixture("idle", "private transcript sentinel");

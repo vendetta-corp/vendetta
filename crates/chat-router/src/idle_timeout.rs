@@ -987,11 +987,11 @@ impl Router {
                     delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
                 }
             }
-            // Sent but unconfirmed: marked on its message, never resent, and
-            // the held prompts after it still go.
+            // Refused before it was sent, or sent but unconfirmed: marked on its
+            // message, never resent, and the held prompts after it still go.
             if let Err(error) = &result {
                 self.active()?;
-                if self.release_unconfirmed(&update, error)? {
+                if self.release_known(&update, error)? {
                     result = Ok(());
                 }
             }

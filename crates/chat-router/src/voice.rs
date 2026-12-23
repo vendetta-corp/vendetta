@@ -320,8 +320,8 @@ impl Router {
         Ok(())
     }
 
-    /// A settled send is refused as handle_input would: a deleted chat or one
-    /// with an uncertain notice gets its outcome and no notice.
+    /// A settled send is refused as handle_input would: a deleted chat gets its
+    /// outcome and no notice.
     #[track_caller]
     pub(super) fn refuse_settled(
         &mut self,
@@ -621,13 +621,14 @@ impl Router {
             Err(error) => {
                 delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
                 self.active()?;
-                if sandboxes::refused(&error).is_some() {
-                    self.release_refused(update, &error)?;
+                let deleted = self.state.topics.iter().any(|topic| {
+                    topic.deleted && topic.destination.as_ref() == Some(&update.destination)
+                });
+                let told = !deleted || sandboxes::refused(&error).is_some();
+                if told && self.release_known(update, &error)? {
                     None
                 } else {
-                    if !self.state.topics.iter().any(|topic| {
-                        topic.deleted && topic.destination.as_ref() == Some(&update.destination)
-                    }) {
+                    if !deleted {
                         let _ = self.insist(&update.destination, "This message could not be completed and will not be replayed. If its input was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying.");
                     }
                     Some(error)

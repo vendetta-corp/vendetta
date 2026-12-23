@@ -355,9 +355,8 @@ impl Router {
                 }
             };
             let dropped = self.drop_waiting(&key)?;
-            // Archived before anything is said: a notice left uncertain holds
-            // the topic back. What it could not do now keeps no notice from the
-            // chat: every tick archives it again, and says what is in its way.
+            // What this could not do now keeps no notice from the chat: every
+            // tick archives it again, and says what is in its way.
             let said = stopping.unwrap_or_else(|| {
                 let _ = self.archive(index);
                 format!("Agent exit confirmed. {}", self.preserved(index))

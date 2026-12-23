@@ -27,13 +27,13 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `unconfirmed` | Sent, but its delivery could not be confirmed: marked, never resent. |
 | `handler_failed` | — |
 | `reaction_failed` | — |
+| `notice_unconfirmed` | A message of Vendetta's own to this chat could not be confirmed: not repeated, unless it asks something of you. |
 
 ## Reasons
 
 | Code | Meaning |
 | --- | --- |
 | `deleted` | The chat was deleted. |
-| `notice_pending` | An earlier notice to this chat is still uncertain. |
 | `mixed_voice` | Voice with text, photos, or a question answer. |
 | `mixed_command` | A slash command with media or a reply. |
 | `invalid_command` | — |

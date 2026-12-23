@@ -410,7 +410,7 @@ pub struct Router {
     answered_approvals: HashSet<String>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
-    /// When each uncertain fence or notice intent was first seen.
+    /// When each uncertain fence was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
     secrets: secrets::Secrets,

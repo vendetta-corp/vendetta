@@ -444,10 +444,16 @@ impl Router {
                 .unwrap_or(false),
             None => false,
         };
-        let drop = if cancels {
+        // No stop ends an agent that is known to ask.
+        let ends = !agent.question_pending && agent.state != AgentState::Approval;
+        let drop = if cancels && ends {
             "Cancel on a message drops it; /stop drops all that waits and ends the agent"
-        } else if self.transport.capabilities().owner_chat {
+        } else if cancels {
+            "Cancel on a message drops it; /stop drops all that waits"
+        } else if self.transport.capabilities().owner_chat && ends {
             "/stop drops what waits and ends the agent"
+        } else if self.transport.capabilities().owner_chat {
+            "/stop drops what waits"
         } else {
             "/stop, once the agent is idle, drops what waits"
         };

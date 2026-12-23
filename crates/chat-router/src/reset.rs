@@ -488,7 +488,9 @@ impl Router {
         if self.personal_destination(&destination) {
             self.notice_parts(&destination, &[])?;
         }
-        let message_id = self.delivery()?.send_tracked(&destination, &parts[0])?;
+        let Some(message_id) = self.say_tracked(&destination, 0, &parts[0])? else {
+            return self.insist(&destination, "Nothing was deleted: the question whether to delete may not have arrived. Send /delete again.");
+        };
         self.delete_confirmations.insert(
             key.clone(),
             DeleteConfirmation {

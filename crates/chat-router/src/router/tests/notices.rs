@@ -324,3 +324,16 @@ fn an_unconfirmed_secret_card_is_shown_again_and_its_lost_copy_answers_it() {
     assert_eq!(harness.lock().secret_decisions.len(), 1);
     assert_eq!(harness.lock().secret_decisions[0]["allow"], false);
 }
+
+#[test]
+fn an_unconfirmed_question_whether_to_delete_deletes_nothing_and_says_so() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    lose_next(&harness);
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    assert!(lost(&harness)["reply_markup"].is_object());
+    assert_eq!(said(&harness, "Nothing was deleted").len(), 1);
+    assert!(router.delete_confirmations.is_empty());
+    assert!(!router.state.topics[0].deleted);
+}
