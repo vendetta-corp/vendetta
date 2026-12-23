@@ -1367,6 +1367,26 @@ test('unknown slash text is rejected before dispatch; a failed run is uncertain'
   assert.equal(bridge.pending, null);
 });
 
+// #455: the helper gives up on a command `left_ms` after it hands it over, however long Claude takes to list its
+// commands. One still running is accepted before that, and never past 4.5 s.
+test('a command that outlasts the helper\'s wait is accepted before the helper gives up on it', { timeout: 4000 }, async () => {
+  for (const [left_ms, limit] of [[8000, 4500], [6000, 4000], [4000, 2000], [1500, 0], [undefined, 4500]]) {
+    const { bridge, $, calls } = fixture();
+    const list = deferred(), waits = [];
+    $.clock = { after: (ms, elapse) => { waits.push({ ms, elapse }); return { cancel() {} }; } };
+    $.command = { list: () => list.promise, run: () => new Promise(() => {}) };
+    const sent = bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: '/compact', require_idle: false, left_ms }, bridge.socket);
+    await settle();
+    assert.deepEqual(waits.map(({ ms }) => ms), [limit]);
+    waits[0].elapse();
+    await settle();
+    assert.deepEqual(calls.filter(c => c.url.endsWith('/settle')), [], 'settled before it ran');
+    list.resolve([{ name: 'compact' }]);
+    await sent;
+    assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'accepted');
+  }
+});
+
 // One command of Vendetta's in Claude: `beat` is a heartbeat's look, `screen.open` whether something covers the
 // prompt, `elapse` the 4.5 s after which a command still running is accepted. Sent now, or held behind a turn.
 const commanded = async (text, { busy = false, behind = false, model } = {}) => {

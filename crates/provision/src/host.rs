@@ -7,11 +7,16 @@
 use crate::{Status, Terminal};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, net::Ipv4Addr, path::PathBuf, time::Duration};
 
 /// A call a provisioner does not make, such as `save_command` on a VM
 /// runtime or `host` on a container runtime: the error's first word.
 pub const NOT_SUPPORTED: &str = "not_supported";
+
+/// Where a host's VM reaches this host's loopback, when `host_loopback` says
+/// it may: a link-local address of Vendetta's own, so it stays the same
+/// whatever network this host is on.
+pub const HOST_LOOPBACK: Ipv4Addr = Ipv4Addr::new(169, 254, 86, 1);
 
 /// What `create` hands the new host's worker to join the coordinator. The
 /// code is single use and short-lived; it goes on the host's seed disk
@@ -57,7 +62,7 @@ pub struct HostSpec {
     /// for a micro VM host, `[sandboxes] runtime = "none"`.
     pub config: String,
     pub enroll: Enroll,
-    /// The VM reaches this host's loopback at its default gateway: set only
+    /// The VM reaches this host's loopback at [`HOST_LOOPBACK`]: set only
     /// when the coordinator it joins listens there. Otherwise nothing on
     /// this host's loopback is reachable from it.
     #[serde(default)]
@@ -83,8 +88,8 @@ pub enum HostRequest {
     },
     Start {
         name: String,
-        /// Whether the VM's gateway reaches this host's loopback: set only
-        /// for a host whose coordinator listens there.
+        /// Whether the VM reaches this host's loopback at [`HOST_LOOPBACK`]:
+        /// set only for a host whose coordinator listens there.
         #[serde(default)]
         host_loopback: bool,
     },

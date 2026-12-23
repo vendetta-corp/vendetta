@@ -1,7 +1,7 @@
 # Plugin UI: the dashboard
 
 `plugins/dashboard/src/page.rs`: page `overview`, subpage `projects`, and
-`nav` `overview` (`home`, advanced mode, `badge` agents needing you). Subscribes to `agents`,
+`nav` `overview` (`home`, `badge` agents needing you). Subscribes to `agents`,
 `project_files`, `tasks`, `projects`, `pins`, `ui_calls`; reads `overview`, `teams`, `list_projects`,
 `pins` (>=300ms, 1m poll).
 
