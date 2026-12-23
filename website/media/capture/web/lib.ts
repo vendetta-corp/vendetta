@@ -340,7 +340,8 @@ export class Clip {
             a.__t = 0;
           }
           a.__t += dt;
-          try { a.currentTime = a.__t; } catch {}
+          // Past its end it finishes, so what waits on that (a card's copy that fades out) goes.
+          try { if (a.__t >= a.effect.getComputedTiming().endTime) a.finish(); else a.currentTime = a.__t; } catch {}
         }
       }
     }, dt);

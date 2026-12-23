@@ -103,7 +103,7 @@ wait 3
 state 5.5
 """, poster=1)
 
-# A real recording: the mic is held with a spoken file as the microphone (ISIM_AUDIO_INPUT).
+# The Mac Simulator has no microphone: MUX_VOICE_NOTE sends a scripted note when the button is let go.
 clip("voice-note", "dev-voice", """
 until Master
 wait 10
@@ -111,16 +111,11 @@ openurl vendetta://topic/t-checkout
 until reaches production
 wait 2
 state 3.5
-holdid record 1
-wait 2
-tapid alert-Allow
-wait 2
 holdid record 4
-# No state while it sends: the simulator's haptic ring and an unloaded play glyph are on screen then.
 until off by default, and the old one stays
 wait 5
 state 5.5
-""", env={"ISIM_AUDIO_INPUT": os.path.join(ASSETS, "voice-mara-flag.wav")}, poster=1)
+""", env={"MUX_VOICE_NOTE": "1"}, poster=1)
 clip("cue-sheet", "video-review", """
 until Teaser cut
 wait 10

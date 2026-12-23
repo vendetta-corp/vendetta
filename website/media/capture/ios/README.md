@@ -3,7 +3,7 @@
 Stills and clips of the iPhone app against the app's in-process mock showing a demo world. The
 published ones are shot on the Mac's Simulator (`mac/`), which draws the app as an iPhone does: its
 fonts, SF Symbols, keyboard, and pages. The Linux simulator (`isim`) runs the same scripts as
-rehearsals, and takes `voice-note`, which needs a microphone.
+rehearsals.
 
 ## Taking them again
 
@@ -24,7 +24,7 @@ and quantizes it under the 500 KiB a tracked file may have), and `worlds/assets`
 pull media/` in `website/`, or `make_assets.sh` where ffmpeg has `drawtext`). `tree` in a script prints the
 screen's elements.
 
-On Linux, in isim, any rehearsal and `voice-note` (from the repository's root):
+On Linux, in isim, any rehearsal (from the repository's root):
 
 ```sh
 website/media/capture/ios/worlds/make_assets.sh        # voice notes, the teaser video, photos (ffmpeg, espeak-ng, magick)

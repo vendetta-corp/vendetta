@@ -42,9 +42,9 @@ CLIPS = {
     "approval": "On iPhone, an approval card shows the migration command an agent wants to run on staging; after Allow once the card reads Allowed and the agent reports the result. Shown as a sequence of states.",
     "listen": "On iPhone, a reply is held, Listen is chosen from its menu, and the player bar reads it aloud. Shown as a sequence of states.",
     "marks-video": "On iPhone, a video opens in the marks editor: a box is drawn around the misspelt logo with a note, then an In and Out segment is marked with a second note. Shown as a sequence of states.",
-    "voice-note": "On iPhone, the microphone is held and a voice note is recorded; it appears in the chat with its waveform and length, then its transcript, and the agent replies. Shown as a sequence of states.",
+    "voice-note": "On iPhone, a voice note is sent to an agent; it appears in the chat with its waveform, length, and transcript, and the agent replies. Shown as a sequence of states.",
     "cue-sheet": "On iPhone, the marks editor lists a video's three narration lines with their times; one line's menu opens with Change, Remove, Add after, Add at play head, and Note. Shown as a sequence of states.",
-    "new-agent": "On iPhone, the new agent composer with a first message typed and chips for type, provider, model, and effort; the provider menu opens with Claude, Codex, OMP, and OpenCode. Shown as a sequence of states.",
+    "new-agent": "On iPhone, the new agent composer with a first message typed and chips for the project, the computer, Claude, the model, and the effort; the harness menu opens with Claude, Codex, OMP, and OpenCode. Shown as a sequence of states.",
     "screen-iphone": "On iPhone, the chat list while an agent is working; it turns to a question, and the list shows the question and the count of agents that need you. Shown as a sequence of states.",
 }
 
