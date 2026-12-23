@@ -27,8 +27,6 @@ pub struct Desk {
     pub reading: HashSet<No>,
     cursor: u64,
     sends: u64,
-    /// Steps are not held to anything: to make a large group soon.
-    pub quick: bool,
 }
 
 pub fn joining(no: No, name: &str) -> Joining {
@@ -94,7 +92,7 @@ impl Desk {
     /// The same before any member's state is told.
     pub fn untold(agents: &[&str], people: &[&str]) -> Self {
         let mut ids = 0;
-        let mut now = Now {
+        let now = Now {
             ms: 1_000_000,
             ids: &mut || {
                 ids += 1;
@@ -112,7 +110,7 @@ impl Desk {
                 .collect(),
             people: people.iter().map(|name| inviting(name, true)).collect(),
         };
-        let keeper = Keeper::new(new, &mut now).unwrap();
+        let keeper = Keeper::new(new, &now).unwrap();
         Self {
             disk: keeper.save(),
             keeper,
@@ -124,7 +122,6 @@ impl Desk {
             reading: HashSet::new(),
             cursor: 0,
             sends: 0,
-            quick: false,
         }
     }
 
@@ -148,23 +145,19 @@ impl Desk {
         let done = step.done.clone();
         let save = step.save.clone();
         let effects = step.commit();
-        if self.quick {
-            self.disk = save.unwrap_or(std::mem::take(&mut self.disk));
-            for effect in &effects {
-                if let Effect::Read { no, .. } = effect {
-                    self.reading.insert(*no);
-                }
-            }
-            return Ok((done, effects));
-        }
         let group = self.keeper.group();
         group.check().unwrap();
-        assert_eq!(save.is_none(), *group == before, "saved when it changed");
-        if let Some(save) = save {
-            self.disk = save;
+        let saved = save.is_some();
+        self.disk = save.unwrap_or(std::mem::take(&mut self.disk));
+        let mut again = Keeper::open(&self.disk, []).unwrap().group().clone();
+        if !saved {
+            // Nothing changed but up to where members are read.
+            assert_eq!(group.entries, before.entries);
+            for (saved, member) in again.members.iter_mut().zip(&group.members) {
+                saved.cursor.clone_from(&member.cursor);
+            }
         }
-        let again = Keeper::open(&self.disk, []).unwrap();
-        assert_eq!(again.group(), group, "read back it is the same group");
+        assert_eq!(again, *group, "read back it is the same group");
         for effect in &effects {
             match effect {
                 Effect::Start(start) => {
@@ -232,14 +225,12 @@ impl Desk {
     /// reply's record, or the prompt that carried it.
     pub fn text(&self, id: &str) -> Option<String> {
         let entry = self.keeper.group().entry(id)?;
-        if let Kind::Reply(reference) = &entry.kind {
-            return self.records.get(&reference.record_id).cloned();
+        if let Kind::Reply(record) = &entry.kind {
+            return self.records.get(&record.id).cloned();
         }
         self.texts.get(id).cloned().or_else(|| {
             let (prompt, nth) = self.keeper.group().prompts(entry).next()?;
-            asked_in(self.records.get(&prompt.record_id)?)
-                .into_iter()
-                .nth(nth)
+            asked_in(self.records.get(&prompt.id)?).into_iter().nth(nth)
         })
     }
 
@@ -358,13 +349,12 @@ impl Desk {
         self.reading.clear();
     }
 
-    /// Opens the group as if each person had asked nearly all they may.
-    pub fn spent(&mut self) {
-        let mut saved: serde_json::Value = serde_json::from_slice(&self.disk).unwrap();
-        for person in saved["group"]["people"].as_array_mut().unwrap() {
-            person["asks"] = (PERSON_ASKS - 3).into();
-        }
-        self.disk = saved.to_string().into_bytes();
+    /// Opens the group as if it had been saved as `change` leaves it.
+    pub fn changed(&mut self, change: impl FnOnce(&mut Group)) {
+        let mut group = self.keeper.group().clone();
+        change(&mut group);
+        let form = serde_json::json!({ "version": 1, "group": group });
+        self.disk = form.to_string().into_bytes();
         self.restart(true);
     }
 

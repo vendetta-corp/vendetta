@@ -2,6 +2,7 @@
 //! a text (docs/dev/plans/groups.md, "Model").
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use vendetta_protocol::FinalReference;
 use vendetta_protocol::rpc::groups::{Place, Resume, Why};
 
@@ -67,6 +68,30 @@ pub struct Group {
     pub entries: Vec<Entry>,
     #[serde(default, skip_serializing_if = "none")]
     pub turns: Vec<Turn>,
+    /// The transcripts that replies and prompts stand in.
+    #[serde(default, skip_serializing_if = "none")]
+    pub transcripts: Vec<Transcript>,
+}
+
+/// One transcript, kept once however many records of it the group has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transcript {
+    pub no: u32,
+    /// What the references into it say alike. What each says of its own
+    /// record is empty here ([`Record`]).
+    pub of: FinalReference,
+}
+
+/// Where one record stands: [`Group::reference`] makes it whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    /// The number of its [`Transcript`].
+    pub transcript: u32,
+    pub id: String,
+    pub digest: String,
+    pub offset: u64,
 }
 
 /// An agent of the group.
@@ -163,10 +188,10 @@ pub enum Kind {
     /// Between people alone: no agent gets it.
     Note,
     /// An agent's final reply.
-    Reply(Box<FinalReference>),
+    Reply(Record),
     /// A reply that also answered a prompt from elsewhere: in the agent's own
     /// chat only.
-    Elsewhere(Box<FinalReference>),
+    Elsewhere(Record),
     Joined,
     /// Removed by `from`, or gone by itself.
     Left {
@@ -266,7 +291,7 @@ pub struct Turn {
     /// Its prompt in the member's transcript, where the messages it asked are
     /// read from.
     #[serde(default, skip_serializing_if = "none")]
-    pub prompt: Option<Box<FinalReference>>,
+    pub prompt: Option<Record>,
 }
 
 /// A turn that was rejected is none: its asks wait again.
@@ -356,6 +381,14 @@ impl Entry {
             _ => false,
         }
     }
+
+    /// Where an agent's answer stands.
+    pub fn record(&self) -> Option<&Record> {
+        match &self.kind {
+            Kind::Reply(record) | Kind::Elsewhere(record) => Some(record),
+            _ => None,
+        }
+    }
 }
 
 impl Group {
@@ -430,17 +463,53 @@ impl Group {
     /// it, and which of the messages they asked it is. None while no agent is
     /// known to have taken it: then only whoever sent it and the keeper's
     /// memory have it.
-    pub fn prompts<'a>(
-        &'a self,
-        entry: &'a Entry,
-    ) -> impl Iterator<Item = (&'a FinalReference, usize)> {
+    pub fn prompts<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = (&'a Record, usize)> {
         entry.asks.iter().filter_map(|ask| match &ask.state {
             AskState::InTurn { turn, nth } => {
-                let prompt = self.turn(turn)?.prompt.as_deref()?;
+                let prompt = self.turn(turn)?.prompt.as_ref()?;
                 Some((prompt, *nth))
             }
             _ => None,
         })
+    }
+
+    /// Every record the group points to.
+    pub(crate) fn records(&self) -> impl Iterator<Item = &Record> {
+        let prompts = self.turns.iter().filter_map(|turn| turn.prompt.as_ref());
+        self.entries.iter().filter_map(Entry::record).chain(prompts)
+    }
+
+    /// The whole of where a record of this group stands, as its reader takes
+    /// it. None for another group's.
+    pub fn reference(&self, record: &Record) -> Option<FinalReference> {
+        let mut transcripts = self.transcripts.iter();
+        let transcript = transcripts.find(|one| one.no == record.transcript)?;
+        Some(FinalReference {
+            record_id: record.id.clone(),
+            digest: record.digest.clone(),
+            offset: record.offset,
+            ..transcript.of.clone()
+        })
+    }
+
+    /// What is kept of a reference: the record, and its transcript once.
+    pub(crate) fn record(&mut self, mut reference: FinalReference) -> Record {
+        let id = std::mem::take(&mut reference.record_id);
+        let digest = std::mem::take(&mut reference.digest);
+        let offset = std::mem::take(&mut reference.offset);
+        let known = self.transcripts.iter().find(|one| one.of == reference);
+        let transcript = known.map(|one| one.no).unwrap_or_else(|| {
+            let numbers: HashSet<u32> = self.transcripts.iter().map(|one| one.no).collect();
+            let no = (1..).find(|no| !numbers.contains(no)).unwrap_or_default();
+            self.transcripts.push(Transcript { no, of: reference });
+            no
+        });
+        Record {
+            transcript,
+            id,
+            digest,
+            offset,
+        }
     }
 
     /// Whose word an ask is: the owner's or a person's, none for an agent's.

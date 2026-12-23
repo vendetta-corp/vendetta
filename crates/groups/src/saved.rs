@@ -93,7 +93,8 @@ impl Group {
         rule(!self.id.is_empty(), "no id")?;
         self.check_who(&rule)?;
         self.check_entries(&rule)?;
-        self.check_asks(&rule)
+        self.check_asks(&rule)?;
+        self.check_transcripts(&rule)
     }
 
     fn check_who(&self, rule: &impl Fn(bool, &str) -> Result<(), String>) -> Result<(), String> {
@@ -229,5 +230,17 @@ impl Group {
             )?;
         }
         Ok(())
+    }
+
+    fn check_transcripts(
+        &self,
+        rule: &impl Fn(bool, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut known = HashSet::new();
+        for transcript in &self.transcripts {
+            rule(known.insert(transcript.no), "a transcript twice")?;
+        }
+        let used: HashSet<u32> = self.records().map(|record| record.transcript).collect();
+        rule(used == known, "a record of no transcript, or one of none")
     }
 }

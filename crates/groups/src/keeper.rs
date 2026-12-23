@@ -76,7 +76,7 @@ pub struct Step<'a> {
     next: Keeper,
     effects: Vec<Effect>,
     /// The group to write, whole and synced, before the step is committed;
-    /// none when nothing of it changed.
+    /// none when a restart would miss nothing of it.
     pub save: Option<Vec<u8>>,
     /// What of the group shows anew.
     pub changed: Changed,
@@ -106,6 +106,7 @@ impl Keeper {
             people: Vec::new(),
             entries: Vec::new(),
             turns: Vec::new(),
+            transcripts: Vec::new(),
         });
         // The agents' numbers come first; their names give way to people's.
         keeper.group.last_no = No::try_from(new.members.len()).map_err(|_| Refused::Full)?;
@@ -141,7 +142,7 @@ impl Keeper {
         next.tidy();
         next.due(&mut effects);
         Ok(Step {
-            save: (next.group != self.group).then(|| next.save()),
+            save: next.group.lasts(&self.group).then(|| next.save()),
             changed: Changed::between(self, &next),
             keeper: self,
             next,
@@ -451,6 +452,40 @@ pub(crate) fn id(now: &mut Now) -> String {
 }
 
 impl Group {
+    /// Whether it differs from `before` in more than up to where members are
+    /// read: what had nothing in it for the group is read again as well.
+    fn lasts(&self, before: &Self) -> bool {
+        let Self {
+            id,
+            place,
+            title,
+            created_ms,
+            owner,
+            last_no,
+            agent_asks,
+            members,
+            people,
+            entries,
+            turns,
+            transcripts,
+        } = before;
+        let at_start = |members: &[Member]| -> Vec<Member> {
+            let members = members.iter().cloned();
+            members
+                .map(|member| Member {
+                    cursor: None,
+                    ..member
+                })
+                .collect()
+        };
+        at_start(&self.members) != at_start(members)
+            || (&self.id, &self.place, &self.title, &self.owner) != (id, place, title, owner)
+            || (self.created_ms, self.last_no, self.agent_asks)
+                != (*created_ms, *last_no, *agent_asks)
+            || (&self.people, &self.entries) != (people, entries)
+            || (&self.turns, &self.transcripts) != (turns, transcripts)
+    }
+
     /// The time something that happens at `ms` gets: always after the last.
     pub(crate) fn at(&self, ms: i64) -> i64 {
         let entry = self.entries.last().map_or(0, |entry| entry.at_ms);
@@ -493,9 +528,11 @@ impl Group {
             .flat_map(|entry| entry.asks.iter().filter_map(Ask::turn))
             .collect();
         self.turns.retain(|turn| asked.contains(turn.id.as_str()));
+        let used: HashSet<u32> = self.records().map(|record| record.transcript).collect();
+        self.transcripts.retain(|one| used.contains(&one.no));
+        // Whoever was on a turn then may still call it so.
+        let first = self.turns.first().map_or(i64::MAX, |turn| turn.at_ms);
         for member in &mut self.members {
-            let first = self.turns.iter().find(|turn| turn.member == member.no);
-            let first = first.map_or(i64::MAX, |turn| turn.at_ms);
             member.was.retain(|was| was.until_ms > first);
         }
         // Who left is remembered while something here is theirs.

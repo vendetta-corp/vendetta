@@ -3,7 +3,7 @@
 use crate::model::{Group, No, OWNER};
 use pulldown_cmark::{Event, Parser, Tag};
 use std::ops::Range;
-use vendetta_protocol::group_prompt::{MAX_NAME, plain_name};
+use vendetta_protocol::group_prompt::{MAX_NAME, plain_name, unescape};
 
 /// The word for the owner, as a prompt says it, and who else no agent may be
 /// called as.
@@ -33,14 +33,10 @@ pub(crate) fn unique(name: &str, taken: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// Whether `text` goes on with `name`, whole and in any case. A mark a prompt
-/// puts in a name, before an `@` or in some words, is no part of it.
+/// Whether `text` goes on with `name`, whole and in any case.
 fn goes_on(text: &str, name: &str) -> bool {
-    let mut text = text.chars().peekable();
+    let mut text = text.chars();
     for wanted in name.chars() {
-        if wanted != '\\' {
-            text.next_if_eq(&'\\');
-        }
         let fits = text.next().is_some_and(|got| {
             got == wanted
                 || (got.is_whitespace() && wanted.is_whitespace())
@@ -64,9 +60,10 @@ fn code(text: &str) -> Vec<Range<usize>> {
 
 /// Whom `text` names: `@` and a name, in quotes or not, in any case, the
 /// longest that fits, outside code. Of two that read the same the first in
-/// `names` counts. One inside a word names nobody, nor one behind a backslash,
-/// as a prompt quotes what others wrote.
+/// `names` counts. One inside a word names nobody. The marks an agent repeats
+/// from a prompt's quoted text are no part of it.
 fn find(text: &str, names: &[(&str, No)]) -> Vec<No> {
+    let text = &unescape(text);
     let mut names = names.to_vec();
     names.sort_by_key(|(name, _)| std::cmp::Reverse(name.chars().count()));
     let code = code(text);
@@ -76,7 +73,7 @@ fn find(text: &str, names: &[(&str, No)]) -> Vec<No> {
             .last()
             .is_some_and(|range| range.end > at);
         let before = text[..at].chars().next_back();
-        if inside || before.is_some_and(|before| before == '\\' || before.is_alphanumeric()) {
+        if inside || before.is_some_and(char::is_alphanumeric) {
             continue;
         }
         let rest = &text[at + 1..];
@@ -169,8 +166,8 @@ mod tests {
             ("@Fix @mentions and @Fix \\@mentions", vec![4]),
             ("@O\\rchestrate and @orchestrate", vec![7]),
             ("@Ana (agent), not @Ana", vec![5, 6]),
-            ("mail me@Backend", vec![]),
-            ("> \\@iOS app said so", vec![]),
+            ("mail me@Backend or me\\@Backend", vec![]),
+            ("\\@iOS app and \\@\"Backend\"", vec![3, 1]),
             ("iOS app is done", vec![]),
             ("@", vec![]),
         ] {

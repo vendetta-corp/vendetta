@@ -862,8 +862,8 @@ impl World {
         }
         let mut landed: HashMap<&str, usize> = HashMap::new();
         for entry in &group.entries {
-            if let Kind::Reply(reference) = &entry.kind {
-                *landed.entry(&reference.record_id).or_default() += 1;
+            if let Kind::Reply(record) = &entry.kind {
+                *landed.entry(&record.id).or_default() += 1;
             }
         }
         assert!(landed.values().all(|times| *times == 1), "a reply twice");
@@ -878,28 +878,54 @@ impl World {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
+/// A group's whole life; `spent`, as if each person had asked nearly all they
+/// may.
+fn lives(spent: bool, acts: Vec<Act>) {
+    let mut world = World::new();
+    if spent {
+        world.desk.changed(|group| {
+            for person in &mut group.people {
+                person.asks = PERSON_ASKS - 3;
+            }
+        });
+    }
+    for no in 1..=AGENTS {
+        world.tell(no);
+    }
+    for act in acts {
+        world.act(act);
+    }
+    world.settles();
+}
+
+fn many() -> impl Strategy<Value = Vec<Act>> {
+    prop::collection::vec(act(), 1..150)
+}
+
+/// As many cases as `PROPTEST_CASES` says, or its default.
+fn orders() -> ProptestConfig {
+    ProptestConfig {
         failure_persistence: None,
         max_shrink_iters: 20_000,
         ..ProptestConfig::default()
-    })]
+    }
+}
+
+proptest! {
+    #![proptest_config(orders())]
+
+    /// Marked slow (`.config/nextest.toml`): the gate runs the few below.
+    #[test]
+    fn the_rules_hold_in_any_order(spent in any::<bool>(), acts in many()) {
+        lives(spent, acts);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 12, ..orders() })]
 
     #[test]
-    fn the_rules_hold_in_any_order(
-        spent in any::<bool>(),
-        acts in prop::collection::vec(act(), 1..150),
-    ) {
-        let mut world = World::new();
-        if spent {
-            world.desk.spent();
-        }
-        for no in 1..=AGENTS {
-            world.tell(no);
-        }
-        for act in acts {
-            world.act(act);
-        }
-        world.settles();
+    fn the_rules_hold_in_a_few_orders(spent in any::<bool>(), acts in many()) {
+        lives(spent, acts);
     }
 }

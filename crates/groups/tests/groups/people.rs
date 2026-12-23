@@ -170,7 +170,9 @@ fn an_agent_called_as_a_person_takes_the_number() {
         no: 4,
         name: "ben 2".into(),
     });
-    assert_eq!(names(&desk), ["Ben 3", "Nora 2", "owner 2", "ben 2", "Ben"]);
+    // The number goes behind the whole name: one there may be the agent's own.
+    let now = ["Ben 2 2", "Nora 2", "owner 2", "ben 2", "Ben"];
+    assert_eq!(names(&desk), now);
     // A reply that names the owner, or a person, asks nobody.
     let (_, turn) = desk.working(1, "Go on");
     let (reply, effects) = desk.reply(1, &turn, "@owner and @ben 2, look");

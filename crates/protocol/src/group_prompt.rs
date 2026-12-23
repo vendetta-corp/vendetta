@@ -176,8 +176,9 @@ fn escape(text: &str) -> String {
     escapes(text, |there| there + 1)
 }
 
-/// The text [`escape`] escaped: each place loses the one mark it got.
-fn unescape(escaped: &str) -> String {
+/// The text [`escape`] escaped: each place loses the one mark it got. An
+/// agent that repeats a name from quoted text repeats the marks in it.
+pub fn unescape(escaped: &str) -> String {
     escapes(escaped, |there| there.saturating_sub(1))
 }
 

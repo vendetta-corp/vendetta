@@ -107,7 +107,7 @@ place only.
 ## Model
 
 The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent). It is read back with every rule here checked; a damaged one, or a newer
-build's, stays as it is, and only that group is out of use.
+build's, stays as it is, and only that group is out of use. A `cursor` that moved over nothing of the group's waits for the next write.
 
 - group: random `id`, `place`, `title`, `created_ms`, `owner` (their name), `last_no`, `agent_asks`, those that started turns since the owner last wrote;
 - members and people share one row of numbers, never reused; the owner is 0. A member: `{no, address, name, was?, conversation, cursor?, read_ms, stopped_ms, left?}`;
@@ -120,7 +120,8 @@ build's, stays as it is, and only that group is out of use.
   `stopped`;
 - asks, with their entry: `{member, state, released_ms?, cut?}`; `released_ms`, when the owner let it through or sent it again; `cut`, only the start of the reply went
   to this member. **Resend** adds a new ask of the same entry, and a member's last one holds;
-- turns: random 16-hex `id`, `member`, `at_ms`, `state`, `replied`, `prompt?`, the reference of its prompt.
+- turns: random 16-hex `id`, `member`, `at_ms`, `state`, `replied`, `prompt?`, the reference of its prompt;
+- transcripts: `{no, of}`, what the references into one transcript say alike, kept once. An entry's or a turn's reference is `{transcript, id, digest, offset}`.
 
 An **address** is a worker and the agent's own key there; the keeper's own are kept as "here" and named as the reader needs them on the way
 out. Addresses and references travel in fields the coordinator's key wrapping leaves alone, and references go only to the worker
@@ -225,7 +226,7 @@ Fix the server side first.
 A member's name in the group is its title when it joined, shown and editable in the sheets that add and list it; creating and adding take a name
 for each member, those already in too. Where names start alike or equal a person's, the sheet suggests shorter ones. It does not follow the
 agent's title, which its harness changes as it works: that tells others of private work and moves names under the reader. `@` and a
-name, also in quotes, ignoring case, longest first, outside code, not inside a word or behind a backslash, never the writer itself. Equal names take a number, everywhere,
+name, also in quotes, ignoring case, longest first, outside code, not inside a word, never the writer itself; a mark repeated from quoted text is no part of it: `\@Name` names like `@Name`. Equal names take a number behind the whole name, everywhere,
 an agent before a person; "owner" and "Vendetta" are taken. A name as it was when the turn started still counts.
 
 ## The apps

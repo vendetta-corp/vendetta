@@ -4,7 +4,6 @@
 use crate::event::{Call, Found, Now, Position, Read, State, Unread};
 use crate::keeper::{Keeper, id};
 use crate::model::*;
-use vendetta_protocol::FinalReference;
 use vendetta_protocol::rpc::groups::{Place, Resume, TurnStarted, Why};
 
 /// What was asked in a turn that was never sent.
@@ -314,8 +313,11 @@ impl Keeper {
         match found {
             Found::Prompt { turn, reference } => {
                 self.shows_up(no, &turn);
-                if let Some(turn) = self.group.turn_mut(&turn).filter(|turn| turn.member == no) {
-                    turn.prompt = Some(reference);
+                if self.group.turn(&turn).is_some_and(|turn| turn.member == no) {
+                    let record = self.group.record(*reference);
+                    if let Some(turn) = self.group.turn_mut(&turn) {
+                        turn.prompt = Some(record);
+                    }
                 }
             }
             Found::Reply {
@@ -325,11 +327,12 @@ impl Keeper {
                 named,
             } => {
                 self.shows_up(no, &turn);
-                self.lands(now, no, &turn, reference, size, named);
+                let record = self.group.record(*reference);
+                self.lands(now, no, &turn, record, size, named);
             }
             Found::Elsewhere { turn, reference } => {
                 self.shows_up(no, &turn);
-                let kind = Kind::Elsewhere(reference);
+                let kind = Kind::Elsewhere(self.group.record(*reference));
                 let entry = self.reply(now, no, &turn, kind, 0);
                 // The owner hears of it from that chat.
                 let tell: Vec<Tell> = self
@@ -432,7 +435,7 @@ impl Keeper {
         now: &mut Now,
         no: No,
         turn: &str,
-        reference: Box<FinalReference>,
+        record: Record,
         size: usize,
         mut named: Vec<No>,
     ) {
@@ -467,7 +470,7 @@ impl Keeper {
             .turns
             .iter()
             .any(|other| other.open() && other.id != turn);
-        let id = self.reply(now, no, turn, Kind::Reply(reference), size);
+        let id = self.reply(now, no, turn, Kind::Reply(record), size);
         if let Some(entry) = self.group.entry_mut(&id) {
             entry.to = named;
             entry.asks = asked;

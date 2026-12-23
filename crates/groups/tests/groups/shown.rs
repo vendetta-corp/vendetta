@@ -253,8 +253,13 @@ fn a_persons_held_message_waits_for_the_owner_and_agents_do_not() {
         since_ms: desk.entry(&held).at_ms,
     };
     assert_eq!(shown.wait, Some(wait));
-    desk.go(Event::Release { entry: held });
-    assert_eq!(row(&desk).held_people, 0);
+    let effects = desk.go(Event::Release { entry: held });
+    let shown = row(&desk);
+    assert_eq!((shown.held_people, shown.section), (0, Section::Working));
+    let start = one_start(&effects);
+    desk.take(&start);
+    desk.reply(start.no, &start.turn, "Looked");
+    desk.over(start.no, &start.turn, None);
 
     // What an agent asks one that has exited waits too, but not as hers does.
     let (_, turn) = desk.working(IOS, "Go on");

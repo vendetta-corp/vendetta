@@ -60,6 +60,29 @@ fn a_newer_form_is_left_for_who_wrote_it() {
     assert!(matches!(open(&newer), Err(Unreadable::Damaged(_))));
 }
 
+/// What the references into one transcript say alike is there once, and each
+/// is whole again.
+#[test]
+fn a_transcript_is_kept_once() {
+    let mut desk = Desk::of(&["Backend API"], &[]);
+    let (sent, turn) = desk.working(API, "Go on");
+    for text in ["One", "Two"] {
+        desk.reply(API, &turn, text);
+    }
+    let path = reference("").path;
+    let saved = String::from_utf8(desk.disk.clone()).unwrap();
+    assert_eq!(saved.matches(path.to_str().unwrap()).count(), 1);
+    desk.restart(false);
+    let group = desk.keeper.group();
+    let prompt = group.prompts(desk.entry(&sent)).next().unwrap().0;
+    let replies = desk.replies();
+    let records = replies.iter().filter_map(|reply| reply.record());
+    for record in records.chain([prompt]) {
+        assert_eq!(group.reference(record), Some(reference(&record.id)));
+    }
+    assert_eq!(replies.len(), 2);
+}
+
 /// Cut off anywhere, it is damaged, and what is wrong says nothing of it.
 #[test]
 fn a_cut_one_is_damaged() {
@@ -160,6 +183,20 @@ fn one_that_breaks_a_rule_is_damaged() {
                 turn["state"] = json!("running");
                 turn["member"] = json!(API);
             }
+        }),
+        ("a record of no transcript", &|all| {
+            all["group"]["transcripts"] = json!([]);
+        }),
+        ("a transcript twice", &|all| {
+            let one = all["group"]["transcripts"][0].clone();
+            let transcripts = all["group"]["transcripts"].as_array_mut().unwrap();
+            transcripts.push(one);
+        }),
+        ("a transcript of nothing", &|all| {
+            let mut one = all["group"]["transcripts"][0].clone();
+            one["no"] = json!(9);
+            let transcripts = all["group"]["transcripts"].as_array_mut().unwrap();
+            transcripts.push(one);
         }),
         ("a turn of nobody", &|all| {
             all["group"]["turns"][0]["member"] = json!(9);

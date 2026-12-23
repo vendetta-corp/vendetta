@@ -145,6 +145,26 @@ fn a_reply_lands_once_over_a_restart_and_a_doubled_answer() {
     assert_ne!(reads(&effects)[0].cursor, cursor);
 }
 
+/// Row 4: an agent at work writes much that is not the group's. It is read
+/// once more after a restart, and the group is not saved for each piece of it.
+#[test]
+fn what_is_read_in_vain_is_not_saved() {
+    let mut desk = Desk::of(&TWO, &[]);
+    let (_, turn) = desk.working(API, "Go on");
+    let before = desk.disk.clone();
+    for _ in 0..3 {
+        desk.read(API, vec![]);
+        assert_eq!(desk.disk, before);
+    }
+    // The next write has it, with what was found.
+    desk.reply(API, &turn, "Half");
+    assert_ne!(desk.disk, before);
+    let cursor = |desk: &Desk| desk.keeper.group().member(API).unwrap().cursor.clone();
+    let now = cursor(&desk);
+    desk.restart(false);
+    assert_eq!(cursor(&desk), now);
+}
+
 /// Rows 5 and 8.
 #[test]
 fn a_member_out_of_reach_is_asked_in_order_once_it_is_back() {
@@ -468,7 +488,7 @@ fn a_clear_moves_to_the_new_conversation_and_nothing_is_asked_again() {
     assert_eq!(asked(&next), [new.as_str()]);
     // All of it is read anew, also what it wrote itself.
     let carried = find(&desk.write(&next).unwrap())[0].entries.clone();
-    assert_eq!(carried, ["First", "Second", "Second is done", "Third"]);
+    assert_eq!(carried, ["First", "Second", "Third", "Second is done"]);
     assert_eq!(desk.shown(&old, API), Shown::NoAnswer(None));
     let kinds: Vec<_> = desk
         .keeper
@@ -746,6 +766,7 @@ fn a_stop_drops_what_waits_and_ends_what_runs() {
     });
     assert_eq!(desk.keeper.group().entries.len(), entries);
     // A turn begun after it may ask again.
+    desk.state(API, State::Rest);
     let (_, effects) = desk.send(ana, &[API], "One more thing");
     let start = one_start(&effects);
     desk.take(&start);
@@ -960,7 +981,7 @@ fn a_message_too_long_is_refused_and_a_long_reply_is_cut_for_whom_it_asks() {
     let (_, effects) = desk.send(OWNER, &[API], &fits);
     let start = one_start(&effects);
     desk.take(&start);
-    let long = format!("@iOS app {}", "Long answer. ".repeat(80_000));
+    let long = format!("@iOS app {}", "Long answer. ".repeat(4_000));
     let (reply, effects) = desk.reply(API, &start.turn, &long);
     let asks = one_start(&effects);
     let text = desk.write(&asks).unwrap();
