@@ -56,7 +56,7 @@ const starts = (w: (typeof workflows)[number]) =>
       <div class="published">
         <h3>{w.name}</h3>
         <p>{w.description}</p>
-        {w.tags.length > 0 && <p class="mono muted">{w.tags.join(" · ")}</p>}
+        {w.tags.length > 0 && <p class="small muted">{w.tags.join(" · ")}</p>}
         <Code lang="sh" code={`vendetta workflow install ${w.source}`} />
       </div>
     ))}

@@ -1307,15 +1307,15 @@ table.pairs tr:first-child td {
   max-width: 100%;
   padding: 11px 16px;
   border-radius: 14px;
-  background: light-dark(var(--card), var(--terminal));
-  box-shadow: 0 0 0 1px var(--line), 0 14px 30px -14px color-mix(in oklab, var(--tone) 60%, transparent);
-  color: light-dark(var(--ink), var(--terminal-ink));
+  background: var(--terminal);
+  box-shadow: 0 0 0 1px light-dark(transparent, var(--line)), 0 14px 30px -14px color-mix(in oklab, var(--tone) 60%, transparent);
+  color: var(--terminal-ink);
   font: 400 0.8125rem / 1.6 var(--font-mono);
   overflow-wrap: anywhere;
 }
 .tile .mark .dim {
   margin-right: 8px;
-  color: var(--tone-ink);
+  color: #3ecf8e;
 }
 .tile .mark .cur {
   display: inline-block;

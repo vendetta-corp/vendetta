@@ -44,7 +44,7 @@ const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => g
     <Fragment>
       <h2>Films</h2>
       <ul>
-        {films.map((m) => <li><a class="link" href={m.src} download>{m.alt}</a>{" "}<span class="mono muted">{m.slug.endsWith("-vertical") ? "9:16" : "16:9"}{m.seconds && `, ${m.seconds} s`}, MP4</span>{m.captions && <Fragment>{" · "}<a class="link" href={m.captions} download>Its on-screen text, SRT</a></Fragment>}</li>)}
+        {films.map((m) => <li><a class="link" href={m.src} download>{m.alt}</a>{" "}<span class="small muted">{m.slug.endsWith("-vertical") ? "9:16" : "16:9"}{m.seconds && `, ${m.seconds} s`}, MP4</span>{m.captions && <Fragment>{" · "}<a class="link" href={m.captions} download>Its on-screen text, SRT</a></Fragment>}</li>)}
       </ul>
     </Fragment>
   )}
