@@ -143,8 +143,10 @@ The member's worker keeps `group-members.json`, ids only:
 - **memberships** `{group, no, keeper, place, conversation, process}`, set by the keeper before it saves the member, cleared as it leaves, or when
   the keeper is no longer one of the owner's workers. Auto-delete reads them; a `/clear` is followed by the process;
 - **turns** `{id, group, no, conversation, process, state, stopping, jobs}`, kept 90 days, rejected ones 2; a turn's Stop stays `stopping` until it is
-  carried out, also over a restart; the agent's latest turn is quiet until it ends or another prompt reaches it, also woken by its `jobs`; `jobs`, by ID, the background calls it started while every prompt
-  it had was the group's: one started after another prompt joined is not the group's, nor is its result. **A turn is recorded, synced, before it is submitted, and one with a
+  carried out, also over a restart; the agent's latest turn is quiet until it ends or another prompt reaches it, also woken by its `jobs`; after a
+  restart the harness's own id says whether what runs is still that turn, and a status that names none counts as a later one; `jobs`, by ID,
+  the background calls it started while every prompt it had was the group's: one started after another prompt joined is not the group's, nor
+  is its result. **A turn is recorded, synced, before it is submitted, and one with a
   record is never submitted again.** A second call for it waits for the first or gets the recorded answer. A record left `sending` by a
   restart is settled from the transcript: its line is there (taken), or the agent is at rest, nothing is held, and it is not (not
   confirmed).
@@ -297,9 +299,8 @@ Each lands alone with its tests and docs. Nothing shows in an app or in `--help`
    reference of another host keeps a mark of its own.
 5. **The member's side,** with this plan: its records and methods, then its reading, which lands before anything that can make a
    group. Until then a listing alone says when a turn is over, at rest or with nothing but background work left, and what wakes the agent
-   later is its own. What a listing cannot tell the transcript does: the reading sets the turn's mark again, before that end is told or a
-   Stop looks, for a wake by one of the turn's `jobs` (row 13), and for a turn still running after its worker restarted (row 6), of which
-   the listing then has another start.
+   later is its own. What a listing cannot tell the transcript does, before that end is told or a Stop looks: the reading sets the turn's
+   mark again for a wake by one of the turn's `jobs` (row 13), and marks the turn as joined when it shows another prompt in it (row 41).
 6. **The keeper:** engine with people's rules, places, listing, event, methods, routes, handover, attachments, alerts.
 7. **People:** the link's methods, passing on to the keeper, notes.
 8. **App plugin and wire.** 9. **Kit.** 10. **iPhone.** 11. **Web.** 12. **Chooser and `vendetta group`.**
