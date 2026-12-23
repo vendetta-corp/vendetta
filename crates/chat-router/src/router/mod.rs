@@ -822,8 +822,8 @@ impl Router {
         Self::map_control_result(self.control.call(name, args))
     }
 
-    /// As [`Self::call`], for a message, an answer or a launch, which may wait
-    /// for a sandbox's next link ([`crate::backend::Backend::command`]).
+    /// As [`Self::call`], for a message or a launch, which may wait for a
+    /// sandbox's next link ([`crate::backend::Backend::command`]).
     #[track_caller]
     pub(crate) fn command(
         &mut self,

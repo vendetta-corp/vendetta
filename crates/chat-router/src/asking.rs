@@ -986,10 +986,9 @@ impl Router {
             self.callback_refusal(update, unanswerable_notice(&answerable));
             return Ok(());
         };
-        let answer = self.command(
+        let answer = self.call(
             "answer_agent_approval",
             json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
-            Some((&agent.conversation_key, &agent.process_key)),
         );
         // The card says how it ended, in place of its buttons, and when it
         // was refused, why it can no longer be answered.
@@ -1202,12 +1201,11 @@ impl Router {
                     let dialog = dialog.clone();
                     return self.answer_dialog(index, agent, update, &dialog, &answers);
                 }
-                let receipt = self.command(
+                let receipt = self.call(
                     "answer_agent_question",
                     json!({
                         "id":agent.id,"question_id":nonce,"answers":answers,"cancel":cancel,
                     }),
-                    Some((&agent.conversation_key, &agent.process_key)),
                 )?;
                 ensure!(
                     receipt["id"] == agent.id,
@@ -1374,11 +1372,7 @@ impl Router {
             },
             _ => bail!("A dialog takes one answer"),
         }
-        let receipt = self.command(
-            "answer_agent_dialog",
-            arguments,
-            Some((&agent.conversation_key, &agent.process_key)),
-        )?;
+        let receipt = self.call("answer_agent_dialog", arguments)?;
         ensure!(
             receipt["id"] == agent.id,
             "Dialog answer receipt target changed"

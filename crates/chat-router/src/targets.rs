@@ -116,7 +116,7 @@ impl Router {
     pub(super) fn start_root_master(&mut self) -> Result<Agent> {
         ensure!(self.master_start, "Master startup is not configured");
         // The worker launches what its own `[master.start]` says.
-        let receipt = self.call("start_master", json!({}))?;
+        let receipt = self.command("start_master", json!({}), None)?;
         let field = |name: &str| -> Result<String> {
             receipt[name]
                 .as_str()
@@ -498,9 +498,7 @@ impl Router {
         // Control repeats history/liveness checks immediately before Tmux::restore.
         // Even an error leaves the claim durable; never retry an uncertain launch.
         // A sandbox refusal reached nothing, so the topic is as it was.
-        let process = entry["process_key"].as_str().unwrap_or_default();
-        let about = Some((key.as_str(), process));
-        let receipt = match self.command("resume_agent", json!({"id":id}), about) {
+        let receipt = match self.call("resume_agent", json!({"id":id})) {
             Err(error) if sandboxes::refused(&error).is_some() => {
                 (
                     self.state.topics[index].pending,

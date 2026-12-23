@@ -58,13 +58,12 @@ impl Backend {
         }
     }
 
-    /// Runs `name`, a retried command that may wait for a sandbox's next link
-    /// or a slow screen, on a control connection of its own within `limit`: it
-    /// never holds up the router's main one, whose other calls the worker
-    /// answers after it, and a hung worker settles as uncertain. `about` is the
-    /// agent of its `id`, or the history entry a resume names, by its
-    /// conversation and process key: a handle is good only on the connection
-    /// that listed it, so it is found again there.
+    /// Runs `name`, which may wait for a sandbox's next link or a slow screen,
+    /// on a control connection of its own within `limit`: it never holds up the
+    /// router's main one, whose other calls the worker answers after it, and a
+    /// hung worker settles as uncertain. `about` is the agent of its `id`, by
+    /// its conversation and process key: a handle is good only on the
+    /// connection that listed it, so it is found again there.
     pub(crate) fn command(
         &self,
         name: &str,
@@ -75,9 +74,9 @@ impl Backend {
         crate::trace::timed(name, || match self {
             Self::Client(client) => deadline::by(Instant::now() + limit, || {
                 let Some(fresh) = client.open_sibling()? else {
-                    return client.call_once(name, args);
+                    return self.call_untimed(name, args);
                 };
-                command_on(&fresh, name, args, about)
+                command_on(&Self::Client(Arc::new(fresh)), name, args, about)
             }),
             #[cfg(any(test, feature = "testing"))]
             Self::Script(_) => self.call_untimed(name, args),
@@ -143,23 +142,15 @@ impl Backend {
 
 /// [`Backend::command`] on `fresh`, its own connection.
 fn command_on(
-    fresh: &Client,
+    fresh: &Backend,
     name: &str,
     mut args: Value,
     about: Option<(&str, &str)>,
 ) -> Result<Value> {
     let asked = args["id"].clone();
     if let Some((conversation, process)) = about {
-        let (list, of, entries) = match name {
-            "resume_agent" => (
-                "list_history",
-                json!({"conversation_key": conversation}),
-                "entries",
-            ),
-            _ => ("list_agents", json!({}), "agents"),
-        };
-        let listed = fresh.call(list, of)?;
-        let found = listed[entries]
+        let listed = fresh.call_untimed("list_agents", json!({}))?;
+        let found = listed["agents"]
             .as_array()
             .into_iter()
             .flatten()
@@ -175,7 +166,7 @@ fn command_on(
         args["id"] = found["id"].clone();
     }
     let here = args["id"].clone();
-    let mut receipt = fresh.call_once(name, args)?;
+    let mut receipt = fresh.call_untimed(name, args)?;
     if about.is_some() && receipt["id"] == here {
         receipt["id"] = asked;
     }
@@ -231,7 +222,6 @@ mod tests {
                         let result = match method.as_str() {
                             "hello" => json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"}),
                             "list_agents" => json!({"agents": [one]}),
-                            "list_history" => json!({"entries": [one]}),
                             _ => json!({"id": params["id"], "submitted": true}),
                         };
                         let _ = asked.send((connection, method.clone(), params));
@@ -254,28 +244,30 @@ mod tests {
     }
 
     /// The worker holds a command for a sandbox's next link: the router asks it
-    /// other things meanwhile, and goes on before its watch would end it.
+    /// other things meanwhile, and goes on before its watch would end it. A
+    /// Master's start, no retried command, takes no request ID.
     #[test]
     fn a_command_the_worker_holds_keeps_no_other_call_waiting() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("control.sock");
-        let asked = worker(&path, "answer_agent_question");
-        let backend = backend(&path);
         let limit = Duration::from_millis(500);
-        let answer = {
-            let (backend, args) = (backend.clone(), json!({"id": "0-a"}));
-            vendetta_instance::spawn(move || {
-                backend.command("answer_agent_question", args, Some(("c1", "p1")), limit)
-            })
-        };
-        let of = |method: &str| asked.iter().find(|asked| asked.1 == method).unwrap();
-        let held = of("answer_agent_question");
-        assert_eq!((held.0, &held.2["id"]), (1, &json!("1-a")));
-        backend
-            .call_within("list_agents", json!({}), limit * 10)
-            .unwrap();
-        let error = answer.join().unwrap().unwrap_err();
-        assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+        for (method, about) in [("send_image", Some(("c1", "p1"))), ("start_master", None)] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("control.sock");
+            let asked = worker(&path, method);
+            let backend = backend(&path);
+            let answer = {
+                let backend = backend.clone();
+                vendetta_instance::spawn(move || backend.command(method, json!({}), about, limit))
+            };
+            let held = asked.iter().find(|asked| asked.1 == method).unwrap();
+            assert_eq!(held.0, 1, "{method} is on the router's main connection");
+            assert_eq!(held.2["id"] == "1-a", about.is_some());
+            assert_eq!(held.2["request_id"].is_string(), about.is_some());
+            backend
+                .call_within("list_agents", json!({}), limit * 10)
+                .unwrap();
+            let error = answer.join().unwrap().unwrap_err();
+            assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+        }
     }
 
     #[test]
@@ -285,7 +277,7 @@ mod tests {
         let asked = worker(&path, "");
         let backend = backend(&path);
         let limit = Duration::from_secs(10);
-        for (connection, method) in [(1, "send_image"), (2, "resume_agent")] {
+        for (connection, method) in [(1, "send_image"), (2, "send_message")] {
             let about = Some(("c1", "p1"));
             let receipt = backend
                 .command(method, json!({"id": "0-a"}), about, limit)
