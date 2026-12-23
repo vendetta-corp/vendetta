@@ -10,17 +10,21 @@ use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
 };
+use vendetta_protocol_rt::child::LastingChild;
 
-/// No git call runs longer: below the main loop's heartbeat limit.
+/// No git call runs longer: below the main loop's heartbeat limit, and what `vendetta diff` waits.
 pub(crate) const LIMIT: Duration = Duration::from_secs(60);
+const _: () = assert!(LIMIT.as_secs() < vendetta_protocol::rpc::plugins::COMMAND_TIME.as_secs());
 /// Parallel git calls reading a range's per-commit counts, and the fewest commits one reads.
 const NUMSTAT_JOBS: usize = 4;
 const NUMSTAT_MIN: usize = 25;
-/// How long a git call out of time has to clear its locks away before it is killed.
+/// How long a git call out of time has to clear its locks away before it is killed: one
+/// killed at once clears nothing. One told while it moves refs may still leave a lock
+/// ([`Mirror::unlock`]).
 const LAST_WORDS: Duration = Duration::from_millis(500);
 
 thread_local! {
@@ -54,24 +58,6 @@ impl std::fmt::Display for CutOff {
 }
 
 impl std::error::Error for CutOff {}
-
-/// Ends a git call out of time: asked first, as one killed at once clears nothing
-/// away. One asked while it moves refs may still leave a lock ([`Mirror::unlock`]).
-fn end(child: &mut Child) {
-    if let Ok(pid) = i32::try_from(child.id()) {
-        // SAFETY: the child is not waited for yet, so its pid is still its own.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-    }
-    let asked = Instant::now();
-    while asked.elapsed() < LAST_WORDS {
-        if !matches!(child.try_wait(), Ok(None)) {
-            return;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
 
 /// How often a mirror drops loose objects nothing reaches and packs the rest.
 const MAINTAIN_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -168,7 +154,8 @@ fn run_on(
     limit: Duration,
 ) -> Result<(bool, Vec<u8>)> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().context("Running git")?;
+    // A fetch or repack cut by a restart would be for nothing, or leave locks behind.
+    let mut child = LastingChild::spawn(&mut command).context("Running git")?;
     let writer = input.map(|input| {
         let mut stdin = child.stdin.take().expect("piped");
         let input = input.to_vec();
@@ -188,16 +175,9 @@ fn run_on(
         let _ = (&mut stderr).take(16 * 1024).read_to_string(&mut out);
         out
     });
-    let (start, limit) = (Instant::now(), left(limit));
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if start.elapsed() > limit {
-            end(&mut child);
-            bail!(CutOff((*args.first().unwrap_or(&"")).to_owned()));
-        }
-        thread::sleep(Duration::from_millis(5));
+    let Some(status) = child.wait_until(Instant::now() + left(limit))? else {
+        child.end(LAST_WORDS);
+        bail!(CutOff((*args.first().unwrap_or(&"")).to_owned()));
     };
     if let Some(writer) = writer {
         let _ = writer.join();
@@ -240,26 +220,19 @@ pub(crate) fn piped(
     input: &[u8],
     second: &[&str],
 ) -> Result<Vec<u8>> {
-    let mut producer = command(dir, first)
-        .stdin(Stdio::piped())
+    let mut git = command(dir, first);
+    git.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Running git")?;
+        .stderr(Stdio::piped());
+    let mut producer = LastingChild::spawn(&mut git).context("Running git")?;
     let between = producer.stdout.take().expect("piped");
-    let mut consumer = match command(dir, second)
-        .stdin(Stdio::from(between))
+    let mut git = command(dir, second);
+    git.stdin(Stdio::from(between))
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Ok(consumer) => consumer,
-        Err(error) => {
-            let _ = producer.kill();
-            let _ = producer.wait();
-            return Err(error).context("Running git");
-        }
-    };
+        .stderr(Stdio::piped());
+    let mut consumer = LastingChild::spawn(&mut git).context("Running git")?;
+    // Its own copy of the read end: left open, the first would write on once the second is gone.
+    drop(git);
     let mut stdin = producer.stdin.take().expect("piped");
     let input = input.to_vec();
     let writer = thread::spawn(move || {
@@ -282,24 +255,13 @@ pub(crate) fn piped(
         let _ = (&mut stdout).take(MAX_OUTPUT as u64).read_to_end(&mut out);
         out
     });
-    let (start, limit) = (Instant::now(), left(LIMIT));
-    let (mut first_status, mut second_status) = (None, None);
-    while first_status.is_none() || second_status.is_none() {
-        if first_status.is_none() {
-            first_status = producer.try_wait()?;
-        }
-        if second_status.is_none() {
-            second_status = consumer.try_wait()?;
-        }
-        if start.elapsed() > limit {
-            for child in [&mut producer, &mut consumer] {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            bail!("git {} took too long", first.first().unwrap_or(&""));
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
+    let deadline = Instant::now() + left(LIMIT);
+    let (Some(first_status), Some(second_status)) = (
+        producer.wait_until(deadline)?,
+        consumer.wait_until(deadline)?,
+    ) else {
+        bail!("git {} took too long", first.first().unwrap_or(&""));
+    };
     let _ = writer.join();
     let out = reader.join().unwrap_or_default();
     for (args, status, errors) in [
@@ -310,7 +272,7 @@ pub(crate) fn piped(
             second_errors.join().unwrap_or_default(),
         ),
     ] {
-        if !status.is_some_and(|status| status.success()) {
+        if !status.success() {
             bail!(
                 "git {}: {}",
                 args.first().unwrap_or(&""),

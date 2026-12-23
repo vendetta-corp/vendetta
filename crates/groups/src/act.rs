@@ -389,6 +389,7 @@ impl Keeper {
         self.group.members.push(Member {
             no,
             address,
+            harness: state.provider,
             name,
             was: Vec::new(),
             conversation: state.conversation,

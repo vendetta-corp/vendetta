@@ -14,8 +14,8 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::secrets::{
-    AgentRef, DESCRIBE, DescribeArgs, Described, ErrorCode, Item, MAX_VALUE, ProviderStatus,
-    REVEAL, RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult,
+    AgentRef, DESCRIBE, DescribeArgs, Described, ErrorCode, MAX_VALUE, ProviderStatus, REVEAL,
+    RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult,
     SecretRef, SecretValue,
 };
 use vendetta_secrets::{Asker, Given, Providers, Secrets, coded, policy};
@@ -212,7 +212,7 @@ impl Providers for Served {
         args: &SaveArgs,
         asker: &Asker,
         stop: &AtomicBool,
-    ) -> Result<Item> {
+    ) -> Result<Saved> {
         if scheme == synced::SCHEME {
             return Err(coded(
                 ErrorCode::Failed,
@@ -220,14 +220,12 @@ impl Providers for Served {
             ));
         }
         if self.admin_serves(scheme, asker.project.as_deref()) {
-            let saved: Saved = from_admin(scheme, SAVE, args, asker, stop)?;
-            return Ok(saved.item);
+            return from_admin(scheme, SAVE, args, asker, stop);
         }
         if scheme == coordinated::SCHEME && coordinated::forwarded() {
-            let saved: Saved = coordinated::call(SAVE, args, asker)?;
-            return Ok(saved.item);
+            return coordinated::call(SAVE, args, asker);
         }
-        Ok(providers::save(scheme, args, stop)?.item)
+        providers::save(scheme, args, stop)
     }
     fn urls(
         &self,

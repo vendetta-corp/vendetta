@@ -110,7 +110,7 @@ The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent
 build's, stays as it is, and only that group is out of use. A `cursor` that moved over nothing of the group's waits for the next write.
 
 - group: random `id`, `place`, `title`, `created_ms`, `owner` (their name), `last_no`, `agent_asks`, those that started turns since the owner last wrote;
-- members and people share one row of numbers, never reused; the owner is 0. A member: `{no, address, name, was?, conversation, cursor?, read_ms, stopped_ms, left?}`;
+- members and people share one row of numbers, never reused; the owner is 0. A member: `{no, address, harness, name, was?, conversation, cursor?, read_ms, stopped_ms, left?}`;
   `cursor`, up to where its transcript is read, from when it joined; `read_ms`, the time up to which its current conversation has read the group, 0
   after a clear; `stopped_ms`, its last Stop; `was`, its earlier names, each until when. A person, at most 32: `{no, address, name, from_ms, asks, sent_ms, left?}`,
   their own count and when they sent in the last minute;
@@ -154,7 +154,7 @@ The member's worker keeps `group-members.json`, ids only:
 - **memberships** `{group, no, keeper, place, conversation, process}`, set by the keeper before it saves the member, cleared as it leaves, or when
   the keeper is no longer one of the owner's workers. Auto-delete reads them; a `/clear` is followed by the process;
 - **turns** `{id, group, no, conversation, process, state, stopping, jobs}`, kept 90 days, rejected ones 2; a turn's Stop stays `stopping` until it is
-  carried out, also over a restart; the agent's latest turn is quiet until another prompt reaches it; `jobs`, by ID, the background calls it started while every prompt
+  carried out, also over a restart; the agent's latest turn is quiet until it ends or another prompt reaches it, also woken by its `jobs`; `jobs`, by ID, the background calls it started while every prompt
   it had was the group's: one started after another prompt joined is not the group's, nor is its result. **A turn is recorded, synced, before it is submitted, and one with a
   record is never submitted again.** A second call for it waits for the first or gets the recorded answer. A record left `sending` by a
   restart is settled from the transcript: its line is there (taken), or the agent is at rest, nothing is held, and it is not (not
@@ -212,13 +212,14 @@ Fix the server side first.
   and is nothing the harness is known to add, is another prompt: the reply is in the agent's own chat only.
 - Role words stand outside the quoted names, which lose quotes and line breaks. Agents' and people's text is quoted on every line
   break, owner messages for others too; only an owner message to this member stands unquoted.
-- In quoted text one backslash stands wherever a harness acts on it: before an `@` (a file), behind a `$` that a name follows (Codex loads
-  that skill), and inside the words Claude Code and omp act on (`ultrathink`, `orchestrate`, …); two harnesses drop a word joiner and act all
-  the same. The prompt says so where one stands; they are taken off again exactly, and a message is read back from here (4).
+- In quoted text and names one backslash stands wherever the member's own harness acts on it: before an `@` (a file) for all, behind a `$`
+  that a name follows (a skill) for Codex alone, and inside its own words (`ultrathink`, `orchestrate`, …) for Claude Code and for omp; two
+  harnesses drop a word joiner and act all the same. The prompt says which where one stands, and by that line they are taken off again
+  exactly: a message is read back from here (4). The keeper compares names and mentions without them.
 - A reply to an entry names it by its number, or gives its first line if this member may see it and it is not here.
 - An ask of an agent's says so: "Agent "iOS app" asks you; the owner has not." A new conversation is named from the message, never from
   this header.
-- A message is at most 24 KiB as quoted, counted when sent; a refusal says by how much it is too long. An agent's reply that asks someone is cut there for that agent, saying so; the entry says for whom it was cut. Asked messages are whole; the
+- A message is at most 24 KiB as quoted, counted when sent with the marks of every harness; a refusal says by how much it is too long. An agent's reply that asks someone is cut there for that agent, saying so; the entry says for whom it was cut. Asked messages are whole; the
   owner's go first, then the oldest, and what does not fit waits for the next turn.
 
 ### Names
@@ -226,7 +227,7 @@ Fix the server side first.
 A member's name in the group is its title when it joined, shown and editable in the sheets that add and list it; creating and adding take a name
 for each member, those already in too. Where names start alike or equal a person's, the sheet suggests shorter ones. It does not follow the
 agent's title, which its harness changes as it works: that tells others of private work and moves names under the reader. `@` and a
-name, also in quotes, ignoring case, longest first, outside code, not inside a word, never the writer itself; a mark repeated from quoted text is no part of it: `\@Name` names like `@Name`. Equal names take a number behind the whole name, everywhere,
+name, also in quotes, ignoring case, longest first, outside code, not inside a word, never the writer itself. Equal names take a number behind the whole name, everywhere,
 an agent before a person; "owner" and "Vendetta" are taken. A name as it was when the turn started still counts.
 
 ## The apps
@@ -305,7 +306,11 @@ Each lands alone with its tests and docs. Nothing shows in an app or in `--help`
 3. **`older` with an empty `before`** is answered, as the app protocol and the kit have it.
 4. **References and cursors hold over a reboot and a rewrite:** the record's digest decides, not the file's device or place, and a
    reference of another host keeps a mark of its own.
-5. **The member's side,** with this plan.
+5. **The member's side,** with this plan: its records and methods, then its reading, which lands before anything that can make a
+   group. Until then a listing alone says when a turn is over, at rest or with nothing but background work left, and what wakes the agent
+   later is its own. What a listing cannot tell the transcript does: the reading sets the turn's mark again, before that end is told or a
+   Stop looks, for a wake by one of the turn's `jobs` (row 13), and for a turn still running after its worker restarted (row 6), of which
+   the listing then has another start.
 6. **The keeper:** engine with people's rules, places, listing, event, methods, routes, handover, attachments, alerts.
 7. **People:** the link's methods, passing on to the keeper, notes.
 8. **App plugin and wire.** 9. **Kit.** 10. **iPhone.** 11. **Web.** 12. **Chooser and `vendetta group`.**

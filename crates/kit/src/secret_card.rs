@@ -131,19 +131,53 @@ pub fn isolated(text: &str) -> String {
     format!("\u{2068}{}\u{2069}", plain(text))
 }
 
-/// Text in quotes, isolated, its own double quotes (and the marks that
-/// read as them) made single so the quotes around it stay the only ones.
+/// Text in quotes, isolated, its own double quotes made single.
 pub fn quoted(text: &str) -> String {
-    let single: String = text
-        .chars()
-        .map(|c| match c {
-            '“' | '„' | '‟' | '«' | '\u{301D}' => '‘',
-            '”' | '»' | '\u{301E}' | '\u{301F}' => '’',
-            '"' | '\u{FF02}' | '″' => '\'',
-            other => other,
-        })
-        .collect();
-    format!("“{}”", isolated(&single))
+    format!("“{}”", isolated(&single_quotes(text)))
+}
+
+/// Text with its double quotes, and the marks that read as them, made single, and each run of
+/// quote marks one, as two single ones read as a double: the quotes put around it stay the only
+/// ones.
+pub fn single_quotes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut quoting = false;
+    for c in text.chars() {
+        let single = match c {
+            '“' | '„' | '‟' | '«' | '❝' | '\u{301D}' | '\u{1F676}' => Some('‘'),
+            '”' | '»' | '❞' | '\u{2E42}' | '\u{301E}' | '\u{301F}' | '\u{1F677}' | '\u{1F678}' => {
+                Some('’')
+            }
+            '"' | '\u{FF02}' | '\u{2BA}' | '\u{2DD}' | '\u{2EE}' | '\u{2F5}' | '\u{2F6}'
+            | '\u{5F4}' | '″' | '‴' | '‶' | '‷' | '⁗' | '\u{3003}' => Some('\''),
+            '\''
+            | '`'
+            | '´'
+            | '‘'
+            | '’'
+            | '‚'
+            | '‛'
+            | '′'
+            | '‵'
+            | '❛'
+            | '❜'
+            | '❟'
+            | '\u{FF07}'
+            | '\u{2B9}'
+            | '\u{2BB}'..='\u{2BD}'
+            | '\u{2C8}'
+            | '\u{2CA}'
+            | '\u{2CB}'
+            | '\u{2F4}'
+            | '\u{5F3}' => Some(c),
+            _ => None,
+        };
+        if !(quoting && single.is_some()) {
+            out.push(single.unwrap_or(c));
+        }
+        quoting = single.is_some();
+    }
+    out
 }
 
 fn scope(scope: SecretScope) -> &'static str {

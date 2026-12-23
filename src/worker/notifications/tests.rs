@@ -540,6 +540,31 @@ fn a_turn_that_failed_before_a_listing_saw_it_run_is_told_once_each_time() {
 }
 
 #[test]
+fn another_approval_beside_an_open_one_alerts_once_its_listing_shows_it() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut transitions = Transitions::default();
+    let mut told = |opened_ago: i64, shown_ago: i64| {
+        let mut agents = listing(&[("a", "approval", false, "")]);
+        agents[0]["updated_ms"] = (now_ms - shown_ago).into();
+        transitions
+            .opened_now
+            .insert("a".into(), now_ms - opened_ago);
+        transitions.observe(&agents, start);
+        kinds(transitions.due(start + HOLD)).len()
+    };
+    assert_eq!(told(900_000, 900_000), 0, "open at the first listing");
+    // Known before the listing that shows it, then shown, once.
+    assert_eq!(told(600_000, 900_000), 0);
+    assert_eq!(told(600_000, 600_000), 1);
+    assert_eq!(told(600_000, 600_000), 0);
+    // One of them closed: the listing moves on, and nothing new opened.
+    assert_eq!(told(600_000, 300_000), 0);
+    assert_eq!(told(100_000, 100_000), 1);
+}
+
+#[test]
 fn a_refused_login_seen_in_the_listing_alone_is_an_error() {
     vendetta_layers_testing::serve();
     let start = Instant::now();
@@ -1540,11 +1565,12 @@ fn a_groups_turn_an_older_scan_tells_of_is_the_owners_and_no_managers() {
     .unwrap();
     vendetta_agents::agents::joining::rename(&[("process".to_owned(), "named".to_owned())]);
     let settings = Settings::default();
+    let relay = Relay::start(vendetta_protocol_rt::state_directory().join("no-tmux")).unwrap();
     let router = Router {
         settings: &settings,
         master: None,
         control: None,
-        relay: None,
+        relay: Some(&relay),
         feed: None,
     };
     let mut awaiting = Awaiting::default();
@@ -1575,11 +1601,11 @@ fn a_groups_turn_an_older_scan_tells_of_is_the_owners_and_no_managers() {
         );
         awaiting.held.len() > before
     };
-    assert!(!owner_hears(Activity::Approval), "its manager's to answer");
+    assert!(!owner_hears(Activity::Input), "its manager's to answer");
     let now_ms = chrono::Utc::now().timestamp_millis();
     vendetta_agents::agents::relay::begin_group_quiet("named", now_ms, "turn");
     assert!(!owner_hears(Activity::Completed), "the group shows it");
-    assert!(owner_hears(Activity::Approval), "it waits for the owner");
+    assert!(owner_hears(Activity::Input), "it waits for the owner");
 }
 
 /// A quiet turn's end an event told leaves a listing's showing of the same

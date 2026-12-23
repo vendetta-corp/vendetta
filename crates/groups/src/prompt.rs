@@ -19,6 +19,8 @@ const TIME: usize = 32;
 pub struct Start {
     pub turn: String,
     pub no: No,
+    /// The member's, by its provider ID.
+    pub harness: String,
     /// The conversation it is written for.
     pub conversation: String,
     pub resume: Option<Resume>,
@@ -129,6 +131,7 @@ impl Start {
 
     fn prompt(&self, entries: Vec<group_prompt::Entry>, unreadable: usize) -> Prompt {
         Prompt {
+            harness: self.harness.clone(),
             turn: self.turn.clone(),
             title: self.title.clone(),
             members: self.members.clone(),
@@ -243,6 +246,7 @@ impl Group {
         let mut start = Start {
             turn,
             no: member.no,
+            harness: member.harness.clone(),
             conversation: member.conversation.clone(),
             resume: None,
             title: self.title.clone(),

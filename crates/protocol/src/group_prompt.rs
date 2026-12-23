@@ -12,20 +12,15 @@ use crate::sharing::{LINE_BREAKS, invisible};
 pub const OPENS: &str = "Vendetta group \"";
 /// Before each line of quoted text.
 const QUOTE: &str = "  > ";
-/// Put where a harness would act on quoted text ([`stands`]): none does then. A
-/// character that does not show would be dropped by a terminal it is typed in.
+/// Put where the member's harness would act on quoted text ([`Marks`]), so it
+/// does not. A character that does not show would be dropped by a terminal it is
+/// typed in.
 const ESCAPE: char = '\\';
-/// Words a harness acts on wherever they stand in a prompt: Claude Code's and
-/// omp's, each changing how much the agent thinks or how many more it starts.
-const WORDS: [&str; 7] = [
-    "ultrathink",
-    "ultracode",
-    "ultraplan",
-    "ultrareview",
-    "orchestrate",
-    "workflowz",
-    "jevify",
-];
+/// Words a harness acts on wherever they stand in a prompt, each changing how
+/// much the agent thinks or how many more it starts. None is taken out again:
+/// prompts already sent are read by them.
+const CLAUDE: &[&str] = &["ultrathink", "ultracode", "ultraplan", "ultrareview"];
+const OMP: &[&str] = &["ultrathink", "orchestrate", "workflowz", "jevify"];
 /// The most characters of a name, a group's title, or a quoted first line.
 pub const MAX_NAME: usize = 80;
 
@@ -44,9 +39,137 @@ pub fn turn_id(id: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// What a harness acts on also in quoted text: one [`ESCAPE`] stands there.
+struct Marks {
+    /// Its provider ID.
+    harness: &'static str,
+    /// A `$` that a name follows loads that skill.
+    skills: bool,
+    words: &'static [&'static [&'static str]],
+    /// Where the prompt says a mark stands ([`Marks::said`]).
+    places: &'static str,
+}
+
+/// An `@`, for which each of them reads a file, and what more some act on. The
+/// first is for every other harness.
+const MARKS: [Marks; 4] = [
+    Marks {
+        harness: "",
+        skills: false,
+        words: &[],
+        places: "before each @",
+    },
+    Marks {
+        harness: "codex",
+        skills: true,
+        words: &[],
+        places: "before each @ and behind a $ that a name follows",
+    },
+    Marks {
+        harness: "claude",
+        skills: false,
+        words: &[CLAUDE],
+        places: "before each @ and inside words Claude Code acts on",
+    },
+    Marks {
+        harness: "omp",
+        skills: false,
+        words: &[OMP],
+        places: "before each @ and inside words omp acts on",
+    },
+];
+/// All of them at once: no harness's prompt takes more for a text.
+const MOST: Marks = Marks {
+    harness: "",
+    skills: true,
+    words: &[CLAUDE, OMP],
+    places: "",
+};
+
+impl Marks {
+    fn of(harness: &str) -> &'static Self {
+        let own = MARKS.iter().find(|marks| marks.harness == harness);
+        own.unwrap_or(&MARKS[0])
+    }
+
+    /// What a prompt with a mark says of them, which also tells whose they are
+    /// when it is read back.
+    fn said(&self) -> String {
+        format!(
+            "Vendetta put one \\ {} in what is quoted, so nothing acts on it: leave it out when you use the text.\n",
+            self.places
+        )
+    }
+
+    /// Those of a written prompt by what stands before its messages; `None`
+    /// when it has none.
+    fn read(head: &str) -> Option<&'static Self> {
+        MARKS
+            .iter()
+            .find(|marks| head.contains(&format!("\n{}", marks.said())))
+    }
+
+    /// Whether [`ESCAPE`]s between `before` and `after` keep it from acting:
+    /// before an `@`, behind a `$`, or behind the first letter of a word. Which
+    /// skills there are no keeper knows, so every name counts.
+    fn stand(&self, before: Option<u8>, after: &[u8]) -> bool {
+        let name = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':');
+        match (before, after.first()) {
+            (_, Some(b'@')) => true,
+            (Some(b'$'), Some(next)) => self.skills && name(next),
+            (Some(before), Some(_)) => self.words.iter().copied().flatten().any(|word| {
+                let (first, rest) = word.as_bytes().split_at(1);
+                before.eq_ignore_ascii_case(&first[0])
+                    && after
+                        .get(..rest.len())
+                        .is_some_and(|after| after.eq_ignore_ascii_case(rest))
+            }),
+            _ => false,
+        }
+    }
+
+    /// `text` with as many [`ESCAPE`]s in each place where they stand as
+    /// `change` makes of those there.
+    fn change(&self, text: &str, change: impl Fn(usize) -> usize) -> String {
+        let mut changed = String::with_capacity(text.len() + 16);
+        let mut rest = text;
+        let mut before = None;
+        loop {
+            let after = rest.trim_start_matches(ESCAPE);
+            let there = rest.len() - after.len();
+            let now = if self.stand(before, after.as_bytes()) {
+                change(there)
+            } else {
+                there
+            };
+            changed.extend(std::iter::repeat_n(ESCAPE, now));
+            let Some(character) = after.chars().next() else {
+                return changed;
+            };
+            changed.push(character);
+            before = u8::try_from(character).ok().filter(u8::is_ascii);
+            rest = &after[character.len_utf8()..];
+        }
+    }
+
+    /// `text` with one [`ESCAPE`] more wherever one stands, also inside a word.
+    /// [`Marks::undo`] undoes it exactly.
+    fn put(&self, text: &str) -> String {
+        self.change(text, |there| there + 1)
+    }
+
+    /// The text [`Marks::put`] marked: each place loses the one it got.
+    fn undo(&self, marked: &str) -> String {
+        self.change(marked, |there| there.saturating_sub(1))
+    }
+}
+
 /// What a turn's prompt says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prompt {
+    /// The member's harness, by its provider ID: what it would act on in quoted
+    /// text is marked.
+    pub harness: String,
     /// The turn's id ([`turn_id`]).
     pub turn: String,
     pub title: String,
@@ -126,67 +249,10 @@ pub fn clean(text: &str) -> String {
     cleaned
 }
 
-/// Whether [`ESCAPE`]s between `before` and `after` keep a harness from acting:
-/// before an `@`, for which it reads a file; behind a `$` that a name follows,
-/// for which Codex loads a skill; and behind the first letter of one of
-/// [`WORDS`]. Which names and words are its own no keeper knows, so all are.
-fn stands(before: Option<u8>, after: &[u8]) -> bool {
-    let name = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':');
-    match (before, after.first()) {
-        (_, Some(b'@')) => true,
-        (Some(b'$'), Some(next)) => name(next),
-        (Some(before), Some(_)) => WORDS.iter().any(|word| {
-            let (first, rest) = word.as_bytes().split_at(1);
-            before.eq_ignore_ascii_case(&first[0])
-                && after
-                    .get(..rest.len())
-                    .is_some_and(|after| after.eq_ignore_ascii_case(rest))
-        }),
-        _ => false,
-    }
-}
-
-/// `text` with as many [`ESCAPE`]s in each place that [`stands`] as `change`
-/// makes of those there.
-fn escapes(text: &str, change: impl Fn(usize) -> usize) -> String {
-    let mut changed = String::with_capacity(text.len() + 16);
-    let mut rest = text;
-    let mut before = None;
-    loop {
-        let after = rest.trim_start_matches(ESCAPE);
-        let there = rest.len() - after.len();
-        let now = if stands(before, after.as_bytes()) {
-            change(there)
-        } else {
-            there
-        };
-        changed.extend(std::iter::repeat_n(ESCAPE, now));
-        let Some(character) = after.chars().next() else {
-            return changed;
-        };
-        changed.push(character);
-        before = u8::try_from(character).ok().filter(u8::is_ascii);
-        rest = &after[character.len_utf8()..];
-    }
-}
-
-/// `text` with one [`ESCAPE`] more wherever one [`stands`], also inside a word.
-/// [`unescape`] undoes it exactly.
-fn escape(text: &str) -> String {
-    escapes(text, |there| there + 1)
-}
-
-/// The text [`escape`] escaped: each place loses the one mark it got. An
-/// agent that repeats a name from quoted text repeats the marks in it.
-pub fn unescape(escaped: &str) -> String {
-    escapes(escaped, |there| there.saturating_sub(1))
-}
-
-/// `text` quoted: escaped, and each of its lines behind [`QUOTE`]. For cleaned
-/// text, [`unquote`] undoes it exactly.
+/// `text`, its marks put, with each of its lines behind [`QUOTE`].
 fn quote(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 64);
-    for line in escape(text).split_inclusive(LINE_BREAKS) {
+    for line in text.split_inclusive(LINE_BREAKS) {
         quoted.push_str(QUOTE);
         quoted.push_str(line);
     }
@@ -199,20 +265,27 @@ fn unquote(quoted: &str) -> Option<String> {
     for line in quoted.split_inclusive(LINE_BREAKS) {
         text.push_str(line.strip_prefix(QUOTE)?);
     }
-    Some(unescape(&text))
+    Some(text)
+}
+
+/// What a member in `harness` wrote, without the marks it repeats from the
+/// quoted text of its prompts.
+pub fn unmarked(harness: &str, text: &str) -> String {
+    Marks::of(harness).undo(text)
 }
 
 /// The bytes `text` takes in a prompt when quoted, as a message's limit
-/// ([`MAX_ASKED`]) counts them.
+/// ([`MAX_ASKED`]) counts them: at most, whichever harness a member runs in.
 pub fn quoted_len(text: &str) -> usize {
-    quote(&clean(text)).len()
+    quote(&MOST.put(&clean(text))).len()
 }
 
-/// The longest start of `text` that takes at most `most` bytes quoted, ended
-/// at a character, and whether that is less than all of it.
+/// The longest start of `text` that takes at most `most` bytes quoted
+/// ([`quoted_len`]), ended at a character, and whether that is less than all
+/// of it.
 pub fn cut_to(text: &str, most: usize) -> (String, bool) {
     let text = clean(text);
-    if quote(&text).len() <= most {
+    if quoted_len(&text) <= most {
         return (text, false);
     }
     let (mut fits, mut over) = (0, text.len());
@@ -228,7 +301,7 @@ pub fn cut_to(text: &str, most: usize) -> (String, bool) {
                 break;
             }
         }
-        if quote(&text[..middle]).len() <= most {
+        if quoted_len(&text[..middle]) <= most {
             fits = middle;
         } else {
             over = middle;
@@ -237,8 +310,8 @@ pub fn cut_to(text: &str, most: usize) -> (String, bool) {
     (text[..fits].to_owned(), true)
 }
 
-/// A name as a prompt shows it, but for the marks in it ([`escape`]): one line
-/// without a quote of its own or anything that does not show.
+/// A name as a prompt shows it, but for the marks in it: one line without a
+/// quote of its own or anything that does not show.
 pub fn plain_name(name: &str) -> String {
     let shown: String = name
         .chars()
@@ -255,11 +328,6 @@ pub fn plain_name(name: &str) -> String {
     shown.trim().to_owned()
 }
 
-/// A name between a header's quotes.
-fn name(name: &str) -> String {
-    escape(&plain_name(name))
-}
-
 fn count(count: usize, one: &str, more: &str) -> String {
     if count == 1 {
         format!("1 {one}")
@@ -271,6 +339,14 @@ fn count(count: usize, one: &str, more: &str) -> String {
 /// The prompt, without its files' places ([`with_files`]).
 pub fn write(prompt: &Prompt) -> String {
     let turn = &prompt.turn;
+    let marks = Marks::of(&prompt.harness);
+    let any = std::cell::Cell::new(false);
+    let mark = |text: &str| {
+        let marked = marks.put(text);
+        any.set(any.get() || marked != text);
+        marked
+    };
+    let name = |text: &str| mark(&plain_name(text));
     let members: Vec<String> = prompt
         .members
         .iter()
@@ -296,16 +372,8 @@ pub fn write(prompt: &Prompt) -> String {
         name(&prompt.title),
         members.join(", "),
     );
-    let marked = |entry: &Entry| {
-        let body = clean(&entry.text);
-        !entry.owners_word() && escape(&body) != body
-    };
-    if prompt.entries.iter().any(marked) {
-        text.push_str(
-            "Vendetta put one \\ before each @ in quoted text, behind a $ and inside some words, so nothing acts on them: \
-             leave it out when you use the text.\n",
-        );
-    }
+    // Where it says that a mark stands, once all of it is written.
+    let said = text.len();
     let mut asking: Vec<&str> = Vec::new();
     for entry in prompt.entries.iter().filter(|entry| entry.to_you) {
         if let From::Agent(agent) = &entry.from
@@ -366,10 +434,13 @@ pub fn write(prompt: &Prompt) -> String {
         text.push_str(&if entry.owners_word() {
             body
         } else {
-            quote(&body)
+            quote(&mark(&body))
         });
     }
     text.push_str(&format!("\n[{turn} end]"));
+    if any.get() {
+        text.insert_str(said, &marks.said());
+    }
     with_files(&text, &prompt.files)
 }
 
@@ -422,7 +493,8 @@ pub fn turn_of(line: &str) -> Option<&str> {
     opening(line).map(|(_, turn)| turn)
 }
 
-/// The group's title, escaped, and the turn's ID, from a prompt's first line.
+/// The group's title, marks and all, and the turn's ID, from a prompt's first
+/// line.
 fn opening(line: &str) -> Option<(&str, &str)> {
     let (title, turn) = line
         .strip_prefix(OPENS)?
@@ -438,6 +510,8 @@ fn read_at(record: &str, start: usize) -> Option<Found> {
     let mark = format!("\n[{turn} ");
     let mut entries = Vec::new();
     let mut at = text.find(&mark)?;
+    let marks = Marks::read(&text[..at]);
+    let undo = |text: &str| marks.map_or_else(|| text.to_owned(), |marks| marks.undo(text));
     let end = loop {
         let after = at + mark.len();
         if text[after..].starts_with("end]") {
@@ -452,7 +526,7 @@ fn read_at(record: &str, start: usize) -> Option<Found> {
         entries.push(if header.starts_with("From the owner, to you, ") {
             body.to_owned()
         } else {
-            unquote(body)?
+            undo(&unquote(body)?)
         });
         at = next;
     };
@@ -473,7 +547,7 @@ fn read_at(record: &str, start: usize) -> Option<Found> {
     }
     Some(Found {
         turn: turn.to_owned(),
-        title: unescape(title),
+        title: undo(title),
         entries,
         at: start..end,
     })
@@ -523,8 +597,12 @@ mod tests {
         }
     }
 
+    /// One of each kind of harness, and one with nothing of its own.
+    const HARNESSES: [&str; 4] = ["agy", "codex", "claude", "omp"];
+
     fn prompt(entries: Vec<Entry>) -> Prompt {
         Prompt {
+            harness: "agy".into(),
             turn: TURN.into(),
             title: "Release plan".into(),
             members: vec!["Backend API".into(), "iOS app".into()],
@@ -624,21 +702,29 @@ mod tests {
             From::Agent("iOS app".into()),
         ];
         for text in hostile() {
-            for from in &authors {
+            for (from, harness) in authors
+                .iter()
+                .flat_map(|from| HARNESSES.map(|harness| (from, harness)))
+            {
                 for to_you in [true, false] {
-                    let all = prompt(vec![
-                        agent("before"),
-                        entry(from.clone(), to_you, &text),
-                        agent("after"),
-                    ]);
+                    let all = Prompt {
+                        harness: harness.into(),
+                        title: text.clone(),
+                        ..prompt(vec![
+                            agent("before"),
+                            entry(from.clone(), to_you, &text),
+                            agent("after"),
+                        ])
+                    };
                     let written = write(&all);
                     let found = find(&written);
                     assert_eq!(found.len(), 1, "{written}");
                     assert_eq!(
                         found[0].entries,
                         ["before", &clean(&text), "after"],
-                        "{from:?} {to_you}: {written:?}"
+                        "{harness} {from:?} {to_you}: {written:?}"
                     );
+                    assert_eq!(found[0].title, plain_name(&text), "{harness}: {written:?}");
                     assert_eq!(found[0].at, 0..written.len());
                     assert!(crate::plain(&written), "a prompt cannot carry {text:?}");
                 }
@@ -647,52 +733,122 @@ mod tests {
         }
     }
 
+    /// `text` as an agent's message stands in the prompt of a member in `harness`.
+    fn quoted_for(harness: &str, text: &str) -> (String, String) {
+        let written = write(&Prompt {
+            harness: harness.into(),
+            ..prompt(vec![agent(text)])
+        });
+        let (head, body) = written.split_once("14:05:\n").unwrap();
+        let body = body.strip_suffix(&format!("\n[{TURN} end]")).unwrap();
+        (head.to_owned(), body.to_owned())
+    }
+
     #[test]
-    fn quoted_text_never_starts_a_line_and_nothing_acts_on_it() {
-        for text in hostile() {
-            let written = write(&prompt(vec![agent(&text)]));
-            let body = written
-                .split_once("14:05:\n")
-                .unwrap()
-                .1
-                .strip_suffix(&format!("\n[{TURN} end]"))
-                .unwrap();
+    fn quoted_text_never_starts_a_line_and_its_reader_acts_on_none_of_it() {
+        for (text, harness) in hostile()
+            .iter()
+            .flat_map(|text| HARNESSES.map(|harness| (text, harness)))
+        {
+            let (_, body) = quoted_for(harness, text);
             for line in body.split_inclusive(LINE_BREAKS) {
                 assert!(line.starts_with(QUOTE), "{text:?}: {line:?}");
                 for (at, _) in line.match_indices('@') {
                     assert!(line[..at].ends_with('\\'), "{line:?}");
                 }
-                for (at, _) in line.match_indices('$') {
+                for (at, _) in line.match_indices('$').filter(|_| harness == "codex") {
                     let name = |next: char| next.is_ascii_alphanumeric() || "_-:".contains(next);
                     assert!(!line[at + 1..].starts_with(name), "{line:?}");
                 }
                 let line = line.to_lowercase();
-                assert!(!WORDS.iter().any(|word| line.contains(word)), "{line:?}");
+                let words = match harness {
+                    "claude" => CLAUDE,
+                    "omp" => OMP,
+                    _ => &[],
+                };
+                assert!(!words.iter().any(|word| line.contains(word)), "{line:?}");
             }
+            assert!(body.len() <= quoted_len(text), "{harness}: {text:?}");
         }
         // What the owner asks it stands as they typed it, files and all.
         let owner = write(&prompt(vec![entry(From::Owner, true, "See @src/main.rs")]));
         assert!(owner.contains(":\nSee @src/main.rs\n["));
-        // A terminal drops what does not show, so what stops a harness shows, and
-        // stands where each was seen to leave it alone.
-        for (text, quoted) in [
+    }
+
+    /// A terminal drops what does not show, so what stops a harness shows, and
+    /// stands where each was seen to leave it alone; in no other's prompt.
+    #[test]
+    fn a_mark_stands_only_where_the_members_own_harness_acts() {
+        let text = "a@b.example, \\@y, use $plan or ${x}: Ultrathink, ultracode, orchestrate";
+        for (harness, quoted, said) in [
             (
-                "mail a@b.example, @src/x, \\@y, \"@z\"",
-                "mail a\\@b.example, \\@src/x, \\\\@y, \"\\@z\"",
+                "agy",
+                "a\\@b.example, \\\\@y, use $plan or ${x}: Ultrathink, ultracode, orchestrate",
+                "before each @ in what",
             ),
-            ("use $plan or $5 or ${x}", "use $\\plan or $\\5 or ${x}"),
             (
-                "Ultrathink, orchestrate it",
-                "U\\ltrathink, o\\rchestrate it",
+                "codex",
+                "a\\@b.example, \\\\@y, use $\\plan or ${x}: Ultrathink, ultracode, orchestrate",
+                "before each @ and behind a $",
+            ),
+            (
+                "claude",
+                "a\\@b.example, \\\\@y, use $plan or ${x}: U\\ltrathink, u\\ltracode, orchestrate",
+                "before each @ and inside words Claude Code",
+            ),
+            (
+                "omp",
+                "a\\@b.example, \\\\@y, use $plan or ${x}: U\\ltrathink, ultracode, o\\rchestrate",
+                "before each @ and inside words omp",
             ),
         ] {
-            let written = write(&prompt(vec![agent(text)]));
-            assert!(written.contains(&format!("  > {quoted}\n")), "{written}");
-            assert!(written.contains("\nVendetta put one \\ before each @"));
+            let (head, body) = quoted_for(harness, text);
+            assert_eq!(body, format!("{QUOTE}{quoted}"), "{harness}");
+            assert!(
+                head.contains(&format!("\nVendetta put one \\ {said}")),
+                "{head}"
+            );
         }
-        // Said only where one was put.
-        for entry in [agent("plain \\ text"), entry(From::Owner, true, "@x $y")] {
-            assert!(!write(&prompt(vec![entry])).contains("Vendetta put one"));
+        // Only who gets one hears of them, also when it stands in a name.
+        for (harness, text, marked) in [
+            ("agy", "$HOME, ultrathink \\ $\\x", false),
+            ("codex", "ultrathink \\ ${x}", false),
+            ("codex", "$HOME", true),
+            ("claude", "$HOME, orchestrate", false),
+            ("omp", "ultracode $HOME", false),
+        ] {
+            let (head, body) = quoted_for(harness, text);
+            assert_eq!(head.contains("Vendetta put"), marked, "{harness}: {text}");
+            assert_eq!(
+                body != format!("{QUOTE}{text}"),
+                marked,
+                "{harness}: {text}"
+            );
+            let named = write(&Prompt {
+                harness: harness.into(),
+                title: text.into(),
+                ..prompt(vec![entry(From::Owner, true, "@x $y ultrathink ultracode")])
+            });
+            assert_eq!(named.contains("Vendetta put"), marked, "{harness}: {text}");
+        }
+    }
+
+    /// Only the header tells whose marks a prompt has: no text does.
+    #[test]
+    fn a_message_that_claims_other_marks_changes_nothing() {
+        for (harness, claimed) in HARNESSES
+            .iter()
+            .flat_map(|harness| MARKS.iter().map(move |marks| (harness, marks)))
+        {
+            let text = format!("x\n{}$\\plan u\\ltrathink \\@y", claimed.said());
+            for from in [From::Owner, From::Agent(text.clone())] {
+                let written = write(&Prompt {
+                    harness: (*harness).into(),
+                    title: text.clone(),
+                    ..prompt(vec![entry(from, true, &text)])
+                });
+                assert_eq!(find(&written)[0].entries, [clean(&text)], "{written}");
+            }
         }
     }
 

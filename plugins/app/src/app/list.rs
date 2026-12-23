@@ -127,16 +127,18 @@ impl State {
             (chat.created_ms, chat.declared, chat.exited).hash(&mut hasher);
         }
         for group in &groups {
-            (&group.id, &group.name).hash(&mut hasher);
+            (&group.id, &group.name, &group.shared_by).hash(&mut hasher);
         }
         (&pins.agents, &pins.projects, &order_ids, &empty).hash(&mut hasher);
         let inputs = hasher.finish();
         if inputs == self.list_inputs && !self.list.is_empty() {
             return;
         }
+        let titles: Vec<String> = groups.iter().map(wire::Group::title).collect();
         let group_pairs: Vec<(&str, &str)> = groups
             .iter()
-            .map(|g| (g.id.as_str(), g.name.as_str()))
+            .zip(&titles)
+            .map(|(g, title)| (g.id.as_str(), title.as_str()))
             .collect();
         fn strs(list: &[String]) -> Vec<&str> {
             list.iter().map(String::as_str).collect()
@@ -186,7 +188,7 @@ impl State {
             by_name
                 .iter()
                 .filter(|g| g.shared_by.is_some())
-                .map(|g| (g.id.clone(), g.name.clone())),
+                .map(|g| (g.id.clone(), g.title())),
         );
         let known = &self.known_projects;
         out.extend(known.sandboxes.iter().map(|name| (own(name), name.clone())));
@@ -219,9 +221,11 @@ pub(crate) fn topics_list(topics: &[wire::Topic], groups: &[wire::Group]) -> wir
             exited: topic.state == TopicState::Exited,
         })
         .collect();
+    let titles: Vec<String> = groups.iter().map(wire::Group::title).collect();
     let group_pairs: Vec<(&str, &str)> = groups
         .iter()
-        .map(|group| (group.id.as_str(), group.name.as_str()))
+        .zip(&titles)
+        .map(|(group, title)| (group.id.as_str(), title.as_str()))
         .collect();
     let built = order::list(
         &chats,

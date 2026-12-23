@@ -390,16 +390,15 @@ fn a_member_the_owner_paused_is_started_by_their_own_ask_alone() {
         let declared = |agent: &Value| agent["declared"]["id"] == "helper";
         agents(&b).into_iter().find(declared)
     };
-    let running = wait(
-        || format!("the helper is briefed: {:?}", file()),
+    let running = wait(|| format!("the helper starts: {:?}", file()), helper);
+    // Taken once: the process ends with it.
+    let process = b.0.agent_at(running["pid"].as_u64().unwrap() as u32);
+    wait(
+        || format!("the helper is briefed: {:?}", process.received()),
         || {
-            let running = helper()?;
-            let briefed =
-                b.0.agent_at(running["pid"].as_u64()? as u32)
-                    .received()
-                    .iter()
-                    .any(|text| text.contains("HELPER BRIEF"));
-            briefed.then_some(running)
+            let received = process.received();
+            let briefed = received.iter().any(|text| text.contains("HELPER BRIEF"));
+            briefed.then_some(())
         },
     );
     let key = running["conversation_key"].as_str().unwrap().to_owned();
@@ -408,7 +407,8 @@ fn a_member_the_owner_paused_is_started_by_their_own_ask_alone() {
     assert_eq!(joined["ok"], true, "{joined}");
 
     // Closed by the owner, it is paused: nobody else's ask starts it.
-    b.owner("close_agent", json!({"id": running["id"]}));
+    let closed = b.owner("close_agent", json!({"id": key}));
+    assert_eq!(closed["terminated"], true, "{closed}");
     let state = || file()?["agents"][0]["state"].as_str().map(str::to_owned);
     wait(
         || format!("closing pauses it: {:?}", state()),

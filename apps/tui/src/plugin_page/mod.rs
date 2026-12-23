@@ -46,8 +46,8 @@ pub(crate) struct Look<'a> {
     pub colors: &'a HashMap<(String, Option<String>), u8>,
     /// The focused card's answers, as `1 Yes`, read from its agent.
     pub answers: Option<Vec<String>>,
-    /// The focused card's approval, all it asks in one line.
-    pub request: Option<&'a str>,
+    /// The focused card's approval.
+    pub request: Option<&'a crate::approvals::Request>,
     /// Cards answered here, hidden until the page moves them on.
     pub answered: &'a HashSet<String>,
     /// Each asking agent's open secrets request, by its conversation.

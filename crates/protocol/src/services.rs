@@ -38,9 +38,10 @@ pub const MAX_LIMITS: usize = 8;
 /// serves them (docs/protocol.md, "Methods the worker asks for").
 /// `endpoint {}`: the app endpoint the plugin runs, an [`Endpoint`] or null.
 pub const ENDPOINT: &str = "endpoint";
-/// `bound_topics {conversation_key, process_key?}`: `{topics: [BoundTopic]}`,
-/// the chats bound to that exact conversation and process; without a
-/// `process_key`, to that conversation under any process.
+/// `bound_topics {conversation_key, process_key?, worker?}`: `{topics:
+/// [BoundTopic]}`, the chats bound to that exact conversation and process;
+/// without a `process_key`, to that conversation under any process. `worker`
+/// is the asking worker's id in its fleet: a key naming no worker is its own.
 pub const BOUND_TOPICS: &str = "bound_topics";
 /// `pair {}`, owner-only, in the service of a plugin that serves the apps: a
 /// new pairing code, `{code, url, public_url, expires_ms}`, as `vendetta app

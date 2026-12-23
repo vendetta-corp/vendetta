@@ -1,10 +1,11 @@
 // What the new agent form shows is what it sends, and what cannot start it does not offer: in the message box's
 // form and in the manager's dialog. The decisions' cases are fixtures/kit/new_agent.json.
-import { expect, test, vi } from "vitest";
+import { render } from "@testing-library/react";
+import { expect, onTestFinished, test, vi } from "vitest";
 import type { ProjectSession } from "../kit/support";
 import type * as Wire from "../kit/wire";
 import type { Recorder as Mic } from "../model/recorder";
-import { type Opened, all, launched, newAgent, newChatScreen, openApp, poll, screen, startSelecting, waitFor, within } from "../test/app";
+import { type Opened, all, launched, mock, newAgent, newChatScreen, openApp, poll, screen, startSelecting, waitFor, within } from "../test/app";
 
 const host = (place: string, more: Partial<Wire.ProjectPlace> = {}): Wire.ProjectPlace => ({ place, kind: "host", os: "linux", tags: [], checkout: "/home/me/shop", clonable: false, ...more });
 const box = (place: string, on: string, more: Partial<Wire.ProjectPlace> = {}): Wire.ProjectPlace => ({ place, kind: "sandbox", on, os: "linux", tags: [], checkout: "/src/shop", clonable: false, ...more });
@@ -13,7 +14,9 @@ const CHATS = { ...record("Chats", "host", host("host")), cwd: "", id: "chats", 
 
 /** The app listing just these projects, which `list` changes as the server would. */
 async function world(...projects: ProjectSession[]) {
-  const app = await openApp();
+  return listing(await openApp(), projects);
+}
+async function listing(app: Opened, projects: ProjectSession[]) {
   const { store } = app;
   await store.refreshLaunchOptions();
   vi.spyOn(store, "refreshProjects").mockImplementation(async () => {});
@@ -115,6 +118,28 @@ test("a shared project whose sharer unlinks stays picked, and nothing starts", a
   await waitFor(() => expect(form().getByRole("alert")).toHaveTextContent("Ana's Vendetta is unreachable"));
   expect(button("Project: soup")).toBeInTheDocument();
   expect(button("Start the agent in soup")).toBeDisabled();
+  // Ana shares it no more: nothing to wait for.
+  store.state.groups = groups;
+  store.changed();
+  await waitFor(() => expect(form().getByRole("alert")).toHaveTextContent("soup is no longer shared with you"));
+});
+
+test("a form opened on a shared project stays on it while its sharer is away", async () => {
+  const { store } = await world();
+  const groups = store.state.groups;
+  const soup = (sharedState: "linked" | "unreachable") => {
+    store.state.groups = { ...groups, soup: { id: "soup", name: "soup", sharedBy: "Ana", sharedState } as (typeof groups)[string] };
+    store.changed();
+  };
+  soup("linked");
+  const { NewChat } = await import("./NewChat");
+  render(<NewChat project="soup · Ana" onClose={() => {}} />);
+  await waitFor(() => expect(button("Project: soup")).toBeInTheDocument());
+  soup("unreachable");
+  await waitFor(() => expect(form().getByRole("alert")).toHaveTextContent("Ana's Vendetta is unreachable"));
+  expect(button("Project: soup")).toBeInTheDocument();
+  soup("linked");
+  await waitFor(() => expect(form().queryByRole("alert")).toBeNull());
 });
 
 test("a model and effort stay with the harness they were picked for when the place changes it", async () => {
@@ -269,4 +294,22 @@ test("the places' foot names the default only where the project has one", async 
   await user.click(button(/^Host: /));
   expect(await screen.findByText("Change the default in the project's settings.")).toBeInTheDocument();
   await poll(launched, (l) => expect(l).toEqual([]));
+});
+
+test("a manager starts in one's own projects only, and a shared project says so", async () => {
+  // Ana shares recipes with this person, who has a project of that name too.
+  onTestFinished(async () => void (await mock("/sharing?off")));
+  const { user } = await listing(await openApp("#/", { before: () => mock("/sharing?on") }), [record("recipes", "host", host("host"))]);
+  await newAgent(user);
+  await user.click(button(/^Project: /));
+  const row = (name: RegExp) => form().getByRole("option", { name });
+  await user.click(row(/^recipes.*Shared by Ana/));
+  await user.type(form().getByRole("textbox", { name: "First message" }), "Look at the oven");
+  expect(button("Start the agent in recipes")).toBeEnabled();
+  await user.click(button("Type: Agent"));
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Manager/ }));
+  expect(form().getByRole("alert")).toHaveTextContent("A manager starts in your own projects only");
+  expect(button("Start the manager in recipes")).toBeDisabled();
+  await user.click(button(/^Project: /));
+  expect(row(/^recipes.*A manager starts in your own projects only/)).toBeDisabled();
 });

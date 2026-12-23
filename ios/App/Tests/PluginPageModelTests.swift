@@ -260,19 +260,21 @@ extension AppModelTests {
         XCTAssertTrue(said)
         XCTAssertEqual(feed.words.ask, push)
         XCTAssertEqual(model.cardAnswer(card)?.message.id, first)
-        // A second dialog takes the words and the buttons together, and gives both back once it is answered.
+        // A subagent's, opened after it, takes neither from under a finger: it has both once the first is answered.
         let second = socket.next()
         send(second, [
-            "text": "Approval needed", "approval": ["tool": "Bash", "code": "rm -r dist"],
+            "text": "Approval needed", "approval": ["tool": "Bash", "code": "rm -r dist", "agent": "Clean up"],
             "buttons": [[["text": "Allow", "data": "a:second:allow"], ["text": "Deny", "data": "a:second:deny"]]],
         ])
-        let asked = await wait { feed.words.ask == "Wants to run rm -r dist" }
+        let asked = await wait { feed.words.ask == "2 approvals · \(push)" }
         XCTAssertTrue(asked)
-        XCTAssertEqual(model.cardAnswer(card)?.message.id, second)
-        send(second, ["text": "Approval needed", "approval": ["tool": "Bash", "code": "rm -r dist", "decision": "allowed"], "buttons": []])
-        let back = await wait { feed.words.ask == push }
-        XCTAssertTrue(back)
         XCTAssertEqual(model.cardAnswer(card)?.message.id, first)
+        send(first, ["text": "Approval needed", "approval": ["tool": "Bash", "code": "git push", "decision": "allowed"], "buttons": []])
+        // Its row keeps to the call; its card names who asks.
+        let next = await wait { feed.words.ask == "Subagent wants to run rm -r dist" }
+        XCTAssertTrue(next)
+        XCTAssertEqual(feed.cardWords.ask, "Subagent “Clean up” wants to run rm -r dist")
+        XCTAssertEqual(model.cardAnswer(card)?.message.id, second)
     }
 
     /// A request its line doesn't say all of is answered in its chat: an edit's, and one not shown whole.
@@ -284,9 +286,10 @@ extension AppModelTests {
         let first = try XCTUnwrap(model.cardAnswer(card)).message.id
         for (name, approval) in [
             ("edit", ["tool": "Edit", "path": "/a.toml", "old": "a", "new": "b"]), ("part", ["tool": "Bash", "code": "curl", "partial": true]),
+            ("terminal", ["tool": "Bash", "code": "mkdir exp", "terminal": true]),
         ] as [(String, JSON)] {
             let id = socket.next()
-            func send(_ approval: JSON, _ buttons: JSON) {
+            func send(_ approval: JSON, _ buttons: JSON, id: String) {
                 socket.event([
                     "type": "message",
                     "message": [
@@ -295,20 +298,21 @@ extension AppModelTests {
                     ],
                 ])
             }
-            send(approval, [[["text": "Allow once", "data": "a:part:allow"], ["text": "Deny", "data": "a:part:deny", "role": "cancel"]]])
-            let asked = await wait { feed.asking == id }
+            // Answered, its card is put away, and comes back with the chat's word of the next alone.
+            model.answered["conv-t-x1"] = DashboardAnswer(message: first, at: .now)
+            send(["tool": "Bash", "decision": "denied"], [], id: first)
+            let terminal = name == "terminal"
+            let answers: JSON = [[["text": "Allow once", "data": "a:part:allow"], ["text": "Deny", "data": "a:part:deny", "role": "cancel"]]]
+            send(approval, terminal ? [] : answers, id: id)
+            let asked = await wait { feed.asking == (terminal ? nil : id) && feed.asksText != nil }
             XCTAssertTrue(asked, name)
             XCTAssertNil(model.cardAnswer(card), name)
             XCTAssertEqual(AnswerShown(model.cardAnswer(card)), .open)
-            // A card put away for the answer before comes back at once for it.
-            model.answered["conv-t-x1"] = DashboardAnswer(message: first, at: .now)
-            model.settleAnswers()
             XCTAssertNil(model.answered["conv-t-x1"], name)
-            send(["tool": "Bash", "decision": "denied"], [])
-            let back = await wait { feed.asking == first }
-            XCTAssertTrue(back, name)
+            send(["tool": "Bash", "decision": "denied"], [], id: id)
+            let over = await wait { feed.asksText == nil }
+            XCTAssertTrue(over, name)
         }
-        XCTAssertEqual(model.cardAnswer(card)?.message.id, first)
     }
 
     func testADeniedDialogGoesToReady() async throws {

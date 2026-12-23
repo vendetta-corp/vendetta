@@ -345,6 +345,8 @@ impl At {
     fn own(&self, link: &Arc<Link>, own: Own) -> Result<()> {
         let (coordinator, id, name) = (&self.coordinator, self.id.as_str(), &self.name);
         match own {
+            // The owner's devices pair with the owner's own workers.
+            Own::Paired { .. } if !coordinator.registry.is_owner_worker(id) => {}
             Own::Paired { devices, web_push } => {
                 if let Err(error) =
                     super::plugins::adopt(coordinator, id, &devices, web_push.as_ref())

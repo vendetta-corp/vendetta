@@ -1,5 +1,6 @@
 import Foundation
 import LiveActivity
+import ShareQueue
 import VendettaKit
 import Network
 import Observation
@@ -155,15 +156,12 @@ final class AppModel {
     @ObservationIgnored var heldList: KitChatList?
     @ObservationIgnored var holding = 0
 
-    /// Who works directly for each manager, read from the listing once until it changes.
-    @ObservationIgnored var members: [String: [String]]?
-
     var listing = Listing() {
         didSet {
             lateListing = nil
-            members = nil
             if homeCovered { regroup() } else if homeListing != listing { homeListing = listing }
             placeDeclared()
+            if listing.groups != oldValue.groups { offerProjects() }
             // Pins, managers' names and voice are in every row's menu.
             refreshMenus(feeds.keys)
             warmRows()
@@ -175,10 +173,17 @@ final class AppModel {
     /// for pushed screens (`ProjectView`, `ChatTitle`).
     var homeListing = Listing() {
         didSet {
+            let layout = HomeLayoutKey(homeListing)
+            if homeLayout != layout { homeLayout = layout }
+            findUnread()
             summarize()
             regroup()
         }
     }
+    /// What moves the home list's rows, worked out as its chats change.
+    var homeLayout = HomeLayoutKey(Listing())
+    /// A chat of the home list can be marked read.
+    var hasHomeUnreadChats = false
     /// The By state sections as they are now, for the Inbox tab's number and a project's screen: worked out when
     /// the chats, their states, unread or newest messages change, never while drawing.
     var liveGroups: [StateGroup] = []
@@ -215,10 +220,12 @@ final class AppModel {
             }
             if homeListing != listing { homeListing = listing }
             for feed in feeds.values { feed.showHome() }
+            findUnread()
             refreshLooks(feeds.keys)
         }
     }
 
+    /// The first full state has arrived from Vendetta, now or on an earlier launch.
     var synced = false
     /// Each chat's part of the state, by chat key.
     @ObservationIgnored var feeds: [String: ChatFeed] = [:]
@@ -359,10 +366,18 @@ final class AppModel {
         var lastToast = ""
     #endif
     /// Files shared to Vendetta from another app, waiting for a new chat to take them.
-    var shared: [OutgoingAttachment]?
+    var shared: [OutgoingAttachment]? {
+        didSet { if let shared, shared.count > oldValue?.count ?? -1 { sharesCame += 1 } }
+    }
+    /// Grows as more is shared: one share may come right as a form takes the last.
+    private(set) var sharesCame = 0
     /// The caption and project a share for a new chat came with, for the new chat screen.
     var sharedCaption: String?
     var sharedProject: String?
+    /// The shares it came in, whole on disk until the form that takes them is done with them.
+    @ObservationIgnored var sharedTaken: [(queue: ShareQueue, share: TakenShare)] = []
+    /// What an earlier run of the app left unsent was put back.
+    @ObservationIgnored var sharesRestored = false
     var tasks: TaskList? {
         didSet { if tasks != oldValue { tasksOrdered = tasks?.ordered(at: Date()) ?? [] } }
     }
@@ -480,7 +495,14 @@ final class AppModel {
     /// A reply a reference link opened, for its chat to scroll to and
     /// highlight once.
     var referenceTarget: ReferenceTarget?
-    var projects: [ProjectSession] = []
+    var projects: [ProjectSession] = [] { didSet { offerProjects() } }
+    /// What a new agent's form offers: `projects`, and those other people share while they answer.
+    private(set) var offeredProjects = ProjectSession.launchable([])
+
+    private func offerProjects() {
+        let offered = ProjectSession.launchable(projects, groups: listing.groups.values)
+        if offered != offeredProjects { offeredProjects = offered }
+    }
     /// The etag of the `projects` read held, which the next read names.
     @ObservationIgnored var projectsEtag: String?
     /// The server answered for its projects at least once, so an empty list is
@@ -510,9 +532,9 @@ final class AppModel {
     @ObservationIgnored private(set) var logos: HarnessLogos!
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
-    var voiceMode: VoiceMode?
+    var voiceMode: VoiceMode? { didSet { if voiceMode == nil, oldValue != nil { openSharedAfterLink() } } }
     /// A voice call, while it is on.
-    var voiceCall: VoiceCall?
+    var voiceCall: VoiceCall? { didSet { if voiceCall == nil, oldValue != nil { openSharedAfterLink() } } }
     /// `features.voice_conversation`: voice mode starts a call.
     var voiceConversation = false { didSet { if voiceConversation != oldValue { refreshMenus(feeds.keys) } } }
     /// `features.worker_outdated`: the worker still runs a binary an install
@@ -677,11 +699,15 @@ final class AppModel {
     @ObservationIgnored let alerts = AlertPlayer()
     /// A push for another chat while the app is open.
     var pushNotice: PushNotice?
-    @ObservationIgnored var pendingPush: (target: PushTarget, from: PushFrom, expiry: Task<Void, Never>)?
+    @ObservationIgnored var pendingPush: (target: PushTarget, from: PushFrom, expiry: Task<Void, Never>)? {
+        didSet { if pendingPush == nil, oldValue != nil { openSharedAfterLink() } }
+    }
     /// The server has said on this connection what it offers.
     @ObservationIgnored var offersKnown = false
     /// Voice or command mode a link or Siri asked for, until it can start, and until when it still may.
-    @ObservationIgnored var asked: (run: () -> Void, until: Date, looking: Task<Void, Never>)?
+    @ObservationIgnored var asked: (run: () -> Void, until: Date, looking: Task<Void, Never>)? {
+        didSet { if asked == nil, oldValue != nil { openSharedAfterLink() } }
+    }
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()

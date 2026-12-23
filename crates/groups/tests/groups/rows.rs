@@ -563,6 +563,26 @@ fn a_name_from_before_a_rename_counts_for_turns_begun_under_it() {
     assert_eq!(desk.keeper.group().member(API).unwrap().name, "PHONE 2");
 }
 
+/// An agent repeats a name with the marks its prompts have in it, those of its
+/// own harness.
+#[test]
+fn a_mark_repeated_from_a_prompt_is_no_part_of_a_name() {
+    let mut desk = Desk::of(&["Backend API", "Orchestrate", "Fix @mentions"], &[]);
+    desk.changed(|group| group.members[0].harness = "omp".into());
+    desk.state(API, State::Rest);
+    let (_, effects) = desk.send(OWNER, &[API], "Ask them");
+    let start = one_start(&effects);
+    let prompt = desk.write(&start).unwrap();
+    assert!(
+        prompt.contains("\"O\\rchestrate\", \"Fix \\@mentions\""),
+        "{prompt}"
+    );
+    let named = |text| desk.keeper.group().named(API, Some(&start.turn), text);
+    assert_eq!(named("\\@O\\rchestrate and \\@Fix \\@mentions"), [2, 3]);
+    assert_eq!(named("@Orchestrate and @Fix @mentions"), [2, 3]);
+    assert!(named("mail me\\@Orchestrate").is_empty());
+}
+
 /// Row 21.
 #[test]
 fn a_member_whose_chat_is_deleted_leaves_and_what_it_wrote_stays() {

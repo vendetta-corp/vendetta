@@ -383,6 +383,15 @@ impl Pinned {
         self.0.kill()
     }
 
+    /// Stop the pinned process where it is, until [`Pinned::resume`].
+    pub(crate) fn stop(&self) -> std::io::Result<()> {
+        self.0.signal(libc::SIGSTOP)
+    }
+
+    pub(crate) fn resume(&self) -> std::io::Result<()> {
+        self.0.signal(libc::SIGCONT)
+    }
+
     /// Wait up to `timeout` for the pinned process to exit: `true` once it
     /// has.
     pub fn wait(&self, timeout: std::time::Duration) -> std::io::Result<bool> {

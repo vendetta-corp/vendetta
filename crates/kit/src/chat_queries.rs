@@ -428,7 +428,7 @@ mod tests {
         let asking = |messages, state| of(topic.clone(), messages, state);
         let found = |message: &str, text: &str| Some((Some(message.into()), Some(text.into())));
         use AgentState::{Approval, Question, Running};
-        // The newest that is open, not the newest message or the newest approval.
+        // The one open longest, with how many are, not the newest message or the newest approval.
         let two = |newer| {
             vec![
                 approval("1", "git push", None),
@@ -437,7 +437,7 @@ mod tests {
         };
         assert_eq!(
             asking(two(None), Approval),
-            found("2", "Wants to run rm -r dist")
+            found("1", "2 approvals \u{b7} Wants to run git push")
         );
         assert_eq!(
             asking(two(Some("allowed")), Approval),
@@ -456,6 +456,26 @@ mod tests {
         );
         // Only its terminal answers: an approval's words are not the chat's last ones.
         assert_eq!(asking(vec![said("1")], Approval), Some((None, None)));
+        // A subagent's says whose it is, its task in quotes.
+        let mut subagents = approval("1", "git push", None);
+        subagents["approval"]["agent"] = json!("Link check");
+        assert_eq!(
+            asking(vec![subagents], Approval),
+            found(
+                "1",
+                "Subagent \u{201c}Link check\u{201d} wants to run git push"
+            )
+        );
+        // A list's row leaves its name out, and of several that it is a subagent's.
+        let mut chat = Chat::new();
+        let mut older = approval("1", "git push", None);
+        older["approval"]["agent"] = json!("Link check");
+        chat.apply(&json!({"type": "snapshot", "epoch": "e", "seq": 1, "device": "d", "features": {}, "groups": [],
+            "root_read": "0", "queues": [], "topics": [topic.clone()], "messages": [older]}));
+        let row = |chat: &Chat| chat.asking(Some("t"), Approval).unwrap().row.unwrap();
+        assert_eq!(row(&chat), "Subagent wants to run git push");
+        chat.apply(&json!({"type": "message", "seq": 2, "message": approval("2", "ls", None)}));
+        assert_eq!(row(&chat), "2 approvals \u{b7} Wants to run git push");
         // One its card tells of is named, with nothing to press.
         let told = |decision| {
             let mut told = approval("1", "mkdir -p exp", decision);
@@ -466,6 +486,13 @@ mod tests {
         assert_eq!(
             asking(told(None), Approval),
             Some((None, Some("Wants to run mkdir -p exp".into())))
+        );
+        // Beside one that can be answered here it counts, and that one stands.
+        let mut beside = told(None);
+        beside.push(approval("3", "git push", None));
+        assert_eq!(
+            asking(beside, Approval),
+            found("3", "2 approvals \u{b7} Wants to run git push")
         );
         assert_eq!(asking(told(Some("closed")), Approval), Some((None, None)));
         let mut chat = Chat::new();

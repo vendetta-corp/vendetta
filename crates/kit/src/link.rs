@@ -218,6 +218,25 @@ pub struct HeardFrame {
     pub deflate_stream: bool,
 }
 
+/// What an `error` frame says of the link: the device refused, the server too
+/// busy for the connection, or, for a request's own refusal, nothing.
+pub fn refused(frame: &HeardFrame) -> Heard {
+    let mut heard = Heard::default();
+    if frame.kind != "error" {
+        return heard;
+    }
+    match frame.code.as_deref() {
+        // A busy server is temporary; a refused device is not.
+        Some("busy") => heard.busy = frame.id.is_none(),
+        Some(code @ ("unauthorized" | "pairing")) => {
+            heard.refused = Some(code.to_owned());
+            heard.message = frame.message.clone().unwrap_or_else(|| "Refused".into());
+        }
+        _ => {}
+    }
+    heard
+}
+
 /// One device's link: the credentials it connects with, whether the next
 /// hello asks for the full state, the reconnect backoff, and whether this
 /// connection was welcomed.
@@ -322,17 +341,8 @@ impl Link {
 
     /// What a frame heard says of the link. A `paired` frame's token serves from then on.
     pub fn heard(&mut self, frame: &HeardFrame) -> Heard {
-        let mut heard = Heard::default();
+        let mut heard = refused(frame);
         match frame.kind.as_str() {
-            "error" => match frame.code.as_deref() {
-                // A busy server is temporary; a refused device is not.
-                Some("busy") => heard.busy = frame.id.is_none(),
-                Some(code @ ("unauthorized" | "pairing")) => {
-                    heard.refused = Some(code.to_owned());
-                    heard.message = frame.message.clone().unwrap_or_else(|| "Refused".into());
-                }
-                _ => {}
-            },
             "paired" => {
                 if let Some(token) = &frame.token {
                     self.token = Some(token.clone());

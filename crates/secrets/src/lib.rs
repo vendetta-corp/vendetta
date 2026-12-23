@@ -43,8 +43,8 @@ use vendetta_protocol::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
         ConfigReference, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Grant, GrantItem,
         GrantedBy, Item, MAX_REASON, MAX_WAIT_MS, PluginReference, Policy, ProviderStatus,
-        REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs, SaveTarget, Scope,
-        SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue, Subject, UrlsArgs,
+        REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs, SaveTarget, Saved,
+        Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue, Subject, UrlsArgs,
     },
 };
 
@@ -116,8 +116,13 @@ pub trait Providers: Send + Sync {
         asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<SecretValue>;
-    fn save(&self, scheme: &str, args: &SaveArgs, asker: &Asker, stop: &AtomicBool)
-    -> Result<Item>;
+    fn save(
+        &self,
+        scheme: &str,
+        args: &SaveArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<Saved>;
     /// The login URLs an item lists, for a fill's origin check.
     fn urls(
         &self,

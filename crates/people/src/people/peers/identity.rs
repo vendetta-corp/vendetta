@@ -101,7 +101,7 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
     let name = own_name();
     let links = crate::people::person::links_root(&crate::people::person::admin_runtime()?);
     let registry = crate::people::members::registry::Store::peek(state)?;
-    let people = registry
+    let mut people: Vec<Person> = registry
         .instances
         .iter()
         .filter(|instance| {
@@ -120,18 +120,16 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
             admin: false,
         })
         .collect();
-    Ok(Directory {
-        me: Person {
-            display_name: display_name
-                .filter(|name| vendetta_protocol::sharing::valid_display_name(name))
-                .map_or_else(|| name.clone(), str::to_owned),
-            socket: PathBuf::new(),
-            name,
-            admin: true,
-        },
-        people,
-        links,
-    })
+    let mut me = Person {
+        display_name: display_name
+            .filter(|name| vendetta_protocol::sharing::valid_display_name(name))
+            .map_or_else(|| name.clone(), str::to_owned),
+        socket: PathBuf::new(),
+        name,
+        admin: true,
+    };
+    tell_apart(&mut me, &mut people);
+    Ok(Directory { me, people, links })
 }
 
 fn person_directory(
@@ -163,6 +161,29 @@ fn person_directory(
         },
         people,
         links: settings.links.clone(),
+    }
+}
+
+/// People of one display name go by their own names, which are theirs alone:
+/// what lists call a project by its sharer's then names one person's.
+fn tell_apart(me: &mut Person, people: &mut [Person]) {
+    let mut all: Vec<&mut Person> = std::iter::once(me).chain(people).collect();
+    loop {
+        let shown: Vec<String> = all
+            .iter()
+            .map(|it| it.display_name.to_lowercase())
+            .collect();
+        let mut settled = true;
+        for (at, person) in all.iter_mut().enumerate() {
+            let shared = shown.iter().filter(|name| **name == shown[at]).count() > 1;
+            if shared && person.display_name != person.name {
+                person.display_name = person.name.clone();
+                settled = false;
+            }
+        }
+        if settled {
+            return;
+        }
     }
 }
 
@@ -241,6 +262,26 @@ mod tests {
                 person("mallory", false)
             ]
         );
+    }
+
+    #[test]
+    fn people_of_one_name_go_by_their_own() {
+        let named = |name: &str, shown: &str| Person {
+            display_name: shown.into(),
+            ..person(name, false)
+        };
+        let mut me = named("georgi", "Georgi");
+        // `kim` is the third's name, as Kim Lee is shown once the Anas are told apart.
+        let mut people = [
+            named("ana", "Ana"),
+            named("kim", "ana"),
+            named("lee", "Kim"),
+            named("bob", "Bob"),
+        ];
+        tell_apart(&mut me, &mut people);
+        assert_eq!(me.display_name, "Georgi");
+        let shown: Vec<&str> = people.iter().map(|it| it.display_name.as_str()).collect();
+        assert_eq!(shown, ["ana", "kim", "lee", "Bob"]);
     }
 
     #[test]

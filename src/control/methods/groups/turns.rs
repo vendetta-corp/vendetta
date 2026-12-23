@@ -350,7 +350,10 @@ impl Control {
             }
             Ok(None) => {}
             // What became of it is known all the same.
-            Err(error) => eprintln!("Group turns: an answer was not saved: {error:#}"),
+            Err(error) => {
+                eprintln!("Group turns: an answer was not saved: {error:#}");
+                self.watch_stops();
+            }
         }
         Ok(answer)
     }
@@ -367,9 +370,10 @@ impl Control {
         self.sending_as = Some(origin.clone());
         // A harness would name it from the prompt's first lines, which are the
         // group's: Vendetta names it from the message.
-        self.naming = ready
-            .new
-            .then(|| vendetta_harness::native::Naming::From(prompt.text.to_owned()));
+        self.naming = ready.new.then(|| {
+            let message = group_prompt::without_header(prompt.text).into_owned();
+            vendetta_harness::native::Naming::From(message)
+        });
         let sent = if pictures.is_empty() {
             self.call(
                 "send_message",
@@ -381,10 +385,8 @@ impl Control {
             let watch = target
                 .as_ref()
                 .and_then(|target| prompts::Watch::transcript(target, &text));
-            let named = self.naming_for(&ready.id, &text);
             let sent = self.send_image(&ready.id, &pictures, &text, !ready.background);
             if sent.as_ref().is_ok_and(|sent| sent["submitted"] == true) {
-                self.named(named, &ready.provider);
                 self.track_prompt(
                     &mut Sent::submitted(&ready.id),
                     target.map(|target| (target, origin)),

@@ -841,6 +841,10 @@ impl Control {
         match vendetta_agents::agents::interactive::send_image(&agent, start, images, text) {
             Ok(()) => {
                 self.prompted(id, self.quiet_by(None, text).as_ref());
+                if !text.trim().is_empty() {
+                    let named = self.naming_for(id, text);
+                    self.named(named, agent.provider.as_str());
+                }
                 Ok(receipt(true)?)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {

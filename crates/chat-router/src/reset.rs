@@ -1,6 +1,6 @@
 //! Resetting a conversation, and deleting and stopping agents and their topics: /new, /delete, /stop, and the owner's confirmed deletions.
 
-use super::*;
+use super::{running::Drained, *};
 
 impl Router {
     pub(super) fn reset_conversation(
@@ -11,6 +11,27 @@ impl Router {
         text: &str,
     ) -> Result<()> {
         let resets = self.has(agent.provider.as_str(), Capability::ResetsFromChat);
+        // After it the topic reads the new conversation: the old one's last
+        // answer comes first, and one still held back asks for another /new.
+        let topic = &self.state.topics[index];
+        if resets
+            && text.trim() == "/new"
+            && update.authorized
+            && topic.pending.is_none()
+            && !topic.closed
+            && topic.conversation_key == agent.conversation_key
+            && topic.process_key == agent.process_key
+            && matches!(
+                self.drain_replies(index, agent),
+                Ok(Drained::Held | Drained::Partly)
+            )
+        {
+            self.refuse_input(update, Refusal::Preflight)?;
+            return self.notice(
+                &update.destination,
+                "The last answer is still on its way, so nothing was reset. Send /new again once it is here.",
+            );
+        }
         let preflight = (|| -> Result<File> {
             let topic = &self.state.topics[index];
             ensure!(
@@ -115,7 +136,10 @@ impl Router {
             self.refuse_input(update, Refusal::Worker(reason))?;
             return self.notice(
                 &update.destination,
-                "Reset was rejected before submission. Resolve the current provider state locally.",
+                &format!(
+                    "The conversation was not reset. {}",
+                    vendetta_protocol::InputBlockReason::told(&receipt).unwrap_or(reason.message())
+                ),
             );
         }
         ensure!(
@@ -297,6 +321,13 @@ impl Router {
             return Ok(());
         }
         let requests = self.deletions()?;
+        if requests
+            .iter()
+            .any(|request| vendetta_protocol::worker_identity(&request.conversation_key).is_some())
+        {
+            // Which of the agents listed plainly it names.
+            self.learn_fleet();
+        }
         // Requests that only wait for an exit or exit proof resume on events.
         let mut settled = true;
         self.local_deletions = withheld(&requests);
@@ -328,10 +359,7 @@ impl Router {
             }
             let agents = self.discover()?;
             if request.state == DeletionState::Prepared {
-                if agents.iter().any(|agent| {
-                    agent.conversation_key == request.conversation_key
-                        || agent.process_key == request.process_key
-                }) {
+                if agents.iter().any(|agent| self.names(&request, agent)) {
                     continue;
                 }
                 let recovered = self
@@ -350,7 +378,7 @@ impl Router {
             if !blocked
                 || agents
                     .iter()
-                    .any(|agent| agent.process_key == request.process_key)
+                    .any(|agent| self.same_key(&agent.process_key, None, &request.process_key))
             {
                 settled = false;
             }
@@ -359,8 +387,9 @@ impl Router {
                 .iter()
                 .map(|reference| {
                     self.state.topics.iter().position(|topic| {
-                        topic.conversation_key == request.conversation_key
-                            && topic.process_key == request.process_key
+                        let own = topic.worker.as_deref();
+                        self.same_key(&topic.conversation_key, own, &request.conversation_key)
+                            && self.same_key(&topic.process_key, own, &request.process_key)
                             && topic.provider == request.provider
                             && topic.destination.as_ref() == Some(&reference.destination)
                             && topic.pending.is_none()
@@ -374,11 +403,7 @@ impl Router {
                     .deletions()?
                     .iter()
                     .any(|current| current.id == request.id && current.process_exited);
-            let safe = exited
-                && !agents.iter().any(|agent| {
-                    agent.conversation_key == request.conversation_key
-                        || agent.process_key == request.process_key
-                });
+            let safe = exited && !agents.iter().any(|agent| self.names(&request, agent));
             let Some(indices) = indices.filter(|_| safe) else {
                 if !blocked {
                     self.transition_deletion(
@@ -409,6 +434,19 @@ impl Router {
         }
         self.deletions_settled(settled);
         Ok(())
+    }
+
+    /// Whether `key`, bound on fleet worker `worker` when it names none, is
+    /// `asked`, in whichever form either has.
+    fn same_key(&self, key: &str, worker: Option<&str>, asked: &str) -> bool {
+        let here = self.fleet_id.as_deref();
+        key == asked || topics::fleet_form(key, worker.or(here)) == topics::fleet_form(asked, here)
+    }
+
+    /// Whether `agent` runs what `request` deletes.
+    fn names(&self, request: &Deletion, agent: &Agent) -> bool {
+        self.same_key(&agent.conversation_key, None, &request.conversation_key)
+            || self.same_key(&agent.process_key, None, &request.process_key)
     }
 
     pub(super) fn confirm_delete(&mut self, index: usize, sequence: i64) -> Result<()> {

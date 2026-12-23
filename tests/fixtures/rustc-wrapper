@@ -3,7 +3,8 @@
 #
 # Our crates (incremental: cargo runs them in the checkout) go to tests/fixtures/crate_cache.py,
 # which compiles them with the checkout at one fixed path and shares their compiles between
-# checkouts. Everything else goes to VENDETTA_SCCACHE (the shared sccache server).
+# checkouts. Everything else goes to VENDETTA_SCCACHE (the shared sccache server), and to rustc
+# itself when that server goes away meanwhile.
 #
 # A dependency with a build script (OUT_DIR set) whose output folder is in a checkout of this
 # repository compiles with that checkout's path read as the fixed path (--remap-path-prefix): a
@@ -23,5 +24,15 @@ case ${OUT_DIR:-} in
       set -- "$@" "--remap-path-prefix=$root=$fixed"
     fi ;;
 esac
-[ -n "${VENDETTA_SCCACHE:-}" ] && exec "$VENDETTA_SCCACHE" "$@"
+# sccache starts a server itself where none listens. One of a build's own would keep the port from
+# the unit's (VENDETTA_SCCACHE_PORT), so a compile that comes while that one starts anew goes without.
+if [ -n "${VENDETTA_SCCACHE_PORT:-}" ] && ! (: <"/dev/tcp/127.0.0.1/$VENDETTA_SCCACHE_PORT") 2>/dev/null; then
+  VENDETTA_SCCACHE=
+fi
+if [ -n "${VENDETTA_SCCACHE:-}" ]; then
+  "$VENDETTA_SCCACHE" "$@"; rc=$?
+  # rustc's own codes. The rest are sccache's failures: 2, or 253 and 254 for a compiler killed.
+  case $rc in 0|1|101) exit "$rc" ;; esac
+  echo "rustc-wrapper: the compile cache failed; compiling without it" >&2
+fi
 exec "$@"

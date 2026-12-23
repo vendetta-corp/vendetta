@@ -100,6 +100,9 @@ pub struct Record {
 pub struct Member {
     pub no: No,
     pub address: Address,
+    /// Its harness, by its provider ID: what it acts on in quoted text is
+    /// marked in its prompts.
+    pub harness: String,
     pub name: String,
     /// The names it had here before.
     #[serde(default, skip_serializing_if = "none")]

@@ -450,8 +450,8 @@ impl State {
         }
     }
 
-    /// A group's project as people see it: its record's name, or its key's
-    /// label when the key is a name (with its sharer, for a shared one).
+    /// A group's project as the router names its chats by: its record's name,
+    /// or its key's label when the key is a name.
     pub(crate) fn group_label(&self, id: &str) -> Option<std::borrow::Cow<'_, str>> {
         // Chats is keyed by its name and keeps no other.
         let chats = self
@@ -467,6 +467,12 @@ impl State {
                 .get(id)
                 .map(|project| crate::project_label(project)),
         }
+    }
+
+    /// A group's title, as every list has it.
+    pub(crate) fn group_title(&self, id: &str) -> Option<String> {
+        let project = self.persisted.groups.get(id)?;
+        Some(self.wire_group(id, project).title())
     }
 
     /// Remembers the name of a group whose project is a record's id: one the
@@ -1513,8 +1519,7 @@ pub(super) fn titled(state: &State, topic: Option<&str>) -> (String, Option<Stri
             let project = meta
                 .group
                 .as_deref()
-                .and_then(|group| state.group_label(group))
-                .map(std::borrow::Cow::into_owned);
+                .and_then(|group| state.group_title(group));
             (state.wire_topic(meta).title, project)
         }
         None => ("Vendetta".into(), None),

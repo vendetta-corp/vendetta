@@ -1,7 +1,6 @@
 //! Credential token sources, command helpers, and HTTP header formatting.
 
 use anyhow::{Result, anyhow, ensure};
-use child::{Failures, OwnedChild, Pace};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -13,8 +12,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_child::{self as child, Failures, OwnedChild, Pace};
 
-pub mod child;
 pub mod header;
 mod secret_ref;
 mod worker;
@@ -238,15 +237,10 @@ fn load_command(
         .stderr(Stdio::null());
     // Inherit the environment, but never invoke an implicit shell or include
     // command arguments or output in diagnostics.
-    child::exit_with_parent(&mut command);
     check_lookup(stop, deadline)?;
-    let mut child = OwnedChild(
-        command
-            .spawn()
-            .map_err(|_| anyhow!("Could not start credential lookup"))?,
-    );
+    let mut child = OwnedChild::spawn(&mut command)
+        .map_err(|_| anyhow!("Could not start credential lookup"))?;
     let mut stdout = child
-        .0
         .stdout
         .take()
         .ok_or_else(|| anyhow!("Credential output unavailable"))?;
@@ -255,7 +249,7 @@ fn load_command(
     child::nonblocking(&stdout, "Could not bound credential output")?;
     let mut output = Vec::with_capacity(max_bytes.min(4096));
     child::pump(
-        &mut child.0,
+        &mut child,
         Some(&mut stdout),
         Pace {
             chunk: 4096,

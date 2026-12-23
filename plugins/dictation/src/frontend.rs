@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::mpsc::Sender,
     thread,
     time::{Duration, Instant},
@@ -14,6 +14,7 @@ use vendetta_dictation::{
     Message,
     frontend::{Input, Output, receive, send},
 };
+use vendetta_protocol_rt::child::LastingChild;
 
 /// The frontend's own settings, as JSON.
 pub const SETTINGS_ENV: &str = "VENDETTA_DICTATION_SETTINGS";
@@ -53,8 +54,9 @@ pub fn read(reader: impl BufRead + Send + 'static, messages: Sender<Message>) ->
     Ok(())
 }
 
+/// It closes itself as its input ends, which this process's end does too.
 pub struct Process {
-    child: Child,
+    child: LastingChild,
     stdin: Option<ChildStdin>,
 }
 
@@ -85,8 +87,7 @@ impl Process {
                 executable.strip_suffix(" (deleted)").unwrap_or(&executable),
             );
         }
-        let mut child = process
-            .spawn()
+        let mut child = LastingChild::spawn(&mut process)
             .with_context(|| format!("Start the dictation frontend {}", command[0]))?;
         let stdout = child.stdout.take().context("Frontend output unavailable")?;
         let stdin = child.stdin.take();
@@ -103,18 +104,11 @@ impl Process {
         )
     }
 
-    /// Let the frontend show the ending and close, then make sure it is gone.
+    /// Let the frontend show the ending and close, then make sure it is gone, with
+    /// what it started.
     pub fn finish(mut self) {
         drop(self.stdin.take());
-        let deadline = Instant::now() + FINISH;
-        while Instant::now() < deadline {
-            if !matches!(self.child.try_wait(), Ok(None)) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.wait_until(Instant::now() + FINISH);
     }
 }
 

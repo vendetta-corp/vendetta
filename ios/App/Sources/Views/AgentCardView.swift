@@ -20,18 +20,9 @@ struct CardAction: Equatable {
 }
 
 /// The agent's newest completed reply text from chat history, falling back to `overview`'s `peek`.
-private func latestFullReply(messages: [Message], agent: WireOverviewAgent) -> (text: String, fromMessagesOrPeek: Bool) {
-    for message in messages.reversed() where message.from == .agent && message.kind == .text {
-        let body: String
-        if let responses = message.responses {
-            let thinking = Set(message.thinking ?? [])
-            body = responses.enumerated().compactMap { thinking.contains($0.offset) ? nil : $0.element }
-                .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        } else {
-            body = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if !body.isEmpty { return (body, true) }
-    }
+@MainActor
+private func latestFullReply(_ feed: ChatFeed?, agent: WireOverviewAgent) -> (text: String, fromMessagesOrPeek: Bool) {
+    if let reply = feed?.lastReply { return (reply, true) }
     if let peek = agent.peek?.last(where: { !$0.owner && !$0.response && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
         return (peek.text.trimmingCharacters(in: .whitespacesAndNewlines), true)
     }
@@ -68,17 +59,16 @@ struct DashboardCardView: View {
         let team = pluginActions.first
         let pinned = agent.topic.map { model.pins.pinned(agent: $0) } ?? false
         let muted = chat?.muted == true || agent.muted == true
-        let feedMessages = agent.topic.map { model.feed($0).messages } ?? []
         let feed = chat.map { model.feed($0.id) }
         let away = feed?.look.state == .unknown
         let replyInfo = away || ![WireTopicState.question, .approval, .limited, .running, .starting].contains(agent.state)
-            ? latestFullReply(messages: feedMessages, agent: agent) : (text: "", fromMessagesOrPeek: false)
+            ? latestFullReply(agent.topic.map { model.feed($0) }, agent: agent) : (text: "", fromMessagesOrPeek: false)
         let deletion = chat.map { AgentDeletion.chat($0.id, title: agent.title) } ?? model.endedEntry(agent).map(AgentDeletion.init)
         CardBody(
             agent: agent, ended: ended, now: now,
             active: chat.map { model.listing.lastActive($0) } ?? agent.updated_ms,
             place: feed?.place ?? PlacePart.of(sandbox: agent.sandbox, project: agent.project, shared: agent.shared),
-            words: feed?.words ?? RowWords(),
+            words: feed?.cardWords ?? RowWords(), request: feed?.asking,
             doing: feed?.strip.flatMap { $0.state == .running && $0.text != AgentState.running.label ? $0.text : nil },
             picture: chat?.picture,
             unread: feed.flatMap { $0.look.unread ? $0.look.count ?? "1" : nil },
@@ -172,13 +162,16 @@ struct DashboardCardView: View {
         }
         if !agent.project.isEmpty {
             Divider()
-            // Its chat's own group, as another person may share a project of the same name.
-            let project = chat?.group.flatMap { model.listing.groups[$0]?.name } ?? agent.project
+            // Its chat's own project: another person's may bear the name of one's own.
+            let project = chat?.group.flatMap { model.listing.groups[$0]?.title }
+                ?? ProjectGroup.title(agent.project, sharedBy: agent.shared?.by)
             Button { model.show(.project(project)) } label: { Label("Open project", systemImage: "folder") }
-            Button { model.newAgentAsk = NewAgentAsk(project: project, draft: nil) } label: {
-                Label("New agent in \(project)", systemImage: "plus")
+            if model.startsAgents(in: project) {
+                Button { model.newAgentAsk = NewAgentAsk(project: project, draft: nil) } label: {
+                    Label("New agent in \(project)", systemImage: "plus")
+                }
             }
-            if let target = model.colorTarget(project, group: chat?.group) {
+            if let target = model.colorTarget(project, group: model.projectGroup(project)?.id) {
                 ProjectColorMenu(project: target.project, person: target.person)
             }
         }
@@ -346,6 +339,8 @@ struct AskFold: Equatable {
 /// What an agent waits for: a long one is cut at four lines, and opens to all of it.
 struct AskLine: View {
     var text: String
+    /// The message that asks it, where one does: opened, it stays so however many come to wait beside it.
+    var request: String?
     @Binding var fold: AskFold
     /// Whether "Show all" stands among the answers, in place of the one it is needed for.
     var opensBelow = false
@@ -377,7 +372,7 @@ struct AskLine: View {
                 .buttonStyle(.plain)
             }
         }
-        .onChange(of: text) { fold.open = false }
+        .onChange(of: request ?? text) { fold.open = false }
     }
 
     private func line(_ limit: Int?) -> some View {
@@ -396,6 +391,8 @@ struct CardBody: View, Equatable {
     var place: [PlacePart]
     /// What waits on the owner, its team, its subagents.
     var words: RowWords
+    /// The message that asks it, also where only its chat answers it.
+    var request: String?
     /// Its plan's step or its call while it works, as its message box says it.
     var doing: String?
     var picture: ChatPicture?
@@ -421,7 +418,7 @@ struct CardBody: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static func == (a: CardBody, b: CardBody) -> Bool {
-        a.agent == b.agent && a.ended == b.ended && a.ago == b.ago && a.place == b.place && a.words == b.words
+        a.agent == b.agent && a.ended == b.ended && a.ago == b.ago && a.place == b.place && a.words == b.words && a.request == b.request
             && a.doing == b.doing && a.picture == b.picture && a.unread == b.unread
             && a.answer == b.answer && a.error == b.error && a.restarting == b.restarting && a.away == b.away && a.pinned == b.pinned
             && a.muted == b.muted && a.fullReply == b.fullReply && a.hasReplyPeek == b.hasReplyPeek
@@ -491,7 +488,7 @@ struct CardBody: View, Equatable {
     /// What it asks, whole; what it is doing; or its last reply.
     @ViewBuilder private var line: some View {
         if state.waitsOnOwner {
-            AskLine(text: words.ask ?? agent.detail, fold: $ask, opensBelow: asksApproval, linkBelow: linkBelow)
+            AskLine(text: words.ask ?? agent.detail, request: request, fold: $ask, opensBelow: asksApproval, linkBelow: linkBelow)
         } else if state == .running || state == .starting {
             let text = doing ?? agent.detail
             if !text.isEmpty { Text(text).secondLine().lineLimit(1) }

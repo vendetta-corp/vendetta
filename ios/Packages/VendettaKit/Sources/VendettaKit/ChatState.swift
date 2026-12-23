@@ -110,16 +110,20 @@ public struct TreeRow: Equatable, Sendable, Identifiable {
 
 public struct TreeSection: Equatable, Sendable, Identifiable {
     public var id: String
+    /// What names it apart from every other: a shared project's says its sharer, "groceries · Ana".
     public var title: String
+    /// Its own name, which its header shows beside its sharer's mark.
+    public var name: String
     public var rows: [TreeRow]
     /// A sandbox project listed with no agents yet: how its sandbox is.
     public var status: ProjectStatus?
     /// Its managers' team strips, by manager, as the kit words them (`withTeams`).
     public var teams: [String: TeamFoldWords.Pair] = [:]
 
-    public init(id: String, title: String, rows: [TreeRow], status: ProjectStatus? = nil) {
+    public init(id: String, title: String, name: String? = nil, rows: [TreeRow], status: ProjectStatus? = nil) {
         self.id = id
         self.title = title
+        self.name = name ?? title
         self.rows = rows
         self.status = status
     }
@@ -469,9 +473,9 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     /// The chats Mark as read covers, each once, over the list's nesting, as
     /// the shared kit says: each of `chats` itself, then every row beneath
-    /// each of its rows, and every row of each of `projects`' sections, by name.
+    /// each of its rows, and every row of each of `projects`' sections, by title.
     public func readCovers(chats: [String] = [], projects: [String] = []) -> [String] {
-        let sections = list.sections.filter { projects.contains($0.title) }.map(\.id)
+        let sections = list.sections.filter { projects.contains(Tree.title($0, groups: groups)) }.map(\.id)
         return listReadCovers(list: list, chats: chats, projects: sections).filter { topics[$0] != nil }
     }
 
@@ -536,19 +540,28 @@ extension Tree {
                 exited: $0.state == .exited, starting: starting.contains($0.id) || $0.start != nil, muted: $0.muted,
                 unread: UInt32(unread[$0.id] ?? 0))
         }
-        let sections = project.map { name in list.sections.filter { $0.title == name }.map(\.id) }
+        let sections = project.map { name in list.sections.filter { Tree.title($0, groups: groups) == name }.map(\.id) }
         let options = KitViewOptions(
             query: filter.trimmingCharacters(in: .whitespaces), exited: exited, sections: sections, once: once, dropEmpty: dropEmpty)
         let view = listView(list: list, chats: chats, options: options)
         self.init(
             master: view.master.flatMap(shown),
             sections: TreeSection.withTeams(
-                view.sections.map { TreeSection(id: $0.id, title: $0.title, rows: TreeSection.nested($0.rows, topic: shown)) }))
+                view.sections.map {
+                    TreeSection(
+                        id: $0.id, title: groups[$0.id]?.title ?? $0.title, name: groups[$0.id]?.name,
+                        rows: TreeSection.nested($0.rows, topic: shown))
+                }))
     }
 
     /// The project a chat runs in, as its section is titled.
     static func projectName(_ topic: Topic, groups: [String: ProjectGroup]) -> String {
-        topic.group.flatMap { groups[$0]?.name } ?? "Other"
+        topic.group.flatMap { groups[$0]?.title } ?? "Other"
+    }
+
+    /// A section's title: a project shared with this person names its sharer.
+    static func title(_ section: KitListSection, groups: [String: ProjectGroup]) -> String {
+        groups[section.id]?.title ?? section.title
     }
 
     /// How many levels of teams a list nests; deeper members show at the last.

@@ -488,20 +488,25 @@ impl Router {
 
     /// Returns true only when every available final reply page has been drained.
     pub(crate) fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+        Ok(self.drain_replies(index, agent)? != Drained::Partly)
+    }
+
+    /// Sends the final replies past the topic's cursor, a few pages at a time.
+    pub(super) fn drain_replies(&mut self, index: usize, agent: &Agent) -> Result<Drained> {
         if !self.has(agent.provider.as_str(), Capability::Transcripts) {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);
                 self.save()?;
             }
-            return Ok(true);
+            return Ok(Drained::All);
         }
         if agent.session_id.is_empty() {
-            return Ok(true);
+            return Ok(Drained::All);
         }
         let key = &self.state.topics[index].conversation_key;
         if let Some(until) = self.reply_retry.get(key) {
             if Instant::now() < *until {
-                return Ok(false);
+                return Ok(Drained::Partly);
             }
             self.reply_retry.remove(key);
         }
@@ -566,7 +571,7 @@ impl Router {
                     self.state.topics[index].cursor = Some(batch.cursor);
                     self.save()?;
                 }
-                return Ok(true); // Never replay messages returned while establishing a baseline.
+                return Ok(Drained::All); // Never replay messages returned while establishing a baseline.
             }
             // Completed/expired replies no longer depend on their source record.
             // Keep them through this page to suppress replay if they reappear;
@@ -707,7 +712,7 @@ impl Router {
                     self.active()?;
                     if sent == CHUNKS_PER_DRAIN {
                         self.save()?;
-                        return Ok(false);
+                        return Ok(Drained::Partly);
                     }
                     if let Some(key) = reminder
                         && !self.reminder_eligible(key, agent)?
@@ -776,7 +781,7 @@ impl Router {
                                 self.state.topics[index].conversation_key.clone(),
                                 Instant::now() + delay,
                             );
-                            return Ok(false);
+                            return Ok(Drained::Partly);
                         }
                         if let Some(key) = reminder {
                             // The durable Pending::Reply remains authoritative even
@@ -850,11 +855,26 @@ impl Router {
                 self.save()?;
             }
             if !batch.has_more {
-                return Ok(true);
+                return Ok(if batch.held_until_ms.is_some() {
+                    Drained::Held
+                } else {
+                    Drained::All
+                });
             }
         }
-        Ok(false)
+        Ok(Drained::Partly)
     }
+}
+
+/// How far [`Router::drain_replies`] got.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drained {
+    /// Every reply its agent wrote.
+    All,
+    /// All but one its worker holds back, as the agent may yet go on past it.
+    Held,
+    /// More are ready: the next tick goes on.
+    Partly,
 }
 
 /// The first wait after a failed progress delivery; it doubles up to the cap.

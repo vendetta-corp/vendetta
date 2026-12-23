@@ -280,12 +280,18 @@ def own_time_cases():
     code, own, wall = own_time.measure(['bash', '-c', both], own_time.new_cgroup())
     check('work before a crowded phase counts whole', code == 0 and own > 0.65, (code, own, wall))
     # On a disk, which /tmp may not be.
-    (ROOT / 'target').mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / 'target') as folder:
+    target = ROOT / 'target'
+    made = not target.exists()
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target) as folder:
         write = f'import os, time\nfile = open({folder + "/x"!r}, "w")\nend = time.time() + 0.8\n' \
                 'while time.time() < end:\n    file.write("x" * 4096); file.flush(); os.fsync(file.fileno())\n'
         code, own, wall = own_time.measure([sys.executable, '-c', write], own_time.new_cgroup())
         check('waits for the disk, which others may hold up, do not count', code == 0 and own < wall - 0.2, (code, own, wall))
+    if made:
+        # A build may have come to use it meanwhile.
+        with contextlib.suppress(OSError):
+            target.rmdir()
     check('the measuring leaves this process its CPUs', os.sched_getaffinity(0) == everywhere)
     with tempfile.TemporaryDirectory() as folder:
         script = [sys.executable, own_time.__file__, folder]
@@ -461,8 +467,9 @@ def run_cases():
           and not run.held({'exclusive': True}, running) and not run.held({}, running))
     with tempfile.TemporaryDirectory() as folder:
         slot = Path(folder) / 'slot'
-        # A stand-in tests/slot: drops its own flags and runs the command.
-        slot.write_text('#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\nexec "$@"\n')
+        # A stand-in tests/slot: drops its own flags and runs the command, marked.
+        slot.write_text('#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\n'
+                        'VENDETTA_TEST_RUN=$VENDETTA_SLOT_TOKEN exec "$@"\n')
         slot.chmod(0o755)
         saved = os.environ.get('VENDETTA_SLOT'), os.environ.get('VENDETTA_TIMINGS')
         os.environ['VENDETTA_SLOT'], os.environ['VENDETTA_TIMINGS'] = str(slot), str(Path(folder) / 'timings.tsv')

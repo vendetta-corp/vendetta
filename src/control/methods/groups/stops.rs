@@ -1,5 +1,6 @@
 //! Stops of group chats' turns: each carried out once it can be, on a thread
-//! that sleeps until the agents' listing changes and ends with the last one.
+//! that sleeps until the agents' listing changes, or for a while when a turn
+//! took no notice, and ends with the last one.
 
 use super::{
     Control, Duration, HashMap, Instant, LANES, Mutex, PoisonError, Result, State, Turn, Value,
@@ -11,6 +12,7 @@ use vendetta_projects::projects::reconcile::Watcher;
 
 /// How long after an interrupt the same work of an agent is not interrupted
 /// again: some harnesses take a second one, once they rest, as a wish to quit.
+/// And how long one that runs on is left before it is looked at again.
 const AGAIN: Duration = Duration::from_secs(10);
 /// The longest wait for something no listing may show.
 const UNSEEN: Duration = Duration::from_secs(2);
@@ -38,10 +40,13 @@ impl Changes {
         Self(listings.as_ref().map(|watch| watch()))
     }
 
-    /// Waits for the next, however long. False when there are no more: the
-    /// worker ends.
-    fn wait(&self) -> bool {
-        self.0.as_ref().is_some_and(|next| next.recv().is_ok())
+    /// Waits for the next, however long, or for `most`. False when there are no
+    /// more: the worker ends.
+    fn wait(&self, most: Option<Duration>) -> bool {
+        self.0.as_ref().is_some_and(|next| match most {
+            None => next.recv().is_ok(),
+            Some(most) => !matches!(next.recv_timeout(most), Err(RecvTimeoutError::Disconnected)),
+        })
     }
 
     /// Waits for the next, or a moment for what no listing shows. False once
@@ -97,28 +102,38 @@ fn interrupts(process: &str, started_ms: Option<i64>, now: Instant) -> bool {
     true
 }
 
+/// How a turn that was to end stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Over,
+    /// Not yet: a listing that changes says when it can be.
+    Waits,
+    /// It runs on, whatever it was told, and no listing may change meanwhile.
+    Runs,
+}
+
 impl Control {
-    /// Ends turn `turn` once it can be: whether it is over. Only while it is
-    /// the agent's current one, so never another prompt's.
-    fn end_turn(&mut self, turn: &Turn) -> Result<bool> {
+    /// Ends turn `turn` if it can be now. Only while it is the agent's current
+    /// one, so never another prompt's.
+    fn end_turn(&mut self, turn: &Turn) -> Result<Ended> {
         let Some(agent) = self.running(&turn.conversation, &turn.process)? else {
-            return Ok(true);
+            return Ok(Ended::Over);
         };
         match relay::standing(text(&agent, "conversation_key"), &turn.id) {
-            relay::Standing::Over => return Ok(true),
-            // It ends by itself.
-            relay::Standing::Joined => {}
-            relay::Standing::Runs => self.interrupt_turn(&agent)?,
+            relay::Standing::Over => Ok(Ended::Over),
+            relay::Standing::Runs if agent["state"] == "running" => {
+                self.interrupt_turn(&agent)?;
+                Ok(Ended::Runs)
+            }
+            // At a card, or answering another prompt too: it ends by itself.
+            relay::Standing::Runs | relay::Standing::Joined => Ok(Ended::Waits),
         }
-        Ok(false)
     }
 
     /// Interrupts the work of a listed agent, unless it was just now.
     fn interrupt_turn(&mut self, agent: &Value) -> Result<()> {
         let process = text(agent, "process_key");
-        if agent["state"] != "running"
-            || !interrupts(process, agent["turn_started_ms"].as_i64(), Instant::now())
-        {
+        if !interrupts(process, agent["turn_started_ms"].as_i64(), Instant::now()) {
             return Ok(());
         }
         let sent = self.call("interrupt_agent", json!({"id": agent["id"]}));
@@ -132,23 +147,30 @@ impl Control {
         sent.map(drop)
     }
 
-    /// Stops `turn` now if it can be, else as soon: whether it is over.
-    pub(super) fn carry_out_stop(&mut self, turn: &Turn) -> bool {
+    /// Tries to stop `turn`, and takes note if it is over.
+    fn try_stop(&mut self, turn: &Turn) -> Ended {
         let ended = self.end_turn(turn).unwrap_or_else(|error| {
             eprintln!("Group turns: not stopped yet: {error:#}");
-            false
+            Ended::Runs
         });
-        if ended {
+        if ended == Ended::Over {
             over(&turn.id);
-        } else {
-            self.watch_stops();
         }
         ended
     }
 
-    /// Carries out the stops that could not be at once: of a turn just taken,
-    /// or at an open card.
-    fn watch_stops(&self) {
+    /// Stops `turn` now if it can be, else as soon: whether it is over.
+    pub(super) fn carry_out_stop(&mut self, turn: &Turn) -> bool {
+        let over = self.try_stop(turn) == Ended::Over;
+        if !over {
+            self.watch_stops();
+        }
+        over
+    }
+
+    /// Carries out the stops that could not be at once: of a turn on its way or
+    /// just taken, or at an open card.
+    pub(super) fn watch_stops(&self) {
         let mut watching = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
         if *watching || stopping().is_empty() {
             return;
@@ -173,17 +195,13 @@ impl Control {
             if turns.is_empty() {
                 return;
             }
+            let mut runs = false;
             for turn in &turns {
-                if submits(turn) {
-                    continue;
-                }
-                match self.end_turn(turn) {
-                    Ok(true) => over(&turn.id),
-                    Ok(false) => {}
-                    Err(error) => eprintln!("Group turns: not stopped yet: {error:#}"),
-                }
+                // On its way, it is stopped once it is there.
+                runs |= submits(turn) || self.try_stop(turn) == Ended::Runs;
             }
-            if !stopping().is_empty() && !changes.wait() {
+            let most = runs.then(|| vendetta_protocol::scaled(AGAIN));
+            if !stopping().is_empty() && !changes.wait(most) {
                 *WATCHING.lock().unwrap_or_else(PoisonError::into_inner) = false;
                 return;
             }

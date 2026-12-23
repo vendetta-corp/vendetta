@@ -285,6 +285,7 @@ impl Control {
             hint.as_deref(),
             None,
             None,
+            false,
         )?;
         Ok(((!read.cursor.is_empty()).then_some(read.cursor), new))
     }
@@ -469,8 +470,11 @@ fn group_turn_stop(control: &mut Control, name: &str, arguments: Value) -> Resul
     }
     let over = match &stopping {
         None => true,
-        // Its call stops it, once it has submitted it.
-        Some(turn) if stops::submits(turn) => false,
+        // On its way: stopped once it is there, if not by its own call.
+        Some(turn) if stops::submits(turn) => {
+            control.watch_stops();
+            false
+        }
         Some(turn) => control.carry_out_stop(turn),
     };
     Ok(serde_json::to_value(TurnStopped { over })?)

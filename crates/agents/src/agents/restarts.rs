@@ -370,7 +370,7 @@ pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prom
                     Ok(sent) if sent["submitted"] == true => {}
                     Ok(sent) => eprintln!(
                         "Restart: a message to {id} not sent again: {}",
-                        sent["reason"].as_str().unwrap_or("refused")
+                        vendetta_protocol::InputBlockReason::told(&sent).unwrap_or("refused")
                     ),
                     Err(error) => eprintln!("Restart: a message to {id} not sent again: {error:#}"),
                 }

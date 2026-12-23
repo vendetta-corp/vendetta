@@ -285,7 +285,7 @@ pub fn serve_as(
                 return Err(refuse(method, "agents and the owner"));
             }
             let args: SecretSaveArgs = args(params)?;
-            let (reference, item, granted) = secrets.save(
+            let (reference, saved, granted) = secrets.save(
                 who,
                 SaveAsk {
                     scheme: args.scheme,
@@ -307,8 +307,9 @@ pub fn serve_as(
             )?;
             serde_json::to_value(SecretSaveAnswer {
                 reference,
-                item,
+                item: saved.item,
                 granted,
+                note_missing: saved.note_missing,
             })?
         }
         wire::SECRET_SAVE_CHECK => {

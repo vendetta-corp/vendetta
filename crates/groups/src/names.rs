@@ -3,7 +3,7 @@
 use crate::model::{Group, No, OWNER};
 use pulldown_cmark::{Event, Parser, Tag};
 use std::ops::Range;
-use vendetta_protocol::group_prompt::{MAX_NAME, plain_name, unescape};
+use vendetta_protocol::group_prompt::{MAX_NAME, plain_name, unmarked};
 
 /// The word for the owner, as a prompt says it, and who else no agent may be
 /// called as.
@@ -60,10 +60,8 @@ fn code(text: &str) -> Vec<Range<usize>> {
 
 /// Whom `text` names: `@` and a name, in quotes or not, in any case, the
 /// longest that fits, outside code. Of two that read the same the first in
-/// `names` counts. One inside a word names nobody. The marks an agent repeats
-/// from a prompt's quoted text are no part of it.
+/// `names` counts. One inside a word names nobody.
 fn find(text: &str, names: &[(&str, No)]) -> Vec<No> {
-    let text = &unescape(text);
     let mut names = names.to_vec();
     names.sort_by_key(|(name, _)| std::cmp::Reverse(name.chars().count()));
     let code = code(text);
@@ -106,8 +104,11 @@ impl Group {
 
     /// Whom a reply of member `no` in `turn` names: agents, people and the
     /// owner, never the writer. A name counts as it was when the turn began,
-    /// then as it is now.
+    /// then as it is now. The marks it repeats from its prompts are no part of
+    /// what it says.
     pub fn named(&self, no: No, turn: Option<&str>, text: &str) -> Vec<No> {
+        let harness = self.member(no).map_or("", |member| &member.harness);
+        let text = &unmarked(harness, text);
         let began = turn
             .and_then(|turn| self.turn(turn))
             .map(|turn| turn.at_ms)
@@ -163,11 +164,9 @@ mod tests {
             ("@\"iOS app\": done?", vec![3]),
             ("@iOS\napp", vec![3]),
             ("@iOS app, again @iOS app", vec![3]),
-            ("@Fix @mentions and @Fix \\@mentions", vec![4]),
-            ("@O\\rchestrate and @orchestrate", vec![7]),
+            ("@Fix @mentions and @orchestrate", vec![4, 7]),
             ("@Ana (agent), not @Ana", vec![5, 6]),
-            ("mail me@Backend or me\\@Backend", vec![]),
-            ("\\@iOS app and \\@\"Backend\"", vec![3, 1]),
+            ("mail me@Backend", vec![]),
             ("iOS app is done", vec![]),
             ("@", vec![]),
         ] {

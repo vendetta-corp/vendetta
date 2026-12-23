@@ -1,6 +1,7 @@
 import AVFoundation
 import VendettaKit
 import Observation
+import ShareQueue
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -1351,23 +1352,133 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline && model.synced }
         let held = model.state.messages["t-pantry"]?.count ?? 0
-        XCTAssertTrue(model.hasOlder("t-pantry"))
+        XCTAssertTrue(model.feed("t-pantry").hasOlder)
         model.loadOlder("t-pantry")
-        XCTAssertTrue(model.loadingOlder("t-pantry"))
+        XCTAssertTrue(model.feed("t-pantry").loadingOlder)
         model.loadOlder("t-pantry")
         let first = await wait { model.state.messages["t-pantry"]?.count == held + 50 }
         XCTAssertTrue(first, "a page of 50 older messages joined the chat")
         XCTAssertEqual(MockSocket.olderRequests.count, 1, "one request while one is on its way")
-        XCTAssertFalse(model.loadingOlder("t-pantry"))
-        XCTAssertTrue(model.hasOlder("t-pantry"))
+        XCTAssertFalse(model.feed("t-pantry").loadingOlder)
+        XCTAssertTrue(model.feed("t-pantry").hasOlder)
         XCTAssertEqual(model.feed("t-pantry").messages, model.state.messages["t-pantry"])
         model.loadOlder("t-pantry")
         let rest = await wait { model.state.messages["t-pantry"]?.count == held + 70 }
         XCTAssertTrue(rest)
         XCTAssertEqual(MockSocket.olderRequests.last?["before"].string, model.state.messages["t-pantry"]?[20].id)
-        XCTAssertFalse(model.hasOlder("t-pantry"), "the server holds no more")
+        XCTAssertFalse(model.feed("t-pantry").hasOlder, "the server holds no more")
         let ids = model.state.messages["t-pantry"]!.map { UInt64($0.id) ?? 0 }
         XCTAssertEqual(ids, ids.sorted())
+    }
+
+    /// The pantry chat on screen, holding none of its messages while Vendetta has them, its page held back.
+    @MainActor
+    final class OpenedEmpty {
+        let model: AppModel
+        private let window: UIWindow
+
+        init(_ model: AppModel) throws {
+            self.model = model
+            window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first))
+            window.frame = CGRect(x: 0, y: 0, width: 402, height: 800)
+            window.rootViewController = UIHostingController(
+                rootView: NavigationStack { ChatView(topic: "t-pantry") }.environment(model).environment(AudioPlayback()))
+            window.makeKeyAndVisible()
+        }
+
+        func close() {
+            window.rootViewController = nil
+            window.isHidden = true
+            MockSocket.unsent = []
+            MockSocket.olderHeld = [:]
+            MockSocket.olderRequests = []
+            MockSocket.holdsOlder = false
+            MockSocket.olderWaiting = []
+        }
+
+        private func list(_ view: UIView) -> ChatCollectionView? {
+            view as? ChatCollectionView ?? view.subviews.lazy.compactMap(list).first
+        }
+
+        /// The chat's entries, by ID, with what those that are no message show.
+        /// Reading them lays the window out, which the test's window waits for to redraw.
+        var shown: [String: String] {
+            window.layoutIfNeeded()
+            let items = list(window)?.scroll?.items ?? []
+            return Dictionary(items.map { item in
+                if case .line(let line) = item.look { return (item.id, line) }
+                return (item.id, "")
+            }) { a, _ in a }
+        }
+
+        func answer() {
+            let waiting = MockSocket.olderWaiting
+            MockSocket.olderWaiting = []
+            waiting.forEach { $0() }
+        }
+    }
+
+    /// Opens it; `held` false: Vendetta turns out to hold no message of it either.
+    func openedEmpty(paths: PathSource? = nil, held: Bool = true) async throws -> OpenedEmpty {
+        MockSocket.unsent = ["t-pantry"]
+        MockSocket.olderRequests = []
+        MockSocket.holdsOlder = true
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertNil(model.state.messages["t-pantry"])
+        if !held { MockSocket.olderHeld["t-pantry"] = [] }
+        let chat = try OpenedEmpty(model)
+        let asked = await wait { !chat.shown.isEmpty && !MockSocket.olderWaiting.isEmpty }
+        XCTAssertTrue(asked, "asked with no scroll: \(chat.shown)")
+        XCTAssertEqual(MockSocket.olderRequests.map { $0["before"].string }, [""])
+        XCTAssertEqual(chat.shown, ["~empty": "loading"])
+        return chat
+    }
+
+    /// Nothing scrolls in a chat without a row: it asks as it opens, and never reads as empty meanwhile.
+    func testAChatHoldingNoneOfItsMessagesAsksForThemAsItOpens() async throws {
+        let chat = try await openedEmpty()
+        defer { chat.close() }
+        chat.answer()
+        let read = await wait { chat.shown.values.filter(\.isEmpty).count == 2 }
+        XCTAssertTrue(read, "its two messages: \(chat.shown)")
+        XCTAssertNil(chat.shown["~empty"])
+        XCTAssertEqual(MockSocket.olderRequests.count, 1)
+    }
+
+    /// An answer with no messages changes none, and still ends the loading.
+    func testAnEmptyAnswerShowsTheChatEmpty() async throws {
+        let chat = try await openedEmpty(held: false)
+        defer { chat.close() }
+        chat.answer()
+        let empty = await wait { chat.shown["~empty"]?.hasPrefix("none") == true }
+        XCTAssertTrue(empty, "no messages yet: \(chat.shown)")
+        XCTAssertEqual(MockSocket.olderRequests.count, 1)
+    }
+
+    /// The page asked for on a link that dropped never comes: the next link, resumed, asks again, once.
+    func testALinkThatDropsWhileAChatAsksForItsMessagesAsksAgain() async throws {
+        defer { MockSocket.resumes = false }
+        let paths = FakePaths()
+        let chat = try await openedEmpty(paths: paths)
+        defer { chat.close() }
+        MockSocket.olderWaiting = []
+        MockSocket.resumes = true
+        let (first, welcomes) = (try XCTUnwrap(MockSocket.live), MockSocket.welcomes)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        // Without reading the screen: laying it out all the while holds the link up in isim.
+        let back = await wait { MockSocket.live !== first && chat.model.isOnline }
+        XCTAssertTrue(back)
+        let again = await wait { !chat.shown.isEmpty && !MockSocket.olderWaiting.isEmpty }
+        XCTAssertTrue(again, "asked on the new link: \(chat.shown)")
+        XCTAssertEqual(MockSocket.welcomes, welcomes + 1, "resumed, not resynced")
+        XCTAssertEqual(chat.shown, ["~empty": "loading"])
+        chat.answer()
+        let read = await wait { chat.shown.values.filter(\.isEmpty).count == 2 }
+        XCTAssertTrue(read, "its two messages: \(chat.shown)")
+        XCTAssertEqual(MockSocket.olderRequests.map { $0["before"].string }, ["", ""])
     }
 
     func testAReconnectFillsTheGapASnapshotLeft() async throws {
@@ -1393,7 +1504,7 @@ final class AppModelTests: XCTestCase {
         let filled = await wait { model.state.messages["t-pantry"]?.count == held + 80 }
         XCTAssertTrue(filled, "every message between what was held and the snapshot")
         XCTAssertEqual(MockSocket.olderRequests.count, 2, "two pages, asked without scrolling")
-        XCTAssertFalse(model.loadingOlder("t-pantry"))
+        XCTAssertFalse(model.feed("t-pantry").loadingOlder)
     }
 
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
@@ -1967,9 +2078,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-approval"]?.count, count)
     }
 
-    /// A subagent's dialog says who asks and what for, takes no answer here, and needs no banner over the chat.
-    func testASubagentsApprovalIsToldAndNeverAnsweredHere() async throws {
-        MockSocket.openApproval = "subagent"
+    /// Each subagent's dialog has a card naming it, answered on its own while the others stay open.
+    func testSubagentsApprovalsAreEachAnsweredOnTheirOwn() async throws {
+        MockSocket.openApproval = "subagents"
+        defer { MockSocket.openApproval = nil; MockSocket.approvalDecisions["review"] = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        func open() -> [Message] {
+            (model.state.messages["t-approval"] ?? []).filter { $0.approval != nil && $0.approval?.decision == nil }
+        }
+        XCTAssertEqual(open().map { Approvals.card($0)?.agent }, [nil, "Release notes review", "Link check"])
+        XCTAssertTrue(open().allSatisfy { !$0.buttons.isEmpty && Approvals.card($0)?.note == nil })
+        let review = open()[1]
+        model.press(try XCTUnwrap(review.buttons.flatMap { $0 }.first { $0.text == "Allow once" }), on: review)
+        let answered = await wait { model.state.find("t-approval", id: review.id)?.approval?.decision == .allowed }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(open().map { Approvals.card($0)?.agent }, [nil, "Link check"])
+    }
+
+    /// A dialog only the terminal answers says who asks and what for, takes no answer here, and needs no banner over the chat.
+    func testAnApprovalOfTheTerminalsIsToldAndNeverAnsweredHere() async throws {
+        MockSocket.openApproval = "terminal"
         defer { MockSocket.openApproval = nil }
         let model = model()
         model.start()
@@ -2462,6 +2592,154 @@ final class AppModelTests: XCTestCase {
         guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
         let topic = try XCTUnwrap(model.state.topics[id])
         XCTAssertEqual(model.listing.projectName(topic), Kit.constants.chats)
+    }
+
+    /// A manager's request goes with its files, and the chat shows them.
+    func testAManagersRequestCarriesItsFiles() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+            MockSocket.firstMessages = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let plan = OutgoingAttachment(kind: .document, mime: "text/plain", data: Data("Plan".utf8), fileName: "plan.txt")
+        let project = ProjectSession(name: "vendetta", cwd: "/home/me/projects/vendetta")
+        let started = await model.startAgent(in: project, provider: nil, manager: true, task: "Ship it", attachments: [plan])
+        XCTAssertTrue(started)
+        let sent = try XCTUnwrap(MockSocket.lastCreate)
+        XCTAssertEqual(sent["task"].string, "Ship it")
+        XCTAssertNil(sent["prompt"].string)
+        XCTAssertEqual(sent["attachments"].array?.first?["file_name"].string, "plan.txt")
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
+        let shown = await wait { model.state.latest(id)?.text == "Ship it" }
+        XCTAssertTrue(shown)
+    }
+
+    /// A file opened in Vendetta is kept on disk until its form is done with it: the app may end first.
+    func testAnOpenedFileIsKeptUntilItsFormIsDone() async throws {
+        let model = model()
+        let queue = ShareQueue(root: directory.appendingPathComponent("Share"))
+        let notes = directory.appendingPathComponent("notes.txt")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("Plan".utf8).write(to: notes)
+        model.receiveShared(notes, queue: queue)
+        let shared = await wait { model.shared != nil && model.preparing == 0 }
+        XCTAssertTrue(shared)
+        XCTAssertEqual(model.shared?.map(\.fileName), ["notes.txt"])
+        XCTAssertEqual(model.sharedTaken.count, 1)
+        // As the next launch finds it, had this one ended.
+        queue.restore()
+        let kept = try XCTUnwrap(queue.pendingShares().first)
+        XCTAssertEqual(kept.files.map(\.name), ["notes.txt"])
+        XCTAssertEqual(kept.target, .newChat(project: nil))
+    }
+
+    /// A form takes what one message has room for; the rest waits for the next.
+    func testWhatAMessageHasNoRoomForWaits() {
+        let model = model()
+        func file(_ index: Int) -> OutgoingAttachment {
+            OutgoingAttachment(kind: .document, mime: "text/plain", data: Data("x".utf8), fileName: "\(index).txt")
+        }
+        model.shared = (0..<12).map(file)
+        XCTAssertEqual(model.takeShared(room: 9, bytes: 0).map(\.fileName), (0..<9).map { "\($0).txt" })
+        XCTAssertEqual(model.shared?.count, 3)
+        XCTAssertEqual(model.takeShared(room: 0, bytes: 0), [])
+        XCTAssertEqual(model.takeShared(room: 10, bytes: 0).count, 3)
+        XCTAssertNil(model.shared)
+    }
+
+    /// A link that waits for the server goes before what was shared, whose form comes once the link opened its
+    /// screen or gave up.
+    func testWhatIsSharedWaitsForALinkThatWaits() async throws {
+        let limit = AppModel.pushWaitLimit
+        defer { AppModel.pushWaitLimit = limit }
+        for (topic, waits, path) in [("t-coach", limit, [Route.topic("t-coach")]), ("t-nowhere", 200_000_000, [])] {
+            AppModel.pushWaitLimit = waits
+            let model = model()
+            model.openPush(["topic": topic, "message": "1"])
+            model.shared = []
+            model.openShared()
+            XCTAssertNil(model.newAgentAsk, topic)
+            XCTAssertNotNil(model.pendingPush, topic)
+            model.start()
+            let asked = await wait { model.newAgentAsk != nil }
+            XCTAssertTrue(asked, topic)
+            XCTAssertNil(model.pendingPush, topic)
+            XCTAssertEqual(model.path, path, topic)
+        }
+        AppModel.pushWaitLimit = limit
+        let model = model()
+        model.openVoice(topic: nil)
+        model.shared = []
+        model.forms.letStanding()
+        model.openShared()
+        XCTAssertNil(model.newAgentAsk)
+        model.forgetAsked()
+        let asked = await wait { model.newAgentAsk != nil }
+        XCTAssertTrue(asked)
+    }
+
+    /// A push tapped while a sheet closes for the form of what was shared still opens its chat, and then the form comes.
+    func testAPushTappedAsASheetClosesForWhatIsSharedGoesFirst() async throws {
+        let model = model()
+        model.openSearch()
+        model.shared = []
+        model.openShared()
+        model.openPush(["topic": "t-coach", "message": "1"])
+        let closed = await wait { !model.forms.moving }
+        XCTAssertTrue(closed)
+        XCTAssertNil(model.newAgentAsk)
+        model.start()
+        let asked = await wait { model.newAgentAsk != nil }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(model.path, [.topic("t-coach")])
+    }
+
+    /// The form of what was shared never covers voice a link started: it comes once that ends.
+    func testWhatIsSharedWaitsUntilALinksVoiceEnds() async throws {
+        MockVoiceCall.on = true
+        defer { MockVoiceCall.on = false }
+        for topic in ["t-coach", nil] {
+            let model = model()
+            model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
+            model.shared = []
+            model.openVoice(topic: topic)
+            model.start()
+            let talks = await wait { model.voiceCall != nil && !model.forms.moving }
+            XCTAssertTrue(talks)
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertNil(model.newAgentAsk)
+            model.endVoiceMode()
+            let asked = await wait { model.newAgentAsk != nil }
+            XCTAssertTrue(asked)
+        }
+    }
+
+    /// What another app shares opens the new agent form, unless one is being filled in: that takes it.
+    func testWhatIsSharedOpensAFormUnlessOneStands() async throws {
+        let model = model()
+        let form = UUID()
+        model.forms.opened(form, FormDrafts.newAgent) { nil }
+        model.shared = []
+        model.sharedProject = "shop"
+        model.openShared()
+        XCTAssertNil(model.newAgentAsk)
+        // One being sent takes nothing more, and nothing is lost.
+        let going = model.forms.send(FormDrafts.newAgent)
+        XCTAssertFalse(model.forms.takes(FormDrafts.newAgent))
+        model.forms.settle(going, taken: true)
+        model.openShared()
+        XCTAssertEqual(model.newAgentAsk?.project, "shop")
+        XCTAssertNotNil(model.shared)
+        // However long that one takes to come up, it is not closed for another.
+        model.forms.closed(form)
+        model.forms.letStanding()
+        let closings = model.coverings
+        model.openShared()
+        XCTAssertEqual(model.coverings, closings)
     }
 
     /// New agent in team: `in_team` names the manager's chat, and the new chat
@@ -3563,7 +3841,8 @@ extension AppModel {
     @discardableResult
     func startAgent(
         in project: ProjectSession, place: String? = nil, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
-        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "", inTeam: String? = nil
+        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "", inTeam: String? = nil,
+        attachments: [OutgoingAttachment] = []
     ) async -> Bool {
         var known = newAgentKnown
         known.projects = [project]
@@ -3573,7 +3852,7 @@ extension AppModel {
         if let provider { form.pick(provider: provider) }
         form.agentPick = pick
         form.teamPick = team
-        return await startAgent(form.create, manager: manager, members: members, task: task, prompt: prompt, inTeam: inTeam)
+        return await startAgent(form.create, manager: manager, members: members, task: task, prompt: prompt, attachments: attachments, inTeam: inTeam)
     }
 }
 

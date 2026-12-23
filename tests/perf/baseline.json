@@ -1,15 +1,33 @@
 {
   "metrics": {
+    "count.deletions_list.all": {
+      "value": 3.0
+    },
     "count.deletions_list.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
+    },
+    "count.deletions_list.getdents": {
+      "value": 0.0
+    },
+    "count.deletions_list.history_stat": {
+      "value": 0.0
+    },
+    "count.deletions_list.proc_other": {
+      "value": 0.0
+    },
+    "count.deletions_list.proc_stat": {
+      "value": 0.0
+    },
+    "count.deletions_list.stat": {
+      "value": 3.0
     },
     "count.idle_agent_status.all": {
-      "value": 43.0
+      "value": 32.0
     },
     "count.idle_agent_status.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.idle_agent_status.getdents": {
       "value": 0.0
@@ -21,50 +39,50 @@
       "value": 2.0
     },
     "count.idle_agent_status.proc_stat": {
-      "value": 9.0
+      "value": 5.0
     },
     "count.idle_agent_status.stat": {
-      "value": 26.0
+      "value": 19.0
     },
     "count.idle_agent_status.tmux": {
-      "value": 1.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 1.0
     },
     "count.idle_per_minute.all": {
-      "value": 132182.0
+      "value": 84267.0
     },
     "count.idle_per_minute.connect": {
-      "value": 0.0,
-      "floor": 30
+      "floor": 30,
+      "value": 0.0
     },
     "count.idle_per_minute.getdents": {
-      "value": 882.0
+      "value": 546.0
     },
     "count.idle_per_minute.history_stat": {
-      "value": 24432.0
+      "value": 24420.0
     },
     "count.idle_per_minute.proc_other": {
-      "value": 11604.0
+      "value": 6303.0
     },
     "count.idle_per_minute.proc_stat": {
-      "value": 22059.0
+      "value": 15444.0
     },
     "count.idle_per_minute.stat": {
-      "value": 81495.0
+      "value": 62049.0
     },
     "count.idle_per_minute.tmux": {
-      "value": 84.0,
-      "floor": 30
+      "floor": 30,
+      "value": 84.0
     },
     "count.list_agents.all": {
-      "value": 931.0
+      "value": 721.0
     },
     "count.list_agents.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.list_agents.getdents": {
-      "value": 5.0
+      "value": 7.0
     },
     "count.list_agents.history_stat": {
       "value": 0.0
@@ -73,43 +91,61 @@
       "value": 197.0
     },
     "count.list_agents.proc_stat": {
-      "value": 202.0
+      "value": 145.0
     },
     "count.list_agents.stat": {
-      "value": 609.0
+      "value": 453.0
     },
     "count.list_history.all": {
-      "value": 3251.0
+      "value": 1040.0
     },
     "count.list_history.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.list_history.getdents": {
-      "value": 5.0
+      "value": 7.0
     },
     "count.list_history.history_stat": {
       "value": 256.0
     },
     "count.list_history.proc_other": {
-      "value": 397.0
+      "value": 225.0
     },
     "count.list_history.proc_stat": {
-      "value": 431.0
+      "value": 173.0
     },
     "count.list_history.stat": {
-      "value": 1102.0
+      "value": 714.0
+    },
+    "count.list_projects.all": {
+      "value": 3.0
     },
     "count.list_projects.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
+    },
+    "count.list_projects.getdents": {
+      "value": 0.0
+    },
+    "count.list_projects.history_stat": {
+      "value": 0.0
+    },
+    "count.list_projects.proc_other": {
+      "value": 0.0
+    },
+    "count.list_projects.proc_stat": {
+      "value": 0.0
+    },
+    "count.list_projects.stat": {
+      "value": 3.0
     },
     "count.overview.all": {
-      "value": 8.0
+      "value": 6.0
     },
     "count.overview.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.overview.getdents": {
       "value": 0.0
@@ -121,17 +157,17 @@
       "value": 0.0
     },
     "count.overview.proc_stat": {
-      "value": 2.0
+      "value": 0.0
     },
     "count.overview.stat": {
       "value": 6.0
     },
     "count.read_agent_messages.all": {
-      "value": 5.0
+      "value": 1.0
     },
     "count.read_agent_messages.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.read_agent_messages.getdents": {
       "value": 0.0
@@ -143,21 +179,21 @@
       "value": 0.0
     },
     "count.read_agent_messages.proc_stat": {
-      "value": 2.0
+      "value": 0.0
     },
     "count.read_agent_messages.stat": {
-      "value": 3.0
+      "value": 1.0
     },
     "count.read_agent_messages.tmux": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.read_agent_progress.all": {
-      "value": 17.0
+      "value": 12.0
     },
     "count.read_agent_progress.connect": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
     },
     "count.read_agent_progress.getdents": {
       "value": 0.0
@@ -169,14 +205,17 @@
       "value": 1.0
     },
     "count.read_agent_progress.proc_stat": {
-      "value": 5.0
+      "value": 3.0
     },
     "count.read_agent_progress.stat": {
-      "value": 11.0
+      "value": 8.0
     },
     "count.read_agent_progress.tmux": {
-      "value": 0.0,
-      "floor": 0.5
+      "floor": 0.5,
+      "value": 0.0
+    },
+    "cpu.idle.app": {
+      "value": 0.32
     },
     "cpu.idle.control_events": {
       "value": 0.87
@@ -186,6 +225,9 @@
     },
     "cpu.idle.worker": {
       "value": 1.17
+    },
+    "cpu.running.app": {
+      "value": 1.3
     },
     "cpu.running.control_events": {
       "value": 1.5
@@ -220,9 +262,6 @@
     "kit.chatsummary_for_one_chat": {
       "value": 0.002
     },
-    "kit.displaynameproblem_x10000": {
-      "value": 6.467
-    },
     "kit.engine_launch_decode_30_000_saved": {
       "value": 319.367
     },
@@ -240,6 +279,9 @@
     },
     "kit.engine_save_encode_30_000_held": {
       "value": 85.516
+    },
+    "kit.engine_search_start_what_a_search_holds_of_30_000": {
+      "value": 0.0291
     },
     "kit.engine_streaming_edit_10_responses_200_edits": {
       "value": 10.376
@@ -276,6 +318,9 @@
     },
     "kit.kit_call_mentionmatches_2_strings_in_x100000": {
       "value": 102.662
+    },
+    "kit.kit_stream_inflate_3_busy_minutes": {
+      "value": 1.0533
     },
     "kit.knownkeys_over_held_state": {
       "value": 39.527
@@ -329,13 +374,13 @@
       "value": 10.623
     },
     "kit.messages_after_caf": {
-      "value": 605.73
+      "value": 152.0044
     },
     "kit.messages_after_checkout": {
-      "value": 457.32
+      "value": 206.53
     },
     "kit.messages_after_no_match": {
-      "value": 690.38
+      "value": 123.4466
     },
     "kit.messages_before_caf": {
       "value": 1237.3
@@ -349,14 +394,11 @@
     "kit.old_new_messages_one_chat_edited": {
       "value": 0.044
     },
-    "kit.provider_items_200_rows_grouped_per_keystroke_of_deploy": {
-      "value": 1.782
+    "kit.per_frame_deflate_3_busy_minutes": {
+      "value": 3.493
     },
-    "kit.provider_items_200_rows_statuslabel_detailline": {
-      "value": 0.158
-    },
-    "kit.providers_30_elements_statusline_and_buttons": {
-      "value": 0.087
+    "kit.per_frame_inflate_3_busy_minutes": {
+      "value": 1.45
     },
     "kit.sharedwith_150_chat_headers": {
       "value": 0.377
@@ -376,8 +418,8 @@
     "kit.snapshot_apply_empty_state": {
       "value": 141.266
     },
-    "kit.snapshot_apply_message_wire": {
-      "value": 14.524
+    "kit.snapshot_apply_message_json": {
+      "value": 148.5309
     },
     "kit.snapshot_apply_reconnect_over_held_state": {
       "value": 195.436
@@ -397,55 +439,61 @@
     "kit.state_copy_with_one_edit": {
       "value": 0.061
     },
-    "kit.streaming_edit_10_responses_4040_b_parse_apply_50_edits": {
-      "value": 4.844
+    "kit.stream_deflate_3_busy_minutes": {
+      "value": 1.51
     },
-    "kit.streaming_edit_1_responses_711_b_parse_apply_50_edits": {
+    "kit.stream_inflate_3_busy_minutes": {
+      "value": 0.599
+    },
+    "kit.streaming_edit_10_responses_parse_apply_50_edits": {
+      "value": 4.5999
+    },
+    "kit.streaming_edit_1_responses_parse_apply_50_edits": {
       "value": 3.019
     },
-    "kit.streaming_edit_30_responses_11501_b_parse_apply_50_edits": {
-      "value": 8.584
+    "kit.streaming_edit_30_responses_parse_apply_50_edits": {
+      "value": 8.1982
     },
     "kit.titles_each_keystroke_of_checkout": {
-      "value": 575.5
+      "value": 13.2579
     },
     "kit.titles_one_keystroke": {
-      "value": 83.01
+      "value": 1.8233
     },
     "kit.topic_event_tools_50_events": {
       "value": 2.662
     },
     "kit.totalunread": {
-      "value": 2.584
+      "value": 0.0621
     },
     "kit.totalunread_nothing_read": {
-      "value": 30.333
+      "value": 1.3881
     },
     "kit.tree": {
-      "value": 3.36
+      "value": 1.126
     },
     "kit.tree_tree_animation_value": {
-      "value": 3.42
+      "value": 1.2375
     },
     "kit.tree_x3_one_home_redraw": {
-      "value": 9.966
+      "value": 3.3382
     },
     "kit.unread_latest_for_150_rows": {
-      "value": 11.313
+      "value": 1.0348
     },
     "kit.wiremessage_from_data_x1000": {
       "value": 11.602
     },
     "mem.idle.worker_heap": {
-      "value": 30,
-      "tolerance": 0,
       "floor": 0,
+      "tolerance": 0,
+      "value": 30,
       "why": "The owner's limit, 30 MB idle (2026-12-18), on top of the twelve arenas kept for #349."
     },
     "mem.running.worker_heap": {
-      "value": 35,
-      "tolerance": 0,
       "floor": 0,
+      "tolerance": 0,
+      "value": 35,
       "why": "The owner's idle limit is 30 MB (2026-12-18); running holds about 5 MB more with 5 agents (28.3-30.3 measured), so 35 MB."
     },
     "time.agent_info": {
@@ -467,26 +515,26 @@
       "value": 1.0
     },
     "time.list_agents_fresh": {
-      "value": 10.6,
       "tolerance": 2.75,
+      "value": 10.6,
       "why": "A fresh scan of /proc and the history files: its time follows the runner CPU more than the 1.4 time.* default allows. 16 perf runs on 6 CPUs (2026-12-18): medians 10.6 ms (Xeon 6975P-C) to 29.7 (EPYC 9V74), 2.8x. The value is the fastest CPU's; the limit, 3.75x it, passes the slowest with 24% or more to spare, so a 2x regression fails only on a runner already 1.9x slower than the fastest."
     },
     "time.list_history": {
       "value": 0.6
     },
     "time.list_history_fresh": {
-      "value": 15.8,
       "tolerance": 2.75,
+      "value": 15.8,
       "why": "A fresh scan of /proc and the history files: its time follows the runner CPU more than the 1.4 time.* default allows. 16 perf runs on 6 CPUs (2026-12-18): medians 15.8 ms (Xeon 6975P-C) to 39.3 (EPYC 9V74), 2.5x. The value is the fastest CPU's; the limit, 3.75x it, passes the slowest with 24% or more to spare, so a 2x regression fails only on a runner already 1.9x slower than the fastest."
     },
     "time.list_history_one_chat": {
-      "value": 13.5,
       "tolerance": 2.75,
+      "value": 13.5,
       "why": "A fresh scan of /proc and the history files: its time follows the runner CPU more than the 1.4 time.* default allows. 16 perf runs on 6 CPUs (2026-12-18): medians 13.5 ms (Xeon 6975P-C) to 40.8 (EPYC 9V74), 3.0x. The value is the fastest CPU's; the limit, 3.75x it, passes the slowest with 24% or more to spare, so a 2x regression fails only on a runner already 1.9x slower than the fastest."
     },
     "time.list_tmux_sessions": {
-      "value": 14.6,
       "tolerance": 2.75,
+      "value": 14.6,
       "why": "A fresh scan of /proc and the history files: its time follows the runner CPU more than the 1.4 time.* default allows. 16 perf runs on 6 CPUs (2026-12-18): medians 14.6 ms (Xeon 6975P-C) to 37.9 (EPYC 9V74), 2.6x. The value is the fastest CPU's; the limit, 3.75x it, passes the slowest with 24% or more to spare, so a 2x regression fails only on a runner already 1.9x slower than the fastest."
     },
     "time.overview": {
@@ -508,9 +556,24 @@
       "value": 0.0
     },
     "time.transcribe_service": {
-      "value": 59.5,
       "tolerance": 0.75,
+      "value": 59.5,
       "why": "Bound by the speech plugin's fixture, not the CPU: 58.8-63.7 ms over 16 perf runs on 6 CPUs (2026-12-18), so it keeps the tight tolerance and a 2x regression fails on every runner."
+    },
+    "wire.kit.per_frame": {
+      "value": 46663.0
+    },
+    "wire.kit.stream": {
+      "value": 13910.0
+    },
+    "wire.running.per_frame": {
+      "value": 125120.0
+    },
+    "wire.running.stream": {
+      "value": 72073.0
+    },
+    "wire.snapshot": {
+      "value": 9850.0
     }
   }
 }

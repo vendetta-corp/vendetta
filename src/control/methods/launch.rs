@@ -324,7 +324,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A manager's first message is its request (task)"
     );
     ensure!(
-        !args.defer_prompt || (!args.manager && args.placement != Placement::Terminal),
+        !args.defer_prompt || args.placement != Placement::Terminal,
         "Only an agent in its project's Agents tab defers its first message"
     );
     ensure!(
@@ -338,8 +338,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A first message needs the project's Agents tab, not a terminal window"
     );
     ensure!(
-        args.images.len() <= 10 && (args.images.is_empty() || !args.manager),
-        "A first message carries at most ten photos, and a manager's none"
+        args.images.len() <= 10,
+        "A first message carries at most ten photos"
+    );
+    // Photos go with the brief, which `deliver_first` sends.
+    ensure!(
+        args.images.is_empty() || !args.manager || args.defer_prompt,
+        "A manager's photos go with a deferred brief"
     );
     ensure!(
         args.images.is_empty() || args.placement != Placement::Terminal,
@@ -615,13 +620,16 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             })
             .is_ok();
         }
-        briefing = Some(control.brief_manager(
-            &receipt,
-            key,
-            &args.project,
-            &args.members,
-            args.task.as_deref(),
-        ));
+        // A deferred one is the caller's to deliver, with its request.
+        if !args.defer_prompt {
+            briefing = Some(control.brief_manager(
+                &receipt,
+                key,
+                &args.project,
+                &args.members,
+                args.task.as_deref(),
+            ));
+        }
     }
     let mut prompted = None;
     if !args.manager
@@ -694,7 +702,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         prompt_error: None,
         prompt_held: false,
         brief_held: false,
-        manager: false,
+        manager: args.manager,
         briefed: None,
         brief_error: None,
         team: joined.as_ref().map(Result::is_ok),
@@ -718,7 +726,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
     }
     if let Some((conversation, briefed)) = briefing {
-        launched.manager = true;
         launched.conversation_key = Some(conversation);
         match briefed {
             super::Handoff::Sent => launched.briefed = Some(true),
@@ -970,6 +977,7 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         pane,
         args.prompt.as_deref(),
         &images,
+        args.brief,
         Duration::from_millis(args.wait_ms),
     );
     Ok(serde_json::to_value(delivered)?)
@@ -977,10 +985,22 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
 
 #[cfg(test)]
 mod tests {
+    use super::Control;
     use vendetta_harness::{
         rpc::Request,
         wire::{ImportRequest, RegisterRequest, ReloadRequest},
     };
+
+    #[test]
+    fn an_agent_that_did_not_start_again_is_not_waited_for() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let socket = dir.path().join("no-tmux");
+        let host = vendetta_agents::terminals::terminal::open(Some(socket)).unwrap();
+        let entry = crate::test_support::exited_entry(dir.path());
+        Control::new(host).resume_now(&entry, "gone").unwrap_err();
+        assert!(!vendetta_agents::agents::restarts::is_coming("gone", false));
+    }
 
     #[test]
     fn a_relayed_harness_call_never_carries_a_tools_call() {
