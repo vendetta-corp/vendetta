@@ -3,6 +3,7 @@
 //! other chats on the router's thread, keeps per-chat message order, and keeps
 //! confirmation and restart recovery intact.
 
+use super::question_menus::last_delivery;
 use super::*;
 use std::{
     io::BufReader,
@@ -648,4 +649,81 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
             .pending
             .is_none()
     );
+}
+
+/// Two messages waited for the agent to exit: the first is still on its way
+/// off the router's thread, so the second, behind it, still shows waiting.
+#[test]
+fn a_held_message_behind_a_send_on_its_way_still_waits() {
+    let dir = TempDir::new().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.path().join("control.sock");
+    let TestServer {
+        state: server,
+        agy_started,
+        agy_gate,
+    } = spawn_server(&sock, false);
+    let client = Arc::new(Client::connect(&sock, "test").unwrap());
+    let harness = Arc::new(Mutex::new(Harness::default()));
+    harness.lock().holds_behind_questions = true;
+    let mut router = Router::open(
+        dir.path().join("state.json"),
+        Backend::Client(client),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.configure_harnesses(
+        serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
+    );
+    router.send_inline_wait = Duration::ZERO;
+    router.tick().unwrap();
+    let index = router
+        .state
+        .topics
+        .iter()
+        .position(|t| t.conversation_key == "conv-agy")
+        .unwrap();
+    let topic = &router.state.topics[index];
+    let (destination, process) = (
+        topic.destination.clone().unwrap(),
+        topic.process_key.clone(),
+    );
+    for (sequence, text) in [(1, "first"), (2, "second")] {
+        let mut message = rich_update(sequence, destination.clone());
+        message.text = Some(text.into());
+        assert!(
+            router
+                .hold_input(&message, "conv-agy", &process, "full")
+                .unwrap()
+        );
+        assert!(router.show_held(&message).unwrap());
+    }
+
+    router.send_held(index).unwrap();
+    let wait = Duration::from_secs(5);
+    assert_eq!(agy_started.recv_timeout(wait).unwrap(), "first");
+    let waiting = Some(crate::app_wire::Receipt::Waiting);
+    assert_eq!(last_delivery(&harness, 1), waiting);
+    assert_eq!(last_delivery(&harness, 2), waiting);
+
+    // Each stops waiting with its own receipt.
+    *agy_gate.0.lock().unwrap() = true;
+    agy_gate.1.notify_all();
+    let deadline = Instant::now() + wait;
+    while !router.sending.is_empty() {
+        assert!(Instant::now() < deadline, "the sends never settled");
+        let seen = inbox.generation();
+        router.tick().unwrap();
+        inbox.wait(seen, Duration::from_millis(20));
+    }
+    let delivered = server.lock().unwrap().delivered.clone();
+    let texts: Vec<_> = delivered.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(texts, ["first", "second"]);
+    assert_eq!(last_delivery(&harness, 1), None);
+    assert_eq!(last_delivery(&harness, 2), None);
 }
