@@ -1,5 +1,6 @@
 //! An agent that takes its time to exit after /stop or /delete: what waits, and how it ends.
 
+use super::delivery_timeouts::age_pending_delivery;
 use super::expiry::backdate_fences;
 use super::question_menus::sent_prompts;
 use super::*;
@@ -98,6 +99,78 @@ fn messages_sent_while_it_stops_restore_the_conversation_in_order() {
     );
     assert!(router.state.held_inputs.is_empty());
     assert!(router.held_prompts.is_empty());
+}
+
+/// The exited agent's last answer is left uncertain on its way: what waited
+/// stays held until that settles, and restores the conversation then.
+#[test]
+fn an_uncertain_last_answer_keeps_what_waited_until_it_settles() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    say(&mut router, &harness, 11, "first waiting");
+    say(&mut router, &harness, 12, "second waiting");
+    exit(&harness);
+    {
+        let mut h = harness.lock();
+        h.batches.insert(
+            Some("baseline".into()),
+            batch(
+                "finished",
+                &[("last", "LAST ANSWER"), ("later", "LATER ANSWER")],
+                false,
+            ),
+        );
+        h.fail_send_at = Some(h.send_attempts + 1);
+    }
+    let _ = router.tick();
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Reply { .. })
+    ));
+    assert_eq!(said(&harness, "conversation once that is settled"), 1);
+    say(&mut router, &harness, 13, "third waiting");
+    assert!(resume_calls(&harness).is_empty());
+    assert!(sent_prompts(&harness).is_empty());
+    age_pending_delivery(&mut router);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(said(&harness, "LATER ANSWER"), 1);
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert_eq!(
+        sent_prompts(&harness),
+        ["first waiting", "second waiting", "third waiting"]
+    );
+    assert_eq!(said(&harness, "Nothing was sent"), 0);
+    assert_eq!(said(&harness, "discarded"), 0);
+    assert!(router.state.held_inputs.is_empty());
+}
+
+/// With nothing waiting, the chat says when a prompt restores the conversation:
+/// one before that is refused, and one after it goes.
+#[test]
+fn an_uncertain_last_answer_says_when_a_prompt_restores_the_conversation() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    exit(&harness);
+    {
+        let mut h = harness.lock();
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("finished", &[("last", "LAST ANSWER")], false),
+        );
+        h.fail_send_at = Some(h.send_attempts + 1);
+    }
+    let _ = router.tick();
+    assert_eq!(said(&harness, "once that is settled, within 15 minutes"), 1);
+    assert_eq!(said(&harness, "send a new prompt here"), 0);
+    say(&mut router, &harness, 11, "too early");
+    assert_eq!(said(&harness, "Nothing was sent"), 1);
+    age_pending_delivery(&mut router);
+    say(&mut router, &harness, 12, "after it");
+    for _ in 0..2 {
+        router.tick().unwrap();
+    }
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert_eq!(sent_prompts(&harness), ["after it"]);
 }
 
 #[test]

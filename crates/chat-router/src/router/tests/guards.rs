@@ -275,6 +275,88 @@ fn baseline_suppresses_history_and_exit_drains_all_final_pages() {
     assert!(router.state.topics[0].closed);
 }
 
+/// Its agent gone from the listing, a reply still held back keeps the chat
+/// open; the read once the process has ended gives it, and the chat ends.
+#[test]
+fn an_exited_agents_chat_ends_with_the_reply_that_was_held_back() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    {
+        let mut harness = harness.lock();
+        harness.agents.clear();
+        let mut held = batch("baseline", &[], false);
+        held["held_until_ms"] = json!(i64::MAX);
+        harness.batches.insert(Some("baseline".into()), held);
+    }
+    router.tick().unwrap();
+    assert!(!router.state.topics[0].closed);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("end", &[("last", "LAST")], false),
+    );
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["LAST"]);
+    assert!(router.state.topics[0].closed);
+}
+
+/// Its handle finds only a listed agent where it ran elsewhere.
+#[test]
+fn an_exited_agents_chat_reads_on_by_its_history_entry() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    {
+        let mut harness = harness.lock();
+        let mut entry = harness.agents.remove(0);
+        entry["id"] = json!("archive-a");
+        entry["exited"] = json!(true);
+        harness.history = vec![entry];
+        harness.calls.clear();
+    }
+    router.tick().unwrap();
+    assert!(router.state.topics[0].closed);
+    let harness = harness.lock();
+    let mut reads = harness
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "read_agent_messages")
+        .peekable();
+    assert!(reads.peek().is_some());
+    assert!(reads.all(|(_, args)| args["id"] == "archive-a"));
+}
+
+/// Its handle went with the router that listed it: the history names it.
+#[test]
+fn an_agent_that_exited_while_the_router_was_down_leaves_its_last_reply() {
+    let (directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    drop(router);
+    {
+        let mut harness = harness.lock();
+        let mut entry = harness.agents.remove(0);
+        entry["id"] = json!("archive-a");
+        entry["exited"] = json!(true);
+        // Another process went on with the conversation, and exited too.
+        entry["process_key"] = json!("process-resumed");
+        harness.history = vec![entry];
+        harness.batches.insert(
+            Some("baseline".into()),
+            batch("end", &[("last", "LAST")], false),
+        );
+        harness.calls.clear();
+    }
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["LAST"]);
+    assert!(router.state.topics[0].closed);
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, args)| name == "read_agent_messages" && args["id"] == "archive-a")
+    );
+}
+
 #[test]
 fn partial_chunk_delivery_resumes_exactly_without_replaying_sent_chunks() {
     let (directory, harness, mut router) = fixture("idle");

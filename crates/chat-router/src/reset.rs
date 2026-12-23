@@ -1,6 +1,6 @@
 //! Resetting a conversation, and deleting and stopping agents and their topics: /new, /delete, /stop, and the owner's confirmed deletions.
 
-use super::*;
+use super::{running::Drained, *};
 
 impl Router {
     pub(super) fn reset_conversation(
@@ -11,6 +11,27 @@ impl Router {
         text: &str,
     ) -> Result<()> {
         let resets = self.has(agent.provider.as_str(), Capability::ResetsFromChat);
+        // After it the topic reads the new conversation: the old one's last
+        // answer comes first, and one still held back asks for another /new.
+        let topic = &self.state.topics[index];
+        if resets
+            && text.trim() == "/new"
+            && update.authorized
+            && topic.pending.is_none()
+            && !topic.closed
+            && topic.conversation_key == agent.conversation_key
+            && topic.process_key == agent.process_key
+            && matches!(
+                self.drain_replies(index, agent),
+                Ok(Drained::Held | Drained::Partly)
+            )
+        {
+            self.refuse_input(update, Refusal::Preflight)?;
+            return self.notice(
+                &update.destination,
+                "The last answer is still on its way, so nothing was reset. Send /new again once it is here.",
+            );
+        }
         let preflight = (|| -> Result<File> {
             let topic = &self.state.topics[index];
             ensure!(
