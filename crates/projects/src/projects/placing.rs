@@ -158,7 +158,7 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
 }
 
 /// The URL a clone of the project comes from: a host checkout's origin as it
-/// is written, else the id's, over https.
+/// is written, its login too, else the id's, over https.
 pub fn clone_url(record: &ProjectRecord) -> Option<String> {
     let Some(normalized) = record.id.strip_prefix("git:") else {
         // A sandbox project's, which its sandbox is made from.
@@ -411,20 +411,17 @@ fn reachable(url: &str) -> Result<()> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE");
-    let ran = vendetta_people::people::sandboxes::provisioner::bounded(command, REACH)
-        .map_err(|error| refused(refusals::UNREACHABLE, format!("{url}: {error:#}")))?;
-    if !ran.success() {
-        return Err(refused(
+    let unreachable = |why: &str| {
+        refused(
             refusals::UNREACHABLE,
-            format!(
-                "{url}: {}",
-                ran.stderr
-                    .trim()
-                    .lines()
-                    .last()
-                    .unwrap_or("it did not answer")
-            ),
-        ));
+            identity::split_login(url).0 + ": " + &identity::without_login(why),
+        )
+    };
+    let ran = vendetta_people::people::sandboxes::provisioner::bounded(command, REACH)
+        .map_err(|error| unreachable(&format!("{error:#}")))?;
+    if !ran.success() {
+        let last = ran.stderr.trim().lines().last();
+        return Err(unreachable(last.unwrap_or("it did not answer")));
     }
     Ok(())
 }
@@ -558,6 +555,7 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             })
         }
         Decision::CloneHost { url, into } => {
+            let clone = shown_clone(&url, json!({"into": into}));
             ensure!(
                 !into.exists(),
                 "{}: {} is already there and is no checkout of {}",
@@ -566,19 +564,20 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 record.name
             );
             if check {
-                return Ok(Placed::Answer(json!({"checked": true, "place": place,
-                    "clone": {"url": url, "into": into}})));
+                return Ok(Placed::Answer(
+                    json!({"checked": true, "place": place, "clone": clone}),
+                ));
             }
             reachable(&url)?;
             let job = clone_on_host(&record, &url, &into)?;
             Ok(Placed::Answer(
-                json!({"job": job, "place": place, "clone": {"url": url, "into": into}}),
+                json!({"job": job, "place": place, "clone": clone}),
             ))
         }
         Decision::CreateContainer { url, name } => {
             let clone = match &on_host {
-                Some(on_host) => json!({"url": url, "host": on_host}),
-                None => json!({"url": url}),
+                Some(on_host) => shown_clone(&url, json!({"host": on_host})),
+                None => shown_clone(&url, json!({})),
             };
             if check {
                 return Ok(Placed::Answer(
@@ -593,6 +592,12 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             ))
         }
     }
+}
+
+/// An answer's `clone`: `at` with the URL cloned, never the login in it.
+fn shown_clone(url: &str, mut at: Value) -> Value {
+    at["url"] = json!(identity::split_login(url).0);
+    at
 }
 
 /// `git clone URL INTO` with the owner's own credentials, as a job; the
@@ -717,6 +722,25 @@ mod tests {
         let error = decide(&api, "api", &sandboxes).unwrap_err().to_string();
         assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
         assert_eq!(clone_url(&api).as_deref(), Some("https://h.dev/o/api"));
+    }
+
+    #[test]
+    fn an_answer_and_a_refusal_name_the_url_without_its_user_info() {
+        let url = "https://me:pw@127.0.0.1:1/o/api";
+        assert_eq!(
+            shown_clone(url, json!({"host": "lab"})),
+            json!({"url": "https://127.0.0.1:1/o/api", "host": "lab"})
+        );
+        // Nothing listens there.
+        let error = reachable(url).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
+        assert!(error.contains("https://127.0.0.1:1/o/api: "), "{error}");
+        assert!(!error.contains("me:pw"), "{error}");
+        // White space in its password, which git refuses: shown without it too.
+        assert_eq!(
+            shown_clone("https://me:p w@h.dev/o/api", json!({})),
+            json!({"url": "https://h.dev/o/api"})
+        );
     }
 
     #[test]

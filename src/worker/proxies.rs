@@ -1041,10 +1041,10 @@ fn await_ready_with(target: &str, socket: &str, mut stream: UnixStream, timeout:
     }
 }
 
-const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Choose This worker for it in People, or join a coordinator.";
+const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Join a coordinator, or take this worker's own login: vendetta share TARGET --claude-login own.";
 const UNREACHABLE: &str = "Vendetta: the coordinator is unreachable, and this Claude login comes from it. Agents on this worker's own login keep working; this one works again once the coordinator is back.";
 const STARTING: &str = "Vendetta: this Claude login comes from the coordinator, which has not started serving it for this worker yet. Try again in a moment.";
-const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, which runs no Claude proxy. Choose This worker for it in People, or add [plugins.claude-proxy] to the coordinator.";
+const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, which runs no Claude proxy. Add [plugins.claude-proxy] to the coordinator, or take this worker's own login: vendetta share TARGET --claude-login own.";
 
 /// `why` for the login `socket` gives.
 fn login_why(socket: &str, why: &str) -> String {

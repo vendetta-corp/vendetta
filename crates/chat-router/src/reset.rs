@@ -1,6 +1,7 @@
 //! Resetting a conversation, and deleting and stopping agents and their topics: /new, /delete, /stop, and the owner's confirmed deletions.
 
 use super::{running::Drained, *};
+use vendetta_protocol::rpc::agents::EndedBy;
 
 impl Router {
     pub(super) fn reset_conversation(
@@ -191,8 +192,8 @@ impl Router {
             && !topic.closing
             && !topic.closed
             && !topic.superseded
-            && !self.local_deletions.contains(&topic.conversation_key)
-            && !self.local_deletions.contains(&agent.conversation_key)
+            && !self.deletion_asked(index)
+            && !self.deletion_names(&agent.conversation_key, None)
             && !self
                 .state
                 .topics
@@ -443,6 +444,18 @@ impl Router {
         key == asked || topics::fleet_form(key, worker.or(here)) == topics::fleet_form(asked, here)
     }
 
+    /// Whether a deletion of topic `index`'s conversation was asked for elsewhere.
+    pub(super) fn deletion_asked(&self, index: usize) -> bool {
+        let topic = &self.state.topics[index];
+        self.deletion_names(&topic.conversation_key, topic.worker.as_deref())
+    }
+
+    /// Whether such a deletion names `key`, bound on fleet worker `worker`.
+    pub(super) fn deletion_names(&self, key: &str, worker: Option<&str>) -> bool {
+        let mut asked = self.local_deletions.iter();
+        asked.any(|asked| self.same_key(key, worker, asked))
+    }
+
     /// Whether `agent` runs what `request` deletes.
     fn names(&self, request: &Deletion, agent: &Agent) -> bool {
         self.same_key(&agent.conversation_key, None, &request.conversation_key)
@@ -591,11 +604,20 @@ impl Router {
         let Some(agent) = agent else {
             return Ok(Terminated::Exited { continues: None });
         };
-        self.state.topics[index].pending = Some(Pending::Terminate {
-            sequence,
-            delete: !stop,
-        });
+        if self.state.topics[index].process_key != agent.process_key {
+            self.bind_process(index, &agent);
+        }
+        let before = self.state.topics[index]
+            .pending
+            .replace(Pending::Terminate {
+                sequence,
+                delete: !stop,
+            });
         self.save()?;
+        // Told already, from elsewhere: `settle_exits` finishes it.
+        if waiting::stopping(&agent) {
+            return Ok(Terminated::Stopping { continues: None });
+        }
         let guard_state = self.transport.capabilities().stop_guards_state;
         let receipt = self.call(
             "close_agent",
@@ -605,7 +627,7 @@ impl Router {
             && receipt["terminated"] == false
             && receipt["rejected"] == true
         {
-            self.state.topics[index].pending = None;
+            self.state.topics[index].pending = before;
             self.save()?;
             self.notice(&destination, "Agent shutdown was rejected because its exact target could not be safely controlled. The conversation and topic were preserved.")?;
             return Ok(Terminated::Refused);
@@ -634,13 +656,24 @@ impl Router {
         let topic = &self.state.topics[index];
         ensure!(!topic.deleted, "its chat was deleted");
         let again = if stop { "/stop" } else { "/delete" };
-        if topic.pending.is_some() {
+        // A send under way settles by itself, and a resume's first prompt that is
+        // held here never went: a stop goes past both.
+        let passes = stop
+            && (self.resume_held(index)
+                || matches!(topic.pending, Some(Pending::Input { sequence })
+                    if self.sending_pending_sequence(sequence)));
+        if topic.pending.is_some() && !passes {
             return Ok(Err(format!(
                 "Something sent to the agent earlier is not settled, so it was not ended. Send {again} again shortly."
             )));
         }
         let key = topic.conversation_key.clone();
-        let process_key = topic.process_key.clone();
+        // A resumed agent is bound once its first message goes, which waits.
+        let process_key = if self.resume_held(index) {
+            self.held_prompts[&key].process_key.clone()
+        } else {
+            topic.process_key.clone()
+        };
         let provider = topic.provider.clone();
         let destination = topic
             .destination
@@ -672,6 +705,11 @@ impl Router {
                 Some(_) => return Ok(Ok(None)),
                 None => {}
             }
+            if self.elsewhere(index) {
+                return Ok(Err(format!(
+                    "Which worker the agent runs on can't be checked now, so it was not ended. Send {again} again shortly."
+                )));
+            }
             let history = self.call("list_history", json!({"conversation_key": key}))?;
             let recorded = history["entries"].as_array().is_some_and(|entries| {
                 entries.iter().any(|entry| {
@@ -683,7 +721,7 @@ impl Router {
             });
             // A conversation its history no longer has, as one whose project
             // was removed: the core still has to prove its exact process gone.
-            if !recorded && !self.control.process_gone(&process_key).0 {
+            if !recorded && !self.control.process_gone(&process_key).gone {
                 return Ok(Err(format!(
                     "The agent is not listed now, and nothing confirms that it exited, so this chat was kept. Send {again} again shortly."
                 )));
@@ -698,10 +736,19 @@ impl Router {
                 "Another agent runs this chat's conversation now, so it was not ended. Send {again} again once this chat shows it."
             )));
         }
+        // Already ending: what comes after is decided once it has exited.
+        if waiting::stopping(&agent) {
+            if self.control.process_gone(&process_key).ended == Some(EndedBy::Restarted) {
+                return Ok(Err(format!(
+                    "The agent is restarting, so it was not ended. Send {again} again shortly."
+                )));
+            }
+            return Ok(Ok(Some(agent)));
+        }
         if self.transport.capabilities().stop_guards_state {
             // An approval lets no stop end the agent, but one drops what waits.
             if agent.state == AgentState::Approval {
-                let dropped = if stop { self.drop_held(&key)? } else { None };
+                let dropped = if stop { self.drop_waiting(&key)? } else { None };
                 let then =
                     dropped.unwrap_or_else(|| format!("Answer it, then send {again} again."));
                 return Ok(Err(format!(
@@ -718,7 +765,7 @@ impl Router {
             // even one refused below.
             if stop
                 && self.unread_held.get(&key) == Some(&None)
-                && let Some(dropped) = self.drop_held(&key)?
+                && let Some(dropped) = self.drop_waiting(&key)?
             {
                 self.notice(&destination, &dropped)?;
             }
@@ -767,7 +814,7 @@ impl Router {
                     .clone()
                     .context("Agent topic is unbound")?;
                 let mut said = "The agent was told to stop and is still stopping. This chat and its conversation are deleted once it has exited.".to_owned();
-                for more in [self.drop_held(&key)?, continues].into_iter().flatten() {
+                for more in [self.drop_waiting(&key)?, continues].into_iter().flatten() {
                     said += &format!(" {more}");
                 }
                 self.notice(&destination, &said)
@@ -779,7 +826,7 @@ impl Router {
     /// drops what still waited for it.
     pub(super) fn delete_exited(&mut self, index: usize, sequence: i64) -> Result<()> {
         let key = self.state.topics[index].conversation_key.clone();
-        self.drop_held(&key)?;
+        self.drop_waiting(&key)?;
         // The owner's /delete deletes the conversation as the chooser's x
         // does: its history entry, and through each router's deletion
         // request every topic and chat bound to it, this one included.

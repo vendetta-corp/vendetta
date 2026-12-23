@@ -276,8 +276,14 @@ pub struct Loaded {
 }
 
 pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
-    let file: File = load_config(explicit)?;
-    let hud = file.plugins.hud;
+    let file: File = load_config(explicit, "hud", |file: &File| check(&file.plugins.hud))?;
+    Ok(Loaded {
+        icons: file.icons.unwrap_or(Icons::Auto),
+        hud: file.plugins.hud,
+    })
+}
+
+fn check(hud: &Hud) -> Result<()> {
     ensure!(
         (200..=1200).contains(&hud.width_px),
         "plugins.hud.width_px must be 200..1200"
@@ -363,10 +369,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
             section.id()
         );
     }
-    Ok(Loaded {
-        icons: file.icons.unwrap_or(Icons::Auto),
-        hud,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

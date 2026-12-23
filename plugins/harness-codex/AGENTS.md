@@ -14,10 +14,11 @@ The owner's rules: change them only when asked; add new ones here.
 - Installing keeps every hook it did not write and replaces Vendetta's.
 - install.sh points the hooks at this binary before it replaces `vendetta`: a hook must never
   fail, since a PreToolUse hook that exits 2 blocks the call.
-- While the composer does not show, nothing is typed into Codex's pane: typed input is
-  refused `terminal_prompt` and the owner sees the screen as a card. `blocker` names
-  only views Codex draws (a picker over "Press enter to", `/resume`'s list, `/agents`).
+- Only an empty composer with the keys is typed into, by its cells and cursor
+  (`composer.rs`); all else is refused, and a card (`view.rs`).
+  Enter picks only the option its cursor is seen on, and submits only their words.
+- A question that does not wait (`questions.rs`) is the agent's message.
 
 ## Validation
 
-By hand, not in the gate: `tests/codex_unblock.py`, `tests/codex_server.py`.
+Nightly: `tests/codex_unblock.py`, `tests/codex_server.py`.

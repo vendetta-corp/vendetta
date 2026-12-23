@@ -1051,3 +1051,41 @@ fn one_track_on_two_videos_takes_marks_on_each() {
     };
     assert!(validate(&[first, again], &[], &media, &tracks, &[]).is_err());
 }
+
+#[test]
+fn a_blocks_lines_are_its_own_whatever_it_quotes() {
+    let ends: String = vendetta_app_wire::LINE_BREAKS.iter().collect();
+    let within = |text: &str| format!("{text}{ends}x");
+    let voice = Voice {
+        message: false,
+        notes: BTreeMap::from([(5, "the red car shot".to_owned())]),
+    };
+    let lines = |block: &str| block.split(vendetta_app_wire::LINE_BREAKS).count();
+    let plain = lines(&render(&cue_marks(), &cue_items(), &[], &voice));
+    let mut marks = cue_marks();
+    for mark in &mut marks {
+        mark.note = within(&mark.note);
+        mark.suggest = mark.suggest.as_deref().map(within);
+    }
+    let mut items = cue_items();
+    for item in &mut items {
+        item.name = within(&item.name);
+        item.sent_from = within(&item.sent_from);
+        for track in &mut item.tracks {
+            track.label = within(&track.label);
+            track.file_name = within(&track.file_name);
+            track.sent_from = within(&track.sent_from);
+            for cue in &mut track.cues {
+                cue.text = within(&cue.text);
+            }
+        }
+    }
+    let voice = Voice {
+        message: false,
+        notes: BTreeMap::from([(5, within("the red car shot"))]),
+    };
+    let block = render(&marks, &items, &[], &voice);
+    assert_eq!(lines(&block), plain, "{block:?}");
+    let read = parse(&block).unwrap();
+    assert_eq!((read.marks, read.voice), (marks, voice));
+}

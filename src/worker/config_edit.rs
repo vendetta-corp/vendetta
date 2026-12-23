@@ -7,6 +7,7 @@ use crate::config_keys::{self, Node, dotted, listed};
 use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 use toml_edit::{DocumentMut, Item, TableLike};
+use vendetta_base::project_identity::{split_login, without_login};
 
 /// Tables Vendetta writes itself, and the command that does.
 const WRITTEN: [(&str, &str); 2] = [
@@ -403,7 +404,7 @@ pub(crate) fn credential(parts: &[String], node: Option<Node>, value: &toml::Val
         toml::Value::Array(items) => items
             .iter()
             .any(|item| credential(parts, node.and_then(Node::items), item)),
-        toml::Value::String(text) if text.contains("://") => false,
+        toml::Value::String(text) if text.contains("://") => unclear_login(text),
         // `auth = true` says whether, not what.
         toml::Value::Boolean(_) if !source => false,
         // A token where the table that says where one is belongs.
@@ -413,6 +414,16 @@ pub(crate) fn credential(parts: &[String], node: Option<Node>, value: &toml::Val
                 && !counts_tokens(parts, value.to_string().trim_matches('"'))
         }
     }
+}
+
+/// Whether `text` is a URL whose login [`without_login`] doesn't take out whole,
+/// such as one with white space in it.
+fn unclear_login(text: &str) -> bool {
+    let scheme = text.split("://").next().unwrap_or_default();
+    let url = scheme
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte));
+    url && split_login(text).0 != without_login(text)
 }
 
 /// Why `value` for the key at `parts` of a token's `{ secret }` or `{ env }` names no
@@ -858,6 +869,13 @@ mod tests {
         assert!(!is("harnesses.claude.env.LANG", "C"));
         assert!(!is("plugins.telegram.token.env", "TELEGRAM_TOKEN"));
         assert!(!is("tui.keys.actions", "a"));
+        // A URL with a login no reader can take out, not a text that names one.
+        assert!(is("plugins.mine.url", "https://me:p w@h.dev/o"));
+        assert!(!is("plugins.mine.url", "https://me:pw@h.dev/o"));
+        assert!(!is(
+            "plugins.mine.note",
+            "Docs at https://h.dev, ask me@h.dev"
+        ));
         // Digits are a password too, kept as they are typed.
         let parts = config_keys::parts("plugins.mine.password").unwrap();
         let value = read(&parts, None, &["0x1F".to_owned()]).unwrap();

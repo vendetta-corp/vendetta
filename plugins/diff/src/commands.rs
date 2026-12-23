@@ -322,7 +322,7 @@ impl Plugin {
             repo: store::Repo {
                 common: place.common.clone(),
                 top: place.top.clone(),
-                remote: git::origin_url(&place.common),
+                remote: git::origin_page(&place.common),
                 sandbox,
             },
             branch,

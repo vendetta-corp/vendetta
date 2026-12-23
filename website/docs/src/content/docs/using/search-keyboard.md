@@ -9,7 +9,7 @@ How to find things in the apps, and how to use the web client without the mouse,
 
 ## Search in a chat
 
-Pick **Search in chat** from the chat's menu. In the web client in Advanced there is also a button in the chat's header.
+Pick **Search in chat** from the chat's menu. In the web client there is also a button in the chat's header.
 
 - Type at least two characters. Case and accents are ignored.
 - The count reads "2 of 7", and the newest match is selected first.

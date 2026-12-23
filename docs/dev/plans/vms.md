@@ -93,8 +93,8 @@ Used by both provisioner plugins, for sandboxes and hosts alike. It names no VMM
   `sandbox` (today's, unchanged), `guest` (FROM sandbox: kernel, systemd, udev, the guest
   agent, `vendetta-guest.service`, `vendetta-sandbox.service`), and `host` (FROM guest:
   rootless Podman, `vendetta-worker.service` and the scheduler as the user's units). CI
-  publishes `vendetta-sandbox:latest`, `-guest:latest`, `-host:latest`, each labelled with
-  the same commit and hash; an install takes them only on a matching hash, as today.
+  publishes `vendetta-sandbox`, `-guest`, and `-host`, each tagged with the sources' hash and
+  labelled with the commit; an install pulls those of its own hash.
 - **Boot:** direct kernel boot (`root=/dev/vda rw console=ttyS0 quiet`). A systemd
   generator reads the seed (by serial `seed`), mounts each volume, sets the hostname, and
   writes the sandbox's environment file.
@@ -362,8 +362,8 @@ tracks that call it.
     sandbox (its stage is now named `sandbox`, and the last stage is `FROM sandbox`). A
     local build of `guest` (its context named as the binaries stages) needs `vendetta-guest` in the context, `host` also
     `vendetta-provision-podman` (D's `context_files`). CI publishes
-    `vendetta-sandbox-guest:latest` and `vendetta-sandbox-host:latest` beside
-    `vendetta-sandbox:latest` (one GitHub Actions job each).
+    `vendetta-sandbox-guest` and `vendetta-sandbox-host` beside `vendetta-sandbox`, all in
+    one job.
   - The guest keeps no image config: `vendetta-guest install` saves the image's `ENV` to
     `/etc/vendetta-guest/image.json`, which the sandbox unit and every `exec` start from,
     then the seed's `env`, then the hello's. A host's is only `PATH` and `LANG`.
@@ -532,7 +532,7 @@ tracks that call it.
     found and fixed: `/run/vendetta-link` made at a guest's boot (`/run` is a tmpfs there);
     the link's reporter in a VM is the guest agent's child (`report::is_reporter`); a VM
     clone volume's empty `lost+found`; a host's worker had no tmux terminal and no Claude
-    Mod; a loopback `[coordinator] url` given to a host as its gateway, which passt maps to
+    Mod; a loopback `[coordinator] url` given to a host as an address passt maps to
     loopback; `host create`'s steps shorter than a poll. `create_agent` right after a sandbox or host
     links waits for its terminal (#137). On a `vm` host, a container sandbox, its image
     copied in from the parent with `podman save` and `load` (#145).

@@ -8,6 +8,7 @@ use std::{
     any::Any,
     sync::{Arc, Condvar, Mutex, OnceLock},
 };
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::agents::Restarted;
 
 /// A listing as the control server publishes it: its agents.
@@ -66,14 +67,14 @@ pub trait Handle {
         text: &str,
         origin: crate::agents::prompts::Origin,
     ) -> Result<Value>;
-    fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value>;
+    fn send_as_worker(&mut self, id: &str, text: &str, own: Own) -> Result<Value>;
     fn stop_and_delete(
         &mut self,
         conversation: &str,
         running: &[Value],
         settled: bool,
     ) -> Result<std::result::Result<usize, &'static str>>;
-    fn tell_master(&mut self, text: &str, name: &str) -> Option<String>;
+    fn tell_master(&mut self, text: &str, own: Own) -> Option<String>;
     fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String>;
 }
 

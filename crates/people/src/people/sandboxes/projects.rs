@@ -33,7 +33,8 @@ pub struct Entry {
     pub memory: Option<String>,
     pub origin: Origin,
     pub created_ms: i64,
-    /// A clone's URL, so a create cut off before its clone can finish.
+    /// A clone's URL, so a create cut off before its clone can finish;
+    /// without a login once it is cloned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Its create is under way: set as it begins, cleared once it ends, done
@@ -50,7 +51,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone: Option<PathBuf>,
     /// Its provisioner (`--runtime`), else `[sandboxes] runtime`'s when it
-    /// is made; never changed after.
+    /// is made; never changed once anything of it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// A VM sandbox's vCPUs and OS disk, else `[vms]`'s.

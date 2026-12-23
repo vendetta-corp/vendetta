@@ -236,7 +236,7 @@ checkouts = "{checkouts}"
             # A folder the person brought stays unless they ask; asked, its unpushed work is named.
             asked = control.call('sandbox_project_remove_plan', {'name': 'plain', 'delete_folder': True})
             assert asked['delete_folder'] and asked['folder_optional'], asked
-            assert asked['warnings'] == [f"1 commit in {plain} isn't pushed anywhere and will be lost"], asked
+            assert asked['warnings'] == [f'In {plain}, 1 commit not pushed would be lost'], asked
             assert f'Your folder {plain}, as you asked' in asked['lines'], asked
             plan = control.call('sandbox_project_remove_plan', {'name': 'plain'})
             assert plan['lines'][0].startswith(f'The container {prefix}plain'), plan
@@ -292,7 +292,7 @@ checkouts = "{checkouts}"
             plan = control.call('sandbox_project_remove_plan', {'name': 'fresh-start'})
             assert plan['delete_folder'] and not plan['folder_optional'], plan
             assert f'Its folder {fresh}, which Vendetta made' in plan['lines'], plan
-            assert f"1 commit in {fresh} isn't pushed anywhere and will be lost" in plan['warnings'], plan
+            assert f'In {fresh}, 1 commit not pushed would be lost' in plan['warnings'], plan
             ended, _ = wait_job(control, control.call('sandbox_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
@@ -331,8 +331,8 @@ checkouts = "{checkouts}"
             run([runtime, 'exec', f'{prefix}origin', 'sh', '-c', f'echo draft > {clone}/draft.txt'])
             plan = control.call('sandbox_project_remove_plan', {'name': 'origin'})
             # Its clone's folder was pushed upstream; the sandbox's work was not.
-            assert plan['warnings'] == ["In the sandbox, 1 change not committed and 1 branch not fetched "
-                                        "(agent/work) aren't pushed anywhere and will be lost"], plan
+            assert plan['warnings'] == ['In the sandbox, 1 change not committed and 1 branch not fetched '
+                                        '(agent/work) would be lost'], plan
             stale = plan['plan'].rsplit(':', 1)[0] + ':0000000000000000'
             # A plan that is not the current one is refused before any job starts.
             refused = control.call('sandbox_project_remove', {'plan': stale}, error=True)

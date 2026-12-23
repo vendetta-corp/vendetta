@@ -283,7 +283,7 @@ def main():
             while typing.is_alive() or not refusals:
                 refusals.append(call('send_message', {'id': agent('two')['id'], 'text': 'OVER a draft'}))
             typing.join()
-            assert all(each['rejected'] and each['reason'] == 'unsent_text' for each in refusals), refusals
+            assert all(each['rejected'] and each['reason'] == 'terminal_draft' for each in refusals), refusals
             wait_for(lambda: draft in screen('two'), lambda: f'What was typed is not there:\n{screen("two")}')
             assert agent('two')['session_id'] == '', agent('two')
             subprocess.run([*tmux, 'send-keys', '-t', 'two', '-N', str(len(draft)), 'BSpace'], env=env, check=True)

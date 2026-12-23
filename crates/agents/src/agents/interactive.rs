@@ -323,7 +323,7 @@ pub fn refusal_of(error: &anyhow::Error) -> Option<Refusal> {
 /// True only when no mutation was attempted, or the matching native peer explicitly
 /// rejected it. Missing or malformed receipts after dispatch remain uncertain.
 pub fn rejected(error: &anyhow::Error) -> bool {
-    error.is::<Rejected>() || error.downcast_ref() == Some(&InputBlockReason::UnsentText)
+    error.is::<Rejected>() || error.downcast_ref() == Some(&InputBlockReason::TerminalDraft)
 }
 
 pub fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> {
@@ -959,8 +959,10 @@ impl Client {
             if response.rejected == Some(true) && response.error.as_deref() == Some("after_turn") {
                 return Err(anyhow::Error::new(AfterTurn));
             }
-            if response.rejected == Some(true) && response.error.as_deref() == Some("unsent_text") {
-                return Err(InputBlockReason::UnsentText.into());
+            if response.rejected == Some(true)
+                && response.error.as_deref() == Some("terminal_draft")
+            {
+                return Err(InputBlockReason::TerminalDraft.into());
             }
             if response.rejected == Some(true)
                 && let Some(output) = response

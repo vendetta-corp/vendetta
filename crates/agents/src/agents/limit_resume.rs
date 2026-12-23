@@ -8,21 +8,12 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use vendetta_protocol::prompt_lines::{LIMIT_RESET, Own};
 
-/// What the worker sends an agent whose usage limit has reset.
-pub const PROMPT: &str = "Your usage limit has reset. Continue where you left off, \
-     without repeating work you already finished.";
-/// The sender the agent's chat shows.
-const NAME: &str = "Usage limit reset";
 /// How long after its reset an agent is prompted: the provider's clock may lag.
 const GRACE: Duration = Duration::from_secs(60);
 /// How often listings are read while resuming is on.
 const CHECK: Duration = Duration::from_secs(30);
-
-/// Whether a prompt's text is the one this sends.
-pub(crate) fn is_prompt(text: &str) -> bool {
-    text.trim() == PROMPT
-}
 
 /// The conversations seen limited with a known reset, by conversation key.
 #[derive(Default)]
@@ -130,7 +121,7 @@ pub fn start(
                 let agents = listing["agents"].as_array().cloned().unwrap_or_default();
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 for id in waiting.due(&agents, now_ms, grace_ms) {
-                    match control.send_as_worker(&id, PROMPT, NAME) {
+                    match control.send_as_worker(&id, LIMIT_RESET, Own::UsageLimit) {
                         Ok(sent) if sent["submitted"] == true => {}
                         Ok(sent) => eprintln!(
                             "Limit resume: {id} not prompted: {}",
@@ -218,6 +209,5 @@ mod tests {
         ];
         assert!(waiting.due(&after, 5_000, 0).is_empty());
         assert!(waiting.0.is_empty());
-        assert!(is_prompt(&format!(" {PROMPT}\n")) && !is_prompt("Continue"));
     }
 }

@@ -4846,7 +4846,7 @@
         },
         "registry": {
           "default": "ghcr.io/vendetta-corp/vendetta-sandbox",
-          "description": "Where CI publishes the image (`:latest`); empty to build locally.",
+          "description": "Where CI publishes the images, each tagged with its sources' hash; empty to build locally.",
           "type": "string"
         },
         "runtime": {

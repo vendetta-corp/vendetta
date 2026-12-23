@@ -319,6 +319,23 @@ fn a_reply_to_an_item_quotes_it_in_the_prompt() {
 }
 
 #[test]
+fn a_quoted_item_stays_on_its_line() {
+    let ends: String = crate::app_wire::LINE_BREAKS.iter().collect();
+    let quote = crate::router::progress::ProgressReply {
+        text: format!("Fix{ends}login"),
+        status: crate::app_wire::PlanStatus::Done,
+        phase: Some(format!("Plan{ends}one")),
+    }
+    .quote();
+    let lines: Vec<&str> = quote.split(crate::app_wire::LINE_BREAKS).collect();
+    assert_eq!(lines.len(), 2, "{quote:?}");
+    assert_eq!(
+        serde_json::from_str::<String>(lines[1]).unwrap(),
+        format!("Fix{ends}login")
+    );
+}
+
+#[test]
 fn an_invalid_list_leaves_the_plan_shown() {
     let (_directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();

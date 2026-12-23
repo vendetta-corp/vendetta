@@ -1201,7 +1201,7 @@ Options:
 
 ```text
 Prints the `read_agent_messages` answer as JSON:
-{cursor, has_more, held_until_ms, id, local_root, messages: [{final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, schedule_run, text}], reset, supported, untrusted}
+{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, schedule_run, text}], reset, supported, untrusted}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1237,7 +1237,7 @@ Options:
 
 ```text
 Prints the `read_agent_history` answer as JSON:
-{messages: [{anchor, hidden, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, response, text, thinking, ts_ms}], supported}
+{messages: [{anchor, error, hidden, interrupted, joined, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, record, response, text, thinking, ts_ms}], supported}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -3546,7 +3546,7 @@ Arguments:
 ```text
 Options:
       --purge            Also delete its volumes (login, transcripts, history) and its clone
-      --force            With --purge, even when branches were not fetched
+      --force            With --purge, even when work would be lost: branches not fetched, what is not committed or on no branch, or what could not be read
 ```
 
 ### `vendetta sandbox runtimes`
@@ -3676,7 +3676,7 @@ Arguments:
 Options:
       --existing <DIR>     A folder of yours: its git repository. Its sandbox takes the folder's name, folded the same way
       --new                An empty repository in ~/projects/NAME
-      --clone <URL>        Clone URL into ~/projects/NAME
+      --clone <URL>        Clone URL into ~/projects/NAME; "-" reads the URL from stdin
       --make-git           With --existing, make a folder that is not a git repository one first: git init and one commit of what is there
       --memory <MEMORY>    This sandbox's memory limit, as 512m or 2g
       --host <HOST>        Run it on this SSH host of [hosts], not this host

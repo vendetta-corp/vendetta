@@ -7,7 +7,7 @@ use vendetta_base::harnesses::*;
 use vendetta_harness::Capabilities;
 use vendetta_harness::ResumeTarget;
 use vendetta_layers_testing::{
-    BRIDGED, RECORDED, SCREENED, SELF_SHOWN, SHARED, STORED, STRICT, TITLED, WATCHED,
+    BRIDGED, KEYED, RECORDED, SCREENED, SELF_SHOWN, SHARED, STORED, STRICT, TITLED, WATCHED,
 };
 use vendetta_protocol::Declaration;
 use vendetta_protocol::Runtime;
@@ -19,7 +19,7 @@ fn each_harness_registers_under_its_own_id_in_order() {
     assert_eq!(
         ids,
         [
-            "fixture", BRIDGED, STRICT, RECORDED, WATCHED, STORED, TITLED, SCREENED, SHARED,
+            "fixture", BRIDGED, STRICT, RECORDED, WATCHED, STORED, TITLED, SCREENED, KEYED, SHARED,
             SELF_SHOWN, PROGRAM
         ]
     );
@@ -130,6 +130,7 @@ fn plugin_declared_harnesses_are_identified_after_this_processs_own() {
             STORED,
             TITLED,
             SCREENED,
+            KEYED,
             SHARED,
             SELF_SHOWN,
             PROGRAM,

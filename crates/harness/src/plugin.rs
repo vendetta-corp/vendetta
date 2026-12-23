@@ -80,6 +80,9 @@ pub struct Capabilities {
     pub screen_prompts: bool,
     /// Until its first status record, its process reads idle.
     pub idle_until_recorded: bool,
+    /// It reads off its terminal's cells what has the keys there (`holds`),
+    /// which stands in for `blocker` and says where typed text goes.
+    pub terminal_holds: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -124,6 +127,7 @@ impl Capabilities {
             launch_instructions: has(Capability::LaunchInstructions),
             screen_prompts: has(Capability::ScreenPrompts),
             idle_until_recorded: has(Capability::IdleUntilRecorded),
+            terminal_holds: has(Capability::TerminalHolds),
         }
     }
 }
@@ -136,9 +140,26 @@ impl Capabilities {
 pub enum HiddenInput {
     /// The owner's, such as a slash command logged as markup.
     Owner,
-    /// The harness's own, opening a turn to follow up a tool call: the call's ID where it
-    /// names one. A finished background task's notification is one.
-    FollowUp(Option<String>),
+    /// The owner's, carried out by the harness itself: the agent has nothing to do for it.
+    Command,
+    /// The harness's own, following up tool calls, as a finished background task's notification
+    /// does: the IDs of the calls it names, or of their [jobs](Plugin::jobs).
+    FollowUp(Vec<String>),
+    /// Any other, such as another agent's message or context for a prompt: it opened a turn if,
+    /// the last one over, the agent works on it with no prompt between.
+    Wake,
+    /// The owner's, stopping the agent's turn, unless the agent works on after it.
+    Interrupt,
+    /// The stopping of one step, by the owner or the agent itself: of the turn too, if a prompt
+    /// or nothing comes next.
+    StepStop,
+}
+
+impl HiddenInput {
+    /// Whether it may have stopped the turn.
+    pub fn stops(&self) -> bool {
+        matches!(self, Self::Interrupt | Self::StepStop)
+    }
 }
 
 pub trait Plugin: Send + Sync {
@@ -329,12 +350,11 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// What the prompt on `screen`, a shared server's terminal, holds of
-    /// `text`: `Absent` for an empty one that would take a paste, where
-    /// `text` is then pasted; `InPrompt` for one that has the keys and holds
-    /// `text` alone, where Enter is then pressed. `None` for anything else,
-    /// and nothing is typed.
-    fn holds(&self, _screen: &crate::native::Drawn, _text: &str) -> Option<crate::native::Typed> {
+    /// What has the keys on `screen`, for a harness that declares
+    /// `terminal_holds`: text goes into an `Empty` prompt alone, and Enter is
+    /// pressed on one that holds `Text`, all of `text`. `None` when it cannot
+    /// tell, and nothing is typed. It stands in for `blocker` too.
+    fn holds(&self, _screen: &crate::native::Drawn, _text: &str) -> Option<crate::native::Holds> {
         None
     }
 
@@ -580,8 +600,14 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// Whether a record says a turn was stopped, and with it what waited to be
+    /// read in it: that never is, unless a record soon after shows it.
+    fn stops_turn(&self, _value: &Value) -> bool {
+        false
+    }
+
     /// Prompts queued behind a turn are recorded as one, their texts joined
-    /// line by line (agy): a prompt then lands as a run of its lines.
+    /// line by line (agy, Codex as Esc sends them): a prompt then lands as a run of its lines.
     fn joins_queued(&self) -> bool {
         false
     }
@@ -592,11 +618,25 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// Input in a record history shows no prompt for. Shown as an entry with no text when
-    /// history asks, except a follow-up of a call made since the last prompt shown: that
-    /// continues the same turn.
+    /// Input in a record history shows no prompt for, an interrupted turn's end too. Shown as an
+    /// entry with no text when history asks, in place of any prompt the record shows, except what
+    /// the agent takes in while at work, and a follow-up of a call made since the last prompt
+    /// shown: these continue the same turn.
     fn hidden_input(&self, _value: &Value) -> Option<HiddenInput> {
         None
+    }
+
+    /// Input the agent works on by itself, even past its reply: a stop hook's block, another
+    /// agent's message, a continuation. Not context for a prompt, nor a
+    /// [follow-up](HiddenInput::FollowUp), which always is such input.
+    fn goes_on(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// The background jobs a record says its calls started, as a later
+    /// [follow-up](HiddenInput::FollowUp) names them.
+    fn jobs(&self, _value: &Value) -> Vec<String> {
+        Vec::new()
     }
 
     /// The record of a prompt it logs, when it logs each in several.
@@ -614,7 +654,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// An API error the agent's turn may be continued past.
+    /// A record that ends a turn on an error of the harness or its provider, a
+    /// usage limit too: never the agent's reply, though it may read as one.
+    fn is_error(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// An [error](Self::is_error) the agent's turn may be continued past.
     fn is_transient_error(&self, _value: &Value) -> bool {
         false
     }
@@ -657,6 +703,12 @@ pub trait Plugin: Send + Sync {
 
     /// An assistant record that completes the turn.
     fn is_final_record(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// A record it writes as its process ends, whatever it was at: a later one goes on with
+    /// nothing by itself. A stop it writes after that is its own, not the owner's.
+    fn is_exit(&self, _value: &Value) -> bool {
         false
     }
 

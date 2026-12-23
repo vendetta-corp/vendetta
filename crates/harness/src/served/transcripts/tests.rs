@@ -55,6 +55,7 @@ impl crate::Plugin for Calls {
             image_refs: Vec::new(),
             final_reference: None,
             schedule_run: None,
+            error: false,
         }))
     }
 }

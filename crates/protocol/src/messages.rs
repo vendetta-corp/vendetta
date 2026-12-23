@@ -212,6 +212,11 @@ pub enum InputBlockReason {
     Working,
     /// A dialog in the agent's terminal waits for an answer there.
     TerminalPrompt,
+    /// The message box of the agent's terminal has something else unsent in it.
+    TerminalDraft,
+    /// The agent's terminal shows neither its message box nor a dialog its
+    /// harness knows.
+    TerminalUnknown,
     /// The agent's terminal could not be read, so a dialog could be open there.
     ScreenUnread,
     /// The plugin that knows the agent's screens did not answer, so a dialog
@@ -221,9 +226,6 @@ pub enum InputBlockReason {
     StatusOnly,
     /// The command opens a panel only the agent's terminal shows; never run.
     TerminalOnly,
-    /// The agent's terminal holds text its owner has not sent, which this
-    /// message would take off the screen.
-    UnsentText,
     /// Send now found the message already taken into the running turn, which
     /// goes on with it; nothing was interrupted.
     Taken,
@@ -267,6 +269,12 @@ impl InputBlockReason {
             Self::TerminalPrompt => {
                 "A dialog in the agent's terminal holds its input; answer it from its card here, or in the terminal."
             }
+            Self::TerminalDraft => {
+                "Something half written stands in the message box of the agent's terminal; send or clear it there."
+            }
+            Self::TerminalUnknown => {
+                "The agent's terminal shows something Vendetta does not recognise, and not its message box; look at the terminal."
+            }
             Self::ScreenUnread => {
                 "Vendetta could not read the agent's terminal, so it cannot tell whether a dialog is open there. Try again, or type it in the terminal."
             }
@@ -284,9 +292,6 @@ impl InputBlockReason {
             }
             Self::TerminalOnly => {
                 "This command opens a panel in the agent's terminal; run it there."
-            }
-            Self::UnsentText => {
-                "The agent's terminal holds unsent text; send or clear it there, then try again."
             }
             Self::Stopped => {
                 "Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there."
@@ -330,6 +335,15 @@ impl InputBlockReason {
             "."
         };
         format!("{words}{end}")
+    }
+
+    /// Whether what the agent's terminal shows holds its message box, which
+    /// takes messages again once that is gone.
+    pub fn holds_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::TerminalPrompt | Self::TerminalDraft | Self::TerminalUnknown
+        )
     }
 
     /// The reason a receipt's code names; `None` for a code that is none of them.

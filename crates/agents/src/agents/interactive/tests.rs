@@ -472,7 +472,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             response["rejected"] = json!(false);
         }
         if receipt == "unsent" {
-            response["error"] = json!("unsent_text");
+            response["error"] = json!("terminal_draft");
         }
         let mut first = serde_json::to_vec(&inspection).unwrap();
         first.push(b'\n');
@@ -492,7 +492,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .unwrap();
         assert_eq!(rejected(&error), ["rejected", "unsent"].contains(&receipt));
         assert_eq!(
-            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::UnsentText),
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalDraft),
             receipt == "unsent"
         );
         // Dispatched, and waiting on a dialog in the terminal: told as such.

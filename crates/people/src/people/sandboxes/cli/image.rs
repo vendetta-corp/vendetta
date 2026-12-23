@@ -330,7 +330,7 @@ pub(crate) fn built_is_current(context: &Sandboxes, built: &Built) -> Result<boo
 /// until an install replaces it, then the installed one's, asked once per
 /// install. A worker outlives installs; what it judges current is the
 /// install, as `image refresh` and `people update` get it.
-fn installed_sources() -> Result<Option<String>> {
+pub(crate) fn installed_sources() -> Result<Option<String>> {
     sources_of(&std::env::current_exe()?, &installed_exe()?)
 }
 
@@ -428,8 +428,8 @@ pub(in crate::people::sandboxes) fn pinned_claude(tag: &str) -> Option<&str> {
 /// (keeping a pinned Claude), then every stopped sandbox on another image
 /// recreated onto it (one whose process is gone counts as stopped). A
 /// running one is named and left alone: its agents may be working, and only
-/// its owner recreates it. A person's left on an old image fails the
-/// refresh, so the admin's `people update` says so.
+/// its owner recreates it. A person's worker moves theirs once those are done:
+/// one it will not move fails the refresh, so the admin's `people update` says so.
 pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
     if context.settings.projects.is_empty() {
         println!("No sandboxes");
@@ -452,8 +452,14 @@ pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
                 continue;
             }
         };
-        if context.runs_built(&sandbox, &container, built) {
-            continue;
+        match context.runs_built(&sandbox, &container, built) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("{name}: {error:#}");
+                failed.push(name.clone());
+                continue;
+            }
         }
         match container.status {
             Status::Stopped => {
@@ -495,7 +501,8 @@ pub(in crate::people::sandboxes) fn refresh(context: &Sandboxes) -> Result<()> {
         );
     }
     super::super::updates::prune(context);
-    refreshed(&failed, &old, person)
+    let old = if person { old } else { Vec::new() };
+    refreshed(&failed, &old, super::super::updates::moves_later)
 }
 
 /// How long a person's refresh waits for their worker to move its running
@@ -536,19 +543,30 @@ fn runs_current(
         return true;
     };
     match context.owned(&sandbox) {
-        Ok(Some(container)) => context.runs_built(&sandbox, &container, built),
+        Ok(Some(container)) => context
+            .runs_built(&sandbox, &container, built)
+            .unwrap_or(true),
         Ok(None) | Err(_) => true,
     }
 }
 
-/// How a refresh ends: failing for any sandbox not recreated, and on a
-/// person's worker for any left on an old image.
-pub(super) fn refreshed(failed: &[String], old: &[String], person: bool) -> Result<()> {
+/// How a refresh ends: failing for any sandbox not recreated, and for any of
+/// a person's still on an `old` image that their worker does not move later.
+pub(super) fn refreshed(
+    failed: &[String],
+    old: &[String],
+    moves_later: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     ensure!(failed.is_empty(), "Not recreated: {}", failed.join(", "));
-    ensure!(
-        !person || old.is_empty(),
-        "Left on an old image: {} (vendetta sandbox recreate NAME --stop)",
-        old.join(", ")
+    if old.is_empty() {
+        return Ok(());
+    }
+    let old = old.join(", ");
+    moves_later().with_context(|| {
+        format!("Left on an old image: {old} (vendetta sandbox recreate NAME --stop)")
+    })?;
+    println!(
+        "Still on an old image, their agents busy: {old}. This worker moves them once those are done"
     );
     Ok(())
 }
@@ -633,21 +651,45 @@ pub(crate) fn obtain_for_people(context: &Sandboxes) -> Result<()> {
     })
 }
 
-/// Why `latest`, built from commit `found` (empty when unlabelled), is not used
-/// by an install of commit `installed`.
-pub(super) fn other_sources(latest: &str, found: &str, installed: &str, local: &str) -> String {
-    let found = if found.is_empty() { "(none)" } else { found };
+/// CI's image built from `sources`, in its `registry`: each has a tag of its own.
+pub(crate) fn published(registry: &str, sources: &str) -> String {
+    format!("{registry}:{sources}")
+}
+
+/// Why this install's image was not pulled: its commit is `installed`.
+pub(super) fn not_pulled(installed: &str, local: &str) -> String {
     format!(
-        "{latest} is commit {found}, built from other sources than this install's commit \
-         {installed}: CI builds after each push to main that changes them, so this commit is \
-         unpushed or {not_published}. Run vendetta sandbox image refresh once CI is done, or \
-         build it here with {local}",
+        "No image of this install's commit {installed} could be pulled: {not_published} (it does \
+         after each push to main), or the commit is unpushed, its build failed, or it is over 14 \
+         days old and no release. Run vendetta sandbox image refresh once CI is done, or build it \
+         here with {local}",
         not_published = super::super::updates::NOT_PUBLISHED,
     )
 }
 
-/// Pulls CI's `:latest` and uses it only when it was built from this
-/// install's image sources: the same commit, or one that changed none of them.
+/// Pulls the image CI published of `sources`, whatever it has published
+/// since: its reference, and the commit it was built from.
+pub(super) fn pull_published(
+    context: &Sandboxes,
+    revision: &str,
+    sources: &str,
+    local: &str,
+) -> Result<(String, String)> {
+    let published = published(&context.registry(), sources);
+    let status = context.runtime.pull_command(&published)?.status()?;
+    ensure!(status.success(), "{}", not_pulled(&short(revision), local));
+    let found = context
+        .runtime
+        .image_label(&published, "org.opencontainers.image.revision")?;
+    Ok((published, found))
+}
+
+fn short(hash: &str) -> String {
+    hash.chars().take(12).collect()
+}
+
+/// Pulls CI's image of this install's sources: its commit's, or that of one
+/// that changed none of them.
 fn pull(context: &Sandboxes) -> Result<()> {
     if vendetta_base::settings::person::is_person() {
         bail!("image_unavailable: the admin gets people's sandbox image: vendetta people update");
@@ -659,26 +701,9 @@ fn pull(context: &Sandboxes) -> Result<()> {
              so CI has no image of it: build it here with {local}"
         );
     };
-    let latest = format!("{}:latest", context.registry());
-    let status = context.runtime.pull_command(&latest)?.status()?;
-    ensure!(
-        status.success(),
-        "Pulling {latest} failed: build it here with {local}"
-    );
-    let short = |commit: &str| commit.chars().take(12).collect::<String>();
-    let found = context
-        .runtime
-        .image_label(&latest, "org.opencontainers.image.revision")?;
-    let found_sources = context
-        .runtime
-        .image_label(&latest, "dev.vendetta.sources")?;
-    ensure!(
-        found_sources == sources,
-        "{}",
-        other_sources(&latest, &short(&found), &short(revision), local)
-    );
+    let (published, found) = pull_published(context, revision, sources, local)?;
     let tag = format!("{}:{}", context.image_name(), short(sources));
-    context.runtime.image_tag(&latest, &tag)?;
+    context.runtime.image_tag(&published, &tag)?;
     verify(context, &tag, None)?;
     record(
         context,
@@ -686,6 +711,6 @@ fn pull(context: &Sandboxes) -> Result<()> {
         Some((found.clone(), sources.to_owned())),
         false,
     )?;
-    println!("Pulled {latest} (commit {}) as {tag}", short(&found));
+    println!("Pulled {published} (commit {}) as {tag}", short(&found));
     Ok(())
 }

@@ -3,6 +3,7 @@
 
 mod blocker;
 mod commands;
+mod models;
 mod records;
 mod tools;
 mod usage;
@@ -17,8 +18,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    Command, Extension, ExtensionFile, Message, ParseContext, Plugin, ProgressBlocks, Reported,
-    ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
+    Command, Extension, ExtensionFile, HiddenInput, Message, ParseContext, Plugin, ProgressBlocks,
+    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Services, TitleStep,
@@ -173,17 +174,11 @@ impl Plugin for Omp {
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec![format!("--vendetta-name={name}")]
     }
-    /// The models the last omp session started could run, as its extension
-    /// wrote them (`omp-models.json` in Vendetta's state directory).
-    /// Nothing newer is added from the login's own list: omp keeps its cache
-    /// for a day and won't start on a model that is not in it. Nor is
-    /// `omp models` run to renew that cache: offline it leaves only omp's
-    /// bundled models there, and exits well.
     fn models(
         &self,
-        _request: &vendetta_harness::wire::ModelsRequest,
+        request: &vendetta_harness::wire::ModelsRequest,
     ) -> Vec<vendetta_harness::wire::OfferedModel> {
-        offered_models(&vendetta_protocol_rt::state_directory().join("omp-models.json"))
+        models::offered(request)
     }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
@@ -324,6 +319,60 @@ impl Plugin for Omp {
     fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
         (&value["message"]["content"], "text")
     }
+    fn hidden_input(&self, value: &Value) -> Option<HiddenInput> {
+        let message = &value["message"];
+        if value["type"] == "message" {
+            return (message["role"] == "assistant" && message["stopReason"] == "aborted")
+                .then_some(HiddenInput::Interrupt);
+        }
+        if value["type"] != "custom_message" {
+            return None;
+        }
+        match value["customType"].as_str()? {
+            "skill-prompt" => Some(HiddenInput::Owner),
+            // A `session_stop` handler's block: the turn goes on.
+            "session-stop-continuation" => None,
+            "async-result" => {
+                let jobs = value["details"]["jobs"].as_array().into_iter().flatten();
+                let ids = jobs.map(|job| job["jobId"].as_str().unwrap_or_default().to_owned());
+                Some(HiddenInput::FollowUp(ids.collect()))
+            }
+            _ => Some(HiddenInput::Wake),
+        }
+    }
+
+    /// Any message but the context omp puts beside a prompt, so an extension's too.
+    fn goes_on(&self, value: &Value) -> bool {
+        const CONTEXT: [&str; 10] = [
+            "attachment",
+            "context",
+            "notice",
+            "prelude",
+            "reference",
+            "reminder",
+            "background-tan-dispatch",
+            "interrupted-thinking",
+            "irc:autoreply",
+            "irc:relay",
+        ];
+        value["type"] == "custom_message"
+            && value["customType"]
+                .as_str()
+                .is_some_and(|kind| !CONTEXT.iter().any(|word| kind.contains(word)))
+    }
+
+    fn jobs(&self, value: &Value) -> Vec<String> {
+        let job = &value["message"]["details"]["async"]["jobId"];
+        job.as_str().map(str::to_owned).into_iter().collect()
+    }
+
+    fn is_error(&self, value: &Value) -> bool {
+        let message = &value["message"];
+        value["type"] == "message"
+            && message["role"] == "assistant"
+            && message["stopReason"] == "error"
+    }
+
     fn is_user_input(&self, value: &Value) -> bool {
         records::user(value)
     }
@@ -332,6 +381,9 @@ impl Plugin for Omp {
     }
     fn is_final_record(&self, value: &Value) -> bool {
         records::is_final(value)
+    }
+    fn is_exit(&self, value: &Value) -> bool {
+        value["type"] == "custom" && value["customType"] == "session_exit"
     }
     fn checks_links(&self) -> bool {
         true
@@ -578,152 +630,3 @@ pub struct Settings {}
 
 #[cfg(test)]
 mod tests;
-
-/// The models the lists written by the extension offer (`omp-models.json`, by
-/// login and source): at most 512, each a `provider/id` on one line, tagged
-/// with its login, and with its source when only one source lists it; each
-/// login's defaults first, so a start on it runs its default
-/// (`agents::harnesses::login_model`). Anything else, or a file past 4 MiB,
-/// offers none.
-fn offered_models(path: &Path) -> Vec<vendetta_harness::wire::OfferedModel> {
-    use std::collections::BTreeMap;
-    use std::io::Read;
-    use vendetta_protocol::LoginProvider;
-    use vendetta_protocol::rpc::ui::LoginSource;
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        #[serde(default)]
-        default: Option<String>,
-        models: Vec<Model>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Model {
-        id: String,
-        name: String,
-    }
-    const LIMIT: u64 = 4 << 20;
-    let mut text = String::new();
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
-    if file.take(LIMIT).read_to_string(&mut text).is_err() || text.len() as u64 >= LIMIT {
-        return Vec::new();
-    }
-    let Ok(lists) = serde_json::from_str::<BTreeMap<String, BTreeMap<String, Listed>>>(&text)
-    else {
-        return Vec::new();
-    };
-    let one_line =
-        |text: &str| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control);
-    let valid = |model: &Model| {
-        one_line(&model.id)
-            && one_line(&model.name)
-            && model.id.contains('/')
-            && !model.id.starts_with('-')
-            && !model.id.chars().any(char::is_whitespace)
-    };
-    let mut offered = Vec::new();
-    for login in LoginProvider::ALL {
-        let Some(sources) = lists.get(login.name()) else {
-            continue;
-        };
-        let sources: Vec<(LoginSource, &Listed)> = [
-            ("own", LoginSource::Own),
-            ("coordinator", LoginSource::Coordinator),
-        ]
-        .into_iter()
-        .filter_map(|(name, source)| Some((source, sources.get(name)?)))
-        .collect();
-        // Each model once: its name as the first source lists it, its
-        // source when that is the only one; defaults first.
-        let mut models: Vec<(String, String, Vec<LoginSource>)> = Vec::new();
-        let mut defaults = Vec::new();
-        for (source, listed) in &sources {
-            for model in listed.models.iter().filter(|model| valid(model)) {
-                match models.iter_mut().find(|(id, ..)| *id == model.id) {
-                    Some((.., has)) => has.push(*source),
-                    None => models.push((model.id.clone(), model.name.clone(), vec![*source])),
-                }
-            }
-            if let Some(default) = &listed.default
-                && !defaults.contains(default)
-            {
-                defaults.push(default.clone());
-            }
-        }
-        let rank = |id: &str| defaults.iter().position(|default| default == id);
-        models.sort_by_key(|(id, ..)| rank(id).unwrap_or(usize::MAX));
-        offered.extend(models.into_iter().map(|(id, name, has)| {
-            vendetta_harness::wire::OfferedModel {
-                id,
-                name,
-                login: Some(login),
-                source: match has.as_slice() {
-                    [only] => Some(*only),
-                    _ => None,
-                },
-            }
-        }));
-    }
-    offered.truncate(512);
-    offered
-}
-
-#[cfg(test)]
-mod offered_tests {
-    use vendetta_protocol::LoginProvider;
-    use vendetta_protocol::rpc::ui::LoginSource;
-
-    #[test]
-    fn the_extension_lists_are_offered_by_login_bounded() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("omp-models.json");
-        assert!(super::offered_models(&path).is_empty());
-        std::fs::write(
-            &path,
-            r#"{"claude": {
-                  "own": {"default": "anthropic/opus", "models": [
-                    {"id":"anthropic/sonnet","name":"Sonnet"},{"id":"anthropic/opus","name":"Opus"},
-                    {"id":"--model","name":"x"},{"id":"bare","name":"b"},{"id":"a/b c","name":"x"}]},
-                  "coordinator": {"default": "anthropic/opus", "models": [
-                    {"id":"anthropic/opus","name":"Opus"},{"id":"anthropic/haiku","name":"Haiku"}]}},
-                "native": {"own": {"models": [{"id":"openai/gpt","name":"GPT"}]}},
-                "google": {"coordinator": {"models": []}}}"#,
-        )
-        .unwrap();
-        let offered: Vec<_> = super::offered_models(&path)
-            .into_iter()
-            .map(|model| (model.id, model.name, model.login, model.source))
-            .collect();
-        let claude = Some(LoginProvider::Claude);
-        assert_eq!(
-            offered,
-            [
-                ("anthropic/opus".into(), "Opus".into(), claude, None),
-                (
-                    "anthropic/sonnet".into(),
-                    "Sonnet".into(),
-                    claude,
-                    Some(LoginSource::Own)
-                ),
-                (
-                    "anthropic/haiku".into(),
-                    "Haiku".into(),
-                    claude,
-                    Some(LoginSource::Coordinator)
-                ),
-                (
-                    "openai/gpt".into(),
-                    "GPT".into(),
-                    Some(LoginProvider::Native),
-                    Some(LoginSource::Own)
-                ),
-            ]
-        );
-        // The list one session wrote before logins: none, until omp writes again.
-        std::fs::write(&path, r#"[{"id":"anthropic/claude-x","name":"Claude X"}]"#).unwrap();
-        assert!(super::offered_models(&path).is_empty());
-        std::fs::write(&path, "not json").unwrap();
-        assert!(super::offered_models(&path).is_empty());
-    }
-}

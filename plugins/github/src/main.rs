@@ -1,10 +1,11 @@
 //! Each person's own GitHub, as a provider (docs/protocol.md, "Providers"):
-//! its Connections page and New project source are plugin UI
-//! (docs/dev/plugin-ui.md). It connects with GitHub's device flow, keeps the token in this person's
-//! state folder (`github/account.json`, 0600) and memory alone, lists their
-//! repositories for New project, and serves the host's git from that token on
-//! a socket in each of the person's folders the worker names, as the admin's
-//! git proxy does: never inside a container, never to anyone else.
+//! what `vendetta providers` shows of it is plugin UI
+//! (docs/dev/plugin-ui-providers.md). It connects with GitHub's device flow,
+//! keeps the token in this person's state folder (`github/account.json`, 0600)
+//! and memory alone, lists their repositories for `vendetta providers items`,
+//! and serves the host's git from that token on a socket in each of the
+//! person's folders the worker names, as the admin's git proxy does: never
+//! inside a container, never to anyone else.
 mod api;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -188,7 +189,7 @@ impl Shared {
         provider
     }
 
-    /// The Connections page's `provider` node: status, and a code while
+    /// The `provider` node: status, and a code while
     /// connecting.
     fn node(&self) -> Value {
         let mut node = json!({
@@ -242,8 +243,8 @@ impl Shared {
         node
     }
 
-    /// The contributions: the Connections entry, and while connected the
-    /// New project source.
+    /// The contributions: the `connections` entry, and while connected the
+    /// `new_project` source.
     fn contributions(&self) -> Value {
         let mut contributions = vec![json!({
             "id": ID, "slot": "connections", "label": "GitHub",
@@ -258,7 +259,7 @@ impl Shared {
         Value::Array(contributions)
     }
 
-    /// The Connections page.
+    /// The `connections` entry's page.
     fn page(&self) -> Value {
         json!({"page": ID, "title": "GitHub", "root": "provider",
             "nodes": {"provider": self.node()}})
@@ -324,7 +325,7 @@ impl Credential for OwnLogin {
     }
 
     fn unavailable(&self, _host: &str) -> String {
-        "Vendetta: GitHub is not connected; connect it in Settings → Connections, or run vendetta providers connect github".into()
+        "Vendetta: GitHub is not connected; run vendetta providers connect github".into()
     }
 }
 

@@ -1,6 +1,7 @@
 //! Managers and their teams, mutes, and kept and ephemeral conversations.
 
 use super::*;
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{TeamUpdate, Told};
 use vendetta_protocol::rpc::teams::{
     AgentOrder, AssignAgents, Choices, DeleteAgent, EphemeralAgents, GetAgentOrder, GetPins,
@@ -43,11 +44,13 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         vendetta_protocol::text_ok(&told.text, 64 * 1024),
         "A team update is 1 to 64 KiB of text"
     );
+    let own = Own::named(&told.name)
+        .with_context(|| format!("Not a prompt of the worker's: {}", told.name))?;
     let refused = control.tell(
         &told.manager,
         &told.text,
         told.update,
-        &told.name,
+        own,
         told.request.as_deref(),
         &[],
     );

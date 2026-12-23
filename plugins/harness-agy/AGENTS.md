@@ -58,5 +58,5 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Validation
 
-`cargo nextest run -p vendetta-harness-agy`. Integration tests (`tests/agy_live.py`, real
-`agy`) run at Deploy, not in the gate: run them by hand after a change.
+`cargo nextest run -p vendetta-harness-agy`. Run `tests/agy_live.py` (real
+`agy`) by hand after a change.

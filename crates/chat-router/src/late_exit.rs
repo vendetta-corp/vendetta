@@ -68,16 +68,7 @@ impl Router {
                 &format!("The agent is still stopping. {why}"),
             );
         }
-        if !self.hold_input(update, &key, &process, "16 messages already wait for the agent to exit. This one was not sent or held; send it again once this chat says that it exited.")? {
-            return Ok(());
-        }
-        if !self.show_waiting(update)? {
-            self.notice(
-                &update.destination,
-                "Held: it goes to the agent once it has exited and its conversation is restored.",
-            )?;
-        }
-        Ok(())
+        self.hold_for_exit(update, &key, &process)
     }
 
     /// Finishes each stop and deletion whose exact process has exited since.
@@ -93,7 +84,7 @@ impl Router {
             let listed = agents
                 .iter()
                 .any(|agent| agent.process_key == topic.process_key);
-            if listed || topic.deleted {
+            if listed || topic.deleted || self.elsewhere(index) {
                 continue;
             }
             let recorded_run = match self.exited(index) {
@@ -107,7 +98,7 @@ impl Router {
             self.active()?;
             let key = self.state.topics[index].conversation_key.clone();
             // The stop held back the deletion asked for elsewhere: look again.
-            if self.local_deletions.contains(&key) {
+            if self.deletion_asked(index) {
                 self.deletions_settled(false);
             }
             // Resumed elsewhere meanwhile: nothing here may touch the new run.
@@ -143,7 +134,7 @@ impl Router {
         });
         let exited = match recorded {
             Some(entry) => entry["exited"] == true,
-            None => self.control.process_gone(&process).0,
+            None => self.control.process_gone(&process).gone,
         };
         Ok(exited.then(|| reset::runs_again(entries, &key, &process)))
     }
@@ -214,8 +205,7 @@ impl Router {
     /// that is tried again at the next look, and what fails after is said.
     fn finish_deletion(&mut self, index: usize, sequence: i64, runs: bool) -> Result<()> {
         // Deleted from elsewhere meanwhile: that request takes the topic.
-        let key = &self.state.topics[index].conversation_key;
-        if self.local_deletions.contains(key) {
+        if self.deletion_asked(index) {
             self.state.topics[index].pending = None;
             return self.save();
         }

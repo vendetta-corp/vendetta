@@ -100,7 +100,6 @@ pub enum BindingStatus {
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedBindings {
     pub per_binding: Vec<BindingStatus>,
-    pub conflicted_chats: HashSet<i64>,
     pub conflicted_keys: HashSet<String>,
 }
 
@@ -405,7 +404,6 @@ pub fn resolve_all_bindings(
 
     ResolvedBindings {
         per_binding,
-        conflicted_chats,
         conflicted_keys,
     }
 }
@@ -702,7 +700,6 @@ mod tests {
         let mut c2 = binding(None, Some("^frontend$"), None);
         c2.chat_id = -1001;
         let resolved = resolve_all_bindings(&[&c1, &c2], &agents, &[]);
-        assert!(resolved.conflicted_chats.contains(&-1001));
         assert!(resolved.conflicted_keys.contains("k1"));
         assert!(resolved.conflicted_keys.contains("k2"));
         assert!(matches!(

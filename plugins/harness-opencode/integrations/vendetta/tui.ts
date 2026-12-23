@@ -360,7 +360,7 @@ function setup(context: Plugin.Context) {
    * still being typed would go on in the session shown instead. Its prompt can be stashed only while
    * it holds some. */
   function unsent() {
-    if (context.keymap.commands().some(({ id }) => id === "prompt.stash")) throw rejection("unsent_text");
+    if (context.keymap.commands().some(({ id }) => id === "prompt.stash")) throw rejection("terminal_draft");
   }
 
   /** The model the start screen shows. */

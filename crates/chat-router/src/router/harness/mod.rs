@@ -267,10 +267,14 @@ pub struct Harness {
     pub history_answers: Option<usize>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// How `process_gone` says each process was ended, by its key.
+    pub ended: HashMap<String, &'static str>,
     /// Linked to a coordinator, as `coordinator_status` answers.
     pub linked: bool,
     /// This endpoint's worker id in its fleet, as `coordinator_status` answers.
     pub fleet_id: Option<String>,
+    /// `coordinator_status` fails.
+    pub fail_fleet: bool,
     /// `list_workers`' answer, where the coordinator answers it; refused if none.
     pub workers: Option<Value>,
     pub documents: HashMap<String, Vec<u8>>,
@@ -366,6 +370,10 @@ pub struct Harness {
     pub unread_dialog: Option<Value>,
     /// The agents, by id, `read_agent` fails for whatever it is asked.
     pub failing_reads: Vec<String>,
+    /// Why the terminal takes no message though no dialog is open there.
+    pub terminal_held: Option<String>,
+    /// Messages reach the agent past its terminal: a background server has them.
+    pub past_terminal: bool,
     /// The dialog `read_agent_dialog` answers with.
     pub dialog: Option<Value>,
     /// `read_agent_dialog` fails.
@@ -375,6 +383,8 @@ pub struct Harness {
     pub closes_once_asked: bool,
     /// `answer_agent_dialog`'s receipt; else answered for the open dialog.
     pub dialog_receipt: Option<Value>,
+    /// The dialog the agent opens once the open one is answered.
+    pub next_dialog: Option<Value>,
     /// A dialog the bridge finds holding the terminal as the next message
     /// is sent: that message is refused `terminal_prompt`, the agent reads
     /// `input`, and this is open.

@@ -548,8 +548,7 @@ fn unfinished(name: &str) -> Result<()> {
 /// Finishes each create a restart cut off, once, as its own job; a create
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
-    let config = vendetta_base::config::running().map(ToOwned::to_owned);
-    for name in crate::people::sandboxes::container::cut_off(config) {
+    for name in crate::people::sandboxes::container::cut_off() {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
             continue;
@@ -610,6 +609,19 @@ fn create_job(
     create_job_for(source, make_git, remote, placement, SLOW)
 }
 
+/// `sandbox project add`'s arguments for `source`, the project named `name`,
+/// and what it reads from its stdin: a clone's URL, which may have a login.
+fn source_arguments(source: &Source, name: &str) -> (Vec<OsString>, Option<String>) {
+    match source {
+        Source::Existing(folder) => (vec!["--existing".into(), folder.into()], None),
+        Source::New(name) => (vec!["--new".into(), "--".into(), name.into()], None),
+        Source::Clone { url, .. } => (
+            vec!["--clone=-".into(), "--".into(), name.into()],
+            Some(url.clone()),
+        ),
+    }
+}
+
 fn create_job_for(
     source: Source,
     make_git: bool,
@@ -634,22 +646,8 @@ fn create_job_for(
         disk,
     } = placement;
     let mut argv: Vec<OsString> = jobs::vendetta(&["sandbox", "project", "add"]);
-    match &source {
-        Source::Existing(folder) => {
-            argv.push("--existing".into());
-            argv.push(folder.into());
-        }
-        Source::New(name) => {
-            argv.push("--new".into());
-            argv.push("--".into());
-            argv.push(name.into());
-        }
-        Source::Clone { url, .. } => {
-            argv.push(format!("--clone={url}").into());
-            argv.push("--".into());
-            argv.push(plan.name.clone().into());
-        }
-    }
+    let (from, input) = source_arguments(&source, &plan.name);
+    argv.extend(from);
     let flags: Vec<OsString> = [
         make_git.then(|| "--make-git".to_owned()),
         remote.then(|| "--remote".to_owned()),
@@ -673,7 +671,7 @@ fn create_job_for(
     }
     let job = jobs::begin(Kind::ProjectCreate, None, &plan.name, &CREATE_STEPS)?;
     let name = plan.name.clone();
-    jobs::run(&job.id, argv, limit, move |ok| {
+    jobs::run_reading(&job.id, argv, input, limit, move |ok| {
         publish(Event::Sandboxes);
         publish(Event::Agents);
         ok.then_some(jobs::JobResult::Made(wire::Made { name }))
@@ -766,7 +764,7 @@ pub(super) fn pair_here() -> Result<Value> {
 }
 
 /// How long an added person's Vendetta has to link before their job ends
-/// without a way to connect; the apps then offer Connect a device.
+/// without a way to connect; `vendetta people connect` then gives one.
 const FIRST_LINK: Duration = Duration::from_secs(60);
 
 /// Whether a new person's Vendetta links in time.
@@ -917,6 +915,11 @@ mod tests {
                 name: Some("h".into())
             }
         );
+        // A clone's URL is read from stdin, never an argument.
+        let url = "https://me:pw@h.dev/r";
+        let (arguments, input) = source_arguments(&from(json!({ "clone": url })).unwrap(), "r");
+        assert_eq!(arguments, ["--clone=-", "--", "r"]);
+        assert_eq!(input.as_deref(), Some(url));
         assert!(from(json!({"shell": "rm -rf"})).is_err());
         assert!(from(json!({})).is_err());
     }

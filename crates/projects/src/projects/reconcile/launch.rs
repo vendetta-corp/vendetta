@@ -21,6 +21,7 @@ use std::{
 };
 use vendetta_agents::agents::bindings::{self, Declared};
 use vendetta_protocol::InputBlockReason;
+use vendetta_protocol::prompt_lines::Own;
 
 impl Reconciler {
     /// Starts one declared agent: fresh, or its conversation resumed.
@@ -248,7 +249,7 @@ impl Reconciler {
                 match await_agent(control, &receipt, &spec.provider, true, claim, heartbeat) {
                     Ok(ready) => {
                         heartbeat.beat();
-                        let sent = control.send_as_worker(&ready.id, brief, "Project brief");
+                        let sent = control.send_as_worker(&ready.id, brief, Own::ProjectBrief);
                         heartbeat.beat();
                         if moved(&sent) && attempt + 1 < BRIEF_TRIES {
                             continue;
@@ -373,7 +374,7 @@ impl Reconciler {
                 ) {
                     Ok(ready) => {
                         heartbeat.beat();
-                        let sent = control.send_as_worker(&ready.id, brief, "Project brief");
+                        let sent = control.send_as_worker(&ready.id, brief, Own::ProjectBrief);
                         heartbeat.beat();
                         if moved(&sent) && attempt + 1 < BRIEF_TRIES {
                             continue;
@@ -458,7 +459,7 @@ impl Reconciler {
                 ) {
                     Ok(ready) => {
                         heartbeat.beat();
-                        let sent = control.send_as_worker(&ready.id, brief, "Project brief");
+                        let sent = control.send_as_worker(&ready.id, brief, Own::ProjectBrief);
                         heartbeat.beat();
                         if moved(&sent) && attempt + 1 < BRIEF_TRIES {
                             continue;

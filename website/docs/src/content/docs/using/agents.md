@@ -135,14 +135,14 @@ Claude's startup message says whether it is on.
 - `models` replaces the models offered at creation and in a chat's model switch. Unset,
   Claude offers the newest model of each family on the login its agents start on (this
   host's own, as its `/model` picker lists them, or the coordinator's), Codex what its
-  `/model` lists, omp the models its last session started could run, and OpenCode none.
-  Claude's and Codex's lists are renewed when something asks for them and they are an hour
-  old, without using a model: that ask gets the list as it was, and one after the renewal
-  the new list. The chooser asks every few seconds. The iPhone app and the web client ask
-  each time you open a new chat, and again when they reconnect, so after a quiet spell a new
-  model may show only the second time. Codex's list waits while its login is within an hour
-  of its expiry, until Codex refreshes it. Offline, the last lists stay. Any model may be
-  typed.
+  `/model` lists, omp the models it can run on its logins, and OpenCode none.
+  Claude's, Codex's and omp's lists are renewed when something asks for them and they are an
+  hour old, without using a model: that ask gets the list as it was, and one after the renewal
+  the new list. omp's renewal also runs the `!command`s its `models.yml` takes keys from. The
+  chooser asks every few seconds. The iPhone app and the web client ask each time you open a
+  new chat, and again when they reconnect, so after a quiet spell a new model may show only
+  the second time. Codex's list waits while its login is within an hour of its expiry, until
+  Codex refreshes it. Offline, the last lists stay. Any model may be typed.
 - OpenCode's model is `provider/model`, or `provider/model#variant` in OpenCode 2, whose
   terminal takes none when it starts: Vendetta's plugin starts its first conversation on it,
   `/new` starts one on OpenCode's own pick, and a resumed one keeps the model it had.

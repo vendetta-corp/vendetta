@@ -15,12 +15,15 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 - Three image families from one Dockerfile: `sandbox` (containers), `guest` (VM sandboxes), `host`, each with its own tags and registry suffix. Adding `guest`/`host` binaries must not change the sandbox image's files or tags.
 - Image currency is the install's, not the running worker's: a pulled image is judged by the installed `vendetta`'s sources, a person's build by the installed file's hash.
 - Where this host's home is the image's (`/home/agent`), clone and inbox land in the state volume; `make_mount_points` creates them as the image's user first, since the runtime would make them as root.
-- Inside, `refuse_clone` passes only the sandbox's own clone (`VENDETTA_PROJECT_DIR`, resolved, no `..`) under its state's `sandboxes`.
 
 ## SSH hosts
 
-- Nothing of this host is mounted. Before each container is made, its volumes are chowned back to the image's user in a throwaway root run.
-- The image is copied by `save`/`load`; `layers.rs` empties layers the host already holds in the passing tar stream. A host refusing that stream gets the whole image.
+- `clone.rs` alone makes a clone that is not mounted; its scripts look for `.git` themselves.
+- What deleting a clone or a project's folder loses is `clone.rs`'s `READ`, said by `cli::Left`, for every caller. It asks each repository which commits nothing else has, never kind by kind; a failed read is said so, never "none".
+- Whatever deletes a clone goes through `cli::Purge`, which reads it again once its sandbox stopped.
+- What is sent in goes through `ssh_hosts::send`: a command inside takes a lost connection for its input's end, so it is told the length first.
+- Before each container is made, its volumes are chowned back to the image's user in a throwaway root run.
+- The image is copied by `save`/`load`; `layers.rs` empties the layers the host holds.
 - Read-only folders are copied in when their fingerprint changes; branches move as bundles. Sockets never cross: the link carries them.
 - An SSH runtime is slow while making a sandbox: on a status timeout a sandbox whose link answers stays running, others keep their last state while one is recreated; only then is one `unavailable`.
 
@@ -35,10 +38,9 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 
 ## Updates
 
-- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when it waited for CI's image (`NOT_PUBLISHED`).
+- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when this install's image could not be pulled (`NOT_PUBLISHED`).
 - Stopped sandboxes are recreated at once; running ones one at a time once none of their agents is mid-turn, open conversations resumed after (`vendetta agent resume` inside, reading the sandbox's own history). Then unused images go, here and on SSH hosts.
 - An agent with no transcript yet is not history: name it as not restored. Declared agents resume too; the reconciler starts nothing of a file the host does not trust.
-- A recreate writes `.updating` (pid and start time); while that process lives the sandbox reads `updating` and refuses writes and starts.
 
 ## Link
 

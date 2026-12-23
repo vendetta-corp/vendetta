@@ -25,7 +25,7 @@ pub fn with_photo_file(prompt: &str, path: &Path) -> String {
     format!(
         "{prompt}{}{PHOTO_FILE_LEAD}{}\nRead it with your image/file tool. The file expires after 24 hours; native provider permissions still apply.",
         if prompt.is_empty() { "" } else { "\n\n" },
-        serde_json::to_string(&path.to_string_lossy()).unwrap_or_default()
+        crate::prompt_lines::quoted_json(&path.to_string_lossy())
     )
 }
 

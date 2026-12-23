@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::app_wire::{CueEdit, Mark, MarkRect, MarkStroke, SubtitleRole};
+use vendetta_app_wire::{quoted_json as json, single_line};
 use vendetta_media::subtitles::Cue;
 
 pub const MAX_MARKS: usize = 20;
@@ -15,7 +16,7 @@ pub(crate) const MAX_NOTE: usize = 1000;
 const MAX_POINTS: usize = 64;
 const MAX_STROKE_WIDTH: f64 = 0.25;
 /// What the block begins with, after the owner's text and a blank line.
-pub(crate) const START: &str = "Vendetta marks: ";
+pub(crate) const START: &str = vendetta_app_wire::MARKS_START;
 const EPSILON: f64 = 1e-6;
 
 /// What the header says when the owner's message above the block was spoken.
@@ -445,12 +446,6 @@ pub fn order(marks: &[Mark]) -> Vec<String> {
     ids
 }
 
-fn single_line(text: &str) -> String {
-    text.chars()
-        .map(|ch| if ch.is_control() { '?' } else { ch })
-        .collect()
-}
-
 /// `m:ss.mmm`, or `h:mm:ss.mmm` from an hour.
 pub(crate) fn clock(ms: u32) -> String {
     let (hours, rest) = (ms / 3_600_000, ms % 3_600_000);
@@ -613,18 +608,10 @@ pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voi
             }
             let spoken = voice.notes.get(&mark.number);
             if !mark.note.is_empty() || spoken.is_none() {
-                let _ = write!(
-                    out,
-                    ". Note: {}",
-                    serde_json::to_string(&mark.note).unwrap_or_default()
-                );
+                let _ = write!(out, ". Note: {}", json(&mark.note));
             }
             if let Some(spoken) = spoken {
-                let _ = write!(
-                    out,
-                    ". Spoken note: {}",
-                    serde_json::to_string(spoken).unwrap_or_default()
-                );
+                let _ = write!(out, ". Spoken note: {}", json(spoken));
             }
             if let Some(stroke) = &mark.stroke {
                 let _ = write!(out, "\n  Highlight path (width {:.4}):", stroke.width);
@@ -635,10 +622,6 @@ pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voi
         }
     }
     out
-}
-
-fn json(text: &str) -> String {
-    serde_json::to_string(text).unwrap_or_default()
 }
 
 /// A cue mark's lines: what to do to which cue of which track, the notes,

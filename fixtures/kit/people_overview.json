@@ -468,7 +468,7 @@
      "steps": [
       {
        "label": "Define the service in Tailscale",
-       "detail": "Opens the admin console with the name filled in",
+       "detail": "The name is filled in",
        "url": "https://login.tailscale.com/admin/services/new?name=vendetta-boris"
       },
       {
@@ -477,11 +477,11 @@
       },
       {
        "label": "Or approve every name at once",
-       "detail": "Copies a policy snippet",
+       "detail": "Add this to the tailnet policy",
        "copy": "{\n  \"autoApprovers\": {\"services\": {\"svc:vendetta-boris\": [\"tag:vendetta\"]}}\n}"
       }
      ],
-     "note": "Boris can use host.example.ts.net:8745 until then; Connect a device shows it."
+     "note": "Boris can use host.example.ts.net:8745 until then."
     },
     "account": null,
     "line": "Claude · Git · Voice · 1 more · 1 project",

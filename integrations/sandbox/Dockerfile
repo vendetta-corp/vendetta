@@ -8,7 +8,7 @@
 #   contexts (`--build-context binaries=CONTEXT`), which take those stages' place:
 #   no layer of their own, so no cached one is reused.
 # - CI (.github/workflows/sandbox-image.yml) builds them from the commit
-#   (REVISION=<commit>, SOURCES=<sources.sh's hash>) and publishes the image as :latest.
+#   (REVISION=<commit>, SOURCES=<sources.sh's hash>) and publishes the image, tagged with that hash.
 # Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
 # Only the stages a build uses are built (BuildKit, Buildah).
 # `--target guest` and `--target host` build the VM images (docs/dev/plans/vms.md); their

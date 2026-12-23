@@ -343,18 +343,40 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
-                Ok(json!({"entries":harness.history}))
+                // In a fleet a worker finds only the conversation asked for, by
+                // the key it has here: its own plainly, another's wrapped.
+                let mut entries = harness.history.clone();
+                if harness.fleet_id.is_some()
+                    && let Some(key) = args["conversation_key"].as_str()
+                {
+                    entries.retain(|entry| entry["conversation_key"] == key);
+                }
+                Ok(json!({"entries":entries}))
             }
             "list_workers" => harness
                 .workers
                 .clone()
                 .context("Unknown method list_workers: this is a worker"),
-            "coordinator_status" => Ok(json!({
-                "state": if harness.linked { "linked" } else { "unreachable" },
-                "worker_id": harness.fleet_id,
-            })),
+            "coordinator_status" => {
+                ensure!(!harness.fail_fleet, "The worker is busy");
+                Ok(json!({
+                    "state": if harness.linked { "linked" } else { "unreachable" },
+                    "worker_id": harness.fleet_id,
+                }))
+            }
             "process_gone" => {
-                Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
+                // Another fleet worker's process is that worker's to judge.
+                let key = args["process_key"].as_str().unwrap_or_default();
+                let elsewhere = vendetta_protocol::worker_identity(key)
+                    .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
+                let mut gone = json!({
+                    "gone": harness.gone.0 && !elsewhere,
+                    "project_removed": harness.gone.1 && !elsewhere,
+                });
+                if let Some(ended) = harness.ended.get(key) {
+                    gone["ended"] = json!(ended);
+                }
+                Ok(gone)
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");
@@ -435,10 +457,11 @@ pub fn open_with(
                 if args["check_input"] == true {
                     // A dialog open in the terminal holds input, as the worker reads it.
                     // A harness that takes messages natively needs no screen.
-                    let screen = !harness.agents.iter().any(|agent| {
-                        agent["id"] == args["id"]
-                            && matches!(agent["provider"].as_str(), Some("omp" | "opencode"))
-                    });
+                    let screen = !harness.past_terminal
+                        && !harness.agents.iter().any(|agent| {
+                            agent["id"] == args["id"]
+                                && matches!(agent["provider"].as_str(), Some("omp" | "opencode"))
+                        });
                     let block = harness
                         .readiness_block
                         .clone()
@@ -508,7 +531,8 @@ pub fn open_with(
             "read_agent_dialog" if harness.unread(&args) => {
                 Ok(json!({"id":args["id"],"dialog":harness.unread_dialog.clone(),"unread":true}))
             }
-            "read_agent_dialog" => Ok(json!({"id":args["id"],"dialog":harness.dialog.clone()})),
+            "read_agent_dialog" => Ok(json!({"id":args["id"],"dialog":harness.dialog.clone(),
+                "held":harness.dialog.is_none().then(|| harness.terminal_held.clone())})),
             "answer_agent_dialog" => {
                 if let Some(receipt) = &harness.dialog_receipt {
                     return Ok(receipt.clone());
@@ -521,9 +545,10 @@ pub fn open_with(
                 {
                     return Ok(json!({"id":id,"answered":false,"rejected":true,"reason":"closed"}));
                 }
-                harness.dialog = None;
+                harness.dialog = harness.next_dialog.take();
+                let asks = harness.dialog.is_some();
                 for agent in &mut harness.agents {
-                    if agent["id"] == id {
+                    if agent["id"] == id && !asks {
                         agent["state"] = json!("running");
                     }
                 }
@@ -604,6 +629,11 @@ pub fn open_with(
                     }
                 }
                 ensure!(!harness.fail_input, "paste receipt lost");
+                if let Some(reason) = &harness.terminal_held {
+                    return Ok(
+                        json!({"id":args["id"],"submitted":false,"rejected":true,"reason":reason}),
+                    );
+                }
                 if let Some(dialog) = harness.dialog_on_input.take() {
                     harness.dialog = Some(dialog);
                     // A Mod tells of it, reading `input`; another's state never knows.
@@ -806,5 +836,6 @@ pub fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
     );
     // Dialogs are drawn at once unless a test says otherwise.
     router.dialog_drawn_wait = std::time::Duration::ZERO;
+    router.uncarded_every = std::time::Duration::ZERO;
     router
 }

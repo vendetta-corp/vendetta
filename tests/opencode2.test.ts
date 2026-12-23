@@ -711,7 +711,7 @@ test("a model no session could be started on is said on screen, and a first mess
 
 test("a message never takes the start screen away from text its owner has not sent", async () => {
   const home = { route: { type: "home" }, sessions: {} };
-  const refused = { ok: false, rejected: true, error: "unsent_text" };
+  const refused = { ok: false, rejected: true, error: "terminal_draft" };
   const at = await terminal(folder("draft"), { ...home, draft: true });
   for (const [op, request] of [["text", { text: "first" }], ["text", { text: "/review it" }],
     ["image", { text: "look", images: [{ mime_type: "image/png", data }] }]] as const)

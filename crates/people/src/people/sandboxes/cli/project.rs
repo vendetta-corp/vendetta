@@ -19,7 +19,7 @@ pub enum ProjectCommand {
         /// An empty repository in ~/projects/NAME.
         #[arg(long)]
         new: bool,
-        /// Clone URL into ~/projects/NAME.
+        /// Clone URL into ~/projects/NAME; "-" reads the URL from stdin.
         #[arg(long, value_name = "URL")]
         clone: Option<String>,
         /// With --existing, make a folder that is not a git repository one first:
@@ -136,6 +136,25 @@ pub(super) fn set_size(
     Ok(())
 }
 
+/// `--clone`'s URL: `given`, or for `-` the line `input` holds.
+pub(in crate::people::sandboxes) fn clone_url(
+    given: &str,
+    input: impl std::io::BufRead,
+) -> Result<String> {
+    use std::io::BufRead;
+    if given != "-" {
+        return Ok(given.to_owned());
+    }
+    let mut line = String::new();
+    input
+        .take(4096)
+        .read_line(&mut line)
+        .context("Reading the URL from stdin")?;
+    let url = line.trim();
+    ensure!(!url.is_empty(), "--clone - reads the URL from stdin");
+    Ok(url.to_owned())
+}
+
 pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
     use super::super::container::{self, Source};
     match command {
@@ -159,7 +178,7 @@ pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Resul
                     Source::New(name.clone().context("--new needs the project's name")?)
                 }
                 (_, _, Some(url)) => Source::Clone {
-                    url,
+                    url: clone_url(&url, std::io::stdin().lock())?,
                     name: name.clone(),
                 },
                 _ => bail!("Say where the project comes from: --existing, --new, or --clone"),
@@ -277,7 +296,7 @@ pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Resul
             let context = Sandboxes::load(config)?;
             use vendetta_protocol::rpc::people as wire;
             let sandboxes = wire::SandboxList {
-                sandboxes: status_entries(&context, None)?
+                sandboxes: status_entries(&context, None, false)?
                     .into_iter()
                     .map(|entry| wire::SandboxEntry {
                         name: entry["name"].as_str().unwrap_or_default().to_owned(),

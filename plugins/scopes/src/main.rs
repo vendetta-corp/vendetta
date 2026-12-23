@@ -16,7 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_plugin_rt::plugin_table;
+use vendetta_plugin_rt::checked_table;
 use vendetta_protocol::{AgentLifecycle, Event, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat, process};
 
@@ -473,10 +473,12 @@ fn run() -> Result<()> {
         "Each agent in its own systemd user scope with limits; started by the notification worker",
     );
     vendetta_protocol_rt::supervise()?;
-    let settings = plugin_table::<Settings>(explicit.as_deref(), "scopes")?
+    let memory = total_memory();
+    let check = |settings: &Settings| settings.limits(memory).map(drop);
+    let limits = checked_table(explicit.as_deref(), "scopes", check)?
         .settings
-        .unwrap_or_default();
-    let limits = settings.limits(total_memory())?;
+        .unwrap_or_default()
+        .limits(memory)?;
     let client = Client::from_env("scopes")?;
     let heartbeat = Heartbeat::new("agent scopes", Duration::from_secs(120));
     if !available() {

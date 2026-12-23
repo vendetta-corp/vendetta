@@ -898,8 +898,8 @@ listen = "{relay_socket}"
                                  check=False).returncode != 0
                      and 'vendetta' not in run([*inside, 'cat', f'{tools}/shared/.mcp.json'], check=False).stdout,
                      'an unpicked skill and the gateway stayed', timeout=60, every=2)
-                # The change moved the folder's revision, which the host reports over the link.
-                assert folder_revision() != before, 'the revision stayed with the folder changed'
+                # The change moves the folder's revision last, which the host reports over the link.
+                wait(lambda: folder_revision() != before, 'the revision stayed with the folder changed')
                 # Unpicking the skill changes the folder's skills and gateway: the sandbox's Claude plugin
                 # reloads again, a session's reload kept for the new content (the sessions of this run
                 # come and go, so which chat is noted is not asserted). Wait on the `notes` event that
@@ -950,7 +950,9 @@ listen = "{relay_socket}"
             run(['git', 'clone', '-q', str(repo), str(second)], env=quiet)
             run(['git', '-C', str(second), 'push', '-q', str(bare), 'HEAD:refs/heads/main'], env=quiet)
             origin = f'https://{git_proxy.HOST}/owner/gitdemo.git'
-            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', origin], env=quiet)
+            # Written with user info, which stays in the repository here.
+            written = origin.replace('https://', 'https://owner:SYNTHETIC-remote-password@')
+            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', written], env=quiet)
             owned_worker.sandbox_projects(env, {name: repo, 'gitdemo': second})
             git_container = prefix + 'gitdemo'
             try:
@@ -1170,7 +1172,7 @@ listen = "{relay_socket}"
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
              'commit', '-q', '--allow-empty', '-m', 'unfetched'], check=False)
         refused = run([*cli, 'remove', name, '--purge'], env=env, check=False)
-        assert refused.returncode != 0 and 'Not fetched yet' in refused.stderr, refused.stderr
+        assert refused.returncode != 0 and 'not fetched (' in refused.stderr, refused.stderr
         assert clone.exists()
         run([*cli, 'remove', name, '--purge', '--force'], env=env)
         assert not clone.exists() and f'{container}-claude' not in boxes.volumes(), boxes.volumes()

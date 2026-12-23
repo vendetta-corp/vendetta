@@ -143,7 +143,7 @@ type Options = {
 };
 
 const MAX_BODY = 24 * 1024 * 1024;
-type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable" | "taken" | "unsent_text";
+type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable" | "taken" | "terminal_draft";
 const rejectionKey = Symbol.for("vendetta.interactive.rejection");
 const rejectionHost = globalThis as typeof globalThis & {
   [rejectionKey]?: new (code: RejectionCode) => Error & { readonly code: RejectionCode };

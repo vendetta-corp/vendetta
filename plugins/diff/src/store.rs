@@ -37,6 +37,7 @@ pub struct Repo {
     pub common: PathBuf,
     /// The work tree the change was opened in.
     pub top: PathBuf,
+    /// Its `origin`'s web page; empty for an `origin` with none.
     #[serde(default)]
     pub remote: Option<String>,
     /// The sandbox whose clone it is: its work tree is not read here.

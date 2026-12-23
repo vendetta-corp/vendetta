@@ -255,6 +255,17 @@ fn an_agent_that_ignores_stop_reads_stopping_until_force_stop_ends_it_once() {
         json!({"id": id, "terminated": false, "stopping": true})
     );
     assert!(agent.alive_as_started(), "Stop escalated");
+    // What waits for it, in whichever chat, is told of the Stop.
+    let ended = |agent: &Value| {
+        let key = json!({"process_key": agent["process_key"]});
+        world.call("process_gone", key).unwrap()
+    };
+    let listed = world.listed(&agent).unwrap();
+    assert_eq!(
+        ended(&listed),
+        json!({"gone": false, "project_removed": false, "ended": "stopped"})
+    );
+    assert!(ended(&world.listed(&peer).unwrap()).get("ended").is_none());
     // sh runs its trap once its sleep ends.
     wait("the agent heard the Stop", || signals.exists());
     assert_eq!(std::fs::read_to_string(&signals).unwrap(), "T");
@@ -276,6 +287,10 @@ fn an_agent_that_ignores_stop_reads_stopping_until_force_stop_ends_it_once() {
         json!({"id": id, "killed": true})
     );
     assert!(!agent.alive_as_started());
+    assert_eq!(
+        ended(&listed),
+        json!({"gone": true, "project_removed": false, "ended": "stopped"})
+    );
     assert_eq!(
         world.call("kill_agent", json!({"id": id})).unwrap()["killed"],
         false

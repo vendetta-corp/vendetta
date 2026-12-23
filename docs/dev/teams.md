@@ -47,7 +47,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it. `world::team_create` holds the team change back with `VENDETTA_TEST_JOIN_HOLD_MS`.
+`world::team_create` holds the team change back with `VENDETTA_TEST_JOIN_HOLD_MS`.
 
 ### Managing
 

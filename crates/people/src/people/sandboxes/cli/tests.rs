@@ -58,11 +58,405 @@ fn a_sandboxs_folder_goes_with_the_read_only_skill_copies_in_it() {
     );
 }
 
-/// A person's refresh that leaves a sandbox on an old image fails, so
-/// the admin's people update does; the admin's own only says so.
-/// A container whose process is gone goes in one recreate: a stop that
-/// fails yet leaves it stopped, or a remove the runtime refuses until a
-/// stop settles it.
+/// Two at once would each make again what the other was making.
+#[test]
+fn one_command_at_a_time_holds_a_sandbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let held = |name: &str| {
+        let folder = state.join("sandboxes");
+        vendetta_protocol_rt::lock_state_file(&folder, &format!(".{name}.lock"))
+            .unwrap()
+            .is_none()
+    };
+    let first = Held::take(&state, "demo").unwrap();
+    assert!(held("demo"));
+    // Another sandbox is nobody's yet.
+    drop(Held::take(&state, "other").unwrap());
+    let waiting = {
+        let state = state.clone();
+        std::thread::spawn(move || Held::take(&state, "demo").unwrap())
+    };
+    // It goes with its sandbox: who waited for it holds a new one, at its path.
+    first.forget();
+    let second = waiting.join().unwrap();
+    assert!(held("demo"));
+    drop(second);
+    assert!(!held("demo"));
+}
+
+#[test]
+fn a_clone_here_is_moved_in_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, repo) = (dir.path().join("state"), dir.path().join("demo"));
+    let git = |words: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=o", "-c", "user.email=o@example.com"])
+            .args(words)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{words:?}: {ran:?}");
+    };
+    std::fs::create_dir(&repo).unwrap();
+    git(&["init", "--quiet"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "one"]);
+    let mut settings = Settings::default();
+    settings.projects.insert(
+        "demo".into(),
+        super::super::Project {
+            repo: repo.clone(),
+            ..Default::default()
+        },
+    );
+    let sandbox = Sandbox::new(&settings, "demo", &state).unwrap();
+    // One cut off before: made again, never taken for the clone.
+    let aside = sandbox.directory.join(".clone.part");
+    std::fs::create_dir_all(aside.join(".git")).unwrap();
+    assert!(!sandbox.clone.exists());
+    clone(&sandbox).unwrap();
+    assert!(sandbox.clone.join(".git/HEAD").exists());
+    assert!(!aside.exists());
+    // A clone there already is never made over.
+    std::fs::write(sandbox.clone.join("work"), "").unwrap();
+    clone(&sandbox).unwrap_err();
+    assert!(sandbox.clone.join("work").exists());
+}
+
+/// A repository and a sandbox's clone of it, made in a folder of their own.
+struct Fetching {
+    _root: tempfile::TempDir,
+    repo: PathBuf,
+    clone: PathBuf,
+}
+
+impl Fetching {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let world = Self {
+            repo: root.path().join("repo"),
+            clone: root.path().join("clone"),
+            _root: root,
+        };
+        std::fs::create_dir(&world.repo).unwrap();
+        Self::git(&world.repo, &["init", "--quiet", "--initial-branch=main"]);
+        // Git itself would delete what a fetch keeps.
+        Self::git(&world.repo, &["config", "fetch.prune", "true"]);
+        Self::commit(&world.repo, "one");
+        world.clone_again();
+        world
+    }
+
+    fn git(folder: &Path, words: &[&str]) -> String {
+        let ran = std::process::Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(["-c", "user.name=o", "-c", "user.email=o@example.com"])
+            .args(words)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{words:?}: {ran:?}");
+        String::from_utf8(ran.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(folder: &Path, text: &str) -> String {
+        Self::git(folder, &["commit", "--quiet", "--allow-empty", "-m", text]);
+        Self::git(folder, &["rev-parse", "HEAD"])
+    }
+
+    /// As a purge and a fresh add make it.
+    fn clone_again(&self) {
+        let _ = std::fs::remove_dir_all(&self.clone);
+        let (from, to) = (self.repo.display(), self.clone.display());
+        let words = ["clone", "--quiet", "--no-tags"];
+        Self::git(
+            Path::new("/"),
+            &[&words[..], &[&from.to_string(), &to.to_string()]].concat(),
+        );
+    }
+
+    /// A branch of the clone's with a commit of its own, checked out.
+    fn branch(&self, name: &str) -> String {
+        Self::git(&self.clone, &["checkout", "--quiet", "-B", name, "main"]);
+        Self::commit(&self.clone, name)
+    }
+
+    /// The clone without its branch `name`.
+    fn delete(&self, name: &str) {
+        Self::git(&self.clone, &["checkout", "--quiet", "main"]);
+        Self::git(&self.clone, &["branch", "--quiet", "-D", name]);
+    }
+
+    fn fetch(&self) -> Result<lifecycle::Fetched> {
+        let from = format!("file://{}", self.clone.display());
+        lifecycle::fetch_from(&self.repo, Some(&from))
+    }
+
+    fn kept(&self) -> Vec<String> {
+        self.fetch().unwrap().kept
+    }
+
+    /// The branches fetched, by name.
+    fn fetched(&self) -> Vec<String> {
+        Self::git(
+            &self.repo,
+            &[
+                "for-each-ref",
+                "--format=%(refname:lstrip=3)",
+                "refs/remotes/sandbox/",
+            ],
+        )
+        .lines()
+        .map(str::to_owned)
+        .collect()
+    }
+}
+
+/// One the sandbox deleted: what was fetched of it is nowhere else.
+#[test]
+fn a_fetched_branch_goes_only_while_something_else_has_its_commits() {
+    let world = Fetching::new();
+    let work = world.branch("work");
+    let fetched = world.fetch().unwrap();
+    assert_eq!((fetched.branches, fetched.kept.len()), (2, 0));
+    assert_eq!(
+        fetched.said(),
+        "Fetched 2 branches into refs/remotes/sandbox/"
+    );
+    world.delete("work");
+    let fetched = world.fetch().unwrap();
+    assert_eq!(
+        fetched.said(),
+        "Fetched 1 branch into refs/remotes/sandbox/\n\
+         Kept sandbox/work, which the sandbox no longer has: nothing else has the commits"
+    );
+    assert_eq!(world.fetched(), ["main", "work"]);
+    // A sandbox with no branches at all says nothing else of them.
+    let none = lifecycle::fetch_from(&world.repo, None).unwrap();
+    assert_eq!(
+        (none.branches, &none.kept[..]),
+        (0, &["work".to_owned()][..])
+    );
+    // The owner looking at it is no ref that has them; a branch of theirs is.
+    Fetching::git(&world.repo, &["checkout", "--quiet", "sandbox/work"]);
+    assert_eq!(world.kept(), ["work"]);
+    Fetching::git(&world.repo, &["branch", "mine", &work]);
+    assert!(world.kept().is_empty());
+    assert_eq!(world.fetched(), ["main"]);
+}
+
+#[test]
+fn a_fetched_branch_that_was_rewritten_says_what_it_had() {
+    let world = Fetching::new();
+    let work = world.branch("work");
+    world.fetch().unwrap();
+    // Of two that had them, the one the sandbox no longer has keeps them.
+    Fetching::git(&world.clone, &["branch", "copy"]);
+    world.fetch().unwrap();
+    Fetching::git(&world.clone, &["branch", "--quiet", "-D", "copy"]);
+    Fetching::git(&world.clone, &["reset", "--quiet", "--hard", "main"]);
+    let new = Fetching::commit(&world.clone, "again");
+    let fetched = world.fetch().unwrap();
+    assert_eq!(fetched.kept, ["copy"]);
+    assert!(fetched.rewritten.is_empty());
+    for (reference, at) in [("copy", &new), ("work", &work)] {
+        let reference = format!("refs/remotes/sandbox/{reference}");
+        Fetching::git(&world.repo, &["update-ref", &reference, at]);
+    }
+    let fetched = world.fetch().unwrap();
+    assert_eq!(fetched.rewritten, [("work".to_owned(), work.clone())]);
+    assert_eq!(
+        fetched.said(),
+        format!(
+            "Fetched 2 branches into refs/remotes/sandbox/\n\
+             sandbox/work was rewritten there, and nothing else has the commits it had: \
+             git branch NAME {} keeps them",
+            &work[..12]
+        )
+    );
+    // With them in a branch of the owner's there is nothing to say.
+    Fetching::git(
+        &world.repo,
+        &["update-ref", "refs/remotes/sandbox/work", &work],
+    );
+    Fetching::git(&world.repo, &["branch", "mine", &work]);
+    assert!(world.fetch().unwrap().rewritten.is_empty());
+}
+
+/// A new clone has the owner's branches again, and its agents name theirs as
+/// the last ones did.
+#[test]
+fn what_an_earlier_clone_brought_is_out_of_a_new_ones_way() {
+    let world = Fetching::new();
+    let fix = world.branch("fix/one");
+    let elsewhere = world.branch("elsewhere");
+    Fetching::git(&world.clone, &["checkout", "--quiet", "main"]);
+    let main = Fetching::commit(&world.clone, "work on main");
+    world.fetch().unwrap();
+    Fetching::git(&world.repo, &["branch", "mine", &elsewhere]);
+    // A HEAD on it is no ref that keeps it.
+    Fetching::git(&world.repo, &["checkout", "--quiet", "sandbox/fix/one"]);
+    lifecycle::set_aside(&world.repo).unwrap();
+    assert_eq!(world.fetched(), ["elsewhere"]);
+    Fetching::git(&world.repo, &["checkout", "--quiet", "main"]);
+    let kept = |at: &str| {
+        let kept = format!("refs/remotes/sandbox-kept/{at}");
+        Fetching::git(&world.repo, &["rev-parse", "--verify", &kept])
+    };
+    assert_eq!(kept(&format!("fix/one-{}", &fix[..12])), fix);
+    // Its new names, the old ones again, take nothing from these.
+    world.clone_again();
+    let new = world.branch("fix/one");
+    let fetched = world.fetch().unwrap();
+    assert!(fetched.kept.is_empty() && fetched.rewritten.is_empty());
+    assert_eq!(kept(&format!("fix/one-{}", &fix[..12])), fix);
+    // And once more, with another commit of the same name.
+    lifecycle::set_aside(&world.repo).unwrap();
+    lifecycle::set_aside(&world.repo).unwrap();
+    for (name, commit) in [("fix/one", &fix), ("fix/one", &new), ("main", &main)] {
+        assert_eq!(&kept(&format!("{name}-{}", &commit[..12])), commit);
+    }
+}
+
+/// Each would be the other's reason to go.
+#[test]
+fn two_fetched_branches_of_one_commit_do_not_both_go() {
+    let world = Fetching::new();
+    let work = world.branch("work");
+    Fetching::git(&world.clone, &["branch", "copy", &work]);
+    assert!(world.kept().is_empty());
+    world.clone_again();
+    assert_eq!(world.kept().len(), 1);
+    assert_eq!(world.fetched().len(), 2);
+}
+
+#[test]
+fn a_branch_renamed_in_the_sandbox_is_not_in_its_own_way() {
+    let world = Fetching::new();
+    world.branch("work");
+    assert!(world.kept().is_empty());
+    // Merged on under another name, `work` a folder of git's now.
+    Fetching::git(&world.clone, &["branch", "-m", "work", "work/two"]);
+    Fetching::commit(&world.clone, "more");
+    assert!(world.kept().is_empty());
+    assert_eq!(world.fetched(), ["main", "work/two"]);
+    // One whose commits nothing else has is said, and nothing of either goes.
+    world.delete("work/two");
+    world.branch("work");
+    Fetching::commit(&world.clone, "other");
+    let refused = world.fetch().err().unwrap().to_string();
+    assert!(
+        refused.contains("sandbox/work/two is in the way of the sandbox's branch work"),
+        "{refused}"
+    );
+    assert_eq!(world.fetched(), ["main", "work/two"]);
+    // As it says to.
+    Fetching::git(&world.repo, &["branch", "work/two", "sandbox/work/two"]);
+    assert!(world.kept().is_empty());
+    assert_eq!(world.fetched(), ["main", "work"]);
+}
+
+fn left(branches: &[&str], loose: super::super::clone::Loose) -> Left {
+    Left {
+        branches: branches.iter().map(|&name| name.to_owned()).collect(),
+        loose,
+        ..Left::default()
+    }
+}
+
+#[test]
+fn a_purge_names_all_that_would_go_and_refuses() {
+    use super::super::clone::Loose;
+    let clean = || Loose {
+        changes: [("/c".to_owned(), 0)].into(),
+        ..Loose::default()
+    };
+    left(&[], clean()).nothing("demo").unwrap();
+    let refused = |left: Left| left.nothing("demo").unwrap_err().to_string();
+    // What is known is named beside what is not.
+    let all = Left {
+        unread: vec![("changes", "gone".to_owned())],
+        ..left(
+            &["work", "x"],
+            Loose {
+                changes: [("/c".to_owned(), 1), ("/c/tree".to_owned(), 2)].into(),
+                stashes: 1,
+                unfinished: 1,
+                commits: vec!["a".repeat(40), "b".repeat(40)],
+                unpushed: ["c".repeat(40)].into(),
+                unseen: vec!["/tmp/tree".into()],
+            },
+        )
+    };
+    assert_eq!(
+        refused(all),
+        "In demo, 3 changes not committed, 1 stash, 1 rebase or merge not finished, 2 commits on \
+         no branch, 1 commit not pushed, and 2 branches not fetched (work, x) would be lost. In \
+         demo, changes could not be read (gone): work there that is nowhere else would be lost. \
+         In demo, changes in /tmp/tree could not be read (only the running sandbox reads a \
+         worktree that is not all in its clone: start it first): work there that is nowhere else would be \
+         lost. vendetta sandbox fetch demo brings its branches, and only those; --force deletes \
+         it all, ignored files too"
+    );
+    // Any one of them is enough.
+    let one = |change: fn(&mut Loose)| {
+        let mut loose = clean();
+        change(&mut loose);
+        left(&[], loose)
+    };
+    for left in [
+        left(&["work"], clean()),
+        one(|loose| loose.stashes = 1),
+        one(|loose| loose.unfinished = 1),
+        one(|loose| loose.commits = vec!["a".repeat(40)]),
+        one(|loose| loose.unpushed = ["c".repeat(40)].into()),
+        one(|loose| loose.changes = [("/c".to_owned(), 1)].into()),
+        one(|loose| loose.unseen = vec!["/tmp/tree".into()]),
+        Left {
+            unread: vec![("branches", "gone".to_owned())],
+            ..left(&[], clean())
+        },
+    ] {
+        assert!(refused(left).contains("would be lost"));
+    }
+}
+
+/// Only the running sandbox reads a worktree that is not all in its clone.
+#[test]
+fn a_stopped_sandboxes_worktrees_are_as_they_were_while_it_ran() {
+    use super::super::clone::Loose;
+    let unseen = |folders: &[&str]| Loose {
+        changes: [("/c".to_owned(), 0)].into(),
+        unseen: folders.iter().map(|&folder| folder.to_owned()).collect(),
+        ..Loose::default()
+    };
+    let ran = |count| {
+        let mut loose = unseen(&[]);
+        loose.changes.insert("/tmp/tree".into(), count);
+        left(&[], loose)
+    };
+    let said = |left: Left| -> Vec<String> {
+        let losses = left.losses("demo").into_iter();
+        losses.map(|loss| loss.agreed).collect()
+    };
+    let now = left(&[], unseen(&["/tmp/tree"])).since(&ran(0));
+    assert!(said(now).is_empty());
+    let now = left(&[], unseen(&["/tmp/tree"])).since(&ran(2));
+    assert_eq!(
+        said(now),
+        ["In demo, 2 changes not committed would be lost"]
+    );
+    // One made since is not known, nor one that was unknown before.
+    let now = left(&[], unseen(&["/tmp/tree", "/tmp/new"])).since(&ran(0));
+    assert_eq!(said(now), ["In demo, changes in /tmp/new not read"]);
+    let before = left(&[], unseen(&["/tmp/tree"]));
+    let now = left(&[], unseen(&["/tmp/tree"])).since(&before);
+    assert_eq!(said(now), ["In demo, changes in /tmp/tree not read"]);
+}
+
+/// A container whose process is gone goes in one recreate: its runtime
+/// refuses to remove it until a stop settles it.
 #[test]
 fn a_recreate_takes_down_a_container_whose_process_is_gone_in_one_go() {
     use std::cell::{Cell, RefCell};
@@ -79,28 +473,19 @@ fn a_recreate_takes_down_a_container_whose_process_is_gone_in_one_go() {
         Ok(())
     };
     // The runtime said running; this host proved its process gone.
-    take_down(false, true, stop, || true, remove).unwrap();
+    take_down(false, true, stop, remove).unwrap();
     assert_eq!(*calls.borrow(), ["remove", "stop", "remove"]);
     // Read stopped with nothing proven (a runtime in a VM or on another
     // host): a refused remove is the error, and nothing is stopped.
     calls.borrow_mut().clear();
     settled.set(false);
-    let refused = take_down(false, false, stop, || true, remove).unwrap_err();
+    let refused = take_down(false, false, stop, remove).unwrap_err();
     assert_eq!(refused.to_string(), "container is running");
     assert_eq!(*calls.borrow(), ["remove"]);
-    // Running as both see it, with --stop: its failed stop left it stopped.
+    // Running, with --stop: one that did not stop stays.
     calls.borrow_mut().clear();
-    take_down(true, false, stop, || settled.get(), remove).unwrap();
-    assert_eq!(*calls.borrow(), ["stop", "remove"]);
-    // A stop that failed and left it running is the error.
-    let still = take_down(
-        true,
-        false,
-        || anyhow::bail!("refused"),
-        || false,
-        || Ok(()),
-    );
-    assert_eq!(still.unwrap_err().to_string(), "refused");
+    take_down(true, false, stop, remove).unwrap_err();
+    assert_eq!(*calls.borrow(), ["stop"]);
 }
 
 #[test]
@@ -128,13 +513,60 @@ fn a_persons_refresh_waits_for_their_worker_to_move_its_sandboxes() {
 }
 
 #[test]
-fn a_persons_sandbox_left_on_an_old_image_fails_the_refresh() {
+fn a_busy_sandbox_fails_the_refresh_only_when_its_worker_never_moves_it() {
     let old = vec!["chats".to_owned()];
-    assert!(refreshed(&[], &[], true).is_ok());
-    assert!(refreshed(&[], &old, false).is_ok());
-    let error = refreshed(&[], &old, true).unwrap_err().to_string();
-    assert!(error.contains("chats"), "{error}");
-    assert!(refreshed(&old, &[], false).is_err());
+    let failed = || anyhow::bail!("its update failed");
+    assert!(refreshed(&[], &[], failed).is_ok());
+    assert!(refreshed(&[], &old, || Ok(())).is_ok());
+    let error = format!("{:#}", refreshed(&[], &old, failed).unwrap_err());
+    assert!(
+        error.contains("chats") && error.ends_with("its update failed"),
+        "{error}"
+    );
+    assert!(refreshed(&old, &[], || Ok(())).is_err());
+}
+
+#[test]
+fn an_install_pulls_its_own_image_once_latest_has_moved_on() {
+    use std::os::unix::fs::PermissionsExt;
+    // A registry of two images by tag, each the commit it was built from, and a
+    // runtime that pulls from it: `:latest` is a newer main.
+    let folder = tempfile::tempdir().unwrap();
+    let registry = folder.path().join("sandbox");
+    let image = |tag: &str| folder.path().join(format!("sandbox:{tag}"));
+    std::fs::write(image("latest"), "newer").unwrap();
+    std::fs::write(image("abcdef"), "installed").unwrap();
+    let mut runtime = Runtime::stand_in("podman", (1000, 1000));
+    runtime.driver.path = folder.path().join("vendetta-provision-stand");
+    std::fs::write(
+        &runtime.driver.path,
+        r#"#!/bin/sh
+reference=$(printf '%s' "$*" | sed 's/.*"reference":"\([^"]*\)".*/\1/')
+case "$*" in
+    *'"pull_command"'*) echo "{\"ok\":{\"argv\":[\"test\",\"-e\",\"$reference\"]}}" ;;
+    *'"image_label"'*) echo "{\"ok\":\"$(cat "$reference")\"}" ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&runtime.driver.path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let context = Sandboxes {
+        settings: Settings {
+            registry: registry.to_str().unwrap().into(),
+            ..Settings::default()
+        },
+        runtime,
+        state: folder.path().into(),
+        instance: String::new(),
+        built: folder.path().join("image.json"),
+    };
+    let (published, commit) =
+        image::pull_published(&context, "installed", "abcdef", "BUILD").unwrap();
+    assert_eq!(published, image("abcdef").to_str().unwrap());
+    assert_eq!(commit, "installed");
+    // One CI has not built yet is not made up for by another's.
+    let error = image::pull_published(&context, "unpushed", "123456", "BUILD").unwrap_err();
+    assert!(error.to_string().contains("commit unpushed"), "{error:#}");
 }
 
 #[test]
@@ -455,16 +887,14 @@ fn a_pulled_image_is_current_only_for_its_own_sources() {
 }
 
 #[test]
-fn a_refused_image_names_its_commit_then_this_installs() {
-    let refusal = |found| image::other_sources("ghcr.io/x:latest", found, "bbb222", "BUILD");
+fn an_image_that_cannot_be_pulled_names_this_installs_commit() {
     assert_eq!(
-        refusal("aaa111"),
-        "ghcr.io/x:latest is commit aaa111, built from other sources than this install's commit \
-         bbb222: CI builds after each push to main that changes them, so this commit is unpushed \
-         or CI is still building it. Run vendetta sandbox image refresh once CI is done, or \
-         build it here with BUILD"
+        image::not_pulled("bbb222", "BUILD"),
+        "No image of this install's commit bbb222 could be pulled: CI is still building it (it \
+         does after each push to main), or the commit is unpushed, its build failed, or it is over \
+         14 days old and no release. Run vendetta sandbox image refresh once CI is done, or build \
+         it here with BUILD"
     );
-    assert!(refusal("").starts_with("ghcr.io/x:latest is commit (none), built"));
 }
 
 #[test]
@@ -512,6 +942,13 @@ fn ci_builds_the_image_when_its_sources_change() {
             "the workflow's paths miss {path}"
         );
     }
+    // Each commit's image stays, under the tag its install pulls: no later push takes its place.
+    assert_eq!(image::published("ghcr.io/x", "abc"), "ghcr.io/x:abc");
+    assert!(workflow.contains("hash=$(sh integrations/sandbox/sources.sh)\n"));
+    assert!(workflow.contains("HASH: ${{ steps.sources.outputs.hash }}\n"));
+    assert!(workflow.contains(" --tag \"$REGISTRY/$image:$HASH\" --push "));
+    assert!(workflow.contains("  group: sandbox-image-${{ github.sha }}\n"));
+    assert!(!workflow.contains("cancel-in-progress"));
 }
 
 #[test]
@@ -550,4 +987,163 @@ fn the_shipped_image_has_no_sudo_and_names_its_sandbox() {
             .any(|line| line.trim_start().starts_with("vendetta "))
     );
     assert!(ENTRYPOINT.contains("VENDETTA_SANDBOX"));
+}
+
+const PROXIED: &str = "[url \"http://vendetta-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = ssh://git@git.example.dev/\n\tinsteadOf = git@git.example.dev:\n";
+
+#[test]
+fn a_clones_origin_is_the_remote_without_user_info_in_a_form_the_proxy_rewrites() {
+    let served = || Some(vec!["git.example.dev".to_owned()]);
+    for (written, origin) in [
+        (
+            "https://git.example.dev/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "https://me:pw@git.example.dev/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "https://token@git.example.dev/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "ssh://git:pw@git.example.dev/o/r",
+            "ssh://git@git.example.dev/o/r",
+        ),
+        (
+            "ssh://git@git.example.dev/o/r",
+            "ssh://git@git.example.dev/o/r",
+        ),
+        ("git@git.example.dev:o/r.git", "git@git.example.dev:o/r.git"),
+        // Forms no prefix rewrites, or that the proxy refuses.
+        (
+            "ssh://git@git.example.dev:2222/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "me@git.example.dev:o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "http://me:pw@Git.Example.dev/o/r",
+            "https://git.example.dev/o/r",
+        ),
+        (
+            "git@git.example.dev:/o/r.git",
+            "git@git.example.dev:o/r.git",
+        ),
+        (
+            "https://git.example.dev/o/r.git?private_token=pw",
+            "https://git.example.dev/o/r.git",
+        ),
+    ] {
+        // Its gitconfig alone, as with a provider's host; or, not written yet,
+        // the served hosts alone.
+        for (gitconfig, served) in [(PROXIED, None), ("", served())] {
+            assert_eq!(
+                lifecycle::proxied_origin(written, gitconfig, || served).as_deref(),
+                Some(origin),
+                "{written}"
+            );
+        }
+    }
+    for elsewhere in ["https://me:pw@other.dev/o/r", "/srv/r", ""] {
+        assert_eq!(lifecycle::proxied_origin(elsewhere, PROXIED, served), None);
+    }
+    assert_eq!(
+        lifecycle::proxied_origin("https://me:pw@git.example.dev/o/r", "", || None),
+        None
+    );
+}
+
+/// Every file of a sandbox's clone, and the origin `clone::make` is given for
+/// one made inside the sandbox, name the remote without its user info; the
+/// owner's keeps it.
+#[test]
+fn a_clone_holds_the_remote_without_user_info_and_the_repository_keeps_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("r");
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=o", "-c", "user.email=o@x"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    std::fs::create_dir(&repo).unwrap();
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let written = "https://me:invented-pw@git.example.dev/o/r.git";
+    git(&["remote", "add", "origin", written]);
+    let mut settings = Settings::default();
+    settings.projects.insert(
+        "r".into(),
+        super::super::Project {
+            repo: repo.clone(),
+            ..Default::default()
+        },
+    );
+    let mut sandbox = Sandbox::new(&settings, "r", &dir.path().join("state")).unwrap();
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("gitconfig"), PROXIED).unwrap();
+    sandbox.git_dir = Some(target);
+    std::fs::create_dir_all(sandbox.clone.parent().unwrap()).unwrap();
+
+    let origin = "https://git.example.dev/o/r.git";
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+    lifecycle::clone(&sandbox).unwrap();
+    let config = std::fs::read_to_string(sandbox.clone.join(".git/config")).unwrap();
+    assert!(config.contains(origin), "{config}");
+    let mut folders = vec![sandbox.clone.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            } else {
+                let bytes = std::fs::read(entry.path()).unwrap();
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(!text.contains("invented-pw"), "{:?}", entry.path());
+            }
+        }
+    }
+    assert_eq!(git(&["config", "remote.origin.url"]), written);
+    // Another to push to as well: git fetches from the first.
+    let mirror = "https://git.example.dev/mirror/r.git";
+    git(&["remote", "set-url", "--add", "origin", mirror]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+    // An empty one clears those before it.
+    git(&["config", "--add", "remote.origin.url", ""]);
+    git(&["config", "--add", "remote.origin.url", mirror]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(mirror));
+    // Written through the owner's own short name for the host, and rewritten
+    // to a proxy of the asking session's: the short name's host alone is served.
+    git(&["config", "--replace-all", "remote.origin.url", "ex:o/r.git"]);
+    assert_eq!(lifecycle::origin_url(&sandbox), None);
+    let short = "url.https://me:invented-pw@git.example.dev/.insteadOf";
+    git(&["config", short, "ex:"]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+    let proxy = "url.http://127.0.0.1:1/git.example.dev/.insteadOf";
+    git(&["config", proxy, "https://git.example.dev/"]);
+    git(&["config", "remote.origin.url", origin]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+}
+
+#[test]
+fn a_dash_reads_the_clone_url_from_stdin() {
+    let read = |given: &str, input: &str| super::clone_url(given, input.as_bytes());
+    assert_eq!(
+        read("https://h.dev/r", "unread").unwrap(),
+        "https://h.dev/r"
+    );
+    assert_eq!(
+        read("-", "https://me:pw@h.dev/r\n").unwrap(),
+        "https://me:pw@h.dev/r"
+    );
+    assert!(read("-", "").is_err());
 }

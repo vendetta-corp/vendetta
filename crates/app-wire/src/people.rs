@@ -113,7 +113,7 @@ pub enum PersonStatus {
     Removing,
 }
 
-/// A person on People. On a person's own devices only `name`,
+/// A person of this host. On a person's own devices only `name`,
 /// `display_name`, `status`, and `projects` are set; on the admin's, all.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewPerson {

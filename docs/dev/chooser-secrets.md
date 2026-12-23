@@ -18,6 +18,4 @@ The owner's rules.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 `cargo test -p vendetta-tui`, and the chooser's checks ([Chooser](chooser.md#validation)).
