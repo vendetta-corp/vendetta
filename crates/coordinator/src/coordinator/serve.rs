@@ -1075,7 +1075,7 @@ pub(super) fn worker_call(
     result
 }
 
-/// A worker's calls about the hosts it makes: an invite for one, the
+/// A worker's calls about the hosts it makes: an invite for one, its end, the
 /// workers it made, and removing one of those. Its own only; the worker
 /// asks them for its owner alone (`crates/people/src/hosts/`).
 fn hosts_call(
@@ -1085,8 +1085,8 @@ fn hosts_call(
     params: &Value,
 ) -> Result<Option<Value>> {
     use vendetta_protocol::rpc::hosts::{
-        CoordinatorInviteFor, CoordinatorProvisioned, CoordinatorRemoveProvisioned,
-        ProvisionedWorkers,
+        CoordinatorCancelInvite, CoordinatorInviteFor, CoordinatorProvisioned,
+        CoordinatorRemoveProvisioned, ProvisionedWorkers,
     };
     let answer = match method {
         "coordinator_invite_for" => {
@@ -1100,6 +1100,11 @@ fn hosts_call(
                 .registry
                 .refuse_provisioned(id, "makes no hosts")?;
             serde_json::to_value(coordinator.invites.invite_for(asked.name, id, asked.run)?)?
+        }
+        "coordinator_cancel_invite" => {
+            let cancel: CoordinatorCancelInvite = serde_json::from_value(params.clone())?;
+            coordinator.invites.cancel(&cancel.name, id);
+            json!({})
         }
         "coordinator_provisioned" => {
             let _: CoordinatorProvisioned = serde_json::from_value(params.clone())?;

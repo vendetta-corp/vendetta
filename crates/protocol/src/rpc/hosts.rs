@@ -1,7 +1,7 @@
 //! Hosts a worker makes as VMs, and the VM sandbox runtimes (Forgejo #59-#62,
-//! docs/hosts.md). `coordinator_invite_for`, `coordinator_provisioned`, and
-//! `coordinator_remove_provisioned` are a worker's calls on its coordinator
-//! link, never control methods.
+//! docs/hosts.md). `coordinator_invite_for`, `coordinator_cancel_invite`,
+//! `coordinator_provisioned`, and `coordinator_remove_provisioned` are a
+//! worker's calls on its coordinator link, never control methods.
 
 use super::{people::JobStarted, request};
 use crate::schema::{Typed, typed};
@@ -228,6 +228,16 @@ pub struct CoordinatorInviteFor {
 }
 
 request!(CoordinatorInviteFor = "coordinator_invite_for" => super::coordinator::Invitation);
+
+/// Ends the asking worker's invite for its host `name`: no machine joins with
+/// it any more. None pending is no error.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorCancelInvite {
+    pub name: String,
+}
+
+request!(CoordinatorCancelInvite = "coordinator_cancel_invite" => super::control::Done);
 
 /// The workers this one made, as the coordinator knows them: asked over the
 /// link, answered for the asking worker's own only.

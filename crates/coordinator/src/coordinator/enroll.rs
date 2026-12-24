@@ -51,10 +51,44 @@ struct Made {
 /// How long a worker may join again with a code it redeemed.
 const REJOIN: Duration = Duration::from_secs(60);
 
+/// A code that is over: it says why, and is no guess at the others.
+struct Over {
+    code_sha256: String,
+    why: &'static str,
+    until_ms: i64,
+}
+
+/// How long a code that is over is known: a made host's machine may come
+/// up, and try its code, hours after it was asked for.
+const OVER: Duration = Duration::from_secs(24 * 60 * 60);
+
 #[derive(Default)]
 struct Codes {
     pending: Vec<Pending>,
     redeemed: Vec<Redeemed>,
+    over: Vec<Over>,
+}
+
+impl Codes {
+    /// Ends the pending codes `ended` picks, `why` said to whoever tries one.
+    fn end(&mut self, why: &'static str, ended: impl FnMut(&mut Pending) -> bool) {
+        let until_ms = now_ms() + OVER.as_millis() as i64;
+        let ended = self.pending.extract_if(.., ended);
+        self.over.extend(ended.map(|invite| Over {
+            code_sha256: invite.code_sha256,
+            why,
+            until_ms,
+        }));
+    }
+
+    /// Ends what is late, and forgets what was over long ago.
+    fn settle(&mut self) {
+        let now = now_ms();
+        self.over.retain(|over| over.until_ms > now);
+        self.end("The invite expired: make another", |invite| {
+            invite.expires_ms <= now
+        });
+    }
 }
 
 /// Each code is found by its digest.
@@ -121,17 +155,16 @@ impl Invites {
             .map(|byte| CODE_ALPHABET[(*byte & 31) as usize] as char)
             .collect();
         let expires_ms = now_ms() + INVITE_TTL.as_millis() as i64;
-        let pending = &mut self.0.lock().unwrap().pending;
-        pending.retain(|other| {
-            let same = match (&other.made, &made) {
+        let codes = &mut *self.0.lock().unwrap();
+        codes.settle();
+        codes.end("A newer invite replaced this one", |other| {
+            match (&other.made, &made) {
                 (None, None) => true,
                 (Some(other_made), Some(made)) => other_made.by == made.by && other.name == name,
                 _ => false,
-            };
-            // A late one is kept as long again, to say so.
-            !same && other.expires_ms + INVITE_TTL.as_millis() as i64 > now_ms()
+            }
         });
-        pending.push(Pending {
+        codes.pending.push(Pending {
             code_sha256: digest(&code),
             name,
             made,
@@ -141,37 +174,46 @@ impl Invites {
         Ok(Invitation { code, expires_ms })
     }
 
+    /// Ends the code of host `name` worker `parent` makes, also for the
+    /// machine that redeemed it.
+    pub(crate) fn cancel(&self, name: &str, parent: &str) {
+        let codes = &mut *self.0.lock().unwrap();
+        let its = |other: &Option<String>, made: &Option<Made>| {
+            other.as_deref() == Some(name) && made.as_ref().is_some_and(|made| made.by == parent)
+        };
+        codes.redeemed.retain(|code| !its(&code.name, &code.made));
+        codes.end("The invite was cancelled", |code| {
+            its(&code.name, &code.made)
+        });
+    }
+
     /// Takes a pending code: the name it was made for, if any, and the
-    /// worker making its host. A wrong code counts against every pending
-    /// one; the fifth discards it.
+    /// worker making its host. A wrong code, one that never was, counts
+    /// against every pending one; the fifth discards it.
     fn redeem(&self, code: &str) -> Result<(Option<String>, Option<Made>)> {
         let codes = &mut *self.0.lock().unwrap();
+        codes.settle();
         let code_sha256 = digest(&normalize(code));
-        let found = codes
-            .pending
-            .iter()
-            .position(|invite| invite.code_sha256 == code_sha256);
-        if let Some(index) = found {
-            let invite = codes.pending.remove(index);
-            ensure!(
-                invite.expires_ms > now_ms(),
-                "The invite expired: make another"
-            );
-            return Ok((invite.name, invite.made));
-        }
-        // One used is no guess at the others.
-        let used = |redeemed: &Redeemed| redeemed.code_sha256 == code_sha256;
-        if !codes.redeemed.iter().any(used) {
-            codes.pending.retain(|invite| invite.expires_ms > now_ms());
-            ensure!(
-                !codes.pending.is_empty(),
-                "No invite is pending: make one with `vendetta coordinator invite`"
-            );
-            codes.pending.retain_mut(|invite| {
-                invite.failures += 1;
-                invite.failures < INVITE_ATTEMPTS
+        let mut pending = codes.pending.iter();
+        if let Some(invite) = pending.find(|invite| invite.code_sha256 == code_sha256) {
+            let taken = (invite.name.clone(), invite.made.clone());
+            codes.end("The invite was used already", |invite| {
+                invite.code_sha256 == code_sha256
             });
+            return Ok(taken);
         }
+        let mut over = codes.over.iter();
+        if let Some(over) = over.find(|over| over.code_sha256 == code_sha256) {
+            bail!(over.why);
+        }
+        ensure!(
+            !codes.pending.is_empty(),
+            "No invite is pending: make one with `vendetta coordinator invite`"
+        );
+        codes.end("Wrong codes ended the invite: make another", |invite| {
+            invite.failures += 1;
+            invite.failures >= INVITE_ATTEMPTS
+        });
         bail!("Invalid invite code")
     }
 
@@ -562,6 +604,49 @@ mod tests {
         let nobody = std::collections::BTreeSet::new();
         let told = projects.serve(&registry.list(), &nobody, &vm, "projects_sync", sync);
         assert_eq!(told.unwrap().0["runs"], serde_json::json!(["svc-x"]));
+    }
+
+    /// A machine that is late, or whose code was used, may try for long.
+    #[test]
+    fn a_code_that_is_over_counts_against_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let invites = Invites::default();
+        let refused = |code: &str| {
+            let tries = (0..=INVITE_ATTEMPTS).map(|_| {
+                let refused = invites.join(&registry, join_as(code, "x", 9));
+                refused.unwrap_err().to_string()
+            });
+            let said: std::collections::BTreeSet<String> = tries.collect();
+            assert_eq!(said.len(), 1, "{said:?}");
+            said.into_iter().next().unwrap()
+        };
+        let made = |name: &str| invites.invite_for(name.into(), "a", None).unwrap().code;
+        let late = made("late");
+        invites.0.lock().unwrap().pending[0].expires_ms = now_ms() - 1;
+        let used = made("used");
+        invites.join(&registry, join_as(&used, "x", 1)).unwrap();
+        invites.0.lock().unwrap().redeemed[0].until_ms = now_ms() - 1;
+        let other = made("other");
+        invites.join(&registry, join_as(&other, "y", 2)).unwrap();
+        let waits = made("waits");
+        assert!(refused(&late).contains("expired"));
+        assert!(refused(&used).contains("used"));
+        // One cancelled is over for the machine that used it, too.
+        let (one, two) = (made("one"), made("two"));
+        invites.join(&registry, join_as(&one, "x", 4)).unwrap();
+        for (name, by) in [("one", "a"), ("two", "a"), ("waits", "b")] {
+            invites.cancel(name, by);
+        }
+        let again = invites.join(&registry, join_as(&one, "x", 4));
+        assert!(again.unwrap_err().to_string().contains("used"));
+        assert!(refused(&two).contains("cancelled"));
+        invites.join(&registry, join_as(&waits, "x", 3)).unwrap();
     }
 
     #[test]
