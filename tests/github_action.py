@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CODE = "ABCDEFGHJKLMNPQRSTUV"
 URL = "https://desk.example.ts.net:8760"
 # What an agent must not get: the files a job's steps write to, and what mints its OIDC token.
-JOBS_OWN = ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY",
+JOBS_OWN = ("GITHUB_ARTIFACTS", "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY",
             "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
 FLEETS = {"process_key": "far", "pane": "", "worker": {"name": "desk"}}
 
