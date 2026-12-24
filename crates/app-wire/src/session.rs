@@ -160,6 +160,9 @@ pub struct WorkerAddress {
     /// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Set for a run's worker: its kind, whose name and mark its chats carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunKind>,
     /// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
     /// with no app endpoint, which apps never fall back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]

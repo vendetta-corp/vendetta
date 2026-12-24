@@ -10,6 +10,46 @@ use typeshare::typeshare;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectChoices {
     pub projects: Vec<ProjectChoice>,
+    /// The kinds of run its places offer, by which clients word and draw them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<RunKind>,
+}
+
+/// A kind of run: a machine a plugin starts at a service for the agents on
+/// it, gone with the last of them. Its words and mark are the plugin's.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RunKind {
+    /// What its places are named after: `KIND`, and `KIND-NAME` for one run.
+    pub kind: String,
+    /// "Acme run": a new one is a "New Acme run".
+    pub name: String,
+    /// Its mark in a terminal: one Nerd Font glyph.
+    pub glyph: String,
+    /// Its mark elsewhere, in one colour, drawn in the text's: an SVG.
+    pub svg: String,
+    /// The same as a 96×96 PNG, base64.
+    pub png: String,
+}
+
+impl RunKind {
+    /// Whether it is short enough to go with every list, and its kind can
+    /// begin a host's name.
+    pub fn valid(&self) -> bool {
+        let words = |text: &str, most: usize| {
+            !text.trim().is_empty() && text.len() <= most && !text.chars().any(char::is_control)
+        };
+        (1..=24).contains(&self.kind.len())
+            && self.kind.starts_with(|c: char| c.is_ascii_lowercase())
+            && self
+                .kind
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && words(&self.name, 40)
+            && words(&self.glyph, 16)
+            && self.svg.len() <= 8 * 1024
+            && self.png.len() <= 24 * 1024
+    }
 }
 
 /// A project a new agent can start in: a record, one repository wherever
@@ -39,6 +79,8 @@ pub struct ProjectChoice {
 /// A place a new agent could start on: `host`, this host, or a project
 /// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
+/// A `run` place makes a new run named after the agent, and with `-NAME`
+/// added to it, the run of that name.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectPlace {
@@ -47,7 +89,8 @@ pub struct ProjectPlace {
     /// a project's sandbox; pickers list hosts first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<PlaceKind>,
-    /// A sandbox's host by its worker's name; none for this host.
+    /// A sandbox's host, or the worker that makes a run, by its worker's
+    /// name; none for this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
     /// `linux` or `macos`; empty when the place did not say.
@@ -77,6 +120,9 @@ pub enum PlaceKind {
     Host,
     /// A project sandbox: a container that runs only its own project.
     Sandbox,
+    /// A new run, made first: its kind, in `ProjectChoices::runs`, is the
+    /// place's last part.
+    Run,
 }
 
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
@@ -345,6 +391,12 @@ pub struct Start {
     pub reason: Option<String>,
     /// When this phase began.
     pub since_ms: Millis,
+    /// While `launching`, what its place is made with first: the step it is
+    /// on, one of `steps` (docs/protocol.md, "Jobs").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
     /// `agents retry {topic}` runs the start again; only while failed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retry: bool,

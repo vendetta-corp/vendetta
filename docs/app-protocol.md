@@ -551,11 +551,12 @@ On a coordinator's app, `agents projects` names every place by its worker: the w
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, os, icon?, url?, state}]`: every worker of the server's
+`workers` is `[{id, name, os, icon?, run?, url?, state}]`: every worker of the server's
 [coordinator](protocol.md#coordinator), absent from a worker with no coordinator. `os` is
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
-`apple` for `macos` and `linux` for any other. `url` is its endpoint's `wss://…/v1`, only
+`apple` for `macos` and `linux` for any other. `run`, on a run's worker, is its kind as
+`projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
 on the coordinator's app, absent for a worker with no app endpoint and for a
 [host](hosts.md) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
@@ -1643,14 +1644,18 @@ again after every chat's state change, mostly to the same ~30 KB.
 
 `agents` actions map to the agent tools: `projects` (`list_projects`, replied as
 `{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
-checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}]}`: every
+checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}], runs?:[{kind, name, glyph, svg, png}]}`: every
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
 could start on, `default_place` first, each a host (`kind` `host`, also when absent) or a
-project's `sandbox` (`on`, the worker it is on; none for this one), with its checkout there, else `clonable` when a
+project's `sandbox` (`on`, the worker it is on; none for this one) or a new `run` (below), with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
 coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and
-worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
+worktrees, `gone` once its folder is; a `run` place is a machine a plugin starts for the agent: `runs` has its
+kind, the last part of `place`, in words (`name`, "Acme run": offer a "New Acme run") with its mark,
+one colour to tint as text, `svg` or `png` (96×96, base64); `create` takes the `place` for a run
+named after the agent, or the `place` with `-NAME` added (`a-z 0-9 -`, at most 63 in all) for the run of
+that name; not `clonable`, `reason` says why), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
@@ -1705,7 +1710,9 @@ it makes the new agent's chat in the project's group and replies at once with
 `CreatedAgent` `{topic}`; clients open that chat. The agent starts after the reply, and
 the chat's `topic` carries `start` until it is ready:
 
-- `phase` `launching`: the worker is starting its process. `state` is `starting`.
+- `phase` `launching`: the worker is starting its process. `state` is `starting`. While its
+  place is made first, `steps` are that job's and `step` the one it is on: a run's `create`,
+  `enroll`, `linked`; a clone's `clone`; a sandbox's, as its [job](protocol.md#jobs) has them.
 - `waiting`: its process runs and does not take input yet. `state` is `starting`.
 - `needs_you`: a provider dialog in its terminal waits for the owner, such as trusting
   the folder or a setup question; `reason` is the sentence to show. `state` is `starting`.
