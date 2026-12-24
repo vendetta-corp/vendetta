@@ -58,6 +58,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_machine_of_a_failed_create_that_comes_later_cannot_join)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_manager_makes_a_run_by_name_and_its_agent_joins_the_team)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_manager_makes_a_run_on_another_worker_and_names_it_through_either)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_run_is_a_place_of_the_projects_it_has_alone)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_run_that_could_not_be_ended_is_ended_later)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_run_that_died_is_removed_and_one_that_left_is_forgotten)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::runs::a_run_that_does_not_start_says_why_and_leaves_nothing)) |

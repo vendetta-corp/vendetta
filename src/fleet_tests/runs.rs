@@ -433,6 +433,50 @@ fn a_machine_of_a_failed_create_that_comes_later_cannot_join() {
 }
 
 #[test]
+fn a_run_is_a_place_of_the_projects_it_has_alone() {
+    let fleet = fleet(&[]);
+    let url = fleet
+        .service
+        .forge
+        .repo("team/other", &[("README", "other\n")]);
+    let other = fleet.a.0.dir.join("other");
+    Forge::clone(&fleet.service.forge, &url, &other);
+    fleet
+        .a
+        .owner("create_agent", json!({"provider": "fixture", "cwd": other}));
+    wait(
+        || "the other project is listed".into(),
+        || {
+            fleet
+                .projects()
+                .to_string()
+                .contains("team/other")
+                .then_some(())
+        },
+    );
+    let (started, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
+    started.unwrap();
+    let offering = || -> Vec<Value> {
+        let listed = fleet.projects();
+        let projects = listed["projects"].as_array().unwrap().iter();
+        let offers = projects.filter(|project| {
+            let mut places = project["places"].as_array().unwrap().iter();
+            places.any(|place| place["place"] == "svc-x")
+        });
+        offers.map(|project| project["id"].clone()).collect()
+    };
+    let others = [json!("chats"), json!("git:git.example.dev/team/other")];
+    wait(
+        || format!("its own alone offers it: {:?}", offering()),
+        || {
+            let offering = offering();
+            let its = offering.contains(&json!(ID));
+            (its && !others.iter().any(|other| offering.contains(other))).then_some(())
+        },
+    );
+}
+
+#[test]
 fn a_run_that_could_not_be_ended_is_ended_later() {
     let fleet = fleet(&[("RUN_GONE", "1500")]);
     let ended = |name: &str| {

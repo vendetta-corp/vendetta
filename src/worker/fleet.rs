@@ -1111,7 +1111,25 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
         &missing,
         &vendetta_projects::projects::registry::fleet_places(),
     );
+    let workers = crate::worker::coordinator::workers().workers.into_iter();
+    let runs: Vec<String> = workers
+        .filter_map(|worker| worker.run.map(|_| worker.id))
+        .collect();
+    leave_out_runs(&mut listing, &runs);
     Ok(listing)
+}
+
+/// A run is of one project: `runs`, workers by id, are places of those they
+/// have a checkout of alone.
+fn leave_out_runs(listing: &mut Value, runs: &[String]) {
+    for project in listing["projects"].as_array_mut().into_iter().flatten() {
+        if let Some(places) = project["places"].as_array_mut() {
+            places.retain(|place| {
+                place["checkout"].is_string()
+                    || !runs.iter().any(|run| run == text(place, "worker"))
+            });
+        }
+    }
 }
 
 /// Each enrolled worker given, as a place of every project that lacks it,
