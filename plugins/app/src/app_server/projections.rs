@@ -514,7 +514,10 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
             }
         })
         .collect();
-    wire::ProjectChoices { projects }
+    wire::ProjectChoices {
+        projects,
+        runs: listed.runs,
+    }
 }
 
 /// On the coordinator's own app, every place by its worker: the relayed

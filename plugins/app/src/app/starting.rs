@@ -19,6 +19,11 @@ pub(crate) struct StartRecord {
     pub retry: bool,
     #[serde(default)]
     pub manager: bool,
+    /// What its place is made with first: the step it is on, of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
     /// The worker's `create_agent` arguments without the first message.
     pub choices: Value,
 }
@@ -97,6 +102,8 @@ impl StartRecord {
             since_ms: self.since_ms,
             retry: self.retry,
             manager: self.manager,
+            step: self.step.clone(),
+            steps: self.steps.clone(),
         }
     }
 }
@@ -160,6 +167,7 @@ impl State {
                     start.since_ms = now;
                 }
                 start.phase = phase;
+                (start.step, start.steps) = (None, Vec::new());
                 start.reason = reason;
                 start.retry = retry && phase == wire::StartPhase::Failed;
             }
@@ -169,6 +177,20 @@ impl State {
     /// The conversation the router shows in a chat.
     pub(crate) fn bound_conversation(&self, topic: &str) -> Option<String> {
         self.conversation_keys.get(topic).cloned()
+    }
+
+    /// The job making its place first moved.
+    pub(crate) fn set_step(
+        &mut self,
+        topic: &str,
+        step: Option<String>,
+        steps: Vec<String>,
+    ) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                (start.step, start.steps) = (step, steps);
+            }
+        })
     }
 
     /// The agent is ready: the chat shows its own state from now on. One the

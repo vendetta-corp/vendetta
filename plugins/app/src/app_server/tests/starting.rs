@@ -678,6 +678,8 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
         since_ms: 1,
         retry: true,
         manager: false,
+        step: None,
+        steps: Vec::new(),
         choices: json!({"provider": "claude", "project": "p", "cwd": "/tmp"}),
     };
     let topic = fixture
@@ -730,6 +732,8 @@ fn an_exited_chat_that_cannot_continue_says_why() {
         since_ms: 1,
         retry: false,
         manager: false,
+        step: None,
+        steps: Vec::new(),
         choices: json!({"provider": "claude", "project": "p", "cwd": "/tmp"}),
     };
     let topic = fixture

@@ -118,6 +118,8 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         since_ms: crate::app_devices::now_ms(),
         retry: false,
         manager,
+        step: None,
+        steps: Vec::new(),
         choices,
     };
     let launch = LaunchRecord {
@@ -514,8 +516,11 @@ fn transcribe(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> 
     Ok(())
 }
 
+/// How often the job making an agent's place is asked after.
+const PLACE_POLL: Duration = Duration::from_secs(1);
+
 /// The worker's `create_agent`, deferring the first message, a manager's
-/// brief included. The router holds new agents of its
+/// brief included, once its place is made. The router holds new agents of its
 /// provider in its project until the receipt names this one.
 fn launch(
     shared: &Shared,
@@ -540,13 +545,33 @@ fn launch(
         arguments["files"] = json!(true);
     }
     arguments["defer_prompt"] = json!(true);
-    launch.in_flight = true;
-    {
-        let mut state = shared.hub.lock();
-        launch.replaces = state.bound_conversation(topic);
-        let _ = state.set_launch(topic, Some(launch.clone()));
-    }
-    let created = worker_call(shared, "create_agent", arguments, RUN_TIMEOUT);
+    let mut told = None;
+    let created = vendetta_protocol::rpc::projects::create_after_job(
+        |method, arguments| {
+            ensure!(!cancelled(shared, topic), "The chat was deleted");
+            // Held for the launch alone, not while its place is made.
+            launch.in_flight = method == "create_agent";
+            {
+                let mut state = shared.hub.lock();
+                if launch.in_flight {
+                    launch.replaces = state.bound_conversation(topic);
+                }
+                let _ = state.set_launch(topic, Some(launch.clone()));
+            }
+            worker_call(shared, method, arguments, RUN_TIMEOUT)
+        },
+        arguments,
+        vendetta_protocol::timer("PLACE_POLL", PLACE_POLL),
+        |job| {
+            let step = job["step"].as_str().map(str::to_owned);
+            if step != told {
+                told.clone_from(&step);
+                let steps = serde_json::from_value(job["steps"].clone()).unwrap_or_default();
+                let _ = shared.hub.lock().set_step(topic, step, steps);
+                shared.hub.changed.notify_all();
+            }
+        },
+    );
     launch.in_flight = false;
     let receipt = match created {
         Ok(receipt) => receipt,
