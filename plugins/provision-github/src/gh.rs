@@ -64,7 +64,8 @@ impl Gh {
             // These print what is sent, the code in it, or colour the answer.
             .env_remove("GH_DEBUG")
             .env_remove("DEBUG")
-            .env_remove("GH_FORCE_TTY");
+            .env_remove("GH_FORCE_TTY")
+            .env_remove("CLICOLOR_FORCE");
         let left = until.saturating_duration_since(Instant::now());
         let ran = bounded_given(command, input, left.max(Duration::from_millis(1)))
             .context("GitHub did not answer")?;
