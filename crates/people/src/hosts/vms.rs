@@ -89,7 +89,6 @@ pub fn kinds(settings: &VmSettings) -> Vec<VmKind> {
                 available,
                 reason,
                 defaults: defaults(settings),
-                run: None,
             }
         })
         .collect()

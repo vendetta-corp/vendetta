@@ -145,8 +145,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         "jobs" => {
             let wire::Jobs { at } = parse(args)?;
             if let Some(at) = at {
-                // Another worker's, for the owner following a host's job there.
-                control.require_owner(name)?;
+                // Another worker's, as its own agents read them there.
                 return crate::hosts::elsewhere(&at, name, args.clone()).map(Some);
             }
             answer(wire::JobList { jobs: jobs::list() })

@@ -3,10 +3,11 @@
 //! a project's places offer of them (`placing.rs`), making one as a job, and
 //! removing one whose worker is gone. Nothing here names a kind.
 
-use super::{BUSY, CREATING, Context, made, vms};
+use super::{BUSY, Context, made, vms};
 use crate::people::admin::jobs::{self, Kind as JobKind, State};
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,9 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::{
-    hosts::{HOST_BUSY, ProvisionedWorker, RunKind, VmKind},
+    hosts::{HOST_BUSY, ProvisionedWorker, RunKind},
     people::{Job, JobResult, Made as JobMade},
-    projects::HOST,
+    projects::{HOST, refusals::PLACE_UNKNOWN},
 };
 use vendetta_provision::{
     Driver, Status, VmSupport,
@@ -25,9 +26,11 @@ use vendetta_provision::{
 
 pub(crate) const STEPS: [&str; 3] = ["create", "enroll", "linked"];
 
-/// How old what a provisioner said may be in a listing before it is asked
-/// again, behind it.
+/// How old a provisioner's `describe` may be before it is asked again, and
+/// its `check` of a repository when it gave no answer.
 const FRESH: Duration = Duration::from_secs(60);
+/// How old its answer about a repository may be: a launch asks anyway.
+const CHECKED: Duration = Duration::from_secs(10 * 60);
 /// How long one has to say which repositories it can run.
 const CHECK: Duration = Duration::from_secs(15);
 /// How long starting or ending one may take.
@@ -39,31 +42,15 @@ const CHECKOUT_WAIT: Duration = Duration::from_secs(30);
 /// How long its worker may be unlinked before it is taken for gone.
 const GONE: Duration = Duration::from_secs(10 * 60);
 
-/// A run kind installed here.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Kind {
-    pub shown: RunKind,
-    support: VmSupport,
-}
-
-impl Kind {
-    /// It as `host_options` lists it.
-    pub(super) fn option(self) -> VmKind {
-        let reason = unable(&self);
-        VmKind {
-            kind: self.shown.kind.clone(),
-            available: reason.is_none(),
-            reason,
-            defaults: Default::default(),
-            run: Some(self.shown),
-        }
-    }
-}
+/// The most of a provisioner's words shown.
+const WORDS: usize = 300;
 
 #[derive(Default)]
 struct Known {
-    kinds: Option<(Instant, Vec<Kind>)>,
-    /// By kind and repository: what `check` last said; none, not one of its.
+    kinds: Option<(Instant, Vec<RunKind>)>,
+    describing: bool,
+    /// By kind and repository: when to ask again, and what `check` last
+    /// said; none, not one of its.
     checked: BTreeMap<(String, String), (Instant, Option<VmSupport>)>,
     /// What a listing asked for and found old or missing.
     wanted: BTreeSet<(String, String)>,
@@ -74,42 +61,106 @@ vendetta_instance::instance_local! {
     static KNOWN: Mutex<Known> = Mutex::new(Known::default());
 }
 
-fn driver(kind: &str) -> Result<Driver> {
-    Driver::find(kind, vms::beside().as_deref(), None)
+vendetta_instance::instance_local! {
+    /// Held while a run is named and recorded: no two take one name.
+    static NAMING: Mutex<()> = Mutex::new(());
 }
 
-/// The run kinds installed here; none for a person's Vendetta, which makes
-/// no hosts.
-pub fn kinds() -> Vec<Kind> {
+fn driver(kind: &str) -> Result<Driver> {
+    Driver::find(kind, vms::beside().as_deref(), None).map_err(|error| anyhow!(said(&error)))
+}
+
+/// A provisioner's `error` as people are shown it, whatever it printed.
+fn said(error: &anyhow::Error) -> String {
+    words(&format!("{error:#}"))
+}
+
+/// `text` of a provisioner's on one line: no control character, no login,
+/// and cut.
+fn words(text: &str) -> String {
+    let text = vendetta_base::project_identity::without_login(text);
+    let plain = text.replace(char::is_control, " ");
+    let mut words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((end, _)) = words.char_indices().nth(WORDS) {
+        words.truncate(end);
+        words.push('…');
+    }
+    words
+}
+
+/// Asks `driver`, its error as [`said`].
+fn call<T: DeserializeOwned>(driver: &Driver, request: HostRequest, within: Duration) -> Result<T> {
+    driver
+        .host(request, within)
+        .map_err(|error| anyhow!(said(&error)))
+}
+
+/// The run kinds installed here, as last described; none for a person's
+/// Vendetta, which makes no hosts. Described again behind the caller.
+pub fn kinds() -> Vec<RunKind> {
     if vendetta_base::settings::person::is_person() {
         return Vec::new();
     }
-    if let Some((at, kinds)) = &KNOWN.lock().unwrap().kinds
-        && at.elapsed() < FRESH
-    {
-        return kinds.clone();
+    let mut known = KNOWN.lock().unwrap();
+    let kinds = known.kinds.clone();
+    if kinds.as_ref().is_none_or(|(at, _)| at.elapsed() >= FRESH) && !known.describing {
+        known.describing = true;
+        drop(known);
+        behind(describe_all, |known| known.describing = false);
     }
-    let kinds: Vec<Kind> = vendetta_provision::installed(vms::beside().as_deref())
+    kinds.map(|(_, kinds)| kinds).unwrap_or_default()
+}
+
+/// Runs `work` on a thread of its own, then `done`; when it says something
+/// changed, that is told as the projects changing.
+fn behind(work: impl FnOnce() -> bool + Send + 'static, done: fn(&mut Known)) {
+    let spawned = vendetta_instance::Builder::new()
+        .name("run-kinds".into())
+        .spawn(move || {
+            let changed = work();
+            done(&mut KNOWN.lock().unwrap());
+            if changed {
+                crate::people::admin::publish(vendetta_protocol::Event::Projects);
+            }
+        });
+    if spawned.is_err() {
+        done(&mut KNOWN.lock().unwrap());
+    }
+}
+
+/// Asks each provisioner what it makes; whether that is other than before.
+/// One that does not answer now is as it last said.
+fn describe_all() -> bool {
+    let before = KNOWN.lock().unwrap().kinds.clone();
+    let before = before.map(|(_, kinds)| kinds).unwrap_or_default();
+    let kinds: Vec<RunKind> = vendetta_provision::installed(vms::beside().as_deref())
         .into_iter()
         .filter(|name| !vms::KINDS.contains(&name.as_str()))
-        .filter_map(|name| describe(&name))
+        .filter_map(|name| {
+            describe(&name)
+                .unwrap_or_else(|_| before.iter().find(|kind| kind.kind == name).cloned())
+        })
         .collect();
-    KNOWN.lock().unwrap().kinds = Some((Instant::now(), kinds.clone()));
-    kinds
+    let changed = kinds != before;
+    KNOWN.lock().unwrap().kinds = Some((Instant::now(), kinds));
+    changed
 }
 
 /// Provisioner `name` as a run kind; none when it makes no runs.
-fn describe(name: &str) -> Option<Kind> {
-    let described: HostDescription = driver(name)
-        .ok()?
-        .host(HostRequest::Describe, Duration::from_secs(5))
-        .ok()?;
-    let run = described.run?;
+fn describe(name: &str) -> Result<Option<RunKind>> {
+    let described: HostDescription = call(
+        &driver(name)?,
+        HostRequest::Describe,
+        Duration::from_secs(5),
+    )?;
+    let Some(run) = described.run else {
+        return Ok(None);
+    };
     let png = match vendetta_agents::agents::logos::variant(&run.svg) {
         Ok(drawn) => STANDARD.encode(drawn.png),
         Err(error) => {
-            eprintln!("Hosts: {name}'s mark: {error:#}");
-            return None;
+            eprintln!("Hosts: {name}'s mark: {}", said(&error));
+            return Ok(None);
         }
     };
     let shown = RunKind {
@@ -121,53 +172,71 @@ fn describe(name: &str) -> Option<Kind> {
     };
     if !shown.valid() {
         eprintln!("Hosts: {name}'s name or mark is empty or too long");
-        return None;
+        return Ok(None);
     }
-    Some(Kind {
-        shown,
-        support: described.support,
-    })
+    Ok(Some(shown))
 }
 
 /// The kind `place` names, `KIND` or `KIND-NAME`, and with a name, the run's.
-pub fn parse(place: &str) -> Option<(Kind, Option<String>)> {
-    parse_in(&kinds(), place)
+/// Provisioners are asked now when none known has it.
+pub fn parse(place: &str) -> Option<(RunKind, Option<String>)> {
+    parse_in(&kinds(), place).or_else(|| {
+        let old = {
+            let known = KNOWN.lock().unwrap();
+            let at = known.kinds.as_ref().map(|(at, _)| *at);
+            at.is_none_or(|at| at.elapsed() >= FRESH)
+        };
+        if !old || vendetta_base::settings::person::is_person() {
+            return None;
+        }
+        describe_all();
+        parse_in(&kinds(), place)
+    })
 }
 
-/// [`parse`], of `kinds`.
-pub fn parse_in(kinds: &[Kind], place: &str) -> Option<(Kind, Option<String>)> {
+/// [`parse`], of `kinds`. The name may be none a host can have: [`check_name`].
+pub fn parse_in(kinds: &[RunKind], place: &str) -> Option<(RunKind, Option<String>)> {
     kinds.iter().find_map(|kind| {
-        let rest = place.strip_prefix(kind.shown.kind.as_str())?;
-        let named = rest.starts_with('-') && super::valid_name(place);
+        let rest = place.strip_prefix(kind.kind.as_str())?;
+        let named = rest.starts_with('-') && !rest.contains('/');
         (rest.is_empty() || named).then(|| (kind.clone(), named.then(|| place.to_owned())))
     })
 }
 
+/// Refused, saying what a run of `kind` may be named, unless `name` is that.
+pub fn check_name(kind: &RunKind, name: &str) -> Result<()> {
+    ensure!(
+        super::valid_name(name),
+        "{PLACE_UNKNOWN}: a new {} is named {}-NAME, NAME of a-z, 0-9 and '-', at most 63 with \
+         the kind and not ending in '-'",
+        kind.name,
+        kind.kind
+    );
+    Ok(())
+}
+
 /// Why no run can be made here at all, whatever the repository.
-fn unable(kind: &Kind) -> Option<String> {
-    if let Err(error) = super::coordinator() {
-        let error = error.to_string();
-        let words = error.split_once(": ").map(|(_, words)| words.to_owned());
-        return Some(words.unwrap_or(error));
-    }
-    (!kind.support.available).then(|| {
-        let reason = kind.support.reason.clone();
-        reason.unwrap_or_else(|| format!("No {} can start here", kind.shown.name))
-    })
+fn unable() -> Option<String> {
+    let error = super::coordinator().err()?.to_string();
+    let words = error.split_once(": ").map(|(_, words)| words.to_owned());
+    Some(words.unwrap_or(error))
 }
 
 /// Whether a run of `kind` of `repository` can start, as last asked; none
 /// when the kind makes none of it, or was not asked yet ([`refresh`]).
-pub fn offer(kind: &Kind, repository: &str) -> Option<VmSupport> {
-    let key = (kind.shown.kind.clone(), repository.to_owned());
+pub fn offer(kind: &RunKind, repository: &str) -> Option<VmSupport> {
+    let key = (kind.kind.clone(), repository.to_owned());
     let mut known = KNOWN.lock().unwrap();
     let held = known.checked.get(&key).cloned();
-    if held.as_ref().is_none_or(|(at, _)| at.elapsed() >= FRESH) {
+    if held
+        .as_ref()
+        .is_none_or(|(until, _)| *until <= Instant::now())
+    {
         known.wanted.insert(key);
     }
     drop(known);
     let mut support = held?.1?;
-    if let Some(reason) = unable(kind) {
+    if let Some(reason) = unable() {
         support = VmSupport {
             available: false,
             reason: Some(reason),
@@ -187,25 +256,19 @@ pub fn refresh() {
         known.asking = true;
         std::mem::take(&mut known.wanted)
     };
-    let spawned = vendetta_instance::Builder::new()
-        .name("run-kinds".into())
-        .spawn(move || {
+    behind(
+        move || {
             let mut by_kind: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for (kind, repository) in wanted {
                 by_kind.entry(kind).or_default().push(repository);
             }
-            let mut changed = false;
-            for (kind, repositories) in by_kind {
-                changed |= ask(&kind, repositories);
-            }
-            KNOWN.lock().unwrap().asking = false;
-            if changed {
-                crate::people::admin::publish(vendetta_protocol::Event::Projects);
-            }
-        });
-    if spawned.is_err() {
-        KNOWN.lock().unwrap().asking = false;
-    }
+            let asked = by_kind
+                .into_iter()
+                .map(|(kind, repositories)| ask(&kind, repositories));
+            asked.fold(false, |changed, now| changed | now)
+        },
+        |known| known.asking = false,
+    );
 }
 
 /// Asks `kind` about `repositories` and keeps what it says; whether that is
@@ -214,18 +277,22 @@ fn ask(kind: &str, repositories: Vec<String>) -> bool {
     let request = HostRequest::Check {
         repositories: repositories.clone(),
     };
-    let answer = driver(kind).and_then(|driver| driver.host::<Runnable>(request, CHECK));
+    let answer = driver(kind).and_then(|driver| call::<Runnable>(&driver, request, CHECK));
+    let until = Instant::now() + if answer.is_ok() { CHECKED } else { FRESH };
     let mut known = KNOWN.lock().unwrap();
     let mut changed = false;
     for repository in repositories {
         let support = match &answer {
-            Ok(answer) => answer.get(&repository).cloned(),
+            Ok(answer) => answer.get(&repository).map(|support| VmSupport {
+                available: support.available,
+                reason: support.reason.as_deref().map(words),
+            }),
             Err(error) => Some(VmSupport {
                 available: false,
-                reason: Some(format!("{error:#}")),
+                reason: Some(error.to_string()),
             }),
         };
-        let now = (Instant::now(), support);
+        let now = (until, support);
         let key = (kind.to_owned(), repository);
         let before = known.checked.insert(key, now.clone());
         changed |= before.and_then(|(_, support)| support) != now.1;
@@ -235,29 +302,43 @@ fn ask(kind: &str, repositories: Vec<String>) -> bool {
 
 /// Refused with the reason unless a run of `kind` of `repository` can start:
 /// asked now.
-pub fn check(kind: &Kind, repository: &str) -> Result<()> {
-    if let Some(reason) = unable(kind) {
+pub fn check(kind: &RunKind, repository: &str) -> Result<()> {
+    if let Some(reason) = unable() {
         bail!("{reason}");
     }
-    ask(&kind.shown.kind, vec![repository.to_owned()]);
-    let support = offer(kind, repository)
-        .with_context(|| format!("{} is not of {repository}", kind.shown.name))?;
+    if ask(&kind.kind, vec![repository.to_owned()]) {
+        crate::people::admin::publish(vendetta_protocol::Event::Projects);
+    }
+    let support =
+        offer(kind, repository).with_context(|| format!("{} is not of {repository}", kind.name))?;
     ensure!(
         support.available,
         "{}",
         support
             .reason
-            .unwrap_or_else(|| format!("No {} can start of it", kind.shown.name))
+            .unwrap_or_else(|| format!("No {} can start of it", kind.name))
     );
     Ok(())
 }
 
-/// Whether a launch on `place` makes a run here: a kind's, unless a worker is
-/// called that. The coordinator is asked, which knows one just made first.
+/// The job making host `name` here now.
+pub fn making(name: &str) -> Option<Job> {
+    job_of(name, State::Running)
+}
+
+/// The newest job that made or makes host `name`, in `state`.
+fn job_of(name: &str, state: State) -> Option<Job> {
+    let mut jobs = jobs::list().into_iter();
+    jobs.find(|job| job.kind == JobKind::HostCreate && job.target == name && job.state == state)
+}
+
+/// Whether a launch on `place` makes a run here, or waits for one being
+/// made: a kind's, unless a worker is called that. The coordinator is asked,
+/// which knows one just made first.
 pub fn makes(place: &str) -> Result<bool> {
     Ok(match parse(place) {
         Some((_, None)) => true,
-        Some((_, Some(name))) => !worker_names()?.contains(&name),
+        Some((_, Some(name))) => making(&name).is_some() || !worker_names()?.contains(&name),
         None => false,
     })
 }
@@ -295,7 +376,7 @@ fn free_name(kind: &str, words: &str, taken: impl Fn(&str) -> bool) -> String {
 
 /// What a new run is of and for.
 pub struct New<'a> {
-    pub kind: &'a Kind,
+    pub kind: &'a RunKind,
     /// Its whole name, `KIND-NAME`; none, one after `words`.
     pub name: Option<String>,
     pub words: &'a str,
@@ -303,7 +384,6 @@ pub struct New<'a> {
     pub repository: String,
     /// Its project, whose checkout its worker has before the run is done.
     pub project: Option<String>,
-    pub tags: Vec<String>,
 }
 
 /// Makes a run as a job, whose target is its name; the job already making the
@@ -312,118 +392,152 @@ pub fn make(new: New) -> Result<Job> {
     super::require_admin("host_create")?;
     let context = Context::load()?;
     let parent = super::coordinator()?;
-    // One that left, or died long ago, frees its name first.
-    tidy()?;
+    let named = |records: &made::Records| {
+        let name = new.name.as_ref();
+        name.is_some_and(|name| records.contains_key(name) && making(name).is_none())
+    };
+    if named(&made::read(&context.state)?) {
+        // One that left, or died long ago, frees its name first.
+        tidy()?;
+    }
+    let naming = NAMING.lock().unwrap();
+    if let Some(job) = new.name.as_deref().and_then(making) {
+        return Ok(job);
+    }
     let kept = made::read(&context.state)?;
     let workers = worker_names()?;
-    let mut creating = CREATING.lock().unwrap();
-    if let Some(other) = creating.as_ref() {
-        if new.name.as_ref() == Some(other)
-            && let Some(job) = jobs::list().into_iter().find(|job| {
-                job.kind == JobKind::HostCreate
-                    && job.state == State::Running
-                    && job.target == *other
-            })
-        {
-            return Ok(job);
-        }
-        bail!("{HOST_BUSY}: {other} is being made: one host at a time");
-    }
-    let taken = |name: &str| kept.contains_key(name) || workers.contains(name);
-    let kind = &new.kind.shown;
+    let kind = new.kind;
     let name = match new.name {
         Some(name) => {
-            ensure!(!workers.contains(&name), "There is a worker {name} already");
-            ensure!(
-                !kept.contains_key(&name),
-                "{HOST_BUSY}: {name} was being made as this worker restarted: \
-                 it is up or removed within 10 minutes"
-            );
+            check_name(kind, &name)?;
+            if workers.contains(&name) {
+                // Made since the launch was placed: asked again, it goes there.
+                return job_of(&name, State::Done)
+                    .with_context(|| format!("There is a worker {name} already"));
+            }
+            if let Some(record) = kept.get(&name) {
+                bail!(
+                    "{HOST_BUSY}: {name} {}",
+                    if record.ending {
+                        "could not be ended yet: it is tried again each minute"
+                    } else {
+                        "was being made as this worker restarted: it is up or removed within \
+                         10 minutes"
+                    }
+                );
+            }
             name
         }
-        None => free_name(&kind.kind, new.words, taken),
+        None => free_name(&kind.kind, new.words, |name| {
+            kept.contains_key(name) || workers.contains(name) || making(name).is_some()
+        }),
     };
-    let job = jobs::begin(JobKind::HostCreate, None, &name, &STEPS)?;
-    *creating = Some(name.clone());
-    drop(creating);
     let record = made::Made {
         kind: kind.kind.clone(),
-        run: true,
-        tags: new.tags,
         created_ms: vendetta_protocol::now_ms_i64(),
         ..made::Made::default()
     };
-    let (shown, repository, project) = (kind.clone(), new.repository, new.project);
+    made::update(&context.state, |records| {
+        records.insert(name.clone(), record.clone());
+        Ok(())
+    })?;
+    let job = match jobs::begin(JobKind::HostCreate, None, &name, &STEPS) {
+        Ok(job) => job,
+        Err(error) => {
+            forget(&context, &name)?;
+            return Err(error);
+        }
+    };
+    drop(naming);
+    let (kind, repository, project) = (kind.clone(), new.repository, new.project);
     super::run_job(&job, name.clone(), move |step| {
-        let result = up(
-            &context, &parent, &name, shown, record, repository, project, step,
-        );
-        *CREATING.lock().unwrap() = None;
-        result.map(|()| Some(JobResult::Made(JobMade { name })))
+        let making = Making {
+            context: &context,
+            name: &name,
+            record: &record,
+            step,
+        };
+        making.up(&parent, kind, repository, project)?;
+        Ok(Some(JobResult::Made(JobMade { name })))
     })?;
     Ok(job)
 }
 
-/// The steps of making a run; nothing of one that failed stays.
-#[allow(clippy::too_many_arguments)]
-fn up(
-    context: &Context,
-    parent: &str,
-    name: &str,
-    shown: RunKind,
-    record: made::Made,
-    repository: String,
-    project: Option<String>,
-    step: &dyn Fn(&str),
-) -> Result<()> {
-    step("create");
-    let driver = driver(&record.kind)?;
-    let url = super::coordinator_url(&context.config)?;
-    let code = super::invite(name, parent, Some(shown))?;
-    made::update(&context.state, |records| {
-        records.insert(name.to_owned(), record.clone());
-        Ok(())
-    })?;
-    let spec = HostSpec {
-        name: name.to_owned(),
-        repository: Some(repository),
-        config: super::guest_config(&record.kind, &record.tags),
-        enroll: Enroll {
-            url,
-            code: code.clone(),
-            worker_name: name.to_owned(),
-            tags: record.tags.clone(),
-        },
-        ..HostSpec::default()
-    };
-    let linked = driver
-        .host::<Value>(HostRequest::Create { spec }, CHANGE)
-        // What it ran may repeat what it was given.
-        .map_err(|error| anyhow::anyhow!("{}", format!("{error:#}").replace(&code, "CODE")))
-        .and_then(|_| {
-            step("enroll");
-            wait(&driver, name, step)
+/// A run being made by its job.
+struct Making<'a> {
+    context: &'a Context,
+    name: &'a str,
+    record: &'a made::Made,
+    step: &'a dyn Fn(&str),
+}
+
+impl Making<'_> {
+    /// The steps of making it. Of one that failed nothing stays, or its
+    /// record until the sweep has ended it.
+    fn up(
+        &self,
+        parent: &str,
+        kind: RunKind,
+        repository: String,
+        project: Option<String>,
+    ) -> Result<()> {
+        let (context, name) = (self.context, self.name);
+        (self.step)("create");
+        let ready = driver(&self.record.kind).and_then(|driver| {
+            let url = super::coordinator_url(&context.config)?;
+            Ok((driver, url, super::invite(name, parent, Some(kind))?))
         });
-    match linked {
-        Ok(worker) => {
-            made::update(&context.state, |records| {
-                if let Some(record) = records.get_mut(name) {
-                    record.worker_id = Some(worker.clone());
+        let (driver, url, code) = match ready {
+            Ok(ready) => ready,
+            // Nothing was asked for yet.
+            Err(error) => {
+                forget(context, name)?;
+                return Err(error);
+            }
+        };
+        match self.start(&driver, url, &code, repository) {
+            Ok(worker) => {
+                adopt(context, name, worker)?;
+                if let Some(project) = project {
+                    wait_checkout(name, &project);
                 }
                 Ok(())
-            })?;
-            if let Some(project) = project {
-                wait_checkout(&worker, &project);
             }
-            Ok(())
-        }
-        Err(error) => {
-            let worker = super::provisioned().into_iter().find(|w| w.name == name);
-            if let Err(kept) = remove(context, name, &record, worker.as_ref().map(|w| &*w.id)) {
-                eprintln!("Hosts: removing {name}, which failed to start: {kept:#}");
+            Err(error) => {
+                if let Err(kept) = remove(context, name, self.record, &|_| {}) {
+                    eprintln!("Hosts: {name} failed to start and is ended later: {kept:#}");
+                }
+                Err(error)
             }
-            Err(error)
         }
+    }
+
+    /// Asks for its machine and waits for its worker: its id.
+    fn start(
+        &self,
+        driver: &Driver,
+        url: String,
+        code: &str,
+        repository: String,
+    ) -> Result<String> {
+        let spec = HostSpec {
+            name: self.name.to_owned(),
+            repository: Some(repository),
+            config: super::guest_config(&self.record.kind, &[]),
+            enroll: Enroll {
+                url,
+                code: code.to_owned(),
+                worker_name: self.name.to_owned(),
+                tags: Vec::new(),
+            },
+            ..HostSpec::default()
+        };
+        driver
+            .host::<Value>(HostRequest::Create { spec }, CHANGE)
+            // What it ran may repeat what it was given.
+            .map_err(|error| anyhow!(words(&format!("{error:#}").replace(code, "CODE"))))?;
+        (self.step)("enroll");
+        wait(driver, self.name, self.step)
     }
 }
 
@@ -441,7 +555,7 @@ fn wait(driver: &Driver, name: &str, step: &dyn Fn(&str)) -> Result<String> {
         }
         looked = Instant::now();
         // One that cannot say now is asked again.
-        let Ok(hosts) = driver.host::<Hosts>(HostRequest::Hosts, vms::QUICK) else {
+        let Ok(hosts) = call::<Hosts>(driver, HostRequest::Hosts, vms::QUICK) else {
             return Ok(());
         };
         ensure!(
@@ -454,45 +568,68 @@ fn wait(driver: &Driver, name: &str, step: &dyn Fn(&str)) -> Result<String> {
     })
 }
 
-/// Waits until worker `id` lists its checkout of `project`; a launch on one
+/// Waits until worker `name` has its checkout of `project`; a launch on one
 /// that never does clones it there.
-fn wait_checkout(id: &str, project: &str) {
+fn wait_checkout(name: &str, project: &str) {
     let end = Instant::now() + vendetta_protocol::timer("RUN_CHECKOUT", CHECKOUT_WAIT);
+    let launch = json!({"project_id": project, "place": HOST, "check_only": true});
     while Instant::now() < end {
-        let answer = vendetta_base::link::coordinator_call(
-            "fleet_list",
-            json!({"method": "list_projects", "params": {}}),
-        )
-        .unwrap_or_default();
-        let known = answer["workers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|worker| worker["id"] == id)
-            .flat_map(|worker| {
-                worker["result"]["projects"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-            })
-            .filter(|listed| listed["id"] == project)
-            .flat_map(|listed| listed["places"].as_array().into_iter().flatten())
-            .any(|place| place["place"] == HOST && place["checkout"].is_string());
-        if known {
+        let checked = vendetta_base::link::coordinator_call(
+            "fleet_create",
+            json!({"worker": name, "params": launch}),
+        );
+        if checked.is_ok_and(|checked| checked["checkout"].is_string()) {
             return;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
-/// Removes run `name`: its worker `worker` from the coordinator, the run
-/// itself, and its record, which stays when the run could not be ended.
-fn remove(context: &Context, name: &str, record: &made::Made, worker: Option<&str>) -> Result<()> {
-    if let Some(id) = worker {
-        super::leave(id)?;
+/// Removes run `name`: the run itself, so that no machine of it can join any
+/// more, then its worker from the coordinator, and its record last. What
+/// fails leaves the record, by which the sweep starts over.
+pub(super) fn remove(
+    context: &Context,
+    name: &str,
+    record: &made::Made,
+    step: &dyn Fn(&str),
+) -> Result<()> {
+    made::update(&context.state, |records| {
+        if let Some(record) = records.get_mut(name) {
+            record.ending = true;
+        }
+        Ok(())
+    })?;
+    step("destroy");
+    let destroy = HostRequest::Destroy { name: name.into() };
+    call::<Value>(&driver(&record.kind)?, destroy, CHANGE)?;
+    step("leave");
+    if let Some(worker) = worker_of(name, record, &super::ask_provisioned()?) {
+        super::leave(&worker.id)?;
     }
-    driver(&record.kind)?.host::<Value>(HostRequest::Destroy { name: name.into() }, CHANGE)?;
+    step("forget");
     forget(context, name)
+}
+
+/// The worker of run `name`: its record's, or, joined since, by its name.
+fn worker_of<'a>(
+    name: &str,
+    record: &made::Made,
+    workers: &'a [ProvisionedWorker],
+) -> Option<&'a ProvisionedWorker> {
+    workers.iter().find(|worker| match &record.worker_id {
+        Some(id) => worker.id == *id,
+        None => worker.name == name,
+    })
+}
+
+fn adopt(context: &Context, name: &str, worker: String) -> Result<()> {
+    made::update(&context.state, |records| {
+        if let Some(record) = records.get_mut(name) {
+            record.worker_id = Some(worker);
+        }
+        Ok(())
+    })
 }
 
 fn forget(context: &Context, name: &str) -> Result<()> {
@@ -510,8 +647,9 @@ enum Act {
     Adopt(String),
     /// Its worker left by itself.
     Forget,
-    /// Its worker, by id, is gone without leaving, or none ever joined.
-    Remove(Option<String>),
+    /// Its worker is gone without leaving, none ever joined, or it could not
+    /// be ended before.
+    Remove,
 }
 
 fn act(
@@ -522,18 +660,15 @@ fn act(
     now_ms: i64,
 ) -> Act {
     let gone_ms = gone.as_millis() as u64;
-    let worker = workers.iter().find(|worker| match &made.worker_id {
-        Some(id) => worker.id == *id,
-        None => worker.name == name,
-    });
-    match worker {
-        Some(worker) if !worker.linked && worker.unlinked_ms >= gone_ms => {
-            Act::Remove(Some(worker.id.clone()))
-        }
+    if made.ending {
+        return Act::Remove;
+    }
+    match worker_of(name, made, workers) {
+        Some(worker) if !worker.linked && worker.unlinked_ms >= gone_ms => Act::Remove,
         Some(worker) if made.worker_id.is_none() => Act::Adopt(worker.id.clone()),
         Some(_) => Act::Keep,
         None if made.worker_id.is_some() => Act::Forget,
-        None if now_ms - made.created_ms >= gone_ms as i64 => Act::Remove(None),
+        None if now_ms - made.created_ms >= gone_ms as i64 => Act::Remove,
         None => Act::Keep,
     }
 }
@@ -543,11 +678,10 @@ fn act(
 /// destroy` does. The coordinator's answer decides, so none while it is away.
 pub fn tidy() -> Result<()> {
     let context = Context::load()?;
-    let busy = BUSY.lock().unwrap().clone();
     // Read before the coordinator is asked: a worker recorded here is one it knows.
     let runs: Vec<(String, made::Made)> = made::read(&context.state)?
         .into_iter()
-        .filter(|(name, made)| made.run && !busy.contains(name))
+        .filter(|(_, made)| made.is_run())
         .collect();
     if runs.is_empty() {
         return Ok(());
@@ -555,24 +689,22 @@ pub fn tidy() -> Result<()> {
     let workers = super::ask_provisioned()?;
     let gone = vendetta_protocol::timer("RUN_GONE", GONE);
     for (name, made) in runs {
-        let done = match act(
-            &name,
-            &made,
-            &workers,
-            gone,
-            vendetta_protocol::now_ms_i64(),
-        ) {
+        let now_ms = vendetta_protocol::now_ms_i64();
+        let act = act(&name, &made, &workers, gone, now_ms);
+        // One a job works on, or changed since, is not the sweep's now.
+        let Some(_held) = (act != Act::Keep).then(|| Held::take(&name)).flatten() else {
+            continue;
+        };
+        if made::read(&context.state)?.get(&name) != Some(&made) {
+            continue;
+        }
+        let done = match act {
             Act::Keep => Ok(()),
             Act::Forget => forget(&context, &name),
-            Act::Adopt(id) => made::update(&context.state, |records| {
-                if let Some(record) = records.get_mut(&name) {
-                    record.worker_id = Some(id);
-                }
-                Ok(())
-            }),
-            Act::Remove(worker) => {
-                eprintln!("Hosts: {name}'s worker is gone: removing it");
-                remove(&context, &name, &made, worker.as_deref())
+            Act::Adopt(id) => adopt(&context, &name, id),
+            Act::Remove => {
+                eprintln!("Hosts: ending {name}, whose worker is gone");
+                remove(&context, &name, &made, &|_| {})
             }
         };
         if let Err(error) = done {
@@ -582,51 +714,26 @@ pub fn tidy() -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A host held from every job and sweep but this one.
+struct Held(String);
 
-    #[test]
-    fn a_run_is_named_after_its_agent_and_apart_from_the_others() {
-        let name = |words: &str, taken: &[&str]| free_name("svc", words, |n| taken.contains(&n));
-        assert_eq!(name("Fix the Login!", &[]), "svc-fix-the-login");
-        assert_eq!(name("shop", &["svc-shop", "svc-shop-2"]), "svc-shop-3");
-        assert_eq!(name("Поправи", &[]), "svc-agent");
-        let long = name(&"word ".repeat(40), &[]);
-        assert!(super::super::valid_name(&long), "{long}");
-    }
-
-    #[test]
-    fn only_a_run_whose_worker_is_gone_is_removed() {
-        let gone = Duration::from_secs(600);
-        let worker = |linked, unlinked_ms| ProvisionedWorker {
-            id: "w1".into(),
-            name: "svc-a".into(),
-            linked,
-            unlinked_ms,
-        };
-        let joined = made::Made {
-            worker_id: Some("w1".into()),
-            run: true,
-            ..Default::default()
-        };
-        let unjoined = made::Made {
-            worker_id: None,
-            ..joined.clone()
-        };
-        let act =
-            |made: &made::Made, workers: &[_], now| super::act("svc-a", made, workers, gone, now);
-        assert_eq!(act(&joined, &[worker(true, 0)], 0), Act::Keep);
-        assert_eq!(act(&joined, &[worker(false, 599_999)], 0), Act::Keep);
-        let removed = Act::Remove(Some("w1".into()));
-        assert_eq!(act(&joined, &[worker(false, 600_000)], 0), removed);
-        assert_eq!(act(&joined, &[], 0), Act::Forget);
-        // Cut off as it was made: its worker may still join, for as long as its code lives.
-        assert_eq!(act(&unjoined, &[], 599_999), Act::Keep);
-        assert_eq!(act(&unjoined, &[], 600_000), Act::Remove(None));
-        assert_eq!(
-            act(&unjoined, &[worker(true, 0)], 0),
-            Act::Adopt("w1".into())
-        );
+impl Held {
+    /// None while something else changes it.
+    fn take(name: &str) -> Option<Self> {
+        let mut busy = BUSY.lock().unwrap();
+        if busy.iter().any(|busy| busy == name) {
+            return None;
+        }
+        busy.push(name.to_owned());
+        Some(Self(name.to_owned()))
     }
 }
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        BUSY.lock().unwrap().retain(|name| *name != self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests;

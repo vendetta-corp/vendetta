@@ -37,6 +37,8 @@ const START_STEPS: [&str; 2] = ["start", "linked"];
 const STOP_STEPS: [&str; 1] = ["stop"];
 const UPDATE_STEPS: [&str; 4] = ["image", "stop", "update", "start"];
 const DESTROY_STEPS: [&str; 3] = ["leave", "destroy", "forget"];
+/// A run's machine could join again until it is ended.
+const DESTROY_RUN_STEPS: [&str; 3] = ["destroy", "leave", "forget"];
 
 /// Making a host's disks and starting it: a base made from the image the
 /// first time takes the longest.
@@ -48,8 +50,7 @@ const STOP_DEADLINE: Duration = Duration::from_secs(90);
 const LINK_WAIT: Duration = Duration::from_secs(3 * 60);
 
 vendetta_instance::instance_local! {
-    /// The host being made now: one at a time, since the coordinator keeps
-    /// one pending invite.
+    /// The VM being made now: one at a time.
     static CREATING: Mutex<Option<String>> = Mutex::new(None);
 }
 
@@ -184,7 +185,6 @@ pub fn options() -> Result<HostOptionList> {
             kind.reason = Some("A person's Vendetta makes no hosts".into());
         }
     }
-    kinds.extend(runs::kinds().into_iter().map(runs::Kind::option));
     Ok(HostOptionList {
         kinds,
         budget: vms::budget(context.vms()),
@@ -353,12 +353,9 @@ pub fn create(args: HostCreate) -> Result<Job> {
         "A host's name is 1 to 63 of a-z, 0-9, and '-', starting with a letter"
     );
     vendetta_base::settings::sandboxes::validate_tags("tags", &args.tags)?;
-    if !vms::KINDS.contains(&args.kind.as_str()) {
-        return create_run(args);
-    }
     ensure!(
-        args.repository.is_none(),
-        "A repository is for a run, not a {}",
+        vms::KINDS.contains(&args.kind.as_str()),
+        "A host is a vm or a microvm, not {}",
         args.kind
     );
     let context = Context::load()?;
@@ -387,13 +384,13 @@ pub fn create(args: HostCreate) -> Result<Job> {
     let name = args.name.clone();
     let made = made::Made {
         kind: args.kind.clone(),
-        run: false,
         cpus,
         memory,
         disk,
         tags: args.tags.clone(),
         worker_id: None,
         created_ms: vendetta_protocol::now_ms_i64(),
+        ending: false,
     };
     run_job(&job, name.clone(), move |step| {
         let result = make(&context, &parent, &name, made, step);
@@ -401,29 +398,6 @@ pub fn create(args: HostCreate) -> Result<Job> {
         result.map(|()| Some(JobResult::Made(JobMade { name })))
     })?;
     Ok(job)
-}
-
-/// `host_create` of a run's kind, whose name begins with the kind.
-fn create_run(args: HostCreate) -> Result<Job> {
-    let (kind, name) = runs::parse(&args.name)
-        .filter(|(kind, _)| kind.shown.kind == args.kind)
-        .with_context(|| match runs::parse(&args.kind) {
-            Some(_) => format!("A {0} host is named {0}-NAME", args.kind),
-            None => format!("No provisioner here makes {} hosts", args.kind),
-        })?;
-    ensure!(args.size.is_empty(), "{} has no sizes", kind.shown.name);
-    let repository = args
-        .repository
-        .with_context(|| format!("{} names its repository", kind.shown.name))?;
-    runs::check(&kind, &repository)?;
-    runs::make(runs::New {
-        kind: &kind,
-        name,
-        words: "",
-        repository,
-        project: None,
-        tags: args.tags,
-    })
 }
 
 fn parse_url(url: &str) -> Option<(&str, &str, Option<&str>, &str)> {
@@ -651,7 +625,7 @@ fn record(name: &str) -> Result<(Context, made::Made)> {
 fn record_vm(name: &str) -> Result<(Context, made::Made)> {
     let (context, made) = record(name)?;
     ensure!(
-        !made.run,
+        !made.is_run(),
         "{}: {name} is a run: it is only destroyed",
         vendetta_provision::host::NOT_SUPPORTED
     );
@@ -813,9 +787,17 @@ pub fn destroy(name: &str) -> Result<Job> {
     refuse_busy(name)?;
     let (context, made) = record(name)?;
     refuse_running_agents(name, &made)?;
-    let job = jobs::begin(Kind::HostDestroy, None, name, &DESTROY_STEPS)?;
+    let steps = if made.is_run() {
+        DESTROY_RUN_STEPS
+    } else {
+        DESTROY_STEPS
+    };
+    let job = jobs::begin(Kind::HostDestroy, None, name, &steps)?;
     let host = name.to_owned();
     run_job(&job, host.clone(), move |step| {
+        if made.is_run() {
+            return runs::remove(&context, &host, &made, step).map(|()| None);
+        }
         step("leave");
         if let Some(id) = &made.worker_id
             && provisioned().iter().any(|worker| &worker.id == id)

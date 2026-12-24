@@ -1198,7 +1198,7 @@ fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Valu
     places.extend(
         vendetta_people::hosts::runs::kinds()
             .into_iter()
-            .map(|kind| kind.shown.kind),
+            .map(|kind| kind.kind),
     );
     options.places = places;
     Ok(serde_json::to_value(options)?)
@@ -1248,6 +1248,12 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
                 }
             }
         }
+    };
+    // A run is a worker of its own, which the coordinator's app names through
+    // the one that made it: `WORKER/RUN`.
+    let place = match vendetta_projects::places::split(&place) {
+        (maker, run) if up(link, maker, run) => run.to_owned(),
+        _ => place,
     };
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
@@ -1346,6 +1352,33 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         control.tell_new_member(manager, &key[0], caller.as_deref());
     }
     Ok(Some(result))
+}
+
+/// Whether `run` is a run's worker, and `maker`, which made it, is done
+/// with it: until then an agent for it waits for its job there.
+fn up(link: &Arc<Link>, maker: &str, run: &str) -> bool {
+    if run == vendetta_protocol::rpc::projects::HOST
+        || vendetta_people::hosts::runs::making(run).is_some()
+    {
+        return false;
+    }
+    let listed = ask(link, "list_workers", json!({}), CALL_TIME).unwrap_or_default();
+    let known = |worker: &Value| worker["name"] == run && !worker["run"].is_null();
+    if !listed["workers"]
+        .as_array()
+        .is_some_and(|workers| workers.iter().any(known))
+    {
+        return false;
+    }
+    let me = vendetta_projects::projects::registry::me();
+    let jobs = if maker == me {
+        Value::Null
+    } else {
+        vendetta_people::hosts::elsewhere(maker, "jobs", json!({})).unwrap_or_default()
+    };
+    !jobs["jobs"].as_array().into_iter().flatten().any(|job| {
+        job["kind"] == "host_create" && job["state"] == "running" && job["target"] == run
+    })
 }
 
 fn by_id(

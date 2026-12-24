@@ -1,5 +1,5 @@
 //! The hosts this worker made: `hosts/made.json` in its state, `{NAME:
-//! {kind, run?, cpus?, memory?, disk?, tags, worker_id?, created_ms}}`, written
+//! {kind, cpus?, memory?, disk?, tags, worker_id?, created_ms, ending?}}`, written
 //! only by the host jobs and the runs' sweep, under a lock. Never an enrollment code.
 
 use anyhow::{Result, ensure};
@@ -20,9 +20,7 @@ pub const LIMIT: usize = 64;
 pub struct Made {
     /// Its provisioner: `vm`, `microvm`, or a run's.
     pub kind: String,
-    /// A run, which has none of the sizes.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub run: bool,
+    /// The sizes are a VM's.
     #[serde(default)]
     pub cpus: u32,
     #[serde(default)]
@@ -35,6 +33,16 @@ pub struct Made {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_id: Option<String>,
     pub created_ms: i64,
+    /// A run that is to end: the sweep goes on until it has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ending: bool,
+}
+
+impl Made {
+    /// Any kind that is not a VM's is a run.
+    pub fn is_run(&self) -> bool {
+        !super::vms::KINDS.contains(&self.kind.as_str())
+    }
 }
 
 pub type Records = BTreeMap<String, Made>;
@@ -95,13 +103,13 @@ mod tests {
                 "lab".into(),
                 Made {
                     kind: "vm".into(),
-                    run: false,
                     cpus: 2,
                     memory: "4g".into(),
                     disk: "40G".into(),
                     tags: vec!["gpu".into()],
                     worker_id: None,
                     created_ms: 1,
+                    ending: false,
                 },
             );
             Ok(())

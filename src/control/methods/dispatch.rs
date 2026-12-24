@@ -206,6 +206,7 @@ impl Control {
                 {
                     self.require_owner_or_worker("create_agent")?;
                 }
+                super::projects::file_sessions(self);
                 let (arguments, extra) =
                     match vendetta_projects::projects::placing::place_launch(arguments)? {
                         vendetta_projects::projects::placing::Placed::Answer(answer) => {

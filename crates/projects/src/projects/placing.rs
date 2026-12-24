@@ -16,7 +16,10 @@ use std::{
     time::Duration,
 };
 use vendetta_people::hosts::runs;
-use vendetta_protocol::rpc::projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals};
+use vendetta_protocol::rpc::{
+    hosts::RunKind,
+    projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals},
+};
 
 /// How long a remote has to answer `ls-remote` before a clone.
 const REACH: Duration = Duration::from_secs(10);
@@ -43,7 +46,7 @@ pub enum Decision {
     /// Makes a run of the project's repository first: the one named, else one
     /// named after the agent.
     CreateRun {
-        kind: runs::Kind,
+        kind: RunKind,
         name: Option<String>,
         repository: String,
     },
@@ -63,7 +66,7 @@ pub struct Known {
     served: std::cell::OnceCell<Vec<String>>,
     urls: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
     /// The kinds of run this worker makes.
-    runs: Vec<runs::Kind>,
+    runs: Vec<RunKind>,
 }
 
 impl Known {
@@ -141,7 +144,7 @@ impl Known {
 
     /// The kinds of run this worker makes, as clients show them.
     pub fn run_kinds(&self) -> Vec<vendetta_app_wire::RunKind> {
-        self.runs.iter().map(|kind| kind.shown.clone()).collect()
+        self.runs.clone()
     }
 
     /// The repository a run of `record` is of: its clone URL, no login in it.
@@ -257,6 +260,9 @@ pub fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Deci
         && !own
         && let Some((kind, name)) = runs::parse_in(&known.runs, place)
     {
+        if let Some(name) = &name {
+            runs::check_name(&kind, name)?;
+        }
         let repository = known.repository(record).ok_or_else(|| {
             let why = format!("{} has no remote a run could check out", record.name);
             refused(refusals::NO_CHECKOUT, why)
@@ -382,11 +388,11 @@ pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
     let runs: Vec<PlaceChoice> = known
         .runs
         .iter()
-        .filter(|kind| !names.contains(&kind.shown.kind))
+        .filter(|kind| !names.contains(&kind.kind))
         .filter_map(|kind| {
             let support = runs::offer(kind, &known.repository(record)?)?;
             Some(PlaceChoice {
-                place: kind.shown.kind.clone(),
+                place: kind.kind.clone(),
                 kind: vendetta_protocol::rpc::projects::PlaceKind::Run,
                 clonable: support.available,
                 reason: support.reason.filter(|_| !support.available),
@@ -586,8 +592,11 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
     // Listings show what its provisioner last said; a launch asks it.
     let decision = decision.and_then(|decision| {
         if let Decision::CreateRun {
-            kind, repository, ..
+            kind,
+            name,
+            repository,
         } = &decision
+            && name.as_deref().and_then(runs::making).is_none()
         {
             runs::check(kind, repository)?;
         }
@@ -666,7 +675,6 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 words: agent.unwrap_or(&record.name),
                 repository,
                 project: Some(record.id.clone()),
-                tags: Vec::new(),
             })?;
             Ok(Placed::Answer(json!({"place": job.target, "job": job})))
         }

@@ -6,7 +6,7 @@ use super::*;
 use std::collections::BTreeMap;
 use vendetta_protocol::rpc::projects::create_after_job;
 use vendetta_provision::{
-    Call, InProcess, Provisioner, Request, Status, VmSupport,
+    Call, InProcess, Provisioner, Request, Status,
     host::{HostCall, HostDescription, HostInfo, HostRequest, HostSpec, RunShown},
 };
 
@@ -21,7 +21,12 @@ enum Create {
     Refused,
     /// Its machine ends before its worker joins.
     Ends,
+    /// It waits for a machine: `Fleet::machine` gives it one.
+    Queued,
 }
+
+/// What a `create` does once its run is up.
+type After = Box<dyn FnOnce() -> Result<()> + Send>;
 
 struct Service {
     forge: Arc<Forge>,
@@ -29,8 +34,37 @@ struct Service {
     /// Why no run of the repository can start.
     reason: Mutex<Option<String>>,
     specs: Mutex<Vec<HostSpec>>,
+    after: Mutex<Option<After>>,
+    /// How many of the next `destroy`s fail.
+    stays: Mutex<usize>,
     /// Each run, its worker once it joined.
     runs: Mutex<BTreeMap<String, Option<Worker>>>,
+}
+
+impl Service {
+    /// The machine of `spec`'s run comes up: its worker joins and links.
+    fn start(&self, spec: HostSpec) {
+        let forge = self.forge.clone();
+        let name = spec.name.clone();
+        // A thread of no instance: its worker is on a host of its own.
+        let worker = thread::spawn(move || {
+            let worker = Worker::with_tmux(&spec.name, Some(&forge), |_| String::new());
+            // Its checkout, in an open session: how its worker knows it.
+            let checkout = worker.0.dir.join("work");
+            Forge::clone(&forge, spec.repository.as_ref().unwrap(), &checkout);
+            let folder = checkout.to_str().unwrap();
+            worker.tmux(&["new-session", "-d", "-c", folder, "sleep 900"]);
+            let enroll = &spec.enroll;
+            worker
+                .0
+                .enroll(&enroll.url, &enroll.code, Some(&enroll.worker_name), &[])
+                .unwrap();
+            worker
+        })
+        .join()
+        .unwrap();
+        self.runs.lock().unwrap().insert(name, Some(worker));
+    }
 }
 
 impl Provisioner for Service {
@@ -45,10 +79,7 @@ impl Provisioner for Service {
         Ok(match call.request {
             HostRequest::Describe => json!(HostDescription {
                 kinds: vec![KIND.into()],
-                support: VmSupport {
-                    available: true,
-                    reason: None
-                },
+                support: Default::default(),
                 run: Some(RunShown {
                     name: "Service run".into(),
                     glyph: "S".into(),
@@ -61,7 +92,7 @@ impl Provisioner for Service {
             HostRequest::Check { repositories } => {
                 let reason = self.reason.lock().unwrap().clone();
                 let support = json!({"available": reason.is_none(), "reason": reason});
-                let its = repositories.into_iter().filter(|url| url == REPOSITORY);
+                let its = repositories.into_iter().filter(|url| REPOSITORY.starts_with(url));
                 its.map(|url| (url, support.clone())).collect()
             }
             HostRequest::Hosts => {
@@ -80,40 +111,27 @@ impl Provisioner for Service {
             }
             HostRequest::Create { spec } => {
                 self.specs.lock().unwrap().push(spec.clone());
-                match *self.create.lock().unwrap() {
+                let create = *self.create.lock().unwrap();
+                if create == Create::Refused {
                     // As a program that prints what it was given.
-                    Create::Refused => bail!("no runner took {}", spec.enroll.code),
-                    Create::Ends => {
-                        self.runs.lock().unwrap().insert(spec.name, None);
-                    }
-                    Create::Works => {
-                        let name = spec.name.clone();
-                        self.runs.lock().unwrap().insert(name.clone(), None);
-                        let forge = self.forge.clone();
-                        // A thread of no instance: its worker is on a host of its own.
-                        let worker = thread::spawn(move || {
-                            let worker =
-                                Worker::with_tmux(&spec.name, Some(&forge), |_| String::new());
-                            // Its checkout, in an open session: how its worker knows it.
-                            let checkout = worker.0.dir.join("work");
-                            Forge::clone(&forge, spec.repository.as_ref().unwrap(), &checkout);
-                            let folder = checkout.to_str().unwrap();
-                            worker.tmux(&["new-session", "-d", "-c", folder, "sleep 900"]);
-                            let enroll = &spec.enroll;
-                            worker
-                                .0
-                                .enroll(&enroll.url, &enroll.code, Some(&enroll.worker_name), &[])
-                                .unwrap();
-                            worker
-                        })
-                        .join()
-                        .unwrap();
-                        self.runs.lock().unwrap().insert(name, Some(worker));
-                    }
+                    bail!("no runner took {}", spec.enroll.code);
+                }
+                self.runs.lock().unwrap().insert(spec.name.clone(), None);
+                if create == Create::Works {
+                    self.start(spec);
+                }
+                if let Some(after) = self.after.lock().unwrap().take() {
+                    after()?;
                 }
                 Value::Null
             }
             HostRequest::Destroy { name } => {
+                let mut stays = self.stays.lock().unwrap();
+                if *stays > 0 {
+                    *stays -= 1;
+                    bail!("the service did not answer");
+                }
+                drop(stays);
                 let ended = self.runs.lock().unwrap().remove(&name);
                 drop(ended);
                 Value::Null
@@ -152,6 +170,8 @@ fn fleet(extra: &[(&str, &str)]) -> Fleet {
         create: Mutex::new(Create::Works),
         reason: Mutex::new(None),
         specs: Mutex::default(),
+        after: Mutex::default(),
+        stays: Mutex::default(),
         runs: Mutex::default(),
     });
     vendetta_provision::install(KIND, service.clone());
@@ -212,6 +232,20 @@ impl Fleet {
         (receipt, steps)
     }
 
+    /// A launch on `place`, asked once.
+    fn ask(&self, place: &str) -> Result<Value> {
+        self.a.try_owner(
+            "create_agent",
+            json!({"provider": "fixture", "project_id": ID, "place": place}),
+        )
+    }
+
+    fn job(&self, id: &Value) -> Value {
+        let mut jobs = self.a.call("jobs", json!({}))["jobs"].take();
+        let jobs = jobs.as_array_mut().unwrap();
+        jobs.iter_mut().find(|job| job["id"] == *id).unwrap().take()
+    }
+
     fn owner(&self) -> impl Fn(&str, Value) -> Result<Value> {
         |method, params| self.a.try_owner(method, params)
     }
@@ -260,14 +294,6 @@ fn a_kind_makes_a_run_named_after_its_agent_and_its_name_is_that_run() {
     assert_eq!(kinds[0]["kind"], KIND, "{kinds}");
     assert_eq!(kinds[0]["name"], "Service run", "{kinds}");
     assert!(kinds[0]["png"].as_str().is_some_and(|png| !png.is_empty()));
-    let options = fleet.a.owner("host_options", json!({}));
-    let listed = options["kinds"].as_array().unwrap();
-    assert!(
-        listed
-            .iter()
-            .any(|kind| kind["kind"] == KIND && kind["available"] == true),
-        "{options}"
-    );
 
     // A check makes nothing.
     let checked = fleet.a.owner(
@@ -321,6 +347,127 @@ fn a_kind_makes_a_run_named_after_its_agent_and_its_name_is_that_run() {
         .a
         .try_owner("host_stop", json!({"name": "svc-fix-the-login"}));
     assert!(format!("{:#}", stopped.unwrap_err()).starts_with("not_supported"));
+}
+
+#[test]
+fn runs_are_made_at_once_and_a_second_agent_waits_for_its_own() {
+    let fleet = fleet(&[]);
+    *fleet.service.create.lock().unwrap() = Create::Queued;
+    let one = fleet.ask("svc-one").unwrap()["job"].take();
+    let two = fleet.ask("svc-two").unwrap()["job"].take();
+    let third = fleet.ask(KIND).unwrap()["job"].take();
+    assert_eq!(
+        (&one["target"], &two["target"], &third["target"]),
+        (&json!("svc-one"), &json!("svc-two"), &json!("svc-shop"))
+    );
+    wait(
+        || "each is asked for".into(),
+        || (fleet.service.specs.lock().unwrap().len() == 3).then_some(()),
+    );
+    // Each joins with its own code, whichever is up first.
+    let specs = fleet.service.specs.lock().unwrap().clone();
+    let spec = |name: &str| specs.iter().find(|spec| spec.name == name).unwrap().clone();
+    fleet.service.start(spec("svc-two"));
+    // Another agent for one, from when it has no machine until its job is done.
+    thread::scope(|scope| {
+        let starting = scope.spawn(|| fleet.service.start(spec("svc-one")));
+        while fleet.job(&one["id"])["state"] == "running" {
+            let asked = fleet.ask("svc-one").unwrap();
+            // The job may be done by now; the agent is then on the run.
+            let follows = asked["job"]["id"] == one["id"];
+            assert!(follows || asked["process_key"].is_string(), "{asked}");
+        }
+        starting.join().unwrap();
+    });
+    wait(
+        || "both are up".into(),
+        || {
+            let done = [&one, &two].map(|job| fleet.job(&job["id"])["state"] == "done");
+            done.iter().all(|done| *done).then_some(())
+        },
+    );
+    assert!(fleet.ask("svc-two").unwrap()["process_key"].is_string());
+    assert_eq!(fleet.service.specs.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_manager_makes_a_run_on_another_worker_and_names_it_through_either() {
+    let fleet = fleet(&[]);
+    let b = Worker::with_tmux("b", Some(&fleet.service.forge), |dir| {
+        format!("[sandboxes]\ncheckouts = {:?}\n", dir.join("projects"))
+    });
+    b.join(&fleet.coordinator, "b");
+    wait(
+        || format!("b offers a run: {}", fleet.projects()),
+        || fleet.place("b/svc"),
+    );
+    let lead = fleet.a.0.start_agent(&fleet.a.0.dir.join("shop"), "lead");
+    let (started, steps) = fleet.launch(
+        |method, params| fleet.a.0.as_agent(&lead, method, params),
+        json!({"place": "b/svc-team"}),
+    );
+    assert_eq!(started.unwrap()["team"], true);
+    assert_eq!(steps.last().unwrap(), "linked");
+    fleet.agents_become("svc-team", 1);
+    for (place, agents) in [("b/svc-team", 2), ("a/svc-team", 3)] {
+        let (started, steps) = fleet.launch(fleet.owner(), json!({ "place": place }));
+        assert!(started.unwrap()["process_key"].is_string());
+        assert!(steps.is_empty(), "nothing was made: {steps:?}");
+        fleet.agents_become("svc-team", agents);
+    }
+    assert_eq!(fleet.service.specs.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_run_that_could_not_be_ended_is_ended_later() {
+    let fleet = fleet(&[("RUN_GONE", "1500")]);
+    let ended = |name: &str| {
+        wait(
+            || format!("{name} is ended everywhere: {}", fleet.made()),
+            || {
+                let goes_on = fleet.service.runs.lock().unwrap().contains_key(name);
+                (!goes_on && fleet.worker(name).is_none() && fleet.made() == json!([]))
+                    .then_some(())
+            },
+        );
+    };
+    // The service does not answer as a dead one is removed.
+    let (started, _) = fleet.launch(fleet.owner(), json!({"place": "svc-died"}));
+    started.unwrap();
+    *fleet.service.stays.lock().unwrap() = 1;
+    {
+        let runs = fleet.service.runs.lock().unwrap();
+        runs["svc-died"].as_ref().unwrap().0.kill().unwrap();
+    }
+    ended("svc-died");
+    assert_eq!(*fleet.service.stays.lock().unwrap(), 0);
+
+    // The coordinator does not, as one that joined fails.
+    thread::scope(|scope| {
+        let (up, is_up) = std::sync::mpsc::channel();
+        let (go, goes) = std::sync::mpsc::channel();
+        *fleet.service.after.lock().unwrap() = Some(Box::new(move || {
+            up.send(()).unwrap();
+            goes.recv().unwrap();
+            bail!("timed out")
+        }));
+        let asked = scope.spawn(|| fleet.ask("svc-x"));
+        is_up.recv().unwrap();
+        let job = asked.join().unwrap().unwrap()["job"].take();
+        fleet.coordinator.cut();
+        wait(
+            || "a is unlinked".into(),
+            || (fleet.a.status()["state"] != "linked").then_some(()),
+        );
+        go.send(()).unwrap();
+        wait(
+            || "it failed".into(),
+            || (fleet.job(&job["id"])["state"] == "failed").then_some(()),
+        );
+    });
+    assert_eq!(fleet.made()[0]["name"], "svc-x");
+    fleet.coordinator.restore();
+    ended("svc-x");
 }
 
 #[test]

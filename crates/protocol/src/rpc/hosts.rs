@@ -64,16 +64,13 @@ pub use vendetta_app_wire::RunKind;
 /// One kind this worker can make, or why not.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VmKind {
-    /// `vm`, `microvm`, or a run's kind.
+    /// `vm` or `microvm`.
     pub kind: String,
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The `[vms]` defaults, all three set; empty for a run, which has none.
+    /// The `[vms]` defaults, all three set.
     pub defaults: VmSize,
-    /// Set for a run's kind.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<RunKind>,
 }
 
 // Sandbox runtimes
@@ -171,20 +168,16 @@ pub struct HostEntry {
 }
 
 /// Makes a host as a job: steps `image`, `disks`, `boot`, `enroll`,
-/// `linked`; a run's `create`, `enroll`, `linked`. Refused
-/// `host_needs_coordinator` on a worker joined to none.
+/// `linked`. Refused `host_needs_coordinator` on a worker joined to none.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostCreate {
     /// Its VM's and its worker's name, `a-z 0-9 -`.
     pub name: String,
-    /// `vm`, `microvm`, or a run's kind.
+    /// `vm` or `microvm`.
     pub kind: String,
     #[serde(default)]
     pub size: VmSize,
-    /// The repository a run is of, by its clone URL: a run's alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repository: Option<String>,
     /// Its worker's `[worker] tags`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
