@@ -376,6 +376,8 @@ fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
                 since_ms: 0,
                 retry: false,
                 manager: false,
+                step: None,
+                steps: Vec::new(),
                 choices: json!({}),
             },
             crate::app::LaunchRecord {
@@ -1306,6 +1308,36 @@ fn a_start_follows_the_clone_of_its_place_and_shows_its_steps() {
     wait_until("the start's end", || start(&fixture, topic).is_none());
     let places: Vec<Value> = creates(&calls).iter().map(|c| c["place"].clone()).collect();
     assert_eq!(places, ["host", "host"]);
+}
+
+#[test]
+fn a_place_the_check_refuses_opens_no_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, _| match method {
+        "create_agent" => Some(Ok(json!({"checked":true,"place":"svc",
+            "refused":"No workflow on main"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"git:x",
+            "place":"svc","provider":"omp","prompt":"Hello"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(reply.to_string().contains("No workflow on main"), "{reply}");
+    // The check alone was asked.
+    let asked = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "create_agent")
+        .count();
+    assert_eq!(asked, 1);
 }
 
 #[test]

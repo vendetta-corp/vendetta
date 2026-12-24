@@ -102,7 +102,13 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     if manager {
         check["defer_prompt"] = json!(true);
     }
-    if let Err(error) = worker_call(shared, "create_agent", check, CALL_TIMEOUT) {
+    let checked = worker_call(shared, "create_agent", check, CALL_TIMEOUT).and_then(|checked| {
+        match checked["refused"].as_str() {
+            Some(refused) => bail!("{refused}"),
+            None => Ok(()),
+        }
+    });
+    if let Err(error) = checked {
         forget_files(&prepared.written);
         return Err(error);
     }
