@@ -28,7 +28,7 @@ pub fn check(gh: &Gh, urls: Vec<String>, until: Instant) -> Runnable {
     let reasons = at_once(&asked, |(index, repository)| match &about {
         Ok(about) => match in_the_way(&about[*index], repository) {
             Some(reason) => Some(reason),
-            None => switched_off(gh, &about[*index], repository, until)
+            None => switched_off(gh, repository, until)
                 .unwrap_or_else(|error| Some(format!("{error:#}"))),
         },
         Err(error) => Some(format!("{error:#}")),
@@ -101,22 +101,8 @@ fn in_the_way(about: &Value, repository: &Repository) -> Option<String> {
 }
 
 /// Why, when Actions or the workflow is switched off.
-fn switched_off(
-    gh: &Gh,
-    about: &Value,
-    repository: &Repository,
-    until: Instant,
-) -> Result<Option<String>> {
+fn switched_off(gh: &Gh, repository: &Repository, until: Instant) -> Result<Option<String>> {
     let api = repository.api();
-    // GitHub tells it to admins alone; anyone else hears it from `create`.
-    if about["viewerPermission"] == "ADMIN" {
-        let answer = gh.get(&format!("{api}/actions/permissions"), until)?;
-        if answer.status == 200 && answer.body["enabled"] == false {
-            return Ok(Some(format!(
-                "GitHub Actions is switched off in {repository}'s settings"
-            )));
-        }
-    }
     let answer = gh.get(&format!("{api}/actions/workflows/{WORKFLOW}"), until)?;
     if answer.status == 404 {
         return Ok(Some(format!(

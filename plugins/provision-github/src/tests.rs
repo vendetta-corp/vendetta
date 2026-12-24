@@ -86,7 +86,7 @@ impl Stand {
         self.answers(
             &format!("GET {API}"),
             200,
-            json!({"default_branch": "trunk"}),
+            json!({"default_branch": "trunk", "full_name": "acme/shop"}),
         );
         let path = format!("POST {API}/actions/workflows/vendetta.yml/dispatches");
         self.answers(&path, 200, json!({"workflow_run_id": id}));
@@ -328,6 +328,17 @@ fn a_run_deleted_at_github_is_over_unless_its_repository_is_gone_too() {
 }
 
 #[test]
+fn a_renamed_repository_is_called_by_its_new_name() {
+    let stand = Stand::new();
+    let about = json!({"default_branch": "trunk", "full_name": "acme/store"});
+    stand.answers(&format!("GET {API}"), 200, about);
+    let path = "POST repos/acme/store/actions/workflows/vendetta.yml/dispatches";
+    stand.answers(path, 200, json!({"workflow_run_id": 41}));
+    stand.create("github-a").unwrap();
+    assert!(stand.read("state/runs.json").contains("acme/store"));
+}
+
+#[test]
 fn a_check_says_for_each_repository_why_no_run_can_start() {
     let stand = Stand::new();
     let about = |changed: Value| {
@@ -357,10 +368,8 @@ fn a_check_says_for_each_repository_why_no_run_can_start() {
     about(json!({}));
     stand.answers(&workflow, 200, json!({"state": "disabled_manually"}));
     says("vendetta.yml is switched off");
-    about(json!({"viewerPermission": "ADMIN"}));
-    let permissions = format!("GET {API}/actions/permissions");
-    stand.answers(&permissions, 200, json!({"enabled": false}));
-    says("GitHub Actions is switched off in acme/shop's settings");
+    stand.answers(&workflow, 404, json!({"message": "Not Found"}));
+    says("Actions may be switched off there");
     stand.answers("POST graphql", 401, json!({"message": "Bad credentials"}));
     says("run `gh auth login`");
     stand.fails(

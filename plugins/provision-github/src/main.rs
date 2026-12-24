@@ -100,8 +100,13 @@ impl GitHub {
             "A GitHub runner cannot reach this worker's [coordinator] url, which is on this \
              machine alone: give the coordinator an address on your tailnet"
         );
+        let about = self.gh.get(&repository.api(), until)?.ok()?;
+        // Its name now: GitHub redirects a renamed one's old name, which a POST may not follow.
+        let repository = about["full_name"]
+            .as_str()
+            .and_then(Repository::named)
+            .context("No name")?;
         let api = repository.api();
-        let about = self.gh.get(&api, until)?.ok()?;
         let branch = about["default_branch"].as_str().context("No branch")?;
         // On stdin, never a command line: `run` holds the code.
         let body = json!({

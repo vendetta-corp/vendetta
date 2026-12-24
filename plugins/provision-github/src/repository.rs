@@ -42,6 +42,11 @@ impl Repository {
             .then(|| Self(format!("{owner}/{name}")))
     }
 
+    /// The repository GitHub calls `full_name`, `OWNER/NAME`.
+    pub fn named(full_name: &str) -> Option<Self> {
+        Self::parse(&format!("https://github.com/{full_name}"))
+    }
+
     pub fn owner_and_name(&self) -> (&str, &str) {
         self.0.split_once('/').unwrap_or_default()
     }
