@@ -10,7 +10,10 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{sync::Mutex, time::Duration};
-use vendetta_protocol::rpc::coordinator::{Invitation, Join, Joined, ListWorkersReply};
+use vendetta_protocol::rpc::{
+    coordinator::{Invitation, Join, Joined, ListWorkersReply},
+    hosts::RunKind,
+};
 
 pub(crate) const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
 const INVITE_ATTEMPTS: u32 = 5;
@@ -22,7 +25,7 @@ struct Pending {
     code_sha256: String,
     name: Option<String>,
     /// The worker making the host this code is for.
-    provisioned_by: Option<String>,
+    made: Option<Made>,
     expires_ms: i64,
     failures: u32,
 }
@@ -34,8 +37,15 @@ struct Redeemed {
     identity_pub: String,
     worker_id: String,
     name: Option<String>,
-    provisioned_by: Option<String>,
+    made: Option<Made>,
     until_ms: i64,
+}
+
+/// A host another worker makes: which one, and its kind when it is a run.
+#[derive(Clone)]
+struct Made {
+    by: String,
+    run: Option<RunKind>,
 }
 
 /// How long a worker may join again with a code it redeemed.
@@ -78,16 +88,20 @@ impl Invites {
     }
 
     /// A code for a host worker `parent` makes, named `name`: the worker
-    /// that joins with it is marked `provisioned_by` `parent`.
-    pub(crate) fn invite_for(&self, name: String, parent: &str) -> Result<Invitation> {
-        self.invite_as(Some(name), Some(parent.to_owned()))
+    /// that joins with it is marked `provisioned_by` `parent`, and `run`
+    /// when its host is one.
+    pub(crate) fn invite_for(
+        &self,
+        name: String,
+        parent: &str,
+        run: Option<RunKind>,
+    ) -> Result<Invitation> {
+        ensure!(run.as_ref().is_none_or(RunKind::valid), "Not a run's kind");
+        let by = parent.to_owned();
+        self.invite_as(Some(name), Some(Made { by, run }))
     }
 
-    fn invite_as(
-        &self,
-        name: Option<String>,
-        provisioned_by: Option<String>,
-    ) -> Result<Invitation> {
+    fn invite_as(&self, name: Option<String>, made: Option<Made>) -> Result<Invitation> {
         if let Some(name) = &name {
             ensure!(
                 valid_worker_name(name),
@@ -103,7 +117,7 @@ impl Invites {
         *self.0.lock().unwrap() = Some(Pending {
             code_sha256: digest(&code),
             name,
-            provisioned_by,
+            made,
             expires_ms,
             failures: 0,
         });
@@ -113,7 +127,7 @@ impl Invites {
     /// Takes the pending code: the name it was made for, if any, and the
     /// worker making its host. A wrong code counts against it; the fifth
     /// discards it.
-    fn redeem(&self, code: &str) -> Result<(Option<String>, Option<String>)> {
+    fn redeem(&self, code: &str) -> Result<(Option<String>, Option<Made>)> {
         let mut pending = self.0.lock().unwrap();
         let Some(invite) = pending.as_mut() else {
             bail!("No invite is pending: make one with `vendetta coordinator invite`");
@@ -132,25 +146,25 @@ impl Invites {
         }
         Ok(pending
             .take()
-            .map(|invite| (invite.name, invite.provisioned_by))
+            .map(|invite| (invite.name, invite.made))
             .unwrap_or_default())
     }
 
     /// A worker's `join`: its id and token, once its code checks.
     pub fn join(&self, registry: &Registry, join: Join) -> Result<Joined> {
-        let (named, provisioned_by) = match self.rejoin(registry, &join) {
+        let (named, made) = match self.rejoin(registry, &join) {
             Some(again) => again,
             None => self.redeem(&join.code)?,
         };
         let code_sha256 = digest(&normalize(&join.code));
         let identity_pub = join.identity_pub.clone();
-        let joined = self.enroll(registry, join, named.clone(), provisioned_by.clone())?;
+        let joined = self.enroll(registry, join, named.clone(), made.clone())?;
         *self.1.lock().unwrap() = Some(Redeemed {
             code_sha256,
             identity_pub,
             worker_id: joined.worker_id.clone(),
             name: named,
-            provisioned_by,
+            made,
             until_ms: now_ms() + REJOIN.as_millis() as i64,
         });
         Ok(joined)
@@ -158,14 +172,14 @@ impl Invites {
 
     /// The same worker's join again with the code it just redeemed, before
     /// it linked: a join whose answer was lost. Its name and maker, as then.
-    fn rejoin(&self, registry: &Registry, join: &Join) -> Option<(Option<String>, Option<String>)> {
+    fn rejoin(&self, registry: &Registry, join: &Join) -> Option<(Option<String>, Option<Made>)> {
         let redeemed = self.1.lock().unwrap();
         let redeemed = redeemed.as_ref()?;
         (redeemed.until_ms > now_ms()
             && redeemed.code_sha256 == digest(&normalize(&join.code))
             && redeemed.identity_pub == join.identity_pub
             && !registry.ever_linked(&redeemed.worker_id))
-        .then(|| (redeemed.name.clone(), redeemed.provisioned_by.clone()))
+        .then(|| (redeemed.name.clone(), redeemed.made.clone()))
     }
 
     fn enroll(
@@ -173,8 +187,9 @@ impl Invites {
         registry: &Registry,
         join: Join,
         named: Option<String>,
-        provisioned_by: Option<String>,
+        made: Option<Made>,
     ) -> Result<Joined> {
+        let (provisioned_by, run) = made.map(|made| (made.by, made.run)).unzip();
         let name = named.unwrap_or(join.name);
         ensure!(
             valid_worker_name(&name),
@@ -207,6 +222,7 @@ impl Invites {
                 revision: join.revision,
                 build: join.build,
                 provisioned_by,
+                run: run.flatten(),
                 ..Record::default()
             },
             &token,
@@ -340,7 +356,7 @@ mod tests {
         assert!(!registry.provisioned(&parent.worker_id));
         // The host it makes joins with the code made for it, under its name.
         let code = invites
-            .invite_for("lab".into(), &parent.worker_id)
+            .invite_for("lab".into(), &parent.worker_id, None)
             .unwrap()
             .code;
         let host = invites.join(&registry, join_as(&code, "other", 2)).unwrap();

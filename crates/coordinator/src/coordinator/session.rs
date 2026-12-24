@@ -93,11 +93,16 @@ impl Session {
         slot: Slot,
     ) -> Option<Self> {
         let master_told = coordinator.master.resolve(&coordinator.registry);
+        let mut proxies = coordinator.proxies.clone();
+        // Git's reaches every repository of its login: never a run's.
+        if coordinator.registry.is_run(id) {
+            proxies.git.clear();
+        }
         let welcome = Line::Other(Own::Welcome {
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
-            proxies: coordinator.proxies.clone(),
+            proxies,
             protocol: (peer_protocol >= 7).then_some(peer_protocol),
         });
         if let Err(error) = send(&mut socket, &welcome) {

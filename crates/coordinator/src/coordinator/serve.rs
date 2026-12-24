@@ -1099,7 +1099,7 @@ fn hosts_call(
             coordinator
                 .registry
                 .refuse_provisioned(id, "makes no hosts")?;
-            serde_json::to_value(coordinator.invites.invite_for(asked.name, id)?)?
+            serde_json::to_value(coordinator.invites.invite_for(asked.name, id, asked.run)?)?
         }
         "coordinator_provisioned" => {
             let _: CoordinatorProvisioned = serde_json::from_value(params.clone())?;

@@ -76,6 +76,9 @@ pub struct Record {
     /// is never sealed a synced credential nor granted a lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisioned_by: Option<String>,
+    /// Its kind, when its host is a run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<vendetta_protocol::rpc::hosts::RunKind>,
 }
 
 impl Record {
@@ -231,6 +234,7 @@ impl Registry {
                 outdated: outdated(record.revision.as_deref(), &record.build, &self.build),
                 app_url: record.app_url.clone(),
                 icon: record.icon.clone(),
+                run: record.run.clone(),
                 sandboxes: Vec::new(),
                 leases: Vec::new(),
             })
@@ -375,6 +379,14 @@ impl Registry {
         self.records.lock().unwrap().clone()
     }
 
+    /// Whether worker `id` is a run's.
+    pub(super) fn is_run(&self, id: &str) -> bool {
+        let records = self.records.lock().unwrap();
+        records
+            .iter()
+            .any(|record| record.id == id && record.run.is_some())
+    }
+
     /// Whether worker `id` is linked now.
     /// Whether worker `id` ever linked since it enrolled.
     pub(crate) fn ever_linked(&self, id: &str) -> bool {
@@ -481,21 +493,33 @@ impl Registry {
         Ok(())
     }
 
-    /// The workers `parent` made, and whether each is linked.
+    /// The workers `parent` made, and whether each is linked, else for how
+    /// long it is not.
     pub fn provisioned_by(
         &self,
         parent: &str,
     ) -> Vec<vendetta_protocol::rpc::hosts::ProvisionedWorker> {
         let live = self.live.lock().unwrap().clone();
+        let gone = self.gone.lock().unwrap().clone();
+        let now = now_ms();
         self.records
             .lock()
             .unwrap()
             .iter()
             .filter(|record| record.provisioned_by.as_deref() == Some(parent))
-            .map(|record| vendetta_protocol::rpc::hosts::ProvisionedWorker {
-                id: record.id.clone(),
-                name: record.name.clone(),
-                linked: live.contains_key(&record.id),
+            .map(|record| {
+                let linked = live.contains_key(&record.id);
+                // One that never linked, since it enrolled.
+                let since = gone
+                    .get(&record.id)
+                    .copied()
+                    .unwrap_or(self.opened_ms.max(record.enrolled_ms));
+                vendetta_protocol::rpc::hosts::ProvisionedWorker {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    linked,
+                    unlinked_ms: if linked { 0 } else { now - since }.max(0).unsigned_abs(),
+                }
             })
             .collect()
     }
@@ -507,7 +531,8 @@ impl Registry {
             return Ok(false);
         };
         let gone = records.remove(index);
-        {
+        // A run's never joins again: its machine is gone.
+        if gone.run.is_none() {
             // Kept by its identity key: joining again, it is the same worker.
             let mut former = self.former.lock().unwrap();
             former.retain(|known| known.identity_pub != gone.identity_pub);

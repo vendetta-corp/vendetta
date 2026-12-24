@@ -280,7 +280,7 @@ pub fn socket(
     }
     let git = is_git(socket);
     let offered = if git {
-        !coordinator.proxies.git.is_empty()
+        !coordinator.proxies.git.is_empty() && !coordinator.registry.is_run(worker)
     } else {
         coordinator.proxies.claude
     };
@@ -359,6 +359,10 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
         .collect();
     let mut known = coordinator.proxy_targets.known.lock().unwrap();
     for (id, answer) in answers {
+        // A run is offered no git (`Session::start`).
+        if plugin == GIT && coordinator.registry.is_run(&id) {
+            continue;
+        }
         match answer {
             Ok(answer) => {
                 known.entry(id).or_default().answered(
