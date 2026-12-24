@@ -1,8 +1,8 @@
 # GitHub Actions: an agent on a runner
 
 GitHub #861. Pick GitHub Actions as a new agent's place and it runs on a GitHub runner instead of
-your own machine: 4 cores and 16 GB, free for public repositories. In everything else it is an agent
-like any other. The job lives as long as it has agents.
+your own machine: 4 cores and 16 GB, free for public repositories (private ones: 2 cores and 8 GB). In
+everything else it is an agent like any other. The job lives as long as it has agents.
 
 Status: the owner's answers of 2026-12-24, simplified the same day. The core, the plugin and the action
 are built; the clients follow.
@@ -48,6 +48,7 @@ on:
 permissions:
   contents: read
   id-token: write                             # for Tailscale
+cache-mode: read                              # an agent saves none that your other workflows restore
 jobs:
   agent:
     runs-on: ubuntu-latest
@@ -55,11 +56,12 @@ jobs:
       - uses: actions/checkout@v5
         with: { token: "${{ secrets.VENDETTA_GH_TOKEN }}" }
       # the project's own setup: toolchains, caches
-      - uses: tailscale/github-action@v4
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ vars.TS_CLIENT_ID }}
           audience: ${{ vars.TS_AUDIENCE }}
           tags: tag:vendetta-run
+          log-mode: quiet
       - uses: vendetta-corp/vendetta/integrations/github-action@VERSION
         env: { GH_TOKEN: "${{ secrets.VENDETTA_GH_TOKEN }}" }
 ```
@@ -79,9 +81,10 @@ jobs:
    anything prints them.
 3. **The action** installs tmux, the harness and Vendetta, joins, starts the worker, and waits. The
    spec's `version` is the release of the worker that asks, and the runner installs that one; a worker
-   that is no release sends none, and the runner takes the action's own `@VERSION`. It sets
-   `remain-on-exit` on the first agent's pane, so tmux keeps the exit code (`pane_dead_status`) for it
-   to read. A wrapper around the harness does not work: Vendetta takes the wrapper for the agent.
+   that is no release sends none, and the runner takes the action's own `@VERSION`. It has
+   tmux keep the first agent's pane (`remain-on-exit`), and so the exit code (`pane_dead_status`) for it
+   to read. tmux and the worker start without the job's own files (`GITHUB_ENV` and the like), whose
+   content the log shows, and without what gets its OIDC token. A wrapper around the harness does not work: Vendetta takes the wrapper for the agent.
 4. **The end:** when no agent has run for 10 seconds, or none at all in the first 5 minutes, the action
    stops the worker, leaves once, and ends the job. It counts the runner's own agents: those
    `list_agents` gives a `worker` are the fleet's. A leave that did not get through is as 5. The first
@@ -151,7 +154,9 @@ release that knows runs. With no working login at all, Claude loads no Mod and i
   excessive use, and its terms allow hosted runners only for work on the repository they run in: use
   this for that project's own work.
 - A public repository's logs are public. The action prints states only, never prompts or replies.
-- Code on the runner can use that token, and the coordinator's model logins while the run lasts.
+- Code on the runner can use that token, and the coordinator's model logins while the run lasts. It can
+  add machines with the Tailscale tag, also after the run.
+- Debug logging shows the whole `run` input.
 
 ## Changes, in order
 
