@@ -30,7 +30,7 @@ sandbox image, or built with `vendetta sandbox image build --local`), `disks`, `
 `enroll`, and `linked`. The worker asks the coordinator for a single-use code for the new
 host and hands it to the VM inside its seed disk, never on a command line or in a log.
 The VM joins with it as `lab`, tagged `gpu`, and the create ends once it links (within 3
-minutes). Sizes default to `[vms]`'s ([below](#the-vm-folder)). One host is
+minutes). Sizes default to `[vms]`'s ([below](#the-vm-folder)). One VM is
 made at a time per worker.
 
 The VM reaches the coordinator at `[coordinator] url`. A coordinator on this machine, on
@@ -51,7 +51,8 @@ paired only with the host's own app gets no pushes while the host is linked.
 A plugin can add kinds that are not VMs: runs, machines a service starts for an agent. Start an
 agent [on one](/using/projects/) and it is made with it; it leaves when it ends, and is removed once its
 worker has been gone for 10 minutes. It takes Claude from the coordinator, git from its own service,
-and is not started, stopped, or updated.
+and is not started, stopped, or updated. `vendetta host list` shows the runs made here, and
+`vendetta host destroy` ends one.
 
 ## Manage them
 

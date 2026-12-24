@@ -740,17 +740,32 @@ answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supporte
 
 | Method | Answer |
 |---|---|
-| `describe` | `{kinds, support, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
-| `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
-| `hosts` | `{NAME: {status}}`: a run is in it from its `create` on; one that ended is `stopped` or left out. |
-| `create` `{spec}` | `null` once the run is asked for. `spec` is `name`, `repository` (its clone URL, no login in it), `config`, and `enroll`, whose `code` lives 10 minutes. An error never repeats the code. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
-| `destroy` `{name}` | `null`: the run ended, also when it had already. |
+| `describe` | `{kinds, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
+| `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people, on one line of at most 300 characters. Asked every 10 minutes while the project is listed, and at each launch. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
+| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. |
+| `create` `{spec}` | `null` once the run is asked for. `spec` is `name`, `repository` (its clone URL, no login in it), `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
+| `destroy` `{name}` | `null` once the run ended and no machine of it can join any more, one still queued included; also when it had already ended, or was never started. An error is tried again each minute. |
+
+`hosts` and `destroy` name a run by its NAME alone, and two workers may pick one name for theirs at
+the same service. Keep the service's own ID of each run `create` starts, by NAME, in a file only its
+user reads in a folder of your own (`$XDG_STATE_HOME/vendetta-provision-KIND`), written before
+`create` answers. `destroy` ends the run of that ID, never one found by its name.
+
+What the program writes to stderr goes to the worker's log, and its error to people. Neither ever
+holds `enroll`'s `code`, nor does the command line of anything it runs, which every user of the
+machine can read: hand the code on by stdin or a file only its user reads.
 
 The run's machine writes `config`, clones `repository`, and joins with `vendetta coordinator join`.
 Its agents start in that clone once its worker knows it: open a terminal session in it before
-joining. The machine leaves the coordinator (`vendetta coordinator leave`) when it ends. One whose
-worker has been unlinked for 10 minutes is taken for dead: it is removed from the coordinator and
-`destroy`ed.
+joining. It ends in this order, so that no agent starts on a machine about to go:
+
+1. Its last agent has exited, and none started for a minute.
+2. `vendetta coordinator leave`, tried again for a while when the coordinator does not answer: from
+   then on it is no place to start an agent.
+3. It stops its worker, and the machine ends.
+
+One whose worker has been unlinked for 10 minutes is taken for dead: it is `destroy`ed and removed
+from the coordinator.
 
 Rust provisioners implement `Provisioner::host` beside `call`; crates/provision (`crates/provision/src/host.rs`)
 holds the wire types.

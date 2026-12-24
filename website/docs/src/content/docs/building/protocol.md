@@ -863,9 +863,11 @@ no user info. On a run's place the worker makes the run and answers `{job, place
 `clone`: `KIND` makes a new one, named `KIND-` and the launch's `name`, else the project's,
 and `KIND-NAME` the one of that name, unless a worker is called that, which then is the
 place; `place` is its name either way, and the launch to ask again once the job is `done`
-names it. Only the owner, or an agent for its team, makes one (`owner_only`). The job is
-the `host_create` of the worker that makes it, the one already making it when it is. A `host`
-for any other place is refused (`place_unknown`) unless it is that sandbox's host. Once the job is `done`, the same
+names it. A worker makes several at once. `WORKER/KIND` and `WORKER/KIND-NAME` are made by that
+worker; a run is the same place through any worker. NAME is `a-z 0-9 -`, `KIND-NAME` at most 63.
+Only the owner, or an agent for its team, makes one (`owner_only`). The job is the `host_create`
+of the worker that makes it, steps `create`, `enroll`, `linked`, the one already making it when it
+is; its worker is waited for 10 minutes, and one that fails is ended. A `host` for any other place is refused (`place_unknown`) unless it is that sandbox's host. Once the job is `done`, the same
 launch starts in the new checkout. It refuses before anything starts with
 `project_unknown` (no such id), `place_unknown`, `project_no_checkout` (a `local:` project
 elsewhere, another project's sandbox, or a folder already where the clone would go), or
@@ -1554,27 +1556,28 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `jobs {at?}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, `sandboxes_update`, or a [host](#hosts)'s `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents; with `at`, another worker's, the owner's only ([hosts](#hosts)). |
+| `jobs {at?}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, `sandboxes_update`, or a [host](#hosts)'s `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents; with `at`, another worker's, for the same callers ([hosts](#hosts)). |
 
 ### Hosts
 
 Hosts this worker makes, each with a worker that joins the coordinator this one
 joined ([hosts](/running/hosts/)): VMs, and runs, machines a [provisioner
-plugin](/building/plugin-reference/#runs) starts at a service, gone with the last of their agents. The owner and supervised plugins; a person's worker makes none
+plugin](/building/plugin-reference/#runs) starts at a service for a [launch](#projects), gone with the
+last of their agents. The owner and supervised plugins; a person's worker makes none
 (`admin_only`). Each change is a [job](#jobs) whose `target` is the host's name.
 Each method takes `at`, another worker's name: the owner's call (refused `owner_only`
 otherwise, before it goes) runs there through the coordinator, as that worker's owner's;
-`jobs {at}` follows its jobs. Refused `worker_unreachable` for a worker not linked, and
+`jobs {at}` follows its jobs, for this worker's agents too. Refused `worker_unreachable` for a worker not linked, and
 `coordinator_unreachable` while the coordinator is down.
 
 | Method | Notes |
 |---|---|
-| `host_options {}` | `{kinds: [{kind, available, reason?, defaults: {cpus, memory, disk}, run?}], budget: {used, total, free}, can_enroll}`: `vm` and `microvm` as each provisioner's host `describe` says, then each installed run's kind (`run` as `list_projects` gives it, `defaults` empty), and whether this worker is joined to a coordinator and linked, which `host_create` needs. |
+| `host_options {}` | `{kinds: [{kind, available, reason?, defaults: {cpus, memory, disk}}], budget: {used, total, free}, can_enroll}`: `vm` and `microvm` as each provisioner's host `describe` says, and whether this worker is joined to a coordinator and linked, which `host_create` needs. |
 | `host_list {}` | `{hosts: [{name, kind, state, cpus, memory, disk, disk_used, worker_id?, linked}]}`: `state` `running`, `stopped`, `busy` (a job changes it, or its VMM is starting or stopping it), or `missing` (recorded, but its provisioner has none); bytes; `linked` its worker is linked to the coordinator now. A run's sizes are 0. |
-| `host_create {name, kind, size?: {cpus?, memory?, disk?}, repository?, tags?}` | `{job}`, steps `image`, `disks`, `boot`, `enroll`, `linked`: the `host` image got as the sandbox image is, a single-use code asked of the coordinator for it (handed to the provisioner's `create` on its stdin, never an argv, a log, or a step), the VM made and started, then its worker waited for until it links (3 minutes). Refused `host_needs_coordinator` on a worker joined to none or unlinked, and `host_busy` while another is being made. `name`: `a-z 0-9 -`, its VM's, hostname's, and worker's. A run takes its `repository`'s clone URL and no `size`, and is named `KIND-NAME`; its steps are `create`, `enroll`, `linked`, its worker is waited for 10 minutes, and one that fails is removed. |
+| `host_create {name, kind, size?: {cpus?, memory?, disk?}, tags?}` | `{job}`, steps `image`, `disks`, `boot`, `enroll`, `linked`: the `host` image got as the sandbox image is, a single-use code asked of the coordinator for it (handed to the provisioner's `create` on its stdin, never an argv, a log, or a step), the VM made and started, then its worker waited for until it links (3 minutes). Refused `host_needs_coordinator` on a worker joined to none or unlinked, and `host_busy` while another is being made. `name`: `a-z 0-9 -`, its VM's, hostname's, and worker's. |
 | `host_start`, `host_stop {name}` | `{job}`; a start waits for its worker to link again. These and `host_update` refuse a run (`not_supported`). |
 | `host_update {name}` | `{job}`, steps `image`, `stop`, `update`, `start`: a new OS disk on this install's `host` image, its home disk kept; a running host is stopped first and started after. Refused `host_busy` while its worker's agents run. |
-| `host_destroy {name}` | `{job}`, steps `leave`, `destroy`, `forget`: its worker removed from the coordinator, its VM and every disk of it, its record. Refused `host_busy: agents run on NAME: TITLE, …` while its worker's agents run. |
+| `host_destroy {name}` | `{job}`, steps `leave`, `destroy`, `forget`: its worker removed from the coordinator, its VM and every disk of it, its record. A run's are `destroy`, `leave`, `forget`; one that fails is tried again each minute. Refused `host_busy: agents run on NAME: TITLE, …` while its worker's agents run. |
 
 ### Claude login
 
@@ -2399,8 +2402,8 @@ and its own methods below, and refuses the rest.
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](/running/coordinator/#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
 | `plugin_install_confirm {id}` | as `plugin_installs` | The entry, `confirmed`: every worker that turns its plugin on installs it, now and later; the coordinator pins its `source` and `commit` in the untargeted `[[shared]]` (none for Vendetta's own) before it records the confirmation. Refused `install_unknown:` for no such entry and `install_refused:` for one with no commit. `vendetta plugin fleet confirm ID`. |
 | `plugin_install_retry {id}` | as `plugin_installs` | The entry, its `retry` set to the store's new version: each worker that failed it fetches and reads it again once it hears a `retry` above the one it last read under. Refused `install_refused:` when no worker failed it. `vendetta plugin fleet retry ID`. |
-| `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
-| `coordinator_invite_for {name, provisioned_by, run?}` | a worker, on its link | As `coordinator_invite`, for a [host](#hosts) the asking worker makes (`provisioned_by` its own id): the worker that joins with it is `provisioned_by` it. Such a worker is never sealed a synced credential (an approval re-wrapping one to it is refused `provisioned_host`), never granted a lease, and makes no hosts. With `run`, its kind, the host is a [run](#hosts): its worker is also offered no git proxy, has no part in a rollout, and runs no project's file. The worker asks it for its owner's `host_create`, or a launch's run. |
+| `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. A new one replaces the owner's last. |
+| `coordinator_invite_for {name, provisioned_by, run?}` | a worker, on its link | As `coordinator_invite`, for a [host](#hosts) the asking worker makes (`provisioned_by` its own id), beside every other code pending; a wrong code counts against each. The worker that joins with it is `provisioned_by` it. Such a worker is never sealed a synced credential (an approval re-wrapping one to it is refused `provisioned_host`), never granted a lease, and makes no hosts. With `run`, its kind, the host is a [run](#hosts): its worker is also offered no git proxy, has no part in a rollout, and runs no project's file. The worker asks it for its owner's `host_create`, or a launch's run. |
 | `coordinator_local_secret {method, args}` | a worker, on its link, for the owner at its terminal | `method` is `status`, `search` or `save` of the coordinator's `local-secrets` ([secrets](#secrets)), `args` as the provider takes them: what `vendetta secret save --vault local://VAULT` sends from a worker that runs no `local-secrets`. Saved as the owner's: no plugin owns the item. Refused `admin_only:` for a worker on a host another worker made. |
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked, unlinked_ms}]}`: the workers it made; `unlinked_ms` how long one has not been linked. |
 | `coordinator_remove_provisioned {id}` | a worker, on its link | As `coordinator_remove`, for a worker it made only. `{}`. |
