@@ -786,6 +786,79 @@ mod tests {
         );
     }
 
+    /// A provisioner of runs that can start none of `api` now.
+    struct Service;
+
+    impl vendetta_provision::Provisioner for Service {
+        fn call(&self, _: vendetta_provision::Call) -> Result<Value> {
+            bail!("It makes no sandboxes")
+        }
+
+        fn host(&self, call: vendetta_provision::host::HostCall) -> Result<Value> {
+            let vendetta_provision::host::HostRequest::Check { repositories } = call.request else {
+                bail!("Only asked to check")
+            };
+            assert_eq!(repositories, ["https://h.dev/o/api"], "with no login in it");
+            Ok(json!({"https://h.dev/o/api": {"available": false, "reason": "No workflow"}}))
+        }
+    }
+
+    impl vendetta_provision::InProcess for Service {
+        fn stream(&self, _: vendetta_provision::Request) -> Result<std::os::unix::net::UnixStream> {
+            bail!("It runs no command")
+        }
+    }
+
+    #[test]
+    fn a_kind_of_run_is_a_place_of_the_repositories_it_can_start() {
+        vendetta_provision::install("svc", std::sync::Arc::new(Service));
+        let api = record("git:h.dev/o/api", &[]);
+        let mut known = Known::of(&["svc-box"]);
+        known.runs = vec![RunKind {
+            kind: "svc".into(),
+            name: "Service run".into(),
+            ..RunKind::default()
+        }];
+        let url = "https://me:hunter2@h.dev/o/api".to_owned();
+        known.urls.borrow_mut().insert(api.id.clone(), Some(url));
+        let run = |name: Option<&str>| Decision::CreateRun {
+            kind: known.runs[0].clone(),
+            name: name.map(str::to_owned),
+            repository: "https://h.dev/o/api".into(),
+        };
+        assert_eq!(decide(&api, "svc", &known).unwrap(), run(None));
+        assert_eq!(decide(&api, "svc-x", &known).unwrap(), run(Some("svc-x")));
+        let refused = |record: &ProjectRecord, place: &str| {
+            decide(record, place, &known).unwrap_err().to_string()
+        };
+        // A sandbox called so is that sandbox, and a name no host has is none.
+        assert!(refused(&api, "svc-box").starts_with(refusals::NO_CHECKOUT));
+        let odd = refused(&api, "svc-Fix_Login");
+        assert!(odd.contains("a-z, 0-9 and '-'"), "{odd}");
+        assert!(refused(&api, "svcs").starts_with(refusals::PLACE_UNKNOWN));
+        let local = record("local:box:1", &[]);
+        assert!(refused(&local, "svc").starts_with(refusals::NO_CHECKOUT));
+
+        // Listed once its provisioner answered, and only for a repository.
+        let listed = |record: &ProjectRecord| {
+            let places = places(record, &known);
+            places.into_iter().find(|place| place.place == "svc")
+        };
+        assert_eq!(listed(&api), None);
+        runs::refresh();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let place = loop {
+            if let Some(place) = listed(&api) {
+                break place;
+            }
+            assert!(std::time::Instant::now() < end, "never listed");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(place.kind, vendetta_protocol::rpc::projects::PlaceKind::Run);
+        assert!(!place.clonable && place.reason.is_some(), "{place:?}");
+        assert_eq!(listed(&local), None);
+    }
+
     #[test]
     fn the_main_checkout_runs_though_a_worktree_was_seen_later() {
         for place in [HOST, "lab"] {

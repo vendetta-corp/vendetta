@@ -523,6 +523,47 @@ mod tests {
         assert_eq!(registry.list().len(), 1);
     }
 
+    /// A run's invite marks its worker, which every rule about runs reads.
+    #[test]
+    fn a_runs_worker_is_offered_no_git_and_told_to_every_worker_as_a_run() {
+        use super::super::{projects::Projects, proxies};
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let invites = Invites::default();
+        let kind = RunKind {
+            kind: "svc".into(),
+            name: "Service run".into(),
+            glyph: "S".into(),
+            ..RunKind::default()
+        };
+        let mut joined = |name: &str, run: Option<RunKind>, key: u8| {
+            let code = invites.invite_for(name.into(), "a", run).unwrap().code;
+            let joined = invites.join(&registry, join_as(&code, "x", key));
+            joined.unwrap().worker_id
+        };
+        let run = joined("svc-x", Some(kind), 1);
+        let vm = joined("lab", None, 2);
+        let all = vendetta_protocol::rpc::coordinator::Proxies {
+            claude: true,
+            git: vec!["git.example.dev".into()],
+            tools: false,
+        };
+        assert_eq!(proxies::of(&all, &registry, &vm), all);
+        let offered = proxies::of(&all, &registry, &run);
+        assert!(offered.claude && offered.git.is_empty(), "{offered:?}");
+
+        let projects = Projects::open(dir.path().join("projects.json")).unwrap();
+        let sync = serde_json::json!({"records": [], "places": [], "trust": {}});
+        let nobody = std::collections::BTreeSet::new();
+        let told = projects.serve(&registry.list(), &nobody, &vm, "projects_sync", sync);
+        assert_eq!(told.unwrap().0["runs"], serde_json::json!(["svc-x"]));
+    }
+
     #[test]
     fn hosts_made_at_once_each_join_with_their_own_code() {
         let dir = tempfile::tempdir().unwrap();
