@@ -182,11 +182,13 @@ def one_agent(end, code, said):
                 assert "GH_TOKEN=projects-own" in given and not names & set(JOBS_OWN), names
             pane = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:",
                             "read code; exit $code")
+            job.tmux("set-hook", "-g", "after-new-window[112]", "display-message plugins-own")
             job.launched(pane)
             agent = {"process_key": "a", "pane": pane}
             second = {"process_key": "b", "pane": "%99"}
             job.agents([FLEETS, second, agent])
             until("the first is known", lambda: not job.tmux("show-hooks", "-g", "after-new-window").count("remain"))
+            assert "[112] display-message plugins-own" in job.tmux("show-hooks", "-g", "after-new-window")
             later = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:", "exit 9")
             until("later panes go", lambda: later not in job.tmux("list-panes", "-a", "-F", "#{pane_id}").split())
             if end == "TERM":

@@ -136,7 +136,7 @@ own() {
         | jq -ec '[.agents[] | select(.worker == null)]' 2>/dev/null
 }
 
-# What tmux runs as it opens a pane.
+# What tmux runs as it opens a pane; ours have an index of their own beside the terminal plugin's.
 OPENS=(after-new-session after-new-window after-split-window)
 
 # The pane of the first agent Vendetta started here, which it marks before the agent runs.
@@ -170,7 +170,7 @@ agents() {
     # tmux keeps a pane, and its exit code, past its program's end: each until the first agent has
     # its own, however soon that ends.
     for hook in "${OPENS[@]}"; do
-        tmux set-hook -g "$hook" 'set-option -p remain-on-exit on'
+        tmux set-hook -g "$hook[861]" 'set-option -p remain-on-exit on'
     done
     join
     start_worker || fail 'The worker did not start'
@@ -183,7 +183,7 @@ agents() {
             if [[ -n "$pane" ]]; then
                 printf 'An agent started.\n'
                 for hook in "${OPENS[@]}"; do
-                    tmux set-hook -gu "$hook"
+                    tmux set-hook -gu "$hook[861]"
                 done
             fi
         fi

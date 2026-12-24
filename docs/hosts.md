@@ -61,7 +61,8 @@ vendetta agent create --place github-login --project shop --prompt "Fix the logi
 
 `github` starts a new runner, named after its agent. `github-login` is the runner of that name,
 started if there is none: agents that share a name share the runner. A runner ends 10 seconds after
-its last agent does, and its job shows how the first one ended.
+its last agent does, and its job shows how the first one ended. Restarting that one counts as stopping
+it: the job passes, however its new process ends.
 
 The worker that starts them needs `vendetta plugin install sandboxes`, GitHub's
 [`gh`](https://cli.github.com) logged in with write access to the repository, and a

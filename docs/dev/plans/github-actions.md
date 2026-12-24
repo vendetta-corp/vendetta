@@ -89,7 +89,8 @@ jobs:
    stops the worker, leaves once, and ends the job. It counts the runner's own agents: those
    `list_agents` gives a `worker` are the fleet's. A leave that did not get through is as 5. The first
    agent's exit code decides: 0 passes, and so does 143, which is what stopping an agent from Vendetta
-   gives. Anything else fails, and so does a job that had no agent.
+   gives. Anything else fails, and so does a job that had no agent. A restarted first agent counts as
+   stopped, so the job passes whatever its new process does.
 5. **A runner that died** never leaves. The worker that made it removes it once it has been unlinked for
    10 minutes and still is a minute later, as `host destroy` does; an unlinked worker would hold up
    every rollout.
