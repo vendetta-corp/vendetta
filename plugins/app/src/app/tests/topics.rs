@@ -1073,6 +1073,7 @@ fn workers(other_linked: bool) -> Vec<wire::WorkerAddress> {
             url: None,
             os: String::new(),
             icon: None,
+            run: None,
         })
         .into()
 }
