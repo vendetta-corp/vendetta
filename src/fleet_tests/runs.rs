@@ -491,7 +491,7 @@ fn an_outage_of_the_coordinator_ends_no_run() {
         run.as_ref().unwrap().0.instance.set_time_scale(1.0);
     }
     fleet.coordinator.cut();
-    // By then a sweep is due.
+    // sleep-ok: by then a sweep is due, and nothing may come of it.
     thread::sleep(Duration::from_secs(11));
     fleet.coordinator.restore();
     let linked = |name: &str| {
@@ -504,6 +504,7 @@ fn an_outage_of_the_coordinator_ends_no_run() {
         || "both are back".into(),
         || names.iter().all(|name| linked(name)).then_some(()),
     );
+    // sleep-ok: the next sweep must end none either.
     thread::sleep(Duration::from_secs(11));
     assert!(names.iter().all(|name| linked(name)));
     assert_eq!(fleet.service.runs.lock().unwrap().len(), 2);
