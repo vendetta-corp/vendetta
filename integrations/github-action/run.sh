@@ -129,11 +129,19 @@ join() {
     fail "This run did not reach the coordinator: does the workflow join its network first, and may it reach it there?"
 }
 
-# This machine's own agents, oldest first: the fleet's have a `worker`. Fails while the worker
-# does not answer.
+# This machine's own agents: the fleet's have a `worker`. Fails while the worker does not
+# answer.
 own() {
     vendetta agent list 2>/dev/null \
-        | jq -ec '[.agents[] | select(.worker == null)] | sort_by(.created_ms)' 2>/dev/null
+        | jq -ec '[.agents[] | select(.worker == null)]' 2>/dev/null
+}
+
+# What tmux runs as it opens a pane.
+OPENS=(after-new-session after-new-window after-split-window)
+
+# The pane of the first agent Vendetta started here, which it marks before the agent runs.
+first_pane() {
+    tmux list-panes -a -f '#{@vendetta_launch}' -F '#{pane_id}' 2>/dev/null | sort -t % -k 2n | head -n 1
 }
 
 # How the process of dead pane PANE ended, as a shell says it; nothing when tmux does not know.
@@ -151,7 +159,7 @@ exit_code() {
 }
 
 agents() {
-    local began listed first="" pane="" idle="" code
+    local began listed seen="" pane="" idle="" code hook
     # tmux and the worker hand their environment to every agent. What is written to these files
     # shows in the log, and the last two get the job's OIDC token.
     unset GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY \
@@ -159,31 +167,37 @@ agents() {
     # How the worker knows where agents start; its environment, the project's own setup and
     # tokens, is theirs.
     tmux new-session -d -x 200 -y 50 -s "${GITHUB_REPOSITORY##*/}" -c "$GITHUB_WORKSPACE"
+    # tmux keeps a pane, and its exit code, past its program's end: each until the first agent has
+    # its own, however soon that ends.
+    for hook in "${OPENS[@]}"; do
+        tmux set-hook -g "$hook" 'set-option -p remain-on-exit on'
+    done
     join
     start_worker || fail 'The worker did not start'
     printf 'Joined: waiting for an agent.\n'
     began=$SECONDS
     while :; do
         sleep "$EVERY"
+        if [[ -z "$pane" ]]; then
+            pane="$(first_pane)" || pane=""
+            if [[ -n "$pane" ]]; then
+                printf 'An agent started.\n'
+                for hook in "${OPENS[@]}"; do
+                    tmux set-hook -gu "$hook"
+                done
+            fi
+        fi
         listed="$(own)" || listed=""
         if [[ -z "$listed" ]]; then
             idle=""
         elif [[ "$listed" != '[]' ]]; then
             idle=""
-            if [[ -z "$first" ]]; then
-                first="$(jq -r '.[0].process_key' <<<"$listed")"
-                printf 'An agent is running.\n'
-            fi
-            if [[ -z "$pane" ]]; then
-                pane="$(jq -r --arg key "$first" '.[] | select(.process_key == $key) | .pane // ""' <<<"$listed")"
-                # tmux then keeps the pane, and its exit code, past the agent's end.
-                [[ -z "$pane" ]] || tmux set-option -p -t "$pane" remain-on-exit on 2>/dev/null || true
-            fi
-        elif [[ -n "$first" ]]; then
+            seen=1
+        elif [[ -n "$seen" ]] || [[ -n "$pane" && -n "$(exit_code "$pane")" ]]; then
             idle="${idle:-$SECONDS}"
             ((SECONDS - idle < IDLE)) || break
         fi
-        [[ -n "$first" ]] || ((SECONDS - began < FIRST)) || fail 'No agent started here'
+        [[ -n "$seen$idle" ]] || ((SECONDS - began < FIRST)) || fail 'No agent started here'
     done
     code=""
     [[ -z "$pane" ]] || code="$(exit_code "$pane")"

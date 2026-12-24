@@ -24,7 +24,8 @@ Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandbo
 
 - `plugins/provision-github` calls GitHub through `gh` alone, what it sends on stdin. A run not in GitHub's list may be too new for it: only one listed `completed` ended.
 - `integrations/github-action` is what runs on the machine, and a public log its output: it prints states, never what a program it ran said once it knows the coordinator. `install.sh` starts the worker; the action stops it until it joined.
-- The first agent's exit code is tmux's, by `remain-on-exit` on its pane: the harness has no wrapper.
+- The first agent's exit code is tmux's: hooks set `remain-on-exit` on each pane as it opens, until one has `@vendetta_launch`. The harness has no wrapper.
+- The job's own files (`GITHUB_ENV` and the like) and OIDC variables stay out of tmux and the worker, whose environment every agent gets.
 - GitHub writes a job's event file anew for each step: a live test changes what the action reads through a `jq` on `PATH`.
 
 ## Tests

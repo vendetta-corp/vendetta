@@ -22,7 +22,7 @@ URL = "https://desk.example.ts.net:8760"
 # What an agent must not get: the files a job's steps write to, and what mints its OIDC token.
 JOBS_OWN = ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY",
             "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-FLEETS = {"process_key": "far", "pane": "", "created_ms": 1, "worker": {"name": "desk"}}
+FLEETS = {"process_key": "far", "pane": "", "worker": {"name": "desk"}}
 
 VENDETTA = r'''#!/bin/sh
 echo "vendetta $*" >>"$STAND/log"
@@ -108,6 +108,11 @@ class Job:
         return subprocess.run(["tmux", "-f", "/dev/null", *arguments], env=self.env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
+    def launched(self, pane):
+        """Marks PANE as Vendetta does: its window's option, then the pane's."""
+        self.tmux("set-option", "-w", "-t", pane, "remain-on-exit", "off", ";",
+                  "set-option", "-p", "-t", pane, "@vendetta_launch", "{}")
+
     def close(self):
         subprocess.run(["tmux", "kill-server"], env=self.env, capture_output=True)
 
@@ -177,10 +182,13 @@ def one_agent(end, code, said):
                 assert "GH_TOKEN=projects-own" in given and not names & set(JOBS_OWN), names
             pane = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:",
                             "read code; exit $code")
-            agent = {"process_key": "a", "pane": pane, "created_ms": 5}
-            second = {"process_key": "b", "pane": "%99", "created_ms": 9}
+            job.launched(pane)
+            agent = {"process_key": "a", "pane": pane}
+            second = {"process_key": "b", "pane": "%99"}
             job.agents([FLEETS, second, agent])
-            until("its pane is kept", lambda: job.tmux("show-options", "-p", "-t", pane))
+            until("the first is known", lambda: not job.tmux("show-hooks", "-g", "after-new-window").count("remain"))
+            later = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:", "exit 9")
+            until("later panes go", lambda: later not in job.tmux("list-panes", "-a", "-F", "#{pane_id}").split())
             if end == "TERM":
                 os.kill(int(job.tmux("display-message", "-p", "-t", pane, "#{pane_pid}")), 15)
             else:
@@ -204,6 +212,21 @@ def one_agent(end, code, said):
     return check
 
 
+def tells_how_an_agent_ended_that_no_look_saw(job):
+    job.step("install")
+    process = job.start("agents")
+    try:
+        until("it joined", lambda: "vendetta agent list" in job.log())
+        pane = job.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "quick", "read code; exit $code")
+        job.tmux("send-keys", "-t", pane, "0", "Enter")
+        until("it ended", lambda: job.tmux("display-message", "-p", "-t", pane, "#{pane_dead}") == "1")
+        job.launched(pane)
+        output, _ = process.communicate(timeout=20)
+    finally:
+        process.kill()
+    assert process.returncode == 0 and "The agent is done." in output, output
+
+
 def ends_when_no_agent_comes(job):
     job.step("install")
     job.agents([FLEETS])
@@ -223,7 +246,8 @@ def ends_when_it_cannot_join(job):
 def main():
     checks = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
               one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
-              one_agent("TERM", 0, "The agent was stopped."), ends_when_no_agent_comes, ends_when_it_cannot_join]
+              one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
+              ends_when_no_agent_comes, ends_when_it_cannot_join]
 
     def run(check):
         with tempfile.TemporaryDirectory(prefix="vt-ga-") as folder:
