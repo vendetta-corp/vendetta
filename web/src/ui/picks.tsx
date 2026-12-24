@@ -1,7 +1,7 @@
 // What the new chat, the new manager and the pickers of agents draw alike: a choice that opens a menu, the
 // harness and its login, a project's row, and an agent's.
 import { Check, ChevronDown, Container } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useId, useRef } from "react";
 import { type LaunchProject, type Login, launchTitle } from "../kit/launch";
 import type { NewAgentForm, ProjectRow } from "../kit/newAgent";
 import type { Topic } from "../kit/models";
@@ -75,7 +75,7 @@ export function LoginMenu({ form, field, disabled, onPick }: { form: NewAgentFor
 /** A place as a list of them names it. */
 export function usePlaceName() {
   const own = useOwnName();
-  return (place: Wire.ProjectPlace, project: string) => (place.place === HOST && own ? own : placeName(place, project));
+  return (place: Wire.ProjectPlace, project: string, runs?: readonly Wire.RunKind[]) => (place.place === HOST && own ? own : placeName(place, project, runs));
 }
 
 /**
@@ -88,6 +88,8 @@ export function HostPick({ project, form, field, onOpen }: { project: LaunchProj
     const worker = place?.host ? s.workerList.find((w) => w.name === place.host) : s.workerList.find((w) => w.id === (s.direct?.id ?? s.pairedWorker));
     return worker ? workerIcon(worker) : place?.glyph === "laptop" ? workerIcon({ os: "macos" }) : "desktop";
   });
+  // A new run's kind, or that of the run it starts on.
+  const run = useApp((s) => (place?.run ? project.runs?.find((r) => r.kind === place.run) : place?.host ? s.workerList.find((w) => w.name === place.host)?.run : undefined));
   const shown = project.group ? (
     <>
       <Container size={13} aria-hidden />
@@ -95,8 +97,8 @@ export function HostPick({ project, form, field, onOpen }: { project: LaunchProj
     </>
   ) : (
     <>
-      <WorkerGlyph icon={icon} size={14} />
-      <span className="pick__value pick__host">{host.host}</span>
+      <WorkerGlyph icon={place?.run ? "server" : icon} run={run} size={14} />
+      <span className={cx("pick__value", host.sandbox && "pick__host")}>{host.host}</span>
       {host.sandbox && (
         <>
           <Container size={13} aria-hidden />
@@ -118,6 +120,41 @@ export function HostPick({ project, form, field, onOpen }: { project: LaunchProj
       {shown}
       <ChevronDown size={12} className="pick__chevron" aria-hidden />
     </button>
+  );
+}
+
+/** The name of the new run the place makes, typed under it; nothing for any other place. */
+export function RunName({ form, value, disabled, onChange, onEnter }: { form: NewAgentForm; value: string; disabled?: boolean; onChange: (name: string) => void; onEnter?: () => void }) {
+  const why = useId();
+  if (!form.run) return null;
+  const { label, placeholder, problem } = form.run;
+  return (
+    <div className="picks__typed">
+      <input
+        className="mono"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            onEnter?.();
+          }
+        }}
+        placeholder={placeholder}
+        aria-label={label}
+        aria-invalid={!!problem}
+        aria-describedby={problem ? why : undefined}
+        disabled={disabled}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+      />
+      {problem && (
+        <span id={why} role="alert" className="field__help is-error">
+          {problem}
+        </span>
+      )}
+    </div>
   );
 }
 

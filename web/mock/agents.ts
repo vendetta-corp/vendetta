@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
 import { placeFor, projectChoices, projectSet, recordById, withProjectId } from "./projects";
+import { runNamed } from "./fleet";
 import { manualOrder, syncList } from "./list";
 import { todos, startedBy, add, blob, blobs, conversationHash, oldHash, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests, historyPictures } from "./world";
 import { timing } from "./schedules";
@@ -834,10 +835,8 @@ export function handleAgents(ws: any, frame: J) {
       const record = args.project_id === undefined ? undefined : recordById(args.project_id);
       if (args.project_id !== undefined && !record) return fail("project_unknown: no project has that id");
       // Chats with no place is this worker's own.
-      if (record && (!record.chats || args.place !== undefined)) {
-        const where = placeFor(record, args.place);
-        if (where.refusal) return fail(where.refusal);
-      }
+      const where = record && (!record.chats || args.place !== undefined) ? placeFor(record, args.place) : undefined;
+      if (where?.refusal) return fail(where.refusal);
       // As the worker: one login the harness runs on, and its place's rules allow; absent, the place's default, else the harness's.
       const harness = String(args.provider ?? LAUNCH_OPTIONS.default_provider);
       const offeredBy = LAUNCH_OPTIONS.providers.find((p) => p.provider === harness);
@@ -877,7 +876,9 @@ export function handleAgents(ws: any, frame: J) {
       ok({ topic: topicId });
       // What a manager's request carries shows at once, read once briefed: its scenario has no first message.
       if (managing && first) emit({ type: "message", message: add({ ...first, receipt: "read", outcome: "accepted" }) });
+      const onRun = where?.place?.kind === "run";
       playStart(topicId, managing ? undefined : first, managing, () => {
+        if (onRun) emit({ type: "topic", topic: (topics[topicId] = { ...topics[topicId], worker: runNamed(where.run ?? `${where.place!.place}-agent`) }) });
         if (managing) {
           // Briefed: the owner's request with its team, as the brief the manager took.
           const names = team.map((m) => m.title).join(", ") || "none yet";
@@ -890,7 +891,7 @@ export function handleAgents(ws: any, frame: J) {
           if (topics[topicId].state !== "idle") setState(topicId, "idle");
           drainQueue(topicId);
         }, first ? 1200 : 300);
-      });
+      }, onRun);
       return;
     }
     case "retry": {

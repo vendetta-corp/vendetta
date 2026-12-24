@@ -20,16 +20,23 @@
 //   /fleet?left        worker desk left its coordinator: no fleet, every socket closed, so the next snapshot
 //                      names no `self_worker` and no workers
 //   /fleet             how many sockets each endpoint has open
+//   /runs              a coordinator whose workers make runs too: `RUN`, one going, with chat t2 on it; every project
+//                      offers a new one, but peak-coach, whose reason `reason` gives (mock/projects.ts)
 // A worker names every chat's worker, its own and another's, as a worker with a coordinator does.
+import { readFileSync } from "node:fs";
 import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", icons: {} as Record<string, string> };
+const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", icons: {} as Record<string, string>, runs: [] as { id: string; name: string }[] };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
+/** A kind of run a plugin of the worker's makes, by its own mark. */
+export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", svg: readFileSync(new URL("../../plugins/provision-github/src/github.svg", import.meta.url), "utf8"), png: "" };
+/** The run going from the start. */
+export const RUN = { id: "a1b2c3d4e5f60718", name: "github-login" };
 /** Each worker's OS. */
 const OS: Record<string, string> = { [WORKER.id]: "linux", [VM.id]: "macos" };
 
@@ -58,6 +65,21 @@ export function resetFleet() {
   fleet.paired = false;
   fleet.iconRefuse = "";
   fleet.icons = {};
+  fleet.runs = [];
+}
+
+/** Whether workers make runs here. */
+export const makesRuns = (): boolean => fleet.runs.length > 0;
+
+/** The run `name` as a worker, made when there is none: every app hears of it. */
+export function runNamed(name: string): { id: string; name: string } {
+  const going = fleet.runs.find((run) => run.name === name);
+  if (going) return going;
+  const run = name === RUN.name ? RUN : { id: `run-${name}`, name };
+  fleet.on = true;
+  fleet.runs.push(run);
+  emitWorkers();
+  return run;
 }
 
 type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { id?: string; topic?: string | null; ts?: number }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
@@ -87,7 +109,8 @@ const workers = (own = false) =>
   ([
     { ...WORKER, url: fleet.url, state: "linked" },
     { ...VM, state: fleet.vm },
-  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
+    ...fleet.runs.map((run) => ({ ...run, state: "linked", run: RUN_KIND })),
+  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id] ?? "linux", ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
 
 /** Whether the endpoint socket `ws` is on is worker desk's own app. */
 const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;

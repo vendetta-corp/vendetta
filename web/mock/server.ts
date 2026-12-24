@@ -19,11 +19,11 @@ import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
-import { VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, workerOf } from "./fleet";
+import { RUN, VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, runNamed, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { fleetChats, fleetWorkers, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
+import { fleetChats, fleetWorkers, offerRuns, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
@@ -327,6 +327,12 @@ const served = Bun.serve<J>({
     if (url.pathname === "/fleet-places") {
       fleetWorkers();
       return new Response("fleet-places");
+    }
+    if (url.pathname === "/runs") {
+      for (const topic of Object.values(topics)) topic.worker ??= { ...WORKER };
+      topics.t2.worker = runNamed(RUN.name);
+      offerRuns(url.searchParams.get("reason") ?? "me/peak-coach has no .github/workflows/vendetta.yml on its default branch, main");
+      return new Response("runs");
     }
     if (url.pathname === "/checkouts") {
       // Some of vendetta's chats work in its worktree: the next snapshot says so.

@@ -65,6 +65,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
   const { id } = info.worker!;
   const name = useApp((s) => s.workerNameOf(info.worker));
   const icon = useApp((s) => s.listedWorkerIconOf(id));
+  const run = useApp((s) => s.runOf(id));
   const os = useApp((s) => osName(s.workerList.find((w) => w.id === id)?.os));
   const project = useApp((s) => (info.group && !info.shared ? s.state.groups[info.group]?.name : undefined));
   const record = useApp((s) => (project ? s.projectRecord(project) : undefined));
@@ -101,7 +102,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
         aria-haspopup="menu"
         title={`What runs on ${name}`}
       >
-        {icon && <WorkerGlyph icon={icon} size={14} />}
+        {icon && <WorkerGlyph icon={icon} run={run} size={14} />}
         {name}
         <ChevronDown size={13} aria-hidden />
       </button>

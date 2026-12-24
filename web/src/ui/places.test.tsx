@@ -362,3 +362,101 @@ test("every project's row says the host it starts on", async () => {
   await waitFor(() => expect(row(/^homelab/)).toHaveTextContent("This computer · ~/infra/homelab"));
   expect(chat.getByRole("group", { name: "Host: This computer" })).toBeInTheDocument();
 });
+
+const pickRun = async (user: Awaited<ReturnType<typeof project>>["user"], name: string) => {
+  await user.click(await newChatScreen().findByRole("button", { name: /^Host: / }));
+  const sheet = within(await screen.findByRole("dialog", { name: `Start ${name} on` }));
+  return { sheet, row: sheet.getByRole("option", { name: /^New GitHub run/ }) };
+};
+const newIn = (user: Awaited<ReturnType<typeof project>>["user"]) => user.click(within(document.querySelector<HTMLElement>(".screen--project .screen__head")!).getByRole("button", { name: "New agent" }));
+
+test("a new run is picked among the hosts, by its agent's name or one typed, and the run going as any worker", async () => {
+  const { user } = await project("vendetta", () => mock("/runs"));
+  await newIn(user);
+  const chat = newChatScreen();
+  const { sheet, row: run } = await pickRun(user, "vendetta");
+  // The run going is a host like any other; a new one is offered after the hosts.
+  expect(sheet.getAllByRole("option").map((o) => o.querySelector(".item__title")!.textContent)).toEqual(["desk", "gpu-rig", "mac-mini", "github-login", "New GitHub run"]);
+  expect(run).toHaveTextContent("From desk · Made first");
+  await user.click(run);
+  await chat.findByRole("button", { name: "Host: New GitHub run" });
+  expect(placeNote()).toHaveTextContent("Starts a new GitHub run first");
+  // Its worker takes the coordinator's login: none is picked here.
+  expect(chat.queryByRole("button", { name: /^Login/ })).toBeNull();
+  const name = chat.getByRole("textbox", { name: "Run name" });
+  expect(name).toHaveAttribute("placeholder", "Named after the agent");
+  await user.type(chat.getByRole("textbox", { name: "First message" }), "Fix the login");
+  const start = chat.getByRole("button", { name: "Start the agent in vendetta" });
+  expect(start).toBeEnabled();
+  // A name no run can have says why and starts nothing.
+  await user.type(name, "Fix login");
+  expect(name).toBeInvalid();
+  expect(name).toHaveAccessibleDescription("A run's name has only a-z, 0-9 and -.");
+  expect(start).toBeDisabled();
+  await user.clear(name);
+  await user.type(name, "fix-login");
+  expect(name).toBeValid();
+  await user.click(start);
+  await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("vendetta"), place: "desk/github-fix-login" })]));
+  expect((await launched())[0]).not.toHaveProperty("login");
+});
+
+test("a run that cannot start says why in its row, and settings offer no new run as a default", async () => {
+  const { user } = await project("peak-coach", () => mock("/runs"));
+  await newIn(user);
+  const { row: run } = await pickRun(user, "peak-coach");
+  expect(run).toBeDisabled();
+  expect(run).toHaveTextContent("me/peak-coach has no .github/workflows/vendetta.yml on its default branch, main");
+  await user.keyboard("{Escape}");
+  await user.click(newChatScreen().getByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("button", { name: "Project actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Settings…" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Project name" })).toHaveValue("peak-coach"));
+  const settings = within(screen.getByRole("dialog", { name: "Project settings" }));
+  expect(settings.getAllByRole("option")).toHaveLength(3);
+  expect(settings.queryByRole("option", { name: /GitHub run/ })).toBeNull();
+});
+
+test("a chat shows the steps of making its run, why one failed with Retry, then the run it is on", async () => {
+  const { user } = await project("vendetta", async () => {
+    await mock("/runs");
+    await mock("/start?step=20&hold=enroll");
+  });
+  const begin = async () => {
+    await newIn(user);
+    await user.click((await pickRun(user, "vendetta")).row);
+    await user.type(newChatScreen().getByRole("textbox", { name: "First message" }), "Fix the login");
+    await user.click(newChatScreen().getByRole("button", { name: "Start the agent in vendetta" }));
+  };
+  const card = () => document.querySelector<HTMLElement>(".start")!;
+  await begin();
+  await waitFor(() => expect(card()).toHaveTextContent("Waiting for its machine…Step 2 of 3"));
+  await mock("/start?step=20&go");
+  await waitFor(() => expect(document.querySelector(".chat__place")).toHaveTextContent("github-agent"));
+  expect(within(document.querySelector<HTMLElement>(".chat__place")!).getByRole("img", { name: "GitHub run" })).toBeInTheDocument();
+
+  await mock("/start?step=20&scenario=run_failed");
+  go("#/project/vendetta");
+  await screen.findByRole("heading", { level: 1, name: "vendetta" });
+  await begin();
+  await waitFor(() => expect(card()).toHaveTextContent("The agent didn't startStarting github-login failed: The workflow vendetta.yml ended before its worker linked"));
+  await user.click(within(card()).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(card()?.textContent ?? "").not.toContain("didn't start"));
+});
+
+test("a run's mark is only ever a picture: nothing of a plugin's SVG joins the page", async () => {
+  const { store } = await openApp("#/", { before: () => mock("/runs") });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><image href="https://evil.example/x.png"/></svg>") , url("https://evil.example/y.png`;
+  store.takeWorkers(store.workerList.map((w) => (w.run ? { ...w, run: { ...w.run, svg } } : w)));
+  store.changed();
+  const mark = await waitFor(() => all(".run-mark")[0] ?? Promise.reject(new Error("no mark")));
+  expect(mark.childNodes).toHaveLength(0);
+  expect(document.querySelector("[onload], .run-mark script, .run-mark image")).toBeNull();
+  await waitFor(() => {
+    const drawn = all(".run-mark")[0].getAttribute("style")!;
+    // One data URL, whose own quotes alone are quotes: nothing in the SVG ends it for a second image.
+    expect(drawn).toContain("evil.example");
+    expect(drawn).not.toContain("https://");
+    expect(drawn.match(/"/g)).toHaveLength(2);
+  });
+});

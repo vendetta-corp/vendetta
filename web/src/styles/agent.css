@@ -45,7 +45,8 @@
 .place__dot {
   color: var(--ink-3);
 }
-.place__box {
+.place__box,
+.place__run {
   display: inline-block;
   margin-right: 3px;
   vertical-align: -1.5px;
@@ -91,6 +92,13 @@
 }
 .worker-glyph__emoji {
   line-height: 1;
+}
+/* A plugin's mark, in the colour of the text beside it. */
+.run-mark {
+  flex: none;
+  display: inline-block;
+  background: currentColor;
+  mask: center / contain no-repeat;
 }
 
 /* A team in words: Manager, and a member's manager. */

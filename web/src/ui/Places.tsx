@@ -4,7 +4,7 @@ import { useState } from "react";
 import { PROJECT_COLOR_NAMES, projectColor } from "../kit/colors";
 import { store } from "../model/store";
 import { HOST, placeDetail, placeGroups, placesOf, startsThere, statusThere } from "../kit/places";
-import type { ProjectSession } from "../kit/support";
+import { type ProjectSession, isNewRun } from "../kit/support";
 import type * as Wire from "../kit/wire";
 import { Button, Dialog, cx, useDark, useProjectColor } from "./common";
 import { usePlaceName } from "./picks";
@@ -14,7 +14,7 @@ import { NEW_AGENT_WORDS } from "../kit/newAgent";
  * A place as the pickers list it: its name, Default, then where a sandbox is, its system and tags, and its checkout,
  * a clone, or, quietly, why it cannot be picked.
  */
-export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = false }: { place: Wire.ProjectPlace; project: string; isDefault: boolean; chosen: boolean; onPick: () => void; chats?: boolean }) {
+export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = false, runs }: { place: Wire.ProjectPlace; project: string; runs?: readonly Wire.RunKind[]; isDefault: boolean; chosen: boolean; onPick: () => void; chats?: boolean }) {
   const nameOf = usePlaceName();
   const starts = startsThere(place, chats);
   const detail = placeDetail(place);
@@ -22,7 +22,7 @@ export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = fa
     <button type="button" role="option" aria-selected={chosen} className={cx("item place-row", chosen && "is-chosen")} disabled={!starts && !chosen} onClick={onPick}>
       <span className="item__body">
         <span className="item__line">
-          <span className="item__title">{nameOf(place, project)}</span>
+          <span className="item__title">{nameOf(place, project, runs)}</span>
           {isDefault && <span className="place-row__default">Default</span>}
         </span>
         <span className="item__sub is-prose">
@@ -49,7 +49,7 @@ function PlaceRows({ project, lost, chosen, onPick, label }: { project: ProjectS
         )}
         <div className="rows" role="presentation">
           {places.map((place) => (
-            <PlaceRow key={place.place} place={place} project={project.name} chats={!!project.chats} isDefault={place.place === project.defaultPlace} chosen={place.place === chosen} onPick={() => onPick(place.place)} />
+            <PlaceRow key={place.place} place={place} project={project.name} runs={project.runs} chats={!!project.chats} isDefault={place.place === project.defaultPlace} chosen={place.place === chosen} onPick={() => onPick(place.place)} />
           ))}
         </div>
       </>
@@ -90,6 +90,8 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
   const [place, setPlace] = useState(project.defaultPlace ?? HOST);
   const [saving, setSaving] = useState(false);
   const chats = !!project.chats;
+  // A new run is asked for each time, never a default.
+  const defaults = { ...project, places: placesOf(project).filter((p) => !isNewRun(p)) };
   const changed = (!chats && name.trim() !== project.name) || color !== (listColor ?? project.color ?? 0) || place !== project.defaultPlace;
   const save = async () => {
     setSaving(true);
@@ -136,10 +138,10 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
           ))}
         </div>
       </fieldset>
-      {placesOf(project).length > 0 && (
+      {defaults.places.length > 0 && (
         <fieldset className="field">
           <legend className="field__label">Default place</legend>
-          <PlaceRows project={project} chosen={place} label="Default place" onPick={setPlace} />
+          <PlaceRows project={defaults} chosen={place} label="Default place" onPick={setPlace} />
           <p className="field__help">New agents start here unless you pick another place.</p>
         </fieldset>
       )}

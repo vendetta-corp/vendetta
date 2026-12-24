@@ -53,13 +53,18 @@ export interface ProjectSession {
   places?: Wire.ProjectPlace[];
   /** Its checkouts and worktrees, by which its chats are grouped. */
   checkouts?: Wire.ProjectCheckout[];
+  /** The kinds of run its places make, where one does. */
+  runs?: readonly Wire.RunKind[];
   /** The built-in Chats project. */
   chats?: true;
 }
 
+/** A place that makes a new run, a machine a plugin starts for the agent. */
+export const isNewRun = (place: Wire.ProjectPlace): boolean => place.kind === "run";
+
 /** The project records `agents projects` lists: Chats among them, then most recently used first. */
 export function parseProjects(value: unknown): ProjectSession[] {
-  const list = (value as Partial<Wire.ProjectChoices> | undefined)?.projects;
+  const { projects: list, runs } = (value ?? {}) as Partial<Wire.ProjectChoices>;
   if (!Array.isArray(list)) return [];
   return list.map((p) => {
     const home =
@@ -68,7 +73,7 @@ export function parseProjects(value: unknown): ProjectSession[] {
       p.checkouts.find((c) => !c.gone)?.path ??
       "";
     // Chats names no folder: each chat there gets its own.
-    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(p.chats ? { chats: true as const } : {}) };
+    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(runs?.length && p.places.some(isNewRun) ? { runs } : {}), ...(p.chats ? { chats: true as const } : {}) };
   });
 }
 

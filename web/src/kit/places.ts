@@ -1,7 +1,7 @@
 // Where a project's agent starts (its places), in the kit's words (`launch`): each place's view
 // is asked of the kit once per place and project, then kept.
 import * as kit from "./rust";
-import type { ProjectSession } from "./support";
+import { type ProjectSession, isNewRun } from "./support";
 import type * as Wire from "./wire";
 
 /** The worker's own place. */
@@ -25,19 +25,25 @@ export interface PlaceView {
   starts: boolean;
   sandbox: boolean;
   new_sandbox: boolean;
-  glyph: "sandbox" | "laptop" | "desktop";
+  /** The kind of the new run it makes. */
+  run: string | null;
+  glyph: "sandbox" | "run" | "laptop" | "desktop";
 }
 
 const views = new WeakMap<Wire.ProjectPlace, Map<string, PlaceView>>();
 
-/** `place` for an agent of `project`, Chats when `chats`. */
-export function placeView(place: Wire.ProjectPlace, project = "", chats = false): PlaceView {
+/** The kinds of run as the kit words them; their marks stay here. */
+export const runWords = (runs: readonly Wire.RunKind[] = []) => runs.map(({ kind, name }) => ({ kind, name }));
+
+/** `place` for an agent of `project`, Chats when `chats`; `runs` names the kinds of run. */
+export function placeView(place: Wire.ProjectPlace, project = "", chats = false, runs?: readonly Wire.RunKind[]): PlaceView {
   let kept = views.get(place);
   if (!kept) views.set(place, (kept = new Map()));
-  const key = `${chats ? 1 : 0}${project}`;
+  const words = isNewRun(place) ? JSON.stringify(runWords(runs)) : "[]";
+  const key = `${chats ? 1 : 0}${words}${project}`;
   let view = kept.get(key);
   if (!view) {
-    view = JSON.parse(kit.launchPlaceView(JSON.stringify(place), project, chats) ?? "null") as PlaceView;
+    view = JSON.parse(kit.launchPlaceView(JSON.stringify(place), project, chats, words) ?? "null") as PlaceView;
     kept.set(key, view);
   }
   return view;
@@ -49,12 +55,12 @@ export const placeTitle = (place: string): string => kit.launchPlaceTitle(place)
 /** A project's sandbox, not a host. */
 export const isSandbox = (place: Wire.ProjectPlace): boolean => place.kind === "sandbox";
 
-export const placeName = (place: Wire.ProjectPlace, project: string): string => placeView(place, project).name;
+export const placeName = (place: Wire.ProjectPlace, project: string, runs?: readonly Wire.RunKind[]): string => placeView(place, project, false, runs).name;
 export const placeDetail = (place: Wire.ProjectPlace): string => placeView(place).detail;
 
-/** The places as a picker groups them: hosts, then sandboxes, each in the order given. */
+/** The places as a picker groups them: hosts, a new run after them, then sandboxes, each in the order given. */
 export function placeGroups(places: readonly Wire.ProjectPlace[]): { hosts: Wire.ProjectPlace[]; sandboxes: Wire.ProjectPlace[] } {
-  return { hosts: places.filter((p) => !isSandbox(p)), sandboxes: places.filter(isSandbox) };
+  return { hosts: [...places.filter((p) => !isSandbox(p) && !isNewRun(p)), ...places.filter(isNewRun)], sandboxes: places.filter(isSandbox) };
 }
 
 /** Whether an agent of a project, Chats when `chats`, can start there. */

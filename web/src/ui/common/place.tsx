@@ -5,9 +5,10 @@ import { type ReactNode, useMemo } from "react";
 import { type PlaceFacts, type PlacePart, placeLine } from "../../kit/lists";
 import { type SandboxState, type Topic, unreachableWorker } from "../../kit/models";
 import type { HistoryEntry } from "../../kit/support";
+import type * as Wire from "../../kit/wire";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
-import { ProviderIcon } from "./theme";
+import { ProviderIcon, RunMark } from "./theme";
 
 /** Why a sandbox takes no input, in a word. */
 export const SANDBOX_DOWN: Record<Exclude<SandboxState, "running">, string> = {
@@ -17,12 +18,16 @@ export const SANDBOX_DOWN: Record<Exclude<SandboxState, "running">, string> = {
   updating: "updating",
 };
 
+/** A part of the line; the host's that is a run, with its kind, by whose mark it is drawn. */
+type Part = PlacePart & { run?: Wire.RunKind };
+
 /** A chat's line. `without`: what is said elsewhere on the screen, as the project under its own heading. */
-export function usePlace(topic: Topic | undefined, without?: readonly PlacePart["kind"][]): PlacePart[] {
+export function usePlace(topic: Topic | undefined, without?: readonly PlacePart["kind"][]): Part[] {
   // A shared chat runs at its sharer's, named only while they are out of reach: its project says whose it is.
   const sharer = topic?.shared && topic.shared.state !== "linked" ? topic.shared.by : undefined;
   const away = useApp((s) => !!sharer || (!!topic && !!unreachableWorker(topic, s.endpoints)));
   const host = useApp((s) => sharer ?? s.workerNameOf(topic?.worker));
+  const run = useApp((s) => (sharer ? undefined : s.runOf(topic?.worker?.id)));
   const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : undefined));
   const manager = useApp((s) => (topic ? s.managerNameOf(topic.id) : undefined));
   return useMemo(() => {
@@ -38,8 +43,9 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
       branch: topic.checkout?.branch,
       manager,
     };
-    return placeLine(facts).filter((part) => !without?.includes(part.kind));
-  }, [topic, host, away, group, manager, without]);
+    const parts = placeLine(facts).filter((part) => !without?.includes(part.kind));
+    return run ? parts.map((part) => (part.kind === "host" ? { ...part, run } : part)) : parts;
+  }, [topic, host, away, run, group, manager, without]);
 }
 
 /** A conversation without a chat here: history and the Overview name its project and sandbox, and no host. */
@@ -55,7 +61,7 @@ export function entryPlace(entry: Pick<HistoryEntry, "project" | "sandbox" | "sh
 
 /** The line: `provider` puts its harness's logo first. Nothing at all where there is nothing to say. Each part sits
     beside all that comes before it, so the end gives way first (`.place__fit`). */
-export function PlaceLine({ parts, provider, className }: { parts: readonly PlacePart[]; provider?: string; className?: string }) {
+export function PlaceLine({ parts, provider, className }: { parts: readonly Part[]; provider?: string; className?: string }) {
   if (!parts.length && !provider) return null;
   const words = parts.map((part) => (part.kind === "sandbox" ? `sandbox ${part.text}` : part.text)).join(" · ");
   return (
@@ -65,6 +71,7 @@ export function PlaceLine({ parts, provider, className }: { parts: readonly Plac
         const own = (
           <span key={part.kind} className={cx("place__part", `is-${part.kind}`, part.down && "is-down")}>
             {before && <span className="place__dot"> · </span>}
+            {part.run && <RunMark run={part.run} size={12} className="place__run" />}
             {part.kind === "sandbox" && <Container size={12} className="place__box" aria-label="Sandbox" />}
             {part.text}
           </span>
