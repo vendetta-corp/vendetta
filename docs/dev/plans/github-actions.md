@@ -26,6 +26,15 @@ A run is a worker, and so a place of its own, named `KIND-NAME` after the plugin
 
 One run per feature can hold a manager and its team, each member in its own worktree.
 
+In the place picker of web, iOS and the chooser (`crates/kit/src/launch.rs` words it for all three):
+
+- **New GitHub run**, with a field for its name, empty for the agent's. Greyed with the reason when it
+  can't start, such as no workflow on the default branch.
+- Each run going, by its name, as any worker.
+
+While a run is being made, New agent shows its steps. Its chats carry its name and a GitHub icon where
+others show their computer's.
+
 The project holds one workflow on its default branch:
 
 ```yaml
