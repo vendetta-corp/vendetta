@@ -10,14 +10,20 @@ Status: the owner's answers of 2026-12-24, simplified the same day. Not built.
 
 ```sh
 vendetta agent create --place github --project shop --prompt "Find why the arm build is slow"
+vendetta agent create --place github-login --project shop --prompt "Fix the login test"
 ```
 
 **GitHub Actions** is among the project's places in New agent, for you and for managers. The runner
 is made first, as a project's sandbox is, and the agent starts once it links. Reading, prompting and
 stopping it work as now.
 
-`--place github` makes a new run. A run is a worker with a name, such as `shop-login`, and so a place
-of its own: `--place shop-login` starts another agent on it, and an agent on it starts its own there.
+A run is a worker, and so a place of its own, named `KIND-NAME` after the plugin's kind:
+`github-login`. Another provider's would be `gitlab-login`, with nothing else to change.
+
+- `--place github` makes a new run, named after its agent.
+- `--place github-login` is the run of that name, made if there is none. More agents started with it
+  share the run, and an agent on it starts its own there.
+
 One run per feature can hold a manager and its team, each member in its own worktree.
 
 The project holds one workflow on its default branch:
@@ -90,7 +96,9 @@ Later, if wanted: choosing what a run's agents may reach, resuming a chat on a n
 - Host kinds beyond the two VMs (`hosts::vms::KINDS`), without image, disks or sizes, and the
   repository in the create's spec.
 - The place: `placing.rs` offers `github` for a project with a GitHub remote, makes the host, then
-  launches there, as `Decision::CreateContainer` does for a sandbox.
+  launches there, as `Decision::CreateContainer` does for a sandbox. It takes the kinds from the
+  installed plugins and reads `KIND` and `KIND-NAME` for any of them; it names no provider itself. A
+  worker already called that wins.
 - For a run's worker: no git proxy, no part in rollouts, never the worker that runs a project's file.
 - Removing one that stays unlinked (5 above).
 
