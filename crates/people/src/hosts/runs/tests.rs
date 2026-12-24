@@ -53,7 +53,7 @@ fn only_a_run_whose_worker_is_gone_is_removed() {
     let act = |made: &made::Made, workers: &[_], now| super::act("svc-a", made, workers, gone, now);
     assert_eq!(act(&joined, &[worker(true, 0)], 0), Act::Keep);
     assert_eq!(act(&joined, &[worker(false, 599_999)], 0), Act::Keep);
-    assert_eq!(act(&joined, &[worker(false, 600_000)], 0), Act::Remove);
+    assert_eq!(act(&joined, &[worker(false, 600_000)], 0), Act::Gone);
     assert_eq!(act(&joined, &[], 0), Act::Forget);
     // Cut off as it was made: its worker may still join, for as long as its code lives.
     assert_eq!(act(&unjoined, &[], 599_999), Act::Keep);
@@ -85,6 +85,8 @@ struct World {
     joined: AtomicBool,
     /// How many of the next `destroy`s fail.
     stays: AtomicUsize,
+    /// The service cannot be reached.
+    away: AtomicBool,
     /// Why no run can start.
     reason: Mutex<Option<String>>,
     checks: AtomicUsize,
@@ -170,6 +172,10 @@ impl Provisioner for World {
                 Value::Object(all.collect())
             }
             HostRequest::Hosts => {
+                ensure!(
+                    !self.away.load(Ordering::Acquire),
+                    "no route to the service"
+                );
                 let runs = self.runs.lock().unwrap();
                 let up = runs
                     .iter()
@@ -246,32 +252,50 @@ fn linked(test: impl FnOnce(&Arc<World>)) {
         std::fs::create_dir_all(&enrolled).unwrap();
         let enrollment = json!({"worker_id": "me", "token": "t"});
         std::fs::write(enrolled.join("enrollment.json"), enrollment.to_string()).unwrap();
-        let pool = |name| {
-            let beat = Duration::from_millis(2);
-            Pool::new(name, Duration::from_secs(1), 0, 4, beat, 16, false)
-        };
-        let calls =
-            Calls::start("test calls", pool("test reading"), pool("test answering")).unwrap();
-        let answers = world.clone();
-        let handler: Arc<Handler> =
-            Arc::new(move |method: &str, params: Value| answers.coordinator(method, &params));
-        let end = |side| {
-            let (calls, handler) = (calls.clone(), handler.clone());
-            let accept = move || {
-                let (near, far) = UnixStream::pair()?;
-                calls.serve(far, handler.clone())?;
-                Ok(near)
-            };
-            Link::new(side, Box::new(accept), Box::new(|_| {}))
-        };
-        let (worker, to_coordinator) = end(Side::Dialer);
-        let (coordinator, to_worker) = end(Side::Listener);
-        pump(to_coordinator, coordinator);
-        pump(to_worker, worker.clone());
-        set_link(Some(worker.clone()));
+        link_up(&world);
         test(&world);
-        worker.close();
+        set_link(None);
     });
+}
+
+/// This worker's link comes up, anew when it had one.
+fn link_up(world: &Arc<World>) {
+    let pool = |name| {
+        let beat = Duration::from_millis(2);
+        Pool::new(name, Duration::from_secs(1), 0, 4, beat, 16, false)
+    };
+    let calls = Calls::start("test calls", pool("test reading"), pool("test answering")).unwrap();
+    let answers = world.clone();
+    let handler: Arc<Handler> =
+        Arc::new(move |method: &str, params: Value| answers.coordinator(method, &params));
+    let end = |side| {
+        let (calls, handler) = (calls.clone(), handler.clone());
+        let accept = move || {
+            let (near, far) = UnixStream::pair()?;
+            calls.serve(far, handler.clone())?;
+            Ok(near)
+        };
+        Link::new(side, Box::new(accept), Box::new(|_| {}))
+    };
+    let (worker, to_coordinator) = end(Side::Dialer);
+    let (coordinator, to_worker) = end(Side::Listener);
+    pump(to_coordinator, coordinator);
+    pump(to_worker, worker.clone());
+    set_link(Some(worker));
+}
+
+/// Sweeps, and again a minute later.
+fn sweep_twice() {
+    tidy().unwrap();
+    minute_later();
+    tidy().unwrap();
+}
+
+/// A minute passes for what the sweep found gone.
+fn minute_later() {
+    for since in SEEN.lock().unwrap().since.values_mut() {
+        *since -= Duration::from_secs(60);
+    }
 }
 
 fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -445,13 +469,13 @@ fn a_run_that_links_again_is_never_ended_by_the_sweep() {
         world.link("svc-a", false);
         world.link("svc-b", false);
         *world.returns.lock().unwrap() = Some("svc-b");
-        tidy().unwrap();
+        sweep_twice();
         assert_eq!(world.asked(), ["cancel svc-a", "destroy svc-a", "leave"]);
         assert!(records().contains_key("svc-b"));
         // Or after it could not be ended.
         world.link("svc-b", false);
         world.stays.store(1, Ordering::Release);
-        tidy().unwrap();
+        sweep_twice();
         world.link("svc-b", true);
         world.asked();
         tidy().unwrap();
@@ -517,5 +541,67 @@ fn a_new_run_is_named_apart_from_the_sandboxes() {
         let file = sandboxes.join("projects.json");
         vendetta_protocol_rt::write_private(&file, made.to_string().as_bytes()).unwrap();
         assert_eq!(new_run(None).unwrap().target, "svc-fix-it-2");
+    });
+}
+
+#[test]
+fn an_outage_ends_no_run_that_comes_back() {
+    linked(|world| {
+        up(world, &["svc-a", "svc-b"]);
+        let nothing = || assert_eq!(world.asked(), [""; 0]);
+        world.link("svc-a", false);
+        world.link("svc-b", false);
+        // Once is not enough, nor twice within a minute.
+        assert!(tidy().is_ok() && tidy().is_ok());
+        nothing();
+        // The coordinator was away: found gone before then counts no more.
+        minute_later();
+        link_up(world);
+        tidy().unwrap();
+        nothing();
+        world.link("svc-a", true);
+        minute_later();
+        tidy().unwrap();
+        assert_eq!(world.asked(), ["cancel svc-b", "destroy svc-b", "leave"]);
+
+        // The service was, the coordinator beside this worker.
+        world.link("svc-a", false);
+        tidy().unwrap();
+        minute_later();
+        world.away.store(true, Ordering::Release);
+        tidy().unwrap();
+        world.away.store(false, Ordering::Release);
+        tidy().unwrap();
+        nothing();
+        // It went as the run was being ended.
+        minute_later();
+        world.stays.store(1, Ordering::Release);
+        tidy().unwrap();
+        assert_eq!(world.asked(), ["cancel svc-a"]);
+        tidy().unwrap();
+        nothing();
+        world.link("svc-a", true);
+        minute_later();
+        tidy().unwrap();
+        nothing();
+        assert!(records().contains_key("svc-a"));
+    });
+}
+
+#[test]
+fn a_maker_that_left_its_coordinator_ends_its_runs() {
+    linked(|world| {
+        up(world, &["svc-x"]);
+        set_link(None);
+        // Away only: its worker is still to be removed there.
+        let failed = ended(&super::super::destroy("svc-x").unwrap());
+        assert_eq!(failed.state, State::Failed);
+        assert!(records()["svc-x"].ending);
+        let enrolled = vendetta_base::enrollment::directory().join("enrollment.json");
+        std::fs::remove_file(enrolled).unwrap();
+        let job = ended(&super::super::destroy("svc-x").unwrap());
+        assert_eq!(job.state, State::Done, "{:?}", job.error);
+        assert_eq!(world.asked(), ["destroy svc-x", "destroy svc-x"]);
+        assert!(records().is_empty());
     });
 }

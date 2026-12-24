@@ -476,6 +476,39 @@ fn a_run_is_a_place_of_the_projects_it_has_alone() {
     );
 }
 
+/// The runs come back seconds after the worker that made them, each in its
+/// own time, after an outage longer than a run may be unlinked.
+#[test]
+fn an_outage_of_the_coordinator_ends_no_run() {
+    let fleet = fleet(&[("RUN_GONE", "1500"), ("RUN_TIDY", "10000")]);
+    let names = ["svc-a", "svc-b"];
+    for name in names {
+        let (started, _) = fleet.launch(fleet.owner(), json!({ "place": name }));
+        started.unwrap();
+        fleet.agents_become(name, 1);
+    }
+    for run in fleet.service.runs.lock().unwrap().values() {
+        run.as_ref().unwrap().0.instance.set_time_scale(1.0);
+    }
+    fleet.coordinator.cut();
+    // By then a sweep is due.
+    thread::sleep(Duration::from_secs(11));
+    fleet.coordinator.restore();
+    let linked = |name: &str| {
+        let worker = fleet
+            .worker(name)
+            .unwrap_or_else(|| panic!("{name} was ended"));
+        format!("{:?}", worker.state) == "Linked"
+    };
+    wait(
+        || "both are back".into(),
+        || names.iter().all(|name| linked(name)).then_some(()),
+    );
+    thread::sleep(Duration::from_secs(11));
+    assert!(names.iter().all(|name| linked(name)));
+    assert_eq!(fleet.service.runs.lock().unwrap().len(), 2);
+}
+
 #[test]
 fn a_run_that_could_not_be_ended_is_ended_later() {
     let fleet = fleet(&[("RUN_GONE", "1500")]);

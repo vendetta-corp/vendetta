@@ -11,9 +11,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
+use vendetta_base::link::Link;
 use vendetta_protocol::rpc::{
     hosts::{HOST_BUSY, ProvisionedWorker, RunKind},
     people::{Job, JobResult, Made as JobMade},
@@ -65,6 +66,18 @@ struct Known {
 
 vendetta_instance::instance_local! {
     static KNOWN: Mutex<Known> = Mutex::new(Known::default());
+}
+
+/// The runs the last sweep found gone, each since when, all over one link to
+/// the coordinator: another starts over.
+#[derive(Default)]
+struct Seen {
+    link: Weak<Link>,
+    since: BTreeMap<String, Instant>,
+}
+
+vendetta_instance::instance_local! {
+    static SEEN: Mutex<Seen> = Mutex::new(Seen::default());
 }
 
 vendetta_instance::instance_local! {
@@ -651,7 +664,7 @@ pub(super) fn end(
 /// Removes run `name`: its code, so that no machine of it can join any more,
 /// the run itself, then its worker from the coordinator, and its record last.
 /// What fails leaves the record. With no `driver` the run is left to its
-/// service.
+/// service; a worker that left its coordinator has no code or worker there.
 pub(super) fn remove(
     context: &Context,
     name: &str,
@@ -659,8 +672,13 @@ pub(super) fn remove(
     driver: Option<Result<Driver>>,
     step: &dyn Fn(&str),
 ) -> Result<()> {
+    let joined = vendetta_base::enrollment::worker_id().is_some();
     // A coordinator that is away holds up no run's end.
-    let cancelled = super::cancel_invite(name);
+    let cancelled = if joined {
+        super::cancel_invite(name)
+    } else {
+        Ok(())
+    };
     if let Some(driver) = driver {
         step("destroy");
         let destroy = HostRequest::Destroy { name: name.into() };
@@ -668,7 +686,7 @@ pub(super) fn remove(
     }
     cancelled?;
     step("leave");
-    if let Some(worker) = worker_of(name, record, &super::ask_provisioned()?) {
+    if joined && let Some(worker) = worker_of(name, record, &super::ask_provisioned()?) {
         super::leave(&worker.id)?;
     }
     step("forget");
@@ -711,8 +729,10 @@ enum Act {
     Adopt(String),
     /// Its worker left by itself.
     Forget,
-    /// Its worker is gone without leaving, none ever joined, or it could not
-    /// be ended before.
+    /// Its worker is gone without leaving, or cannot reach the coordinator:
+    /// removed once a sweep a minute later finds the same.
+    Gone,
+    /// None ever joined, or it could not be ended before.
     Remove,
 }
 
@@ -728,7 +748,7 @@ fn act(
         return Act::Remove;
     }
     match worker_of(name, made, workers) {
-        Some(worker) if !worker.linked && worker.unlinked_ms >= gone_ms => Act::Remove,
+        Some(worker) if !worker.linked && worker.unlinked_ms >= gone_ms => Act::Gone,
         Some(worker) if made.worker_id.is_none() => Act::Adopt(worker.id.clone()),
         Some(_) => Act::Keep,
         None if made.worker_id.is_some() => Act::Forget,
@@ -740,7 +760,27 @@ fn act(
 /// Settles the runs made here that no job works on: one whose worker left is
 /// forgotten, one whose worker is unlinked too long is removed as `host
 /// destroy` does. The coordinator's answer decides, so none while it is away.
+/// After an outage the runs link again up to half a minute after this worker:
+/// two sweeps a minute apart have to find one gone, the coordinator and its
+/// service answering in both.
 pub fn tidy() -> Result<()> {
+    let began = Instant::now();
+    let link = vendetta_base::link::link();
+    let link = link.as_ref().map(Arc::downgrade).unwrap_or_default();
+    // Empty until this sweep has its answers: one that fails starts over.
+    let seen = std::mem::replace(
+        &mut *SEEN.lock().unwrap(),
+        Seen {
+            link: link.clone(),
+            since: BTreeMap::new(),
+        },
+    );
+    let before = if seen.link.ptr_eq(&link) {
+        seen.since
+    } else {
+        BTreeMap::new()
+    };
+    let every = vendetta_protocol::timer("RUN_TIDY", Duration::from_secs(60));
     let context = Context::load()?;
     // Read before the coordinator is asked: a worker recorded here is one it knows.
     let runs: Vec<(String, made::Made)> = made::read(&context.state)?
@@ -759,11 +799,30 @@ pub fn tidy() -> Result<()> {
         act(name, made, workers, gone, vendetta_protocol::now_ms_i64())
     };
     let workers = super::ask_provisioned()?;
+    let mut answers: BTreeMap<String, Result<(), String>> = BTreeMap::new();
     for (name, made) in runs {
-        // One a job works on, or changed since, is not the sweep's now.
-        if now(&name, &made, &workers) == Act::Keep {
+        let act = now(&name, &made, &workers);
+        if act == Act::Keep {
             continue;
         }
+        if act == Act::Gone {
+            let answer = answers.entry(made.kind.clone()).or_insert_with(|| {
+                driver(&made.kind)
+                    .and_then(|driver| call::<Hosts>(&driver, HostRequest::Hosts, vms::QUICK))
+                    .map(drop)
+                    .map_err(|error| error.to_string())
+            });
+            if let Err(error) = answer {
+                failed(name, error.clone());
+                continue;
+            }
+            let since = before.get(&name).copied().unwrap_or(began);
+            if began.duration_since(since) < every {
+                SEEN.lock().unwrap().since.insert(name, since);
+                continue;
+            }
+        }
+        // One a job works on, or changed since, is not the sweep's now.
         let Some(_held) = Held::take(&name) else {
             continue;
         };
@@ -775,22 +834,26 @@ pub fn tidy() -> Result<()> {
             Act::Keep => Ok(()),
             Act::Forget => forget(&context, &name),
             Act::Adopt(id) => adopt(&context, &name, id),
-            Act::Remove => remove(&context, &name, &made, Some(driver(&made.kind)), &|_| {})
-                .inspect(|()| eprintln!("Hosts: ended {name}, whose worker is gone")),
-        };
-        let mut failing = FAILING.lock().unwrap();
-        match done {
-            Ok(()) => drop(failing.remove(&name)),
-            Err(error) => {
-                let error = format!("{error:#}");
-                if failing.get(&name) != Some(&error) {
-                    eprintln!("Hosts: {name} could not be ended, tried each minute: {error}");
-                    failing.insert(name, error);
-                }
+            Act::Gone | Act::Remove => {
+                remove(&context, &name, &made, Some(driver(&made.kind)), &|_| {})
+                    .inspect(|()| eprintln!("Hosts: ended {name}, whose worker is gone"))
             }
+        };
+        match done {
+            Ok(()) => drop(FAILING.lock().unwrap().remove(&name)),
+            Err(error) => failed(name, format!("{error:#}")),
         }
     }
     Ok(())
+}
+
+/// Says once why the sweep could not end run `name`.
+fn failed(name: String, error: String) {
+    let mut failing = FAILING.lock().unwrap();
+    if failing.get(&name) != Some(&error) {
+        eprintln!("Hosts: {name} could not be ended, and is tried again: {error}");
+        failing.insert(name, error);
+    }
 }
 
 /// A host held from every job and sweep but this one.
