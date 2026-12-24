@@ -3,7 +3,7 @@
 here with a stand-in `vendetta`, installer and `claude`, and a tmux server of its own: what Vendetta
 sent is masked before anything else and never printed; the release asked for is installed, the worker
 stopped until it joined; the code goes on stdin; the first agent's exit code decides the job, and
-the fleet's agents hold no runner; it leaves once.
+the fleet's agents hold no runner; it leaves once. No agent gets the job's own files or OIDC token.
 
 Run: python3 tests/github_action.py
 """
@@ -19,6 +19,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CODE = "ABCDEFGHJKLMNPQRSTUV"
 URL = "https://desk.example.ts.net:8760"
+# What an agent must not get: the files a job's steps write to, and what mints its OIDC token.
+JOBS_OWN = ("GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY",
+            "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
 FLEETS = {"process_key": "far", "pane": "", "created_ms": 1, "worker": {"name": "desk"}}
 
 VENDETTA = r'''#!/bin/sh
@@ -29,6 +32,7 @@ case "$*" in
         [ ! -e "$STAND/join-says" ] || { cat "$STAND/join-says"; exit 1; }
         echo "Joined $3 as worker w1" ;;
     "coordinator leave") echo "Left the coordinator; this worker works alone." ;;
+    "notify start") env >"$STAND/worker-env" ;;
     "agent list") cat "$STAND/agents.json" ;;
 esac
 '''
@@ -64,6 +68,7 @@ class Job:
         (self.root / "path").touch()
         self.script = action / "run.sh"
         self.env = {
+            **{name: str(self.root / "jobs-own") for name in JOBS_OWN},
             "PATH": f"{self.home}/.local/bin:{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.home),
             "STAND": str(self.root), "TMUX_TMPDIR": str(self.root / "t"), "SHELL": "/bin/sh", "TERM": "xterm",
             "GITHUB_EVENT_PATH": str(self.root / "event.json"), "GITHUB_PATH": str(self.root / "path"),
@@ -162,12 +167,14 @@ def one_agent(end, code, said):
         installed = len(job.log())
         process = job.start("agents")
         try:
-            until("it joined", lambda: "vendetta notify start" in job.log())
+            until("it joined", lambda: "vendetta agent list" in job.log())
             assert job.log()[installed] == f"vendetta coordinator join {URL} - --name github-login"
             assert (job.root / "joined").read_text().strip() == CODE
             folder = job.tmux("display-message", "-p", "-t", "shop", "#{pane_current_path}")
             assert Path(folder).resolve() == job.work.resolve(), folder
-            assert "projects-own" in job.tmux("show-environment", "-g", "GH_TOKEN")
+            for given in (job.tmux("show-environment", "-g"), (job.root / "worker-env").read_text()):
+                names = {line.partition("=")[0] for line in given.splitlines()}
+                assert "GH_TOKEN=projects-own" in given and not names & set(JOBS_OWN), names
             pane = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:",
                             "read code; exit $code")
             agent = {"process_key": "a", "pane": pane, "created_ms": 5}

@@ -152,6 +152,10 @@ exit_code() {
 
 agents() {
     local began listed first="" pane="" idle="" code
+    # tmux and the worker hand their environment to every agent. What is written to these files
+    # shows in the log, and the last two get the job's OIDC token.
+    unset GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY \
+        ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
     # How the worker knows where agents start; its environment, the project's own setup and
     # tokens, is theirs.
     tmux new-session -d -x 200 -y 50 -s "${GITHUB_REPOSITORY##*/}" -c "$GITHUB_WORKSPACE"
