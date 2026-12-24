@@ -1,0 +1,21 @@
+[package]
+name = "vendetta-provision-github"
+version = "0.1.0"
+edition = "2024"
+description = "Agents on GitHub Actions runners: a project's workflow started, listed, and cancelled through gh"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-provision-github"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-provision = { path = "../../crates/provision" }
+vendetta-safe-fs = { path = "../../crates/safe-fs" }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,228 @@
+//! `vendetta-provision-github`: agents on GitHub Actions runners
+//! (docs/hosts.md, "GitHub Actions"; docs/plugin-authoring.md, "Runs"). A run
+//! is one of the project's workflow `vendetta.yml`, started, listed, and
+//! cancelled through this user's own `gh`: no login is kept here. The action
+//! in `integrations/github-action` is what runs on the machine.
+
+mod check;
+mod gh;
+mod kept;
+mod repository;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use gh::Gh;
+use kept::{Kept, Run};
+use repository::Repository;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
+use vendetta_provision::{
+    Call, Provisioner,
+    host::{HostCall, HostDescription, HostRequest, HostSpec, NOT_SUPPORTED, RunShown},
+};
+
+/// The project's workflow, on its default branch.
+const WORKFLOW: &str = "vendetta.yml";
+/// GitHub's mark, by Simple Icons (CC0).
+const SVG: &str = include_str!("github.svg");
+
+struct GitHub {
+    gh: Gh,
+    kept: Kept,
+    /// Between two looks at a run being cancelled.
+    look: Duration,
+}
+
+fn main() {
+    vendetta_provision::run(&GitHub {
+        gh: Gh::default(),
+        kept: Kept::default(),
+        look: Duration::from_secs(3),
+    })
+}
+
+impl Provisioner for GitHub {
+    fn call(&self, call: Call) -> Result<Value> {
+        bail!(
+            "{NOT_SUPPORTED}: GitHub makes no sandboxes: {}",
+            call.request.method()
+        )
+    }
+
+    fn host(&self, call: HostCall) -> Result<Value> {
+        let until = Instant::now() + call.deadline();
+        Ok(match call.request {
+            HostRequest::Describe => json!(describe()),
+            HostRequest::Check { repositories } => {
+                json!(check::check(&self.gh, repositories, until))
+            }
+            HostRequest::Hosts => self.hosts(until)?,
+            HostRequest::Create { spec } => {
+                self.create(&spec, until)?;
+                Value::Null
+            }
+            HostRequest::Destroy { name } => {
+                self.destroy(&name, until)?;
+                Value::Null
+            }
+            other => bail!("{NOT_SUPPORTED}: a GitHub run has no {}", other.method()),
+        })
+    }
+}
+
+fn describe() -> HostDescription {
+    HostDescription {
+        kinds: vec!["github".into()],
+        support: Default::default(),
+        run: Some(RunShown {
+            name: "GitHub run".into(),
+            glyph: "\u{f09b}".into(),
+            svg: SVG.trim_end().into(),
+        }),
+        max_cpus: 0,
+        max_memory: 0,
+        budget: Default::default(),
+    }
+}
+
+impl GitHub {
+    /// Starts the project's workflow with `spec` and keeps the run's ID.
+    fn create(&self, spec: &HostSpec, until: Instant) -> Result<()> {
+        let url = spec.repository.as_deref().unwrap_or_default();
+        let repository =
+            Repository::parse(url).with_context(|| format!("{url} is no repository on GitHub"))?;
+        ensure!(
+            !repository::is_loopback(&spec.enroll.url),
+            "A GitHub runner cannot reach this worker's [coordinator] url, which is on this \
+             machine alone: give the coordinator an address on your tailnet"
+        );
+        let api = repository.api();
+        let about = self.gh.get(&api, until)?.ok()?;
+        let branch = about["default_branch"].as_str().context("No branch")?;
+        // On stdin, never a command line: `run` holds the code.
+        let body = json!({
+            "ref": branch,
+            "inputs": {"name": spec.name, "run": serde_json::to_string(spec)?},
+            "return_run_details": true,
+        });
+        let path = format!("{api}/actions/workflows/{WORKFLOW}/dispatches");
+        let started = self
+            .gh
+            .post(&path, &body, until)
+            .and_then(gh::Answer::ok)
+            .map_err(|error| {
+                let said = format!("{error:#}").replace(&spec.enroll.code, "CODE");
+                anyhow!("Starting {WORKFLOW} in {repository}: {said}")
+            })?;
+        let id = started["workflow_run_id"]
+            .as_u64()
+            .with_context(|| format!("GitHub did not say which run of {repository} it started"))?;
+        self.kept.update(|runs| {
+            let run = Run {
+                repository,
+                id,
+                created: chrono::Utc::now().timestamp(),
+            };
+            runs.insert(spec.name.clone(), run);
+        })
+    }
+
+    /// The runs kept here that have not ended, one request per repository; the
+    /// ended ones are kept no more. One GitHub does not list may be too new
+    /// for its list: it is not taken for ended.
+    fn hosts(&self, until: Instant) -> Result<Value> {
+        let runs = self.kept.read()?;
+        let mut since: BTreeMap<&Repository, i64> = BTreeMap::new();
+        for run in runs.values() {
+            let oldest = since.entry(&run.repository).or_insert(run.created);
+            *oldest = run.created.min(*oldest);
+        }
+        let asked: Vec<_> = since.into_iter().collect();
+        let answers = gh::at_once(&asked, |(repository, since)| {
+            self.ended(repository, *since, until)
+        });
+        let mut ended = BTreeSet::new();
+        for answer in answers {
+            ended.extend(answer?);
+        }
+        if runs.values().any(|run| ended.contains(&run.id)) {
+            self.kept
+                .update(|runs| runs.retain(|_, run| !ended.contains(&run.id)))?;
+        }
+        let going = runs.iter().filter(|(_, run)| !ended.contains(&run.id));
+        Ok(going
+            .map(|(name, _)| (name.clone(), json!({"status": "running"})))
+            .collect::<serde_json::Map<_, _>>()
+            .into())
+    }
+
+    /// The IDs of `repository`'s runs that ended, of those started after
+    /// `since`; none of one GitHub does not show this login any more.
+    fn ended(&self, repository: &Repository, since: i64, until: Instant) -> Result<Vec<u64>> {
+        // This machine's clock may be ahead of GitHub's.
+        let since = chrono::DateTime::from_timestamp(since - 3600, 0)
+            .context("A run's time")?
+            .format("%Y-%m-%dT%H:%M:%SZ");
+        let path = format!(
+            "{}/actions/runs?event=workflow_dispatch&per_page=100&created=%3E%3D{since}",
+            repository.api()
+        );
+        let answer = self.gh.get(&path, until)?;
+        if answer.status == 404 {
+            return Ok(Vec::new());
+        }
+        let listed = answer.ok()?;
+        let runs = listed["workflow_runs"]
+            .as_array()
+            .context("GitHub listed no runs")?;
+        let ended = runs.iter().filter(|run| run["status"] == "completed");
+        Ok(ended.filter_map(|run| run["id"].as_u64()).collect())
+    }
+
+    /// Cancels run `name` and waits until it ended.
+    fn destroy(&self, name: &str, until: Instant) -> Result<()> {
+        let Some(run) = self.kept.read()?.remove(name) else {
+            return Ok(());
+        };
+        let api = format!("{}/actions/runs/{}", run.repository.api(), run.id);
+        let mut cancelled = false;
+        while !self.is_over(&run, &api, until)? {
+            if !cancelled {
+                let answer = self
+                    .gh
+                    .post(&format!("{api}/cancel"), &json!({}), until)?;
+                // One that ends just now is a conflict.
+                if answer.status != 409 {
+                    answer.ok()?;
+                }
+                cancelled = true;
+                continue;
+            }
+            ensure!(
+                Instant::now() + self.look < until,
+                "GitHub has not ended {name} yet"
+            );
+            std::thread::sleep(self.look);
+        }
+        self.kept.update(|runs| {
+            if runs.get(name).is_some_and(|kept| kept.id == run.id) {
+                runs.remove(name);
+            }
+        })
+    }
+
+    /// Whether `run`, at `api`, ended or was deleted.
+    fn is_over(&self, run: &Run, api: &str, until: Instant) -> Result<bool> {
+        let answer = self.gh.get(api, until)?;
+        if answer.status == 404 {
+            // Also what a login that lost the repository is told.
+            self.gh.get(&run.repository.api(), until)?.ok()?;
+            return Ok(true);
+        }
+        Ok(answer.ok()?["status"] == "completed")
+    }
+}

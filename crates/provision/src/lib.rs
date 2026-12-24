@@ -860,6 +860,11 @@ pub fn bounded_whole(command: Command, deadline: Duration) -> Result<Ran> {
     bounded_input(command, None, deadline, true, u64::MAX)
 }
 
+/// [`bounded`], given `input` on its stdin: what no command line may hold.
+pub fn bounded_given(command: Command, input: Vec<u8>, deadline: Duration) -> Result<Ran> {
+    bounded_input(command, Some(input), deadline, true, MAX_ANSWER)
+}
+
 /// Runs `command`, `input` written to its stdin and closed, ending it with all
 /// it started past `deadline`; at most `max_stdout` of its stdout kept.
 fn bounded_input(

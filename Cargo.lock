@@ -5574,6 +5574,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-provision-github"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-provision",
+ "vendetta-safe-fs",
+]
+
+[[package]]
 name = "vendetta-provision-microvm"
 version = "0.1.0"
 dependencies = [
