@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -742,9 +742,9 @@ answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supporte
 |---|---|
 | `describe` | `{kinds, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
 | `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people, on one line of at most 300 characters. Asked every 10 minutes while the project is listed, and at each launch. It answers for each URL by itself: one whose service is away or not logged in is `available: false` with that `reason`, never an error, which would stand for them all. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
-| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. Asked every 10 seconds for each run being made, until its worker links. One answer covers every run, so it should cost one request at the service, however many there are. |
+| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. Asked every 10 seconds for each run being made, until its worker links, and each minute while a run's worker is gone. One answer covers every run: ask the service for a list, one request per repository at a service that lists by repository, never one per run. An error when any of them does not answer, never the last answer again: a run whose worker is gone is ended only while the service answers. |
 | `create` `{spec}` | `null` once the run is asked for. `spec` is `name`, `repository` (its clone URL, no login in it), `version`?, `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. After an error the code is ended and `destroy` called, so a run it started all the same is ended too. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
-| `destroy` `{name}` | `null` once the run ended and no machine of it can join any more, one still queued included; also when it had already ended, or was never started. An error is tried again each minute. |
+| `destroy` `{name}` | `null` once the run ended and no machine of it can join any more, one still queued included; also when it had already ended, or was never started. An error is tried again. |
 
 `hosts` and `destroy` name a run by its NAME alone, and two workers may pick one name for theirs at
 the same service. Keep the service's own ID of each run `create` starts, by NAME, in a file only its
@@ -770,11 +770,15 @@ worker knows where agents start. Then it joins, the code on stdin:
 vendetta coordinator join URL - --name WORKER_NAME
 ```
 
-A refused join is final: the code expired, was used, or was ended with its run. Never try it again;
-end the machine.
+`join` tries a coordinator that does not answer for 45 seconds by itself. When it fails, end the
+machine, whatever the reason; never join again.
+
+Start the worker after `join`, never before: it links as it starts. The machine starts it itself, and
+keeps it running.
 
 The machine ends once it has had no agent for 10 seconds, or none at all in the first 5 minutes after
-it joined. In this order, so that nothing starts on a machine about to go:
+it joined. Only its own agents count: `list_agents` on a joined worker lists the fleet's too, and
+those have a `worker`. It ends in this order, so that nothing starts on a machine about to go:
 
 1. Stop its worker.
 2. `vendetta coordinator leave`, once: it needs no worker, and forgets the coordinator even when that
@@ -782,7 +786,8 @@ it joined. In this order, so that nothing starts on a machine about to go:
 3. End the machine.
 
 The worker that made it looks after a leave that did not get through, and a machine that died: a run
-whose worker has been unlinked for 10 minutes is `destroy`ed and removed from the coordinator.
+whose worker has been unlinked for 10 minutes, and still is a minute later, is `destroy`ed and removed
+from the coordinator.
 
 Rust provisioners implement `Provisioner::host` beside `call`; crates/provision (`crates/provision/src/host.rs`)
 holds the wire types.

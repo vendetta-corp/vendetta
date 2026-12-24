@@ -67,25 +67,28 @@ jobs:
 
 1. **A plugin**, `vendetta-provision-github`, answers the host provisioner contract
    (docs/plugin-authoring.md) beside `provision-vm` and `provision-microvm`, for the kind `github`.
-   `create` starts the workflow, `hosts` lists its runs in one request, `destroy` cancels one. `start`, `stop` and
-   `update` answer `not_supported`. It calls GitHub through `gh`, logged in on that worker, with the
-   workflow's inputs on its stdin, never on its command line.
+   `create` starts the workflow, `hosts` lists its runs with one request per repository, `destroy`
+   cancels one. `start`, `stop` and `update` answer `not_supported`. It calls GitHub through `gh`,
+   logged in on that worker, with the workflow's inputs on its stdin, never on its command line.
 2. **Joining** is a made host's: `coordinator_invite_for` gives a single-use code for 10 minutes, and
-   the runner runs `vendetta coordinator join URL -`, the code on stdin. A refused join is never tried
-   again. The workflow has two inputs, so that a project's file never changes when more is needed:
-   `name` titles the run, and `run` is the create's whole spec as JSON, the code in it. The action
-   reads `run` from the event file and masks the code and the whole value before anything prints them.
-3. **The action** installs tmux, the harness and Vendetta, joins, and waits. The spec's `version` is the
-   release of the worker that asks, and the runner installs that one; a worker that is no release sends
-   none, and the runner takes the action's own `@VERSION`. It sets
+   the runner runs `vendetta coordinator join URL -`, the code on stdin. `join` tries for 45 seconds by
+   itself; when it fails the job ends. The workflow has two inputs, so that a project's file never
+   changes when more is needed: `name` titles the run, and `run` is the create's whole spec as JSON, the
+   code in it. The action reads `run` from the event file and masks the code and the whole value before
+   anything prints them.
+3. **The action** installs tmux, the harness and Vendetta, joins, starts the worker, and waits. The
+   spec's `version` is the release of the worker that asks, and the runner installs that one; a worker
+   that is no release sends none, and the runner takes the action's own `@VERSION`. It sets
    `remain-on-exit` on the first agent's pane, so tmux keeps the exit code (`pane_dead_status`) for it
    to read. A wrapper around the harness does not work: Vendetta takes the wrapper for the agent.
 4. **The end:** when no agent has run for 10 seconds, or none at all in the first 5 minutes, the action
-   stops the worker, leaves once, and ends the job. A leave that did not get through is as 5. The first
+   stops the worker, leaves once, and ends the job. It counts the runner's own agents: those
+   `list_agents` gives a `worker` are the fleet's. A leave that did not get through is as 5. The first
    agent's exit code decides: 0 passes, and so does 143, which is what stopping an agent from Vendetta
    gives. Anything else fails, and so does a job that had no agent.
-5. **A runner that died** never leaves. The worker that made it removes it once it has been unlinked
-   for 10 minutes, as `host destroy` does; an unlinked worker would hold up every rollout.
+5. **A runner that died** never leaves. The worker that made it removes it once it has been unlinked for
+   10 minutes and still is a minute later, as `host destroy` does; an unlinked worker would hold up
+   every rollout.
 
 Git and pull requests use the token in the repository's secrets: a fine-grained one for that
 repository alone, with Contents and Pull requests. Its pushes start CI. The coordinator's git proxy is
