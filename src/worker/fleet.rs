@@ -1057,6 +1057,12 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 format!("{name}/{own}")
             }
         };
+        for run in result["runs"].as_array().cloned().unwrap_or_default() {
+            let listed = listing["runs"].as_array();
+            if !listed.is_some_and(|runs| runs.iter().any(|known| known["kind"] == run["kind"])) {
+                extend(&mut listing, "runs", vec![run]);
+            }
+        }
         for mut project in result["projects"].as_array().cloned().unwrap_or_default() {
             let places: Vec<Value> = project["places"]
                 .as_array()
@@ -1065,9 +1071,11 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 .into_iter()
                 .map(|mut place| {
                     let own = text(&place, "place").to_owned();
-                    // Its sandboxes are sandboxes on it; its own host is a host.
+                    // Its sandboxes, and the runs it makes, are on it; its own host is a host.
                     if own == vendetta_protocol::rpc::projects::HOST {
                         place["kind"] = json!("host");
+                    } else if place["kind"] == "run" {
+                        place["on"] = json!(name);
                     } else {
                         place["kind"] = json!("sandbox");
                         place["on"] = json!(name);
@@ -1187,6 +1195,11 @@ fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Valu
         places.extend(sandboxes);
     }
     crate::control::methods::agents::placement(&mut options, &places);
+    places.extend(
+        vendetta_people::hosts::runs::kinds()
+            .into_iter()
+            .map(|kind| kind.shown.kind),
+    );
     options.places = places;
     Ok(serde_json::to_value(options)?)
 }
@@ -1254,18 +1267,22 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         own["place"] = json!(there);
         return control.call_inner("create_agent", own).map(Some);
     }
-    let (worker, rest) =
-        match vendetta_projects::places::parse(&place, |name| workers.contains(name)) {
-            vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
-            vendetta_projects::places::Place::Own(own)
-                if own == vendetta_protocol::rpc::projects::HOST
-                    || vendetta_people::people::sandboxes::link::links()
-                        .is_some_and(|links| links.get(own).is_some()) =>
-            {
-                return Ok(None);
-            }
-            vendetta_projects::places::Place::Own(other) => vendetta_projects::places::split(other),
-        };
+    let (worker, rest) = match vendetta_projects::places::parse(&place, |name| {
+        workers.contains(name)
+    }) {
+        vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
+        vendetta_projects::places::Place::Own(own)
+            if own == vendetta_protocol::rpc::projects::HOST
+                || vendetta_people::people::sandboxes::link::links()
+                    .is_some_and(|links| links.get(own).is_some()) =>
+        {
+            return Ok(None);
+        }
+        vendetta_projects::places::Place::Own(own) if vendetta_people::hosts::runs::makes(own)? => {
+            return Ok(None);
+        }
+        vendetta_projects::places::Place::Own(other) => vendetta_projects::places::split(other),
+    };
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
     let caller = control.creator()?;
@@ -1305,12 +1322,18 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
     }
-    let result = ask(
+    let mut result = ask(
         link,
         "fleet_create",
         json!({"worker": worker, "params": forwarded}),
         CALL_TIME,
     )?;
+    // Its place as this worker names it; a run being made there is a worker's name already.
+    if let Some(there) = result["place"].as_str()
+        && (result["job"].is_null() || result["clone"].is_object())
+    {
+        result["place"] = json!(vendetta_projects::places::join(worker, there));
+    }
     if let (Some(manager), Some(key)) = (&manager, result["process_key"].as_str())
         && result["team"] == true
     {

@@ -1,0 +1,409 @@
+//! Runs (docs/dev/hosts.md): hosts of a kind a provisioner declares, made for
+//! a launch. The provisioner is this test's, in its process: a run it makes is
+//! a worker of its own that joins with the code it was given.
+
+use super::*;
+use std::collections::BTreeMap;
+use vendetta_protocol::rpc::projects::create_after_job;
+use vendetta_provision::{
+    Call, InProcess, Provisioner, Request, Status, VmSupport,
+    host::{HostCall, HostDescription, HostInfo, HostRequest, HostSpec, RunShown},
+};
+
+const ID: &str = "git:git.example.dev/team/shop";
+const REPOSITORY: &str = "https://git.example.dev/team/shop.git";
+const KIND: &str = "svc";
+
+/// What the next `create` does instead of starting a run.
+#[derive(Clone, Copy, PartialEq)]
+enum Create {
+    Works,
+    Refused,
+    /// Its machine ends before its worker joins.
+    Ends,
+}
+
+struct Service {
+    forge: Arc<Forge>,
+    create: Mutex<Create>,
+    /// Why no run of the repository can start.
+    reason: Mutex<Option<String>>,
+    specs: Mutex<Vec<HostSpec>>,
+    /// Each run, its worker once it joined.
+    runs: Mutex<BTreeMap<String, Option<Worker>>>,
+}
+
+impl Provisioner for Service {
+    fn call(&self, _: Call) -> Result<Value> {
+        bail!("It makes no sandboxes")
+    }
+
+    fn host(&self, call: HostCall) -> Result<Value> {
+        let info = |status| {
+            serde_json::from_value::<HostInfo>(json!({ "status": status })).expect("a run's info")
+        };
+        Ok(match call.request {
+            HostRequest::Describe => json!(HostDescription {
+                kinds: vec![KIND.into()],
+                support: VmSupport {
+                    available: true,
+                    reason: None
+                },
+                run: Some(RunShown {
+                    name: "Service run".into(),
+                    glyph: "S".into(),
+                    svg: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#.into(),
+                }),
+                max_cpus: 0,
+                max_memory: 0,
+                budget: Default::default(),
+            }),
+            HostRequest::Check { repositories } => {
+                let reason = self.reason.lock().unwrap().clone();
+                let support = json!({"available": reason.is_none(), "reason": reason});
+                let its = repositories.into_iter().filter(|url| url == REPOSITORY);
+                its.map(|url| (url, support.clone())).collect()
+            }
+            HostRequest::Hosts => {
+                let ends = *self.create.lock().unwrap() == Create::Ends;
+                let status = if ends {
+                    Status::Stopped
+                } else {
+                    Status::Running
+                };
+                let runs = self.runs.lock().unwrap();
+                json!(
+                    runs.keys()
+                        .map(|name| (name.clone(), info(status)))
+                        .collect::<BTreeMap<_, _>>()
+                )
+            }
+            HostRequest::Create { spec } => {
+                self.specs.lock().unwrap().push(spec.clone());
+                match *self.create.lock().unwrap() {
+                    // As a program that prints what it was given.
+                    Create::Refused => bail!("no runner took {}", spec.enroll.code),
+                    Create::Ends => {
+                        self.runs.lock().unwrap().insert(spec.name, None);
+                    }
+                    Create::Works => {
+                        let name = spec.name.clone();
+                        self.runs.lock().unwrap().insert(name.clone(), None);
+                        let forge = self.forge.clone();
+                        // A thread of no instance: its worker is on a host of its own.
+                        let worker = thread::spawn(move || {
+                            let worker =
+                                Worker::with_tmux(&spec.name, Some(&forge), |_| String::new());
+                            // Its checkout, in an open session: how its worker knows it.
+                            let checkout = worker.0.dir.join("work");
+                            Forge::clone(&forge, spec.repository.as_ref().unwrap(), &checkout);
+                            let folder = checkout.to_str().unwrap();
+                            worker.tmux(&["new-session", "-d", "-c", folder, "sleep 900"]);
+                            let enroll = &spec.enroll;
+                            worker
+                                .0
+                                .enroll(&enroll.url, &enroll.code, Some(&enroll.worker_name), &[])
+                                .unwrap();
+                            worker
+                        })
+                        .join()
+                        .unwrap();
+                        self.runs.lock().unwrap().insert(name, Some(worker));
+                    }
+                }
+                Value::Null
+            }
+            HostRequest::Destroy { name } => {
+                let ended = self.runs.lock().unwrap().remove(&name);
+                drop(ended);
+                Value::Null
+            }
+            other => bail!("not_supported: {}", other.method()),
+        })
+    }
+}
+
+impl InProcess for Service {
+    fn stream(&self, _: Request) -> Result<std::os::unix::net::UnixStream> {
+        bail!("It runs no command")
+    }
+}
+
+/// A coordinator, worker `a` with a checkout of the project, and the service.
+struct Fleet {
+    service: Arc<Service>,
+    a: Worker,
+    coordinator: Coordinator,
+}
+
+fn fleet(extra: &[(&str, &str)]) -> Fleet {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+        ("RUN_LOOK", "200"),
+        ("RUN_TIDY", "200"),
+    ]);
+    timers(extra);
+    let forge = Arc::new(Forge::new());
+    let url = forge.repo("team/shop", &[("README", "shop\n")]);
+    let service = Arc::new(Service {
+        forge: forge.clone(),
+        create: Mutex::new(Create::Works),
+        reason: Mutex::new(None),
+        specs: Mutex::default(),
+        runs: Mutex::default(),
+    });
+    vendetta_provision::install(KIND, service.clone());
+    let coordinator = Coordinator::start("[plugins.git-proxy.hosts.\"git.example.dev\"]\n");
+    let a = Worker::with_tmux("a", Some(&forge), |dir| {
+        format!("[sandboxes]\ncheckouts = {:?}\n", dir.join("projects"))
+    });
+    a.join(&coordinator, "a");
+    let checkout = a.0.dir.join("shop");
+    Forge::clone(&forge, &url, &checkout);
+    a.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": checkout}),
+    );
+    let fleet = Fleet {
+        service,
+        a,
+        coordinator,
+    };
+    wait(
+        || format!("a offers a run: {}", fleet.projects()),
+        || fleet.place(KIND),
+    );
+    fleet
+}
+
+impl Fleet {
+    fn projects(&self) -> Value {
+        self.a.call("list_projects", json!({}))
+    }
+
+    fn place(&self, name: &str) -> Option<Value> {
+        let listed = self.projects();
+        let project = listed["projects"]
+            .as_array()?
+            .iter()
+            .find(|p| p["id"] == ID)?;
+        let places = project["places"].as_array()?;
+        places.iter().find(|place| place["place"] == name).cloned()
+    }
+
+    /// A launch as a client makes it: its receipt, and the steps it showed.
+    fn launch(
+        &self,
+        call: impl Fn(&str, Value) -> Result<Value>,
+        more: Value,
+    ) -> (Result<Value>, Vec<String>) {
+        let mut arguments = json!({"provider": "fixture", "project_id": ID});
+        let more = more.as_object().unwrap().clone();
+        arguments.as_object_mut().unwrap().extend(more);
+        let mut steps: Vec<String> = Vec::new();
+        let receipt = create_after_job(call, arguments, Duration::from_millis(5), |job| {
+            let step = job["step"].as_str().unwrap();
+            if steps.last().is_none_or(|last| last != step) {
+                steps.push(step.to_owned());
+            }
+        });
+        (receipt, steps)
+    }
+
+    fn owner(&self) -> impl Fn(&str, Value) -> Result<Value> {
+        |method, params| self.a.try_owner(method, params)
+    }
+
+    /// The agents on run `name`, by their folder.
+    fn agents(&self, name: &str) -> Vec<Value> {
+        let runs = self.service.runs.lock().unwrap();
+        let Some(Some(worker)) = runs.get(name) else {
+            return Vec::new();
+        };
+        let checkout = worker.0.dir.join("work");
+        let mut agents = worker.call("list_agents", json!({}))["agents"].take();
+        let agents = agents.as_array_mut().unwrap();
+        agents.retain(|agent| agent["worker"].is_null() && agent["cwd"] == json!(checkout));
+        std::mem::take(agents)
+    }
+
+    fn agents_become(&self, name: &str, count: usize) {
+        wait(
+            || format!("{count} agents on {name}: {:?}", self.agents(name)),
+            || (self.agents(name).len() == count).then_some(()),
+        );
+    }
+
+    fn worker(&self, name: &str) -> Option<vendetta_protocol::rpc::coordinator::Worker> {
+        let workers = self.coordinator.world.workers().unwrap();
+        workers.into_iter().find(|worker| worker.name == name)
+    }
+
+    fn made(&self) -> Value {
+        self.a.owner("host_list", json!({}))["hosts"].clone()
+    }
+}
+
+#[test]
+fn a_kind_makes_a_run_named_after_its_agent_and_its_name_is_that_run() {
+    let fleet = fleet(&[]);
+    // Offered as a kind of its own, its words and mark the provisioner's.
+    let place = fleet.place(KIND).unwrap();
+    assert_eq!(
+        (&place["kind"], &place["clonable"]),
+        (&json!("run"), &json!(true)),
+        "{place}"
+    );
+    let kinds = fleet.projects()["runs"].clone();
+    assert_eq!(kinds[0]["kind"], KIND, "{kinds}");
+    assert_eq!(kinds[0]["name"], "Service run", "{kinds}");
+    assert!(kinds[0]["png"].as_str().is_some_and(|png| !png.is_empty()));
+    let options = fleet.a.owner("host_options", json!({}));
+    let listed = options["kinds"].as_array().unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|kind| kind["kind"] == KIND && kind["available"] == true),
+        "{options}"
+    );
+
+    // A check makes nothing.
+    let checked = fleet.a.owner(
+        "create_agent",
+        json!({"provider": "fixture", "project_id": ID, "place": KIND, "check_only": true}),
+    );
+    assert_eq!(checked, json!({"checked": true, "place": KIND}));
+    assert!(fleet.service.specs.lock().unwrap().is_empty());
+
+    let (started, steps) = fleet.launch(
+        fleet.owner(),
+        json!({"place": KIND, "name": "Fix the login"}),
+    );
+    let started = started.unwrap();
+    assert!(started["process_key"].is_string(), "{started}");
+    assert!(steps.contains(&"create".to_owned()), "{steps:?}");
+    assert_eq!(steps.last().unwrap(), "linked");
+    fleet.agents_become("svc-fix-the-login", 1);
+    {
+        let specs = fleet.service.specs.lock().unwrap();
+        assert_eq!(specs[0].repository.as_deref(), Some(REPOSITORY));
+        assert!(specs[0].image.is_empty() && specs[0].cpus == 0, "{specs:?}");
+        let kept = std::fs::read_to_string(fleet.a.state().join("hosts/made.json")).unwrap();
+        assert!(!kept.contains(&specs[0].enroll.code));
+    }
+
+    // A second agent on it, by its name.
+    let (second, steps) = fleet.launch(fleet.owner(), json!({"place": "svc-fix-the-login"}));
+    assert!(second.unwrap()["process_key"].is_string());
+    assert!(steps.is_empty(), "nothing was made: {steps:?}");
+    fleet.agents_become("svc-fix-the-login", 2);
+    assert_eq!(fleet.service.specs.lock().unwrap().len(), 1);
+
+    // The coordinator shows its kind with it, and offers it no git.
+    let run = fleet.worker("svc-fix-the-login").unwrap();
+    assert_eq!(run.run.unwrap().name, "Service run");
+    let git = |worker: &Worker| worker.status()["proxies"]["git"].clone();
+    assert_eq!(git(&fleet.a), json!(["git.example.dev"]));
+    {
+        let runs = fleet.service.runs.lock().unwrap();
+        let told = git(runs["svc-fix-the-login"].as_ref().unwrap());
+        assert!(told.as_array().is_none_or(Vec::is_empty), "{told}");
+    }
+
+    // Destroyed only once its agents are gone, as any host.
+    let busy = fleet
+        .a
+        .try_owner("host_destroy", json!({"name": "svc-fix-the-login"}));
+    assert!(format!("{:#}", busy.unwrap_err()).starts_with("host_busy"));
+    let stopped = fleet
+        .a
+        .try_owner("host_stop", json!({"name": "svc-fix-the-login"}));
+    assert!(format!("{:#}", stopped.unwrap_err()).starts_with("not_supported"));
+}
+
+#[test]
+fn a_manager_makes_a_run_by_name_and_its_agent_joins_the_team() {
+    let fleet = fleet(&[]);
+    let lead = fleet.a.0.start_agent(&fleet.a.0.dir.join("shop"), "lead");
+    let (started, steps) = fleet.launch(
+        |method, params| fleet.a.0.as_agent(&lead, method, params),
+        json!({"place": "svc-team"}),
+    );
+    let started = started.unwrap();
+    assert_eq!(steps.last().unwrap(), "linked");
+    assert_eq!(started["team"], true, "{started}");
+    fleet.agents_become("svc-team", 1);
+    let made = fleet.made();
+    assert_eq!(
+        (&made[0]["name"], &made[0]["kind"]),
+        (&json!("svc-team"), &json!(KIND)),
+        "{made}"
+    );
+}
+
+#[test]
+fn a_run_that_does_not_start_says_why_and_leaves_nothing() {
+    let fleet = fleet(&[]);
+    // What its provisioner refuses is said before anything is made, and listed.
+    *fleet.service.reason.lock().unwrap() = Some("No workflow on main".into());
+    let (refused, _) = fleet.launch(fleet.owner(), json!({"place": KIND}));
+    assert_eq!(format!("{:#}", refused.unwrap_err()), "No workflow on main");
+    let place = fleet.place(KIND).unwrap();
+    assert_eq!(
+        (&place["clonable"], &place["reason"]),
+        (&json!(false), &json!("No workflow on main"))
+    );
+    *fleet.service.reason.lock().unwrap() = None;
+
+    for (create, why) in [
+        (Create::Refused, "no runner took CODE"),
+        (Create::Ends, "svc-x ended before its worker linked"),
+    ] {
+        *fleet.service.create.lock().unwrap() = create;
+        let (failed, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
+        let failed = format!("{:#}", failed.unwrap_err());
+        assert!(failed.contains(why), "{failed}");
+        assert_eq!(fleet.made(), json!([]));
+        assert!(fleet.service.runs.lock().unwrap().is_empty());
+    }
+    // Its name is free again.
+    *fleet.service.create.lock().unwrap() = Create::Works;
+    let (started, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
+    started.unwrap();
+}
+
+#[test]
+fn a_run_that_died_is_removed_and_one_that_left_is_forgotten() {
+    let fleet = fleet(&[("RUN_GONE", "1500")]);
+    for name in ["svc-died", "svc-left"] {
+        fleet
+            .launch(fleet.owner(), json!({ "place": name }))
+            .0
+            .unwrap();
+    }
+    // One leaves by itself: only its record goes, the run was not cancelled.
+    let left = fleet.worker("svc-left").unwrap().id;
+    fleet
+        .coordinator
+        .call("coordinator_remove", json!({ "id": left }));
+    wait(
+        || format!("svc-left is forgotten: {}", fleet.made()),
+        || (fleet.made().as_array().unwrap().len() == 1).then_some(()),
+    );
+    assert!(fleet.service.runs.lock().unwrap().contains_key("svc-left"));
+
+    // One dies: unlinked a while, it is kept, then removed everywhere.
+    {
+        let runs = fleet.service.runs.lock().unwrap();
+        runs["svc-died"].as_ref().unwrap().0.kill().unwrap();
+    }
+    wait(
+        || "svc-died is removed".into(),
+        || {
+            let gone = !fleet.service.runs.lock().unwrap().contains_key("svc-died");
+            (gone && fleet.worker("svc-died").is_none() && fleet.made() == json!([])).then_some(())
+        },
+    );
+}

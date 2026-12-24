@@ -13,7 +13,8 @@ pub enum Command {
         /// Its VM's, hostname's, and worker's name: a-z, 0-9, and '-'.
         name: String,
         /// vm (a full VM, which runs container sandboxes too) or microvm
-        /// (agents only, starts in seconds).
+        /// (agents only, starts in seconds), or a run's, as `vendetta host
+        /// options` lists it.
         #[arg(long, default_value = "vm")]
         kind: String,
         /// vCPUs ([vms] cpus by default).
@@ -25,6 +26,10 @@ pub enum Command {
         /// The OS disk, thin, as 40G ([vms] disk by default).
         #[arg(long)]
         disk: Option<String>,
+        /// The repository a run is of, by its clone URL, for a --kind a
+        /// provisioner plugin adds; its NAME begins with the kind.
+        #[arg(long, value_name = "URL")]
+        repository: Option<String>,
         /// Its worker's tags; repeat for more.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
@@ -193,13 +198,14 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
             cpus,
             memory,
             disk,
+            repository,
             tags,
             at,
         } => {
             job(
                 "host_create",
                 json!({"name": name, "kind": kind,
-                    "size": {"cpus": cpus, "memory": memory, "disk": disk}, "tags": tags}),
+                    "size": {"cpus": cpus, "memory": memory, "disk": disk}, "repository": repository, "tags": tags}),
                 at.as_deref(),
             )?;
             println!("{name} is up and linked to the coordinator");

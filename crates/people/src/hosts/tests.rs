@@ -64,6 +64,7 @@ fn destroy_names_the_agents_of_the_hosts_worker_only() {
 fn a_host_lists_its_provisioners_state_and_its_workers_link() {
     let made = made::Made {
         kind: "microvm".into(),
+        run: false,
         cpus: 2,
         memory: "2g".into(),
         disk: "20G".into(),
@@ -84,6 +85,7 @@ fn a_host_lists_its_provisioners_state_and_its_workers_link() {
         id: "w1".into(),
         name: "lab".into(),
         linked: true,
+        unlinked_ms: 0,
     }];
     let listed = entry("lab", &made, Some(&info), &workers, false);
     assert_eq!((listed.state.as_str(), listed.linked), ("running", true));
@@ -139,6 +141,7 @@ fn stand_in(root: &std::path::Path) -> vendetta_provision::Driver {
 fn made_vm() -> made::Made {
     made::Made {
         kind: "vm".into(),
+        run: false,
         cpus: 2,
         memory: "2g".into(),
         disk: "20G".into(),

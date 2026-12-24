@@ -3,8 +3,9 @@
 //! there first, or a refusal before anything starts. A place is `host` or a
 //! project sandbox. A sandbox holds its own project's clone: a project with
 //! none yet gets a container of its own, named after it, made from its
-//! origin. Clones run as jobs the apps follow; the launch is asked again
-//! once one is done.
+//! origin. A run (`vendetta_people::hosts::runs`) is a new host, made for the
+//! launch: `KIND`, or `KIND-NAME` for the one of that name. Clones and runs are
+//! made as jobs the apps follow; the launch is asked again once one is done.
 
 use super::identity;
 use anyhow::{Context, Result, bail, ensure};
@@ -14,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use vendetta_people::hosts::runs;
 use vendetta_protocol::rpc::projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals};
 
 /// How long a remote has to answer `ls-remote` before a clone.
@@ -38,6 +40,13 @@ pub enum Decision {
     CloneHost { url: String, into: PathBuf },
     /// Makes the project's own container, cloned from its origin, first.
     CreateContainer { url: String, name: String },
+    /// Makes a run of the project's repository first: the one named, else one
+    /// named after the agent.
+    CreateRun {
+        kind: runs::Kind,
+        name: Option<String>,
+        repository: String,
+    },
 }
 
 /// What placing reads, once for a listing of every project or a launch:
@@ -53,6 +62,8 @@ pub struct Known {
     clones: std::collections::HashMap<String, String>,
     served: std::cell::OnceCell<Vec<String>>,
     urls: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
+    /// The kinds of run this worker makes.
+    runs: Vec<runs::Kind>,
 }
 
 impl Known {
@@ -85,6 +96,7 @@ impl Known {
             links,
             served: std::cell::OnceCell::new(),
             urls: std::cell::RefCell::default(),
+            runs: runs::kinds(),
         }
     }
 
@@ -99,6 +111,7 @@ impl Known {
             clones: std::collections::HashMap::new(),
             served: std::cell::OnceCell::from(Vec::new()),
             urls: std::cell::RefCell::default(),
+            runs: Vec::new(),
         }
     }
 
@@ -124,6 +137,21 @@ impl Known {
 
     fn served_hosts(&self) -> &[String] {
         self.served.get_or_init(served_hosts)
+    }
+
+    /// The kinds of run this worker makes, as clients show them.
+    pub fn run_kinds(&self) -> Vec<vendetta_app_wire::RunKind> {
+        self.runs.iter().map(|kind| kind.shown.clone()).collect()
+    }
+
+    /// The repository a run of `record` is of: its clone URL, no login in it.
+    /// None for one with no remote, or a sandbox's own project.
+    fn repository(&self, record: &ProjectRecord) -> Option<String> {
+        let url = record
+            .id
+            .starts_with("git:")
+            .then(|| self.clone_url(record));
+        Some(identity::split_login(&url??).0)
     }
 
     fn clone_url(&self, record: &ProjectRecord) -> Option<String> {
@@ -224,6 +252,21 @@ pub fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Deci
     }
     let sandbox = known.sandboxes.iter().any(|name| name == place);
     let own = own_container(record).is_some_and(|name| name == place);
+    if place != HOST
+        && !sandbox
+        && !own
+        && let Some((kind, name)) = runs::parse_in(&known.runs, place)
+    {
+        let repository = known.repository(record).ok_or_else(|| {
+            let why = format!("{} has no remote a run could check out", record.name);
+            refused(refusals::NO_CHECKOUT, why)
+        })?;
+        return Ok(Decision::CreateRun {
+            kind,
+            name,
+            repository,
+        });
+    }
     if place != HOST && !sandbox && !own {
         return Err(refused(
             refusals::PLACE_UNKNOWN,
@@ -336,6 +379,21 @@ pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
     {
         names.push(own);
     }
+    let runs: Vec<PlaceChoice> = known
+        .runs
+        .iter()
+        .filter(|kind| !names.contains(&kind.shown.kind))
+        .filter_map(|kind| {
+            let support = runs::offer(kind, &known.repository(record)?)?;
+            Some(PlaceChoice {
+                place: kind.shown.kind.clone(),
+                kind: vendetta_protocol::rpc::projects::PlaceKind::Run,
+                clonable: support.available,
+                reason: support.reason.filter(|_| !support.available),
+                ..PlaceChoice::default()
+            })
+        })
+        .collect();
     names
         .into_iter()
         .map(|place| {
@@ -377,10 +435,12 @@ pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
                     choice.clonable = true;
                     choice.hosts = known.hosts().0;
                 }
+                Ok(Decision::CreateRun { .. }) => {}
                 Err(error) => choice.reason = Some(format!("{error:#}")),
             }
             choice
         })
+        .chain(runs)
         .collect()
 }
 
@@ -426,12 +486,19 @@ fn reachable(url: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a launch by `args` may make a run: one named by its kind, which
+/// costs its account and so is asked for by the owner or a manager alone.
+pub fn may_make_run(args: &Value) -> bool {
+    let place = args["place"].as_str().filter(|place| *place != HOST);
+    place.is_some_and(|place| runs::parse(place).is_some())
+}
+
 /// What a launch by record became.
 pub enum Placed {
     /// The launch, now naming its checkout: `cwd`, and `project` as its
     /// session; `extra` goes into a check's answer.
     Launch { args: Value, extra: Value },
-    /// The answer: a check's, or the clone job started, nothing launched.
+    /// The answer: a check's, or the job making the place, nothing launched.
     Answer(Value),
 }
 
@@ -516,6 +583,16 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         }
         Ok(decision)
     });
+    // Listings show what its provisioner last said; a launch asks it.
+    let decision = decision.and_then(|decision| {
+        if let Decision::CreateRun {
+            kind, repository, ..
+        } = &decision
+        {
+            runs::check(kind, repository)?;
+        }
+        Ok(decision)
+    });
     let decision = match decision {
         Ok(decision) => decision,
         Err(error) if check => {
@@ -573,6 +650,25 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             Ok(Placed::Answer(
                 json!({"job": job, "place": place, "clone": clone}),
             ))
+        }
+        Decision::CreateRun {
+            kind,
+            name,
+            repository,
+        } => {
+            if check {
+                return Ok(Placed::Answer(json!({"checked": true, "place": place})));
+            }
+            let agent = args["name"].as_str().filter(|name| !name.trim().is_empty());
+            let job = runs::make(runs::New {
+                kind: &kind,
+                name,
+                words: agent.unwrap_or(&record.name),
+                repository,
+                project: Some(record.id.clone()),
+                tags: Vec::new(),
+            })?;
+            Ok(Placed::Answer(json!({"place": job.target, "job": job})))
         }
         Decision::CreateContainer { url, name } => {
             let clone = match &on_host {

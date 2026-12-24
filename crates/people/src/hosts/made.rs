@@ -1,6 +1,6 @@
 //! The hosts this worker made: `hosts/made.json` in its state, `{NAME:
-//! {kind, cpus, memory, disk, tags, worker_id?, created_ms}}`, written only
-//! by the host jobs, under a lock. Never an enrollment code.
+//! {kind, run?, cpus?, memory?, disk?, tags, worker_id?, created_ms}}`, written
+//! only by the host jobs and the runs' sweep, under a lock. Never an enrollment code.
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -15,13 +15,19 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// The most hosts one worker makes.
 pub const LIMIT: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Made {
-    /// Its provisioner: `vm` or `microvm`.
+    /// Its provisioner: `vm`, `microvm`, or a run's.
     pub kind: String,
+    /// A run, which has none of the sizes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
+    #[serde(default)]
     pub cpus: u32,
+    #[serde(default)]
     pub memory: String,
+    #[serde(default)]
     pub disk: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -89,6 +95,7 @@ mod tests {
                 "lab".into(),
                 Made {
                     kind: "vm".into(),
+                    run: false,
                     cpus: 2,
                     memory: "4g".into(),
                     disk: "40G".into(),

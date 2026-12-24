@@ -485,6 +485,7 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply.clone()).unwrap());
     assert!(!adopt_in(&state, reply).unwrap());
@@ -506,6 +507,12 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     renamed.me = "zeta".into();
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(runs_declared_in(&renamed, &here.id, Some("zeta")));
+    // Never a run, though it is first by name: the next one does.
+    renamed.runs = vec!["beta".into()];
+    assert!(runs_declared_in(&renamed, &here.id, None));
+    renamed.runs = vec!["zeta".into()];
+    assert!(!runs_declared_in(&renamed, &here.id, None));
+    assert!(!runs_declared_in(&renamed, &here.id, Some("zeta")));
     // Alone again: the others' checkouts and places go.
     let records = records_in(&state, 4, Some(&[]), false, None, no_temp()).unwrap();
     let api = records.iter().find(|r| r.id == here.id).unwrap();
@@ -667,6 +674,7 @@ fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply).unwrap());
     // Its own, not yet filed, stays for the next sync to file.

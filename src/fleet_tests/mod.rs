@@ -22,6 +22,7 @@ mod master;
 mod notes;
 mod partial_history;
 mod proxies;
+mod runs;
 mod schedules;
 mod tool_detail;
 mod workers;

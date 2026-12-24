@@ -50,6 +50,9 @@ its tags.
   host's (`[hosts.NAME] tags`).
 - Another worker's place is its name, such as `studio`, and its sandboxes are
   `studio/NAME`.
+- A run is a machine a [plugin](plugin-authoring.md#runs) starts for the agents on it, gone with
+  the last of them. `--place KIND` makes a new one, named after the agent; `--place KIND-NAME`
+  is the one of that name, made if there is none.
 
 Every project has a **default place**: this host, or a sandbox project's sandbox.
 Change it, the project's name, and its colour with **Y** in the chooser, or in the

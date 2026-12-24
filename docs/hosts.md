@@ -41,6 +41,11 @@ of its own or publishing [releases](coordinator.md#update-every-host). It takes 
 devices from the coordinator, nor gives it any: pair a phone with the coordinator, since one
 paired only with the host's own app gets no pushes while the host is linked.
 
+A plugin can add kinds that are not VMs: runs, machines a service starts for an agent. Start an
+agent [on one](projects.md) and it is made with it; it leaves when it ends, and is removed once its
+worker has been gone for 10 minutes. It takes Claude from the coordinator, git from its own service,
+and is not started, stopped, or updated.
+
 ## Manage them
 
 | Command | Does |

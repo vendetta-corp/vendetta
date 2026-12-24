@@ -164,7 +164,9 @@ fn listing(control: &mut Control) -> Result<Value> {
             }
         })
         .collect();
-    Ok(serde_json::to_value(Projects { projects })?)
+    vendetta_people::hosts::runs::refresh();
+    let runs = known.run_kinds();
+    Ok(serde_json::to_value(Projects { projects, runs })?)
 }
 
 fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
