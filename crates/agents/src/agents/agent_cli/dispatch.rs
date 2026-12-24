@@ -142,7 +142,7 @@ fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
 /// How often a launch that clones first asks whether the clone is done.
 const CLONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
-fn run(client: &Client, command: Command) -> Result<Value> {
+pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
     // The conversation whose final replies the result lists, for their links.
     let mut replies = None;
     let (method, arguments) = match command {
