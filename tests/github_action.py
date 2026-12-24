@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""The action that makes a GitHub Actions job a run (integrations/github-action), its script run
+here with a stand-in `vendetta`, installer and `claude`, and a tmux server of its own: what Vendetta
+sent is masked before anything else and never printed; the release asked for is installed, the worker
+stopped until it joined; the code goes on stdin; the first agent's exit code decides the job, and
+the fleet's agents hold no runner; it leaves once.
+
+Run: python3 tests/github_action.py
+"""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+CODE = "ABCDEFGHJKLMNPQRSTUV"
+URL = "https://desk.example.ts.net:8760"
+FLEETS = {"process_key": "far", "pane": "", "created_ms": 1, "worker": {"name": "desk"}}
+
+VENDETTA = r'''#!/bin/sh
+echo "vendetta $*" >>"$STAND/log"
+case "$*" in
+    "coordinator join"*)
+        cat >"$STAND/joined"
+        [ ! -e "$STAND/join-says" ] || { cat "$STAND/join-says"; exit 1; }
+        echo "Joined $3 as worker w1" ;;
+    "coordinator leave") echo "Left the coordinator; this worker works alone." ;;
+    "agent list") cat "$STAND/agents.json" ;;
+esac
+'''
+GET = r'''echo "get $VENDETTA_VERSION $*" >>"$STAND/log"
+command -v claude >/dev/null || exit 1
+[ ! -e "$STAND/get-fails" ] || { echo "no such release"; exit 1; }
+mkdir -p "$HOME/.local/bin"
+cp "$STAND/vendetta" "$HOME/.local/bin/vendetta"
+'''
+
+
+class Job:
+    """One job on a machine of its own: HOME, PATH, the action's files, a tmux server."""
+
+    def __init__(self, folder, **changed):
+        self.root = Path(folder)
+        self.home, self.work = self.root / "home", self.root / "shop"
+        action = self.root / "integrations/github-action"
+        for path in (self.home, self.work, action, self.root / "bin", self.root / "t"):
+            path.mkdir(parents=True)
+        shutil.copy(ROOT / "integrations/github-action/run.sh", action)
+        (self.root / "integrations/get.sh").write_text(GET)
+        self.program("vendetta", VENDETTA)
+        self.program("bin/claude", "#!/bin/sh\n")
+        # No service manager: the worker is `vendetta notify`'s.
+        self.program("bin/systemctl", "#!/bin/sh\nexit 1\n")
+        self.agents([])
+        self.spec = {"name": "github-login", "repository": "https://github.com/acme/shop.git",
+                     "version": "v1.2.3", "config": "[plugins.terminal-tmux]\n",
+                     "enroll": {"url": URL, "code": CODE, "worker_name": "github-login", "tags": []},
+                     "host_loopback": False, **changed}
+        self.event({"name": "github-login", "run": json.dumps(self.spec)})
+        (self.root / "path").touch()
+        self.script = action / "run.sh"
+        self.env = {
+            "PATH": f"{self.home}/.local/bin:{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.home),
+            "STAND": str(self.root), "TMUX_TMPDIR": str(self.root / "t"), "SHELL": "/bin/sh", "TERM": "xterm",
+            "GITHUB_EVENT_PATH": str(self.root / "event.json"), "GITHUB_PATH": str(self.root / "path"),
+            "GITHUB_REPOSITORY": "acme/shop", "GITHUB_WORKSPACE": str(self.work), "GH_TOKEN": "projects-own",
+            "VENDETTA_TEST_RUN_EVERY_S": "0.1", "VENDETTA_TEST_RUN_IDLE_S": "1", "VENDETTA_TEST_RUN_FIRST_S": "30",
+        }
+
+    def program(self, name, text):
+        (self.root / name).write_text(text)
+        (self.root / name).chmod(0o755)
+
+    def event(self, inputs):
+        (self.root / "event.json").write_text(json.dumps({"inputs": inputs}))
+
+    def agents(self, listed):
+        new = self.root / "agents.new"
+        new.write_text(json.dumps({"agents": listed}))
+        new.rename(self.root / "agents.json")
+
+    def log(self):
+        path = self.root / "log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def start(self, step, **env):
+        return subprocess.Popen([str(self.script), step], env={**self.env, **env}, text=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def step(self, step, success=True, **env):
+        process = self.start(step, **env)
+        said, _ = process.communicate(timeout=30)
+        assert (process.returncode == 0) == success, (step, process.returncode, said)
+        if step != "hide":
+            silent(said)
+        return said
+
+    def tmux(self, *arguments):
+        return subprocess.run(["tmux", "-f", "/dev/null", *arguments], env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def close(self):
+        subprocess.run(["tmux", "kill-server"], env=self.env, capture_output=True)
+
+
+def silent(said):
+    for secret in (CODE, URL, "desk.example.ts.net"):
+        assert secret not in said, said
+
+
+def until(what, done):
+    end = time.monotonic() + 20
+    while not (found := done()):
+        assert time.monotonic() < end, f"never: {what}"
+        time.sleep(0.05)
+    return found
+
+
+def hides_all_of_it(job):
+    lines = job.step("hide").splitlines()
+    assert all(line.startswith("::add-mask::") for line in lines), lines
+    masked = [line.removeprefix("::add-mask::").replace("%25", "%") for line in lines]
+    assert masked[0] == json.dumps(job.spec), "the whole value first"
+    assert masked[1:] == [CODE, URL, "desk.example.ts.net:8760", "desk.example.ts.net"], masked
+    job.event({"name": "by hand", "run": ""})
+    assert "Vendetta starts this workflow" in job.step("hide", success=False)
+    job.event({"name": "cut", "run": '{"enroll": {"code": "' + CODE})
+    silent(job.step("install", success=False))
+
+
+def installs_the_release_asked_for(job):
+    settings = job.home / ".claude/settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"theme": "dark"}')
+    assert job.step("install") == "Vendetta v1.2.3 is installed.\n"
+    assert job.log() == ["get v1.2.3 --plugins tmux --yes", "vendetta notify stop"], job.log()
+    assert (job.home / ".config/vendetta/config.toml").read_text().strip() == "[plugins.terminal-tmux]"
+    kept = json.loads(settings.read_text())
+    assert kept["theme"] == "dark" and kept["permissions"]["defaultMode"] == "bypassPermissions", kept
+    assert (job.root / "path").read_text().strip() == f"{job.home}/.local/bin"
+    (job.root / "get-fails").touch()
+    said = job.step("install", success=False)
+    assert "no such release" in said and "Vendetta v1.2.3 could not be installed" in said, said
+
+
+def takes_its_own_release_when_none_is_asked_for(job):
+    del job.spec["version"]
+    job.event({"name": "github-login", "run": json.dumps(job.spec)})
+    job.step("install", ACTION_REF="v4.5.6")
+    assert job.log()[0].startswith("get v4.5.6 "), job.log()
+    assert "no release" in job.step("install", success=False, ACTION_REF="main")
+
+
+def one_agent(end, code, said):
+    """An agent that ends by END; the step ends with CODE and says SAID."""
+    def check(job):
+        job.step("install")
+        installed = len(job.log())
+        process = job.start("agents")
+        try:
+            until("it joined", lambda: "vendetta notify start" in job.log())
+            assert job.log()[installed] == f"vendetta coordinator join {URL} - --name github-login"
+            assert (job.root / "joined").read_text().strip() == CODE
+            folder = job.tmux("display-message", "-p", "-t", "shop", "#{pane_current_path}")
+            assert Path(folder).resolve() == job.work.resolve(), folder
+            assert "projects-own" in job.tmux("show-environment", "-g", "GH_TOKEN")
+            pane = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:",
+                            "read code; exit $code")
+            agent = {"process_key": "a", "pane": pane, "created_ms": 5}
+            second = {"process_key": "b", "pane": "%99", "created_ms": 9}
+            job.agents([FLEETS, second, agent])
+            until("its pane is kept", lambda: job.tmux("show-options", "-p", "-t", pane))
+            if end == "TERM":
+                os.kill(int(job.tmux("display-message", "-p", "-t", pane, "#{pane_pid}")), 15)
+            else:
+                job.tmux("send-keys", "-t", pane, end, "Enter")
+            until("it ended", lambda: job.tmux("display-message", "-p", "-t", pane, "#{pane_dead}") == "1")
+            job.agents([FLEETS, second])
+            # Looked at for longer than IDLE: another agent keeps the machine.
+            looks = job.log().count("vendetta agent list")
+            until("it looked on", lambda: job.log().count("vendetta agent list") > looks + 15)
+            assert process.poll() is None, "it ended with an agent running"
+            job.agents([FLEETS])
+            output, _ = process.communicate(timeout=20)
+        finally:
+            process.kill()
+        assert (process.returncode == 0) == (code == 0) and said in output, output
+        silent(output)
+        before = len(job.log())
+        assert job.step("leave") == "Left the coordinator.\n"
+        assert job.log()[before:] == ["vendetta notify stop", "vendetta coordinator leave"]
+    check.__name__ = f"an_agent_that_ended_by_{end}"
+    return check
+
+
+def ends_when_no_agent_comes(job):
+    job.step("install")
+    job.agents([FLEETS])
+    assert "No agent started here" in job.step("agents", success=False, VENDETTA_TEST_RUN_FIRST_S="1")
+
+
+def ends_when_it_cannot_join(job):
+    job.step("install")
+    for said, shown in (("Error: The coordinator refused: a used code\n", "The coordinator refused this run"),
+                        (f"Error: {URL} did not answer\n", "did not reach the coordinator")):
+        (job.root / "join-says").write_text(said)
+        assert shown in job.step("agents", success=False)
+        job.close()
+    assert "vendetta notify start" not in job.log()
+
+
+def main():
+    checks = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
+              one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
+              one_agent("TERM", 0, "The agent was stopped."), ends_when_no_agent_comes, ends_when_it_cannot_join]
+
+    def run(check):
+        with tempfile.TemporaryDirectory(prefix="vt-ga-") as folder:
+            job = Job(folder)
+            try:
+                check(job)
+            finally:
+                job.close()
+        print(f"PASS {check.__name__}", flush=True)
+
+    with ThreadPoolExecutor(len(checks)) as pool:
+        for result in [pool.submit(run, check) for check in checks]:
+            result.result()
+
+
+if __name__ == "__main__":
+    main()
