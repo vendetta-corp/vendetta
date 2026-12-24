@@ -104,7 +104,11 @@ pub fn at_once<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> 
                 .iter()
                 .map(|item| scope.spawn(move || work(item)))
                 .collect();
-            done.extend(working.into_iter().map(|one| one.join().expect("a request")));
+            done.extend(
+                working
+                    .into_iter()
+                    .map(|one| one.join().expect("a request")),
+            );
         });
     }
     done

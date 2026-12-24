@@ -83,7 +83,11 @@ impl Stand {
     }
 
     fn started(&self, id: u64) {
-        self.answers(&format!("GET {API}"), 200, json!({"default_branch": "trunk"}));
+        self.answers(
+            &format!("GET {API}"),
+            200,
+            json!({"default_branch": "trunk"}),
+        );
         let path = format!("POST {API}/actions/workflows/vendetta.yml/dispatches");
         self.answers(&path, 200, json!({"workflow_run_id": id}));
     }
@@ -96,7 +100,11 @@ impl Stand {
     fn reason(&self, url: &str) -> Option<String> {
         let answer = self.call("check", json!({"repositories": [url]})).unwrap();
         let support = &answer[url];
-        assert_eq!(support["available"], support["reason"].is_null(), "{answer}");
+        assert_eq!(
+            support["available"],
+            support["reason"].is_null(),
+            "{answer}"
+        );
         support["reason"].as_str().map(str::to_owned)
     }
 }
@@ -127,10 +135,16 @@ fn ready() -> Value {
 fn it_makes_runs_and_no_sandboxes_or_vms() {
     let stand = Stand::new();
     let call = r#"{"method":"describe","deadline_ms":1000}"#;
-    let described = stand.github.host(serde_json::from_str(call).unwrap()).unwrap();
+    let described = stand
+        .github
+        .host(serde_json::from_str(call).unwrap())
+        .unwrap();
     assert_eq!(described["kinds"], json!(["github"]));
     assert_eq!(described["run"]["name"], "GitHub run");
-    assert_eq!(described["run"]["glyph"].as_str().unwrap().chars().count(), 1);
+    assert_eq!(
+        described["run"]["glyph"].as_str().unwrap().chars().count(),
+        1
+    );
     let svg = described["run"]["svg"].as_str().unwrap();
     assert!(svg.starts_with("<svg") && svg.len() < 8 << 10);
     let refused = stand.call("stop", json!({"name": "github-a"})).unwrap_err();
@@ -150,7 +164,10 @@ fn a_run_is_started_with_its_spec_on_stdin_alone_and_kept_by_id() {
     let run: HostSpec = serde_json::from_str(sent["inputs"]["run"].as_str().unwrap()).unwrap();
     assert_eq!(run, spec("github-login"));
     for seen in ["argv", "env", "state/runs.json"] {
-        assert!(!stand.read(seen).is_empty() && !stand.read(seen).contains(CODE), "{seen}");
+        assert!(
+            !stand.read(seen).is_empty() && !stand.read(seen).contains(CODE),
+            "{seen}"
+        );
     }
     let mode = |name| fs::metadata(stand.file(name)).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode("state"), mode("state/runs.json")), (0o700, 0o600));
@@ -165,15 +182,25 @@ fn a_run_that_cannot_start_says_why_without_its_code() {
     let said = format!("Unexpected inputs provided: {CODE}");
     stand.answers(&path, 422, json!({"message": said}));
     let error = format!("{:#}", stand.create("github-a").unwrap_err());
-    assert!(error.contains("acme/shop: GitHub: Unexpected inputs") && !error.contains(CODE), "{error}");
+    assert!(
+        error.contains("acme/shop: GitHub: Unexpected inputs") && !error.contains(CODE),
+        "{error}"
+    );
     assert_eq!(stand.hosts().unwrap(), json!({}));
 
     let asked = stand.read("argv");
-    for url in ["http://127.0.0.1:8760", "http://localhost:8760", "https://[::1]"] {
+    for url in [
+        "http://127.0.0.1:8760",
+        "http://localhost:8760",
+        "https://[::1]",
+    ] {
         let mut spec = spec("github-a");
         spec.enroll.url = url.into();
         let error = stand.call("create", json!({"spec": spec})).unwrap_err();
-        assert!(error.to_string().contains("on this machine alone"), "{url}: {error}");
+        assert!(
+            error.to_string().contains("on this machine alone"),
+            "{url}: {error}"
+        );
     }
     assert_eq!(stand.read("argv"), asked, "nothing was asked for");
 }
@@ -208,14 +235,27 @@ fn a_listing_asks_once_per_repository_and_forgets_the_ended() {
     let going = json!({"github-new": {"status": "running"}, "github-on": {"status": "running"}});
     assert_eq!(stand.hosts().unwrap(), going);
     assert_eq!(stand.read("argv").lines().count(), before + 1);
-    assert!(!stand.github.kept.read().unwrap().contains_key("github-over"));
+    assert!(
+        !stand
+            .github
+            .kept
+            .read()
+            .unwrap()
+            .contains_key("github-over")
+    );
 
     // While GitHub does not answer, nothing is said of any.
     stand.answers(&path, 502, json!({}));
     stand.hosts().unwrap_err();
-    stand.fails(1, "error connecting to api.github.com\ncheck your internet connection\n");
+    stand.fails(
+        1,
+        "error connecting to api.github.com\ncheck your internet connection\n",
+    );
     let error = stand.hosts().unwrap_err().to_string();
-    assert_eq!(error, "GitHub did not answer: error connecting to api.github.com");
+    assert_eq!(
+        error,
+        "GitHub did not answer: error connecting to api.github.com"
+    );
     assert_eq!(stand.github.kept.read().unwrap().len(), 2);
 }
 
@@ -232,7 +272,10 @@ fn a_run_is_cancelled_by_its_id_and_waited_for() {
     stand.answers(&cancel, 500, json!({"message": "Oops"}));
     let destroy = || stand.call("destroy", json!({"name": "github-a"}));
     destroy().unwrap_err();
-    assert!(stand.github.kept.read().unwrap().contains_key("github-a"), "it is tried again");
+    assert!(
+        stand.github.kept.read().unwrap().contains_key("github-a"),
+        "it is tried again"
+    );
 
     // Still going as it is cancelled, then over.
     stand.answers(&cancel, 202, json!({}));
@@ -250,7 +293,13 @@ fn a_run_is_cancelled_by_its_id_and_waited_for() {
         assert_eq!(ending.join().unwrap().unwrap(), Value::Null);
     });
     let asked = stand.read("argv");
-    assert_eq!(asked.lines().filter(|line| line.contains("/cancel")).count(), 2);
+    assert_eq!(
+        asked
+            .lines()
+            .filter(|line| line.contains("/cancel"))
+            .count(),
+        2
+    );
     assert!(stand.github.kept.read().unwrap().is_empty());
 
     // Ended already, or never started: nothing is asked.
@@ -266,8 +315,13 @@ fn a_run_deleted_at_github_is_over_unless_its_repository_is_gone_too() {
     let repository = stand.file(&format!("GET {API}").replace(['/', ' '], "_"));
     let hidden = stand.file("hidden");
     fs::rename(&repository, &hidden).unwrap();
-    stand.call("destroy", json!({"name": "github-a"})).unwrap_err();
-    assert_eq!(stand.hosts().unwrap(), json!({"github-a": {"status": "running"}}));
+    stand
+        .call("destroy", json!({"name": "github-a"}))
+        .unwrap_err();
+    assert_eq!(
+        stand.hosts().unwrap(),
+        json!({"github-a": {"status": "running"}})
+    );
     fs::rename(&hidden, &repository).unwrap();
     stand.call("destroy", json!({"name": "github-a"})).unwrap();
     assert_eq!(stand.hosts().unwrap(), json!({}));
@@ -278,7 +332,10 @@ fn a_check_says_for_each_repository_why_no_run_can_start() {
     let stand = Stand::new();
     let about = |changed: Value| {
         let mut about = ready();
-        about.as_object_mut().unwrap().extend(changed.as_object().unwrap().clone());
+        about
+            .as_object_mut()
+            .unwrap()
+            .extend(changed.as_object().unwrap().clone());
         let data = json!({"data": {"r0": about}});
         stand.answers("POST graphql", 200, data);
     };
@@ -306,7 +363,10 @@ fn a_check_says_for_each_repository_why_no_run_can_start() {
     says("GitHub Actions is switched off in acme/shop's settings");
     stand.answers("POST graphql", 401, json!({"message": "Bad credentials"}));
     says("run `gh auth login`");
-    stand.fails(4, "To get started with GitHub CLI, please run:  gh auth login\n");
+    stand.fails(
+        4,
+        "To get started with GitHub CLI, please run:  gh auth login\n",
+    );
     says("gh is not logged in on this worker");
 }
 
@@ -327,11 +387,21 @@ fn a_check_answers_for_each_by_itself_and_leaves_out_other_services() {
     assert_eq!(answer[gone]["available"], false);
     assert_eq!(answer.as_object().unwrap().len(), 3);
     let asked = stand.read("argv");
-    assert_eq!(asked.lines().filter(|line| line.contains("graphql")).count(), 1);
+    assert_eq!(
+        asked
+            .lines()
+            .filter(|line| line.contains("graphql"))
+            .count(),
+        1
+    );
 
     stand.github.gh.program = Some(stand.file("nothing"));
     let answer = stand.call("check", urls).unwrap();
-    assert_eq!(answer.as_object().unwrap().len(), 3, "each says it, and none is an error");
+    assert_eq!(
+        answer.as_object().unwrap().len(),
+        3,
+        "each says it, and none is an error"
+    );
 }
 
 #[test]
@@ -344,7 +414,11 @@ fn a_repository_is_read_as_origin_writes_it() {
         "ssh://git@github.com/acme/shop.git",
         "ssh://git@ssh.github.com:443/acme/shop.git",
     ] {
-        assert_eq!(Repository::parse(url).unwrap().to_string(), "acme/shop", "{url}");
+        assert_eq!(
+            Repository::parse(url).unwrap().to_string(),
+            "acme/shop",
+            "{url}"
+        );
     }
     for url in [
         "https://github.com.example.com/acme/shop",

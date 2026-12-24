@@ -192,9 +192,7 @@ impl GitHub {
         let mut cancelled = false;
         while !self.is_over(&run, &api, until)? {
             if !cancelled {
-                let answer = self
-                    .gh
-                    .post(&format!("{api}/cancel"), &json!({}), until)?;
+                let answer = self.gh.post(&format!("{api}/cancel"), &json!({}), until)?;
                 // One that ends just now is a conflict.
                 if answer.status != 409 {
                     answer.ok()?;

@@ -23,7 +23,10 @@ impl Repository {
             None => url.split_once(':')?,
         };
         // `ssh.github.com:443` is its SSH where port 22 is closed.
-        if !matches!(bare(host).as_str(), "github.com" | "www.github.com" | "ssh.github.com") {
+        if !matches!(
+            bare(host).as_str(),
+            "github.com" | "www.github.com" | "ssh.github.com"
+        ) {
             return None;
         }
         let path = path.trim_matches('/');
@@ -35,7 +38,8 @@ impl Repository {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         };
-        (valid(owner) && (valid(name) || name == ".github")).then(|| Self(format!("{owner}/{name}")))
+        (valid(owner) && (valid(name) || name == ".github"))
+            .then(|| Self(format!("{owner}/{name}")))
     }
 
     pub fn owner_and_name(&self) -> (&str, &str) {
