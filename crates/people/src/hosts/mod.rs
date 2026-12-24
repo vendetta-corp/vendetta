@@ -20,9 +20,9 @@ use std::{
 };
 use vendetta_protocol::rpc::{
     hosts::{
-        CoordinatorInviteFor, CoordinatorProvisioned, CoordinatorRemoveProvisioned, HOST_BUSY,
-        HOST_NEEDS_COORDINATOR, HostCreate, HostEntry, HostOptionList, Hosts, ProvisionedWorker,
-        ProvisionedWorkers, RunKind,
+        CoordinatorCancelInvite, CoordinatorInviteFor, CoordinatorProvisioned,
+        CoordinatorRemoveProvisioned, HOST_BUSY, HOST_NEEDS_COORDINATOR, HostCreate, HostEntry,
+        HostOptionList, Hosts, ProvisionedWorker, ProvisionedWorkers, RunKind,
     },
     people::{Job, JobResult, Made as JobMade},
 };
@@ -172,6 +172,14 @@ fn invite(name: &str, parent: &str, run: Option<RunKind>) -> Result<String> {
     let invitation: vendetta_protocol::rpc::coordinator::Invitation =
         serde_json::from_value(answer)?;
     Ok(invitation.code)
+}
+
+/// Ends the code [`invite`] gave for host `name`, if any.
+fn cancel_invite(name: &str) -> Result<()> {
+    let asked = serde_json::to_value(CoordinatorCancelInvite { name: name.into() })?;
+    vendetta_base::link::coordinator_call("coordinator_cancel_invite", asked)
+        .context("Ending its invite at the coordinator")?;
+    Ok(())
 }
 
 /// `host_options`.
@@ -781,22 +789,36 @@ pub fn update(name: &str) -> Result<Job> {
 }
 
 /// `host_destroy`: refused while its worker's agents run; then it leaves
-/// the coordinator, its VM and disks go, and its record.
+/// the coordinator, its VM and disks go, and its record. A run whose
+/// provisioner is not installed any more is only forgotten.
 pub fn destroy(name: &str) -> Result<Job> {
     require_admin("host_destroy")?;
     refuse_busy(name)?;
     let (context, made) = record(name)?;
     refuse_running_agents(name, &made)?;
-    let steps = if made.is_run() {
-        DESTROY_RUN_STEPS
-    } else {
-        DESTROY_STEPS
+    let orphan = made.is_run() && !runs::has(&made.kind);
+    let steps = match (made.is_run(), orphan) {
+        (false, _) => &DESTROY_STEPS[..],
+        (true, false) => &DESTROY_RUN_STEPS[..],
+        (true, true) => &DESTROY_RUN_STEPS[1..],
     };
-    let job = jobs::begin(Kind::HostDestroy, None, name, &steps)?;
+    let mut job = jobs::begin(Kind::HostDestroy, None, name, steps)?;
+    if orphan {
+        let title = format!(
+            "Forgetting {name}: the plugin that made it, {}, is not installed, so it may go on \
+             at its service",
+            made.kind
+        );
+        job.title = Some(title.clone());
+        jobs::update(&job.id, |job| job.title = Some(title));
+    }
     let host = name.to_owned();
     run_job(&job, host.clone(), move |step| {
+        if orphan {
+            return runs::remove(&context, &host, &made, None, step).map(|()| None);
+        }
         if made.is_run() {
-            return runs::remove(&context, &host, &made, step).map(|()| None);
+            return runs::end(&context, &host, &made, step).map(|()| None);
         }
         step("leave");
         if let Some(id) = &made.worker_id

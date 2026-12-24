@@ -47,7 +47,9 @@ const WORDS: usize = 300;
 
 #[derive(Default)]
 struct Known {
-    kinds: Option<(Instant, Vec<RunKind>)>,
+    kinds: Vec<RunKind>,
+    /// When every provisioner was last asked for them.
+    described: Option<Instant>,
     describing: bool,
     /// By kind and repository: when to ask again, and what `check` last
     /// said; none, not one of its.
@@ -59,6 +61,11 @@ struct Known {
 
 vendetta_instance::instance_local! {
     static KNOWN: Mutex<Known> = Mutex::new(Known::default());
+}
+
+vendetta_instance::instance_local! {
+    /// Why the sweep could not settle a run, by its name: each said once.
+    static FAILING: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 }
 
 vendetta_instance::instance_local! {
@@ -103,12 +110,30 @@ pub fn kinds() -> Vec<RunKind> {
     }
     let mut known = KNOWN.lock().unwrap();
     let kinds = known.kinds.clone();
-    if kinds.as_ref().is_none_or(|(at, _)| at.elapsed() >= FRESH) && !known.describing {
+    if known.old() && !known.describing {
         known.describing = true;
         drop(known);
         behind(describe_all, |known| known.describing = false);
     }
-    kinds.map(|(_, kinds)| kinds).unwrap_or_default()
+    kinds
+}
+
+impl Known {
+    fn old(&self) -> bool {
+        self.described.is_none_or(|at| at.elapsed() >= FRESH)
+    }
+}
+
+/// The installed provisioners that are not of a VM.
+fn installed() -> impl Iterator<Item = String> {
+    vendetta_provision::installed(vms::beside().as_deref())
+        .into_iter()
+        .filter(|name| !vms::KINDS.contains(&name.as_str()))
+}
+
+/// Whether what makes runs of `kind` is installed here.
+pub(super) fn has(kind: &str) -> bool {
+    installed().any(|name| name == kind)
 }
 
 /// Runs `work` on a thread of its own, then `done`; when it says something
@@ -131,19 +156,16 @@ fn behind(work: impl FnOnce() -> bool + Send + 'static, done: fn(&mut Known)) {
 /// Asks each provisioner what it makes; whether that is other than before.
 /// One that does not answer now is as it last said.
 fn describe_all() -> bool {
-    let before = KNOWN.lock().unwrap().kinds.clone();
-    let before = before.map(|(_, kinds)| kinds).unwrap_or_default();
-    let kinds: Vec<RunKind> = vendetta_provision::installed(vms::beside().as_deref())
+    let said: Vec<_> = installed().map(|name| (describe(&name), name)).collect();
+    let mut known = KNOWN.lock().unwrap();
+    let before = std::mem::take(&mut known.kinds);
+    let last = |name| before.iter().find(|kind| kind.kind == name).cloned();
+    known.kinds = said
         .into_iter()
-        .filter(|name| !vms::KINDS.contains(&name.as_str()))
-        .filter_map(|name| {
-            describe(&name)
-                .unwrap_or_else(|_| before.iter().find(|kind| kind.kind == name).cloned())
-        })
+        .filter_map(|(said, name)| said.unwrap_or_else(|_| last(name)))
         .collect();
-    let changed = kinds != before;
-    KNOWN.lock().unwrap().kinds = Some((Instant::now(), kinds));
-    changed
+    known.described = Some(Instant::now());
+    known.kinds != before
 }
 
 /// Provisioner `name` as a run kind; none when it makes no runs.
@@ -178,30 +200,39 @@ fn describe(name: &str) -> Result<Option<RunKind>> {
 }
 
 /// The kind `place` names, `KIND` or `KIND-NAME`, and with a name, the run's.
-/// Provisioners are asked now when none known has it.
+/// When none known has it, the provisioner it begins with is asked now, and
+/// no other.
 pub fn parse(place: &str) -> Option<(RunKind, Option<String>)> {
     parse_in(&kinds(), place).or_else(|| {
-        let old = {
-            let known = KNOWN.lock().unwrap();
-            let at = known.kinds.as_ref().map(|(at, _)| *at);
-            at.is_none_or(|at| at.elapsed() >= FRESH)
-        };
+        let old = KNOWN.lock().unwrap().old();
         if !old || vendetta_base::settings::person::is_person() {
             return None;
         }
-        if describe_all() {
+        let its = installed().find(|kind| named_in(kind, place).is_some())?;
+        let kind = describe(&its).ok().flatten()?;
+        let mut known = KNOWN.lock().unwrap();
+        if !known.kinds.contains(&kind) {
+            known.kinds.retain(|other| other.kind != kind.kind);
+            known.kinds.push(kind.clone());
+            drop(known);
             crate::people::admin::publish(vendetta_protocol::Event::Projects);
         }
-        parse_in(&kinds(), place)
+        parse_in(&[kind], place)
     })
+}
+
+/// Whether `place` is `kind` or `KIND-NAME`: the latter when true.
+fn named_in(kind: &str, place: &str) -> Option<bool> {
+    let rest = place.strip_prefix(kind)?;
+    let named = rest.starts_with('-') && !rest.contains('/');
+    (rest.is_empty() || named).then_some(named)
 }
 
 /// [`parse`], of `kinds`. The name may be none a host can have: [`check_name`].
 pub fn parse_in(kinds: &[RunKind], place: &str) -> Option<(RunKind, Option<String>)> {
     kinds.iter().find_map(|kind| {
-        let rest = place.strip_prefix(kind.kind.as_str())?;
-        let named = rest.starts_with('-') && !rest.contains('/');
-        (rest.is_empty() || named).then(|| (kind.clone(), named.then(|| place.to_owned())))
+        let named = named_in(&kind.kind, place)?;
+        Some((kind.clone(), named.then(|| place.to_owned())))
     })
 }
 
@@ -430,9 +461,16 @@ pub fn make(new: New) -> Result<Job> {
             }
             name
         }
-        None => free_name(&kind.kind, new.words, |name| {
-            kept.contains_key(name) || workers.contains(name) || making(name).is_some()
-        }),
+        None => {
+            let running = vendetta_base::config::running().map(ToOwned::to_owned);
+            let sandboxes = crate::people::sandboxes::settings(running)?.projects;
+            free_name(&kind.kind, new.words, |name| {
+                kept.contains_key(name)
+                    || workers.contains(name)
+                    || sandboxes.contains_key(name)
+                    || making(name).is_some()
+            })
+        }
     };
     let record = made::Made {
         kind: kind.kind.clone(),
@@ -506,7 +544,7 @@ impl Making<'_> {
                 Ok(())
             }
             Err(error) => {
-                if let Err(kept) = remove(context, name, self.record, &|_| {}) {
+                if let Err(kept) = end(context, name, self.record, &|_| {}) {
                     eprintln!("Hosts: {name} failed to start and is ended later: {kept:#}");
                 }
                 Err(error)
@@ -587,10 +625,9 @@ fn wait_checkout(name: &str, project: &str) {
     }
 }
 
-/// Removes run `name`: the run itself, so that no machine of it can join any
-/// more, then its worker from the coordinator, and its record last. What
-/// fails leaves the record, by which the sweep starts over.
-pub(super) fn remove(
+/// [`remove`]s run `name` whatever its worker does: what fails is tried
+/// again by the sweep.
+pub(super) fn end(
     context: &Context,
     name: &str,
     record: &made::Made,
@@ -602,9 +639,29 @@ pub(super) fn remove(
         }
         Ok(())
     })?;
-    step("destroy");
-    let destroy = HostRequest::Destroy { name: name.into() };
-    call::<Value>(&driver(&record.kind)?, destroy, CHANGE)?;
+    let driver = driver(&record.kind);
+    remove(context, name, record, Some(driver), step)
+}
+
+/// Removes run `name`: its code, so that no machine of it can join any more,
+/// the run itself, then its worker from the coordinator, and its record last.
+/// What fails leaves the record. With no `driver` the run is left to its
+/// service.
+pub(super) fn remove(
+    context: &Context,
+    name: &str,
+    record: &made::Made,
+    driver: Option<Result<Driver>>,
+    step: &dyn Fn(&str),
+) -> Result<()> {
+    // A coordinator that is away holds up no run's end.
+    let cancelled = super::cancel_invite(name);
+    if let Some(driver) = driver {
+        step("destroy");
+        let destroy = HostRequest::Destroy { name: name.into() };
+        call::<Value>(&driver?, destroy, CHANGE)?;
+    }
+    cancelled?;
     step("leave");
     if let Some(worker) = worker_of(name, record, &super::ask_provisioned()?) {
         super::leave(&worker.id)?;
@@ -688,29 +745,44 @@ pub fn tidy() -> Result<()> {
     if runs.is_empty() {
         return Ok(());
     }
-    let workers = super::ask_provisioned()?;
+    FAILING
+        .lock()
+        .unwrap()
+        .retain(|failing, _| runs.iter().any(|(name, _)| name == failing));
     let gone = vendetta_protocol::timer("RUN_GONE", GONE);
+    let now = |name: &str, made: &made::Made, workers: &[ProvisionedWorker]| {
+        act(name, made, workers, gone, vendetta_protocol::now_ms_i64())
+    };
+    let workers = super::ask_provisioned()?;
     for (name, made) in runs {
-        let now_ms = vendetta_protocol::now_ms_i64();
-        let act = act(&name, &made, &workers, gone, now_ms);
         // One a job works on, or changed since, is not the sweep's now.
-        let Some(_held) = (act != Act::Keep).then(|| Held::take(&name)).flatten() else {
+        if now(&name, &made, &workers) == Act::Keep {
+            continue;
+        }
+        let Some(_held) = Held::take(&name) else {
             continue;
         };
         if made::read(&context.state)?.get(&name) != Some(&made) {
             continue;
         }
-        let done = match act {
+        // Ending the ones before took a while: its worker may be back.
+        let done = match now(&name, &made, &super::ask_provisioned()?) {
             Act::Keep => Ok(()),
             Act::Forget => forget(&context, &name),
             Act::Adopt(id) => adopt(&context, &name, id),
-            Act::Remove => {
-                eprintln!("Hosts: ending {name}, whose worker is gone");
-                remove(&context, &name, &made, &|_| {})
-            }
+            Act::Remove => remove(&context, &name, &made, Some(driver(&made.kind)), &|_| {})
+                .inspect(|()| eprintln!("Hosts: ended {name}, whose worker is gone")),
         };
-        if let Err(error) = done {
-            eprintln!("Hosts: {name}: {error:#}");
+        let mut failing = FAILING.lock().unwrap();
+        match done {
+            Ok(()) => drop(failing.remove(&name)),
+            Err(error) => {
+                let error = format!("{error:#}");
+                if failing.get(&name) != Some(&error) {
+                    eprintln!("Hosts: {name} could not be ended, tried each minute: {error}");
+                    failing.insert(name, error);
+                }
+            }
         }
     }
     Ok(())

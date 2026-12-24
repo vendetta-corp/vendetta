@@ -88,6 +88,8 @@ struct World {
     /// Why no run can start.
     reason: Mutex<Option<String>>,
     checks: AtomicUsize,
+    /// This worker links again as the next `destroy` runs.
+    returns: Mutex<Option<&'static str>>,
     /// `describe` takes until the lock is let go.
     describing: Mutex<()>,
 }
@@ -112,6 +114,12 @@ impl World {
                 self.asked.lock().unwrap().push("leave".into());
                 json!({})
             }
+            "fleet_list" => json!({"workers": []}),
+            "coordinator_cancel_invite" => {
+                let cancel = format!("cancel {}", name());
+                self.asked.lock().unwrap().push(cancel);
+                json!({})
+            }
             "fleet_create" => json!({"checked": true, "checkout": "/work"}),
             other => bail!("Not asked of a coordinator here: {other}"),
         })
@@ -125,6 +133,14 @@ impl World {
             linked: true,
             unlinked_ms: 0,
         });
+    }
+
+    /// Worker `name` links again, or has not been for longer than [`GONE`].
+    fn link(&self, name: &str, linked: bool) {
+        let mut workers = self.workers.lock().unwrap();
+        let worker = workers.iter_mut().find(|w| w.name == name).unwrap();
+        worker.linked = linked;
+        worker.unlinked_ms = if linked { 0 } else { 700_000 };
     }
 
     fn asked(&self) -> Vec<String> {
@@ -176,6 +192,9 @@ impl Provisioner for World {
                 Value::Null
             }
             HostRequest::Destroy { name } => {
+                if let Some(worker) = self.returns.lock().unwrap().take() {
+                    self.link(worker, true);
+                }
                 let left = |left: usize| left.checked_sub(1);
                 if self
                     .stays
@@ -330,7 +349,7 @@ fn a_run_that_failed_leaves_nothing_or_what_the_sweep_ends() {
         let hidden = ["CODE-OF", "hunter2", "\u{1b}", "\n"];
         assert!(!hidden.iter().any(|text| error.contains(text)), "{error}");
         assert!(error.chars().count() <= WORDS + 1, "{}", error.len());
-        assert_eq!(world.asked(), ["destroy svc-x"]);
+        assert_eq!(world.asked(), ["cancel svc-x", "destroy svc-x"]);
         assert!(records().is_empty());
 
         // Its worker had joined, and it cannot be ended at once.
@@ -342,8 +361,9 @@ fn a_run_that_failed_leaves_nothing_or_what_the_sweep_ends() {
         assert!(records()["svc-y"].ending);
         assert!(world.runs.lock().unwrap().contains("svc-y"));
         tidy().unwrap();
-        // The run first, so that no machine of it joins again.
-        assert_eq!(world.asked(), ["destroy svc-y", "leave"]);
+        // Its code and the run first, so that no machine of it joins again.
+        let twice = ["cancel svc-y", "cancel svc-y", "destroy svc-y", "leave"];
+        assert_eq!(world.asked(), twice);
         assert!(records().is_empty() && world.workers.lock().unwrap().is_empty());
     });
 }
@@ -405,4 +425,96 @@ fn a_new_runs_name_is_a_hosts() {
         assert!(refused.contains("NAME of a-z, 0-9 and '-'"), "{refused}");
     }
     check_name(&svc, "svc-fix-login").unwrap();
+}
+
+/// Makes runs `names`, each up and linked.
+fn up(world: &World, names: &[&str]) {
+    world.joined.store(true, Ordering::Release);
+    for name in names {
+        let made = ended(&new_run(Some(name)).unwrap());
+        assert_eq!(made.state, State::Done, "{:?}", made.error);
+    }
+}
+
+#[test]
+fn a_run_that_links_again_is_never_ended_by_the_sweep() {
+    linked(|world| {
+        up(world, &["svc-a", "svc-b"]);
+        // One is back while the sweep still ends the other.
+        world.link("svc-a", false);
+        world.link("svc-b", false);
+        *world.returns.lock().unwrap() = Some("svc-b");
+        tidy().unwrap();
+        assert_eq!(world.asked(), ["cancel svc-a", "destroy svc-a", "leave"]);
+        assert!(records().contains_key("svc-b"));
+        // Or after it could not be ended.
+        world.link("svc-b", false);
+        world.stays.store(1, Ordering::Release);
+        tidy().unwrap();
+        world.link("svc-b", true);
+        world.asked();
+        tidy().unwrap();
+        assert_eq!(world.asked(), [""; 0]);
+        // The owner's own destroy goes on, whatever its worker does.
+        world.stays.store(1, Ordering::Release);
+        let failed = ended(&super::super::destroy("svc-b").unwrap());
+        assert_eq!(failed.state, State::Failed);
+        tidy().unwrap();
+        assert!(records().is_empty());
+    });
+}
+
+#[test]
+fn a_run_whose_plugin_is_gone_is_cleared_by_the_owner() {
+    linked(|world| {
+        let state = vendetta_protocol_rt::state_directory();
+        let record = made::Made {
+            kind: "gone".into(),
+            worker_id: Some("id-gone-x".into()),
+            ..made::Made::default()
+        };
+        made::update(&state, |records| {
+            records.insert("gone-x".into(), record);
+            Ok(())
+        })
+        .unwrap();
+        world.joins("gone-x");
+        world.link("gone-x", false);
+        // The sweep cannot end it, and says so once.
+        assert!(tidy().is_ok() && tidy().is_ok());
+        assert!(records().contains_key("gone-x"));
+        assert_eq!(FAILING.lock().unwrap().len(), 1);
+        world.asked();
+        let job = super::super::destroy("gone-x").unwrap();
+        assert!(job.title.as_ref().unwrap().contains("may go on"), "{job:?}");
+        let job = ended(&job);
+        assert_eq!(job.state, State::Done, "{:?}", job.error);
+        assert_eq!(world.asked(), ["cancel gone-x", "leave"]);
+        assert!(records().is_empty());
+    });
+}
+
+#[test]
+fn a_launch_elsewhere_never_waits_for_a_plugin() {
+    linked(|world| {
+        let hung = world.describing.lock().unwrap();
+        let (said, answer) = std::sync::mpsc::channel();
+        vendetta_instance::spawn(move || said.send(parse("lab").is_some()));
+        let answer = answer.recv_timeout(Duration::from_secs(4));
+        drop(hung);
+        assert_eq!(answer, Ok(false));
+        assert!(parse("svc-x").is_some(), "its own is asked");
+    });
+}
+
+#[test]
+fn a_new_run_is_named_apart_from_the_sandboxes() {
+    linked(|_| {
+        let sandboxes = vendetta_protocol_rt::state_directory().join("sandboxes");
+        vendetta_protocol_rt::private_state_directory(&sandboxes).unwrap();
+        let made = json!({"svc-fix-it": {"repo": "/r", "origin": "existing", "created_ms": 0}});
+        let file = sandboxes.join("projects.json");
+        vendetta_protocol_rt::write_private(&file, made.to_string().as_bytes()).unwrap();
+        assert_eq!(new_run(None).unwrap().target, "svc-fix-it-2");
+    });
 }

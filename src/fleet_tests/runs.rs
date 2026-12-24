@@ -419,6 +419,20 @@ fn a_manager_makes_a_run_on_another_worker_and_names_it_through_either() {
 }
 
 #[test]
+fn a_machine_of_a_failed_create_that_comes_later_cannot_join() {
+    let fleet = fleet(&[]);
+    *fleet.service.create.lock().unwrap() = Create::Queued;
+    *fleet.service.after.lock().unwrap() = Some(Box::new(|| bail!("timed out")));
+    let (failed, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
+    assert!(format!("{:#}", failed.unwrap_err()).contains("timed out"));
+    assert_eq!(fleet.made(), json!([]));
+    let spec = fleet.service.specs.lock().unwrap()[0].clone();
+    let start = std::panic::AssertUnwindSafe(|| fleet.service.start(spec));
+    assert!(std::panic::catch_unwind(start).is_err(), "its code joined");
+    assert!(fleet.worker("svc-x").is_none());
+}
+
+#[test]
 fn a_run_that_could_not_be_ended_is_ended_later() {
     let fleet = fleet(&[("RUN_GONE", "1500")]);
     let ended = |name: &str| {
