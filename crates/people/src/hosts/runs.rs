@@ -189,7 +189,9 @@ pub fn parse(place: &str) -> Option<(RunKind, Option<String>)> {
         if !old || vendetta_base::settings::person::is_person() {
             return None;
         }
-        describe_all();
+        if describe_all() {
+            crate::people::admin::publish(vendetta_protocol::Event::Projects);
+        }
         parse_in(&kinds(), place)
     })
 }

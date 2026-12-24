@@ -541,7 +541,7 @@ mod tests {
             glyph: "S".into(),
             ..RunKind::default()
         };
-        let mut joined = |name: &str, run: Option<RunKind>, key: u8| {
+        let joined = |name: &str, run: Option<RunKind>, key: u8| {
             let code = invites.invite_for(name.into(), "a", run).unwrap().code;
             let joined = invites.join(&registry, join_as(&code, "x", key));
             joined.unwrap().worker_id
