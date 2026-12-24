@@ -442,7 +442,8 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
             {"place": "box", "os": "linux", "tags": [], "clonable": true},
             {"place": "host", "os": "linux", "tags": [], "checkout": "/p", "clonable": false},
             {"place": "vm", "os": "linux", "tags": [], "clonable": true},
-            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true}]},
+            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true},
+            {"place": "svc", "kind": "run", "os": "", "tags": [], "clonable": true}]},
     ]}));
     assert_eq!(projects.projects.len(), 2, "{projects:?}");
     super::projections::name_places(&mut projects, "desk", &["desk".into(), "vm".into()]);
@@ -456,7 +457,9 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
     assert_eq!(projects.projects[0].default_place, "desk");
     assert_eq!(named(0), ["desk", "vm"]);
     assert_eq!(projects.projects[1].default_place, "desk/box");
-    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu"]);
+    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu", "desk/svc"]);
+    // The worker that makes a run, as a sandbox's.
+    assert_eq!(projects.projects[1].places[4].on.as_deref(), Some("desk"));
 }
 
 #[test]

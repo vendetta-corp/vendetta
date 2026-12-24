@@ -1254,6 +1254,104 @@ fn a_chat_on_another_place_keeps_its_place() {
     }
 }
 
+/// Each `create_agent` of a start, its check left out.
+fn creates(calls: &Mutex<Vec<(String, Value)>>) -> Vec<Value> {
+    let calls = calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|(method, params)| method == "create_agent" && params["check_only"] != true)
+        .map(|(_, params)| params.clone())
+        .collect()
+}
+
+#[test]
+fn a_start_follows_the_clone_of_its_place_and_shows_its_steps() {
+    // SAFETY: first in this test's own process, before it starts a thread.
+    unsafe { std::env::set_var("VENDETTA_TEST_PLACE_POLL_MS", "5") };
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let done = Arc::new(AtomicBool::new(false));
+    let cloned = done.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| {
+        let done = cloned.load(Ordering::SeqCst);
+        match method {
+            "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+            "create_agent" if !done => Some(Ok(json!({"place":"host","clone":{"url":"u"},
+                "job":{"id":"j-1","state":"running"}}))),
+            "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp"}))),
+            "jobs" => Some(Ok(
+                json!({"jobs":[{"id":"j-1","steps":["clone"],"step":"clone",
+                "state": if done { "done" } else { "running" }}]}),
+            )),
+            "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+            _ => None,
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"git:x",
+            "place":"host","provider":"omp","prompt":"Hello"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"].take();
+    let topic = topic.as_str().unwrap();
+    wait_until("the clone's step", || {
+        start(&fixture, topic).is_some_and(|start| {
+            (&start["step"], &start["steps"]) == (&json!("clone"), &json!(["clone"]))
+        })
+    });
+    done.store(true, Ordering::SeqCst);
+    wait_until("the start's end", || start(&fixture, topic).is_none());
+    let places: Vec<Value> = creates(&calls).iter().map(|c| c["place"].clone()).collect();
+    assert_eq!(places, ["host", "host"]);
+}
+
+#[test]
+fn a_retry_starts_its_agent_on_the_run_already_made() {
+    // SAFETY: first in this test's own process, before it starts a thread.
+    unsafe { std::env::set_var("VENDETTA_TEST_PLACE_POLL_MS", "5") };
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let refused = Arc::new(AtomicBool::new(false));
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" if params["place"] == "svc" => Some(Ok(json!({"place":"svc-hello",
+            "job":{"id":"j-1","state":"running"}}))),
+        // The run is up; its first agent does not start.
+        "create_agent" if !refused.swap(true, Ordering::SeqCst) => {
+            Some(Err("The harness is not logged in".into()))
+        }
+        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp"}))),
+        "jobs" => Some(Ok(json!({"jobs":[{"id":"j-1","steps":["create","linked"],
+            "step":"linked","state":"done"}]}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"git:x",
+            "place":"svc","provider":"omp","prompt":"Hello"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"].take();
+    let topic = topic.as_str().unwrap();
+    wait_until("the failed start", || {
+        start(&fixture, topic).is_some_and(|start| start["retry"] == true)
+    });
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    wait_until("the start's end", || start(&fixture, topic).is_none());
+    let places: Vec<Value> = creates(&calls).iter().map(|c| c["place"].clone()).collect();
+    assert_eq!(places, ["svc", "svc-hello", "svc-hello"]);
+}
+
 #[test]
 fn a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited() {
     let directory = tempfile::tempdir().unwrap();

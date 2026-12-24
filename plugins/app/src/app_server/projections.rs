@@ -536,8 +536,9 @@ pub(super) fn name_places(projects: &mut wire::ProjectChoices, own: &str, worker
         name(&mut project.default_place);
         for place in &mut project.places {
             name(&mut place.place);
-            // Its own sandboxes are on it, by its name, as another worker's are.
-            if place.kind == Some(wire::PlaceKind::Sandbox) && place.on.is_none() {
+            // Its own sandboxes and runs are on it, by its name, as another worker's are.
+            let on = [Some(wire::PlaceKind::Sandbox), Some(wire::PlaceKind::Run)];
+            if on.contains(&place.kind) && place.on.is_none() {
                 place.on = Some(own.to_owned());
             }
         }

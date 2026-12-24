@@ -558,6 +558,11 @@ fn launch(
                 }
                 let _ = state.set_launch(topic, Some(launch.clone()));
             }
+            if launch.in_flight && arguments["place"] != record.choices["place"] {
+                // The run made for it: Retry starts the agent there.
+                let place = arguments["place"].clone();
+                let _ = shared.hub.lock().set_place(topic, place);
+            }
             worker_call(shared, method, arguments, RUN_TIMEOUT)
         },
         arguments,

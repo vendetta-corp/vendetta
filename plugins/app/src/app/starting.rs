@@ -193,6 +193,15 @@ impl State {
         })
     }
 
+    /// Its place was made, under this name.
+    pub(crate) fn set_place(&mut self, topic: &str, place: Value) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                start.choices["place"] = place;
+            }
+        })
+    }
+
     /// The agent is ready: the chat shows its own state from now on. One the
     /// router bound while it started is done with its launch.
     pub(crate) fn end_start(&mut self, topic: &str) -> Result<()> {
