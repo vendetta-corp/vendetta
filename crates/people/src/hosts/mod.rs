@@ -519,6 +519,7 @@ fn create_vm(
         memory: made.memory.clone(),
         disk: made.disk.clone(),
         repository: None,
+        version: None,
         config: guest_config(&made.kind, &made.tags),
         enroll,
         host_loopback,

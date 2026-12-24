@@ -42,6 +42,10 @@ const CHECKOUT_WAIT: Duration = Duration::from_secs(30);
 /// How long its worker may be unlinked before it is taken for gone.
 const GONE: Duration = Duration::from_secs(10 * 60);
 
+/// The release this is, as `install.sh --release` takes it; none for any
+/// other build.
+const RELEASE: Option<&str> = option_env!("VENDETTA_RELEASE_TAG");
+
 /// The most of a provisioner's words shown.
 const WORDS: usize = 300;
 
@@ -563,6 +567,7 @@ impl Making<'_> {
         let spec = HostSpec {
             name: self.name.to_owned(),
             repository: Some(repository),
+            version: RELEASE.map(str::to_owned),
             config: super::guest_config(&self.record.kind, &[]),
             enroll: Enroll {
                 url,

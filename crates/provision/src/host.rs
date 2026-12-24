@@ -2,8 +2,9 @@
 //! service's, with no image, disks, or sizes of ours) with a worker on it that
 //! joins the owner's coordinator (docs/plugin-authoring.md, "Writing a host
 //! provisioner"; Forgejo #61, #62). The same program as a sandbox provisioner
-//! answers these as `vendetta-provision-NAME host REQUEST`, framed as a sandbox
-//! call: one request, one answer, bounded by its deadline, nothing retried.
+//! answers these as `vendetta-provision-NAME host -`, the request on stdin, and
+//! otherwise framed as a sandbox call: one request, one answer, bounded by its
+//! deadline, nothing retried.
 
 use crate::{Status, Terminal};
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,11 @@ pub struct HostSpec {
     /// The repository a run is of: its project's clone URL, no login in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+    /// The release of Vendetta a run's machine installs: that of the worker
+    /// asking (`v1.2.3`). None when that is no release: the machine then
+    /// takes the one its own setup names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The worker's config, written as `~/.config/vendetta/config.toml`
     /// inside before its first start: `[claude] login = "coordinator"` and,
     /// for a micro VM host, `[sandboxes] runtime = "none"`.

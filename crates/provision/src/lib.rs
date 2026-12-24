@@ -1086,6 +1086,7 @@ mod tests {
             memory: "1g".into(),
             disk: "4G".into(),
             repository: None,
+            version: None,
             config: String::new(),
             enroll: host::Enroll {
                 url: "http://c".into(),
