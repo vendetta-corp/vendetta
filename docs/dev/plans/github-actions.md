@@ -139,7 +139,7 @@ Still to check: Tailscale from a runner to the coordinator, and an agent on the 
 
 ## Changes, in order
 
-1. The plugin and the action, driven by `vendetta host create --kind github`, with the core's share
+1. The plugin and the action, driven by the plugin's own binary (its calls on stdin), with the core's share
    for made hosts. Tested by a stand-in `gh` and the action's script run locally; then live in
    actions-sandbox.
 2. The place in New agent: `create_agent`, the CLI, the chooser, web and iOS.

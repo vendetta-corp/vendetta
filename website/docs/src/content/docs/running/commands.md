@@ -3792,13 +3792,12 @@ Arguments:
 
 ```text
 Options:
-      --kind <KIND>       vm (a full VM, which runs container sandboxes too) or microvm (agents only, starts in seconds), or a run's, as `vendetta host options` lists it [default: vm]
-      --cpus <CPUS>       vCPUs ([vms] cpus by default)
-      --memory <MEMORY>   RAM, as 4g ([vms] memory by default)
-      --disk <DISK>       The OS disk, thin, as 40G ([vms] disk by default)
-      --repository <URL>  The repository a run is of, by its clone URL, for a --kind a provisioner plugin adds; its NAME begins with the kind
-      --tag <TAG>         Its worker's tags; repeat for more
-      --at <WORKER>       On another worker of the fleet, by name: the one that makes or made the host
+      --kind <KIND>      vm (a full VM, which runs container sandboxes too) or microvm (agents only, starts in seconds) [default: vm]
+      --cpus <CPUS>      vCPUs ([vms] cpus by default)
+      --memory <MEMORY>  RAM, as 4g ([vms] memory by default)
+      --disk <DISK>      The OS disk, thin, as 40G ([vms] disk by default)
+      --tag <TAG>        Its worker's tags; repeat for more
+      --at <WORKER>      On another worker of the fleet, by name: the one that makes or made the host
 ```
 
 ### `vendetta host list`
