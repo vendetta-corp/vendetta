@@ -264,7 +264,7 @@ impl Dialog {
                         // One on a place with no checkout clones it first: it
                         // follows the clone's job, and the dialog may close.
                         let create = |server: &crate::server::Server| {
-                            vendetta_protocol::rpc::projects::create_after_clone(
+                            vendetta_protocol::rpc::projects::create_after_job(
                                 |method, arguments| {
                                     if method == "jobs" {
                                         cloning.store(true, Ordering::Relaxed);
@@ -273,6 +273,7 @@ impl Dialog {
                                 },
                                 arguments,
                                 CLONE_POLL,
+                                |_| {},
                             )
                         };
                         let value = if manager {

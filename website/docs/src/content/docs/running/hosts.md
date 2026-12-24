@@ -1,7 +1,7 @@
 ---
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 lead: false
 ---
 
@@ -47,6 +47,11 @@ coordinator's plugins on it, never gives it a job that runs once, and refuses it
 of its own or publishing [releases](/running/coordinator/#update-every-host). It takes none of your
 devices from the coordinator, nor gives it any: pair a phone with the coordinator, since one
 paired only with the host's own app gets no pushes while the host is linked.
+
+A plugin can add kinds that are not VMs: runs, machines a service starts for an agent. Start an
+agent [on one](/using/projects/) and it is made with it; it leaves when it ends, and is removed once its
+worker has been gone for 10 minutes. It takes Claude from the coordinator, git from its own service,
+and is not started, stopped, or updated.
 
 ## Manage them
 

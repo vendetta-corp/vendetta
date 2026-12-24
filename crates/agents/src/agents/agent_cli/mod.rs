@@ -571,7 +571,9 @@ pub struct CreateArgs {
     pub placement: Option<String>,
     /// Where it runs: `host` (this worker), a project sandbox, or, with a
     /// coordinator, another worker or one of its sandboxes (WORKER,
-    /// WORKER/SANDBOX); `vendetta agent options` lists them (default: the
+    /// WORKER/SANDBOX), or a run a provisioner plugin adds: KIND makes a new
+    /// one named after --name, KIND-NAME is the one of that name, made if
+    /// there is none. `vendetta agent options` lists them (default: the
     /// project's default place). On another worker, --cwd is that worker's
     /// folder, and a manager's agent joins its team, muted, as here.
     #[arg(long)]
