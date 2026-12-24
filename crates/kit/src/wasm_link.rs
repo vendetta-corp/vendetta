@@ -41,11 +41,13 @@ pub fn secret_plain(text: &str) -> String {
 
 use crate::{agent_toasts, launch};
 
-/// A place as a picker and the new chat show it, as JSON, from its wire JSON.
+/// A place as a picker and the new chat show it, as JSON, from its wire JSON;
+/// `runs`, the kinds of run, as JSON.
 #[wasm_bindgen(js_name = launchPlaceView)]
-pub fn launch_place_view(place: &str, project: &str, chats: bool) -> Option<String> {
+pub fn launch_place_view(place: &str, project: &str, chats: bool, runs: &str) -> Option<String> {
     let place = serde_json::from_str(place).ok()?;
-    serde_json::to_string(&launch::place_view(&place, project, chats)).ok()
+    let runs: Vec<launch::RunWords> = serde_json::from_str(runs).unwrap_or_default();
+    serde_json::to_string(&launch::place_view(&place, project, chats, &runs)).ok()
 }
 
 #[wasm_bindgen(js_name = launchPlaceTitle)]

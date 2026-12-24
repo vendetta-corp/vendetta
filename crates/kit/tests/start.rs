@@ -16,7 +16,7 @@ fn fixture() -> Value {
 fn scenarios_leave_the_chat_they_name() {
     let fixture = fixture();
     let scenarios = fixture["scenarios"].as_array().unwrap();
-    assert_eq!(scenarios.len(), 5);
+    assert_eq!(scenarios.len(), 7);
     for scenario in scenarios {
         let name = scenario["name"].as_str().unwrap();
         let created: wire::CreatedAgent =

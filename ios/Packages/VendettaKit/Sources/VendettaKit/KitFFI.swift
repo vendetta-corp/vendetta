@@ -9334,7 +9334,7 @@ public func FfiConverterTypeKitHint_lower(_ value: KitHint) -> RustBuffer {
  */
 public struct KitHostWords {
     /**
-     * "vm", "This computer"; for a shared project "Ana's sandbox".
+     * "vm", "This computer", "New Acme run"; for a shared project "Ana's sandbox".
      */
     public var host: String
     /**
@@ -9350,7 +9350,7 @@ public struct KitHostWords {
     // declare one manually.
     public init(
         /**
-         * "vm", "This computer"; for a shared project "Ana's sandbox".
+         * "vm", "This computer", "New Acme run"; for a shared project "Ana's sandbox".
          */host: String, 
         /**
          * "shop", "new sandbox", or "sandbox" where its name is not known.
@@ -11402,6 +11402,10 @@ public struct KitNewAgent {
      * `refused` names it.
      */
     public var lost: String?
+    /**
+     * The place makes a new run, whose name may be typed.
+     */
+    public var run: KitRunName?
     public var host: KitHostWords
     /**
      * It starts in a sandbox, which decides its login itself.
@@ -11417,7 +11421,7 @@ public struct KitNewAgent {
      */
     public var runs: String
     /**
-     * The Login row, the login a start takes selected; empty in a sandbox.
+     * The Login row, the login a start takes selected; empty in a sandbox and on a run.
      */
     public var logins: [KitLoginEntry]
     /**
@@ -11460,7 +11464,10 @@ public struct KitNewAgent {
         /**
          * The place picked is no longer among the project's: why, as a place's
          * `refused` names it.
-         */lost: String?, host: KitHostWords, 
+         */lost: String?, 
+        /**
+         * The place makes a new run, whose name may be typed.
+         */run: KitRunName?, host: KitHostWords, 
         /**
          * It starts in a sandbox, which decides its login itself.
          */sandbox: Bool, harnesses: [KitHarnessChoice], 
@@ -11471,7 +11478,7 @@ public struct KitNewAgent {
          * The harness that is, the default by its id; empty when none runs there.
          */runs: String, 
         /**
-         * The Login row, the login a start takes selected; empty in a sandbox.
+         * The Login row, the login a start takes selected; empty in a sandbox and on a run.
          */logins: [KitLoginEntry], 
         /**
          * The login picked gave way to that one.
@@ -11496,6 +11503,7 @@ public struct KitNewAgent {
          */settled: Bool) {
         self.place = place
         self.lost = lost
+        self.run = run
         self.host = host
         self.sandbox = sandbox
         self.harnesses = harnesses
@@ -11525,6 +11533,9 @@ extension KitNewAgent: Equatable, Hashable {
             return false
         }
         if lhs.lost != rhs.lost {
+            return false
+        }
+        if lhs.run != rhs.run {
             return false
         }
         if lhs.host != rhs.host {
@@ -11578,6 +11589,7 @@ extension KitNewAgent: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(place)
         hasher.combine(lost)
+        hasher.combine(run)
         hasher.combine(host)
         hasher.combine(sandbox)
         hasher.combine(harnesses)
@@ -11607,6 +11619,7 @@ public struct FfiConverterTypeKitNewAgent: FfiConverterRustBuffer {
             try KitNewAgent(
                 place: FfiConverterOptionTypePlaceView.read(from: &buf), 
                 lost: FfiConverterOptionString.read(from: &buf), 
+                run: FfiConverterOptionTypeKitRunName.read(from: &buf), 
                 host: FfiConverterTypeKitHostWords.read(from: &buf), 
                 sandbox: FfiConverterBool.read(from: &buf), 
                 harnesses: FfiConverterSequenceTypeKitHarnessChoice.read(from: &buf), 
@@ -11628,6 +11641,7 @@ public struct FfiConverterTypeKitNewAgent: FfiConverterRustBuffer {
     public static func write(_ value: KitNewAgent, into buf: inout [UInt8]) {
         FfiConverterOptionTypePlaceView.write(value.place, into: &buf)
         FfiConverterOptionString.write(value.lost, into: &buf)
+        FfiConverterOptionTypeKitRunName.write(value.run, into: &buf)
         FfiConverterTypeKitHostWords.write(value.host, into: &buf)
         FfiConverterBool.write(value.sandbox, into: &buf)
         FfiConverterSequenceTypeKitHarnessChoice.write(value.harnesses, into: &buf)
@@ -14798,6 +14812,105 @@ public func FfiConverterTypeKitRowsOptions_lift(_ buf: RustBuffer) throws -> Kit
 #endif
 public func FfiConverterTypeKitRowsOptions_lower(_ value: KitRowsOptions) -> RustBuffer {
     return FfiConverterTypeKitRowsOptions.lower(value)
+}
+
+
+/**
+ * The name of the new run the place makes, as the form asks for it.
+ */
+public struct KitRunName {
+    /**
+     * The field's name.
+     */
+    public var label: String
+    /**
+     * What it shows while empty.
+     */
+    public var placeholder: String
+    /**
+     * Why the name typed cannot be one.
+     */
+    public var problem: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The field's name.
+         */label: String, 
+        /**
+         * What it shows while empty.
+         */placeholder: String, 
+        /**
+         * Why the name typed cannot be one.
+         */problem: String?) {
+        self.label = label
+        self.placeholder = placeholder
+        self.problem = problem
+    }
+}
+
+#if compiler(>=6)
+extension KitRunName: Sendable {}
+#endif
+
+
+extension KitRunName: Equatable, Hashable {
+    public static func ==(lhs: KitRunName, rhs: KitRunName) -> Bool {
+        if lhs.label != rhs.label {
+            return false
+        }
+        if lhs.placeholder != rhs.placeholder {
+            return false
+        }
+        if lhs.problem != rhs.problem {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(label)
+        hasher.combine(placeholder)
+        hasher.combine(problem)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitRunName: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitRunName {
+        return
+            try KitRunName(
+                label: FfiConverterString.read(from: &buf), 
+                placeholder: FfiConverterString.read(from: &buf), 
+                problem: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitRunName, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.placeholder, into: &buf)
+        FfiConverterOptionString.write(value.problem, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRunName_lift(_ buf: RustBuffer) throws -> KitRunName {
+    return try FfiConverterTypeKitRunName.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRunName_lower(_ value: KitRunName) -> RustBuffer {
+    return FfiConverterTypeKitRunName.lower(value)
 }
 
 
@@ -18874,12 +18987,12 @@ public struct PlaceView {
     public var title: String
     /**
      * Its name in a picker: a host by its title, a sandbox by its own name,
-     * one not made yet as "New sandbox for vendetta".
+     * one not made yet as "New sandbox for vendetta", a new run as "New Acme run".
      */
     public var name: String
     /**
      * The computer it is on, by its worker's name; none for the one Vendetta
-     * runs on, which an app names when it knows how.
+     * runs on, which an app names when it knows how, and for a new run.
      */
     public var host: String?
     /**
@@ -18903,7 +19016,11 @@ public struct PlaceView {
     public var sandbox: Bool
     public var newSandbox: Bool
     /**
-     * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+     * The kind of the new run it makes, whose mark it is drawn with.
+     */
+    public var run: String?
+    /**
+     * Its icon: `sandbox`, `run` (its kind's mark), `laptop` (a Mac), or `desktop`.
      */
     public var glyph: String
 
@@ -18915,11 +19032,11 @@ public struct PlaceView {
          */title: String, 
         /**
          * Its name in a picker: a host by its title, a sandbox by its own name,
-         * one not made yet as "New sandbox for vendetta".
+         * one not made yet as "New sandbox for vendetta", a new run as "New Acme run".
          */name: String, 
         /**
          * The computer it is on, by its worker's name; none for the one Vendetta
-         * runs on, which an app names when it knows how.
+         * runs on, which an app names when it knows how, and for a new run.
          */host: String?, 
         /**
          * The sandbox beside its computer: "vendetta", "new sandbox".
@@ -18935,7 +19052,10 @@ public struct PlaceView {
          * What a start there does, or why it cannot, in a picker's row.
          */status: String, starts: Bool, sandbox: Bool, newSandbox: Bool, 
         /**
-         * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+         * The kind of the new run it makes, whose mark it is drawn with.
+         */run: String?, 
+        /**
+         * Its icon: `sandbox`, `run` (its kind's mark), `laptop` (a Mac), or `desktop`.
          */glyph: String) {
         self.place = place
         self.title = title
@@ -18948,6 +19068,7 @@ public struct PlaceView {
         self.starts = starts
         self.sandbox = sandbox
         self.newSandbox = newSandbox
+        self.run = run
         self.glyph = glyph
     }
 }
@@ -18992,6 +19113,9 @@ extension PlaceView: Equatable, Hashable {
         if lhs.newSandbox != rhs.newSandbox {
             return false
         }
+        if lhs.run != rhs.run {
+            return false
+        }
         if lhs.glyph != rhs.glyph {
             return false
         }
@@ -19010,6 +19134,7 @@ extension PlaceView: Equatable, Hashable {
         hasher.combine(starts)
         hasher.combine(sandbox)
         hasher.combine(newSandbox)
+        hasher.combine(run)
         hasher.combine(glyph)
     }
 }
@@ -19034,6 +19159,7 @@ public struct FfiConverterTypePlaceView: FfiConverterRustBuffer {
                 starts: FfiConverterBool.read(from: &buf), 
                 sandbox: FfiConverterBool.read(from: &buf), 
                 newSandbox: FfiConverterBool.read(from: &buf), 
+                run: FfiConverterOptionString.read(from: &buf), 
                 glyph: FfiConverterString.read(from: &buf)
         )
     }
@@ -19050,6 +19176,7 @@ public struct FfiConverterTypePlaceView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.starts, into: &buf)
         FfiConverterBool.write(value.sandbox, into: &buf)
         FfiConverterBool.write(value.newSandbox, into: &buf)
+        FfiConverterOptionString.write(value.run, into: &buf)
         FfiConverterString.write(value.glyph, into: &buf)
     }
 }
@@ -24986,6 +25113,30 @@ fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitRange.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitRunName: FfiConverterRustBuffer {
+    typealias SwiftType = KitRunName?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitRunName.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitRunName.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

@@ -745,6 +745,390 @@
      "topic": "t7"
     }
    }
+  },
+  {
+   "description": "Its place is a new run, made first: each step, then the agent as anywhere.",
+   "expect": {
+    "first": {
+     "delivery": "accepted",
+     "receipt": "read"
+    },
+    "start": null,
+    "state": "running"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "create",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ]
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "enroll",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ]
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "linked",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ]
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 15,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000002000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 16,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000015000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "id": "701",
+     "outcome": "accepted",
+     "seq": 17,
+     "topic": "t7",
+     "type": "outcome"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "read",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 18,
+     "type": "message"
+    },
+    {
+     "seq": 19,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "state": "running",
+      "title": "Fix the failing test"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "run",
+   "now_ms": 1700000020000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  },
+  {
+   "description": "The run ends before its worker links: failed with Retry.",
+   "expect": {
+    "first": {
+     "receipt": "waiting"
+    },
+    "start": {
+     "phase": "failed",
+     "reason": "Starting github-login failed: The workflow vendetta.yml ended before its worker linked",
+     "retry": true,
+     "since_ms": 1700000004000
+    },
+    "state": "exited"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "create",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ]
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "enroll",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ]
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "failed",
+       "reason": "Starting github-login failed: The workflow vendetta.yml ended before its worker linked",
+       "retry": true,
+       "since_ms": 1700000004000
+      },
+      "state": "exited",
+      "title": "Claude"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "run_failed",
+   "now_ms": 1700000005000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
   }
  ],
  "views": [
@@ -863,6 +1247,138 @@
     "retry": false,
     "spinner": true,
     "title": "Starting the manager…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "create",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ]
+   },
+   "view": {
+    "detail": "Step 1 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the run…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "enroll",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ]
+   },
+   "view": {
+    "detail": "Step 2 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Waiting for its machine…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "linked",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ]
+   },
+   "view": {
+    "detail": "Step 3 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Preparing the project there…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "clone",
+    "steps": [
+     "clone"
+    ]
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Cloning the project…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "clone",
+    "steps": [
+     "clone"
+    ]
+   },
+   "view": {
+    "detail": "This is taking longer than usual.",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Cloning the project…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "create",
+    "steps": [
+     "config",
+     "image",
+     "clone",
+     "claude",
+     "create",
+     "restart",
+     "ready"
+    ]
+   },
+   "view": {
+    "detail": "Step 5 of 7",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Making the sandbox…",
     "tone": "quiet"
    }
   }

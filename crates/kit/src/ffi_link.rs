@@ -62,7 +62,7 @@ pub fn launch_session_view(project: &str) -> KitSessionView {
         places: project
             .places
             .iter()
-            .map(|place| launch::place_view(place, &project.name, project.chats))
+            .map(|place| launch::place_view(place, &project.name, project.chats, &project.runs))
             .collect(),
         offers_places: project.offers_places(),
         picks_place: project.picks_place(),

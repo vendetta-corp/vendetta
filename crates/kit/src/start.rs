@@ -25,6 +25,24 @@ pub struct KitStartView {
     pub queues: bool,
 }
 
+/// What the job making an agent's place first is doing (`Start::steps`), and
+/// how far it is where it has several steps: a run's, a clone's, a sandbox's.
+fn making(start: &Start) -> Option<(String, Option<String>)> {
+    let steps = &start.steps;
+    let step = start.step.as_deref()?;
+    let at = steps.iter().position(|known| known == step)?;
+    let run = steps.iter().any(|step| step == "enroll");
+    let title = match step {
+        "create" if run => "Starting the run…",
+        "enroll" => "Waiting for its machine…",
+        "linked" => "Preparing the project there…",
+        "clone" => "Cloning the project…",
+        _ => "Making the sandbox…",
+    };
+    let far = (steps.len() > 1).then(|| format!("Step {} of {}", at + 1, steps.len()));
+    Some((title.into(), far))
+}
+
 /// The start as both apps show it from `from_ms` on, each view until the next.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -59,13 +77,15 @@ pub fn start_view(start: &Start, now_ms: i64) -> KitStartView {
     let who = if start.manager { "manager" } else { "agent" };
     let slow = now_ms - start.since_ms >= SLOW_AFTER_MS;
     let (phase, title, detail, tone, spinner) = match start.phase {
-        StartPhase::Launching => (
-            "launching",
-            format!("Starting the {who}…"),
-            slow.then(|| "This is taking longer than usual.".to_owned()),
-            "quiet",
-            true,
-        ),
+        StartPhase::Launching => {
+            let slow = slow.then(|| "This is taking longer than usual.".to_owned());
+            let (title, detail) = match making(start) {
+                // How far it is says more than that it takes a while.
+                Some((title, far)) => (title, far.or(slow)),
+                None => (format!("Starting the {who}…"), slow),
+            };
+            ("launching", title, detail, "quiet", true)
+        }
         StartPhase::Waiting => (
             "waiting",
             format!("Waiting for the {who} to take input…"),

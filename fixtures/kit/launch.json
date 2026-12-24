@@ -200,6 +200,185 @@
     "starts": false,
     "note": "Can't start here: Its remote does not answer from there"
    }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "acme",
+    "clonable": true
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "title": "New Acme run",
+    "name": "New Acme run",
+    "host": null,
+    "sandbox_name": null,
+    "detail": "",
+    "note": "Starts a new Acme run first",
+    "status": "Made first",
+    "starts": true,
+    "sandbox": false,
+    "run": "acme",
+    "glyph": "run"
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": true,
+    "on": "desk"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "name": "New Acme run",
+    "host": null,
+    "detail": "From desk",
+    "run": "acme"
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "acme",
+    "clonable": false,
+    "reason": "me/shop has no workflow on its default branch"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "note": "Can't start here: me/shop has no workflow on its default branch",
+    "status": "me/shop has no workflow on its default branch",
+    "starts": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "acme",
+    "clonable": false
+   },
+   "project": "vendetta",
+   "view": {
+    "name": "New acme run",
+    "status": "None can be made now",
+    "starts": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": false,
+    "on": "desk",
+    "refused": "worker_unreachable"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "note": "desk is unreachable",
+    "starts": false
+   }
+  },
+  {
+   "place": {
+    "place": "acme-login",
+    "kind": "host",
+    "os": "linux",
+    "tags": [],
+    "clonable": false,
+    "checkout": "/home/runner/work/vendetta"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "name": "acme-login",
+    "host": "acme-login",
+    "run": null,
+    "glyph": "desktop",
+    "starts": true
+   }
+  }
+ ],
+ "run_names": [
+  {
+   "place": "acme",
+   "typed": "",
+   "becomes": "acme",
+   "problem": null
+  },
+  {
+   "place": "acme",
+   "typed": "  ",
+   "becomes": "acme",
+   "problem": null
+  },
+  {
+   "place": "acme",
+   "typed": " login ",
+   "becomes": "acme-login",
+   "problem": null
+  },
+  {
+   "place": "desk/acme",
+   "typed": "login-2",
+   "becomes": "desk/acme-login-2",
+   "problem": null
+  },
+  {
+   "place": "acme",
+   "typed": "Fix login",
+   "becomes": null,
+   "problem": "A run's name has only a-z, 0-9 and -."
+  },
+  {
+   "place": "acme",
+   "typed": "вход",
+   "becomes": null,
+   "problem": "A run's name has only a-z, 0-9 and -."
+  },
+  {
+   "place": "acme",
+   "typed": "login-",
+   "becomes": null,
+   "problem": "A run's name cannot end with -."
   }
  ],
  "args": [

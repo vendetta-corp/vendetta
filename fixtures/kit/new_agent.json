@@ -1439,6 +1439,365 @@
      "source": "own"
     }
    }
+  },
+  {
+   "name": "a new run, named after its agent: no login of this computer goes there",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "host",
+     "runs": [
+      {
+       "kind": "acme",
+       "name": "Acme run"
+      }
+     ],
+     "places": [
+      {
+       "place": "host",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme-login",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/runner/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme",
+       "kind": "run",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      }
+     ]
+    },
+    "place": "acme",
+    "provider": "claude",
+    "picked_for": "claude",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    }
+   },
+   "form": {
+    "said": "New Acme run",
+    "sandbox": false,
+    "logins": null,
+    "run": {
+     "label": "Run name",
+     "placeholder": "Named after the agent",
+     "problem": null
+    },
+    "note": "Starts a new Acme run first",
+    "models": [
+     0
+    ],
+    "refused": null
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "acme",
+    "provider": "claude"
+   }
+  },
+  {
+   "name": "a new run by the name typed",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "host",
+     "runs": [
+      {
+       "kind": "acme",
+       "name": "Acme run"
+      }
+     ],
+     "places": [
+      {
+       "place": "host",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme-login",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/runner/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme",
+       "kind": "run",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      }
+     ]
+    },
+    "place": "acme",
+    "provider": "claude",
+    "picked_for": "claude",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "run_name": "fix-2 "
+   },
+   "form": {
+    "said": "New Acme run",
+    "run_problem": null,
+    "refused": null
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "acme-fix-2",
+    "provider": "claude"
+   }
+  },
+  {
+   "name": "a name no run can have starts nothing, saying why",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "host",
+     "runs": [
+      {
+       "kind": "acme",
+       "name": "Acme run"
+      }
+     ],
+     "places": [
+      {
+       "place": "host",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme-login",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/runner/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme",
+       "kind": "run",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      }
+     ]
+    },
+    "place": "acme",
+    "provider": "claude",
+    "picked_for": "claude",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "run_name": "Fix login"
+   },
+   "form": {
+    "run_problem": "A run's name has only a-z, 0-9 and -.",
+    "refused": "A run's name has only a-z, 0-9 and -.",
+    "note": "Starts a new Acme run first"
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "acme-Fix login",
+    "provider": "claude"
+   }
+  },
+  {
+   "name": "a new run that cannot start asks for no name",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "host",
+     "runs": [
+      {
+       "kind": "acme",
+       "name": "Acme run"
+      }
+     ],
+     "places": [
+      {
+       "place": "host",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme-login",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/runner/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme",
+       "kind": "run",
+       "os": "",
+       "tags": [],
+       "clonable": false,
+       "reason": "me/shop has no workflow"
+      }
+     ]
+    },
+    "place": "acme",
+    "provider": "claude",
+    "picked_for": "claude",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "run_name": "Fix login"
+   },
+   "form": {
+    "run": null,
+    "refused": "Can't start here: me/shop has no workflow",
+    "note": "Can't start here: me/shop has no workflow"
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "acme-Fix login",
+    "provider": "claude"
+   }
+  },
+  {
+   "name": "a run going is a host whose worker takes its own login",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "host",
+     "runs": [
+      {
+       "kind": "acme",
+       "name": "Acme run"
+      }
+     ],
+     "places": [
+      {
+       "place": "host",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme-login",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/runner/shop",
+       "clonable": false
+      },
+      {
+       "place": "acme",
+       "kind": "run",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      }
+     ]
+    },
+    "place": "acme-login",
+    "provider": "claude",
+    "picked_for": "claude",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "run_name": "left",
+    "run_workers": [
+     "acme-login"
+    ]
+   },
+   "form": {
+    "said": "acme-login",
+    "run": null,
+    "logins": null,
+    "refused": null
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "acme-login",
+    "provider": "claude"
+   }
+  },
+  {
+   "name": "a new run picked, its kind gone since",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "host",
+     "runs": [
+      {
+       "kind": "acme",
+       "name": "Acme run"
+      }
+     ],
+     "places": [
+      {
+       "place": "host",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "place": "acme",
+    "seen": {
+     "place": "acme",
+     "kind": "run",
+     "os": "",
+     "tags": [],
+     "clonable": true
+    }
+   },
+   "form": {
+    "lost": "place_unknown",
+    "run": null,
+    "note": "New Acme run is no longer listed",
+    "refused": "New Acme run is no longer listed"
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "acme"
+   }
   }
  ],
  "rows": [
