@@ -1,7 +1,7 @@
 ---
 title: "Projects"
 description: "A project is a repository."
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -58,7 +58,7 @@ its tags.
 - Another worker's place is its name, such as `studio`, and its sandboxes are
   `studio/NAME`.
 - A run is a machine a [plugin](/building/plugin-reference/#runs) starts for the agents on it, gone with
-  the last of them. `--place KIND` makes a new one, named after the agent; `--place KIND-NAME`
+  the last of them: `github` is [a GitHub Actions runner](/running/hosts/#github-actions). `--place KIND` makes a new one, named after the agent; `--place KIND-NAME`
   is the one of that name, made if there is none.
 
 Every project has a **default place**: this host, or a sandbox project's sandbox.

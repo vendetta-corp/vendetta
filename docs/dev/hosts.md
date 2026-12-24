@@ -20,6 +20,15 @@ Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandbo
 - Seeded config: `[plugins.terminal-tmux]`, `[claude] login = "coordinator"`, its tags, and `[sandboxes] runtime` `podman` on a `vm`, `none` on a `microvm`.
 - passt args: `vendetta_vm::net` only; `--no-map-gw`, and `--map-host-loopback` only with `host_loopback` (from `[coordinator] url`). Full VMs run their own passt unit (libvirt's can't drop the mapping).
 
+## GitHub Actions
+
+- `plugins/provision-github` calls GitHub through `gh` alone, what it sends on stdin. A run not in GitHub's list may be too new for it: only one listed `completed` ended.
+- `integrations/github-action` is what runs on the machine, and a public log its output: it prints states, never what a program it ran said once it knows the coordinator. `install.sh` starts the worker; the action stops it until it joined.
+- The first agent's exit code is tmux's, by `remain-on-exit` on its pane: the harness has no wrapper.
+- GitHub writes a job's event file anew for each step: a live test changes what the action reads through a `jq` on `PATH`.
+
 ## Tests
+
+`tests/github_action.py` runs the action's script here. On real runners: `test/` in vendetta-corp/actions-sandbox, whose logs are public.
 
 `tests/vms_host.py --kind vm|microvm` (`exclusive = "kvm"`) copies the parent's local sandbox image in by `podman save`/`load` (it matches no registry), holds libvirt's session open from the real folders so the worker starts none in the test's, and fails on any process left with the test's folders.

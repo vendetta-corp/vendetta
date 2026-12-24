@@ -41,12 +41,97 @@ of its own or publishing [releases](coordinator.md#update-every-host). It takes 
 devices from the coordinator, nor gives it any: pair a phone with the coordinator, since one
 paired only with the host's own app gets no pushes while the host is linked.
 
-A plugin can add kinds that are not VMs: runs, machines a service starts for an agent. Start an
+A plugin can add kinds that are not VMs: runs, machines a service starts for an agent, such as
+[GitHub's runners](#github-actions). Start an
 agent [on one](projects.md) and it is made with it; it leaves when it ends, and is removed once its
 worker has been gone for 10 minutes. It takes Claude from the coordinator, git from its own service,
 and is not started, stopped, or updated. `vendetta host list` shows the runs made here, and
 `vendetta host destroy` ends one. Once its plugin is not installed any more, that only removes it from
 your fleet, and it may go on at its service.
+
+## GitHub Actions
+
+An agent can run on a GitHub Actions runner: 4 cores and 16 GB, free for public repositories.
+
+```sh
+vendetta agent create --place github --project shop --prompt "Find why the arm build is slow"
+vendetta agent create --place github-login --project shop --prompt "Fix the login test"
+```
+
+`github` starts a new runner, named after its agent. `github-login` is the runner of that name,
+started if there is none: agents that share a name share the runner. A runner ends 10 seconds after
+its last agent does, and its job shows how the first one ended.
+
+The worker that starts them needs `vendetta plugin install sandboxes`, GitHub's
+[`gh`](https://cli.github.com) logged in with write access to the repository, and a
+[coordinator](coordinator.md) with a [Claude login](coordinator.md#claude-and-git-from-the-coordinator),
+at a `[coordinator] url` on your tailnet. Each repository then needs these:
+
+**The workflow**, on the default branch. Your project's own setup goes where the comment is, and
+VERSION is the release of Vendetta you run (`vendetta --version`), written `v1.2.3`:
+
+```yaml
+# .github/workflows/vendetta.yml
+name: Vendetta agent
+run-name: ${{ inputs.name }}
+on:
+  workflow_dispatch:
+    inputs: { name: {}, run: {} }             # Vendetta fills these in
+permissions:
+  contents: read
+  id-token: write                             # for Tailscale
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { token: "${{ secrets.VENDETTA_GH_TOKEN }}" }
+      # the project's own setup: toolchains, caches
+      - uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:vendetta-run
+      - uses: vendetta-corp/vendetta/integrations/github-action@VERSION
+        env: { GH_TOKEN: "${{ secrets.VENDETTA_GH_TOKEN }}" }
+```
+
+**Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
+coordinator's port and nothing else. A rule that lets everything reach everything covers the tag too:
+narrow that one first.
+
+```json
+"tagOwners": { "tag:vendetta-run": ["autogroup:admin"] },
+"grants": [
+  { "src": ["tag:vendetta-run"], "dst": ["COORDINATOR"], "ip": ["tcp:443"] }
+]
+```
+
+`COORDINATOR` is its Tailscale address, and the port the one in your `[coordinator] url`. Then add an
+OpenID Connect credential under **Trust credentials**: issuer GitHub, the scope `auth_keys` (write),
+the tag `tag:vendetta-run`, and as its subject the one branch that may use it,
+`repo:OWNER/NAME:ref:refs/heads/main`. A repository made after 15 July 2026 has its IDs in there:
+`repo:OWNER@OWNER_ID/NAME@REPO_ID:ref:refs/heads/main`. Save its client ID and audience, which are no
+secrets, as the repository's variables `TS_CLIENT_ID` and `TS_AUDIENCE`.
+
+**The token** agents push with: a [fine-grained one](https://github.com/settings/personal-access-tokens/new)
+for this repository alone, with **Contents** and **Pull requests** set to read and write. Save it as
+the repository's secret `VENDETTA_GH_TOKEN`. Pushes made with it start your other workflows.
+
+What to know before you use it:
+
+- **Everything on the runner can use that token and your coordinator**: the agent, which asks for no
+  permission there, the project's code, its dependencies, and the actions in the workflow. While the
+  run lasts, that includes your model logins through the coordinator, though never the logins
+  themselves.
+- Whoever can push to the repository can write a workflow that reads its secrets.
+- **A public repository's logs are public.** Vendetta's action prints how the run is going, never
+  prompts or replies, and hides the coordinator's address. The run's name shows.
+- An idle agent keeps its runner until you stop it, or for the 6 hours GitHub gives a job. Private
+  repositories pay by the minute. GitHub's terms want its runners used for the repository they run in.
+- What was not pushed goes with the runner.
+
+`vendetta agent options` says why a repository cannot start one.
 
 ## Manage them
 

@@ -4,7 +4,8 @@ GitHub #861. Pick GitHub Actions as a new agent's place and it runs on a GitHub 
 your own machine: 4 cores and 16 GB, free for public repositories. In everything else it is an agent
 like any other. The job lives as long as it has agents.
 
-Status: the owner's answers of 2026-12-24, simplified the same day. Not built.
+Status: the owner's answers of 2026-12-24, simplified the same day. The core, the plugin and the action
+are built; the clients follow.
 
 ## What the owner sees
 
@@ -54,7 +55,7 @@ jobs:
       - uses: actions/checkout@v5
         with: { token: "${{ secrets.VENDETTA_GH_TOKEN }}" }
       # the project's own setup: toolchains, caches
-      - uses: tailscale/github-action@VERSION
+      - uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ vars.TS_CLIENT_ID }}
           audience: ${{ vars.TS_AUDIENCE }}
@@ -137,7 +138,12 @@ secret, 2026-12-24:
 | Cancelling the run | interrupts the waiting step; the cleanup step still runs; 16 s in all |
 | The machine | 4 cores, 15 GB, 86 GB of disk free |
 
-Still to check: Tailscale from a runner to the coordinator, and an agent on the coordinator's login.
+The plugin and the action, 2026-12-25, the coordinator still on the runner: a run made, listed, and
+cancelled in 20 s; installed in 9 to 16 s; the job passes on 0 and 143 and fails on 137; the
+coordinator forgets it each time.
+
+Still to check: Tailscale from a runner to the coordinator, an agent on the coordinator's login, and a
+release that knows runs. With no working login at all, Claude loads no Mod and its agent reads unknown.
 
 ## Know before using it
 
