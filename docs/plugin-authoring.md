@@ -724,5 +724,26 @@ loopback at `169.254.86.1`; otherwise, as for every sandbox, nowhere. Each call 
 `settings`. A host's image is otherwise handled through the same program's sandbox calls
 (`image`, `image_tag`, `pull_command`, `image_remove`): only its build differs.
 
+### Runs
+
+A kind can instead make runs: machines a service starts, with no image, disks, or sizes, each
+gone with the last of its agents. A project's agent starts on one from its places, `KIND` for a
+new one and `KIND-NAME` for the one of that name. The kind is NAME, `a-z 0-9`. Such a provisioner
+answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supported` to the rest.
+
+| Method | Answer |
+|---|---|
+| `describe` | `{kinds, support, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
+| `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
+| `hosts` | `{NAME: {status}}`: a run is in it from its `create` on; one that ended is `stopped` or left out. |
+| `create` `{spec}` | `null` once the run is asked for. `spec` is `name`, `repository` (its clone URL, no login in it), `config`, and `enroll`, whose `code` lives 10 minutes. An error never repeats the code. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
+| `destroy` `{name}` | `null`: the run ended, also when it had already. |
+
+The run's machine writes `config`, clones `repository`, and joins with `vendetta coordinator join`.
+Its agents start in that clone once its worker knows it: open a terminal session in it before
+joining. The machine leaves the coordinator (`vendetta coordinator leave`) when it ends. One whose
+worker has been unlinked for 10 minutes is taken for dead: it is removed from the coordinator and
+`destroy`ed.
+
 Rust provisioners implement `Provisioner::host` beside `call`; [crates/provision](../crates/provision/src/host.rs)
 holds the wire types.

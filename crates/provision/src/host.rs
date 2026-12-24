@@ -1,5 +1,6 @@
-//! Host provisioners: what makes a whole host, a VM with a worker on it that
-//! joins the owner's coordinator (docs/plugins.md, "Writing a host
+//! Host provisioners: what makes a whole host, a VM or a run (a machine of a
+//! service's, with no image, disks, or sizes of ours) with a worker on it that
+//! joins the owner's coordinator (docs/plugin-authoring.md, "Writing a host
 //! provisioner"; Forgejo #61, #62). The same program as a sandbox provisioner
 //! answers these as `vendetta-provision-NAME host REQUEST`, framed as a sandbox
 //! call: one request, one answer, bounded by its deadline, nothing retried.
@@ -21,7 +22,7 @@ pub const HOST_LOOPBACK: Ipv4Addr = Ipv4Addr::new(169, 254, 86, 1);
 /// What `create` hands the new host's worker to join the coordinator. The
 /// code is single use and short-lived; it goes on the host's seed disk
 /// (0600), never an argv, an environment, or a log.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Enroll {
     /// The coordinator's public URL, as `vendetta coordinator join` takes it.
@@ -44,19 +45,28 @@ impl std::fmt::Debug for Enroll {
     }
 }
 
-/// A host to make: its VM's sizes and image, and how its worker enrolls.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A host to make: its VM's sizes and image, or a run's repository, and how
+/// its worker enrolls.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostSpec {
     /// The VM's name and hostname, `a-z 0-9 -`.
     pub name: String,
-    /// The container image the host's disk is made from (the `host` target).
+    /// The container image the host's disk is made from (the `host` target);
+    /// it and the sizes are left out for a run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub image: String,
+    #[serde(default, skip_serializing_if = "none")]
     pub cpus: u32,
     /// RAM, as `[vms] memory` writes it (`"4g"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub memory: String,
     /// The OS disk's most, thin (`"40G"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub disk: String,
+    /// The repository a run is of: its project's clone URL, no login in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     /// The worker's config, written as `~/.config/vendetta/config.toml`
     /// inside before its first start: `[claude] login = "coordinator"` and,
     /// for a micro VM host, `[sandboxes] runtime = "none"`.
@@ -67,6 +77,10 @@ pub struct HostSpec {
     /// this host's loopback is reachable from it.
     #[serde(default)]
     pub host_loopback: bool,
+}
+
+fn none(count: &u32) -> bool {
+    *count == 0
 }
 
 /// A host provisioner's calls.
@@ -80,6 +94,11 @@ pub struct HostSpec {
 pub enum HostRequest {
     /// What it can make here: [`HostDescription`].
     Describe,
+    /// A run kind's: which of `repositories` (clone URLs, no login in them)
+    /// it can make a run of: [`Runnable`].
+    Check {
+        repositories: Vec<String>,
+    },
     /// Every host it made: `{NAME: HostInfo}`.
     Hosts,
     /// Makes the disks and the seed and starts the VM; `null`.
@@ -129,6 +148,7 @@ impl HostRequest {
     pub fn method(&self) -> &'static str {
         match self {
             Self::Describe => "describe",
+            Self::Check { .. } => "check",
             Self::Hosts => "hosts",
             Self::Create { .. } => "create",
             Self::Start { .. } => "start",
@@ -173,27 +193,59 @@ pub struct Budget {
 pub struct HostDescription {
     /// `vm`, `microvm`: one per provisioner today.
     pub kinds: Vec<String>,
-    /// Whether it can run VMs here, and why not.
+    /// Whether it can make them here, and why not.
     pub support: crate::VmSupport,
-    /// This host's CPUs and RAM in bytes, the most one host may take.
+    /// Set by a kind whose hosts are runs: how people read one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunShown>,
+    /// This host's CPUs and RAM in bytes, the most one host may take; these
+    /// and the budget are a VM kind's.
+    #[serde(default)]
     pub max_cpus: u32,
+    #[serde(default)]
     pub max_memory: u64,
+    #[serde(default)]
     pub budget: Budget,
 }
+
+/// A run as people read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunShown {
+    /// "Acme run": apps write "New Acme run" with it.
+    pub name: String,
+    /// Its mark in a terminal: one Nerd Font glyph.
+    pub glyph: String,
+    /// Its mark elsewhere: a static square SVG in one colour, which apps
+    /// tint as the text beside it.
+    pub svg: String,
+}
+
+/// `check`'s answer, by repository as asked: whether a run of it can start,
+/// and why not. One it makes no runs of at all, such as another service's, is
+/// left out.
+pub type Runnable = BTreeMap<String, crate::VmSupport>;
 
 /// A host it made, as `hosts` lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostInfo {
+    /// A run that ended is `stopped`, or left out.
     pub status: Status,
+    /// This and the rest are a VM's.
+    #[serde(default)]
     pub cpus: u32,
     /// RAM in bytes.
+    #[serde(default)]
     pub memory: u64,
     /// The OS disk's most, and what its disks hold now, in bytes.
+    #[serde(default)]
     pub disk: u64,
+    #[serde(default)]
     pub disk_used: u64,
     /// The image id its OS disk was made from.
+    #[serde(default)]
     pub image: String,
     /// Its worker joined: the seed's enrollment ran and was removed.
+    #[serde(default)]
     pub enrolled: bool,
 }
 

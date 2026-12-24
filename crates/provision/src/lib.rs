@@ -56,8 +56,10 @@ pub fn install(name: &str, provisioner: std::sync::Arc<dyn InProcess>) {
 
 /// A provisioner's program for runtime `name`.
 pub fn program_name(name: &str) -> String {
-    format!("vendetta-provision-{name}")
+    format!("{PROGRAM_PREFIX}{name}")
 }
+
+const PROGRAM_PREFIX: &str = "vendetta-provision-";
 
 /// What a container is doing, normalized across provisioners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -983,6 +985,28 @@ fn executable(path: &Path) -> bool {
 }
 
 /// `program` on `PATH`.
+/// The names of the provisioners installed in `beside` and on `PATH`, sorted.
+pub fn installed(beside: Option<&Path>) -> Vec<String> {
+    let path = vendetta_instance::var_os("PATH").unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut names: std::collections::BTreeSet<String> = beside
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let file = entry.file_name();
+            let name = file.to_str()?.strip_prefix(PROGRAM_PREFIX)?;
+            executable(&entry.path()).then(|| name.to_owned())
+        })
+        .collect();
+    #[cfg(feature = "test-hooks")]
+    names.extend(IN_PROCESS.lock().unwrap().keys().cloned());
+    names.into_iter().collect()
+}
+
 pub fn find_on_path(program: &str) -> Option<PathBuf> {
     let path: OsString = vendetta_instance::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -1061,6 +1085,7 @@ mod tests {
             cpus: 1,
             memory: "1g".into(),
             disk: "4G".into(),
+            repository: None,
             config: String::new(),
             enroll: host::Enroll {
                 url: "http://c".into(),
