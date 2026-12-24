@@ -2,7 +2,7 @@
 
 GitHub #861. Pick GitHub Actions as a new agent's place and it runs on a GitHub runner instead of
 your own machine: 4 cores and 16 GB, free for public repositories. In everything else it is an agent
-like any other. The job lives as long as the agent does.
+like any other. The job lives as long as it has agents.
 
 Status: the owner's answers of 2026-12-24, simplified the same day. Not built.
 
@@ -15,6 +15,10 @@ vendetta agent create --place github --project shop --prompt "Find why the arm b
 **GitHub Actions** is among the project's places in New agent, for you and for managers. The runner
 is made first, as a project's sandbox is, and the agent starts once it links. Reading, prompting and
 stopping it work as now.
+
+`--place github` makes a new run. A run is a worker with a name, such as `shop-login`, and so a place
+of its own: `--place shop-login` starts another agent on it, and an agent on it starts its own there.
+One run per feature can hold a manager and its team, each member in its own worktree.
 
 The project holds one workflow on its default branch:
 
@@ -53,11 +57,11 @@ jobs:
    the runner runs `vendetta coordinator join`. The code goes as a workflow input. The action reads it
    from the event file and masks it before anything prints it.
 3. **The action** installs tmux, the harness and Vendetta's release, joins, and waits. It sets
-   `remain-on-exit` on the agent's pane, so tmux keeps the exit code (`pane_dead_status`) for it to
-   read. A wrapper around the harness does not work: Vendetta takes the wrapper for the agent.
-4. **The end:** when no agent has run for 10 seconds, the worker leaves and the job ends. Exit code 0
-   passes, and so does 143, which is what stopping an agent from Vendetta gives. Anything else fails.
-   With no agent in the first 5 minutes the job fails.
+   `remain-on-exit` on the first agent's pane, so tmux keeps the exit code (`pane_dead_status`) for it
+   to read. A wrapper around the harness does not work: Vendetta takes the wrapper for the agent.
+4. **The end:** when no agent has run for 10 seconds, the worker leaves and the job ends. The first
+   agent's exit code decides: 0 passes, and so does 143, which is what stopping an agent from Vendetta
+   gives. Anything else fails. With no agent in the first 5 minutes the job fails.
 5. **A runner that died** never leaves. The worker that made it removes it once it has been unlinked
    for 10 minutes, as `host destroy` does; an unlinked worker would hold up every rollout.
 
@@ -68,7 +72,8 @@ not offered to a run, since it reaches every repository of its login.
 Claude, Codex and Antigravity go through the coordinator's proxies, so no login is on the runner.
 Agents run without permission prompts, as in a sandbox.
 
-A run's agents can be reached by the rest of the fleet, and reach none of it.
+A run's agents can be reached by the rest of the fleet, and reach none of it. They do reach each other:
+teams are kept on the coordinator, so it takes a run's changes to teams made only of its own agents.
 
 ## Left out on purpose
 
