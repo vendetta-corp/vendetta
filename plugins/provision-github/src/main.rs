@@ -13,7 +13,7 @@ mod tests;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use gh::Gh;
-use kept::{Kept, Run};
+use kept::{JOB_LONGEST, Kept, Run};
 use repository::Repository;
 use serde_json::{Value, json};
 use std::{
@@ -218,12 +218,17 @@ impl GitHub {
         })
     }
 
-    /// Whether `run`, at `api`, ended or was deleted.
+    /// Whether `run`, at `api`, ended or was deleted. One whose repository
+    /// does not show either is over once no job of it can still go on.
     fn is_over(&self, run: &Run, api: &str, until: Instant) -> Result<bool> {
         let answer = self.gh.get(api, until)?;
         if answer.status == 404 {
             // Also what a login that lost the repository is told.
-            self.gh.get(&run.repository.api(), until)?.ok()?;
+            let repository = self.gh.get(&run.repository.api(), until)?;
+            let age = chrono::Utc::now().timestamp() - run.created;
+            if repository.status != 404 || age <= JOB_LONGEST {
+                repository.ok()?;
+            }
             return Ok(true);
         }
         Ok(answer.ok()?["status"] == "completed")

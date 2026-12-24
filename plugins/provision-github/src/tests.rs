@@ -328,6 +328,31 @@ fn a_run_deleted_at_github_is_over_unless_its_repository_is_gone_too() {
 }
 
 #[test]
+fn a_run_whose_repository_is_gone_is_over_once_no_job_can_go_on() {
+    let stand = Stand::new();
+    stand.started(41);
+    stand.create("github-a").unwrap();
+    let started = |ago: i64| {
+        let created = chrono::Utc::now().timestamp() - ago;
+        let change = |runs: &mut kept::Runs| runs.get_mut("github-a").unwrap().created = created;
+        stand.github.kept.update(change).unwrap();
+    };
+    let destroy = || stand.call("destroy", json!({"name": "github-a"}));
+    let repository = format!("GET {API}");
+    let gone = || stand.answers(&repository, 404, json!({"message": "Not Found"}));
+    gone();
+    started(JOB_LONGEST - 60);
+    destroy().unwrap_err();
+    started(JOB_LONGEST + 60);
+    stand.answers(&repository, 502, json!({}));
+    destroy().unwrap_err();
+    assert!(stand.github.kept.read().unwrap().contains_key("github-a"));
+    gone();
+    destroy().unwrap();
+    assert!(stand.github.kept.read().unwrap().is_empty());
+}
+
+#[test]
 fn a_renamed_repository_is_called_by_its_new_name() {
     let stand = Stand::new();
     let about = json!({"default_branch": "trunk", "full_name": "acme/store"});

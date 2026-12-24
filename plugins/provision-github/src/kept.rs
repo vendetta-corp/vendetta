@@ -15,6 +15,10 @@ use std::{
 /// GitHub ends every run by then: 35 days.
 const LONGEST: i64 = 35 * 24 * 60 * 60;
 
+/// No job goes on so long after its run was started: GitHub ends one that got no runner after 24
+/// hours, and a running one after 6 hours on its own runners, 5 days on a self-hosted one.
+pub const JOB_LONGEST: i64 = 6 * 24 * 60 * 60;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub repository: Repository,

@@ -149,14 +149,8 @@ What to know before you use it:
 
 `vendetta agent options` says why a repository cannot start one.
 
-`vendetta host destroy` cannot end a run whose repository is gone, or that `gh`'s login no longer
-sees. This takes it off your fleet; a run still going goes on at GitHub:
-
-```sh
-vendetta plugin remove sandboxes
-vendetta host destroy github-login
-vendetta plugin install sandboxes
-```
+A run whose repository is gone, or hidden from `gh`'s login, is cleared by itself six days after it
+started, when GitHub has ended any job of it.
 
 ## Manage them
 
