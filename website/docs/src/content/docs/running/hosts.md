@@ -52,7 +52,8 @@ A plugin can add kinds that are not VMs: runs, machines a service starts for an 
 agent [on one](/using/projects/) and it is made with it; it leaves when it ends, and is removed once its
 worker has been gone for 10 minutes. It takes Claude from the coordinator, git from its own service,
 and is not started, stopped, or updated. `vendetta host list` shows the runs made here, and
-`vendetta host destroy` ends one.
+`vendetta host destroy` ends one. Once its plugin is not installed any more, that only removes it from
+your fleet, and it may go on at its service.
 
 ## Manage them
 

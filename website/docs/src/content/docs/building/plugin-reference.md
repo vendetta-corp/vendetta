@@ -701,9 +701,9 @@ list sent as an empty file of its name, which both runtimes' `load` take from th
 
 A host provisioner makes whole hosts: a VM with a worker on it that joins your
 [coordinator](/running/coordinator/). It is the same program as a sandbox provisioner, answering
-`vendetta-provision-NAME host REQUEST` with the same framing (one JSON request as the
-argument, one answer on stdout, `deadline_ms`, nothing retried). A provisioner that makes
-no hosts answers `{"error":"not_supported: …"}`.
+`vendetta-provision-NAME host -`: one JSON request on stdin, which holds a new host's code, and
+otherwise the same framing (one answer on stdout, `deadline_ms`, nothing retried). A provisioner
+that makes no hosts answers `{"error":"not_supported: …"}`.
 
 ```json
 {"method":"stop","params":{"name":"lab"},"deadline_ms":30000}
@@ -741,9 +741,9 @@ answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supporte
 | Method | Answer |
 |---|---|
 | `describe` | `{kinds, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
-| `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people, on one line of at most 300 characters. Asked every 10 minutes while the project is listed, and at each launch. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
-| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. |
-| `create` `{spec}` | `null` once the run is asked for. `spec` is `name`, `repository` (its clone URL, no login in it), `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
+| `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people, on one line of at most 300 characters. Asked every 10 minutes while the project is listed, and at each launch. It answers for each URL by itself: one whose service is away or not logged in is `available: false` with that `reason`, never an error, which would stand for them all. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
+| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. Asked every 10 seconds for each run being made, until its worker links. One answer covers every run, so it should cost one request at the service, however many there are. |
+| `create` `{spec}` | `null` once the run is asked for. `spec` is `name`, `repository` (its clone URL, no login in it), `version`?, `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. After an error the code is ended and `destroy` called, so a run it started all the same is ended too. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
 | `destroy` `{name}` | `null` once the run ended and no machine of it can join any more, one still queued included; also when it had already ended, or was never started. An error is tried again each minute. |
 
 `hosts` and `destroy` name a run by its NAME alone, and two workers may pick one name for theirs at
@@ -755,17 +755,34 @@ What the program writes to stderr goes to the worker's log, and its error to peo
 holds `enroll`'s `code`, nor does the command line of anything it runs, which every user of the
 machine can read: hand the code on by stdin or a file only its user reads.
 
-The run's machine writes `config`, clones `repository`, and joins with `vendetta coordinator join`.
-Its agents start in that clone once its worker knows it: open a terminal session in it before
-joining. It ends in this order, so that no agent starts on a machine about to go:
+Hand the machine everything it needs as one value, the `spec` as JSON: what a project keeps for its
+runs then never changes when the `spec` grows. The machine hides the code and that whole value from
+its log before anything prints there.
 
-1. Its last agent has exited, and none started for a minute.
-2. `vendetta coordinator leave`, tried again for a while when the coordinator does not answer: from
-   then on it is no place to start an agent.
-3. It stops its worker, and the machine ends.
+The machine installs Vendetta `version`, the release of the worker that asks (`v1.2.3`, as
+`install.sh --release` takes it). A worker that is no release's build sends none: the machine then
+installs the version its own setup names.
 
-One whose worker has been unlinked for 10 minutes is taken for dead: it is `destroy`ed and removed
-from the coordinator.
+It writes `config`, clones `repository`, and opens a terminal session in that clone, by which its
+worker knows where agents start. Then it joins, the code on stdin:
+
+```sh
+vendetta coordinator join URL - --name WORKER_NAME
+```
+
+A refused join is final: the code expired, was used, or was ended with its run. Never try it again;
+end the machine.
+
+The machine ends once it has had no agent for 10 seconds, or none at all in the first 5 minutes after
+it joined. In this order, so that nothing starts on a machine about to go:
+
+1. Stop its worker.
+2. `vendetta coordinator leave`, once: it needs no worker, and forgets the coordinator even when that
+   does not answer.
+3. End the machine.
+
+The worker that made it looks after a leave that did not get through, and a machine that died: a run
+whose worker has been unlinked for 10 minutes is `destroy`ed and removed from the coordinator.
 
 Rust provisioners implement `Provisioner::host` beside `call`; crates/provision (`crates/provision/src/host.rs`)
 holds the wire types.
