@@ -984,7 +984,6 @@ fn executable(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
-/// `program` on `PATH`.
 /// The names of the provisioners installed in `beside` and on `PATH`, sorted.
 pub fn installed(beside: Option<&Path>) -> Vec<String> {
     let path = vendetta_instance::var_os("PATH").unwrap_or_default();
@@ -1007,6 +1006,7 @@ pub fn installed(beside: Option<&Path>) -> Vec<String> {
     names.into_iter().collect()
 }
 
+/// `program` on `PATH`.
 pub fn find_on_path(program: &str) -> Option<PathBuf> {
     let path: OsString = vendetta_instance::var_os("PATH")?;
     std::env::split_paths(&path)

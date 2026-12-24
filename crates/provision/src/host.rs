@@ -193,7 +193,9 @@ pub struct Budget {
 pub struct HostDescription {
     /// `vm`, `microvm`: one per provisioner today.
     pub kinds: Vec<String>,
-    /// Whether it can make them here, and why not.
+    /// Whether it can make them here, and why not; a run kind's `check` says
+    /// that instead.
+    #[serde(default)]
     pub support: crate::VmSupport,
     /// Set by a kind whose hosts are runs: how people read one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

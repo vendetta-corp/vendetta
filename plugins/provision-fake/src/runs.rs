@@ -29,7 +29,6 @@ fn answer(fake: &Fake, request: HostRequest, off: &str) -> Result<Value> {
     Ok(match request {
         HostRequest::Describe => json!({
             "kinds": ["fake"],
-            "support": {"available": true},
             "run": {"name": "Fake run", "glyph": "\u{f013}", "svg": SVG},
         }),
         HostRequest::Check { repositories } => repositories
