@@ -244,7 +244,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         placeViews.first { $0.place == place.place }
             ?? PlaceView(
                 place: place.place, title: place.place, name: place.place, host: nil, sandboxName: nil,
-                detail: "", note: "", status: "", starts: false, sandbox: place.kind == .sandbox, newSandbox: false, glyph: "desktop")
+                detail: "", note: "", status: "", starts: false, sandbox: place.kind == .sandbox, newSandbox: false, run: nil, glyph: "desktop")
     }
 
     public init(choice: WireProjectChoice) {
