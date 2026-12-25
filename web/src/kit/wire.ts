@@ -263,6 +263,8 @@ export interface SecretRequester {
 	project?: string;
 	/** The container sandbox the agent runs in. */
 	sandbox?: string;
+	/** The worker the agent runs on, another than the one that shows this card. */
+	worker?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
 }
