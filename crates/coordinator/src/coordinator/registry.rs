@@ -511,6 +511,13 @@ impl Registry {
             .any(|record| record.id == id && record.provisioned_by.is_some())
     }
 
+    /// Enrolled worker `id`'s name.
+    pub fn name(&self, id: &str) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let record = records.iter().find(|record| record.id == id)?;
+        Some(record.name.clone())
+    }
+
     /// Whether worker `id` is enrolled directly as one of the owner's workers
     /// (not provisioned on another host).
     pub fn is_owner_worker(&self, id: &str) -> bool {

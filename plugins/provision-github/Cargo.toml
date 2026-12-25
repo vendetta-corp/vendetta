@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-provision-github"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Agents on GitHub Actions runners: a project's workflow started, listed, and cancelled through gh"
 license = "AGPL-3.0-only"

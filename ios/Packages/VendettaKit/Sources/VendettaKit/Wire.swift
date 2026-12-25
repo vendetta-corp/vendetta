@@ -3337,7 +3337,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case hostBusy = "host_busy"
 	/// Making a host on a worker joined to no coordinator.
 	case hostNeedsCoordinator = "host_needs_coordinator"
-	/// Another worker's chat, on a worker's own app: read-only there.
+	/// Another worker's chat or agent, while that worker, or the one serving
+	/// the app, has no link to the coordinator.
 	case workerUnreachable = "worker_unreachable"
 	/// What only the coordinator does, while this worker's link is down.
 	case coordinatorUnreachable = "coordinator_unreachable"

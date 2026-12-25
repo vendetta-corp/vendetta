@@ -31246,14 +31246,14 @@ public func workerIcon(os: String, icon: String?) -> String  {
 }
 /**
  * The chat's note in the composer's place while its worker is out of reach:
- * `direct`, because the app is direct to another worker; else, because the
- * coordinator does not hear that worker.
+ * because `cut_off`, the worker serving the app, has no link to the
+ * coordinator, whatever ended it; else, because the chat's own has none.
  */
-public func workerUnreachableNote(name: String, direct: Bool) -> String  {
+public func workerUnreachableNote(name: String, cutOff: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_worker_unreachable_note(
         FfiConverterString.lower(name),
-        FfiConverterBool.lower(direct),$0
+        FfiConverterOptionString.lower(cutOff),$0
     )
 })
 }
@@ -32146,7 +32146,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_worker_icon() != 53937) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 37675) {
+    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 31146) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {

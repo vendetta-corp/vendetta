@@ -528,7 +528,7 @@ fn snapshot_with(extra: Value) -> String {
 }
 
 #[test]
-fn a_pairing_here_stays_here_and_reads_other_workers_chats_read_only() {
+fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
     let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = worker.local_addr().unwrap().port();
@@ -609,10 +609,7 @@ fn a_pairing_here_stays_here_and_reads_other_workers_chats_read_only() {
         id: "w2".into(),
         name: "pi".into(),
     });
-    assert_eq!(
-        model.unreachable(&topic),
-        Some(endpoints.unreachable_note("pi"))
-    );
+    assert_eq!(model.unreachable(&topic), None);
     done.send(()).unwrap();
     let (pair, hello) = server.join().unwrap();
     drop(session);
@@ -2752,7 +2749,7 @@ fn a_managers_menu_sets_whether_its_team_updates_alert_the_owner() {
 }
 
 #[test]
-fn another_workers_chat_on_a_worker_is_read_only() {
+fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.model.apply(Incoming::Frame(
         json!({"type": "ui", "version": 1, "contributions": [
@@ -2763,6 +2760,16 @@ fn another_workers_chat_on_a_worker_is_read_only() {
     let mut endpoints =
         vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
     endpoints.serving(Some("w1"));
+    let listed = |id: &str, name: &str, state| vendetta_kit::connect::Worker {
+        id: id.into(),
+        name: name.into(),
+        url: None,
+        state,
+    };
+    endpoints.workers(vec![
+        listed("w1", "box", vendetta_app_wire::WorkerState::Linked),
+        listed("w2", "pi", vendetta_app_wire::WorkerState::Unreachable),
+    ]);
     view.model
         .apply(Incoming::Endpoint(session::Reach(endpoints.clone())));
     view.model.chat.state.topics.get_mut("t1").unwrap().worker =

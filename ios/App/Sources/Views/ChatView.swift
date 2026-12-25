@@ -523,7 +523,7 @@ struct ChatView: View {
         // Before the first sync, an empty chat is one not loaded yet; one with older messages asks for them.
         if (!model.isOnline && !model.synced) || feed.hasOlder { return "loading" }
         if let away {
-            return "away \(away.name) \(model.pairedWorker != nil) \(model.unreachableDirect)"
+            return "away \(away.name)"
         }
         return "none \(info?.ended == nil)"
     }
@@ -577,8 +577,7 @@ struct ChatView: View {
         } else if kind.hasPrefix("away"), let away = model.unreachableWorker(info) {
             EmptyState(
                 "\(away.name) can't be reached",
-                model.pairedWorker != nil ? nil
-                    : model.unreachableDirect ? "Its messages show once the coordinator is back." : "Its messages show once it links again.")
+                "Its messages show once it can be reached again.")
                 .padding(.top, 80)
         } else {
             EmptyState("No messages yet", info?.ended == nil ? "Send a prompt to start." : nil)

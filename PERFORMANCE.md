@@ -196,6 +196,12 @@ subscribed connections idle:
   CPU with 5 agents running (5.5–6.9 → 6.0–6.4%), a state change reaching the app (41–50 →
   43–46 ms median).
 
+That thread also keeps the login connections waiting for the coordinator, looked at together every
+50 ms and whenever the link or its word changes, and reads refused requests as they come: each of
+both held a thread, the refused without a bound. One listener on a Mac, three runs each: 64 waiting
+67 → 3 threads in the process, 9.3–11.2 → 1.3–1.4 ms of CPU a second (unoptimized build); with 180
+refused clients that stay silent too, 247 → 3.
+
 Link pipes, each a proxied Claude or git connection, held two threads on each end for their
 whole life and a `pipe connect` thread to join one. One `link pipes` thread per link now waits on
 every pipe's socket in an edge-triggered poller, copies each as it is ready and the window lets

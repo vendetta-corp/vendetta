@@ -27,7 +27,6 @@ Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandbo
 ## GitHub Actions
 
 - `integrations/github-action` runs on the machine, its output a public log: once it knows the coordinator it prints states, never a program's words.
-- The job's own files (`GITHUB_ENV` and the like) and OIDC variables stay out of tmux and the worker: every agent gets their environment.
 
 ## Tests
 
