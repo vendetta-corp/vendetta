@@ -732,14 +732,18 @@ fn refuse_running_agents(name: &str, made: &made::Made) -> Result<()> {
     let Some(id) = &made.worker_id else {
         return Ok(());
     };
-    refuse_busy_with(name, &agents_on(id)?)
+    refuse_busy_with(name, made.is_run(), &agents_on(id)?)
 }
 
-fn refuse_busy_with(name: &str, running: &[String]) -> Result<()> {
+fn refuse_busy_with(name: &str, run: bool, running: &[String]) -> Result<()> {
+    let whole = if run {
+        "cancel it at its service: it is removed once its worker is gone".to_owned()
+    } else {
+        format!("the whole host: `vendetta host stop {name}`")
+    };
     ensure!(
         running.is_empty(),
-        "{HOST_BUSY}: agents run on {name}: {}. Stop them first, or the \
-         whole host: `vendetta host stop {name}`",
+        "{HOST_BUSY}: agents run on {name}: {}. Stop them first, or {whole}",
         running.join(", ")
     );
     Ok(())

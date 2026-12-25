@@ -212,7 +212,7 @@ fn a_failed_create_keeps_no_record_and_no_code_in_its_error() {
 
 #[test]
 fn destroy_is_refused_naming_the_running_agents() {
-    let refused = refuse_busy_with("lab", &["fix the build".into(), "claude".into()])
+    let refused = refuse_busy_with("lab", false, &["fix the build".into(), "claude".into()])
         .unwrap_err()
         .to_string();
     assert_eq!(
@@ -220,7 +220,14 @@ fn destroy_is_refused_naming_the_running_agents() {
         "host_busy: agents run on lab: fix the build, claude. Stop them first, or the \
          whole host: `vendetta host stop lab`"
     );
-    refuse_busy_with("lab", &[]).unwrap();
+    refuse_busy_with("lab", false, &[]).unwrap();
+    // A run is never stopped.
+    let refused = refuse_busy_with("svc-x", true, &["claude".into()]).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "host_busy: agents run on svc-x: claude. Stop them first, or cancel it at its \
+         service: it is removed once its worker is gone"
+    );
 }
 
 /// At one address, whatever network this host is on when the VM is made or
