@@ -185,3 +185,54 @@ fn a_link_passes_while_a_worker_that_may_hold_it_does_not_answer() {
     says("with the coordinator away", &[malformed]);
     coordinator.restore();
 }
+
+#[test]
+fn another_workers_member_is_listed_with_its_manager_here() {
+    timers(&[("COORDINATOR_POLL", "100"), ("AGENT_SCAN", "250")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let a_id = a.join(&coordinator, "a");
+    let lead = super::contained_limits::leads(&a);
+    let b = StandIn::join(&coordinator, "b");
+    let entry = |session: &str, managers: Value| {
+        let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", session);
+        json!({"id": session, "pid": 7, "conversation_key": inner, "process_key": inner,
+               "session_id": session, "title": session, "project": "p", "managers": managers,
+               "provider": "claude", "state": "idle", "cwd": "/w"})
+    };
+    let led = vendetta_protocol::worker_key(&a_id, &lead).unwrap();
+    // As b lists them: a manager on a by its worker key, its own by its own.
+    let sub = entry("sub", json!([led]));
+    let entries = json!({"agents": [entry("member", json!([led, sub["conversation_key"]])), sub,
+                                    entry("alone", json!([]))]});
+    let answer: Answer = Arc::new(move |method, _| match method {
+        "list_agents" => Ok(entries.clone()),
+        "list_history" => Ok(json!({"entries": []})),
+        _ => bail!("no {method}"),
+    });
+    let link = b.link(&coordinator, answer);
+    let theirs = |session: &str| super::contained::key(&b.id, session);
+    for (manager, member) in [(&led, "member"), (&led, "sub"), (&theirs("sub"), "member")] {
+        super::contained::put(&coordinator, &link, manager, &theirs(member));
+    }
+    let managers = |listing: &Value, session: &str| {
+        let agents = listing["agents"].as_array().unwrap();
+        let listed = agents.iter().find(|agent| agent["title"] == session);
+        listed.map(|agent| agent["managers"].clone())
+    };
+    wait(
+        || format!("a lists no manager: {}", a.call("list_agents", json!({}))),
+        || {
+            let listing = a.call("list_agents", json!({}));
+            let mut both: Vec<String> =
+                serde_json::from_value(managers(&listing, "member")?).ok()?;
+            let mut named = vec![lead.clone(), theirs("sub")];
+            both.sort();
+            named.sort();
+            (both == named
+                && managers(&listing, "sub")? == json!([lead])
+                && managers(&listing, "alone")? == json!([]))
+            .then_some(())
+        },
+    );
+}

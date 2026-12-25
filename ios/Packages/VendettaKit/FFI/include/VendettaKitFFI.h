@@ -648,6 +648,11 @@ void uniffi_vendetta_kit_fn_free_kitendpoints(void*_Nonnull ptr, RustCallStatus 
 void*_Nonnull uniffi_vendetta_kit_fn_constructor_kitendpoints_new(RustBuffer coordinator, int64_t fallback_ms, int64_t retry_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_ALIVE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_ALIVE
+void uniffi_vendetta_kit_fn_method_kitendpoints_alive(void*_Nonnull ptr, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_ANSWERED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_ANSWERED
 void uniffi_vendetta_kit_fn_method_kitendpoints_answered(void*_Nonnull ptr, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -2421,6 +2426,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_slash_typing(RustBuffer text, RustCallSta
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SNOOZE_CHOICES
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SNOOZE_CHOICES
 RustBuffer uniffi_vendetta_kit_fn_func_snooze_choices(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_PLACE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_PLACE
+RustBuffer uniffi_vendetta_kit_fn_func_start_place(RustBuffer start, RustBuffer workers, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_VIEW
@@ -4364,6 +4374,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_snooze_choices(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_PLACE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_PLACE
+uint16_t uniffi_vendetta_kit_checksum_func_start_place(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_VIEW
 uint16_t uniffi_vendetta_kit_checksum_func_start_view(void
@@ -5309,6 +5325,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitcommandline_step(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITCOMMANDLINE_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITCOMMANDLINE_UPDATE
 uint16_t uniffi_vendetta_kit_checksum_method_kitcommandline_update(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_ALIVE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_ALIVE
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_alive(void
     
 );
 #endif

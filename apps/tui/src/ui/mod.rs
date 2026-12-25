@@ -726,8 +726,8 @@ impl App {
     }
 
     /// Where the agent or conversation `pid` runs (#381), as the apps name it:
-    /// `(short, full)`, as `arch/home` and `arch · sandbox home`; none for a
-    /// host's own agent off a coordinator.
+    /// `(short, full)`, as `arch/home` and `arch · sandbox home`, a run's mark
+    /// before its name; none for a host's own agent off a coordinator.
     fn place_of(&self, pid: u32) -> Option<(String, String)> {
         let (worker, sandbox) = match self.sandbox(pid) {
             Some(agent) => (
@@ -738,6 +738,13 @@ impl App {
                 Some(agent.name.clone()).filter(|name| !name.is_empty()),
             ),
             None => (self.teams.own_worker.clone(), None),
+        };
+        let mark = worker
+            .as_ref()
+            .and_then(|name| self.icons.glyph(&self.teams.run_workers.get(name)?.glyph));
+        let worker = match mark {
+            Some(glyph) => worker.map(|name| format!("{glyph} {name}")),
+            None => worker,
         };
         let short = vendetta_kit::place::short(worker.clone(), sandbox.clone())?;
         Some((short, vendetta_kit::place::full(worker, sandbox)?))
@@ -855,6 +862,10 @@ impl App {
             teams
                 .sandboxes_read
                 .then_some(teams.sandbox_projects.as_slice()),
+            (
+                crate::launch_ui::run_words(&teams.runs),
+                teams.run_worker_names(),
+            ),
         );
     }
 

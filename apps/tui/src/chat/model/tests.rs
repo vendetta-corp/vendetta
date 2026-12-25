@@ -145,7 +145,9 @@ fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
         endpoints.target(now);
         assert!(now < 3_600_000, "no worker serves");
     }
-    model.apply(Incoming::Endpoint(super::super::session::Reach(endpoints)));
+    model.apply(Incoming::Endpoint(Box::new(super::super::session::Reach(
+        endpoints,
+    ))));
     model.apply(Incoming::Link(Link::Online));
     assert!(
         sent(&mut model)
@@ -426,7 +428,7 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     // On the coordinator: only a worker it does not hear.
     let mut endpoints = Endpoints::new("wss://hub/v1", timers);
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Unreachable)]);
-    model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     assert!(model.unreachable(&topic).is_some());
     assert_eq!(model.state_of(&topic), None);
     // Direct to w2 while the coordinator is down: w2's own chat takes input.
@@ -438,7 +440,7 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     endpoints.failed(21);
     let target = endpoints.target(22);
     assert_eq!(target.worker.map(|w| w.id).as_deref(), Some("w2"));
-    model.apply(Incoming::Endpoint(Reach(endpoints)));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints))));
     assert_eq!(model.direct().map(|w| w.id).as_deref(), Some("w2"));
     assert!(model.unreachable(&topic).is_none());
     // Paired with w1, a worker: w2's chat takes input through it, until w1
@@ -446,10 +448,10 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     let mut endpoints = Endpoints::new("ws://127.0.0.1:1/v1", timers);
     endpoints.serving(Some("w1"));
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Linked)]);
-    model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     assert!(model.unreachable(&topic).is_none());
     endpoints.workers(vec![worker("w1", Unreachable), worker("w2", Unreachable)]);
-    model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     let note = model.unreachable(&topic).unwrap();
     assert_eq!(note, endpoints.unreachable_note("pi"));
     assert!(note.contains("isn't linked to the coordinator"), "{note}");
@@ -461,26 +463,38 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
 fn a_chats_worker_icon_is_the_kits_for_its_os_and_the_owners_pick() {
     let mut model = online(&fixture("sync.json")[..1]);
     let mut topic = model.topic("t1").unwrap().clone();
-    assert_eq!(model.worker_icon(&topic), None);
+    assert_eq!(model.worker_icon(&model.place(&topic)), None);
     topic.worker = Some(vendetta_app_wire::TopicWorker {
         id: "w2".into(),
         name: "mac".into(),
     });
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("linux"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("linux")
+    );
     model.apply(Incoming::Frame(
         json!({"type": "workers", "seq": 1000, "workers": [
             {"id": "w2", "name": "mac", "os": "macos", "state": "linked"},
             {"id": "w3", "name": "pi", "os": "linux", "icon": "🦊", "state": "linked"},
         ]}),
     ));
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("apple"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("apple")
+    );
     topic.worker.as_mut().unwrap().id = "w3".into();
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("🦊"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("🦊")
+    );
     // An empty list keeps the one known.
     model.apply(Incoming::Frame(
         json!({"type": "workers", "seq": 1001, "workers": []}),
     ));
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("🦊"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("🦊")
+    );
 }
 
 #[test]

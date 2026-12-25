@@ -177,6 +177,7 @@ extension AppModel {
         takeWorkers(.null)
         knownWorkerNames = [:]
         workerLinks = [:]
+        workersAway = []
         pairedWorker = nil
         Posters.clear()
         videoCache.clear()
@@ -231,6 +232,17 @@ extension AppModel {
         return osName(os: os)
     }
 
+    /// The kind of run that host is; nil for any other.
+    func runKind(_ topic: Topic) -> WireRunKind? {
+        namedWorker(topic).flatMap { worker in workers.first { $0.id == worker.id }?.run }
+    }
+
+    /// Whether a chat names the worker its place says, not another its start will run on: that one's agents are not known.
+    func names(_ host: PlacePart, _ topic: Topic) -> Bool { topic.start == nil || hostName(topic) == host.text }
+
+    /// A chat's sandbox's state in a word; nil until the server says one, as while the sandbox is made.
+    func sandboxState(_ topic: Topic) -> String? { topic.sandbox.map { $0.stateLabel ?? "running" } }
+
     /// The icon that host is drawn with.
     func hostIcon(_ topic: Topic) -> String? { namedWorker(topic).flatMap { listedWorkerIcon($0.id) } }
 
@@ -270,6 +282,7 @@ extension AppModel {
         _ = pairedWorker
         guard let topic, let worker = worker(of: topic) else { return nil }
         _ = workerLinks[worker.id]
+        _ = workersAway
         let unreachable = reach[worker.id] ?? {
             let unreachable = endpoints?.workerUnreachable(worker: worker.id) == true
             reach[worker.id] = unreachable
@@ -383,6 +396,8 @@ extension AppModel {
     private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
         forgetReach()
         UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
+        let away = Set(workers.map(\.id).filter { endpoints.workerUnreachable(worker: $0) })
+        if away != workersAway { workersAway = away }
         guard direct != worker else { return }
         // Each endpoint gives a chat its own id: the chats as they were, until the
         // new endpoint's snapshot is in and the open chats and drafts move over.

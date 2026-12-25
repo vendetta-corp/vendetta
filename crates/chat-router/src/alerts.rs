@@ -14,9 +14,10 @@ const TIMER_MS: i64 = 10_000;
 
 #[derive(Default)]
 pub(super) struct Alerts {
-    /// Each alert the worker listed at the last read, in its state then;
-    /// `None` until the baseline read, which hands nothing on.
-    seen: Option<HashMap<u64, State>>,
+    /// Each alert the worker listed at the last read, in its state then and
+    /// with the other worker that set it; `None` until the baseline read, which
+    /// hands nothing on.
+    seen: Option<HashMap<u64, (State, Option<String>)>>,
     /// The worker reported a change since the last read.
     pub(super) due: bool,
 }
@@ -63,6 +64,8 @@ pub struct Listed {
     set_ms: i64,
     at_ms: i64,
     pub state: State,
+    #[serde(default)]
+    worker: Option<String>,
     #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
     origin: Option<Origin>,
 }
@@ -91,12 +94,42 @@ impl Router {
                 return;
             }
         };
-        let current = listed.iter().map(|alert| (alert.id, alert.state)).collect();
-        let Some(seen) = self.alerts.seen.replace(current) else {
+        let mut current: HashMap<_, _> = listed
+            .iter()
+            .map(|alert| (alert.id, (alert.state, alert.worker.clone())))
+            .collect();
+        let seen = self.alerts.seen.take();
+        // Another worker's that waited and is not listed: kept while that worker
+        // is away, and over once it left the fleet, as a run that ended does.
+        let unlisted: Vec<_> = (seen.iter().flatten())
+            .filter(|(id, _)| !current.contains_key(id))
+            .filter_map(|(id, (state, worker))| Some((*id, *state, worker.clone()?)))
+            .filter(|(_, state, _)| *state == State::Pending)
+            .collect();
+        let mut over = Vec::new();
+        if !unlisted.is_empty() {
+            let fleet = self.call("list_workers", json!({})).ok();
+            let fleet = fleet.as_ref().and_then(|told| told["workers"].as_array());
+            for (id, state, worker) in unlisted {
+                if fleet.is_some_and(|fleet| fleet.iter().all(|known| known["id"] != *worker)) {
+                    over.push(id);
+                } else {
+                    current.insert(id, (state, Some(worker)));
+                }
+            }
+        }
+        self.alerts.seen = Some(current);
+        let Some(seen) = seen else {
             return;
         };
+        for id in over {
+            if !self.commit_or_skip() {
+                return;
+            }
+            let _ = self.transport.unrecorded().timer_cancelled(None, id);
+        }
         for alert in listed.iter().rev() {
-            let before = seen.get(&alert.id).copied();
+            let before = seen.get(&alert.id).map(|(state, _)| *state);
             if before == Some(alert.state) {
                 continue;
             }

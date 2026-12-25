@@ -262,7 +262,7 @@ Events (`type`):
   show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
   agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
-  `start` `{phase,reason?,since_ms,retry?,manager?}`, only on a new agent's chat until the
+  `start` `{phase,reason?,since_ms,step?,steps?,place?,run?,retry?,manager?}`, only on a new agent's chat until the
   agent is ready (see [A new agent's start](#a-new-agents-start)).
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
@@ -561,11 +561,12 @@ On a coordinator's app, `agents projects` names every place by its worker: the w
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, os, icon?, url?, state}]`: every worker of the server's
+`workers` is `[{id, name, os, icon?, run?, url?, state}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `os` is
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
-`apple` for `macos` and `linux` for any other. `url` is its endpoint's `wss://…/v1`, only
+`apple` for `macos` and `linux` for any other. `run`, on a run's worker, is its kind as
+`projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
 on the coordinator's app, absent for a worker with no app endpoint and for a
 [host](/running/hosts/) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
@@ -579,7 +580,10 @@ is listed and in its header; its icon goes with the name where a worker is picke
 A device paired with the coordinator is paired with each worker too: while the coordinator
 does not answer, a client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
-the client spent suspended or hidden is no silence: back, it tries the coordinator first. It
+the client spent suspended, hidden, or without a network is no silence: back, it tries the
+coordinator first, or, while a worker serves it, at once beside that worker. Workers last heard
+`unreachable` are tried after the others. Until a connection was answered or failed since, it
+says that it connects, and a list that reads every worker `unreachable` marks none so. It
 keeps the coordinator's last `workers` for that, across its own restarts too: a worker that
 list gives no `url` is not tried any more, and a direct worker's list, which has none,
 neither takes a `url` away nor adds one.
@@ -1654,14 +1658,19 @@ again after every chat's state change, mostly to the same ~30 KB.
 
 `agents` actions map to the agent tools: `projects` (`list_projects`, replied as
 `{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
-checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}]}`: every
+checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}], runs?:[{kind, name, glyph, svg, png}]}`: every
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
 could start on, `default_place` first, each a host (`kind` `host`, also when absent) or a
-project's `sandbox` (`on`, the worker it is on; none for this one), with its checkout there, else `clonable` when a
+project's `sandbox` (`on`, the worker it is on; none for this one) or a new `run` (below), with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
 coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and
-worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
+worktrees, `gone` once its folder is; a `run` place is a machine a plugin starts for the agent: `runs` has its
+kind, the last part of `place`, in words (`name`, "Acme run": offer a "New Acme run") with its mark,
+one colour to tint as text, `svg` or `png` (96×96, base64); `create` takes the `place` for a run
+named after the project, or the `place` with `-NAME` added (`a-z 0-9 -`, at most 63 in all) for the run of
+that name; not `clonable`, `reason` says why; a run already going is a `host` place by its worker's name,
+its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is only a new or ended run's), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
@@ -1716,12 +1725,21 @@ it makes the new agent's chat in the project's group and replies at once with
 `CreatedAgent` `{topic}`; clients open that chat. The agent starts after the reply, and
 the chat's `topic` carries `start` until it is ready:
 
-- `phase` `launching`: the worker is starting its process. `state` is `starting`.
+- `phase` `launching`: the worker is starting its process. `state` is `starting`. While its
+  place is made first, `steps` are that job's and `step` the one it is on: a run's `create`,
+  `enroll`, `linked`; a clone's `clone`; a sandbox's, as its [job](/building/protocol/#jobs) has them.
 - `waiting`: its process runs and does not take input yet. `state` is `starting`.
 - `needs_you`: a provider dialog in its terminal waits for the owner, such as trusting
   the folder or a setup question; `reason` is the sentence to show. `state` is `starting`.
 - `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
   is `exited`.
+
+`place` is where the agent will run, on every phase, a failed one and its Retry too: another
+worker by its name, a sandbox as its chat's place reads (`WORKER/SANDBOX`, or `SANDBOX` off a
+coordinator), a run by its name once its job has one. It is absent on this computer's own. For a run
+made for the agent `run` is its kind, as `projects` has it in `runs`: draw its mark from it
+until `workers` lists the run. A start that joins a run already going has no `run`: that run's mark
+comes from the `run` of the worker `place` names in `workers`. The kit's `start_place` gives either.
 
 `since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
 its first message went, `start` is gone and the chat shows the agent's own state

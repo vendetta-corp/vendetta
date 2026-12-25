@@ -300,7 +300,10 @@ pub fn set_trust(
     shown: Option<&str>,
     master: Option<&str>,
 ) -> Result<TrustAnswer> {
-    refuse_inside()?;
+    match trusted {
+        true => refuse_elsewhere()?,
+        false => refuse_inside()?,
+    }
     // Untrusted by its id alone once no checkout of it is left.
     if !trusted && folder.is_empty() {
         let key = project_id.context("trust_project takes a folder or a project_id")?;
@@ -332,7 +335,6 @@ pub fn set_trust(
             trusted: false,
         });
     }
-    refuse_elsewhere()?;
     // What trusting approves is the file the owner was shown.
     let shown = shown.context("Trusting a project takes the hash of the file you were shown")?;
     let text = as_shown(&folder, shown, master)?;

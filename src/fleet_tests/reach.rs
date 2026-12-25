@@ -299,14 +299,21 @@ fn every_call_that_names_a_worker_runs_on_it() {
             args["agent"] = json!(wrapped);
             told["agent"] = json!(remote.conversation);
         }
+        // An agent reads a worker's jobs as it does its own worker's.
+        if method == "jobs" {
+            a.0.as_agent(&caller, method, args.clone()).unwrap();
+            assert_eq!(remote.last().unwrap(), (method.to_owned(), told.clone()));
+        }
         let before = remote.heard.lock().unwrap().len();
-        let refused =
-            a.0.as_agent(&caller, method, args.clone())
-                .expect_err(method);
-        assert!(
-            refused.to_string().contains("owner_only"),
-            "{method}: {refused:#}"
-        );
+        if method != "jobs" {
+            let refused =
+                a.0.as_agent(&caller, method, args.clone())
+                    .expect_err(method);
+            assert!(
+                refused.to_string().contains("owner_only"),
+                "{method}: {refused:#}"
+            );
+        }
         assert_eq!(
             remote.heard.lock().unwrap().len(),
             before,

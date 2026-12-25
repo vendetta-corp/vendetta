@@ -68,6 +68,10 @@ pub(in crate::ui) struct Teams {
     pub(super) files_error: Option<String>,
     /// The project records, as `list_projects` lists them.
     pub(super) projects: Vec<ListedProject>,
+    /// The kinds of run their places make.
+    pub(super) runs: Vec<vendetta_app_wire::RunKind>,
+    /// The fleet's workers that are runs, by name, each with its kind.
+    pub(super) run_workers: HashMap<String, vendetta_app_wire::RunKind>,
     /// Each record's index in `projects`, by id.
     pub(super) project_ids: HashMap<String, usize>,
     /// This worker's checkouts, deepest first, with their record's index.
@@ -123,6 +127,13 @@ impl Teams {
             by: share.by.clone(),
             gone: crate::launch_ui::ShareGone::of(share.state),
         })
+    }
+
+    /// The workers that are runs, in one order.
+    pub(super) fn run_worker_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.run_workers.keys().cloned().collect();
+        names.sort();
+        names
     }
 
     /// Takes `list_projects`'s records and indexes them.

@@ -361,7 +361,11 @@ impl App {
             });
         match record {
             Some(record) => {
-                self.project_dialog = Some(crate::project_ui::Dialog::new(record.clone()));
+                self.project_dialog = Some(crate::project_ui::Dialog::new(
+                    record.clone(),
+                    crate::launch_ui::run_words(&self.teams.runs),
+                    &self.teams.sandbox_projects,
+                ));
             }
             None => {
                 self.error = "Select a project's header to edit its name, colour, and default place; a session in no repository has none.".into();

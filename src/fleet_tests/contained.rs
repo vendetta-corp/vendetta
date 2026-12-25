@@ -155,6 +155,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "coordinator_invite_for",
             json!({"name": "deeper", "provisioned_by": lab.id}),
         ),
+        ("coordinator_cancel_invite", json!({"name": "lab"})),
         ("coordinator_provisioned", json!({})),
         ("coordinator_remove_provisioned", json!({"id": lab.id})),
         // What the fleet shares.
@@ -1183,6 +1184,13 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
             json!({"worker": a.id, "method": method, "params": params}),
         )
     };
+    // And as a call with `at` is passed on.
+    let ask_host = |method: &str| {
+        link.call(
+            "fleet_host",
+            json!({"worker": "a", "method": method, "params": params}),
+        )
+    };
     let methods = vendetta_protocol::schema::methods();
     assert!(methods.iter().all(|method| reach(method).is_some()));
     let refusal = |asked: Result<Value>| match asked {
@@ -1190,7 +1198,9 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
         other => Some(format!("{other:?}")),
     };
     let refused = |method: &&str| {
-        let answers = refusal(ask(method)).or_else(|| refusal(ask_worker(method)))?;
+        let answers = refusal(ask(method))
+            .or_else(|| refusal(ask_worker(method)))
+            .or_else(|| refusal(ask_host(method)))?;
         Some(format!("{method}: {answers}"))
     };
     let others: Vec<&str> = (methods.into_iter())
@@ -1207,6 +1217,7 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     });
     assert!(through.is_empty(), "not refused:\n{}", through.join("\n"));
     assert_eq!(refusal(ask_worker("team_update")), None);
+    assert_eq!(refusal(ask_host("team_update")), None);
     assert_eq!(heard.lock().unwrap().len(), 0);
     ask("team_update").unwrap();
     assert_eq!(*heard.lock().unwrap(), ["team_update"]);
@@ -1395,14 +1406,19 @@ fn a_made_host_trusts_and_runs_no_project_file() {
     // asked first, and refuses it.
     let saved = made.state().join("projects.json");
     let mut projects: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
-    assert_eq!(projects["contained"], true, "{projects}");
-    projects.as_object_mut().unwrap().remove("contained");
+    assert_eq!(projects["made"], json!(["box"]), "{projects}");
+    projects.as_object_mut().unwrap().remove("made");
     std::fs::write(&saved, projects.to_string()).unwrap();
-    let refused = format!("{:#}", made.try_owner("trust_project", trust).unwrap_err());
+    let mut its_own = trust;
+    its_own["at"] = json!("box");
+    let refused = format!(
+        "{:#}",
+        made.try_owner("trust_project", its_own).unwrap_err()
+    );
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
     assert!(!trusts(&kept()), "{:?}", kept());
     // Trust it kept from before is taken back there all the same.
-    projects["contained"] = json!(true);
+    projects["made"] = json!(["box"]);
     std::fs::write(&saved, projects.to_string()).unwrap();
     let trust = json!({"projects": {offered["id"].as_str().unwrap(): {"trusted_ms": 1}}});
     let kept_trust = made.state().join("projects-trust.json");
@@ -1516,4 +1532,89 @@ fn only_the_masters_worker_lists_the_master() {
             },
         );
     }
+}
+
+/// A launch is asked again on the place a worker says it makes a run at, so a
+/// contained one says none, nor offers any.
+#[test]
+fn a_contained_worker_offers_no_run_and_sends_no_launch_elsewhere() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let answers: Answer = Arc::new(|method, params| {
+        Ok(match method {
+            "list_projects" => json!({
+                "runs": [{"kind": "svc"}],
+                "projects": [{"id": "p", "places": [{"place": "host", "kind": "host"},
+                                                    {"place": "svc", "kind": "run"}]}]}),
+            _ if params["place"] == "clone" => {
+                json!({"job": {"id": "j"}, "place": "host", "clone": {"url": "u"}})
+            }
+            _ => json!({"job": {"id": "j"}, "place": "a"}),
+        })
+    });
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let _lab = lab.link(&coordinator, answers.clone());
+    let b = StandIn::join(&coordinator, "b");
+    let _b = b.link(&coordinator, answers);
+    let listed = link_a
+        .call(
+            "fleet_list",
+            json!({"method": "list_projects", "params": {}}),
+        )
+        .unwrap();
+    let of = |name: &str| {
+        let mut workers = listed["workers"].as_array().unwrap().iter();
+        workers.find(|worker| worker["name"] == name).unwrap()["result"].clone()
+    };
+    let places = |name: &str| of(name)["projects"][0]["places"].as_array().unwrap().len();
+    assert_eq!((places("lab"), places("b")), (1, 2));
+    assert!(of("lab")["runs"].is_null() && of("b")["runs"].is_array());
+
+    let launch = |worker: &str, place: &str| {
+        let create = json!({"worker": worker, "params": {"provider": "fixture", "place": place}});
+        link_a.call("fleet_create", create)
+    };
+    let refused = launch("lab", "svc").unwrap_err().to_string();
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    launch("lab", "clone").unwrap();
+    launch("b", "svc").unwrap();
+}
+
+/// It leaves once asked, then answers: it is a made host's answer still.
+#[test]
+fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let leaves = |name: &str| {
+        let lab = made(&coordinator, &a, &link_a, name);
+        let (id, token) = (lab.id.clone(), lab.token.clone());
+        let direct = coordinator.direct.clone();
+        lab.link(
+            &coordinator,
+            Arc::new(move |method, _| {
+                let (worker_id, token) = (id.clone(), token.clone());
+                let left = client::one_exchange(&direct, Own::Leave { worker_id, token })?;
+                assert_eq!(left, Own::Left);
+                Ok(match method {
+                    "list_projects" => json!({"runs": [{"kind": "svc"}], "projects": []}),
+                    _ => json!({"job": {"id": "j"}, "place": "a"}),
+                })
+            }),
+        )
+    };
+    let _lab = leaves("lab");
+    let create = json!({"worker": "lab", "params": {"provider": "fixture"}});
+    let refused = link_a.call("fleet_create", create).unwrap_err().to_string();
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    let _lab = leaves("lab-2");
+    let listed = link_a.call(
+        "fleet_list",
+        json!({"method": "list_projects", "params": {}}),
+    );
+    let listed = listed.unwrap()["workers"].take();
+    assert!(!listed.to_string().contains("svc"), "{listed}");
 }

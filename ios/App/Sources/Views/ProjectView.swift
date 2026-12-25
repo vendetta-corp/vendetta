@@ -709,11 +709,12 @@ struct ProjectSettingsSheet: View {
                     }
                     .padding(.vertical, 4)
                 }
-                if !project.places.isEmpty {
+                let defaults = project.placeViews.filter(\.canBeDefault)
+                if !defaults.isEmpty {
                     Section {
-                        ForEach(project.places, id: \.place) { option in
+                        ForEach(defaults, id: \.place) { option in
                             PlaceRow(
-                                view: project.view(option), isDefault: option.place == project.defaultPlace,
+                                view: option, runs: project.runs, isDefault: option.place == project.defaultPlace,
                                 chosen: option.place == place
                             ) {
                                 place = option.place

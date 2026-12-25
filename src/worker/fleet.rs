@@ -197,7 +197,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
 }
 
 /// `name` on the worker `at` names, for the owner only, or `None` for this
-/// worker, which it may name too.
+/// worker, which it may name too. Its jobs this worker's agents read as well,
+/// as they do here: one that started a run there follows it.
 fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
     let at = args["at"].as_str().unwrap_or_default();
     if at.is_empty() {
@@ -210,7 +211,9 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if at == vendetta_projects::projects::registry::me() {
         return Ok(None);
     }
-    may_ask(control, name, Asker::Owner)?;
+    if name != "jobs" {
+        may_ask(control, name, Asker::Owner)?;
+    }
     let link = link().with_context(|| {
         format!(
             "{}: {at} is another worker, and the coordinator cannot be reached",
@@ -221,14 +224,13 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if let Some(params) = params.as_object_mut() {
         params.remove("at");
     }
-    if name == "adopt_declared" {
+    let known = super::coordinator::workers().workers;
+    // One it does not know is the coordinator's to refuse.
+    if name == "adopt_declared" && known.iter().any(|worker| worker.name == at) {
         let named = text(args, "agent");
         let handle = control.fleet_target(named).map(|target| target.key);
         let there = worker_identity(handle.as_deref().unwrap_or(named))
-            .filter(|(id, _)| {
-                let known = super::coordinator::workers().workers;
-                known.iter().any(|one| one.id == *id && one.name == at)
-            })
+            .filter(|(id, _)| known.iter().any(|one| one.id == *id && one.name == at))
             .with_context(|| {
                 format!("worker_unsupported: {at} runs this file, and binds only an agent it runs")
             })?;
@@ -404,7 +406,7 @@ pub fn prompts(
     }
     let mut listed = local(&args);
     let link = link();
-    let answers: Vec<(Vec<String>, Result<Prompts>)> = std::thread::scope(|scope| {
+    let answers: Vec<(String, Vec<String>, Result<Prompts>)> = std::thread::scope(|scope| {
         let asked: Vec<_> = elsewhere
             .into_iter()
             .map(|(worker, ids)| {
@@ -414,7 +416,7 @@ pub fn prompts(
                         let answer = ask_giver(&link, &worker, "prompts", json!({"prompts": ids}))?;
                         Ok(serde_json::from_value(answer)?)
                     });
-                    (ids, answer)
+                    (worker, ids, answer)
                 })
             })
             .collect();
@@ -423,7 +425,7 @@ pub fn prompts(
             .filter_map(|ask| ask.join().ok())
             .collect()
     });
-    for (ids, answer) in answers {
+    for (worker, ids, answer) in answers {
         match answer {
             Ok(theirs) => {
                 listed.prompts.extend(theirs.prompts);
@@ -431,6 +433,8 @@ pub fn prompts(
             }
             // Never to be answered: this worker may not follow it.
             Err(error) if not_its_to_ask(&error) => {}
+            // Nor this: that worker left the fleet, as a run that ended does.
+            Err(_) if !super::coordinator::enrolled_with(&worker) => {}
             Err(_) => listed.unanswered.extend(ids),
         }
     }
@@ -952,6 +956,7 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         "process_key"
     };
     theirs(&mut entry, id, name);
+    managed(&mut entry);
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -961,6 +966,26 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         };
     }
     entry
+}
+
+/// Adds the managers this worker's own copy of the teams gives `entry`,
+/// another worker's: its listing names only those on that worker, since the
+/// coordinator passes no worker's word on another's agents.
+fn managed(entry: &mut Value) {
+    let keys = vendetta_agents::agents::joining::keys(
+        text(entry, "conversation_key"),
+        text(entry, "process_key"),
+    );
+    let teams = vendetta_agents::agents::teams::current();
+    let mut managers = teams.managers_of_any(&keys);
+    if managers.is_empty() {
+        return;
+    }
+    let named = entry["managers"].as_array().cloned().unwrap_or_default();
+    managers.extend(named.iter().filter_map(Value::as_str));
+    let mut seen = HashSet::new();
+    managers.retain(|manager| seen.insert(*manager));
+    entry["managers"] = json!(managers);
 }
 
 /// Another worker's entry as this worker lists it: nothing in it reads as
@@ -1401,14 +1426,22 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 format!("{name}/{own}")
             }
         };
+        for run in objects(&result, "runs") {
+            let listed = listing["runs"].as_array();
+            if !listed.is_some_and(|runs| runs.iter().any(|known| known["kind"] == run["kind"])) {
+                extend(&mut listing, "runs", vec![run]);
+            }
+        }
         for mut project in objects(&result, "projects") {
             let places: Vec<Value> = objects(&project, "places")
                 .into_iter()
                 .map(|mut place| {
                     let own = text(&place, "place").to_owned();
-                    // Its sandboxes are sandboxes on it; its own host is a host.
+                    // Its sandboxes, and the runs it makes, are on it; its own host is a host.
                     if own == vendetta_protocol::rpc::projects::HOST {
                         place["kind"] = json!("host");
+                    } else if place["kind"] == "run" {
+                        place["on"] = json!(name);
                     } else {
                         place["kind"] = json!("sandbox");
                         place["on"] = json!(name);
@@ -1445,7 +1478,25 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
         &missing,
         &vendetta_projects::projects::registry::fleet_places(),
     );
+    let workers = crate::worker::coordinator::workers().workers.into_iter();
+    let runs: Vec<String> = workers
+        .filter_map(|worker| worker.run.map(|_| worker.id))
+        .collect();
+    leave_out_runs(&mut listing, &runs);
     Ok(listing)
+}
+
+/// A run is of one project: `runs`, workers by id, are places of those they
+/// have a checkout of alone.
+fn leave_out_runs(listing: &mut Value, runs: &[String]) {
+    for project in listing["projects"].as_array_mut().into_iter().flatten() {
+        if let Some(places) = project["places"].as_array_mut() {
+            places.retain(|place| {
+                place["checkout"].is_string()
+                    || !runs.iter().any(|run| run == text(place, "worker"))
+            });
+        }
+    }
 }
 
 /// Each enrolled worker given, as a place of every project that lacks it,
@@ -1529,6 +1580,11 @@ fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Valu
         places.extend(sandboxes);
     }
     crate::control::methods::agents::placement(&mut options, &places);
+    places.extend(
+        vendetta_people::hosts::runs::kinds()
+            .into_iter()
+            .map(|kind| kind.kind),
+    );
     options.places = places;
     Ok(serde_json::to_value(options)?)
 }
@@ -1578,6 +1634,12 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             }
         }
     };
+    // A run is a worker of its own, which the coordinator's app names through
+    // the one that made it: `WORKER/RUN`.
+    let place = match vendetta_projects::places::split(&place) {
+        (maker, run) if up(link, maker, run) => run.to_owned(),
+        _ => place,
+    };
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
     let workers = vendetta_projects::places::worker_names(
@@ -1596,18 +1658,22 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         own["place"] = json!(there);
         return control.call_inner("create_agent", own).map(Some);
     }
-    let (worker, rest) =
-        match vendetta_projects::places::parse(&place, |name| workers.contains(name)) {
-            vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
-            vendetta_projects::places::Place::Own(own)
-                if own == vendetta_protocol::rpc::projects::HOST
-                    || vendetta_people::people::sandboxes::link::links()
-                        .is_some_and(|links| links.get(own).is_some()) =>
-            {
-                return Ok(None);
-            }
-            vendetta_projects::places::Place::Own(other) => vendetta_projects::places::split(other),
-        };
+    let (worker, rest) = match vendetta_projects::places::parse(&place, |name| {
+        workers.contains(name)
+    }) {
+        vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
+        vendetta_projects::places::Place::Own(own)
+            if own == vendetta_protocol::rpc::projects::HOST
+                || vendetta_people::people::sandboxes::link::links()
+                    .is_some_and(|links| links.get(own).is_some()) =>
+        {
+            return Ok(None);
+        }
+        vendetta_projects::places::Place::Own(own) if vendetta_people::hosts::runs::makes(own)? => {
+            return Ok(None);
+        }
+        vendetta_projects::places::Place::Own(other) => vendetta_projects::places::split(other),
+    };
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
     let caller = control.creator()?;
@@ -1647,12 +1713,18 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
     }
-    let result = ask(
+    let mut result = ask(
         link,
         "fleet_create",
         json!({"worker": worker, "params": forwarded}),
         CALL_TIME,
     )?;
+    // Its place as this worker names it; a run being made there is a worker's name already.
+    if let Some(there) = result["place"].as_str()
+        && (result["job"].is_null() || result["clone"].is_object())
+    {
+        result["place"] = json!(vendetta_projects::places::join(worker, there));
+    }
     if let (Some(manager), Some(key)) = (&manager, result["process_key"].as_str())
         && result["team"] == true
     {
@@ -1665,6 +1737,34 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         control.tell_new_member(manager, &key[0], caller.as_deref());
     }
     Ok(Some(result))
+}
+
+/// Whether `run` is a run's worker, and `maker`, which made it, is done
+/// with it: until then an agent for it waits for its job there.
+fn up(link: &Arc<Link>, maker: &str, run: &str) -> bool {
+    if run == vendetta_protocol::rpc::projects::HOST
+        || vendetta_people::hosts::runs::making(run).is_some()
+    {
+        return false;
+    }
+    let listed = ask(link, "list_workers", json!({}), CALL_TIME).unwrap_or_default();
+    let known = |worker: &Value| worker["name"] == run && !worker["run"].is_null();
+    if !listed["workers"]
+        .as_array()
+        .is_some_and(|workers| workers.iter().any(known))
+    {
+        return false;
+    }
+    let me = vendetta_projects::projects::registry::me();
+    let jobs = if maker == me {
+        Value::Null
+    } else {
+        let params = json!({"worker": maker, "method": "jobs", "params": {}});
+        ask(link, "fleet_host", params, AT_TIME).unwrap_or_default()
+    };
+    !jobs["jobs"].as_array().into_iter().flatten().any(|job| {
+        job["kind"] == "host_create" && job["state"] == "running" && job["target"] == run
+    })
 }
 
 fn by_id(
@@ -1996,6 +2096,20 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     }
     if passed_on(&event) {
         (hooks.deliver)(&event);
+    }
+}
+
+/// A worker left the fleet for good: its timers, prompts, and cards are read
+/// again, and are nobody's now. While it was only away they were kept.
+pub fn left(hooks: &Hooks) {
+    for event in [
+        Event::Alerts,
+        Event::Prompts,
+        Event::Secrets {
+            changed: vec![Changed::Requests],
+        },
+    ] {
+        delivered(hooks, event);
     }
 }
 

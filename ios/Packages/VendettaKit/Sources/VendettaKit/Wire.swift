@@ -1782,6 +1782,29 @@ public enum WireStartPhase: String, Codable, Equatable, Sendable {
 	case failed
 }
 
+/// A kind of run: a machine a plugin starts at a service for the agents on
+/// it, gone with the last of them. Its words and mark are the plugin's.
+public struct WireRunKind: Codable, Equatable, Sendable {
+	/// What its places are named after: `KIND`, and `KIND-NAME` for one run.
+	public let kind: String
+	/// "Acme run": a new one is a "New Acme run".
+	public let name: String
+	/// Its mark in a terminal: one Nerd Font glyph.
+	public let glyph: String
+	/// Its mark elsewhere, in one colour, drawn in the text's: an SVG.
+	public let svg: String
+	/// The same as a 96×96 PNG, base64.
+	public let png: String
+
+	public init(kind: String, name: String, glyph: String, svg: String, png: String) {
+		self.kind = kind
+		self.name = name
+		self.glyph = glyph
+		self.svg = svg
+		self.png = png
+	}
+}
+
 /// A new agent's start, on its chat until the agent is ready.
 public struct WireStart: Codable, Equatable, Sendable {
 	public let phase: WireStartPhase
@@ -1789,15 +1812,29 @@ public struct WireStart: Codable, Equatable, Sendable {
 	public let reason: String?
 	/// When this phase began.
 	public let since_ms: Int64
+	/// While `launching`, what its place is made with first: the step it is
+	/// on, one of `steps` (docs/protocol.md, "Jobs").
+	public let step: String?
+	public let steps: [String]?
+	/// Where the agent will run, as its chat will name it: a worker, a
+	/// sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+	/// it has a name; none for this computer's own. It stays once failed.
+	public let place: String?
+	/// The kind of the run made for it.
+	public let run: WireRunKind?
 	/// `agents retry {topic}` runs the start again; only while failed.
 	public let retry: Bool?
 	/// A manager's start, which reports no `waiting` or `needs_you`.
 	public let manager: Bool?
 
-	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, retry: Bool?, manager: Bool?) {
+	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, step: String?, steps: [String]?, place: String?, run: WireRunKind?, retry: Bool?, manager: Bool?) {
 		self.phase = phase
 		self.reason = reason
 		self.since_ms = since_ms
+		self.step = step
+		self.steps = steps
+		self.place = place
+		self.run = run
 		self.retry = retry
 		self.manager = manager
 	}
@@ -2489,17 +2526,20 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	/// The owner's pick: a built-in icon's name or one emoji
 	/// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
 	public let icon: String?
+	/// Set for a run's worker: its kind, whose name and mark its chats carry.
+	public let run: WireRunKind?
 	/// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
 	/// with no app endpoint, which apps never fall back to.
 	public let url: String?
 	/// Whether the coordinator hears it now.
 	public let state: WireWorkerState
 
-	public init(id: String, name: String, os: String?, icon: String?, url: String?, state: WireWorkerState) {
+	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState) {
 		self.id = id
 		self.name = name
 		self.os = os
 		self.icon = icon
+		self.run = run
 		self.url = url
 		self.state = state
 	}
@@ -2777,6 +2817,9 @@ public enum WirePlaceKind: String, Codable, Equatable, Sendable {
 	case host
 	/// A project sandbox: a container that runs only its own project.
 	case sandbox
+	/// A new run, made first: its kind, in `ProjectChoices::runs`, is the
+	/// place's last part.
+	case run
 }
 
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
@@ -2798,12 +2841,15 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 /// A place a new agent could start on: `host`, this host, or a project
 /// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
+/// A `run` place makes a new run named after the project, and with `-NAME`
+/// added to it, the run of that name.
 public struct WireProjectPlace: Codable, Equatable, Sendable {
 	public let place: String
 	/// A host (`host`: this one or another worker; also when absent) or
 	/// a project's sandbox; pickers list hosts first.
 	public let kind: WirePlaceKind?
-	/// A sandbox's host by its worker's name; none for this host.
+	/// A sandbox's host, or the worker that makes a run, by its worker's
+	/// name; none for this host.
 	public let on: String?
 	/// `linux` or `macos`; empty when the place did not say.
 	public let os: String
@@ -2884,9 +2930,12 @@ public struct WireProjectChoice: Codable, Equatable, Sendable {
 /// a new agent of each can start on.
 public struct WireProjectChoices: Codable, Equatable, Sendable {
 	public let projects: [WireProjectChoice]
+	/// The kinds of run its places offer, by which clients word and draw them.
+	public let runs: [WireRunKind]?
 
-	public init(projects: [WireProjectChoice]) {
+	public init(projects: [WireProjectChoice], runs: [WireRunKind]?) {
 		self.projects = projects
+		self.runs = runs
 	}
 }
 

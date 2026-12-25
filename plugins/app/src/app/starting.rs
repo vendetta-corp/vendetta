@@ -19,6 +19,17 @@ pub(crate) struct StartRecord {
     pub retry: bool,
     #[serde(default)]
     pub manager: bool,
+    /// What its place is made with first: the step it is on, of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// Where it goes, and the kind of the run made for it
+    /// ([`State::start_place`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<wire::RunKind>,
     /// The worker's `create_agent` arguments without the first message.
     pub choices: Value,
 }
@@ -97,6 +108,10 @@ impl StartRecord {
             since_ms: self.since_ms,
             retry: self.retry,
             manager: self.manager,
+            step: self.step.clone(),
+            steps: self.steps.clone(),
+            place: self.place.clone(),
+            run: self.run.clone(),
         }
     }
 }
@@ -160,6 +175,7 @@ impl State {
                     start.since_ms = now;
                 }
                 start.phase = phase;
+                (start.step, start.steps) = (None, Vec::new());
                 start.reason = reason;
                 start.retry = retry && phase == wire::StartPhase::Failed;
             }
@@ -169,6 +185,65 @@ impl State {
     /// The conversation the router shows in a chat.
     pub(crate) fn bound_conversation(&self, topic: &str) -> Option<String> {
         self.conversation_keys.get(topic).cloned()
+    }
+
+    /// The job making its place first moved.
+    pub(crate) fn set_step(
+        &mut self,
+        topic: &str,
+        step: Option<String>,
+        steps: Vec<String>,
+    ) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                (start.step, start.steps) = (step, steps);
+            }
+        })
+    }
+
+    /// Where a launch goes by the worker's `answer`, and the kind of the run
+    /// it makes: another worker or a sandbox as the chats there name it, a run
+    /// once it has a name; nothing for this computer's own.
+    pub(crate) fn start_place(&self, answer: &Value) -> (Option<String>, Option<wire::RunKind>) {
+        let place = answer["place"].as_str().or(answer["sandbox"].as_str());
+        let run: Option<wire::RunKind> = serde_json::from_value(answer["run"].clone()).ok();
+        let place = place.filter(|place| *place != vendetta_protocol::rpc::projects::HOST);
+        let place = place.and_then(|place| match &run {
+            Some(run) => {
+                let name = place.rsplit('/').next().unwrap_or(place);
+                (name != run.kind).then(|| name.to_owned())
+            }
+            None if place.contains('/') || self.worker_names.iter().any(|name| name == place) => {
+                Some(place.to_owned())
+            }
+            // This worker's own sandbox.
+            None => Some(
+                match self.own_worker.as_ref().or(self.self_worker.as_ref()) {
+                    Some(own) => format!("{}/{place}", own.name),
+                    None => place.to_owned(),
+                },
+            ),
+        });
+        (place, run)
+    }
+
+    /// The worker placed the launch: a run being made has its name now.
+    pub(crate) fn set_start_place(&mut self, topic: &str, answer: &Value) -> Result<()> {
+        let (place, run) = self.start_place(answer);
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                (start.place, start.run) = (place, run);
+            }
+        })
+    }
+
+    /// Its place has this name: Retry asks for it.
+    pub(crate) fn set_place(&mut self, topic: &str, place: Value) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                start.choices["place"] = place;
+            }
+        })
     }
 
     /// The agent is ready: the chat shows its own state from now on. One the
