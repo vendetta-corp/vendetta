@@ -6,7 +6,7 @@ mod common;
 use serde_json::{Value, json};
 use vendetta_app_wire as wire;
 use vendetta_kit::chat::Chat;
-use vendetta_kit::start::{start_view, start_views};
+use vendetta_kit::start::{start_place, start_view, start_views};
 
 fn fixture() -> Value {
     common::kit("fast_create")
@@ -81,6 +81,16 @@ fn views_word_each_start() {
             .rfind(|timed| timed.from_ms <= now)
             .map(|timed| timed.view);
         assert_eq!(json!(kept), case["view"]);
+    }
+}
+
+#[test]
+fn a_start_names_where_its_agent_will_run() {
+    for case in fixture()["places"].as_array().unwrap() {
+        let start: wire::Start = serde_json::from_value(case["start"].clone()).unwrap();
+        let workers: Vec<String> = serde_json::from_value(case["workers"].clone()).unwrap();
+        let at = start_place(&start, &workers);
+        assert_eq!(json!(at), case["at"], "{start:?}");
     }
 }
 

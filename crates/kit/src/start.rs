@@ -3,6 +3,8 @@
 use serde::Serialize;
 use vendetta_app_wire::{Start, StartPhase};
 
+use crate::launch::place_title;
+
 /// After this long launching or waiting, the start says it is slow.
 pub const SLOW_AFTER_MS: i64 = 20_000;
 
@@ -31,16 +33,61 @@ fn making(start: &Start) -> Option<(String, Option<String>)> {
     let steps = &start.steps;
     let step = start.step.as_deref()?;
     let at = steps.iter().position(|known| known == step)?;
-    let run = steps.iter().any(|step| step == "enroll");
-    let title = match step {
-        "create" if run => "Starting the run…",
-        "enroll" => "Waiting for its machine…",
-        "linked" => "Preparing the project there…",
-        "clone" => "Cloning the project…",
-        _ => "Making the sandbox…",
+    let run = start.run.is_some() || steps.iter().any(|step| step == "enroll");
+    let at_place = start.place.as_deref().map(place_title);
+    let title = if run {
+        let name = at_place
+            .or_else(|| Some(format!("the {}", start.run.as_ref()?.name)))
+            .unwrap_or_else(|| "the run".into());
+        match step {
+            "create" => format!("Starting {name}…"),
+            "enroll" => format!("Waiting for {name}…"),
+            _ => format!("Preparing the project on {name}…"),
+        }
+    } else if step == "clone" {
+        format!("Cloning the project{}…", on(start))
+    } else {
+        let name = at_place.map(|name| format!(" {name}")).unwrap_or_default();
+        format!("Making the sandbox{name}…")
     };
     let far = (steps.len() > 1).then(|| format!("Step {} of {}", at + 1, steps.len()));
-    Some((title.into(), far))
+    Some((title, far))
+}
+
+/// " on vm", " in shop on vm": where the agent starts, unless that is this
+/// computer or a run with no name yet.
+fn on(start: &Start) -> String {
+    match start.place.as_deref() {
+        Some(place) if place.contains('/') => format!(" in {}", place_title(place)),
+        Some(place) => format!(" on {place}"),
+        None => String::new(),
+    }
+}
+
+/// Where a start's agent will run, as its chat names it once it does
+/// (`place::Facts`), beside the mark of `Start::run`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitStartPlace {
+    /// Its computer; a run with no name yet by its kind, "Acme run".
+    pub host: Option<String>,
+    pub sandbox: Option<String>,
+}
+
+/// `workers` are the names of those listed: off a coordinator there is no
+/// other, and a place is a sandbox.
+pub fn start_place(start: &Start, workers: &[String]) -> KitStartPlace {
+    let (host, sandbox) = match start.place.as_deref() {
+        None => (start.run.as_ref().map(|run| run.name.clone()), None),
+        Some(place) => match place.split_once('/') {
+            Some((worker, sandbox)) => (Some(worker.to_owned()), Some(sandbox.to_owned())),
+            None if start.run.is_some() || workers.iter().any(|name| name == place) => {
+                (Some(place.to_owned()), None)
+            }
+            None => (None, Some(place.to_owned())),
+        },
+    };
+    KitStartPlace { host, sandbox }
 }
 
 /// The start as both apps show it from `from_ms` on, each view until the next.
@@ -82,7 +129,7 @@ pub fn start_view(start: &Start, now_ms: i64) -> KitStartView {
             let (title, detail) = match making(start) {
                 // How far it is says more than that it takes a while.
                 Some((title, far)) => (title, far.or(slow)),
-                None => (format!("Starting the {who}…"), slow),
+                None => (format!("Starting the {who}{}…", on(start)), slow),
             };
             ("launching", title, detail, "quiet", true)
         }

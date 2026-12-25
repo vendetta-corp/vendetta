@@ -59,11 +59,7 @@ pub fn launch_session_view(project: &str) -> KitSessionView {
     let project: launch::LaunchProject = serde_json::from_str(project).unwrap_or_default();
     KitSessionView {
         short_path: launch::short_path(&project.cwd),
-        places: project
-            .places
-            .iter()
-            .map(|place| launch::place_view(place, &project.name, project.chats, &project.runs))
-            .collect(),
+        places: project.views(),
         offers_places: project.offers_places(),
         picks_place: project.picks_place(),
     }

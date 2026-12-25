@@ -23,7 +23,7 @@ pub struct NewAgentAsk {
     pub place: Option<String>,
     /// That place as the project last listed it, which words it once it is gone.
     pub seen: Option<ProjectPlace>,
-    /// The name typed for the new run a place makes; empty is its agent's.
+    /// The name typed for the new run a place makes; empty is its project's.
     pub run_name: String,
     /// The workers that are runs, by name: each decides its login itself.
     pub run_workers: Vec<String>,
@@ -340,19 +340,27 @@ pub fn new_agent(
     let sandbox = project.is_some_and(|p| p.in_sandbox(shown));
     let place = project
         .zip(shown)
-        .map(|(p, place)| launch::place_view(place, &p.name, p.chats, &p.runs));
+        .map(|(p, place)| launch::place_view(place, p));
     let ruled = ruled(shown, sandbox);
     let new_run = shown.filter(|place| launch::is_new_run(place));
     // No login is on a run: its worker takes the coordinator's.
-    let on_run =
-        new_run.is_some() || shown.is_some_and(|place| ask.run_workers.contains(&place.place));
+    let on_run = place.as_ref().is_some_and(|place| place.run.is_some())
+        || shown.is_some_and(|place| ask.run_workers.contains(&place.place));
     let run = new_run
         .filter(|_| place.as_ref().is_some_and(|place| place.starts))
         .map(|new_run| KitRunName {
             label: "Run name".into(),
-            placeholder: "Named after the agent".into(),
+            placeholder: "Run name, or the project's".into(),
             problem: launch::run_name_problem(&new_run.place, &ask.run_name),
         });
+    // A worker already called what was typed takes the agent.
+    let typed = new_run.and_then(|place| launch::typed_run(&place.place, &ask.run_name));
+    let going = typed.as_ref().and_then(|name| {
+        let project = project?;
+        let listed = project.places.iter().find(|place| place.place == *name);
+        let view = listed.map(|place| launch::place_view(place, project));
+        (view.is_some() || ask.run_workers.contains(name)).then_some((name, view))
+    });
     let host = host_words(project, place.as_ref(), sandbox, ask.own.as_deref());
 
     let offered: Vec<(String, String)> = if sandbox {
@@ -467,9 +475,16 @@ pub fn new_agent(
         .or_else(|| {
             let place = place.as_ref()?;
             (!place.starts).then(|| place.note.clone())
+        })
+        .or_else(|| {
+            let (_, view) = going.as_ref()?;
+            view.as_ref()
+                .filter(|view| !view.starts)
+                .map(|view| view.note.clone())
         });
     let note = blocked
         .clone()
+        .or_else(|| Some(format!("The agent joins {}", going.as_ref()?.0)))
         .or_else(|| place.as_ref().map(|place| place.note.clone()))
         .unwrap_or_default();
     let problem = |pick: &KitLaunchPick| pick.model.as_deref().and_then(launch::model_problem);
@@ -562,8 +577,7 @@ pub fn rows(
 fn row(project: &LaunchProject, ask: &NewAgentAsk, known: &Known) -> KitProjectRow {
     let shown = project.shown(None, None);
     let shown = shown.as_deref();
-    let view =
-        shown.map(|place| launch::place_view(place, &project.name, project.chats, &project.runs));
+    let view = shown.map(|place| launch::place_view(place, project));
     let sandbox = project.in_sandbox(shown);
     let words = host_words(Some(project), view.as_ref(), sandbox, ask.own.as_deref());
     let folder = launch::short_path(&project.cwd);
@@ -625,7 +639,7 @@ fn row(project: &LaunchProject, ask: &NewAgentAsk, known: &Known) -> KitProjectR
 /// Why nothing starts in `project` at `place`, whatever the harness.
 fn cannot(project: &LaunchProject, place: Option<&ProjectPlace>) -> Option<String> {
     gone(project).or_else(|| {
-        let view = launch::place_view(place?, &project.name, project.chats, &project.runs);
+        let view = launch::place_view(place?, project);
         (!view.starts).then_some(view.note)
     })
 }

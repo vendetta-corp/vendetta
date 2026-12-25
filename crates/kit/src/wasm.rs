@@ -27,6 +27,13 @@ pub fn start_view(start: &str, now_ms: f64) -> Option<String> {
     serde_json::to_string(&crate::start::start_view(&start, now_ms as i64)).ok()
 }
 
+/// Where the agent of a topic's `start` will run, as JSON (`start::start_place`).
+#[wasm_bindgen(js_name = startPlace)]
+pub fn start_place(start: &str, workers: Vec<String>) -> Option<String> {
+    let start = serde_json::from_str(start).ok()?;
+    serde_json::to_string(&crate::start::start_place(&start, &workers)).ok()
+}
+
 /// What a chat whose agent runs an older build shows (`restart::update_label`);
 /// an empty `running` is unknown.
 #[wasm_bindgen(js_name = updateLabel)]

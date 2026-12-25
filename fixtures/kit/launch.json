@@ -223,11 +223,11 @@
     "sandbox_name": null,
     "detail": "",
     "note": "Starts a new Acme run first",
-    "status": "Made first",
+    "status": "Starts one for this agent",
     "starts": true,
     "sandbox": false,
     "run": "acme",
-    "glyph": "run"
+    "can_be_default": false
    }
   },
   {
@@ -249,8 +249,9 @@
    "view": {
     "name": "New Acme run",
     "host": null,
-    "detail": "From desk",
-    "run": "acme"
+    "detail": "",
+    "run": "acme",
+    "can_be_default": false
    }
   },
   {
@@ -272,7 +273,8 @@
    "view": {
     "note": "Can't start here: me/shop has no workflow on its default branch",
     "status": "me/shop has no workflow on its default branch",
-    "starts": false
+    "starts": false,
+    "can_be_default": false
    }
   },
   {
@@ -287,7 +289,8 @@
    "view": {
     "name": "New acme run",
     "status": "None can be made now",
-    "starts": false
+    "starts": false,
+    "can_be_default": false
    }
   },
   {
@@ -309,7 +312,111 @@
    ],
    "view": {
     "note": "desk is unreachable",
-    "starts": false
+    "starts": false,
+    "can_be_default": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": true,
+    "on": "desk"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "beside": [
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "desk/acme",
+     "clonable": true,
+     "on": "desk"
+    },
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "vm/acme",
+     "clonable": false,
+     "on": "vm"
+    }
+   ],
+   "view": {
+    "name": "New Acme run",
+    "detail": "From desk",
+    "status": "Starts one for this agent"
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": true,
+    "on": "desk"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "beside": [
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "desk/acme",
+     "clonable": true,
+     "on": "desk"
+    },
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "vm/other",
+     "clonable": false,
+     "on": "vm"
+    }
+   ],
+   "view": {
+    "detail": ""
+   }
+  },
+  {
+   "place": {
+    "os": "linux",
+    "tags": [],
+    "kind": "host",
+    "place": "acme-login",
+    "clonable": false,
+    "refused": "place_unknown"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "name": "acme-login",
+    "host": "acme-login",
+    "note": "acme-login is no longer listed",
+    "status": "No longer listed",
+    "starts": false,
+    "run": "acme"
    }
   },
   {

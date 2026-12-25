@@ -52,6 +52,14 @@ pub fn start_view(start: String, now_ms: i64) -> Option<crate::start::KitStartVi
     Some(crate::start::start_view(&start, now_ms))
 }
 
+/// Where the agent of the wire `Start`, as JSON, will run (`start::start_place`).
+#[uniffi::export]
+pub fn start_place(start: String, workers: Vec<String>) -> crate::start::KitStartPlace {
+    serde_json::from_str(&start)
+        .map(|start| crate::start::start_place(&start, &workers))
+        .unwrap_or_default()
+}
+
 /// Every view of the wire `Start`, as JSON, as time passes (`start::start_views`).
 #[uniffi::export]
 pub fn start_views(start: String) -> Vec<crate::start::KitTimedStart> {
