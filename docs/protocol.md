@@ -472,7 +472,9 @@ A harness is an agent program Vendetta observes and launches (Claude Code, Codex
 Each declares its name, look, and capabilities; clients name none themselves, and show an
 id no harness has as the id itself with their generic agent icon.
 
-`harnesses {}` answers `{harnesses: [harness]}`, in the worker's order:
+`harnesses {}` answers `{harnesses: [harness], unfound?: [{id, program}],
+undeclared?: [id]}`, in the worker's order (`unfound`: the enabled harnesses, declared or not, whose
+program the worker does not find; `undeclared`: those it finds whose plugin is installed and has not declared them):
 
 ```json
 {"id": "claude", "name": "Claude",

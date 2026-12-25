@@ -456,6 +456,31 @@ fn a_library_change_is_the_owners_decision() {
     }
 }
 
+/// A harness whose plugin is not installed waits for an install, not a declaration.
+#[test]
+fn an_undeclared_harness_is_one_whose_plugin_is_installed() {
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[harnesses.codex]\ncommand = ['/bin/sh']\n[harnesses.agy]\ncommand = ['/bin/sh']\n\
+         [harnesses.omp]\ncommand = ['/no/omp']\n[plugins.harness-agy]\ncommand = ['stand-in']\n",
+    )
+    .unwrap();
+    vendetta_base::config::set_running(Some(path));
+    let config = vendetta_base::config::load_current().unwrap();
+    vendetta_agents::agents::harnesses::configure(&config.harnesses);
+    let (_dir, mut control) = plugin_control(true);
+    let listed = control.call("harnesses", json!({})).unwrap();
+    // Codex's binary is not beside this test's; agy's table names its own.
+    assert_eq!(listed["undeclared"], json!(["agy"]), "{listed}");
+    let unfound = listed["unfound"].as_array().unwrap();
+    assert!(
+        unfound.contains(&json!({"id": "omp", "program": "/no/omp"})),
+        "{listed}"
+    );
+}
+
 /// What the harnesses hold, and taking it into the library, are the owner's
 /// at their terminal alone: no supervised plugin, one that relays the owner's
 /// decisions neither, lists or removes, and the owner gets past the check.
