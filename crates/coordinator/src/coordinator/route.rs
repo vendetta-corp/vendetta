@@ -182,10 +182,10 @@ impl Router {
     }
 
     /// Worker `from`'s event, told to every other worker: a transcript's
-    /// key wrapped as `from`'s. That approval cards changed is told to the
-    /// owner's workers alone.
+    /// key wrapped as `from`'s. A contained worker lists none of the others'
+    /// agents, cards, prompts, or timers, so it hears of none: only that the
+    /// projects changed, whose records it syncs.
     pub fn event(&self, from: &str, event: Event) {
-        let private = matches!(event, Event::Secrets { .. });
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
@@ -201,7 +201,7 @@ impl Router {
             _ => return,
         };
         for (id, _, link) in self.others(from) {
-            if !private || self.registry.is_owner_worker(&id) {
+            if event == Event::Projects || self.registry.is_owner_worker(&id) {
                 link.event(&event);
             }
         }

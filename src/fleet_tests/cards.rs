@@ -655,7 +655,7 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
 
     // That another's changed is told to the owner's workers, and nothing more of
-    // its secrets to any.
+    // its secrets to any; of another's agents and prompts it is told nothing.
     let other = StandIn::join(&coordinator, "other");
     let link_other = other.link(&coordinator, refuse_all());
     link.events.lock().unwrap().clear();
@@ -670,6 +670,9 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
         Event::Secrets {
             changed: vec![Changed::Policy],
         },
+        Event::Agents,
+        Event::Prompts,
+        Event::Alerts,
         last(9),
     ] {
         link_other.link.event(&event);
@@ -691,5 +694,9 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
         changed: vec![Changed::Requests],
     };
     assert!(told(&link_maker).ends_with(std::slice::from_ref(&requests)));
-    assert_eq!(told(&link), []);
+    // Answered after what it was told before.
+    link.call("list_workers", json!({})).unwrap();
+    let heard = link.events.lock().unwrap().clone();
+    let its = |event: &Event| matches!(event, Event::Projects | Event::Workers);
+    assert!(heard.iter().all(its), "{heard:?}");
 }
