@@ -69,8 +69,10 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Prompts and commands
 
-- After Escape in its terminal Claude drops the Mod's prompts until someone types there:
-  refuse with that reason; never work around it.
+- After Escape in its terminal, over a turn or a command, Claude refuses the Mod's prompts and
+  commands until someone types there: refuse with that reason; never work around it. The Escape is
+  `session.stop`'s to tell, never a turn's end (a command has none); only what Claude itself refused
+  is blamed on it.
 - A prompt sent while another enters Claude (a background task's end, one typed) is held as a
   mid-turn one is, never refused: it joins the turn that one starts, or goes once it is refused.
   Claude reads running meanwhile, so what needs it idle is refused, never held.

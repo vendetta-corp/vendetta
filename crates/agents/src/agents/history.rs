@@ -1203,6 +1203,30 @@ fn own_session_file(
         .map(|entry| PathBuf::from(entry.session_file))
 }
 
+/// The sessions the journals named for this process record it in.
+pub(crate) fn sessions_of(
+    boot: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let suffix = format!("-{provider}-{pid}-{process_start}.json");
+    let named = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(&suffix))
+    };
+    journal_files(&directory())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(path, _)| named(path))
+        .filter_map(|(path, _)| read_journal(&path))
+        .flatten()
+        .filter(|entry| entry.boot == boot && !entry.session_id.is_empty())
+        .map(|entry| entry.session_id)
+        .collect()
+}
+
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();

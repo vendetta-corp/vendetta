@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 use vendetta_protocol::reference::{self, Reference};
@@ -227,6 +227,7 @@ impl Router {
         } else {
             HashMap::new()
         };
+        self.follow_early_keys(agents, !exited.is_empty());
         let ended = self.ended_chats(agents, &exited);
         let now = Instant::now();
         let (mut settled_mutes, mut settled_keeps) = (Vec::new(), Vec::new());
@@ -285,6 +286,8 @@ impl Router {
             chats.push(Chat {
                 destination: topic.destination.clone().expect("bound"),
                 conversation_key: key.clone(),
+                early_keys: topic.early_keys.clone(),
+                process_key_spent: topic.process_key_spent,
                 muted,
                 kept,
                 // Keeping ends being ephemeral.
@@ -336,6 +339,48 @@ impl Router {
         if self.chats.told.as_ref() != Some(&chats) && self.commit_or_skip() {
             self.transport.unrecorded().set_chats(&chats);
             self.chats.told = Some(chats);
+        }
+    }
+
+    /// Each chat's early keys as the worker lists them, from the history too
+    /// with `exited`. One it lists none for, as once it dropped its oldest,
+    /// keeps what it had, but for a key that is spent since.
+    fn follow_early_keys(&mut self, agents: &[Agent], exited: bool) {
+        let (early, left) = if exited {
+            self.history_early()
+        } else {
+            Default::default()
+        };
+        let live: HashMap<&str, &Agent> = agents
+            .iter()
+            .map(|agent| (agent.conversation_key.as_str(), agent))
+            .collect();
+        let spent: HashSet<&str> = agents
+            .iter()
+            .filter(|agent| agent.process_key_spent)
+            .map(|agent| agent.process_key.as_str())
+            .collect();
+        let mut changed = false;
+        for topic in &mut self.state.topics {
+            let agent = live.get(topic.conversation_key.as_str());
+            let listed = agent
+                .map(|agent| &agent.early_keys)
+                .or_else(|| early.get(&topic.conversation_key));
+            let mut keys = listed
+                .filter(|keys| !keys.is_empty())
+                .unwrap_or(&topic.early_keys)
+                .clone();
+            keys.retain(|key| !spent.contains(key.as_str()) && !left.contains(key));
+            let own = agent.map_or(topic.process_key_spent, |agent| agent.process_key_spent);
+            if topic.early_keys != keys || topic.process_key_spent != own {
+                topic.early_keys = keys;
+                topic.process_key_spent = own;
+                changed = true;
+            }
+        }
+        // Unsaved, the next listing gives them again.
+        if changed && let Err(error) = self.save() {
+            eprintln!("Early agent keys: {error:#}");
         }
     }
 
@@ -552,8 +597,14 @@ impl Router {
                 .rev()
                 .filter(|topic| {
                     let own = self.fleet_id.as_deref();
+                    let early = topic.early_keys.iter().map(String::as_str);
                     bound(topic)
-                        && reference::names_here(&topic.conversation_key, own, &wanted.hash)
+                        && reference::link_keys(
+                            &topic.conversation_key,
+                            early,
+                            topic.process_key_spent,
+                        )
+                        .any(|key| reference::names_here(key, own, &wanted.hash))
                 })
                 .map(|topic| {
                     let live = self

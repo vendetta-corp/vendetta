@@ -185,6 +185,20 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
         })
 }
 
+/// The first session of the root, as its earlier helpers' `records` have it.
+pub(super) fn first_session(records: &[(PathBuf, bool)], root: u32, start: &str) -> Option<String> {
+    records
+        .iter()
+        .filter_map(|(path, _)| NativeRecord::read(path))
+        .filter(|record| {
+            let hook = &record.hook;
+            hook.provider == ID && hook.pid == root && hook.process_start == start
+        })
+        .min_by_key(|record| record.hook.heartbeat_ms)
+        .map(|record| record.first_session)
+        .filter(|session| !session.is_empty())
+}
+
 /// The records earlier helpers of the root left in `records`.
 pub(super) fn earlier(records: &Path, root: u32, start: &str, own: &Path) -> Vec<(PathBuf, bool)> {
     earlier_records(records, ID, root, start, own)
@@ -456,7 +470,15 @@ pub(crate) fn run() -> Result<()> {
         &start,
         &helper_start,
     )?;
+    let hook = records.join(format!(
+        "{}{}-{helper_start}.json",
+        native::record_prefix(ID, root, &start),
+        std::process::id()
+    ));
+    let prior = earlier(&records, root, &start, &hook);
     let mut host = Host {
+        first_session: first_session(&prior, root, &start)
+            .unwrap_or_else(|| bootstrap.session_id.clone()),
         identity: Identity {
             provider: ID.to_string(),
             pid: root,
@@ -468,11 +490,7 @@ pub(crate) fn run() -> Result<()> {
         healthy: None,
         pending: None,
         settled: None,
-        hook: records.join(format!(
-            "{}{}-{helper_start}.json",
-            native::record_prefix(ID, root, &start),
-            std::process::id()
-        )),
+        hook,
         hook_inode: None,
         written: None,
         unwritten: false,
@@ -484,7 +502,6 @@ pub(crate) fn run() -> Result<()> {
         policy_wait: None,
         held: None,
     };
-    let prior = earlier(&records, root, &start, &host.hook);
     host.observed = carried(&prior, root, &start);
     host.persist()?;
     // The state a replaced helper left reads until this one's Mod reports;

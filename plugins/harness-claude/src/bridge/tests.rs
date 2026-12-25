@@ -40,6 +40,7 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
 
 fn host() -> Host {
     Host {
+        first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
             pid: 1,
@@ -62,7 +63,6 @@ fn host() -> Host {
             subagents: Vec::new(),
             usage: None,
             effort: None,
-            stopped: false,
             approvals: Vec::new(),
             dialog: None,
             unseen: None,
@@ -980,36 +980,6 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     assert_eq!(running(&host), Value::Null, "stale");
 }
 #[test]
-fn inspection_tells_a_stop_from_the_terminal() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut host = host();
-    host.hook = dir.path().join("claude-native.json");
-    let stopped = |host: &Host| {
-        let request = External {
-            v: 1,
-            identity: host.identity.clone(),
-            op: Operation::Inspect,
-        };
-        let mut response = host.response();
-        assert_eq!(host.operation(request, &mut response).unwrap(), None);
-        response["stopped"].clone()
-    };
-    let state = |seq: u64, stopped: Option<bool>| {
-        let mut state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
-        if let Some(stopped) = stopped {
-            state["stopped"] = json!(stopped);
-        }
-        serde_json::to_vec(&state).unwrap()
-    };
-    host.control("/state", &state(2, Some(true))).unwrap();
-    assert_eq!(stopped(&host), json!(true));
-    host.control("/state", &state(3, None)).unwrap();
-    assert_eq!(stopped(&host), json!(false));
-    host.control("/state", &state(4, Some(true))).unwrap();
-    host.healthy = None;
-    assert_eq!(stopped(&host), json!(false), "stale");
-}
-#[test]
 fn a_mod_from_another_release_keeps_its_session_linked() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
@@ -1063,8 +1033,8 @@ fn http_rejects_ambiguous_framing() {
     }
 }
 #[test]
-fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
-    for status in ["taken", "after_turn"] {
+fn what_was_left_unsent_is_refused_with_why() {
+    for status in ["taken", "after_turn", "stopped"] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -1087,7 +1057,7 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
         std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
-        assert_eq!(reply["rejected"], true, "nothing was interrupted");
+        assert_eq!(reply["rejected"], true, "nothing was sent");
         assert_eq!(reply["error"], status);
     }
 }
@@ -1956,6 +1926,24 @@ fn companion_replacement_is_preserved_with_external_provenance() {
     assert!(fixture.path.with_extension("owner").exists());
     assert!(control.exists());
     assert!(control.with_extension("owner").exists());
+}
+/// A Claude's one record names its first session after `/clear` too, over a
+/// helper restart: a link made before it had a session is never the second's.
+#[test]
+fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    let prefix = native::record_prefix(ID, 1, "1");
+    host.hook = dir.path().join(format!("{prefix}4000001-1.json"));
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    assert_eq!(host.identity.session_id, "replacement");
+    let sessions = native::sessions_of(dir.path(), ID, 1, "1");
+    assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
+    assert!(native::sessions_of(dir.path(), ID, 1, "2").is_empty());
+    let next = dir.path().join(format!("{prefix}4000002-1.json"));
+    let prior = earlier(dir.path(), 1, "1", &next);
+    let first = first_session(&prior, 1, "1");
+    assert_eq!(first.as_deref(), Some("session"));
 }
 #[test]
 fn unknown_keeps_the_last_known_time_and_state() {
