@@ -172,8 +172,6 @@ pub fn sibling(name: &str) -> Result<PathBuf> {
     Ok(current.with_file_name(name))
 }
 
-/// The enabled harness plugins, Vendetta's own first in `SHIPPED` order, then
-/// by name: the order a conflict between kept declarations is settled in.
 /// The harness plugins `config` turns on, installed or not.
 pub fn harness_plugin_names(plugins: &Plugins) -> Vec<String> {
     enabled_where(plugins, |_| true)
@@ -182,8 +180,17 @@ pub fn harness_plugin_names(plugins: &Plugins) -> Vec<String> {
         .collect()
 }
 
+/// The harness plugins `config` turns off.
+pub fn harness_plugins_off(plugins: &Plugins) -> Vec<String> {
+    plugins
+        .iter()
+        .filter(|(name, plugin)| !plugin.enabled && plugin.manifest(name).harness)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// The enabled harness plugins, Vendetta's own first in `SHIPPED` order, then
-/// by name.
+/// by name: the order a conflict between kept declarations is settled in.
 pub fn harness_plugins(plugins: &Plugins) -> Vec<String> {
     let mut plugins: Vec<(usize, &String)> = enabled_plugins(plugins)
         .filter(|(name, plugin)| plugin.manifest(name).harness)
@@ -407,6 +414,17 @@ pub fn without_host_plugins(plugins: &mut Plugins) {
                 enabled: false,
                 ..plugin.clone()
             });
+        }
+    }
+}
+
+/// `plugins` with a table for each shipped harness of `ids` without one: those whose
+/// program the config names, which run whatever `PATH` holds.
+pub fn with_harnesses<'a>(plugins: &mut Plugins, ids: impl Iterator<Item = &'a str>) {
+    for id in ids {
+        let name = format!("harness-{id}");
+        if shipped_manifest(&name).is_some_and(|manifest| manifest.harness) {
+            plugins.entry(name).or_insert_with(implicit);
         }
     }
 }

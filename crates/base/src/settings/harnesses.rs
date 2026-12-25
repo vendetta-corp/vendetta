@@ -230,9 +230,21 @@ impl<'de> Deserialize<'de> for Settings {
 
 /// `settings`' harnesses checked against what the worker knows: each it
 /// names launches, or is the id of an enabled harness plugin `plugins`
-/// (each named `harness-ID`) whose declaration has not arrived yet. A
+/// (each named `harness-ID`) whose declaration has not arrived yet. One of
+/// `off`, the harness plugins turned off, keeps its table but is no default. A
 /// manager's team choice is checked once its harness is known.
-pub fn validate(settings: &Settings, plugins: &[String]) -> anyhow::Result<()> {
+pub fn validate(settings: &Settings, plugins: &[String], off: &[String]) -> anyhow::Result<()> {
+    let serves = |plugins: &[String], id: &str| {
+        plugins
+            .iter()
+            .any(|plugin| plugin.strip_prefix("harness-") == Some(id))
+    };
+    if let Some(default) = &settings.default {
+        anyhow::ensure!(
+            !serves(off, default.as_str()),
+            "harnesses.default is {default}, whose plugin harness-{default} is off: choose another default, or turn it on"
+        );
+    }
     for provider in settings.named() {
         match crate::harnesses::get(provider.as_str()) {
             Some(harness) => anyhow::ensure!(
@@ -241,9 +253,7 @@ pub fn validate(settings: &Settings, plugins: &[String]) -> anyhow::Result<()> {
                 ids(plugins)
             ),
             None => anyhow::ensure!(
-                plugins
-                    .iter()
-                    .any(|plugin| plugin.strip_prefix("harness-") == Some(provider.as_str())),
+                serves(plugins, provider.as_str()) || serves(off, provider.as_str()),
                 "unknown harness {provider}: harnesses take default and one of {}",
                 ids(plugins)
             ),
