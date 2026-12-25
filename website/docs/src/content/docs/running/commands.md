@@ -2412,7 +2412,7 @@ vendetta project adopt [OPTIONS] <FOLDER> <ID> <AGENT>
 
 ```text
 Arguments:
-  <FOLDER>  The project's folder
+  <FOLDER>  The project's folder, as `vendetta project status` shows it
   <ID>      The declared agent's id in vendetta.toml
   <AGENT>   The running agent, by key
 ```
