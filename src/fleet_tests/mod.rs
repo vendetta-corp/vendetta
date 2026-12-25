@@ -632,14 +632,17 @@ impl StandIn {
                 })
                 .unwrap();
         }
-        Linked {
+        let linked = Linked {
             link,
             events,
             heard,
             stop,
             calls,
             instance: self.instance.clone(),
-        }
+        };
+        // Welcomed before the coordinator routes to it: answered, it does.
+        linked.call("list_workers", json!({})).unwrap();
+        linked
     }
 }
 
