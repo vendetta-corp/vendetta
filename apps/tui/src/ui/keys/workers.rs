@@ -294,7 +294,7 @@ pub(super) fn delete_elsewhere(
         let n = agents.len();
         Ok((
             format!(
-                "Deleted {n} agent{} on its worker.{continues}",
+                "Deleted {n} agent{}.{continues}",
                 if n == 1 { "" } else { "s" }
             ),
             None,

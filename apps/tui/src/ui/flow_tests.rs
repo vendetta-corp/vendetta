@@ -515,21 +515,63 @@ fn shift_m_releases_a_member_or_dissolves_a_team_and_a_failure_is_never_retried(
     assert!(app.error.contains("Check the tree"), "{}", app.error);
 }
 
+/// An agent of another worker, as a deletion names it.
+fn on_another_worker(key: &str, name: &str) -> TeamAgent {
+    TeamAgent {
+        key: key.into(),
+        name: name.into(),
+        project: String::new(),
+        cwd: String::new(),
+        provider: "codex".into(),
+        master: false,
+        manager: false,
+        managers: vec![],
+    }
+}
+
+#[test]
+fn other_workers_agents_tagged_with_this_ones_are_asked_about_once_these_are_confirmed() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    let exited = archived(&app.panes[1]);
+    app.update_history(vec![exited]);
+    app.focus = Focus::History;
+    flow.worker.answer("delete_selection", |_| Ok(json!({})));
+    flow.worker
+        .answer("delete_agent", |_| Ok(json!({"deleted": true})));
+    let tag = |app: &mut App| match &mut app.mode {
+        Mode::Kill { elsewhere, .. } => elsewhere.push(on_another_worker("k-a", "Alpha")),
+        _ => panic!("no confirmation: {}", app.error),
+    };
+    // Cancelled, neither is deleted and nothing more is asked.
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    tag(&mut app);
+    flow.key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.mode, Mode::Normal));
+    // Confirmed, this worker's goes and the other's is asked about.
+    flow.key(&mut app, KeyCode::Char('x'));
+    tag(&mut app);
+    flow.key(&mut app, KeyCode::Enter);
+    let screen = rendered(&mut app, 120, 40);
+    assert!(screen.contains("Delete Alpha?"), "{screen}");
+    assert!(flow.worker.calls_of("delete_agent").is_empty());
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    flow.deleted(&mut app);
+    assert_eq!(flow.worker.calls_of("delete_selection").len(), 1);
+    assert_eq!(
+        flow.worker.calls_of("delete_agent"),
+        vec![json!({"agent": "k-a"})]
+    );
+    assert!(app.error.is_empty(), "{}", app.error);
+}
+
 #[test]
 fn agents_deleted_on_another_worker_before_one_that_is_not_are_named_with_their_reasons() {
     for refused in [true, false] {
         let flow = Flow::new();
         let mut app = history_app();
-        let agent = |key: &str, name: &str| TeamAgent {
-            key: key.into(),
-            name: name.into(),
-            project: String::new(),
-            cwd: String::new(),
-            provider: "codex".into(),
-            master: false,
-            manager: false,
-            managers: vec![],
-        };
         flow.worker.answer("delete_agent", move |args| {
             match args["agent"].as_str().unwrap() {
                 "k-a" => Ok(json!({"deleted": true, "continues": "Its turn may go on."})),
@@ -539,7 +581,11 @@ fn agents_deleted_on_another_worker_before_one_that_is_not_are_named_with_their_
             }
         });
         let agents = [("k-a", "Alpha"), ("k-b", "Beta"), ("k-c", "Gamma")];
-        app.mode = Mode::DeleteElsewhere(agents.map(|(key, name)| agent(key, name)).into());
+        app.mode = Mode::DeleteElsewhere(
+            agents
+                .map(|(key, name)| on_another_worker(key, name))
+                .into(),
+        );
         flow.key(&mut app, KeyCode::Enter);
         settle_team(&mut app);
         let failed = if refused {

@@ -62,7 +62,11 @@ impl App {
                     _ => format!("Delete {} agents?", agents.len()),
                 },
                 agents.clone(),
-                "It runs on another worker, which stops it if idle and deletes its conversation, chats, and topics there and here. Its files stay.".to_owned(),
+                match agents.as_slice() {
+                    [_] => "It runs on another worker, which stops it if idle and deletes its conversation, chats, and topics there and here. Its files stay.",
+                    _ => "They run on other workers, which stop each one if idle and delete its conversation, chats, and topics there and here. Their files stay.",
+                }
+                .to_owned(),
                 crate::dialog::RED,
                 "delete",
             ),
@@ -330,7 +334,14 @@ impl App {
         );
     }
 
-    pub(in crate::ui) fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
+    /// The confirmation of `deletion`, and that `elsewhere` agents of other
+    /// workers are asked about next.
+    pub(in crate::ui) fn draw_deletion(
+        &mut self,
+        frame: &mut Frame,
+        deletion: &Deletion,
+        elsewhere: usize,
+    ) {
         let width = self.overlay_width(frame.area(), 84);
         let mut lines = deletion_lines(
             deletion,
@@ -355,6 +366,16 @@ impl App {
                     if declared == 1 { "it" } else { "them" },
                 ),
                 Style::default().fg(YELLOW),
+            ));
+        }
+        if elsewhere > 0 {
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(
+                match elsewhere {
+                    1 => "Then asks about the agent on another worker.".to_owned(),
+                    n => format!("Then asks about the {n} agents on other workers."),
+                },
+                Style::default().fg(MUTED),
             ));
         }
         let confirm = if deletion.entries.is_empty() {

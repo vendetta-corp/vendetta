@@ -243,13 +243,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     ),
     (
         Gap(FLEET_GAPS),
-        &[
-            "add_person_note",
-            "chat_people",
-            "delete_selection",
-            "person_notes",
-            "plan_selection",
-        ],
+        &["add_person_note", "chat_people", "person_notes"],
     ),
     (
         Here("it acts on this machine's own terminals and windows"),
@@ -272,7 +266,12 @@ const TABLE: &[(Reach, &[&str])] = &[
     ),
     (
         Here("`delete_agent` deletes another worker's conversation"),
-        &["delete_history", "plan_history_deletion"],
+        &[
+            "delete_history",
+            "delete_selection",
+            "plan_history_deletion",
+            "plan_selection",
+        ],
     ),
     (
         Here("an agent asks it about itself, on its own worker"),

@@ -238,6 +238,7 @@ impl App {
                 self.mode = Mode::Kill {
                     deletion,
                     sandbox_plan: None,
+                    elsewhere: Vec::new(),
                 };
             }
             Err(error) => self.error = error.to_string(),
@@ -262,6 +263,7 @@ impl App {
                 self.mode = Mode::Kill {
                     deletion,
                     sandbox_plan: Some(plan),
+                    elsewhere: Vec::new(),
                 };
             }
             Err(error) => self.error = format!("{error:#}"),
