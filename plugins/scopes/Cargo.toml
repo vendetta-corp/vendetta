@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-scopes"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Each Vendetta agent in its own systemd user scope with memory, CPU and task limits"
 license = "AGPL-3.0-only"

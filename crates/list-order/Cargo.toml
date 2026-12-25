@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-list-order"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The chat list's order, computed server side, and the views clients derive from it"
 license = "AGPL-3.0-only"

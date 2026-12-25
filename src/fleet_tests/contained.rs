@@ -1305,6 +1305,57 @@ fn a_contained_workers_project_files_are_offered_nowhere() {
     assert_eq!(of(&lab), json!([]));
 }
 
+/// It runs no project file, so one that is away stands in the way of no call
+/// that names a file by its folder alone; an owner's worker that is, does.
+#[test]
+fn a_made_host_that_is_away_blocks_no_call_about_a_folder() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let beside = StandIn::of(&a, "beside");
+    let link_a = coordinator
+        .world
+        .run(|| beside.link(&coordinator, refuse_all()));
+    let lab = made(&coordinator, &beside, &link_a, "lab");
+    let b = StandIn::join(&coordinator, "b");
+    let start = || {
+        let start = json!({"folder": "/nowhere", "id": "helper"});
+        let refused = a.try_owner("start_declared", start).unwrap_err();
+        format!("{refused:#}")
+    };
+    // A worker is known to be away once it named its places.
+    let link = |worker: &StandIn| {
+        let link = worker.link(&coordinator, Arc::new(|_, _| Ok(json!({"files": []}))));
+        let places = json!([{"place": "host", "os": "linux"}]);
+        let named = json!({"records": [], "places": places, "trust": {}});
+        link.call("projects_sync", named).unwrap();
+        link
+    };
+    let link_b = link(&b);
+    drop(link(&lab));
+    let away = |name: &str| {
+        let fleet = a.call("fleet_resources", json!({}));
+        let workers = fleet["workers"].as_array().unwrap().clone();
+        workers
+            .iter()
+            .any(|worker| worker["name"] == name && worker["unreachable"] == true)
+            .then_some(())
+    };
+    wait(|| "a does not see lab away".into(), || away("lab"));
+    wait(
+        || format!("lab stands in the way: {}", start()),
+        || start().contains("/nowhere is not a folder").then_some(()),
+    );
+    drop(link_b);
+    wait(|| "a does not see b away".into(), || away("b"));
+    let refused = start();
+    assert!(
+        refused.starts_with("worker_unreachable: b did not answer"),
+        "{refused}"
+    );
+}
+
 /// Its agents can't run what a project file declares: the file that a worker
 /// alone offered is offered no more once its host is a made one, and what
 /// would trust or run it is refused with nothing kept there.
