@@ -799,3 +799,53 @@ fn a_gap_is_filled_from_messages_the_chat_does_not_hold() {
     chat.apply(&older("200", 101..200, true));
     assert_eq!(ids(&chat).len(), 100);
 }
+
+/// A snapshot of a server started as `epoch`, holding `messages` of chat t1.
+fn restarted(epoch: &str, messages: &[Value]) -> Value {
+    let mut frame = snapshot(epoch, 0..0, false);
+    frame["messages"] = json!(messages);
+    frame
+}
+
+/// The owner's message as the server that took it shows it, waiting for its agent.
+fn waits(id: &str) -> Value {
+    json!({"id": id, "topic": "t1", "from": "owner", "ts": 1, "kind": "text",
+        "format": "plain", "text": format!("text {id}"), "outcome": "accepted",
+        "receipt": "waiting", "cancellable": true, "rev": 1})
+}
+
+fn cards(chat: &Chat) -> Vec<(String, usize)> {
+    let queued = chat.queued(Some("t1"), false, false);
+    let card = |c: &vendetta_kit::queued::Card| (c.id.clone(), c.actions.len());
+    queued.cards.iter().map(card).collect()
+}
+
+/// Issue 879: a restarted server forgot the message, so nothing would ever settle it.
+#[test]
+fn a_waiting_message_a_new_servers_snapshot_leaves_out_is_no_longer_queued() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("102")]));
+    assert_eq!(cards(&chat).len(), 2);
+    chat.take_changes();
+    chat.apply(&restarted("e2", &[waits("102")]));
+    assert_eq!(
+        cards(&chat),
+        [("102".into(), 1)],
+        "one counts, as one waits"
+    );
+    // It stays in the chat, never as read, and the apps are told to draw it again.
+    let held = chat.find(Some("t1"), "101").unwrap();
+    assert_eq!((held.receipt, held.cancellable), (None, false));
+    assert_eq!(held.delivery, Some(Delivery::Accepted));
+    assert!(chat.take_changes().messages["t1"].updated.contains("101"));
+}
+
+#[test]
+fn buttons_cleared_ends_a_messages_wait() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101")]));
+    chat.apply(&json!({"type": "buttons_cleared", "seq": 2, "topic": "t1", "id": "101"}));
+    assert!(cards(&chat).is_empty());
+    let held = chat.find(Some("t1"), "101").unwrap();
+    assert_eq!((held.receipt, held.cancellable), (None, false));
+}
