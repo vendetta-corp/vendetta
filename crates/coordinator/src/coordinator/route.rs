@@ -19,6 +19,7 @@ use std::{
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::reach::{Asker, Reach, reach};
+use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity, worker_key, worker_prompt};
 
 /// The listings a worker may ask the fleet's of.
@@ -33,6 +34,7 @@ pub(crate) const LISTINGS: &[&str] = &[
     "live",
     "notifications",
     "agent_notes",
+    "secret_requests",
 ];
 
 /// What another worker asks of the Master's: starting it, and the command
@@ -179,6 +181,10 @@ impl Router {
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).
             Event::ProxyTargets => return,
+            // Its open requests are the others' to show, and nothing else of its secrets.
+            Event::Secrets { changed } if changed.contains(&Changed::Requests) => Event::Secrets {
+                changed: vec![Changed::Requests],
+            },
             event if vendetta_base::link::wire::passed_on(&event) => event,
             _ => return,
         };
@@ -196,7 +202,7 @@ impl Router {
         params: Value,
     ) -> Result<Value> {
         match method {
-            "fleet_list" => self.list(caller, params),
+            "fleet_list" => self.list(caller, owner_caller, params),
             "fleet_call" => self.call(owner_caller, params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
@@ -221,12 +227,13 @@ impl Router {
         Ok(result)
     }
 
-    fn list(&self, caller: &str, params: Value) -> Result<Value> {
+    fn list(&self, caller: &str, owner_caller: bool, params: Value) -> Result<Value> {
         let method = params["method"].as_str().unwrap_or_default().to_owned();
         anyhow::ensure!(
             LISTINGS.contains(&method.as_str()),
             "Not a listing the fleet serves: {method}"
         );
+        enforce_call_policy(owner_caller, &method)?;
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let others = self.others(caller);
         let workers: Vec<Value> = std::thread::scope(|scope| {
@@ -236,11 +243,11 @@ impl Router {
                     let (method, args) = (&method, args.clone());
                     vendetta_instance::scoped(scope, move || -> Value {
                         let answer = link
-                            .lease()
+                            .lease_for_caller(owner_caller)
                             .and_then(|mut lease| lease.call(method, args, LISTING_TIME));
                         match answer {
                             Ok(mut result) => {
-                                WRAPPING.wrap(id, &mut result);
+                                WRAPPING.wrap_answer(id, method, &mut result);
                                 json!({"id": id, "name": name, "result": result})
                             }
                             // Linked but not answering: named, so the caller
@@ -449,7 +456,13 @@ fn call_policy(method: &str) -> CallerPolicy {
         Some(Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker) | Reach::Given(_)) => {
             CallerPolicy::OwnerWorkerOnly
         }
-        _ if matches!(method, "quiet_schedule" | "service_call") => CallerPolicy::OwnerWorkerOnly,
+        _ if matches!(
+            method,
+            "quiet_schedule" | "secret_requests" | "service_call"
+        ) =>
+        {
+            CallerPolicy::OwnerWorkerOnly
+        }
         _ => CallerPolicy::AnyWorker,
     }
 }
@@ -584,6 +597,7 @@ mod tests {
             ("prompts", json!({"prompts": ["5f-1"]})),
             ("cancel_prompt", json!({"prompt": "5f-1"})),
             ("cancel_alert", json!({"id": 3})),
+            ("secret_decide", json!({"request": "9c", "allow": false})),
         ] {
             let refused = of_worker(false, method, params.clone());
             assert!(refused.starts_with("owner_only:"), "{refused}");

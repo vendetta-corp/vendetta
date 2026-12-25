@@ -1018,6 +1018,9 @@ pub struct AgentRef {
     /// The person whose agent it is, on the admin's worker for a shared vault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// The name of the worker it runs on, when that is another than the one asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
 }
 
 /// `secret_decide {request, allow, scope?, minutes?}`.
@@ -1038,6 +1041,19 @@ pub struct DecideArgs {
     // An ask's answer, which allowing one needs; nothing else takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<SecretValue>,
+    // `value` for another worker's ask, sealed to it: the coordinator's link's alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<SealedAnswer>,
+}
+
+/// An ask's answer on its way to the worker that asks: only it can open it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SealedAnswer {
+    /// The answer under a key made for it, base64.
+    pub data: String,
+    /// That key, sealed to the worker, base64.
+    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1098,10 +1114,14 @@ pub struct GrantsAnswer {
 }
 
 /// What `secret_requests {}` answers: the open requests, oldest first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequestsAnswer {
     pub requests: Vec<SecretRequest>,
+    /// The other workers that did not answer, by id: a request of theirs may
+    /// be open still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered: Vec<String>,
 }
 
 /// What a method that only acts answers: `secret_revoke`,

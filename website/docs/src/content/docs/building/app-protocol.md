@@ -966,8 +966,8 @@ its own words, never the reason or command. `secret`:
 
 - `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms`,
   when it expires undecided, 10 minutes after it was made.
-- `requester` `{name, provider?, project?, sandbox?, person?}`: the agent, `name` its
-  title.
+- `requester` `{name, provider?, project?, sandbox?, worker?, person?}`: the agent, `name` its
+  title, `worker` the name of another worker it runs on.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
 - `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new

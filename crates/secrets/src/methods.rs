@@ -74,6 +74,16 @@ fn owner_or(secrets: &Secrets, method: &str, who: &Who, role: Role) -> Result<()
     }
 }
 
+/// Whether `who` may see and decide the open requests, as [`serve`] checks for
+/// this worker's own, and if so, whether asks and confirmations too.
+pub fn decides(secrets: &Secrets, method: &str, who: &Result<Who, String>) -> Result<bool> {
+    let who = who
+        .as_ref()
+        .map_err(|why| anyhow!("owner_only: {method} is for the owner: {why}"))?;
+    owner_or(secrets, method, who, Role::Cards)?;
+    Ok(crate::asks::sees_typed(who))
+}
+
 /// Whether `who` may set or confirm the policy: the owner's terminal or the
 /// app plugin.
 pub(crate) fn may_set_policy(secrets: &Secrets, who: &Who) -> Result<()> {
@@ -200,6 +210,7 @@ pub fn serve_as(
             empty(&params)?;
             serde_json::to_value(RequestsAnswer {
                 requests: secrets.requests(who),
+                unanswered: Vec::new(),
             })?
         }
         wire::SECRET_DECIDE => {
@@ -435,6 +446,7 @@ mod tests {
             project: None,
             sandbox: None,
             person: None,
+            worker: None,
         });
         for (method, params) in [
             (wire::SECRET_REQUESTS, json!({})),

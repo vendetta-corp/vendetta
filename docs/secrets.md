@@ -140,6 +140,10 @@ vendetta secret decide ID --allow --scope project --minutes 120   # 480 by defau
 vendetta secret decide ID --deny
 ```
 
+With a [coordinator](coordinator.md), cards of agents on every worker show in each app, chat, and
+chooser, naming the worker, and your answer goes there. While that worker is out of reach its cards
+wait, and nothing is decided.
+
 Telegram and Discord show cards unless their table says `secret_approvals = false`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.
 

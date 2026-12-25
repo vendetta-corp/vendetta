@@ -23,6 +23,8 @@ mod sight;
 pub mod store;
 pub mod sweep;
 
+pub use asks::typed;
+
 mod decide;
 mod policy_ops;
 mod reveal;
@@ -553,6 +555,7 @@ impl Secrets {
                             project: None,
                             sandbox: None,
                             person: None,
+                            worker: None,
                         }),
                         Subject::Project { .. } => Actor::Owner,
                     };

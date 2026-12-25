@@ -16,6 +16,7 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use vendetta_protocol::secrets::{SealedAnswer, SecretValue};
 
 /// What a sealed box's key derivation names, so its keys serve nothing else.
 const BOX_INFO: &[u8] = b"vendetta sealed key v1";
@@ -247,6 +248,32 @@ pub fn decrypt(key: &[u8; 32], name: &str, data: &str) -> Result<Vec<u8>> {
     Ok(opened.to_vec())
 }
 
+/// What an answer's encryption is bound to: the request it answers, which is
+/// no credential's name.
+fn answers(request: &str) -> String {
+    format!("answer:{request}")
+}
+
+/// The owner's typed `value` for `request`, which the worker whose sealing key
+/// is `public` asks: it alone can [`open_answer`].
+pub fn seal_answer(public: &[u8; 32], request: &str, value: &SecretValue) -> Result<SealedAnswer> {
+    let key = random()?;
+    Ok(SealedAnswer {
+        data: encrypt(&key, &answers(request), value.expose().as_bytes())?,
+        key: seal_key(public, &key)?,
+    })
+}
+
+/// The value [`seal_answer`] sealed for `request`, opened with this worker's
+/// sealing key.
+pub fn open_answer(secret: &[u8; 32], request: &str, sealed: &SealedAnswer) -> Result<SecretValue> {
+    let key = open_key(secret, &sealed.key)?;
+    let value = decrypt(&key, &answers(request), &sealed.data)?;
+    Ok(SecretValue::new(
+        String::from_utf8(value).map_err(|_| anyhow!("The answer is not text"))?,
+    ))
+}
+
 /// A public sealing key from base64, as the registry keeps it.
 pub fn public_key(base64: &str) -> Result<[u8; 32]> {
     STANDARD
@@ -320,6 +347,17 @@ mod tests {
     fn worker() -> ([u8; 32], [u8; 32]) {
         let secret: [u8; 32] = random().unwrap();
         (secret, public_of(&secret))
+    }
+
+    #[test]
+    fn a_typed_answer_opens_on_its_worker_for_its_request_alone() {
+        let (mine, theirs) = (random::<32>().unwrap(), random::<32>().unwrap());
+        let value = SecretValue::new("fixture-code".into());
+        let sealed = seal_answer(&public_of(&mine), "9c", &value).unwrap();
+        assert_eq!(open_answer(&mine, "9c", &sealed).unwrap(), value);
+        assert!(open_answer(&theirs, "9c", &sealed).is_err());
+        assert!(open_answer(&mine, "8c", &sealed).is_err());
+        assert!(!serde_json::to_string(&sealed).unwrap().contains("fixture"));
     }
 
     #[test]

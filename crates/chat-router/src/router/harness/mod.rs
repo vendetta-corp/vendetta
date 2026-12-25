@@ -146,6 +146,10 @@ pub struct Harness {
     /// Open secret requests, as `secret_requests` lists them; a decision
     /// ends one.
     pub secret_requests: Vec<Value>,
+    /// The other workers that do not answer `secret_requests`, by id.
+    pub secrets_unanswered: Vec<String>,
+    /// `secret_decide` is refused with this, as before it leaves the worker.
+    pub refuse_secret_decide: Option<String>,
     /// Each `secret_decide`'s arguments, in order.
     pub secret_decisions: Vec<Value>,
     /// The grants `secret_grants` lists.

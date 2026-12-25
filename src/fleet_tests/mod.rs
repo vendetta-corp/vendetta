@@ -7,6 +7,7 @@
 //! home and XDG folders, as on hosts of their own.
 
 mod app_delete;
+mod cards;
 mod coordinator;
 mod credentials;
 mod declared_resume;

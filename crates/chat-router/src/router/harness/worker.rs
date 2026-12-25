@@ -223,9 +223,13 @@ pub fn open_with(
                     !harness.secret_approvals_off,
                     "owner_only: this platform's secret approvals are off"
                 );
-                Ok(json!({"requests": harness.secret_requests}))
+                Ok(json!({"requests": harness.secret_requests,
+                          "unanswered": harness.secrets_unanswered}))
             }
             "secret_decide" => {
+                if let Some(why) = &harness.refuse_secret_decide {
+                    anyhow::bail!("{why}");
+                }
                 harness.secret_decisions.push(args.clone());
                 let before = harness.secret_requests.len();
                 harness

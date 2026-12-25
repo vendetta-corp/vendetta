@@ -91,6 +91,7 @@ pub(crate) fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
         project: text("project"),
         sandbox: None,
         person: None,
+        worker: None,
     }
 }
 

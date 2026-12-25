@@ -1681,91 +1681,99 @@ fn an_agents_subscriber_lets_that_processs_unsubscribed_connections_share_recent
     assert_eq!(vendetta_protocol_rt::process::opens(), before);
 }
 
-#[test]
-fn service_call_over_coordinator_link_requires_linked_owner() {
+/// What a worker answers `method` over its coordinator's link, for one of the
+/// owner's own workers or another's.
+fn over_the_coordinators_link(
+    linked_owner: bool,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
     vendetta_layers_testing::serve();
     let directory = vendetta_layers_testing::tempdir().unwrap();
     let no_tmux = directory.path().join("no-tmux");
-    let supervision = Supervision::default();
-    let hub = Arc::new(Mutex::new(Hub::default()));
-    let stop = Arc::new(AtomicBool::new(false));
-
-    let run_case = |owner_caller: bool| -> String {
-        let (server_stream, mut client_stream) = UnixStream::pair().unwrap();
-        let mut reader = BufReader::new(client_stream.try_clone().unwrap());
-        let no_tmux = no_tmux.clone();
-        let hub = hub.clone();
-        let supervision = supervision.clone();
-        let stop = stop.clone();
-        let handle = thread::spawn(move || {
-            let _ = serve_as(
-                server_stream,
-                &no_tmux,
-                &hub,
-                std::process::id(),
-                &supervision,
-                &stop,
-                true,
-            );
-        });
-
-        vendetta_protocol::write_frame(
-            &mut client_stream,
-            &Frame::Request {
-                id: 1,
-                method: "hello".into(),
-                params: json!({
-                    "protocol": vendetta_protocol::PROTOCOL,
-                    "plugin": "coordinator",
-                    "owner_caller": owner_caller,
-                }),
-            },
-        )
-        .unwrap();
-        match vendetta_protocol::read_frame(&mut reader).unwrap().unwrap() {
+    let (server_stream, mut client) = UnixStream::pair().unwrap();
+    let mut reader = BufReader::new(client.try_clone().unwrap());
+    let serving = thread::spawn(move || {
+        let _ = serve_as(
+            server_stream,
+            &no_tmux,
+            &Arc::new(Mutex::new(Hub::default())),
+            std::process::id(),
+            &Supervision::default(),
+            &Arc::new(AtomicBool::new(false)),
+            true,
+        );
+    });
+    let hello = json!({
+        "protocol": vendetta_protocol::PROTOCOL,
+        "plugin": "coordinator",
+        "owner_caller": linked_owner,
+    });
+    let mut answered = Err(String::new());
+    for (id, method, params) in [(1, "hello", hello), (2, method, params)] {
+        let method = method.into();
+        vendetta_protocol::write_frame(&mut client, &Frame::Request { id, method, params })
+            .unwrap();
+        answered = match vendetta_protocol::read_frame(&mut reader).unwrap().unwrap() {
             Frame::Response {
-                id: 1,
-                result: Some(_),
+                result: Some(result),
                 ..
-            } => {}
-            other => panic!("unexpected hello reply: {other:?}"),
-        }
-
-        vendetta_protocol::write_frame(
-            &mut client_stream,
-            &Frame::Request {
-                id: 2,
-                method: "service_call".into(),
-                params: json!({
-                    "service": "telegram-group",
-                    "method": "post",
-                    "args": {},
-                }),
-            },
-        )
-        .unwrap();
-        let err = match vendetta_protocol::read_frame(&mut reader).unwrap().unwrap() {
+            } => Ok(result),
             Frame::Response {
-                id: 2,
-                error: Some(err),
-                ..
-            } => err,
-            other => panic!("unexpected service_call reply: {other:?}"),
+                error: Some(error), ..
+            } => Err(error),
+            other => panic!("unexpected reply: {other:?}"),
         };
-        drop(client_stream);
-        drop(reader);
-        handle.join().unwrap();
-        err
+        assert!(id == 2 || answered.is_ok(), "{answered:?}");
+    }
+    drop((client, reader));
+    serving.join().unwrap();
+    answered
+}
+
+#[test]
+fn service_call_over_coordinator_link_requires_linked_owner() {
+    let call = |linked_owner| {
+        let params = json!({"service": "telegram-group", "method": "post", "args": {}});
+        over_the_coordinators_link(linked_owner, "service_call", params).unwrap_err()
     };
-
-    let non_owner = run_case(false);
-    assert!(non_owner.starts_with("owner_only:"), "{non_owner}");
-
-    let linked_owner = run_case(true);
+    let refused = call(false);
+    assert!(refused.starts_with("owner_only:"), "{refused}");
+    let passed = call(true);
     assert!(
-        !linked_owner.starts_with("owner_only:"),
-        "linked owner should pass coordinator owner_only check: {linked_owner}"
+        !passed.starts_with("owner_only:"),
+        "linked owner should pass coordinator owner_only check: {passed}"
     );
+}
+
+/// Another of the owner's workers shows this one's cards and passes on what
+/// the owner decides: nothing else of its secrets crosses, and nothing for a
+/// worker that is not the owner's.
+#[test]
+fn over_the_coordinators_link_secrets_are_only_the_cards_and_their_decisions() {
+    let decide = json!({"request": "none", "allow": false});
+    let cards = [("secret_requests", json!({})), ("secret_decide", decide)];
+    for (method, params) in cards.clone() {
+        let refused = over_the_coordinators_link(false, method, params).unwrap_err();
+        assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+    }
+    let [(requests, none), (decide, gone)] = cards;
+    let listed = over_the_coordinators_link(true, requests, none).unwrap();
+    assert_eq!(listed, json!({"requests": []}));
+    let gone = over_the_coordinators_link(true, decide, gone).unwrap_err();
+    assert!(gone.starts_with("secrets_expired"), "{gone}");
+    for (method, params) in [
+        ("secret_reveal", json!({"references": ["local://a/b"]})),
+        ("secret_search", json!({"query": ""})),
+        ("secret_status", json!({})),
+        ("secret_grants", json!({})),
+        ("secret_policy", json!({})),
+        ("secret_policy_set", json!({"policy": {}})),
+        ("secret_run", json!({"method": "workflows"})),
+    ] {
+        let refused = over_the_coordinators_link(true, method, params).unwrap_err();
+        assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+    }
 }
 
 #[test]

@@ -20,7 +20,7 @@ use std::{
 };
 use vendetta_base::peer::while_connected;
 use vendetta_plugins::Supervision;
-use vendetta_protocol::{Event, rpc::plugins as rpc_plugins};
+use vendetta_protocol::{Event, prompt_worker, rpc::plugins as rpc_plugins};
 
 pub(super) struct DispatchContext<'a> {
     pub(super) control: &'a mut Control,
@@ -334,6 +334,36 @@ pub(super) fn try_handle(
             let _: rpc_plugins::ListServices = arguments(params)?;
             answer(vendetta_plugins::services::listing())
         })(),
+        // The coordinator's link: another of the owner's workers shows this one's
+        // cards and passes on their decisions, and does nothing else with its secrets.
+        method if vendetta_secrets::methods::serves(method) && control.is_coordinator_link() => {
+            (|| -> Result<Value> {
+                use vendetta_protocol::secrets::{DecideArgs, SECRET_DECIDE, SECRET_REQUESTS};
+                ensure!(
+                    control.is_linked_owner() && [SECRET_REQUESTS, SECRET_DECIDE].contains(&method),
+                    "owner_only: {method} is not for another worker"
+                );
+                let mut params = params;
+                if method == SECRET_DECIDE {
+                    let mut args: DecideArgs = arguments(params)?;
+                    if let Some(sealed) = args.sealed.take() {
+                        args.value = Some(vendetta_secrets::sealed::open_answer(
+                            &vendetta_people::identity::seal_secret()?,
+                            &args.request,
+                            &sealed,
+                        )?);
+                    }
+                    params = serde_json::to_value(args)?;
+                }
+                vendetta_secrets::methods::serve(
+                    vendetta_people::secrets::worker(),
+                    method,
+                    params,
+                    Ok(vendetta_secrets::Who::Owner),
+                    stop,
+                )
+            })()
+        }
         vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
             let listed = super::ensure_listed();
             let agent = (!reporter && secrets_plugin(peer).is_none())
@@ -399,16 +429,30 @@ pub(super) fn try_handle(
             })
         })(),
         method if vendetta_secrets::methods::serves(method) => (|| -> Result<Value> {
+            use vendetta_protocol::secrets::{SECRET_DECIDE, SECRET_REQUESTS};
             let who = secrets_caller(&mut *control, peer, reporter)?;
+            let secrets = vendetta_people::secrets::worker();
+            // The other workers' cards, for whoever has this one's.
+            let typed = [SECRET_REQUESTS, SECRET_DECIDE]
+                .contains(&method)
+                .then(|| vendetta_secrets::methods::decides(secrets, method, &who));
+            if method == SECRET_DECIDE
+                && params["request"]
+                    .as_str()
+                    .is_some_and(|id| prompt_worker(id).is_some())
+                && let Some(typed) = typed
+            {
+                return crate::worker::fleet::secret_decide(arguments(params)?, typed?);
+            }
             let peer = writer.peer()?;
-            while_connected(&peer, stop, |stop| {
-                vendetta_secrets::methods::serve(
-                    vendetta_people::secrets::worker(),
-                    method,
-                    params,
-                    who,
-                    stop,
-                )
+            let answer = while_connected(&peer, stop, |stop| {
+                vendetta_secrets::methods::serve(secrets, method, params, who, stop)
+            })?;
+            Ok(match typed {
+                Some(Ok(typed)) if method == SECRET_REQUESTS => serde_json::to_value(
+                    crate::worker::fleet::secret_requests(serde_json::from_value(answer)?, typed),
+                )?,
+                _ => answer,
             })
         })(),
         // Whoever the method names: checked here, from the kernel's peer.

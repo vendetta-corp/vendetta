@@ -721,9 +721,16 @@ fn actor_text(actor: &Actor) -> String {
         Actor::Plugin { name, path } => format!("plugins.{name}.{}", path.join(".")),
         Actor::Agent(agent) => {
             let title = agent.title.as_deref().unwrap_or(&agent.conversation_key);
-            match &agent.project {
-                Some(project) => format!("{title} ({project})"),
-                None => title.to_owned(),
+            let worker = agent.worker.as_ref().map(|worker| format!("on {worker}"));
+            let of: Vec<&str> = [&agent.project, &worker]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            if of.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title} ({})", of.join(", "))
             }
         }
     }
@@ -760,6 +767,7 @@ mod tests {
                 project: Some("vendetta".into()),
                 sandbox: None,
                 person: None,
+                worker: None,
             }),
             items: vec![RequestedItem {
                 reference: SecretRef::parse("test://Agents/GitHub PAT").unwrap(),

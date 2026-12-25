@@ -118,6 +118,15 @@ fn recipients() -> Result<Vec<(String, String, [u8; 32])>> {
         .collect()
 }
 
+/// The public sealing key of `worker`, one of the owner's own.
+pub fn sealing_key(worker: &str) -> Result<[u8; 32]> {
+    recipients()?
+        .into_iter()
+        .find(|(id, ..)| id == worker)
+        .map(|(_, _, public)| public)
+        .context("What you type cannot be sealed to that worker: a host another worker made has no key for it. Answer it on that worker")
+}
+
 /// The coordinator's record of `name`, if any.
 fn current(name: &str) -> Result<Option<Sealed>> {
     match ask("credential_get", json!({"name": name})) {

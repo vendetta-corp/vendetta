@@ -4339,6 +4339,69 @@ fn app_secret_cards_settle_when_the_request_ends_elsewhere() {
 }
 
 #[test]
+fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
+    const WORKER: &str = "00112233aabbccdd";
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let id = vendetta_protocol::worker_prompt(WORKER, "r8");
+    let mut request = secret_request(&id, false);
+    request["requester"]["worker"] = json!("studio");
+    let mut reread = || {
+        inbox.push(secrets_changed());
+        router.tick().unwrap();
+        secret_cards(&hub)
+    };
+    harness.lock().secret_requests = vec![request.clone(), secret_request("r9", false)];
+    let cards = reread();
+    assert_eq!(cards.len(), 2);
+    let text = cards[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Agent “Release” (omp, project, on studio) asks for a secret"),
+        "{text}"
+    );
+    assert_eq!(cards[0]["secret"]["requester"]["worker"], "studio");
+
+    // Its worker does not answer: its card waits, and this worker's own, gone, is settled.
+    harness.lock().secret_requests.clear();
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    let cards = reread();
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+    assert_eq!(cards[1]["secret"]["decision"], json!({"state": "closed"}));
+    // A press decides nothing, and leaves the card as it is.
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread();
+    assert!(harness.lock().secret_decisions.is_empty());
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+
+    // It answers, and goes before the decision leaves.
+    harness.lock().secret_requests = vec![request];
+    harness.lock().secrets_unanswered.clear();
+    harness.lock().refuse_secret_decide =
+        Some("worker_unreachable: studio is not linked to the coordinator now".into());
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread();
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+
+    // Back: decided once.
+    harness.lock().refuse_secret_decide = None;
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread();
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": id, "allow": true, "scope": "once"})]
+    );
+    assert_eq!(
+        cards[0]["secret"]["decision"],
+        json!({"state": "allowed", "scope": "once"})
+    );
+    assert_eq!(cards.len(), 2);
+}
+
+#[test]
 fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();

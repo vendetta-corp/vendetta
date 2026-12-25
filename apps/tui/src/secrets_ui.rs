@@ -7,8 +7,8 @@
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use vendetta_protocol::secrets::{
-    Access, Actor, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest,
-    SecretValue, VaultName,
+    Access, Actor, AgentRef, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope,
+    SecretRequest, SecretValue, VaultName,
 };
 
 /// The open requests `secret_requests` lists, oldest first.
@@ -266,6 +266,14 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                 .join(" · "),
         ),
     };
+    // Another worker's agent: what is allowed or typed goes there.
+    let place = match &request.requester {
+        Actor::Agent(AgentRef {
+            worker: Some(worker),
+            ..
+        }) => format!("{place} · on {worker}"),
+        _ => place,
+    };
     Ask {
         request: request.id.clone(),
         headline,
@@ -338,6 +346,7 @@ pub(crate) fn decide_with(
         minutes: (scope == Some(Scope::Project)).then_some(DEFAULT_PROJECT_MINUTES),
         vault,
         value,
+        sealed: None,
     };
     let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
     drop(args);

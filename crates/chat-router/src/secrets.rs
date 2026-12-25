@@ -74,7 +74,7 @@ pub(super) struct SecretMenu {
 }
 
 enum Read {
-    Requests(Vec<SecretRequest>),
+    Requests(contract::RequestsAnswer),
     /// This platform's approvals are off at the worker.
     Off,
     Failed,
@@ -88,7 +88,7 @@ impl Router {
             return Read::Failed;
         }
         match self.control.call(contract::SECRET_REQUESTS, json!({})) {
-            Ok(value) => serde_json::from_value(value["requests"].clone())
+            Ok(value) => serde_json::from_value(value)
                 .map(Read::Requests)
                 .unwrap_or(Read::Failed),
             Err(error)
@@ -122,9 +122,12 @@ impl Router {
             return;
         }
         self.secrets.due = false;
-        let requests = match self.read_secret_requests() {
-            Read::Requests(requests) => requests,
-            Read::Off => Vec::new(),
+        let contract::RequestsAnswer {
+            requests,
+            unanswered,
+        } = match self.read_secret_requests() {
+            Read::Requests(answer) => answer,
+            Read::Off => contract::RequestsAnswer::default(),
             Read::Failed => {
                 self.secrets.due = true;
                 self.secrets.retry_at = Some(Instant::now() + RETRY);
@@ -135,7 +138,12 @@ impl Router {
         self.secrets.read = true;
         self.secrets.read_ms = now;
         let mut grants = None;
+        // Another worker's request, while that worker does not answer: open still,
+        // as far as is known, until its time is up.
         for card in self.state.secret_cards.clone() {
+            if silent(&unanswered, &card.request) && card.expires_ms > now {
+                continue;
+            }
             if requests.iter().any(|request| request.id == card.request) {
                 // A card the transport lost, as the app's after a restart, comes again.
                 if self
@@ -152,10 +160,12 @@ impl Router {
             let decision = self.ended(&card, now, &mut grants);
             self.settle_secret(&card, decision);
         }
-        self.secrets.open = requests
-            .iter()
-            .map(|request| (request.id.clone(), request.clone()))
-            .collect();
+        self.secrets.open.retain(|id, _| silent(&unanswered, id));
+        self.secrets.open.extend(
+            requests
+                .iter()
+                .map(|request| (request.id.clone(), request.clone())),
+        );
         let _ = self.save();
         for request in &requests {
             if self
@@ -344,6 +354,7 @@ impl Router {
     /// the owner saw picked for a save.
     pub(super) fn secret_callback(&mut self, update: &Incoming) -> Result<()> {
         const GONE: &str = "This request is no longer open. Nothing was decided.";
+        const AWAY: &str = "The agent's worker cannot be reached now. Nothing was decided; try again once it is back.";
         let callback = update.callback.as_ref().context("Missing secret press")?;
         let fields: Vec<&str> = callback.data.split(':').collect();
         let (token, action, vault) = match fields.as_slice() {
@@ -375,7 +386,17 @@ impl Router {
             return Ok(());
         };
         let request = match self.read_secret_requests() {
-            Read::Requests(requests) => requests.into_iter().find(|r| r.id == card.request),
+            Read::Requests(answer) => {
+                let open = answer.requests.into_iter().find(|r| r.id == card.request);
+                if open.is_none()
+                    && card.expires_ms > now_ms()
+                    && silent(&answer.unanswered, &card.request)
+                {
+                    self.callback_refusal(update, AWAY);
+                    return Ok(());
+                }
+                open
+            }
             Read::Off => None,
             Read::Failed => {
                 self.callback_refusal(
@@ -454,11 +475,22 @@ impl Router {
             minutes: (scope == Some(Scope::Project)).then_some(minutes),
             vault: picked.as_ref().map(|vault| vault.id.clone()),
             value,
+            sealed: None,
         };
         self.active()?;
         let answer = self
             .control
             .call(contract::SECRET_DECIDE, serde_json::to_value(&args)?);
+        // Refused before it left: the request is as open as it was.
+        if answer
+            .as_ref()
+            .is_err_and(|error| format!("{error:#}").contains("worker_unreachable: "))
+        {
+            self.state.secret_cards.push(card);
+            self.save()?;
+            self.callback_refusal(update, AWAY);
+            return Ok(());
+        }
         let expired = answer.as_ref().err().is_some_and(|error| {
             error
                 .chain()
@@ -492,6 +524,12 @@ impl Router {
         }
         Ok(())
     }
+}
+
+/// Whether `request` is another worker's, one of those that did not answer.
+fn silent(unanswered: &[String], request: &str) -> bool {
+    vendetta_protocol::prompt_worker(request)
+        .is_some_and(|(worker, _)| unanswered.iter().any(|silent| silent == worker))
 }
 
 fn decision(state: wire::SecretState) -> wire::SecretDecision {
@@ -580,7 +618,7 @@ pub(crate) fn shown(text: &str, max: usize) -> String {
 
 /// The agent, as the card's first line names it: its title quoted as its
 /// own words, so a title such as "You" can't read as the owner, then its
-/// provider, project, sandbox, and person.
+/// provider, project, sandbox, worker when another than this one, and person.
 fn who(agent: &contract::AgentRef, text: &mut StyledText) {
     match agent.title.as_deref().map(|title| shown(title, MAX_NAME)) {
         Some(title) if !title.is_empty() => {
@@ -606,6 +644,7 @@ fn who(agent: &contract::AgentRef, text: &mut StyledText) {
     detail(text, "", &agent.provider);
     detail(text, "", &agent.project);
     detail(text, "sandbox ", &agent.sandbox);
+    detail(text, "on ", &agent.worker);
     detail(text, "for ", &agent.person);
     if !first {
         text.push(")");
@@ -775,6 +814,7 @@ fn wire_card(
             provider: name(&agent.provider),
             project: name(&agent.project),
             sandbox: name(&agent.sandbox),
+            worker: name(&agent.worker),
             person: name(&agent.person),
         },
         items: request
