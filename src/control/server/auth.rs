@@ -63,21 +63,31 @@ impl Peer {
 }
 
 /// Refuses what no other worker asks over the coordinator's link, whose
-/// calls run as the owner's here: a secret of this worker's to any, and what
-/// names a worker (`Reach::At`), such as its hosts, to all but the owner's
-/// workers. The coordinator refuses them too.
+/// calls run as the owner's here: a secret of this worker's to any, and to
+/// all but the owner's workers its open requests' cards ([`cards`]) and what
+/// names a worker (`Reach::At`), such as its hosts. The coordinator refuses
+/// them too.
 pub(super) fn refuse_linked(control: &Control, method: &str) -> Result<()> {
     if !control.is_coordinator_link() {
         return Ok(());
     }
     ensure!(
-        !method.starts_with("secret_"),
+        cards(method) || !vendetta_secrets::methods::serves(method),
         "owner_only: {method} is not served over the coordinator's link"
     );
-    if vendetta_protocol::reach::reach(method) == Some(vendetta_protocol::reach::Reach::At) {
+    if cards(method)
+        || vendetta_protocol::reach::reach(method) == Some(vendetta_protocol::reach::Reach::At)
+    {
         control.require_linked_owner(method)?;
     }
     Ok(())
+}
+
+/// Whether `method` lists or decides open secret requests, which one of the
+/// owner's workers does for another's.
+pub(super) fn cards(method: &str) -> bool {
+    use vendetta_protocol::secrets::{SECRET_DECIDE, SECRET_REQUESTS};
+    [SECRET_REQUESTS, SECRET_DECIDE].contains(&method)
 }
 
 /// A live supervised peer as secrets' caller: its name, whether it
@@ -109,6 +119,7 @@ pub(crate) fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
         project: text("project"),
         sandbox: None,
         person: None,
+        worker: None,
     }
 }
 

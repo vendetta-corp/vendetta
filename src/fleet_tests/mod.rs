@@ -7,11 +7,13 @@
 //! home and XDG folders, as on hosts of their own.
 
 mod app_delete;
+mod cards;
 mod contained;
 mod contained_limits;
 mod coordinator;
 mod credentials;
 mod declared_resume;
+mod delete_elsewhere;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
@@ -28,6 +30,7 @@ mod odd_answers;
 mod partial_history;
 mod proxies;
 mod reach;
+mod receipts;
 mod runs;
 mod schedules;
 mod tool_detail;
@@ -600,7 +603,10 @@ impl StandIn {
                 Ok(near)
             }
         });
-        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        let events: Arc<Mutex<Vec<vendetta_protocol::Event>>> = Arc::default();
+        let told = events.clone();
+        let on_event = Box::new(move |event| told.lock().unwrap().push(event));
+        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, on_event);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         {
@@ -627,19 +633,25 @@ impl StandIn {
                 })
                 .unwrap();
         }
-        Linked {
+        let linked = Linked {
             link,
+            events,
             heard,
             stop,
             calls,
             instance: self.instance.clone(),
-        }
+        };
+        // Welcomed before the coordinator routes to it: answered, it does.
+        linked.call("list_workers", json!({})).unwrap();
+        linked
     }
 }
 
 /// A stand-in's live link.
 pub(crate) struct Linked {
     pub link: Arc<Link>,
+    /// The fleet's events it was told.
+    pub events: Arc<Mutex<Vec<vendetta_protocol::Event>>>,
     instance: Arc<Instance>,
     heard: Arc<(Mutex<Vec<Own>>, Condvar)>,
     stop: Arc<AtomicBool>,

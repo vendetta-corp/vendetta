@@ -4654,6 +4654,7 @@ dependencies = [
  "vendetta-chat-router",
  "vendetta-credentials",
  "vendetta-http",
+ "vendetta-instance",
  "vendetta-kit",
  "vendetta-list-order",
  "vendetta-media",

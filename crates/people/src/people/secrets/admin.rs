@@ -503,6 +503,7 @@ mod tests {
                 project: Some("shop".into()),
                 sandbox: Some("Not A Sandbox!".into()),
                 person: Some("someone-else".into()),
+                worker: None,
             })),
             granted: Some(GrantedBy::Grant { grant: "g1".into() }),
             program: Some("/usr/bin/gh".into()),

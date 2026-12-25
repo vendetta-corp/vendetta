@@ -332,6 +332,10 @@ pub(super) fn try_handle(
             let _: rpc_plugins::ListServices = arguments(params)?;
             answer(vendetta_plugins::services::listing())
         })(),
+        // Another of the owner's workers, which `refuse_linked` let through.
+        method if super::auth::cards(method) && control.is_coordinator_link() => {
+            crate::worker::cards::for_another(method, params, stop)
+        }
         vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
             let listed = super::ensure_listed();
             let agent = (!reporter && secrets_plugin(peer).is_none())
@@ -397,17 +401,38 @@ pub(super) fn try_handle(
             })
         })(),
         method if vendetta_secrets::methods::serves(method) => (|| -> Result<Value> {
+            use crate::worker::cards;
+            use vendetta_protocol::secrets::{self as wire, SECRET_DECIDE, SECRET_REQUESTS};
+            use vendetta_secrets::methods;
             let who = secrets_caller(&mut *control, peer, reporter)?;
-            let peer = writer.peer()?;
-            while_connected(&peer, stop, |stop| {
-                vendetta_secrets::methods::serve(
-                    vendetta_people::secrets::worker(),
-                    method,
-                    params,
-                    who,
-                    stop,
-                )
-            })
+            let secrets = vendetta_people::secrets::worker();
+            let request = params["request"].as_str().map(str::to_owned);
+            if method == SECRET_DECIDE && request.as_deref().is_some_and(cards::elsewhere) {
+                let who = methods::decider(secrets, method, &who)?;
+                return cards::decide(arguments(params)?, &who, || control.over_ssh());
+            }
+            // Every other worker's cards beside this one's.
+            let decider = (method == SECRET_REQUESTS)
+                .then(|| methods::decider(secrets, method, &who).ok())
+                .flatten();
+            let own = match &decider {
+                Some(decider) if !methods::has_own(secrets, decider) => {
+                    let _: wire::RequestsArgs = arguments(params)?;
+                    json!(wire::RequestsAnswer::default())
+                }
+                _ => while_connected(&writer.peer()?, stop, |stop| {
+                    methods::serve(secrets, method, params, who, stop)
+                })?,
+            };
+            let Some(decider) = decider else {
+                return Ok(own);
+            };
+            answer(cards::requests(
+                serde_json::from_value(own)?,
+                &decider,
+                request.as_deref(),
+                || control.over_ssh(),
+            ))
         })(),
         // Whoever the method names: checked here, from the kernel's peer.
         "service_call" => (|| -> Result<Value> {

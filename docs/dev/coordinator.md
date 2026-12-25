@@ -47,9 +47,8 @@ These rules are the owner's: change them only when asked.
   them all: `coordinator::policy` names what one may ask (`hosts.md`).
 - A call is routed by its method and the keys and handles it names (`route.rs`
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
-  agent that gets to the route is never answered as this worker's: it goes there, or is refused
-  with why (`worker_unreachable`, `worker_unsupported`). `prompts` and `cancel_alert`, which the
-  server answers before the route, know this worker's own only.
+  agent is never answered as this worker's: it goes there, or is refused with why
+  (`worker_unreachable`, `worker_unsupported`).
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
   `origin_for_sandbox` for prompts), since the other runs the call as its owner.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).

@@ -586,6 +586,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                     Err(error) => return Err(error),
                 },
                 caller: super::named_agent(),
+                exited: false,
             })?
         }
         Command::Options => typed(LaunchOptions {})?,

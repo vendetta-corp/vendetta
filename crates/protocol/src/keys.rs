@@ -114,6 +114,31 @@ pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
     .then_some((id, inner))
 }
 
+/// The id of prompt or secret request `id` of the worker enrolled as `worker`,
+/// as the others of its fleet name it: `WORKER/id`.
+pub fn worker_prompt(worker: &str, id: &str) -> String {
+    format!("{worker}/{id}")
+}
+
+/// The worker and its own id, for a [`worker_prompt`].
+pub fn prompt_worker(prompt: &str) -> Option<(&str, &str)> {
+    prompt
+        .split_once('/')
+        .filter(|(worker, _)| crate::rpc::coordinator::valid_worker_id(worker))
+}
+
+/// The id of prompt `id` of sandbox `name`, as its host names it: `NAME:id`.
+pub fn sandbox_prompt(name: &str, id: &str) -> String {
+    format!("{name}:{id}")
+}
+
+/// The sandbox and its own id, for a [`sandbox_prompt`].
+pub fn prompt_sandbox(prompt: &str) -> Option<(&str, &str)> {
+    prompt
+        .split_once(':')
+        .filter(|(name, _)| valid_sandbox_name(name))
+}
+
 /// The provider a process, conversation, sandbox, peer, or worker key names.
 pub fn key_provider(key: &str) -> Option<&str> {
     let key = worker_identity(key).map_or(key, |(_, inner)| inner);

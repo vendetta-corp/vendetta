@@ -217,15 +217,25 @@ pub fn open_with(
             "person_notes" if args["conversation_key"] == "conversation-a" => {
                 Ok(json!({"notes":harness.person_notes}))
             }
-            "prompts" => Ok(json!({"prompts":harness.prompts})),
+            "prompts" => Ok(json!({"prompts":harness.prompts, "unanswered":harness.unanswered})),
             "secret_requests" => {
                 ensure!(
                     !harness.secret_approvals_off,
                     "owner_only: this platform's secret approvals are off"
                 );
-                Ok(json!({"requests": harness.secret_requests}))
+                harness.secret_reads.push(args.clone());
+                let only = |request: &&Value| {
+                    args["request"].is_null() || request["id"] == args["request"]
+                };
+                let requests: Vec<_> = harness.secret_requests.iter().filter(only).collect();
+                let silent = |id| json!({"id": id, "name": "studio", "why": "Did not answer"});
+                let unanswered = harness.secrets_unanswered.iter().map(silent);
+                Ok(json!({"requests": requests, "unanswered": unanswered.collect::<Vec<_>>()}))
             }
             "secret_decide" => {
+                if let Some(why) = &harness.refuse_secret_decide {
+                    anyhow::bail!("{why}");
+                }
                 harness.secret_decisions.push(args.clone());
                 let before = harness.secret_requests.len();
                 harness
@@ -339,6 +349,11 @@ pub fn open_with(
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
             "list_history" => {
+                if let Some(refused) = harness.history_refused_once_stopped
+                    && !harness.lifecycle.is_empty()
+                {
+                    anyhow::bail!(refused);
+                }
                 if let Some(left) = &mut harness.history_answers {
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
@@ -398,6 +413,18 @@ pub fn open_with(
                     gone["ended"] = json!(ended);
                 }
                 Ok(gone)
+            }
+            // Another worker's conversation, deleted there.
+            "delete_agent" => {
+                assert_eq!(args["exited"], true, "one that runs again is left running");
+                if let Some(reply) = harness.delete_agent_reply.clone() {
+                    return reply.map_err(anyhow::Error::msg);
+                }
+                harness.lifecycle.push("conversation deleted");
+                harness
+                    .history
+                    .retain(|entry| entry["conversation_key"] != args["agent"]);
+                Ok(json!({"agent": args["agent"], "deleted": true}))
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");

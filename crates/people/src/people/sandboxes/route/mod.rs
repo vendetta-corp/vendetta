@@ -14,19 +14,23 @@ mod teams;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(super) use listings::prompts_of;
 pub(crate) use listings::save_history;
-pub use listings::{ENTRY_SERVER, last_reply, listed_as, sandbox_prompts, tags_of};
+pub use listings::{ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
 
 use super::link::{Link, Links};
 use crate::people::handle::write_words;
 use crate::people::remote::{Bounds, Wrapping};
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
+use vendetta_protocol::{
+    SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key, sandbox_prompt,
+};
 
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -83,6 +87,8 @@ pub type Handles = crate::people::remote::Handles<Target>;
 /// How a sandbox's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
     key: sandbox_key,
+    prompt: sandbox_prompt,
+    prompt_of: prompt_sandbox,
     marker: "sandbox",
     removed: &["image_refs", "local_root"],
     emptied: &["cwd"],
@@ -233,6 +239,10 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             return teams::keys_call(control, &links, name, args, &["members", "manager"]);
         }
         "delete_agent" => {
+            // The sandbox hears the host's owner ask, whoever asked here.
+            if args["exited"] == true {
+                control.require_linked_owner(name)?;
+            }
             let result = teams::keys_call(control, &links, name, args, &["agent"]);
             // A container chat's notes between people stay here, with its sharer.
             if let Ok(Some(deleted)) = &result
@@ -345,22 +355,17 @@ pub(super) fn host_key(key: &str) -> bool {
 /// A sandbox's prompt, `NAME:<id>` as `prompts` lists it, withdrawn in its
 /// sandbox; the owner's alone, as at home.
 fn cancel_prompt(control: &mut dyn Handle, links: &Links, args: &Value) -> Result<Option<Value>> {
-    let Some((name, id)) = args["prompt"]
-        .as_str()
-        .and_then(|prompt| prompt.split_once(':'))
-    else {
+    let Some((name, _)) = args["prompt"].as_str().and_then(prompt_sandbox) else {
         return Ok(None);
     };
     let Some(link) = links.get(name) else {
         return Ok(None);
     };
     control.require_owner_or_worker("cancel_prompt")?;
-    let mut result = link.call(
-        "cancel_prompt",
-        json!({"prompt": id}),
-        Duration::from_secs(60),
-    )?;
-    result["prompt"] = json!(format!("{name}:{id}"));
+    let mut own = args.clone();
+    WRAPPING.unwrap_prompts(name, "cancel_prompt", &mut own);
+    let mut result = link.call("cancel_prompt", own, Duration::from_secs(60))?;
+    WRAPPING.wrap_answer(name, "cancel_prompt", &mut result);
     Ok(Some(result))
 }
 

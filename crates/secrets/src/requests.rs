@@ -159,7 +159,7 @@ pub(crate) const KEPT_TOTAL: usize = 64;
 pub(crate) const OPEN_MOST: usize = 16;
 /// How many of agents' wait in all; a save's hold its values, as [`KEPT_TOTAL`] bounds.
 /// The owner's own terminal is outside it: agents never keep the owner from asking.
-pub(crate) const OPEN_TOTAL: usize = 64;
+pub const OPEN_TOTAL: usize = 64;
 
 /// A failed save's values, for whoever asked to save them.
 struct Unsaved {

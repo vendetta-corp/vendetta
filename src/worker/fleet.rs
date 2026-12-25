@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     os::unix::net::UnixStream,
-    sync::{Arc, Mutex, mpsc::Receiver},
+    sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
@@ -25,8 +25,10 @@ use vendetta_people::people::remote::{
     SECTIONS, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
+use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, deletions::DeletedConversation};
-use vendetta_protocol::{Event, worker_identity};
+use vendetta_protocol::secrets::Changed;
+use vendetta_protocol::{Event, prompt_worker, worker_identity};
 
 /// What the coordinator's link needs of the control server.
 pub struct Hooks {
@@ -60,7 +62,7 @@ const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
 
 /// Why a call about another worker's agent is refused while this one is not linked.
-const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
+pub(super) const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
 
 /// Whether `args` name another worker's agent or conversation: by a handle of
 /// this connection's, or by a wrapped key.
@@ -103,6 +105,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Some(Reach::Agent(..) | Reach::Here(_) | Reach::Gap(_)) => {
                 names_elsewhere(control, args)
             }
+            Some(Reach::Given(_)) => giver(args).is_some(),
             _ => {
                 name == "list_history"
                     && !named_elsewhere(args).is_empty()
@@ -159,6 +162,13 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                     by_keys(control, &link, name, args, names)
                 }
             }
+            Some(Reach::Given(asker)) => match giver(args) {
+                Some(worker) => {
+                    may_ask(control, name, asker)?;
+                    ask_giver(&link, worker, name, args.clone()).map(Some)
+                }
+                None => Ok(None),
+            },
             Some(Reach::Here(why)) if names_elsewhere(control, args) => {
                 bail!("worker_unsupported: {name} is for this worker's own agents: {why}")
             }
@@ -168,6 +178,130 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             _ => Ok(None),
         },
     }
+}
+
+/// The worker that gave the id of the prompt `args` name, when not this one.
+fn giver(args: &Value) -> Option<&str> {
+    Some(prompt_worker(args["prompt"].as_str()?)?.0)
+}
+
+/// `method` on `worker`, about what that worker itself gave an id.
+fn ask_giver(link: &Arc<Link>, worker: &str, method: &str, args: Value) -> Result<Value> {
+    ask(
+        link,
+        "fleet_call",
+        json!({"worker": worker, "method": method, "params": args}),
+        match method {
+            "prompts" => LISTING_TIME,
+            _ => CALL_TIME,
+        },
+    )
+}
+
+/// Whether another worker's answer says this one's caller may never ask it.
+fn not_its_to_ask(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    [
+        "owner_only",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+    ]
+    .iter()
+    .any(|code| said.contains(&format!("{code}: ")))
+}
+
+/// `prompts`: a conversation's of the worker that runs it, those named by id
+/// each of the worker it was sent to, and otherwise this worker's own, which
+/// `local` lists. One whose worker cannot be asked is `unanswered`, never left
+/// out as though that worker had forgotten it.
+pub fn prompts(
+    mut args: ListPrompts,
+    local: impl FnOnce(&ListPrompts) -> Prompts,
+) -> Result<Prompts> {
+    if let Some((worker, _)) = args.conversation_key.as_deref().and_then(worker_identity) {
+        let link = link().context(UNLINKED)?;
+        let answer = ask_giver(&link, worker, "prompts", serde_json::to_value(&args)?)?;
+        return Ok(serde_json::from_value(answer)?);
+    }
+    let mut elsewhere: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if let Some(ids) = &mut args.prompts {
+        ids.retain(|id| match prompt_worker(id) {
+            Some((worker, _)) => {
+                let theirs = elsewhere.entry(worker.to_owned()).or_default();
+                theirs.push(id.clone());
+                false
+            }
+            None => true,
+        });
+    }
+    let mut listed = local(&args);
+    let link = link();
+    let answers: Vec<(Vec<String>, Result<Prompts>)> = std::thread::scope(|scope| {
+        let asked: Vec<_> = elsewhere
+            .into_iter()
+            .map(|(worker, ids)| {
+                let link = link.clone();
+                vendetta_instance::scoped(scope, move || {
+                    let answer = link.context(UNLINKED).and_then(|link| {
+                        let answer = ask_giver(&link, &worker, "prompts", json!({"prompts": ids}))?;
+                        Ok(serde_json::from_value(answer)?)
+                    });
+                    (ids, answer)
+                })
+            })
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|ask| ask.join().ok())
+            .collect()
+    });
+    for (ids, answer) in answers {
+        match answer {
+            Ok(theirs) => {
+                listed.prompts.extend(theirs.prompts);
+                listed.unanswered.extend(theirs.unanswered);
+            }
+            // Never to be answered: this worker may not follow it.
+            Err(error) if not_its_to_ask(&error) => {}
+            Err(_) => listed.unanswered.extend(ids),
+        }
+    }
+    Ok(listed)
+}
+
+/// Cancels the alert `args` name on the worker that set it, or `None` for
+/// this worker's own: another's has the number this worker's listing gave it,
+/// so the one that listed it says which of its own that is.
+pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
+    let Some(id) = args["id"].as_u64().filter(|id| id & ELSEWHERE != 0) else {
+        return Ok(None);
+    };
+    may_ask(control, "cancel_alert", Asker::OwnerOrWorker)?;
+    let link = link().context(UNLINKED)?;
+    let asked = asked(&link, "alerts", &json!({}));
+    let found = asked.answered.iter().find_map(|(worker, _, listed)| {
+        let alerts = listed["alerts"].as_array()?;
+        let mut own = alerts.iter().filter_map(|alert| alert["id"].as_u64());
+        Some((worker, own.find(|own| alert_id(worker, *own) == id)?))
+    });
+    let Some((worker, own)) = found else {
+        let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
+        let known = super::coordinator::workers().workers;
+        let mut silent = known
+            .iter()
+            .filter(|worker| alert_id(&worker.id, id) == id && !answered(&worker.id));
+        let Some(worker) = silent.next() else {
+            bail!("No alert {id} is waiting");
+        };
+        let why = asked
+            .unanswered
+            .iter()
+            .find(|silent| silent.id == worker.id);
+        let why = why.map_or("Not linked to the coordinator now", |silent| &silent.why);
+        bail!("worker_unreachable: {}: {why}", worker.name);
+    };
+    let mut cancelled = ask_giver(&link, worker, "cancel_alert", json!({"id": own}))?;
+    cancelled["id"] = json!(id);
+    Ok(Some(cancelled))
 }
 
 /// This worker's alerts with every other linked worker's: theirs keyed to
@@ -294,15 +428,21 @@ pub fn live(mut local: Value) -> Value {
     local
 }
 
-/// Another worker's alert `id` in this worker's listing: its own numbers
-/// stay below 2^40, and each worker's land in their own range above, as
-/// apps read ids as numbers (below 2^53).
+/// Set in another worker's alert's number here, and in none of a worker's own,
+/// a clock's milliseconds times a thousand (`alerts.rs`), until 2112.
+const ELSEWHERE: u64 = 1 << 52;
+/// The low bits of its own number that one keeps: twelve days of them.
+const OWN_BITS: u32 = 40;
+
+/// Another worker's alert `id` in this worker's listing, below 2^53 as apps
+/// read ids as numbers: marked, its worker's range, and the end of its own
+/// number. That is not all of it, so the worker's listing gives it back.
 fn alert_id(worker: &str, id: u64) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in worker.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    ((hash % 0x1fff) + 1) << 40 | (id & ((1 << 40) - 1))
+    ELSEWHERE | (hash % 0x1000) << OWN_BITS | (id & ((1 << OWN_BITS) - 1))
 }
 
 /// The full text of another worker's reply, as the coordinator marked its
@@ -479,12 +619,12 @@ pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
 }
 
 /// Each answering worker's `(id, name, result)`, and those whose call failed.
-type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
+pub(super) type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
 
 /// The coordinator's `fleet_list`: each linked worker's answer, and those
 /// whose call failed. None while the coordinator last said this worker is
 /// alone.
-fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
+pub(super) fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
     if ALONE
         .lock()
         .unwrap()
@@ -742,6 +882,17 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Why worker `name` gave no history: what the coordinator says of it, by its name.
+fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
+    if format!("{error:#}").starts_with("worker_unreachable: ") {
+        return error;
+    }
+    let name = if name.is_empty() { "its worker" } else { name };
+    error.context(format!(
+        "worker_unreachable: {name} did not give its history"
+    ))
+}
+
 /// `list_history` of conversations named by key: this worker's own, then
 /// each other worker's asked of that worker by its keys, in one call per
 /// worker, which finds one of any age while its transcript is kept, where the
@@ -772,7 +923,7 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                        "params": {"conversation_keys": inner}}),
                 LISTING_TIME,
             )
-            .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            .map_err(|error| unheard(&name, error))?;
             add_recorded(&mut listing, answer["recorded"].clone());
             if answer["incomplete"] == true {
                 listing["incomplete"] = json!(true);
@@ -1733,7 +1884,7 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     /// A thread is telling the coordinator of them.
-    static TELLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TELLING: AtomicBool = AtomicBool::new(false);
 }
 /// The most keys one `fleet_chats_deleted` names, as the coordinator takes.
 const TELL_CHUNK: usize = 256;
@@ -1798,6 +1949,10 @@ pub fn changed(hooks: &Hooks) {
         Event::Sandboxes,
         Event::Projects,
         Event::Notes,
+        Event::Prompts,
+        Event::Secrets {
+            changed: vec![Changed::Requests],
+        },
     ] {
         (hooks.deliver)(&event);
     }
@@ -1806,6 +1961,21 @@ pub fn changed(hooks: &Hooks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_workers_alert_number_is_never_one_of_this_workers_own() {
+        // Alerts set now, and as this century ends.
+        let own = [1_798_189_819_152_000_u64, 4_102_444_800_000_000];
+        for own in own {
+            assert_eq!(own & ELSEWHERE, 0);
+            let there = alert_id("8ce1217ea890d002", own);
+            assert_ne!(there & ELSEWHERE, 0);
+            assert!(there < 1 << 53, "apps read numbers exactly below 2^53");
+            // Another's of one worker, or one of another worker, has another number.
+            assert_ne!(there, alert_id("8ce1217ea890d002", own + 1));
+            assert_ne!(there, alert_id("9810591106d197ad", own));
+        }
+    }
 
     #[test]
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {
