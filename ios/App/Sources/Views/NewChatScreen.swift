@@ -821,7 +821,7 @@ struct HostChoice: View {
 /// The name of the new run the place makes, and why one typed cannot be; nothing for any other place.
 struct RunNameField: View {
     @Binding var form: NewAgentForm
-    /// In a list, whose row is its box.
+    /// In a list, whose row is its box and whose `HostRow` says why a name cannot be.
     var row = false
     @FocusState private var focused: Bool
 
@@ -843,7 +843,7 @@ struct RunNameField: View {
                     .accessibilityLabel(run.label)
                     .accessibilityHint(run.problem ?? "")
                     .accessibilityIdentifier("new-agent-run-name")
-                if let problem = run.problem {
+                if !row, let problem = run.problem {
                     Text(problem)
                         .font(Quiet.Fonts.meta)
                         .foregroundStyle(Quiet.alarmInk)
@@ -1044,7 +1044,9 @@ struct HostRow: View {
     var open: () -> Void
 
     var body: some View {
-        let note = form.shown.note
+        // The keyboard can cover what is below the name's field.
+        let problem = form.shown.run?.problem
+        let note = problem ?? form.shown.note
         Button {
             Haptics.select()
             open()
@@ -1057,7 +1059,7 @@ struct HostRow: View {
                     if !note.isEmpty {
                         Text(note)
                             .font(Quiet.Fonts.meta)
-                            .foregroundStyle(form.blocked ? Quiet.alarmInk : Quiet.ink2)
+                            .foregroundStyle(form.blocked || problem != nil ? Quiet.alarmInk : Quiet.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
