@@ -86,10 +86,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
-  // Another worker's while the app is on a worker, or one the coordinator does not hear: read-only until it can be reached.
+  // One the coordinator does not hear: read-only until it can be reached.
   const away = useApp((s) => unreachableWorker(info, s.endpoints));
-  const direct = useApp((s) => !!s.direct);
-  const pairedWorker = useApp((s) => s.pairedWorker);
   // Its sandbox down or its share out of reach keeps an answer or a message from it as its host does.
   const unheard = useApp((s) => outOfReach(info, s.endpoints));
   const standing = useShown(info).state;
@@ -381,7 +379,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           )}
           {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
           {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {nothing && away && <Empty title={`${away.name} can't be reached`}>{pairedWorker ? undefined : direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
+          {nothing && away && <Empty title={`${away.name} can't be reached`}>Its messages show once it can be reached again.</Empty>}
           {nothing && !info?.start && !away && (
             <Empty title="No messages yet">
               {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}

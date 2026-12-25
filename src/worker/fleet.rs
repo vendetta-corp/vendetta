@@ -1471,7 +1471,7 @@ fn may_have_run(error: &anyhow::Error) -> bool {
 pub fn master_call(method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "master_unreachable: the Master runs on another worker, and the coordinator is down"
+            "master_unreachable: the Master runs on another worker, and this one has no link to the coordinator"
         )
     })?;
     ask(
@@ -1488,7 +1488,7 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
 pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "worker_unreachable: this agent runs on another worker, and the coordinator is down"
+            "worker_unreachable: this agent runs on another worker, and this one has no link to the coordinator"
         )
     })?;
     ask(
@@ -1664,7 +1664,7 @@ pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {
 pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "{}: this schedule runs on another worker, and the coordinator is down",
+            "{}: this schedule runs on another worker, and this one has no link to the coordinator",
             vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
         )
     })?;

@@ -473,7 +473,7 @@ impl Router {
                         "This chat's agent runs on worker {name}, which can't be reached now. Send it again once it is back"
                     )),
                     crate::backend::Reach::CoordinatorDown => Some(
-                        "This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back".to_owned(),
+                        "This chat's agent runs on another worker, and this one has no link to the coordinator now. Send it again once it is linked".to_owned(),
                     ),
                     crate::backend::Reach::Unknown => Some(
                         "This chat's agent runs on another worker, which doesn't list this conversation now: it may be down. Send it again once it is back".to_owned(),

@@ -9,7 +9,7 @@
 //! handles in their arguments. A listing's entries pass through as the
 //! worker wrote them, keys wrapped.
 
-use super::{link::Link, policy, shared::Stores};
+use super::{link::Link, policy, registry::Registry, shared::Stores};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -87,8 +87,9 @@ struct Session {
     link: Arc<Link>,
 }
 
-#[derive(Default)]
 pub struct Router {
+    /// Names a worker that is not linked, for a refusal.
+    registry: Arc<Registry>,
     sessions: Mutex<HashMap<String, Session>>,
     /// When each contained worker told each manager last: `(worker, manager)`.
     updates: Mutex<HashMap<(String, String), VecDeque<Instant>>>,
@@ -100,6 +101,14 @@ const UPDATES_A_MINUTE: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
 
 impl Router {
+    pub fn new(registry: Arc<Registry>) -> Self {
+        Self {
+            registry,
+            sessions: Mutex::default(),
+            updates: Mutex::default(),
+        }
+    }
+
     /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
     pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
@@ -130,12 +139,15 @@ impl Router {
     }
 
     pub fn link(&self, id: &str) -> Result<Arc<Link>> {
-        self.sessions
-            .lock()
-            .unwrap()
-            .get(id)
-            .map(|session| session.link.clone())
-            .with_context(|| format!("worker_unreachable: worker {id} is not linked"))
+        let sessions = self.sessions.lock().unwrap();
+        let link = sessions.get(id).map(|session| session.link.clone());
+        drop(sessions);
+        link.with_context(|| match self.registry.name(id) {
+            Some(name) => {
+                format!("worker_unreachable: {name} is not linked to the coordinator now")
+            }
+            None => "worker_unreachable: its worker is not one of the coordinator's".into(),
+        })
     }
 
     /// Every linked worker: `(id, name, link)`.
@@ -264,8 +276,16 @@ impl Router {
         let history = params["history"] == true;
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
-        let link = self.link(id)?;
-        let mut lease = link.lease_for_caller(owner_caller)?;
+        let lease = self
+            .link(id)
+            .and_then(|link| link.lease_for_caller(owner_caller));
+        let mut lease = match lease {
+            // A contained worker is told no other's name, nor whether it is enrolled.
+            Err(_) if !owner_caller => {
+                bail!("worker_unreachable: its worker can't be reached through the coordinator now")
+            }
+            lease => lease?,
+        };
         if args.get("id").is_some() {
             let id = vendetta_people::people::remote::inner_handle(
                 |method, params| lease.call(method, params, Duration::from_secs(30)),
