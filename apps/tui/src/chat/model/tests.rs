@@ -121,6 +121,55 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
     assert!(sent(&mut model).iter().all(|f| f["type"] != "send"));
 }
 
+/// Only the server a send or a stop went to knows its ID: another one would
+/// run it a second time.
+#[test]
+fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    let mut endpoints =
+        vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
+    let mut now = 0;
+    endpoints.workers(
+        serde_json::from_value(json!([
+            {"id": "w1", "name": "desk", "url": "ws://127.0.0.1:2/v1", "state": "linked"}]))
+        .unwrap(),
+    );
+    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+    model.stop("t1");
+    sent(&mut model);
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    // The coordinator stays silent: its worker serves.
+    while endpoints.direct().is_none() {
+        endpoints.failed(now);
+        now += 60_000;
+        endpoints.target(now);
+        assert!(now < 3_600_000, "no worker serves");
+    }
+    model.apply(Incoming::Endpoint(super::super::session::Reach(endpoints)));
+    model.apply(Incoming::Link(Link::Online));
+    assert!(
+        sent(&mut model)
+            .iter()
+            .all(|f| f["type"] != "send" && f["action"] != "stop")
+    );
+    let message = model.chat.find_local(&client).unwrap();
+    assert_eq!(message.delivery, Some(Delivery::Failed));
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+    assert!(model.may_run_twice(message));
+    let (said, failed) = model.toast.clone().unwrap();
+    assert!(failed, "{said}");
+}
+
+#[test]
+fn a_send_made_offline_says_it_was_not_sent() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+    let message = model.chat.find_local(&client).unwrap();
+    assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
+    assert!(!model.may_run_twice(message));
+}
+
 #[test]
 fn a_confirmed_send_is_not_sent_again() {
     let mut model = online(&fixture("sync.json")[..1]);

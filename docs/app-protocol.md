@@ -832,6 +832,9 @@ runs; one it can no longer send shows as not sent.
 Clients send an unanswered text send, `stop`, or `interrupt` again once when
 they reconnect, under the same ID, and a send with attachments too, under its
 uploads' same IDs: an upload the server still holds whole needs no bytes again.
+Only the server they went to knows them, so one that connects to another
+([Workers](#workers)) sends none again, shows them as not confirmed, and warns
+that one the owner sends again may run twice.
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
 nothing for 70 seconds; a pong to its ping counts, so a client with nothing to say stays

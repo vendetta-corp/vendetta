@@ -1894,7 +1894,8 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     };
     let model = super::model::Model::new(None);
     let labels = |message: &Message, working| -> Vec<String> {
-        actions::own_entries(message, working, model.can_send_again(message))
+        let again = model.can_send_again(message);
+        actions::own_entries(message, working, again, model.may_run_twice(message))
             .into_iter()
             .map(|e| e.label)
             .collect()
@@ -1912,6 +1913,18 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     assert_eq!(labels(&waiting, false), ["Cancel · it is never sent"]);
     let failed = own(Delivery::Failed, json!({}));
     assert_eq!(labels(&failed, false), ["Send again", "Discard"]);
+    // Unconfirmed by the worker that served then: this server may run it twice.
+    let mut elsewhere = failed.clone();
+    elsewhere.error = Some(vendetta_kit::chat::UNCONFIRMED.into());
+    assert_eq!(labels(&elsewhere, false), ["Send again", "Discard"]);
+    elsewhere.went_to = vec!["w1".into()];
+    assert_eq!(
+        labels(&elsewhere, false),
+        [
+            "Send again · check the chat first: it may run twice",
+            "Discard"
+        ]
+    );
     let refused = own(Delivery::Rejected, json!({}));
     assert_eq!(labels(&refused, false), ["Send again"]);
     // Files this run no longer holds can't go again.

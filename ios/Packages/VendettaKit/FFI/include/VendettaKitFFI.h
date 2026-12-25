@@ -312,6 +312,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_discard(void*_Nonnull ptr, R
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_everything(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_LOCAL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_LOCAL
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_local(void*_Nonnull ptr, RustBuffer client_id, RustBuffer why, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnull ptr, RustBuffer keep, RustCallStatus *_Nonnull out_status
@@ -360,6 +365,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_mark_read(void*_Nonnull ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_MARKABLE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_MARKABLE
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_markable(void*_Nonnull ptr, RustBuffer among, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_MAY_RUN_TWICE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_MAY_RUN_TWICE
+int8_t uniffi_vendetta_kit_fn_method_chatengine_may_run_twice(void*_Nonnull ptr, RustBuffer client_id, RustBuffer server, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_NARRATION_TEXT
@@ -475,6 +485,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_unread_upto(void*_Nonnull pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_UPSERT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_UPSERT
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_upsert(void*_Nonnull ptr, RustBuffer messages, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_WENT_TO
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_WENT_TO
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_went_to(void*_Nonnull ptr, RustBuffer client_id, RustBuffer server, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITCARRYSWITCH
@@ -4960,6 +4975,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_everything(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FAIL_LOCAL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FAIL_LOCAL
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_fail_local(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_fail_unconfirmed(void
@@ -5017,6 +5038,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_mark_read(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_MARKABLE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_MARKABLE
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_markable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_MAY_RUN_TWICE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_MAY_RUN_TWICE
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_may_run_twice(void
     
 );
 #endif
@@ -5155,6 +5182,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_unread_upto(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_UPSERT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_UPSERT
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_upsert(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_WENT_TO
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_WENT_TO
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_went_to(void
     
 );
 #endif

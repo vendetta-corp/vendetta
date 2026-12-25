@@ -215,8 +215,8 @@ and effort.
 Reading: ↑/↓ select a message, PgUp/PgDn and the wheel scroll, End jumps to the newest.
 `.` on a message lists what to do with it: copy its text, a code block, or a link, open a
 link, read it in full, reply; on your own, **Send now** or **Cancel** while it waits, and
-**Send again** or **Discard** when it failed. Shift+C copies at once. `f` finds words: `n`
-older, `N` newer, Esc closes.
+**Send again** (it says when it may run twice) or **Discard** when it failed. Shift+C
+copies at once. `f` finds words: `n` older, `N` newer, Esc closes.
 
 ## Preview
 

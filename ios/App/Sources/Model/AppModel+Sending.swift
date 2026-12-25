@@ -310,11 +310,25 @@ extension AppModel {
 
     func failLocal(clientId: String, message: String) {
         unanswered[clientId] = nil
-        change { $0.applying(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)])).changes }
+        change { $0.failLocal(clientId: clientId, why: message) }
         Haptics.error()
         letSleep(clientId)
-        settleSend(clientId, .failed(message))
+        // A page hears that one nothing confirmed may have gone.
+        settleSend(clientId, message == ChatState.unconfirmed ? .uncertain(Self.sendDropped) : .failed(message))
         scheduleSave()
+    }
+
+    static let sendDropped = "The connection dropped before Vendetta confirmed it. Check the chat before sending again."
+
+    /// Whether Send again may run a message twice: another server serves than
+    /// the one it went to, which never confirmed it.
+    func mayRunTwice(_ message: Message) -> Bool {
+        message.clientId.map { state.mayRunTwice(clientId: $0, server: directId) } ?? false
+    }
+
+    /// What Send again says first of a send nothing confirmed.
+    func sendAgainNote(_ message: Message) -> String {
+        mayRunTwice(message) ? Self.words.againTwice : Self.words.againOnce
     }
 
     /// Keeps the app running in the background until a send is answered, as

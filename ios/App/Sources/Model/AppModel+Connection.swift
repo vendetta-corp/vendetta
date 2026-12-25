@@ -139,6 +139,7 @@ extension AppModel {
     func unpair() {
         session.map { session in Task { await session.stop() } }
         session = nil
+        dropUnanswered()
         keychain.clear()
         persistence.clear()
         blobs.clear()
@@ -486,7 +487,7 @@ extension AppModel {
                 settle(id, .uncertain(Self.droppedReply))
             }
             for id in Array(sendWaiters.keys) where !again.contains(id) {
-                settleSend(id, .uncertain("The connection dropped before Vendetta confirmed it. Check the chat before sending again."))
+                settleSend(id, .uncertain(Self.sendDropped))
             }
         }
         switch state {
@@ -792,7 +793,7 @@ extension AppModel {
     func sendOwned(_ frame: JSON, clientId: String, files: [OutgoingAttachment] = []) {
         if unanswered[clientId] == nil {
             unansweredCount += 1
-            unanswered[clientId] = Unanswered(frame: frame, files: files, order: unansweredCount)
+            unanswered[clientId] = Unanswered(frame: frame, server: directId, files: files, order: unansweredCount)
         }
         write(clientId)
     }
@@ -801,7 +802,8 @@ extension AppModel {
         guard let frame = unanswered[clientId]?.frame else { return }
         let session = session
         Task(priority: .userInitiated) { [weak self] in
-            let delivery = await session?.sendChecked(frame) ?? .notSent
+            let delivery =
+                await session?.sendChecked(frame) { [weak self] server in await self?.went(clientId, to: server) } ?? .notSent
             guard let self, let entry = unanswered[clientId] else { return }
             switch delivery {
             case .written:
@@ -818,12 +820,33 @@ extension AppModel {
         }
     }
 
+    /// Notes the server a send is written to, the only one that knows its ID.
+    private func went(_ clientId: String, to server: String?) {
+        unanswered[clientId]?.server = server
+        change(quiet: true) { $0.wentTo(clientId: clientId, server: server) }
+        scheduleSave()
+    }
+
+    /// Nothing on its way to the server paired until now goes to the next one.
+    private func dropUnanswered() {
+        for client in Array(uploadTasks.keys) { stopUploading(client) }
+        unanswered = [:]
+        for id in Array(unansweredRequests.keys) { settle(id, .uncertain(Self.droppedReply)) }
+        for id in Array(sendWaiters.keys) { settleSend(id, .uncertain(Self.sendDropped)) }
+    }
+
     /// Sends once more, under the same IDs, what the last connection carried
     /// and never heard answered: sends in the order they were made (their
     /// files uploaded again first, resumed when Vendetta holds them whole),
-    /// then stops and interrupts. Each goes again once.
+    /// then stops and interrupts. Each goes again once. Another server never
+    /// had them, and would run what the last one ran already: there they are
+    /// not confirmed.
     private func sendUnansweredAgain() {
         for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
+            guard entry.server == directId else {
+                failLocal(clientId: client, message: ChatState.unconfirmed)
+                continue
+            }
             unanswered[client]?.due = false
             unanswered[client]?.resent = true
             if sendsOut[client] == nil { holdAwake(client) }
@@ -834,6 +857,10 @@ extension AppModel {
             }
         }
         for (id, entry) in unansweredRequests where entry.due {
+            guard entry.server == directId else {
+                settle(id, .uncertain(Self.droppedReply))
+                continue
+            }
             unansweredRequests[id]?.due = false
             unansweredRequests[id]?.resent = true
             let sent = send(entry.frame)
