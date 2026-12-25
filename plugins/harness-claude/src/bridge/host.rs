@@ -150,6 +150,7 @@ impl Host {
                     Settlement::Rejected => "unavailable",
                     Settlement::Invalid => "invalid_answer",
                     Settlement::Terminal => "terminal_prompt",
+                    Settlement::Stopped => "stopped",
                     Settlement::Taken => "taken",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
@@ -157,6 +158,7 @@ impl Host {
                 response["rejected"] = json!(matches!(
                     status,
                     Settlement::Rejected
+                        | Settlement::Stopped
                         | Settlement::Invalid
                         | Settlement::Taken
                         | Settlement::AfterTurn
@@ -271,6 +273,7 @@ impl Host {
                         id: id.clone(),
                         kind: BackgroundKind::Shell,
                         serving: serves(id),
+                        commands: Vec::new(),
                     });
                 }
             }
@@ -738,8 +741,6 @@ impl Host {
                 } else {
                     Value::Null
                 };
-                response["stopped"] =
-                    json!(self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.stopped));
                 response["approvals"] = match &self.snapshot {
                     Some(snapshot) if self.fresh() => json!(snapshot.approvals),
                     _ => json!([]),

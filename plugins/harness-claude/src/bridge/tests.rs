@@ -63,7 +63,6 @@ fn host() -> Host {
             subagents: Vec::new(),
             usage: None,
             effort: None,
-            stopped: false,
             approvals: Vec::new(),
             dialog: None,
             unseen: None,
@@ -368,7 +367,8 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
         vec![Background {
             id: "bjob".into(),
             kind: BackgroundKind::Shell,
-            serving: false
+            serving: false,
+            commands: Vec::new(),
         }]
     );
     assert_eq!(kept.background_shown().state, State::Running);
@@ -981,36 +981,6 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     assert_eq!(running(&host), Value::Null, "stale");
 }
 #[test]
-fn inspection_tells_a_stop_from_the_terminal() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut host = host();
-    host.hook = dir.path().join("claude-native.json");
-    let stopped = |host: &Host| {
-        let request = External {
-            v: 1,
-            identity: host.identity.clone(),
-            op: Operation::Inspect,
-        };
-        let mut response = host.response();
-        assert_eq!(host.operation(request, &mut response).unwrap(), None);
-        response["stopped"].clone()
-    };
-    let state = |seq: u64, stopped: Option<bool>| {
-        let mut state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
-        if let Some(stopped) = stopped {
-            state["stopped"] = json!(stopped);
-        }
-        serde_json::to_vec(&state).unwrap()
-    };
-    host.control("/state", &state(2, Some(true))).unwrap();
-    assert_eq!(stopped(&host), json!(true));
-    host.control("/state", &state(3, None)).unwrap();
-    assert_eq!(stopped(&host), json!(false));
-    host.control("/state", &state(4, Some(true))).unwrap();
-    host.healthy = None;
-    assert_eq!(stopped(&host), json!(false), "stale");
-}
-#[test]
 fn a_mod_from_another_release_keeps_its_session_linked() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
@@ -1064,8 +1034,8 @@ fn http_rejects_ambiguous_framing() {
     }
 }
 #[test]
-fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
-    for status in ["taken", "after_turn"] {
+fn what_was_left_unsent_is_refused_with_why() {
+    for status in ["taken", "after_turn", "stopped"] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -1088,7 +1058,7 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
         std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
-        assert_eq!(reply["rejected"], true, "nothing was interrupted");
+        assert_eq!(reply["rejected"], true, "nothing was sent");
         assert_eq!(reply["error"], status);
     }
 }
