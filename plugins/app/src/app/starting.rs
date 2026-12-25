@@ -237,7 +237,7 @@ impl State {
         })
     }
 
-    /// Its place was made, under this name.
+    /// Its place has this name: Retry asks for it.
     pub(crate) fn set_place(&mut self, topic: &str, place: Value) -> Result<()> {
         self.update_topic(topic, |meta| {
             if let Some(start) = meta.start.as_mut() {

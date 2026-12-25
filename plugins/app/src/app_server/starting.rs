@@ -571,13 +571,26 @@ fn launch(
                 let _ = state.set_launch(topic, Some(launch.clone()));
             }
             if launch.in_flight && arguments["place"] != record.choices["place"] {
-                // The run made for it: Retry starts the agent there.
+                // Its place is made: Retry starts the agent there.
                 let place = arguments["place"].clone();
                 let _ = shared.hub.lock().set_place(topic, place);
             }
+            let asked = arguments["place"].clone();
             let answer = worker_call(shared, method, arguments, RUN_TIMEOUT)?;
             if answer["job"].is_object() {
-                let _ = shared.hub.lock().set_start_place(topic, &answer);
+                let mut state = shared.hub.lock();
+                if let (true, Some(run)) = (answer["run"].is_object(), answer["place"].as_str()) {
+                    // By its name, Retry joins this run while it is made. Another
+                    // worker's is asked for through its maker.
+                    let maker = asked.as_str().and_then(|at| at.split_once('/'));
+                    let place = match maker {
+                        Some((maker, _)) => format!("{maker}/{run}"),
+                        None => run.to_owned(),
+                    };
+                    let _ = state.set_place(topic, place.into());
+                }
+                let _ = state.set_start_place(topic, &answer);
+                drop(state);
                 shared.hub.changed.notify_all();
             }
             Ok(answer)

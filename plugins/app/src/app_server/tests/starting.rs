@@ -1409,6 +1409,78 @@ fn a_retry_starts_its_agent_on_the_run_already_made() {
     assert_eq!(places, ["svc", "svc-hello", "svc-hello"]);
 }
 
+/// A chat whose run is still being made: a launch at `place` answers its job,
+/// `jobs` says how far it is, and one by the run's name starts the agent.
+fn while_its_run_is_made(
+    place: &'static str,
+    jobs: impl Fn() -> Result<Value, String> + Send + Sync + 'static,
+    then: impl FnOnce(&Fixture, &mut Client, &str, &dyn Fn() -> Vec<Value>),
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["place"] == place => Some(Ok(json!({"place":"svc-hello",
+            "run":{"kind":"svc","name":"Service run","glyph":"S","svg":"<svg/>","png":""},
+            "job":{"id":"j-1","state":"running"}}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp"}))),
+        "jobs" => Some(jobs()),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"git:x",
+            "place":place,"provider":"omp","prompt":"Hello"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"].take();
+    let places = || creates(&calls).iter().map(|c| c["place"].clone()).collect();
+    then(&fixture, &mut socket, topic.as_str().unwrap(), &places);
+}
+
+#[test]
+fn a_retry_asks_for_the_run_whose_making_could_not_be_followed() {
+    for (place, named) in [("svc", "svc-hello"), ("mac/svc", "mac/svc-hello")] {
+        let lost = || Err("The worker is restarting".to_owned());
+        while_its_run_is_made(place, lost, |fixture, socket, topic, places| {
+            wait_until("the failed start", || {
+                start(fixture, topic).is_some_and(|start| start["retry"] == true)
+            });
+            write(
+                socket,
+                json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+            );
+            assert_eq!(next_of(socket, "agents_result")["ok"], true);
+            wait_until("the second launch", || places().len() == 2);
+            assert_eq!(places(), [place, named]);
+        });
+    }
+}
+
+#[test]
+fn a_restart_while_a_run_is_made_keeps_its_name_for_retry() {
+    for (place, named) in [("svc", "svc-hello"), ("mac/svc", "mac/svc-hello")] {
+        let making = || {
+            Ok(
+                json!({"jobs":[{"id":"j-1","steps":["create"],"step":"create",
+            "state":"running"}]}),
+            )
+        };
+        while_its_run_is_made(place, making, |fixture, _, topic, _| {
+            wait_until("its job's step", || {
+                start(fixture, topic).is_some_and(|start| start["step"] == "create")
+            });
+            let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
+            let state = hub.lock();
+            let kept = state.start_of(topic).unwrap();
+            assert_eq!(kept.choices["place"], named);
+            assert_eq!(json!(kept.wire())["retry"], true);
+        });
+    }
+}
+
 /// What a start says of its place for each answer of the worker's, as the
 /// chats there name it: nothing for this computer's own.
 #[test]
