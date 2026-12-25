@@ -57,7 +57,7 @@ tempfile = "3"
 
 [package]
 name = "vendetta"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "The Vendetta worker, scheduler, and CLI, with live Codex, omp, Claude Code, OpenCode, and Antigravity status"
 repository = "https://github.com/vendetta-corp/vendetta"

@@ -306,7 +306,10 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
             if !owner {
                 history.retain(|event| !private.contains(&event.id));
             }
-            serde_json::to_value(ScheduleRuns { history })?
+            serde_json::to_value(ScheduleRuns {
+                history,
+                unanswered: Vec::new(),
+            })?
         }
         "run_schedule" => serde_json::to_value(Outcomes {
             outcomes: serde_json::from_value(value)?,

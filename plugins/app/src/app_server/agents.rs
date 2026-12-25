@@ -727,7 +727,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, 
             json!({"id": id, "guard_state": true}),
             CALL_TIMEOUT,
         )
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, "Nothing was stopped.").unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -770,7 +770,7 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
     };
     let receipt = client
         .call_timeout("kill_agent", json!({"id": id}), CALL_TIMEOUT)
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -812,7 +812,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
             json!({"id": id, "force": force}),
             RESTART_TIMEOUT,
         )
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -853,6 +853,40 @@ pub(super) fn look(
             }
             anyhow::anyhow!("{error}. {undone}")
         })
+}
+
+/// Refuses what changes the agent of a chat whose worker is out of reach: the
+/// listings lack that agent, which runs on all the same.
+fn worker_in_reach(
+    shared: &Shared,
+    client: &vendetta_protocol_rt::Client,
+    conversation: &str,
+    undone: &str,
+) -> Result<()> {
+    use vendetta_protocol::rpc::coordinator::{ListWorkersReply, WorkerState};
+    let Some((id, _)) = vendetta_protocol::worker_identity(conversation) else {
+        return Ok(());
+    };
+    let listed = look(shared, client, "list_workers", undone)?;
+    let away = serde_json::from_value::<ListWorkersReply>(listed)?
+        .workers
+        .into_iter()
+        .find(|worker| worker.id == id && worker.state == WorkerState::Unreachable);
+    if let Some(worker) = away {
+        bail!(
+            "worker_unreachable: {} can't be reached. {undone}",
+            worker.name
+        );
+    }
+    Ok(())
+}
+
+/// The refusal of a call that never left for the agent's worker, as its link
+/// ended just before; none when the call may have run.
+fn unsent(error: &anyhow::Error, undone: &str) -> Option<anyhow::Error> {
+    let said = error.to_string();
+    (!vendetta_protocol_rt::uncertain(error) && said.starts_with("worker_unreachable: "))
+        .then(|| anyhow::anyhow!("{said}. {undone}"))
 }
 
 /// The exact live agent behind a chat's conversation, with no question or
@@ -896,6 +930,7 @@ fn listed_agent(
     conversation: &str,
     undone: &str,
 ) -> Result<(String, Value)> {
+    worker_in_reach(shared, client, conversation, undone)?;
     let listed = look(shared, client, "list_agents", undone)?;
     let agents = listed["agents"]
         .as_array()
@@ -943,7 +978,7 @@ pub(super) fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Valu
     };
     let receipt = client
         .call_timeout("interrupt_agent", json!({"id": id}), CALL_TIMEOUT)
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id.as_str() {
         return Err(uncertain());
     }

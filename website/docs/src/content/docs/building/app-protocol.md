@@ -135,9 +135,10 @@ Events (`type`):
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
   person's chats. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH`
-  names it ([References](#references)), absent while the chat has no conversation bound:
+  names it ([References](#references)), absent while the chat has no conversation bound
+  or links do not name it (its `process_key_spent`, [Protocol](/building/protocol/)):
   only links go by it, since a session's copies in other places share it;
-  `fleet_key`, absent then too, names this chat alone, alike on every endpoint of a
+  `fleet_key`, absent with no conversation bound too, names this chat alone, alike on every endpoint of a
   coordinator's fleet ([Workers](#workers)), and changes when its worker joins or leaves
   one; `command {looking_at}` names it by that. `created_ms` is when the chat's conversation was created, as the
   worker's listings give it ([`created_ms`](/building/protocol/#methods)), else when the chat was made.
@@ -155,7 +156,9 @@ Events (`type`):
   `turn_started_ms` (live, never history), when its turn began by the worker, kept through
   approvals and questions: its working line's elapsed time counts from it on every client and
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
-  plain text after the effort, absent where it reports none; `team_working` is
+  plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
+  when its model or effort last changed outside a turn: read `agents` `info` again once it
+  moves; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
   a turn to end or decides what may be sent; `starting` is an
@@ -602,8 +605,8 @@ A chat is out of reach, and read-only, while its `worker` reads `unreachable` an
 serving the client (the kit's `worker_unreachable`). Such a chat stays listed, marked
 unreachable with no state; it opens and reads, older messages load, its photos and videos play,
 and the owner may pin it, mute it, and mark it read. Clients take no input there: no composer
-(the kit's `unreachable_note` in its place, which says whether the coordinator is down or only
-that worker), no answers to questions or approvals, and none of the menu's changing actions (the
+(the kit's `unreachable_note` in its place, which names the worker with no link to the
+coordinator: that one, or the one serving the client), no answers to questions or approvals, and none of the menu's changing actions (the
 kit's `chat_menu`). What is sent all the same comes to nothing, with that reason: a message as a
 notice in the chat, a request as its `error`, `reason: "worker_unreachable"`.
 
@@ -1933,7 +1936,9 @@ A reference link names an agent's chat or one final reply in it:
   worker of a coordinator, and for a person it is shared with. A hash of the
   key with any of those around it names the conversation too, wherever its key
   still carries them. A topic's `fleet_key` as `HASH` opens that chat alone, never a
-  copy of its session in another place: an alert's link has it.
+  copy of its session in another place: an alert's link has it. A link made before
+  the agent had a session, by its process key, opens the conversation that agent
+  then began, and no other.
 - `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.

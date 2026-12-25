@@ -474,15 +474,14 @@ impl ChatView {
                 self.absorb(incoming, &mut changed);
             }
         }
-        // Usage & context stays current while it shows.
+        // Usage & context stays current while it shows, a model or effort that changed at once.
         if let Some(Dialog::Usage(view)) = &self.dialog {
             let topic = view.topic.clone();
+            let choice_ms = self.model.topic(&topic).and_then(|t| t.choice_ms);
             if self.model.online()
-                && self
-                    .model
-                    .infos
-                    .get(&topic)
-                    .is_none_or(|i| now_ms() - i.asked_ms >= usage::REREAD_MS)
+                && self.model.infos.get(&topic).is_none_or(|i| {
+                    i.choice_ms != choice_ms || now_ms() - i.asked_ms >= usage::REREAD_MS
+                })
             {
                 self.model.read_info(&topic);
             }

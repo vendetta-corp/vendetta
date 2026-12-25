@@ -85,6 +85,7 @@ fn write_statuses(id: &ProviderId, agents: &[Watched]) {
             background_since_ms: None,
             policy_wait: false,
             permission_mode: None,
+            choice_ms: None,
             turn: None,
             unseen: None,
             model_moved: None,

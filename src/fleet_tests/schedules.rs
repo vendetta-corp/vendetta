@@ -10,7 +10,7 @@ use vendetta_base::link::wire::Own;
 const PROJECT: &str = "git:example.org/nowhere";
 
 /// This process's scheduler, as `vendetta schedule run` runs it.
-fn scheduler(worker: &Worker) {
+pub(super) fn scheduler(worker: &Worker) {
     worker.0.run(|| {
         vendetta_instance::Builder::new()
             .name("test scheduler".into())
@@ -29,7 +29,7 @@ fn scheduler(worker: &Worker) {
     });
 }
 
-fn listed(worker: &Worker, id: &str) -> Option<Value> {
+pub(super) fn listed(worker: &Worker, id: &str) -> Option<Value> {
     worker.call("list_schedules", json!({}))["schedules"]
         .as_array()
         .unwrap()
@@ -46,7 +46,7 @@ fn runs(worker: &Worker, id: &str) -> Vec<Value> {
 }
 
 /// A schedule due in `seconds`, of the project no worker has.
-fn schedule(id: &str, seconds: i64, place: Option<&str>) -> (i64, Value) {
+pub(super) fn schedule(id: &str, seconds: i64, place: Option<&str>) -> (i64, Value) {
     let due = chrono::Utc::now().timestamp() + seconds;
     let at = chrono::DateTime::from_timestamp(due, 0)
         .unwrap()
@@ -92,6 +92,65 @@ fn told(linked: &Linked, id: &str, check: impl Fn(&Value) -> bool) -> Value {
             .find(|record| record["schedule"]["id"] == id && check(record)),
         _ => None,
     })
+}
+
+/// The runs of a worker that failed, or is not linked, are said to be missing,
+/// and what another worker wrote obeys no terminal.
+#[test]
+fn past_runs_name_the_workers_that_did_not_answer() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "icons = \"text\"\n");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let fails = Arc::new(AtomicBool::new(false));
+    let failing = fails.clone();
+    let b_link = b.link(
+        &coordinator,
+        Arc::new(move |method, _| {
+            anyhow::ensure!(method == "schedule_history", "b serves no {method}");
+            anyhow::ensure!(!failing.load(Ordering::Acquire), "b's disk is full");
+            Ok(
+                json!({"history": [{"id": "review", "occurrence": "manual:1", "started_ms": 5,
+                "provider": "fixture", "status": "failed", "error": "\u{1b}[2Jgone"}]}),
+            )
+        }),
+    );
+    // A place of the fleet, as every worker is once linked.
+    b_link
+        .call("projects_sync", json!({"places": [{"place": "host"}]}))
+        .unwrap();
+    let past = || a.call("schedule_history", json!({}));
+    let silent = |why: &str| {
+        wait(
+            || {
+                format!(
+                    "a does not say why b's runs are missing ({why}): {}",
+                    past()
+                )
+            },
+            || {
+                let past = past();
+                let silent = past["unanswered"].as_array()?;
+                let said = silent.len() == 1
+                    && silent[0]["id"] == b.id.as_str()
+                    && silent[0]["name"] == "b"
+                    && silent[0]["why"].as_str()?.contains(why);
+                said.then_some(past)
+            },
+        )
+    };
+    let whole = wait(
+        || format!("a does not list b's runs: {}", past()),
+        || Some(past()).filter(|past| past["history"][0]["id"] == "review"),
+    );
+    assert_eq!(whole["history"][0]["error"], " [2Jgone", "{whole}");
+    assert!(whole.get("unanswered").is_none(), "{whole}");
+
+    fails.store(true, Ordering::Release);
+    assert_eq!(silent("b's disk is full")["history"], json!([]));
+    b_link.close();
+    silent("Not linked");
 }
 
 #[test]

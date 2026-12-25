@@ -1,6 +1,7 @@
 //! Enrollment on the coordinator: single-use invite codes, as the app's
-//! pairing has (10 minutes, 5 tries, one pending), redeemed by a worker's
-//! `join` for an id and a token. The owner's commands reach a running
+//! pairing has (10 minutes, one pending), redeemed by a worker's `join` for an
+//! id and a token. A wrong code ends none: anyone may send one, and none
+//! guesses 100 bits. The owner's commands reach a running
 //! coordinator through its control socket.
 
 use super::{
@@ -13,7 +14,6 @@ use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::rpc::coordinator::{Invitation, Join, Joined, ListWorkersReply};
 
 pub(crate) const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
-const INVITE_ATTEMPTS: u32 = 5;
 /// Unambiguous uppercase letters and digits, for codes typed by hand.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LEN: usize = 20;
@@ -24,7 +24,6 @@ struct Pending {
     /// The worker making the host this code is for.
     provisioned_by: Option<String>,
     expires_ms: i64,
-    failures: u32,
 }
 
 /// A code just redeemed: the same worker may ask again with it for a
@@ -59,10 +58,11 @@ pub fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// A worker's name names its places to the others (`WORKER`,
-/// `WORKER/SANDBOX`): never `host`, each worker's own, nor with a `/`.
+/// A worker's name names its places (`WORKER`, `WORKER/SANDBOX`) and its pages
+/// (`WORKER~PAGE`) to the others: never `host`, each worker's own, nor with a
+/// `/` or `~`, so each names one worker's.
 pub(crate) fn valid_worker_name(name: &str) -> bool {
-    valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains('/')
+    valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains(['/', '~'])
 }
 
 fn valid_key(key: &str) -> bool {
@@ -91,7 +91,7 @@ impl Invites {
         if let Some(name) = &name {
             ensure!(
                 valid_worker_name(name),
-                "Not a worker name: {name:?} (not host, no /)"
+                "Not a worker name: {name:?} (not host, no / or ~)"
             );
         }
         // 32 symbols divide 256 evenly, so a byte mask is unbiased.
@@ -105,31 +105,25 @@ impl Invites {
             name,
             provisioned_by,
             expires_ms,
-            failures: 0,
         });
         Ok(Invitation { code, expires_ms })
     }
 
     /// Takes the pending code: the name it was made for, if any, and the
-    /// worker making its host. A wrong code counts against it; the fifth
-    /// discards it.
+    /// worker making its host.
     fn redeem(&self, code: &str) -> Result<(Option<String>, Option<String>)> {
         let mut pending = self.0.lock().unwrap();
-        let Some(invite) = pending.as_mut() else {
+        let Some(invite) = pending.as_ref() else {
             bail!("No invite is pending: make one with `vendetta coordinator invite`");
         };
         if invite.expires_ms <= now_ms() {
             *pending = None;
             bail!("The invite expired: make another");
         }
-        let code = normalize(code);
-        if code.len() != CODE_LEN || digest(&code) != invite.code_sha256 {
-            invite.failures += 1;
-            if invite.failures >= INVITE_ATTEMPTS {
-                *pending = None;
-            }
-            bail!("Invalid invite code");
-        }
+        ensure!(
+            digest(&normalize(code)) == invite.code_sha256,
+            "Invalid invite code"
+        );
         Ok(pending
             .take()
             .map(|invite| (invite.name, invite.provisioned_by))
@@ -178,7 +172,7 @@ impl Invites {
         let name = named.unwrap_or(join.name);
         ensure!(
             valid_worker_name(&name),
-            "Not a worker name: {name:?} (not host, no /)"
+            "Not a worker name: {name:?} (not host, no / or ~)"
         );
         ensure!(
             valid_key(&join.identity_pub) && valid_key(&join.seal_pub),
@@ -324,6 +318,18 @@ mod tests {
         }
     }
 
+    /// So `WORKER/SANDBOX` and `WORKER~PAGE` each name one worker's.
+    #[test]
+    fn a_workers_name_never_holds_what_ends_it_in_the_name_of_its_own() {
+        for name in ["mac", "build box", "a-b"] {
+            assert!(valid_worker_name(name), "{name}");
+        }
+        for name in ["host", "a/b", "a~b", "~", ""] {
+            assert!(!valid_worker_name(name), "{name}");
+            assert!(Invites::default().invite(Some(name.into())).is_err());
+        }
+    }
+
     #[test]
     fn a_host_invited_for_a_worker_is_marked_its_and_contained() {
         let dir = tempfile::tempdir().unwrap();
@@ -402,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn an_invite_is_single_use_and_five_wrong_codes_end_it() {
+    fn an_invite_is_single_use_and_no_wrong_code_ends_it() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::open(
             dir.path().join("workers.json"),
@@ -452,14 +458,12 @@ mod tests {
             .unwrap();
         assert!(invites.join(&registry, join(&code)).is_err(), "linked");
         let code = invites.invite(None).unwrap().code;
-        for _ in 0..INVITE_ATTEMPTS {
-            assert!(
-                invites
-                    .join(&registry, join("WRONGWRONGWRONGWRONG"))
-                    .is_err()
-            );
+        for _ in 0..20 {
+            let wrong = invites.join(&registry, join("WRONGWRONGWRONGWRONG"));
+            assert_eq!(wrong.unwrap_err().to_string(), "Invalid invite code");
         }
-        assert!(invites.join(&registry, join(&code)).is_err(), "discarded");
+        let after = invites.join(&registry, join(&code)).unwrap();
+        assert_eq!(after.worker_id, joined.worker_id, "its key's worker");
         // Bad keys refuse the join and spend the code.
         let code = invites.invite(None).unwrap().code;
         let mut bad = join(&code);

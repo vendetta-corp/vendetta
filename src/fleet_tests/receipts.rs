@@ -1,8 +1,8 @@
 //! What became of a prompt sent to another worker's agent, and what the owner
 //! may still do about it: `prompts`, `cancel_prompt` and Send now ask the
-//! worker that took it, by that worker's own id, as `cancel_alert` does for its
-//! alerts. While that worker does not answer its prompts are still waited for,
-//! never read as gone.
+//! worker that took it, by that worker's own id. While that worker does not answer
+//! its prompts are still waited for, never read as gone. And `cancel_alert`, which
+//! cancels another worker's timer there.
 
 use super::*;
 use vendetta_protocol::{Event, Topic};
@@ -12,6 +12,9 @@ const PROMPT: &str = "5f-1";
 const INNER: &str = "shop:5f-2";
 
 type Heard = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// An alert of that worker's, numbered as a worker numbers its own.
+const ALERT: u64 = 1_798_189_819_152_000;
 
 /// A stand-in with one agent, two prompts that wait, and an alert.
 fn remote(process: String, conversation: String, heard: Heard) -> Answer {
@@ -34,7 +37,7 @@ fn remote(process: String, conversation: String, heard: Heard) -> Answer {
             "list_history" => json!({"entries": []}),
             "list_projects" => json!({"projects": []}),
             "agent_notes" => json!({"notes": []}),
-            "alerts" => json!({"alerts": [{"id": 3, "text": "Tea", "sound": "default",
+            "alerts" => json!({"alerts": [{"id": ALERT, "text": "Tea", "sound": "default",
                 "origin": "owner", "set_ms": 1, "at_ms": 9_000_000_000_000_i64,
                 "state": "pending"}]}),
             "send_message" => json!({"id": params["id"], "submitted": true, "completed": false,
@@ -120,7 +123,7 @@ fn a_prompt_sent_to_another_workers_agent_is_followed_and_withdrawn_there() {
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
     let listed = a.owner("alerts", json!({}));
     let alert = listed["alerts"][0]["id"].clone();
-    assert_ne!(alert, json!(3), "{listed}");
+    assert_ne!(alert, json!(ALERT), "{listed}");
     for (method, args) in [
         ("cancel_prompt", json!({"prompt": prompt})),
         ("cancel_alert", json!({"id": alert})),
@@ -137,7 +140,7 @@ fn a_prompt_sent_to_another_workers_agent_is_followed_and_withdrawn_there() {
         }
     }
     assert_eq!(last("cancel_prompt").unwrap(), json!({"prompt": PROMPT}));
-    assert_eq!(last("cancel_alert").unwrap(), json!({"id": 3}));
+    assert_eq!(last("cancel_alert").unwrap(), json!({"id": ALERT}));
 
     // Its change is heard here.
     let router = a.0.subscribed(&[Topic::Prompts]);
@@ -162,15 +165,20 @@ fn a_prompt_sent_to_another_workers_agent_is_followed_and_withdrawn_there() {
     );
     let refused =
         |method: &str, args: Value| format!("{:#}", a.try_owner(method, args).unwrap_err());
-    for (method, args) in [
-        ("cancel_prompt", json!({"prompt": prompt})),
-        ("cancel_alert", json!({"id": alert})),
+    for (method, args, why) in [
+        (
+            "cancel_prompt",
+            json!({"prompt": prompt}),
+            "worker_unreachable: other is not linked to the coordinator now",
+        ),
+        (
+            "cancel_alert",
+            json!({"id": alert}),
+            "worker_unreachable: other: Not linked to the coordinator now",
+        ),
     ] {
         let error = refused(method, args);
-        assert!(
-            error.contains("other is not linked to the coordinator now"),
-            "{method}: {error}"
-        );
+        assert!(error.contains(why), "{method}: {error}");
     }
     // Nor while this worker is not.
     coordinator.cut();
@@ -193,4 +201,62 @@ fn a_prompt_sent_to_another_workers_agent_is_followed_and_withdrawn_there() {
     while router.next_event(Duration::ZERO).unwrap().is_some() {}
     coordinator.restore();
     heard_event();
+}
+
+#[test]
+fn a_timer_of_another_worker_is_cancelled_there_and_ones_own_here() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let set = |worker: &Worker, text: &str| {
+        let at_ms = chrono::Utc::now().timestamp_millis() + 3_600_000;
+        let set = worker.owner("alert", json!({"text": text, "at_ms": at_ms}));
+        set["id"].as_u64().unwrap()
+    };
+    let (tea, bread, own) = (set(&b, "Tea"), set(&b, "Bread"), set(&a, "Walk"));
+    // What `worker` lists of alert `text`: its number and its state.
+    let listed = |worker: &Worker, text: &str| {
+        let alerts = worker.owner("alerts", json!({}));
+        let alerts = alerts["alerts"].as_array().unwrap();
+        let alert = alerts.iter().find(|alert| alert["text"] == text)?;
+        let state = alert["state"].as_str().unwrap().to_owned();
+        Some((
+            alert["id"].as_u64().unwrap(),
+            state,
+            alert["worker"].clone(),
+        ))
+    };
+    let pending = |id: u64, worker: Value| (id, "pending".to_owned(), worker);
+    let (theirs, _, worker) = wait(
+        || "A lists B's timer".into(),
+        || listed(&a, "Tea").filter(|_| listed(&a, "Bread").is_some()),
+    );
+    assert_eq!(worker, json!(b_id));
+    assert_ne!(theirs, tea);
+    assert_eq!(listed(&a, "Walk").unwrap(), pending(own, Value::Null));
+
+    // By the number each worker lists it as; the rest go on.
+    let done = a.owner("cancel_alert", json!({"id": theirs}));
+    assert_eq!(done, json!({"id": theirs}));
+    assert_eq!(listed(&b, "Tea").unwrap().1, "cancelled");
+    assert_eq!(listed(&b, "Bread").unwrap(), pending(bread, Value::Null));
+    assert_eq!(listed(&a, "Walk").unwrap().1, "pending");
+    a.owner("cancel_alert", json!({"id": own}));
+    assert_eq!(listed(&a, "Walk").unwrap().1, "cancelled");
+    assert_eq!(listed(&b, "Bread").unwrap(), pending(bread, Value::Null));
+
+    // Said as that worker says it; one no worker lists is nobody's.
+    let refused = |id: u64| {
+        let error = a.try_owner("cancel_alert", json!({"id": id})).unwrap_err();
+        format!("{error:#}")
+    };
+    let again = refused(theirs);
+    assert!(again.contains("was already cancelled"), "{again}");
+    let unknown = refused(theirs + 1);
+    assert!(unknown.contains("No alert"), "{unknown}");
+    // B's own number means nothing on A.
+    let unknown = refused(bread);
+    assert!(unknown.contains("No alert"), "{unknown}");
+    assert_eq!(listed(&b, "Bread").unwrap(), pending(bread, Value::Null));
 }

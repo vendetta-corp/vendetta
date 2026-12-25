@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-provision-vm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Sandboxes and hosts as VMs: a full VM under libvirt's session (QEMU/KVM)"
 license = "AGPL-3.0-only"

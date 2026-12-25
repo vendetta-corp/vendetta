@@ -63,6 +63,7 @@ impl App {
                 },
                 agents.clone(),
                 match agents.as_slice() {
+                    [agent] if agent.exited => "It ran on another worker, which deletes its conversation, chats, and topics there and here. Its files stay.",
                     [_] => "It runs on another worker, which stops it if idle and deletes its conversation, chats, and topics there and here. Its files stay.",
                     _ => "They run on other workers, which stop each one if idle and delete its conversation, chats, and topics there and here. Their files stay.",
                 }

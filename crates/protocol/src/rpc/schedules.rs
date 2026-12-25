@@ -5,6 +5,7 @@
 //! scheduler keeps them.
 
 use super::{off, request};
+use crate::secrets::SilentWorker;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -104,6 +105,9 @@ pub struct ScheduleList {
 pub struct ScheduleRuns {
     #[serde(default)]
     pub history: Vec<History>,
+    /// The other workers that did not answer: the runs they keep are missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered: Vec<SilentWorker>,
 }
 
 /// When a draft timing would next run and its cron in words, for an
