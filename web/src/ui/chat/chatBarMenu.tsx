@@ -169,7 +169,7 @@ export function useChatBarMenu({
       case "picture":
         return onPicture();
       case "start":
-        return info?.declared && void store.startDeclared(info.declared.folder, info.declared.id, name);
+        return info?.declared && void store.startDeclared(info.declared, info.declared.id, name);
       case "restart":
         return void restartAgent(topic, onConfirm);
       case "pause":

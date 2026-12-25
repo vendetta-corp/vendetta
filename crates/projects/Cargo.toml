@@ -29,3 +29,4 @@ vendetta-ui-common = { path = "../ui-common" }
 [dev-dependencies]
 tempfile.workspace = true
 vendetta-layers-testing = { path = "../layers-testing" }
+vendetta-provision = { path = "../provision", features = ["test-hooks"] }

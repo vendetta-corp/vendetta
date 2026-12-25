@@ -68,7 +68,7 @@ pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
         .spawn(resume_cut_off);
 }
 
-fn publish(event: Event) {
+pub(crate) fn publish(event: Event) {
     if let Some(peers) = crate::people::peers::peers() {
         (peers.context.publish)(&event);
     }

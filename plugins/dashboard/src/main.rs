@@ -21,6 +21,8 @@ mod resources;
 const SETTLE: Duration = Duration::from_millis(300);
 /// The longest: ages, runs, and tasks move on by the clock.
 const RECHECK: Duration = Duration::from_secs(60);
+/// How soon a read that failed is made again.
+const RETRY: Duration = Duration::from_secs(5);
 const CALL_TIME: Duration = Duration::from_secs(30);
 /// How often the Resources card's figures are read, while that plugin runs. An
 /// owned test worker shortens it with `VENDETTA_TEST_DASHBOARD_RESOURCES_MS`.
@@ -86,6 +88,19 @@ fn publish(client: &Client, badge: &mut Option<Vec<String>>, resources: &Value) 
     Ok(())
 }
 
+/// [`publish`], or while the worker does not answer in time the pages of
+/// before: whether it published. Only a lost connection is an error.
+fn refresh(client: &Client, badge: &mut Option<Vec<String>>, resources: &Value) -> Result<bool> {
+    match publish(client, badge, resources) {
+        Ok(()) => Ok(true),
+        Err(error) if client.closed() => Err(error),
+        Err(error) => {
+            eprintln!("Overview not published: {error:#}");
+            Ok(false)
+        }
+    }
+}
+
 /// Handles a plugin UI call on `dashboard` (such as pinning a project).
 fn answer_call(client: &Client, call: u64) -> Result<bool> {
     let Ok(taken) = client.call_timeout("ui_take", json!({"call": call}), CALL_TIME) else {
@@ -147,7 +162,7 @@ fn run() -> Result<()> {
     let mut badge = None;
     let mut summary = resources_summary(&client);
     let mut summary_read = Instant::now();
-    publish(&client, &mut badge, &summary)?;
+    let mut failed = !refresh(&client, &mut badge, &summary)?;
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("dashboard", Duration::from_secs(120));
     let mut read = Instant::now();
@@ -170,11 +185,18 @@ fn run() -> Result<()> {
             dirty |= fresh != summary;
             summary = fresh;
         }
-        let due = (dirty && read.elapsed() >= SETTLE) || read.elapsed() >= RECHECK;
-        if due {
+        let wait = match (failed, dirty) {
+            (true, _) => RETRY,
+            (false, true) => SETTLE,
+            (false, false) => RECHECK,
+        };
+        if read.elapsed() >= wait {
             read = Instant::now();
             dirty = false;
-            publish(&client, &mut badge, &summary)?;
+            failed = !refresh(&client, &mut badge, &summary)?;
+            if failed {
+                read = Instant::now();
+            }
         }
     }
     Ok(())
@@ -189,23 +211,20 @@ mod tests {
         vendetta_protocol::plugin_settings::check_settings_schema::<Settings>("dashboard");
     }
 
-    #[test]
-    fn answer_call_skips_failed_ui_take_and_continues() {
+    /// A client of a stand-in worker whose calls `answer` serves until it
+    /// gives none, and then every call it was asked.
+    fn served(
+        mut answer: impl FnMut(&str, &Value) -> Option<Result<Value, String>> + Send + 'static,
+    ) -> (Client, std::thread::JoinHandle<Vec<(String, Value)>>) {
         use std::{io::BufReader, os::unix::net::UnixListener};
         use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
 
-        struct Dir(std::path::PathBuf);
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let dir = Dir(std::env::temp_dir().join(format!(
+        let dir = std::env::temp_dir().join(format!(
             "vendetta-dashboard-test-{}",
             vendetta_protocol_rt::process::uuid().unwrap()
-        )));
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let sock = dir.0.join("control.sock");
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("control.sock");
         let listener = UnixListener::bind(&sock).unwrap();
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
@@ -213,57 +232,77 @@ mod tests {
             let mut reader = BufReader::new(stream);
             let mut recorded = Vec::new();
             while let Ok(Some(Frame::Request { id, method, params })) = read_frame(&mut reader) {
-                let frame = match method.as_str() {
-                    "hello" => Frame::Response {
-                        id,
-                        result: Some(json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"})),
-                        error: None,
-                    },
-                    "ui_take" if params["call"] == 1 => {
-                        recorded.push((method, params));
-                        Frame::Response {
-                            id,
-                            result: None,
-                            error: Some("Unknown ui call".into()),
-                        }
-                    }
-                    "ui_take" => {
-                        recorded.push((method, params));
-                        Frame::Response {
-                            id,
-                            result: Some(json!({
-                                "action": "pin_project",
-                                "caller": {"owner": true},
-                                "args": {"project": "web", "pinned": true},
-                            })),
-                            error: None,
-                        }
-                    }
-                    "set_pin" | "ui_reply" => {
-                        recorded.push((method, params));
-                        Frame::Response {
-                            id,
-                            result: Some(json!({})),
-                            error: None,
-                        }
-                    }
-                    other => panic!("unexpected method {other}"),
+                let answered = if method == "hello" {
+                    Some(Ok(
+                        json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux"}),
+                    ))
+                } else {
+                    let answered = answer(&method, &params);
+                    recorded.push((method, params));
+                    answered
                 };
-                write_frame(&mut writer, &frame).unwrap();
+                let Some(answered) = answered else {
+                    break;
+                };
+                let (result, error) = match answered {
+                    Ok(result) => (Some(result), None),
+                    Err(error) => (None, Some(error)),
+                };
+                write_frame(&mut writer, &Frame::Response { id, result, error }).unwrap();
             }
             recorded
         });
-
         let client = Client::connect(&sock, "dashboard").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (client, server)
+    }
+
+    #[test]
+    fn answer_call_skips_failed_ui_take_and_continues() {
+        let (client, server) = served(|method, params| {
+            Some(match method {
+                "ui_take" if params["call"] == 1 => Err("Unknown ui call".into()),
+                "ui_take" => Ok(json!({
+                    "action": "pin_project",
+                    "caller": {"owner": true},
+                    "args": {"project": "web", "pinned": true},
+                })),
+                "set_pin" | "ui_reply" => Ok(json!({})),
+                other => panic!("unexpected method {other}"),
+            })
+        });
         assert!(!answer_call(&client, 1).unwrap());
         assert!(answer_call(&client, 2).unwrap());
         drop(client);
 
         let recorded = server.join().unwrap();
-        assert_eq!(recorded.len(), 4, "{recorded:?}");
-        assert_eq!(recorded[0].0, "ui_take");
-        assert_eq!(recorded[1].0, "ui_take");
-        assert_eq!(recorded[2].0, "set_pin");
-        assert_eq!(recorded[3].0, "ui_reply");
+        let methods: Vec<&str> = recorded.iter().map(|(method, _)| method.as_str()).collect();
+        assert_eq!(methods, ["ui_take", "ui_take", "set_pin", "ui_reply"]);
+    }
+
+    /// The pages of before stay, and the plugin with them, until a read is
+    /// answered; it ends with its worker.
+    #[test]
+    fn an_overview_that_fails_is_read_again_and_ends_nothing() {
+        let mut reads = 0;
+        let (client, server) = served(move |method, _| {
+            reads += usize::from(method == "overview");
+            match (method, reads) {
+                ("overview", 1) => Some(Err("Control request overview timed out".into())),
+                (_, 3) => None,
+                _ => Some(Ok(json!({}))),
+            }
+        });
+        let mut badge = None;
+        assert!(!refresh(&client, &mut badge, &Value::Null).unwrap());
+        assert!(badge.is_none());
+        assert!(refresh(&client, &mut badge, &Value::Null).unwrap());
+        assert!(badge.is_some());
+        refresh(&client, &mut badge, &Value::Null).unwrap_err();
+        let recorded = server.join().unwrap();
+        let pages = recorded
+            .iter()
+            .filter(|(method, _)| method == "ui_set_page");
+        assert_eq!(pages.count(), 2);
     }
 }

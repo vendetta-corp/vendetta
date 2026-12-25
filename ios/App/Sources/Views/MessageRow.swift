@@ -26,6 +26,9 @@ struct MessageRow: View, Equatable {
     /// the speaker moves on. Nil reads it from the model.
     var speaking: Bool? = nil
 
+    /// Asking before it goes again, and what that says: its mark holds the dialog.
+    @State private var asking: String?
+
     /// Whether its question's or approval's buttons show.
     private var buttons: Bool { !readOnly && look.showsButtons(shared: shared) }
 
@@ -163,7 +166,11 @@ struct MessageRow: View, Equatable {
                 Button { model.resendDropped(message) } label: { Label("Resend", systemImage: "arrow.clockwise") }
             }
             if message.offersSendAgain {
-                Button { model.resend(message) } label: { Label("Send again", systemImage: "arrow.clockwise") }
+                Button {
+                    if model.mayRunTwice(message) { asking = model.sendAgainNote(message) } else { model.resend(message) }
+                } label: {
+                    Label("Send again", systemImage: "arrow.clockwise")
+                }
             }
             if message.delivery == .failed {
                 Button(role: .destructive) { model.discard(message) } label: { Label("Discard", systemImage: "trash") }
@@ -210,7 +217,7 @@ struct MessageRow: View, Equatable {
                 Text("edited")
             }
             Text(message.date, format: .dateTime.hour().minute())
-            if owner { DeliveryMark(message: message) }
+            if owner { DeliveryMark(message: message, asking: $asking) }
         }
         .font(Quiet.Fonts.time)
         .monospacedDigit()
@@ -237,8 +244,8 @@ extension Message {
 struct DeliveryMark: View {
     @Environment(AppModel.self) private var model
     let message: Message
-    /// Asking before sending again one Vendetta may already have.
-    @State private var confirming = false
+    /// What it says as it asks before sending again one Vendetta may already have.
+    @Binding var asking: String?
 
     var body: some View {
         // Once Vendetta took it, what the agent did with it says more.
@@ -268,21 +275,25 @@ struct DeliveryMark: View {
                 .foregroundStyle(Quiet.alarmInk)
                 .accessibilityIdentifier("delivery-refused")
         case .failed:
-            let unconfirmed = message.error == ChatState.unconfirmed
+            // One Vendetta may already have, here or on another server.
+            let asks = message.error == ChatState.unconfirmed || model.mayRunTwice(message)
             Button {
-                if unconfirmed { confirming = true } else { model.resend(message) }
+                if asks { asking = model.sendAgainNote(message) } else { model.resend(message) }
             } label: {
                 Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle")
                     .foregroundStyle(Quiet.alarmInk)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(unconfirmed ? "Asks to send it again or discard it" : "Sends it again")
+            .accessibilityHint(asks ? "Asks to send it again or discard it" : "Sends it again")
             .accessibilityIdentifier("delivery-failed")
-            .confirmationDialog("Send this again?", isPresented: $confirming, titleVisibility: .visible) {
+            .confirmationDialog(
+                "Send this again?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                titleVisibility: .visible, presenting: asking
+            ) { _ in
                 Button("Send again") { model.resend(message) }
                 Button("Discard", role: .destructive) { model.discard(message) }
-            } message: {
-                Text("The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once.")
+            } message: { note in
+                Text(note)
             }
         case .none:
             EmptyView()

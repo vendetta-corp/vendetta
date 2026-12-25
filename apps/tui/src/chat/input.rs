@@ -434,9 +434,12 @@ impl ChatView {
                 }
             }
             ChatAction::RetryHistory => {
+                let started = open
+                    .as_deref()
+                    .is_some_and(|topic| self.model.retry_start(topic));
                 if let Some(topic) = self
                     .open()
-                    .filter(|t| t.history == Some(TopicHistory::Failed))
+                    .filter(|t| !started && t.history == Some(TopicHistory::Failed))
                 {
                     let topic = topic.id.clone();
                     self.model.retry_history(&topic);

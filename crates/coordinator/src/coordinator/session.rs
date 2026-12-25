@@ -93,11 +93,12 @@ impl Session {
         slot: Slot,
     ) -> Option<Self> {
         let master_told = coordinator.master.resolve(&coordinator.registry);
+        let proxies = super::proxies::of(&coordinator.proxies, &coordinator.registry, id);
         let welcome = Line::Other(Own::Welcome {
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
-            proxies: coordinator.proxies.clone(),
+            proxies,
             protocol: (peer_protocol >= 7).then_some(peer_protocol),
         });
         if let Err(error) = send(&mut socket, &welcome) {
@@ -321,8 +322,13 @@ impl Connection for Session {
         coordinator.pipe_ready.notify_all();
         coordinator.router.remove(&id, &link);
         coordinator.proxy_targets.changed();
-        // And again: its agents left the fleet.
-        for event in [Event::Agents, Event::History, Event::Sandboxes] {
+        // And again: its agents and project files left the fleet.
+        for event in [
+            Event::Agents,
+            Event::History,
+            Event::Sandboxes,
+            Event::ProjectFiles,
+        ] {
             coordinator.router.event(&id, event);
         }
         {

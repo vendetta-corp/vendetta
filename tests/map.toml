@@ -1815,6 +1815,11 @@ paths = ["install.sh", "integrations/plugins.txt", "tests/install_runtime.py"]
 note = "install.sh's runtime programs on a stubbed PATH: installed through apt/dnf/pacman, or a stop naming each and its command."
 
 [[test]]
+run = "python3 tests/github_action.py"
+paths = ["integrations/github-action/**", "tests/github_action.py"]
+note = "integrations/github-action's script on this machine, with stand-ins for Vendetta and its installer: on a real runner, vendetta-corp/actions-sandbox."
+
+[[test]]
 run = "python3 tests/install_plugins.py"
 tier = "deploy"
 paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py", "scripts/release/**", "integrations/get.sh"]

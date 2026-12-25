@@ -77,8 +77,8 @@ Two more programs in `plugins/` belong to dictation, and the worker does not sup
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and [the macOS app](../plugins/dictation-macos/README.md), which you start
 yourself. Nor does it supervise the provisioners `vendetta-provision-docker`,
-`-podman`, `-ssh`, `-vm`, and `-microvm`, which make [sandboxes](sandboxes.md) for `[sandboxes]
-runtime` and [hosts](hosts.md), and which Vendetta runs once per call ([Writing a provisioner](plugin-authoring.md#writing-a-provisioner)).
+`-podman`, `-ssh`, `-vm`, `-microvm`, and `-github`, which make [sandboxes](sandboxes.md) for
+`[sandboxes] runtime` and [hosts](hosts.md), and which Vendetta runs once per call ([Writing a provisioner](plugin-authoring.md#writing-a-provisioner)).
 
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
 different thing: they run inside an agent to report its status. See

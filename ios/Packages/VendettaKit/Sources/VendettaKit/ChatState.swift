@@ -328,6 +328,26 @@ public struct ChatState: Codable, Equatable, Sendable {
         return (failed.clients, take(failed.report))
     }
 
+    /// Notes the server a send is written to, the only one that knows its ID:
+    /// the worker serving directly, or the paired one.
+    @discardableResult
+    public mutating func wentTo(clientId: String, server: String?) -> Changes {
+        take(own().wentTo(clientId: clientId, server: server))
+    }
+
+    /// Fails a send that did not leave this device; one that went before,
+    /// unanswered, stays not confirmed.
+    @discardableResult
+    public mutating func failLocal(clientId: String, why: String) -> Changes {
+        take(own().failLocal(clientId: clientId, why: why))
+    }
+
+    /// Whether Send again may run it twice: `server` serves now, not the one
+    /// it went to, which never confirmed it.
+    public func mayRunTwice(clientId: String, server: String?) -> Bool {
+        engine.engine.mayRunTwice(clientId: clientId, server: server)
+    }
+
     /// A local placeholder for a message being sent; `page` is the title of
     /// the page it is sent from.
     @discardableResult

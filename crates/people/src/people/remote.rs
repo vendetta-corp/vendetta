@@ -6,7 +6,7 @@
 //! Who may call what, and the boundary, stay with `sandboxes::route` and
 //! `peers::route`.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, hash::Hash, marker::PhantomData, time::Duration};
 use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
@@ -323,8 +323,13 @@ pub struct Sides {
 }
 
 impl Sides {
-    /// Adds what `on` answered for its part, whose agents are in `list`.
+    /// Adds what `on` answered for its part, whose agents are in `list`. An answer
+    /// without that list, which another's may be, says nothing of them was done.
     pub fn add(&mut self, on: &str, list: &str, answer: Result<Value>) {
+        let answer = answer.and_then(|answer| {
+            ensure!(answer[list].is_array(), "its answer names no {list}");
+            Ok(answer)
+        });
         match answer {
             Ok(mut answer) => {
                 self.changed.push(format!("Changed on {on}"));
@@ -424,6 +429,46 @@ mod tests {
 
     impl Target for Key {
         const PREFIX: &'static str = "test";
+    }
+
+    /// An answer another gives may have any shape: one that does not name the
+    /// agents it was asked about is that side's refusal, first or last to come.
+    #[test]
+    fn a_side_whose_answer_names_no_agents_did_not_change_them() {
+        let odd = [
+            json!("agents"),
+            json!(7),
+            json!(null),
+            json!(["agents"]),
+            json!({}),
+            json!({"agents": "one"}),
+        ];
+        for odd in odd {
+            for first in [true, false] {
+                let mut sides = Sides::default();
+                let mut answers = vec![
+                    ("this host", json!({"agents": ["own"], "kept": true})),
+                    ("box", odd.clone()),
+                ];
+                if first {
+                    answers.reverse();
+                }
+                for (on, answer) in answers {
+                    sides.add(on, "agents", Ok(answer));
+                }
+                assert_eq!(
+                    sides.answer().unwrap_err().to_string(),
+                    "Refused on box: its answer names no agents. Changed on this host",
+                    "{odd}"
+                );
+            }
+        }
+        let mut sides = Sides::default();
+        for (on, agent) in [("this host", "own"), ("box", "its")] {
+            sides.add(on, "agents", Ok(json!({"agents": [agent], "kept": true})));
+        }
+        let both = json!({"agents": ["own", "its"], "kept": true});
+        assert_eq!(sides.answer().unwrap(), Some(both));
     }
 
     #[test]
