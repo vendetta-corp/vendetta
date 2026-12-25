@@ -34,6 +34,7 @@ function nativeApi($) {
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    effortLevel: () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'),
     skipsRemovalPrompts: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
     fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
@@ -432,6 +433,11 @@ export const register = on => {
       }, error => { entry.race.claim('local'); entry.visible = false; throw error; });
       return await Promise.race([local, entry.race.remote]);
     } finally { next.signal.removeEventListener('abort', abort); }
+  });
+  // Observed: the header names the model and effort the next prompt runs with.
+  on('ui.render', { component: 'Welcome' }, ($, e, next) => {
+    void bridge.header(nativeApi($), e.props);
+    return next(e);
   });
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const api = nativeApi($);

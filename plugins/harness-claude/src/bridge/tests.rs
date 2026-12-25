@@ -61,6 +61,7 @@ fn host() -> Host {
             shown: Vec::new(),
             subagents: Vec::new(),
             usage: None,
+            effort: None,
             stopped: false,
             approvals: Vec::new(),
             dialog: None,
@@ -866,6 +867,117 @@ fn usage_is_served_with_the_claude_configuration_it_counts_for() {
     assert_eq!(usage(&host), read);
     host.healthy = None;
     assert_eq!(usage(&host), Value::Null, "stale");
+}
+#[test]
+fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalogs = dir.path().join("cache/model-catalog");
+    fs::create_dir_all(&catalogs).unwrap();
+    fs::write(
+        catalogs.join("cc.json"),
+        json!({"fetchedAt":1,"catalog":{"config":{"models":[
+            {"id":"claude-fable-5-1","name":"Fable 5.1","runtime":{"default_effort":"high","effort_levels":["low","medium","high","xhigh","max"]}},
+            {"id":"claude-haiku-4-5","name":"Haiku 4.5","runtime":{}}]}}})
+        .to_string(),
+    )
+    .unwrap();
+    // As Claude publishes it, for a session with no account's own.
+    fs::write(
+        catalogs.join("published.json"),
+        json!({"fetchedAt":2,"document":{"surfaces":{"cc":{"model_selector_config":[{"id":"cc","models":[
+            {"id":"claude-sonnet-4-6","name":"Sonnet 4.6","runtime":{"default_effort":"high","effort_levels":["low","medium","high","max"]}}]}]}}}})
+        .to_string(),
+    )
+    .unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let mut seq = 1;
+    let mut say = |host: &mut Host, effort: Value| {
+        seq += 1;
+        let state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        host.control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+    };
+    let mut runs = |header: Value| {
+        say(&mut host, header);
+        let running = host
+            .snapshot
+            .as_ref()?
+            .effort
+            .as_ref()?
+            .running(Some(dir.path()));
+        Some((running.model, running.effort))
+    };
+    let on = |model: &str, effort: Option<&str>| Some((model.into(), effort.map(Into::into)));
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","level":"max"})),
+        on("Fable 5.1", Some("max"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1"})),
+        on("Fable 5.1", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1 (1M context)"})),
+        on("Fable 5.1 (1M context)", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","cap":"medium"})),
+        on("Fable 5.1", Some("medium"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","cap":"max"})),
+        on("Fable 5.1", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    // Asked for by the environment, it is lowered to one the model takes.
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","wanted":"xhigh"})),
+        on("Fable 5.1", Some("xhigh"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6","wanted":"xhigh"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6","wanted":"max","cap":"xhigh"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Haiku 4.5","wanted":"xhigh"})),
+        on("Haiku 4.5", None)
+    );
+    assert_eq!(
+        runs(json!({"model":"Opus 9","wanted":"xhigh"})),
+        on("Opus 9", None)
+    );
+    // Without effort, or in no catalog: none is made up.
+    assert_eq!(runs(json!({"model":"Haiku 4.5"})), on("Haiku 4.5", None));
+    assert_eq!(
+        runs(json!({"model":"Opus 9","cap":"low"})),
+        on("Opus 9", None)
+    );
+    // What this build cannot read is left out, and the state holds.
+    assert_eq!(runs(json!({"model":"Fable 5.1","level":"extreme"})), None);
+    assert_eq!(runs(json!({"model":""})), None);
+
+    say(&mut host, json!({"model":"Fable 5.1","level":"low"}));
+    let running = |host: &Host| {
+        let request = External {
+            v: 1,
+            identity: host.identity.clone(),
+            op: Operation::Usage,
+        };
+        let mut response = host.response();
+        host.operation(request, &mut response).unwrap();
+        response["running"].clone()
+    };
+    assert_eq!(running(&host), json!({"model":"Fable 5.1","effort":"low"}));
+    host.healthy = None;
+    assert_eq!(running(&host), Value::Null, "stale");
 }
 #[test]
 fn inspection_tells_a_stop_from_the_terminal() {

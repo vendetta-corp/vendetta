@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, approvalText, commandList, describeConfirmation, describeElicitation, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder, watchStop } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, approvalText, commandList, headerEffort, describeConfirmation, describeElicitation, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder, watchStop } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -1278,6 +1278,55 @@ test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, as
   } finally {
     await harness.close();
   }
+});
+
+test('the header tells the model and effort the next prompt runs with', { timeout: 2000 }, async () => {
+  const variables = {};
+  const harness = await nativeHookHarness({ variables });
+  let settings = {};
+  harness.$.settings = { read: async () => settings };
+  const draw = (model, isLive = true) => harness.invoke('ui.render', { component: 'Welcome', props: { model, isLive } },
+    async e => e.props.model, { component: 'Welcome' });
+  const told = async (model, effort) => {
+    assert.equal(await draw(model), model, 'the header itself is left alone');
+    await settle();
+    assert.deepEqual(harness.states.at(-1).effort, effort, model);
+  };
+  try {
+    await told('Sonnet 5.6 with high effort', { model: 'Sonnet 5.6', level: 'high' });
+    // None chosen: the model's default, which the helper knows, under the person's cap.
+    await told('Fable 5.1', { model: 'Fable 5.1' });
+    settings = { maxEffortLevel: 'medium' };
+    await told('Opus 5.6', { model: 'Opus 5.6', cap: 'medium' });
+    // A copy of the header, such as an export's, tells nothing.
+    await draw('Haiku 5.5 with low effort', false);
+    await settle();
+    assert.deepEqual(harness.states.at(-1).effort, { model: 'Opus 5.6', cap: 'medium' });
+    settings = {};
+    variables.CLAUDE_CODE_EFFORT_LEVEL = 'low';
+    await told('Sonnet 5.6', { model: 'Sonnet 5.6', wanted: 'low' });
+    // Claude sends no level, or one it does not say.
+    variables.CLAUDE_CODE_EFFORT_LEVEL = 'auto';
+    await told('Opus 5.6', undefined);
+    delete variables.CLAUDE_CODE_EFFORT_LEVEL;
+    settings = { modelSettings: { 'claude-opus-5-6': { maxEffortLevel: 'low' } } };
+    await told('Fable 5.1', undefined);
+    await told('Opus 5.6 with extreme effort', undefined);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('a header drawn while an earlier one is read wins', async () => {
+  const { bridge, $ } = fixture();
+  const slow = deferred();
+  const api = { ...$, effortLevel: () => slow.promise, settings: { read: async () => ({}) } };
+  const first = bridge.header(api, { model: 'Fable 5.1', isLive: true });
+  await bridge.header(api, { model: 'Opus 5.6 with max effort', isLive: true });
+  slow.resolve(undefined);
+  await first;
+  assert.deepEqual(bridge.snapshot().effort, { model: 'Opus 5.6', level: 'max' });
+  assert.equal(await headerEffort({ effortLevel: async () => 'unset' }, 'Fable 5.1'), null);
 });
 
 test('a call shows only the first line of its input\'s string fields', () => {

@@ -163,6 +163,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             attach::focus(control, &links, serde_json::from_value(args.clone())?)
         }
         "read_agent_file_image" => {
+            control.require_owner(name)?;
             let read: wire::ReadAgentFileImage = serde_json::from_value(args.clone())?;
             // The host's own agent's file is read here.
             let Some(target) = id_target(control, args)? else {
@@ -174,6 +175,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             >(image)?)?)
         }
         "read_agent_page" => {
+            control.require_owner(name)?;
             let read: wire::ReadAgentPage = serde_json::from_value(args.clone())?;
             let target = id_target(control, args)?
                 .with_context(|| format!("{name} is for a sandbox agent"))?;

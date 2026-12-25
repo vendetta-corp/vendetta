@@ -58,6 +58,10 @@ The owner's rules: change them only when asked; add new ones here.
   elsewhere than Linux every shell counts. Never exempt another kind without asking the owner.
 - Subagents' calls join its tool calls as a shown line only; Claude's own forks never count;
   `subagents` are display only, never the session's state.
+- `/model` prints no effort, and Claude may change it with the model: a level chosen in the session
+  stays, else the new model's saved level or default counts. Between a switch and its reply the
+  effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
+  never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
 - Cost and account limits come only from the Mod's reading of Claude's status line.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the

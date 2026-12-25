@@ -120,6 +120,8 @@ struct Response {
     #[serde(default)]
     stopped: bool,
     #[serde(default)]
+    running: Option<vendetta_harness::native::Running>,
+    #[serde(default)]
     config: Option<std::path::PathBuf>,
     #[serde(default)]
     approvals: Vec<vendetta_harness::native::Approval>,
@@ -352,12 +354,18 @@ pub fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapsh
     Ok((supported, todos))
 }
 
-/// A Mod bridge's reading of its session's account limits and cost, with the
-/// configuration whose account it is; none before the Mod read one.
-pub fn read_usage(
-    agent: &Agent,
-    start: &str,
-) -> Result<Option<(vendetta_harness::native::Usage, Option<std::path::PathBuf>)>> {
+/// What a Mod bridge reads of its session beside the session's own records.
+pub struct UsageReading {
+    /// Its account's limits, and its cost.
+    pub usage: vendetta_harness::native::Usage,
+    /// The configuration whose account it is.
+    pub config: Option<std::path::PathBuf>,
+    /// What its next prompt runs with.
+    pub running: Option<vendetta_harness::native::Running>,
+}
+
+/// A Mod bridge's reading of its session; none before the Mod read one.
+pub fn read_usage(agent: &Agent, start: &str) -> Result<Option<UsageReading>> {
     if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return Ok(None);
     }
@@ -373,7 +381,11 @@ pub fn read_usage(
         return Ok(None);
     };
     ensure!(usage.valid(), "Invalid native usage");
-    Ok(Some((usage, response.config)))
+    Ok(Some(UsageReading {
+        usage,
+        config: response.config,
+        running: response.running,
+    }))
 }
 
 /// A native bridge's sub-agents' calls in flight (a Mod's), and the
