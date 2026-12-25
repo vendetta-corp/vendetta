@@ -4,9 +4,9 @@ import { commandAnswer, commanding } from "./command";
 import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
-import { picturesWithheld, unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, sandboxRefusal, sandboxes, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
+import { agentChoices, picturesWithheld, unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, sandboxRefusal, sandboxes, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
 import { holdBehind, pressQuestion, replyKind, typedAnswer } from "./questions";
-import { historyEntries, keep, mute } from "./agents";
+import { choiceChanged, historyEntries, keep, modelName, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
 import { takePageMarks } from "./diff";
 import { progressItemOf } from "./progress";
@@ -129,6 +129,17 @@ function command(topic: string | null, text: string) {
   if ((text === "/keep" || text === "/unkeep") && topic) {
     keep(keyOf(topic), text === "/keep");
     return reply(topic, text === "/keep" ? "Kept. Auto-delete never removes this conversation." : "No longer kept. Auto-delete removes this conversation once it has been stopped long enough.", 300, { format: "plain" });
+  }
+  // As the agent runs its own: no turn starts, and a moment after its answer the server says the choice changed.
+  const [name, value] = text.split(" ");
+  if ((name === "/model" || name === "/effort") && value && topic) {
+    const moved = (agentChoices[topic] ??= {});
+    setTimeout(() => {
+      if (name === "/model") moved.id = value, moved.name = modelName(value);
+      else moved.effort = value;
+      choiceChanged(topic);
+    }, 150);
+    return reply(topic, name === "/model" ? `Set model to ${modelName(value)}` : `Set effort level to ${value}`, 50, { format: "plain" });
   }
   if (text === "/delete" && topic) {
     return reply(topic, "Delete this agent and its chat, including all messages?", 400, {

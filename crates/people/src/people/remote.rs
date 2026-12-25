@@ -80,6 +80,9 @@ const PROMPT_ARGS: [(&str, &str); 4] = [
     ("secret_decide", "request"),
 ];
 
+/// Fields that hold lists of them.
+const KEY_LISTS: [&str; 4] = ["members", "agents", "managers", "early_keys"];
+
 /// How one kind of remote worker's answers are made safe to hand on.
 pub struct Wrapping {
     /// Wraps one of the remote's keys with its name; `None` for one that
@@ -117,9 +120,7 @@ impl Wrapping {
                         Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
                             *item = (self.key)(name, key).map_or(Value::Null, Value::String);
                         }
-                        Value::Array(keys)
-                            if field == "members" || field == "agents" || field == "managers" =>
-                        {
+                        Value::Array(keys) if KEY_LISTS.contains(&field.as_str()) => {
                             keys.retain_mut(|key| match key {
                                 Value::String(text) => match (self.key)(name, text) {
                                     Some(wrapped) => {

@@ -90,6 +90,7 @@ fn record(value: &mut Value) -> anyhow::Result<()> {
                     id: "agy-background".into(),
                     kind: BackgroundKind::Task,
                     serving: false,
+                    commands: Vec::new(),
                 });
             }
         }
@@ -213,6 +214,7 @@ pub fn running_tasks(transcript: &Path) -> Vec<Background> {
             id,
             kind: BackgroundKind::Shell,
             serving: false,
+            commands: Vec::new(),
         })
         .filter(Background::valid)
         .collect();
@@ -675,6 +677,7 @@ mod tests {
                 id: "a/task-1".into(),
                 kind: BackgroundKind::Shell,
                 serving: false,
+                commands: Vec::new(),
             }],
         );
         assert_eq!(shown, State::Running);

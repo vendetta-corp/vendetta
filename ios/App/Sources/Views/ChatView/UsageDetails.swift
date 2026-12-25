@@ -42,6 +42,12 @@ final class AgentInfoReader {
         self.asked = false
     }
 
+    /// The agent's model or effort changed: a read already out may be from before that.
+    func changed(_ model: AppModel) async {
+        await reading?.value
+        await read(model, asked: false)
+    }
+
     private func fetch(_ model: AppModel) async {
         switch await model.agentInfo(topic: topic) {
         case .success(let value):

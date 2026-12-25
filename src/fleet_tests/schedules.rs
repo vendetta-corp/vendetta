@@ -10,7 +10,7 @@ use vendetta_base::link::wire::Own;
 const PROJECT: &str = "git:example.org/nowhere";
 
 /// This process's scheduler, as `vendetta schedule run` runs it.
-fn scheduler(worker: &Worker) {
+pub(super) fn scheduler(worker: &Worker) {
     worker.0.run(|| {
         vendetta_instance::Builder::new()
             .name("test scheduler".into())
@@ -29,7 +29,7 @@ fn scheduler(worker: &Worker) {
     });
 }
 
-fn listed(worker: &Worker, id: &str) -> Option<Value> {
+pub(super) fn listed(worker: &Worker, id: &str) -> Option<Value> {
     worker.call("list_schedules", json!({}))["schedules"]
         .as_array()
         .unwrap()
@@ -46,7 +46,7 @@ fn runs(worker: &Worker, id: &str) -> Vec<Value> {
 }
 
 /// A schedule due in `seconds`, of the project no worker has.
-fn schedule(id: &str, seconds: i64, place: Option<&str>) -> (i64, Value) {
+pub(super) fn schedule(id: &str, seconds: i64, place: Option<&str>) -> (i64, Value) {
     let due = chrono::Utc::now().timestamp() + seconds;
     let at = chrono::DateTime::from_timestamp(due, 0)
         .unwrap()

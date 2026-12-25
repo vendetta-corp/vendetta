@@ -232,17 +232,49 @@ pub struct McpListing {
     pub revision: u64,
     pub skip: Vec<String>,
     pub servers: Vec<McpRow>,
+    /// Why every state is unknown: the tools plugin, which knows them, did
+    /// not answer, and the servers are those it last kept, or it is older
+    /// than the states.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+/// How a server was when the gateway last reached for it.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum McpState {
+    /// It answered.
+    Ok,
+    /// It asks for a sign-in the owner has not made, or that ran out.
+    NeedsSignIn,
+    /// It refused the secret it was given: the sign-in's token, a header's
+    /// or a key in the URL.
+    Refused,
+    /// A header's secret reference waits for the owner's confirmation.
+    NeedsConfirm,
+    /// It did not start: not reached, or it answered with an error.
+    Failed,
+    /// Not reached for yet, or nothing can say.
+    #[default]
+    Unknown,
 }
 
 /// One server of the library. `headers` hold references, never values.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct McpRow {
     pub name: String,
+    /// Its address with `…` for the query's values and each path segment
+    /// that is long and shaped like a key; a key elsewhere is shown.
     pub url: String,
     #[serde(default)]
     pub headers: std::collections::BTreeMap<String, String>,
     /// Signed in with `vendetta mcp login`.
     pub oauth: bool,
+    /// Filled by `mcp_list`.
+    #[serde(default)]
+    pub state: McpState,
     /// Who gets it, filled by `mcp_list`.
     #[serde(default)]
     pub gets: Gets,

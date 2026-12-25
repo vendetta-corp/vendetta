@@ -387,6 +387,34 @@ fn either_end_opens_channels_and_calls_the_other() {
     assert!(coordinator.lease().is_err());
 }
 
+/// A lease dropped gives its channel's number to the next one at once, whose
+/// calls are its own.
+#[test]
+fn a_dropped_lease_ends_no_call_of_the_next_on_its_channel() {
+    let (none, _heard) = mpsc::sync_channel(8);
+    let (a, from_a) = end(Side::Dialer, "a", none.clone());
+    let (b, from_b) = end(Side::Listener, "b", none);
+    pump(from_a, b.clone());
+    pump(from_b, a.clone());
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let callers: Vec<_> = (0..16)
+            .map(|_| {
+                scope.spawn(|| {
+                    let call = || a.lease()?.call("ask", json!({}), Duration::from_secs(10));
+                    (0..200)
+                        .filter_map(|_| call().err())
+                        .map(|error| format!("{error:#}"))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        (callers.into_iter())
+            .flat_map(|caller| caller.join().unwrap())
+            .collect()
+    });
+    assert_eq!(failed, Vec::<String>::new());
+}
+
 #[test]
 fn a_pipe_carries_a_connection_to_the_peers_socket_until_the_link_ends() {
     use std::os::unix::net::UnixListener;

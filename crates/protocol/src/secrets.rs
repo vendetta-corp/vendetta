@@ -1041,9 +1041,29 @@ pub struct DecideArgs {
     // An ask's answer, which allowing one needs; nothing else takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<SecretValue>,
-    // `value` for another worker's ask, sealed to it: the coordinator's link's alone.
+}
+
+/// What one of the owner's workers adds as `passed` to the `secret_requests` and
+/// `secret_decide` it asks of another over the coordinator's link, and nobody else.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Passed {
+    /// The plugin that asks there: the rules of the worker asked for one of its
+    /// name hold. None: the owner's terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PassedPlugin>,
+    /// An ask's `value`, sealed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed: Option<SealedAnswer>,
+}
+
+/// A plugin with `approves_secrets`, as its worker knows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassedPlugin {
+    pub name: String,
+    /// It is the app plugin.
+    pub apps: bool,
 }
 
 /// An ask's answer on its way to the worker that asks: only it can open it.
@@ -1166,11 +1186,12 @@ pub struct AuditEntry {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// `ok`, or the error's code.
     /// The person whose call used a vault the admin shares, on the admin's
     /// audit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// `ok`, or the error's code; `sent` for an answer on its way to a sandbox, whose
+    /// outcome is an entry of its own.
     pub outcome: String,
 }
 

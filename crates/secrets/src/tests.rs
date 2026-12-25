@@ -10,7 +10,7 @@ pub(crate) const VALUE: &str = "fixture-value-0123";
 pub(crate) struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
-    reveal: usize,
+    pub(crate) reveal: usize,
     /// Each save's vault id and title.
     pub(crate) saved: Vec<(String, String)>,
 }
@@ -167,6 +167,9 @@ impl Providers for Fixture {
             // sleep-ok: the stand-in provider is slow by design, so two reads overlap.
             std::thread::sleep(Duration::from_millis(100));
         }
+        if *self.state.lock().unwrap() == ProviderState::Locked {
+            return Err(error(ErrorCode::Locked, ""));
+        }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }
@@ -230,7 +233,7 @@ pub(crate) struct Setup {
     /// The schemes the admin's provider serves.
     pub(crate) admin: Arc<Mutex<Vec<String>>>,
     pub(crate) config: Arc<Mutex<String>>,
-    alerts: Arc<Mutex<Vec<String>>>,
+    pub(crate) alerts: Arc<Mutex<Vec<String>>>,
     pub(crate) notices: Arc<Mutex<Vec<(String, String)>>>,
     pub(crate) dir: tempfile::TempDir,
 }
@@ -359,7 +362,6 @@ pub(crate) fn decide(
                 minutes: None,
                 vault: None,
                 value: None,
-                sealed: None,
             },
         )
         .unwrap()
@@ -1093,7 +1095,6 @@ fn a_save_waits_for_the_owner_who_picks_the_vault() {
                 minutes: None,
                 vault: Some("v-b".into()),
                 value: None,
-                sealed: None,
             },
         )
         .unwrap();
@@ -1340,7 +1341,6 @@ fn two_surfaces_deciding_one_card_leave_one_outcome() {
                             minutes: None,
                             vault: None,
                             value: None,
-                            sealed: None,
                         },
                     )
                 })
@@ -1471,9 +1471,7 @@ fn deciding_an_expired_request_writes_nothing() {
         .unwrap()
         .request
         .unwrap();
-    let mut open = setup.secrets.requests.get(&id).unwrap();
-    open.request.expires_ms = 1;
-    setup.secrets.requests.add(open);
+    setup.secrets.requests.ends(&id, 1);
     assert!(
         setup
             .secrets
@@ -1486,7 +1484,6 @@ fn deciding_an_expired_request_writes_nothing() {
                     minutes: None,
                     vault: None,
                     value: None,
-                    sealed: None,
                 },
             )
             .is_err()
@@ -1647,7 +1644,6 @@ fn answer(setup: &Setup, who: &Who, request: &str, value: Option<&str>) -> Resul
             minutes: None,
             vault: None,
             value: value.map(|value| SecretValue::new(value.into())),
-            sealed: None,
         },
     )
 }
@@ -1693,7 +1689,6 @@ fn an_ask_waits_for_the_value_the_owner_types_and_gives_it_once() {
         minutes: None,
         vault: None,
         value: None,
-        sealed: None,
     };
     assert!(setup.secrets.decide(&APP(), &no_value).is_err());
     no_value.value = Some(SecretValue::new(String::new()));
@@ -1874,7 +1869,6 @@ fn an_agent_asks_the_owner_to_confirm_config_on_its_card() {
                 minutes: None,
                 vault: None,
                 value: None,
-                sealed: None,
             },
         )
         .unwrap();
@@ -2028,7 +2022,6 @@ fn an_agent_asks_the_owner_to_confirm_agents_may_on_its_card() {
         minutes: None,
         vault: None,
         value: None,
-        sealed: None,
     };
     setup.secrets.decide(&APP(), &decide(true)).unwrap();
     assert_eq!(
@@ -2118,7 +2111,6 @@ fn a_coordinators_references_wait_for_confirmation_on_the_card_and_then_read() {
                 minutes: None,
                 vault: None,
                 value: None,
-                sealed: None,
             },
         )
         .unwrap();
@@ -2230,7 +2222,6 @@ fn a_command_card_is_one_agents_and_one_commands_and_ends_unanswered() {
                 minutes: None,
                 vault: None,
                 value: None,
-                sealed: None,
             },
         )
         .unwrap();

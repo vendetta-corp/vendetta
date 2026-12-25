@@ -39,6 +39,46 @@ fn a_link_written_on_another_worker_names_its_agent_here() {
     assert_eq!(broken(&a, &key_hash(&here)), 0);
 }
 
+/// A link made before another worker's agent had a session names that agent
+/// here once it has one.
+#[test]
+fn a_link_from_before_the_session_names_its_agent_on_every_worker() {
+    timers(&[("COORDINATOR_POLL", "200"), ("AGENT_SCAN", "250")]);
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    let starting = b.0.agents_dir().join("starting");
+    std::fs::create_dir_all(b.0.agents_dir()).unwrap();
+    std::fs::write(&starting, "").unwrap();
+    let pid = b.0.start_unnamed_agent(&b.0.dir, "late");
+    let key = |worker: &Worker, session: &str| {
+        worker.call("list_agents", json!({}))["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["session_id"] == session)
+            .map(|agent| agent["conversation_key"].as_str().unwrap().to_owned())
+    };
+    let early = wait(|| "B lists its agent".into(), || key(&b, ""));
+    std::fs::remove_file(&starting).unwrap();
+    let _agent = b.0.agent_at(pid);
+    let text = link(&conversation_hash(&early), None);
+    for worker in [&a, &b] {
+        wait(
+            || {
+                format!(
+                    "the session is listed: {}",
+                    worker.call("list_agents", json!({}))
+                )
+            },
+            || key(worker, "late"),
+        );
+        let checked = worker.call("check_links", json!({ "text": text }));
+        assert_eq!(checked["unresolved"], json!([]));
+    }
+}
+
 /// A link this worker cannot place passes while another worker is not heard
 /// from: one not linked, one that hangs, or all with the coordinator hanging or
 /// away. None of them holds back what this worker knows itself past the 3 s
