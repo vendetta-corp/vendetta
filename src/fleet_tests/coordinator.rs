@@ -329,6 +329,13 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     let shot = project.join("shot.png");
     std::fs::write(&shot, &png).unwrap();
     let path = shot.display().to_string();
+    // Each of the owner's calls has a connection of its own, which finds the
+    // agent by its conversation and knows it by its own handle.
+    let id = &seen["conversation_key"];
+    let as_listed_on_a = |answer: &Value| {
+        let handle = answer["id"].as_str().unwrap_or_default();
+        assert!(handle.starts_with("worker-"), "{answer}");
+    };
     // A caller that is not the owner reads nothing of B's disk.
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
     // Its photo and its first message there are an agent's, not the owner's.
@@ -361,20 +368,12 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "read_agent_file_image",
-            json!({"id": seen["id"], "path": path}),
+            json!({"id": id, "path": path}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
-    let owned = a.owner("list_agents", json!({}));
-    let id = owned["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["worker"]["pid"] == agent.pid)
-        .map(|entry| entry["id"].clone())
-        .unwrap();
     let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
-    assert_eq!(read["id"], id, "{read}");
+    as_listed_on_a(&read);
     assert_eq!(read["image"]["data"], data.as_str(), "{read}");
     // A page of B's pages folder, for the owner on A alone.
     let pages =
@@ -434,7 +433,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "read_agent_file",
-            json!({"id": seen["id"], "anchor": &anchor, "path": doc_path}),
+            json!({"id": id, "anchor": &anchor, "path": doc_path}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
@@ -442,7 +441,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         "read_agent_file",
         json!({"id": id, "anchor": &anchor, "path": doc_path, "offset": 0}),
     );
-    assert_eq!(piece["id"], id, "{piece}");
+    as_listed_on_a(&piece);
     assert_eq!(piece["size"], doc_bytes.len() as u64, "{piece}");
     assert_eq!(
         piece["data"],
@@ -545,7 +544,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "stage_agent_file",
-            json!({"id": seen["id"], "offset": 0, "size": 1, "data": "YQ==", "extension": "pdf"}),
+            json!({"id": id, "offset": 0, "size": 1, "data": "YQ==", "extension": "pdf"}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");

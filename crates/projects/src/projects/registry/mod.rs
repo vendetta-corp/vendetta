@@ -16,8 +16,8 @@ mod tests;
 
 pub use records::{Change, change_in, free_name_in, merge_place, records, taken_over, unused};
 pub use store::{
-    Coordinated, Local, Projects, bindings, contained, coordinated, fleet_places, me, name, runs,
-    store, sync, sync_wanted, want_sync,
+    Coordinated, Local, Projects, bindings, contained, coordinated, fleet_places, made, me, name,
+    runs, store, sync, sync_wanted, want_sync,
 };
 pub(crate) use store::{share_bindings, share_workflows, shared_workflows};
 

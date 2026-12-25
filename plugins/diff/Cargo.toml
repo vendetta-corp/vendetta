@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-diff"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Agents' committed changes, as plugin pages the owner reads and marks"
 license = "AGPL-3.0-only"

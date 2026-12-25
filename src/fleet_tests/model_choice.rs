@@ -109,12 +109,10 @@ fn an_idle_agent_of_another_worker_takes_the_model() {
                 .cloned()
         },
     );
-    for (field, value) in [
-        ("conversation_key", &seen["conversation_key"]),
-        ("id", &seen["id"]),
-    ] {
+    // An `id` given as its conversation is the handle that call's connection lists.
+    for field in ["conversation_key", "id"] {
         let mut choice = json!({"model": "opus"});
-        choice[field] = value.clone();
+        choice[field] = seen["conversation_key"].clone();
         let changed = a.owner("set_agent_choice", choice);
         assert_eq!(changed["changed"], true, "{field}: {changed}");
         assert_eq!(changed["model"], "opus", "{field}: {changed}");

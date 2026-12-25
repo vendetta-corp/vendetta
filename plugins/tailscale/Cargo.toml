@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-tailscale"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The admin's and each instance's app endpoint on the tailnet: by port, and at its own name"
 license = "AGPL-3.0-only"

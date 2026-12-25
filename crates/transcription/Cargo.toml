@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-transcription"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Speech-to-text backends shared by the Vendetta worker and dictation"
 license = "AGPL-3.0-only"

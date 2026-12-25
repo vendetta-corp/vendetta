@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-app"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The Vendetta app and web client's endpoint plugin"
 license = "AGPL-3.0-only"

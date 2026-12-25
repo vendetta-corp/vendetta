@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-schedule"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Schedules and their timing, as the scheduler keeps them and its clients show them"
 license = "AGPL-3.0-only"

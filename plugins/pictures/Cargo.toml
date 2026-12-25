@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-pictures"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Draws a picture for each Vendetta conversation, which the apps show where the owner set none"
 license = "AGPL-3.0-only"
