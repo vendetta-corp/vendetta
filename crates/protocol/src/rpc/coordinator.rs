@@ -686,7 +686,8 @@ pub struct ListReleasesReply {
 /// Installs `revision` on the coordinator, then on every enrolled worker at
 /// once, each with its triple's release. If any fails its health check,
 /// every one rolls back. Owner only, on the coordinator; refused while a
-/// rollout runs or a linked worker's triple has no release.
+/// rollout runs, or while a worker of the owner's is not linked or its triple
+/// has no release. The hosts workers made have no part in it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutStart {

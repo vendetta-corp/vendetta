@@ -113,8 +113,9 @@ pub enum Command {
     },
     /// The releases workers uploaded (`vendetta release publish`), newest first.
     Releases,
-    /// Update the coordinator, then every enrolled worker together, to REVISION,
-    /// all rolled back if any is not healthy; without REVISION, the last rollout.
+    /// Update the coordinator, then every worker but made hosts together, to
+    /// REVISION, all rolled back if any is not healthy; without REVISION, the
+    /// last rollout.
     Rollout {
         /// The release, as `coordinator releases` lists it.
         revision: Option<String>,
