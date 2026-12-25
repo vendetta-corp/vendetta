@@ -26,8 +26,10 @@ struct AtMost: Layout {
 /// no picture of a mark's size.
 struct RunMark: View {
     var run: WireRunKind
-    /// Its side at the standard text size, growing with it.
+    /// Its side at the standard text size.
     var size: CGFloat = 12
+    /// Whether it grows with the text; not where it stands in a column of symbols that keep their size.
+    var grows = true
     @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
 
     /// Each kind's mark as last read, with the PNG it is of: rows draw it without decoding it again.
@@ -53,7 +55,7 @@ struct RunMark: View {
     }
 
     var body: some View {
-        let side = size * scale
+        let side = grows ? size * scale : size
         Group {
             if let image = Self.image(run) {
                 Image(uiImage: image).renderingMode(.template).resizable().interpolation(.high).scaledToFit()

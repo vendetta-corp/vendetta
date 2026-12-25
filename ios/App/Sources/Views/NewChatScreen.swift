@@ -829,7 +829,6 @@ struct RunNameField: View {
         if let run = form.shown.run {
             VStack(alignment: .leading, spacing: 4) {
                 TextField(run.placeholder, text: $form.runName)
-                    .font(form.runName.isEmpty ? .callout : .system(.callout, design: .monospaced))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.asciiCapable)
@@ -985,7 +984,7 @@ struct PlaceRow: View {
             HStack(spacing: 12) {
                 Group {
                     if !view.sandbox, let run = model.runKind(view, of: runs) {
-                        RunMark(run: run, size: 16).accessibilityHidden(true)
+                        RunMark(run: run, size: 16, grows: false).accessibilityHidden(true)
                     } else {
                         Image(systemName: ProjectPlace.symbol(view)).font(.system(size: 15, weight: .medium))
                     }
@@ -1024,9 +1023,16 @@ struct PlaceRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlaceRowStyle())
         .disabled(!starts && !chosen)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// The plain style without its dimming of a row that is off: the row grays its name itself, and why it is off stays readable.
+private struct PlaceRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

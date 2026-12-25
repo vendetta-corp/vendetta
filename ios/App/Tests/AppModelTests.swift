@@ -4140,6 +4140,85 @@ extension AppModelTests {
         XCTAssertTrue(marked, "both workers marked again")
     }
 
+    /// A picture `side` pixels square, base64.
+    private static func picture(_ side: CGFloat, jpeg: Bool = false) -> String {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { $0.cgContext.fillEllipse(in: $0.format.bounds) }
+        return ((jpeg ? image.jpegData(compressionQuality: 1) : image.pngData()) ?? Data()).base64EncodedString()
+    }
+
+    private static let acme: JSON = ["kind": "acme", "name": "Acme run", "glyph": "A", "svg": "<svg/>", "png": .string(picture(96))]
+
+    /// A chat on a run says the run's name behind its kind's mark, from the workers list, and a new agent's form knows it
+    /// for one.
+    func testAChatOnARunCarriesItsNameAndItsKindsMark() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-running")
+        XCTAssertEqual(feed.place.first, PlacePart(kind: .host, text: "vm"))
+        guard case .object(var vm) = MockFleet.other else { return XCTFail("no worker vm") }
+        vm["run"] = Self.acme
+        MockFleet.pushWorkers([MockFleet.worker, .object(vm)])
+        let marked = await wait { feed.place.first?.run?.kind == "acme" }
+        XCTAssertTrue(marked)
+        XCTAssertEqual(feed.place.first?.text, "vm")
+        XCTAssertNil(model.feed("t-thinking").place.first?.run, "desk is no run")
+        XCTAssertEqual(model.newAgentKnown.runWorkers, ["vm"])
+        MockFleet.toldWorkers()
+        let plain = await wait { feed.place.first?.run == nil }
+        XCTAssertTrue(plain)
+    }
+
+    /// While its run is made a chat says where its agent will run, not where it was asked for, and the step it is at; failed,
+    /// it says why with Retry and keeps the run's name.
+    func testAStartNamesItsRunAndTheStepItIsAt() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-thinking")
+        XCTAssertEqual(feed.place.first?.text, "desk")
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var topic) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-thinking" }) else {
+            return XCTFail("no such chat")
+        }
+        func tell(_ state: JSON, _ start: [String: JSON]) {
+            var start = start
+            (start["since_ms"], start["run"]) = (.number(MockSocket.nowMs()), Self.acme)
+            (topic["state"], topic["start"]) = (state, .object(start))
+            socket.event(["type": "topic", "topic": .object(topic)])
+        }
+        let steps: JSON = ["create", "enroll", "linked"]
+        tell("starting", ["phase": "launching", "step": "create", "steps": steps])
+        let asked = await wait { feed.place.first?.text == "Acme run" }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(feed.place.first?.run?.kind, "acme")
+        XCTAssertEqual(feed.start?.view().title, "Starting the Acme run…")
+        XCTAssertEqual(feed.start?.view().detail, "Step 1 of 3")
+        tell("starting", ["phase": "launching", "step": "enroll", "steps": steps, "place": "acme-login"])
+        let named = await wait { feed.place.first?.text == "acme-login" }
+        XCTAssertTrue(named)
+        XCTAssertEqual(feed.start?.view().title, "Waiting for acme-login…")
+        XCTAssertEqual(feed.start?.view().detail, "Step 2 of 3")
+        tell("exited", ["phase": "failed", "place": "acme-login", "reason": "acme-login ended before its worker linked", "retry": true])
+        let failed = await wait { feed.start?.view().failed == true }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(feed.start?.view().detail, "acme-login ended before its worker linked")
+        XCTAssertEqual(feed.start?.view().retry, true)
+        XCTAssertEqual(feed.place.first?.text, "acme-login")
+        XCTAssertEqual(feed.place.first?.run?.kind, "acme")
+    }
+
+    /// A run's mark is drawn only from a PNG of a mark's size: nothing else a plugin sends is read as a picture.
+    func testARunsMarkIsAPngOfAMarksSize() {
+        func drawn(_ png: String) -> Bool {
+            RunMark.image(WireRunKind(kind: "acme", name: "Acme run", glyph: "A", svg: "<svg/>", png: png)) != nil
+        }
+        XCTAssertTrue(drawn(Self.picture(96)))
+        XCTAssertFalse(drawn(""))
+        XCTAssertFalse(drawn("not base64"))
+        XCTAssertFalse(drawn(Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>".utf8).base64EncodedString()))
+        XCTAssertFalse(drawn(Self.picture(96, jpeg: true)))
+        XCTAssertFalse(drawn(Self.picture(300)))
+    }
+
     /// Paired with worker desk (`self_worker`), the app never moves to another worker, even
     /// while desk is down, and vm's chats stay listed but read-only: no send, no answer.
     func testAWorkersPairingNeverFallsBackAndReadsOtherWorkersChatsReadOnly() async throws {
