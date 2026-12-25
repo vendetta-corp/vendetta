@@ -172,18 +172,15 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
 const DESK: &str = "00112233aabbccdd";
 const VM: &str = "8899aabbccddeeff";
 
+/// The control calls a fixture's app made, in order.
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
 /// Worker desk's own app with a chat of worker vm's agent, and that agent's
 /// key; `reply` answers as desk does, but for its listing of the workers.
 fn on_desk(
     vm_linked: bool,
     reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
-) -> (
-    Fixture,
-    tempfile::TempDir,
-    Arc<Mutex<Vec<(String, Value)>>>,
-    String,
-    String,
-) {
+) -> (Fixture, tempfile::TempDir, Calls, String, String) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("control.sock");
     let calls = fake_control(path.clone(), move |method, params| match method {
