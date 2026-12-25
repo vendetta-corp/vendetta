@@ -51,7 +51,7 @@ It downloads the release's kit, checks it against the release's `SHA256SUMS`, ke
 `~/.local/share/vendetta/kit`, and runs its `install.sh`, which asks which plugins to
 download. Arguments after `bash -s --` go to `install.sh`
 (`curl -fsSL https://vendetta.sh/install.sh | bash -s -- --plugins app,tmux --yes`), and
-`VENDETTA_VERSION=v0.2.0` installs another release. Run it again to update.
+`VENDETTA_VERSION=v0.3.0` installs another release. Run it again to update.
 
 ### From source
 

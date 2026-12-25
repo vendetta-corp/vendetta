@@ -1591,9 +1591,9 @@ last of their agents. The owner and supervised plugins; a person's worker makes 
 (`admin_only`). Each change is a [job](#jobs) whose `target` is the host's name.
 Each method takes `at`, another worker's name: the owner's call (refused `owner_only`
 otherwise, before it goes) runs there through the coordinator, as that worker's owner's;
-`jobs {at}` follows its jobs, and answers this worker's agents those a launch starts
-(`host_create`, `project_clone`). Refused `worker_unreachable` for a worker not linked, and
-`coordinator_unreachable` while the coordinator is down.
+`jobs {at}` follows its jobs, and answers this worker's agents those a launch starts.
+Refused `worker_unreachable` for a worker not linked, and `coordinator_unreachable` while
+the coordinator is down.
 
 | Method | Notes |
 |---|---|

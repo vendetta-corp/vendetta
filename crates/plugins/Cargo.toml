@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-plugins"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The worker's plugins: [plugins] tables and manifests, supervision, services, plugin UI, and the commands plugins register"
 license = "AGPL-3.0-only"

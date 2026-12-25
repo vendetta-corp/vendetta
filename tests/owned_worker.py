@@ -97,6 +97,12 @@ def native_records(env):
     return state
 
 
+def kept_runs(env, schedule):
+    """The runs of `schedule` that the worker of `env` made; `schedule_history` lists every worker's."""
+    state = Path(env['XDG_STATE_HOME']) / 'vendetta/schedules/state.json'
+    return [run for run in json.loads(state.read_text())['history'] if run['id'] == schedule]
+
+
 def terminal_socket(env, kind='tmux'):
     """The socket the worker's `kind` terminal serves for `env`'s state directory."""
     control = control_socket(env)

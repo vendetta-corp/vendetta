@@ -1,0 +1,46 @@
+# Vendetta's agents on this repository, each on a runner (docs/hosts.md, "GitHub Actions"). Vendetta starts it.
+# What comes before the action counts in the 10 minutes a run has to join: only what `cargo check` and
+# `tests/slot cargo nextest run` need. This Ubuntu has no GTK 4.20: over the whole workspace, exclude
+# vendetta-hud and vendetta-hyprland-ui, which ci.yml checks. The logs are public.
+name: Vendetta agent
+run-name: ${{ inputs.name }}
+on:
+  workflow_dispatch:
+    inputs: { name: {}, run: {} }             # Vendetta fills these in
+permissions:
+  contents: read
+  id-token: write                             # for Tailscale
+cache-mode: read                              # an agent saves none that your other workflows restore
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: "${{ secrets.VENDETTA_GH_TOKEN }}"  # kept in the checkout: agents push with it
+          fetch-depth: 0  # tests/run.py --changed compares with main
+      # The dictation plugin's libraries, and nextest; the runner has Rust.
+      - name: Build tools
+        run: |
+          .github/scripts/retry sudo apt-get update -q
+          sudo apt-get install -yq clang pkg-config libasound2-dev libpipewire-0.3-dev
+          .github/scripts/retry sh -c 'curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/.cargo/bin"'
+      # references.yml's, which main keeps filled. Its key holds every CARGO_ variable: the same ones here.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env: { CARGO_TERM_COLOR: always }
+        with:
+          shared-key: references
+          save-if: false
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:vendetta-run
+          log-mode: quiet
+      - uses: ./integrations/github-action
+        env:
+          GH_TOKEN: "${{ secrets.VENDETTA_GH_TOKEN }}"
+          # tests/slot leaves most of a desktop to its owner; a runner's four cores are the agents'.
+          VENDETTA_SLICE: '0'
+          CARGO_BUILD_JOBS: '4'
+          NEXTEST_TEST_THREADS: '4'
