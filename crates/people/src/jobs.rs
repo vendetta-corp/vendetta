@@ -194,9 +194,12 @@ mod tests {
         let running = || Some(Ok(json!({"jobs": [{"id": "j1", "state": "running"}]})));
         let _asked = worker(vec![running()]);
         let mut client = vendetta_protocol_rt::worker("cli").unwrap();
-        let mut follow = |at| job(&mut client, "j1", at).map_err(|error| format!("{error:#}"));
-        follow(Some("studio")).unwrap();
+        job(&mut client, "j1", Some("studio")).unwrap();
         // Gone between two looks, and for longer than one waits.
+        while !client.closed() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut follow = |at| job(&mut client, "j1", at).map_err(|error| format!("{error:#}"));
         instance.set_var("VENDETTA_TEST_JOB_AWAY_MS", "0");
         assert_eq!(
             follow(Some("studio")).unwrap_err(),
