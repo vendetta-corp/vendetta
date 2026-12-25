@@ -26,6 +26,19 @@ fn listed(on: &Worker, what: impl Fn(&Value) -> bool) -> Value {
     )
 }
 
+/// The request `agent` of `world` leaves open for the owner.
+fn asked(world: &crate::world::worker::Worker, agent: &crate::world::Agent) -> String {
+    let ask = json!({"label": "Code", "wait_ms": 0});
+    let pending = said(world.as_agent(agent, "secret_ask", ask));
+    let id = pending.split("request ").nth(1);
+    id.unwrap_or_else(|| panic!("{pending}")).to_owned()
+}
+
+/// A timer that rings in an hour.
+fn timer(text: &str) -> Value {
+    json!({"text": text, "at_ms": chrono::Utc::now().timestamp_millis() + 3_600_000})
+}
+
 impl Fleet {
     /// `work` with the worker of run `name`.
     fn on<T>(&self, name: &str, work: impl FnOnce(&Worker) -> T) -> T {
@@ -81,6 +94,17 @@ fn an_agent_on_a_run_reaches_no_agent_elsewhere_and_makes_no_host() {
         names.sort();
         names
     };
+
+    let sent = a.owner(
+        "send_message",
+        json!({"id": theirs["conversation_key"], "text": "for the lead"}),
+    );
+    let sent = vendetta_protocol::worker_prompt(
+        &a_id,
+        sent["prompt"].as_str().unwrap_or_else(|| panic!("{sent}")),
+    );
+    let card = vendetta_protocol::worker_prompt(&a_id, &asked(&a.0, &lead));
+    let timer = a.owner("alert", timer("Of A"))["id"].clone();
 
     fleet.on("svc-x", |run| {
         let agent = run.0.start_agent(&run.0.dir.join("work"), "on-the-run");
@@ -155,6 +179,36 @@ fn an_agent_on_a_run_reaches_no_agent_elsewhere_and_makes_no_host() {
                 "{method} {params}: {refused}"
             );
         }
+        // Nor what waits for the owner elsewhere: a message, a card, a timer.
+        for (method, params) in [
+            ("prompts", json!({"conversation_key": elsewhere[0]})),
+            ("cancel_prompt", json!({"prompt": sent})),
+            ("secret_decide", json!({"request": card, "allow": false})),
+            (
+                "delete_agent",
+                json!({"agent": elsewhere[0], "exited": true}),
+            ),
+        ] {
+            let refused = said(run.try_owner(method, params.clone()));
+            assert!(refused.contains("provisioned_host"), "{method}: {refused}");
+            let refused = said(run.0.as_agent(&agent, method, params));
+            let whys = ["provisioned_host", "owner_only"];
+            assert!(
+                whys.iter().any(|why| refused.contains(why)),
+                "{method}: {refused}"
+            );
+        }
+        assert_eq!(
+            run.owner("prompts", json!({"prompts": [sent]})),
+            json!({"prompts": []})
+        );
+        assert_eq!(
+            run.owner("secret_requests", json!({})),
+            json!({"requests": []})
+        );
+        assert_eq!(run.owner("alerts", json!({}))["alerts"], json!([]));
+        let refused = said(run.try_owner("cancel_alert", json!({"id": timer})));
+        assert!(refused.contains("No alert"), "{refused}");
         // What makes runs is installed there too: it is given no code for one.
         for call in [
             &(|method: &str, params| run.try_owner(method, params)) as &dyn Fn(&str, Value) -> _,
@@ -321,5 +375,128 @@ fn a_manager_elsewhere_has_its_team_on_a_run_and_hears_of_it_quoted() {
     wait(
         || format!("it goes on: {stopped}"),
         || (!fleet.agents("svc-team").iter().any(its)).then_some(()),
+    );
+}
+
+/// From another computer the owner sees what an agent on a run waits for, and
+/// answers, cancels and deletes there. When the run ends, nothing of it waits.
+#[test]
+fn what_waits_on_a_run_is_the_owners_elsewhere_and_ends_with_the_run() {
+    use vendetta_protocol::{Event, Topic, secrets::Changed};
+    let fleet = fleet(&[("RUN_GONE", "1500")]);
+    let a = &fleet.a;
+    fleet
+        .launch(fleet.owner(), json!({"place": "svc-waits"}))
+        .0
+        .unwrap();
+    fleet.agents_become("svc-waits", 1);
+    let id = fleet.worker("svc-waits").unwrap().id;
+    let cards = || {
+        let listed = a.owner("secret_requests", json!({}));
+        let cards = listed["requests"].as_array().unwrap().iter();
+        cards.map(|card| card["id"].clone()).collect::<Vec<_>>()
+    };
+    let timers = || {
+        let listed = a.owner("alerts", json!({}));
+        let alerts = listed["alerts"].as_array().unwrap().clone();
+        let its = alerts
+            .into_iter()
+            .filter(|alert| alert["worker"] == json!(id));
+        its.filter(|alert| alert["state"] == "pending")
+            .collect::<Vec<_>>()
+    };
+
+    let prompt = fleet.on("svc-waits", |run| {
+        let agent = run.0.start_agent(&run.0.dir.join("work"), "waits");
+        let done = run.0.start_agent(&run.0.dir.join("work"), "done");
+        let listed_as = |pid| listed(a, move |agent| agent["worker"]["pid"] == pid);
+        let on_a = listed_as(agent.pid);
+        let ended = listed_as(done.pid)["conversation_key"].clone();
+
+        // A card: denied from here, gone there. What the owner would type has no
+        // key to be sealed to, and stays here.
+        let card = vendetta_protocol::worker_prompt(&id, &asked(&run.0, &agent));
+        wait(
+            || format!("the card shows: {:?}", cards()),
+            || (cards() == [json!(card)]).then_some(()),
+        );
+        let typed = json!({"request": card, "allow": true, "value": "fixture-code"});
+        let refused = said(a.try_owner("secret_decide", typed));
+        assert!(refused.contains("secrets_unsealed: "), "{refused}");
+        a.owner("secret_decide", json!({"request": card, "allow": false}));
+        assert_eq!(
+            run.owner("secret_requests", json!({})),
+            json!({"requests": []})
+        );
+
+        // A timer: cancelled from here.
+        run.owner("alert", timer("Tea"));
+        let theirs = wait(|| "the timer is listed".into(), || timers().pop());
+        a.owner("cancel_alert", json!({"id": theirs["id"]}));
+        assert_eq!(timers(), Vec::<Value>::new());
+
+        // An agent that ended: its conversation deleted from here.
+        drop(done);
+        let deleted = wait(
+            || format!("not deleted: {ended}"),
+            || {
+                let args = json!({"agent": ended, "exited": true});
+                let answer = a.try_owner("delete_agent", args).ok()?;
+                (answer["deleted"] == true).then_some(answer)
+            },
+        );
+        assert_eq!(deleted["agent"], ended, "{deleted}");
+
+        // And what is left when the run ends.
+        asked(&run.0, &agent);
+        run.owner("alert", timer("Bread"));
+        let sent = a.owner(
+            "send_message",
+            json!({"id": on_a["id"], "text": "and this"}),
+        );
+        wait(
+            || "a card and a timer wait".into(),
+            || (cards().len() == 1 && timers().len() == 1).then_some(()),
+        );
+        sent["prompt"].clone()
+    });
+    assert!(
+        prompt.as_str().unwrap().starts_with(&format!("{id}/")),
+        "{prompt}"
+    );
+
+    let heard =
+        a.0.subscribed(&[Topic::Alerts, Topic::Prompts, Topic::Secrets]);
+    {
+        let runs = fleet.service.runs.lock().unwrap();
+        runs["svc-waits"].as_ref().unwrap().0.kill().unwrap();
+    }
+    wait(
+        || "the run is removed".into(),
+        || fleet.worker("svc-waits").is_none().then_some(()),
+    );
+    let mut told = Vec::new();
+    wait(
+        || "a's apps are told to read again".into(),
+        || {
+            told.extend(heard.next_event(Duration::from_millis(200)).unwrap());
+            let cards = Event::Secrets {
+                changed: vec![Changed::Requests],
+            };
+            [Event::Alerts, Event::Prompts, cards]
+                .iter()
+                .all(|event| told.contains(event))
+                .then_some(())
+        },
+    );
+    // Known to be over, not said to be out of reach.
+    assert_eq!(
+        a.owner("secret_requests", json!({})),
+        json!({"requests": []})
+    );
+    assert_eq!(timers(), Vec::<Value>::new());
+    assert_eq!(
+        a.owner("prompts", json!({"prompts": [prompt]})),
+        json!({"prompts": []})
     );
 }

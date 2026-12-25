@@ -235,7 +235,7 @@ pub fn prompts(
     }
     let mut listed = local(&args);
     let link = link();
-    let answers: Vec<(Vec<String>, Result<Prompts>)> = std::thread::scope(|scope| {
+    let answers: Vec<(String, Vec<String>, Result<Prompts>)> = std::thread::scope(|scope| {
         let asked: Vec<_> = elsewhere
             .into_iter()
             .map(|(worker, ids)| {
@@ -245,7 +245,7 @@ pub fn prompts(
                         let answer = ask_giver(&link, &worker, "prompts", json!({"prompts": ids}))?;
                         Ok(serde_json::from_value(answer)?)
                     });
-                    (ids, answer)
+                    (worker, ids, answer)
                 })
             })
             .collect();
@@ -254,7 +254,7 @@ pub fn prompts(
             .filter_map(|ask| ask.join().ok())
             .collect()
     });
-    for (ids, answer) in answers {
+    for (worker, ids, answer) in answers {
         match answer {
             Ok(theirs) => {
                 listed.prompts.extend(theirs.prompts);
@@ -262,6 +262,8 @@ pub fn prompts(
             }
             // Never to be answered: this worker may not follow it.
             Err(error) if not_its_to_ask(&error) => {}
+            // Nor this: that worker left the fleet, as a run that ended does.
+            Err(_) if !super::coordinator::enrolled_with(&worker) => {}
             Err(_) => listed.unanswered.extend(ids),
         }
     }
@@ -1937,6 +1939,20 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     }
     if passed_on(&event) {
         (hooks.deliver)(&event);
+    }
+}
+
+/// A worker left the fleet for good: its timers, prompts, and cards are read
+/// again, and are nobody's now. While it was only away they were kept.
+pub fn left(hooks: &Hooks) {
+    for event in [
+        Event::Alerts,
+        Event::Prompts,
+        Event::Secrets {
+            changed: vec![Changed::Requests],
+        },
+    ] {
+        delivered(hooks, event);
     }
 }
 

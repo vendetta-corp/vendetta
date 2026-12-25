@@ -63,6 +63,7 @@ worker's.
 |---|---|
 | Be listed, read, prompted, managed, and stopped from any of your workers | List, read, prompt, start, or stop an agent of another worker, the Master included |
 | Run teams of the host's own agents, which you change from any of your workers | Put an agent in a team led elsewhere, or take one from elsewhere into theirs |
+| Ask you for approvals, which you allow or deny from any of your workers, and set timers, which you cancel from there | See, answer, or cancel what another worker's agents wait for |
 | Mute, order, and pin the host's own agents | Change another worker's agents', or the pinned projects |
 | Work in checkouts there, and be launched there for any project | Rename or trust a project, change where it runs, or run the agents a project file declares |
 | Run the schedules you place on the host | See, make, change, or run another schedule |
@@ -71,6 +72,9 @@ worker's.
 Another worker's manager can start agents on a made host for its team. It hears from them in
 team updates as from any member: the update names the host, and quotes all the host sent.
 A host gets six updates a minute to one manager; what is over alerts you instead.
+
+An answer you type for one of its agents, such as a code, is taken in a terminal on the host only:
+other workers have no key to seal it with. You can deny it from there.
 
 Its teams, mutes, and order hold at most 256 of its agents each, and its pins 16. An agent
 started past that runs, but starts unmuted, so it alerts you itself, and outside its team

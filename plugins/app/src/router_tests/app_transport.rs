@@ -2358,6 +2358,32 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     assert!(receiver.try_recv().is_err());
 }
 
+/// Another worker's timer counts on while that worker is away, and stops once it
+/// left the fleet: nothing is there to ring it.
+#[test]
+fn an_app_timer_of_a_worker_that_left_the_fleet_stops() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let mut read = |alerts: Vec<Value>, workers: Value| {
+        harness.lock().alerts = alerts;
+        harness.lock().workers = Some(json!({ "workers": workers }));
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+        let messages = app_messages(&hub);
+        let timer = messages.iter().find(|shown| shown.get("timer").is_some());
+        timer.unwrap()["timer"]["state"].clone()
+    };
+    let mut timer = listed_alert(4, "Rest", "bell", Some("conversation-a"), 90_000, "pending");
+    timer["worker"] = json!("00112233aabbccdd");
+    let known = json!([{"id": "00112233aabbccdd", "name": "svc-a", "state": "unreachable"}]);
+    assert_eq!(read(vec![timer], known.clone()), "running");
+    assert_eq!(read(vec![], known.clone()), "running");
+    assert_eq!(read(vec![], known), "running");
+    assert_eq!(read(vec![], json!([])), "cancelled");
+}
+
 #[test]
 fn app_root_chat_alerts_and_timers_name_their_source() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");

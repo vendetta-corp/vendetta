@@ -248,8 +248,14 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
                     )
                 })
                 .and_then(|answer| Ok(serde_json::from_value::<ListWorkersReply>(answer)?));
+            let known = workers().workers;
             match told.and_then(|workers| remember_workers(&directory(), &workers)) {
-                Ok(true) => (hooks.deliver)(&Event::Workers),
+                Ok(true) => {
+                    (hooks.deliver)(&Event::Workers);
+                    if known.iter().any(|worker| !enrolled_with(&worker.id)) {
+                        crate::worker::fleet::left(&hooks);
+                    }
+                }
                 Ok(false) => {}
                 Err(error) => {
                     eprintln!("Coordinator link: its workers: {error:#}");
@@ -280,6 +286,11 @@ pub fn workers() -> ListWorkersReply {
         }
     }
     told
+}
+
+/// Whether worker `id` is one of the coordinator's, as it last said.
+pub(crate) fn enrolled_with(id: &str) -> bool {
+    workers().workers.iter().any(|worker| worker.id == id)
 }
 
 /// `worker_set_icon` on a worker: passed to the coordinator, which keeps it.
