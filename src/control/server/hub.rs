@@ -618,6 +618,31 @@ pub(super) fn cancel_alert(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
     answer(vendetta_protocol::rpc::alerts::AlertCancelled { id: alert.id })
 }
 
+/// This worker's prompts and its sandboxes', as `args` ask.
+pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_plugins::Prompts {
+    use vendetta_people::people::sandboxes::route::{prompts_by_id, sandbox_prompts};
+    let own = hub.lock().unwrap().prompts.clone();
+    let conversation = args.conversation_key.as_deref();
+    let mut prompts = match conversation {
+        Some(key) => own.lock().unwrap().list_for(key),
+        None => own.lock().unwrap().list(),
+    };
+    let mut unanswered = Vec::new();
+    if let Some(ids) = &args.prompts {
+        prompts.retain(|prompt| ids.contains(&prompt.prompt));
+        let (theirs, silent) = prompts_by_id(ids);
+        prompts.extend(theirs);
+        unanswered = silent;
+    } else {
+        prompts.extend(sandbox_prompts());
+    }
+    prompts.retain(|prompt| conversation.is_none_or(|key| prompt.conversation_key == key));
+    rpc_plugins::Prompts {
+        prompts,
+        unanswered,
+    }
+}
+
 pub(super) fn dictation_state(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
     let _: rpc_plugins::ReadDictation = arguments(params)?;
     answer(match &hub.lock().unwrap().dictation {

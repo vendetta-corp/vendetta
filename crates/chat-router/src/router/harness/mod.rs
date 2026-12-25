@@ -141,6 +141,8 @@ pub struct Harness {
     pub person_notes: Vec<Value>,
     /// The worker's tracked prompts, as `prompts` lists them.
     pub prompts: Vec<Value>,
+    /// Prompts whose worker does not answer `prompts`.
+    pub unanswered: Vec<&'static str>,
     /// Open secret requests, as `secret_requests` lists them; a decision
     /// ends one.
     pub secret_requests: Vec<Value>,
@@ -267,10 +269,14 @@ pub struct Harness {
     pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
+    /// Another worker's answer to `delete_agent`; it deletes when none.
+    pub delete_agent_reply: Option<std::result::Result<Value, &'static str>>,
     /// `delete_history` fails, once its caller's state file shows the intent handed over.
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.
     pub history_answers: Option<usize>,
+    /// The refusal of any history read once an agent was stopped.
+    pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
     /// How `process_gone` says each process was ended, by its key.

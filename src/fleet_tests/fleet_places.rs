@@ -164,17 +164,14 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
         sessions
     );
 
-    // A's record holds mac's checkout, as the coordinator syncs it.
+    // A's own record holds mac's checkout, as the coordinator syncs it: a listing
+    // shows it sooner, from mac itself.
+    let record = a.state().join("projects.json");
     wait(
         || format!("A's record has mac's checkout: {:?}", project(&a)),
         || {
-            project(&a)?["checkouts"]
-                .as_array()?
-                .iter()
-                .any(|checkout| {
-                    checkout["worker"] == mac_id.as_str()
-                        && checkout["path"] == into.to_str().unwrap()
-                })
+            std::fs::read_to_string(&record)
+                .is_ok_and(|text| text.contains(into.to_str().unwrap()))
                 .then_some(())
         },
     );

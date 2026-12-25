@@ -2,7 +2,7 @@
 //! routed read tracking, and prompt sender attribution.
 
 use super::lifecycle::resume;
-use super::{Handle, Target, id_target, link, timeout, wrap};
+use super::{Handle, Target, WRAPPING, id_target, link, timeout, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
 use anyhow::{Context, Result, bail, ensure};
@@ -22,8 +22,10 @@ fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
 /// Forwards a call about one sandbox agent or entry, its handle replaced by
 /// the sandbox's own, the answer's keys wrapped and handle the caller's.
 pub(super) fn forward(links: &Links, target: &Target, method: &str, args: Value) -> Result<Value> {
+    let mut args = args;
+    WRAPPING.unwrap_prompts(&target.sandbox, method, &mut args);
     let mut result = forward_raw(links, target, method, args)?;
-    wrap(&target.sandbox, &mut result);
+    WRAPPING.wrap_answer(&target.sandbox, method, &mut result);
     Ok(result)
 }
 
