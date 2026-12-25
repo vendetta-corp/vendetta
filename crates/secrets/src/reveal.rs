@@ -877,13 +877,19 @@ impl Revealing<'_> {
     }
 
     /// A try was refused with `code`: not all there is to say while an earlier one may
-    /// have arrived.
+    /// have arrived. When none did, nobody has a value, and the once grants are the
+    /// agent's again.
     fn refused(&mut self, code: ErrorCode) {
-        let code = if self.out { ErrorCode::Failed } else { code };
+        let code = if self.out {
+            ErrorCode::Failed
+        } else {
+            self.unclaim(false);
+            code
+        };
         self.close(code.as_str());
     }
 
-    /// The once grants are used, and the read audited as `outcome`.
+    /// The once grants still claimed are used, and the read audited as `outcome`.
     fn close(&mut self, outcome: &str) {
         (self.out, self.read) = (false, false);
         self.unclaim(true);

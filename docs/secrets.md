@@ -131,7 +131,8 @@ The reason and command are the agent's own words. Your choice:
 | Always | every agent of the project | you remove it from the allow list |
 
 A command that reads several items uses up every Once approval it relies on, all together or
-none. An item that a longer approval, the allow list or YOLO covers uses up no Once.
+none. When it cannot have got a value, as when the vault is locked, the approvals stay good until
+they expire. An item that a longer approval, the allow list or YOLO covers uses up no Once.
 
 A save shows the vault it goes to; pick another before you approve. A card nobody
 answers expires after 10 minutes. One agent has at most 16 cards open (a sandbox's agents

@@ -331,3 +331,29 @@ fn nothing_sent_to_another_side_names_several_grants() {
         assert_eq!(by, [&one(&pat), &one(&key), &json!({"by": "allow"})]);
     }
 }
+
+#[test]
+fn a_read_its_provider_refuses_uses_no_approval() {
+    let setup = setup();
+    let both = sorted([
+        approve(&setup, &[PAT], Scope::Once),
+        approve(&setup, &[KEY], Scope::Once),
+    ]);
+    let mut handing = read(&setup, &[PAT, KEY]);
+    // It locks once the read is granted.
+    *setup.state.lock().unwrap() = ProviderState::Locked;
+    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Locked));
+    handing.taken();
+    assert_eq!((left(&setup), kept(&setup)), (both.clone(), both));
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].outcome, ErrorCode::Locked.as_str());
+    // Unlocked, they serve one read; a retry of it refused after a try that may have
+    // arrived uses them all.
+    *setup.state.lock().unwrap() = ProviderState::Ready;
+    let mut handing = read(&setup, &[PAT, KEY]);
+    handing.answer(&stop()).unwrap();
+    *setup.state.lock().unwrap() = ProviderState::Locked;
+    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Locked));
+    drop(handing);
+    assert_eq!(left(&setup), [""; 0]);
+}

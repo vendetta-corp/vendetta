@@ -2073,7 +2073,7 @@ A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`
 `subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
 names only its vault). Grants are kept in `secrets/grants.json` (0600) and end at
 `expires_ms`, with their conversation's deletion, or by `secret_revoke`; a `once` grant
-ends at its call, and a call uses up every one it relies on, together or not at all; it relies on one only for an item that no lasting grant, allow entry or YOLO covers. A conversation grant follows its conversation as teams do: from the
+ends at its call, and a call uses up every one it relies on, together or not at all, and none when no value can have reached its caller; it relies on one only for an item that no lasting grant, allow entry or YOLO covers. A conversation grant follows its conversation as teams do: from the
 process key to the conversation key once the provider names one, and across resumes; a new
 conversation in the same process (Claude's `/clear`) has none.
 
