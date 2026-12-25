@@ -417,7 +417,7 @@ fn the_coordinators_plugins_ask_the_owners_workers_alone_of_the_owner() {
 }
 
 /// Worker `a`'s agent `lead`, listed: its conversation's key there.
-fn leads(a: &Worker) -> String {
+pub(super) fn leads(a: &Worker) -> String {
     let folder = a.0.dir.join("work");
     std::fs::create_dir_all(&folder).unwrap();
     let lead = a.0.start_agent(&folder, "lead");

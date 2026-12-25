@@ -642,6 +642,7 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         "process_key"
     };
     theirs(&mut entry, id, name);
+    managed(&mut entry);
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -651,6 +652,26 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         };
     }
     entry
+}
+
+/// Adds the managers this worker's own copy of the teams gives `entry`,
+/// another worker's: its listing names only those on that worker, since the
+/// coordinator passes no worker's word on another's agents.
+fn managed(entry: &mut Value) {
+    let keys = vendetta_agents::agents::joining::keys(
+        text(entry, "conversation_key"),
+        text(entry, "process_key"),
+    );
+    let teams = vendetta_agents::agents::teams::current();
+    let mut managers = teams.managers_of_any(&keys);
+    if managers.is_empty() {
+        return;
+    }
+    let named = entry["managers"].as_array().cloned().unwrap_or_default();
+    managers.extend(named.iter().filter_map(Value::as_str));
+    let mut seen = HashSet::new();
+    managers.retain(|manager| seen.insert(*manager));
+    entry["managers"] = json!(managers);
 }
 
 /// Another worker's entry as this worker lists it: nothing in it reads as
