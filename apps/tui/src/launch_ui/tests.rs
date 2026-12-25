@@ -821,7 +821,6 @@ fn a_launch_waiting_for_its_clone_lets_the_dialog_close() {
         &Ok(serde_json::json!({"place": "mac", "clone": {},
             "job": {"id": "j1", "step": "clone", "steps": ["clone"]}})),
         false,
-        false,
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
@@ -1870,7 +1869,6 @@ fn another_workers_new_run_is_asked_for_through_it() {
         &Ok(serde_json::json!({"place": "github-repo",
             "run": {"kind": "github", "name": "GitHub run", "glyph": "", "svg": "", "png": ""},
             "job": {"id": "j1", "step": "create", "steps": ["create", "enroll", "linked"]}})),
-        true,
         false,
     );
     assert_eq!(making.again.unwrap()["place"], "desk/github-repo");
@@ -1992,27 +1990,52 @@ fn a_runs_steps_show_and_a_failed_one_is_tried_again_by_its_name() {
     assert_eq!(places, ["github", "github-repo"]);
 }
 
+/// Enter on a review asks once more only when nothing started.
 #[test]
 fn a_launch_that_may_have_started_offers_no_retry() {
-    let asked = serde_json::json!({"place": "github"});
-    let again = |error: anyhow::Error, run| {
-        let mut making = Making::default();
-        making.answered(asked.clone(), &Err(error), run, false);
-        making.again
-    };
-    let lost = || anyhow::Error::new(vendetta_protocol_rt::Uncertain("timed out".into()));
-    assert_eq!(again(lost(), true), None);
-    // A run its maker refused has not begun.
-    let refused = || anyhow::anyhow!("me/repo has no workflow vendetta.yml");
-    assert_eq!(again(refused(), true), Some(asked.clone()));
-    assert_eq!(again(refused(), false), None);
-    // The agent's own start, lost after its run was made.
-    let mut making = Making::default();
-    making.answered(
-        asked.clone(),
-        &Ok(serde_json::json!({"place": "github-repo", "job": {"id": "j1"}})),
-        true,
-        false,
-    );
-    assert!(making.again.is_some());
+    let folder = crate::test_support::tempdir().unwrap();
+    // A manager on a run already going, waiting for its brief.
+    for (error, retried) in [
+        ("The coordinator's link ended", false),
+        (
+            "The manager started in github-going, inspect it before trying again",
+            false,
+        ),
+        // A run its maker refused has not begun.
+        (
+            "project_unreachable: me/repo has no workflow vendetta.yml",
+            true,
+        ),
+    ] {
+        let socket = folder.path().join(format!("tmux{}", error.len()));
+        let worker = crate::server::fake::Worker::serve(&socket);
+        worker.answer("create_agent", move |_| Err(error.into()));
+        let terminals = crate::terminal::tests::terminals(socket);
+        let mut dialog = on_place(with_run(None));
+        dialog.manager = true;
+        press(&mut dialog, KeyCode::Left);
+        type_name(&mut dialog, "going");
+        let enter = |dialog: &mut Dialog| {
+            dialog.key(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+                &Keys::default(),
+                &terminals,
+            )
+        };
+        enter(&mut dialog);
+        assert!(dialog.confirming(), "{}", dialog.error);
+        enter(&mut dialog);
+        assert!(ended(&mut dialog).is_err());
+        let text = shown(&dialog);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(text.contains("Enter retry"), retried, "{text}");
+        assert_eq!(text.contains("may have started"), !retried, "{text}");
+        enter(&mut dialog);
+        if retried {
+            assert!(ended(&mut dialog).is_err());
+        }
+        let asked = worker.calls_of("create_agent");
+        assert_eq!(asked.len(), if retried { 2 } else { 1 }, "{error}");
+        assert_eq!(asked[0]["place"], "github-going");
+    }
 }

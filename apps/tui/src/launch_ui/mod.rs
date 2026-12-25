@@ -356,23 +356,20 @@ struct Making {
 }
 
 impl Making {
-    /// Takes `create_agent`'s answer to `asked`, a new `run`'s launch or
-    /// another. A refusal started nothing, nor has a job making its place: a
-    /// run's then has its name, by which asking again joins the same one.
+    /// Takes `create_agent`'s answer to `asked`. Only a refusal by its code
+    /// surely started nothing, and a job making its place: a run's then has
+    /// its name, by which asking again joins the same one.
     fn answered(
         &mut self,
         mut asked: serde_json::Value,
         answer: &anyhow::Result<serde_json::Value>,
-        run: bool,
         manager: bool,
     ) {
         let answer = match answer {
             Ok(answer) if answer["job"].is_object() => answer,
             Ok(_) => return,
             Err(error) => {
-                let nothing = refused(&error.to_string()).is_some()
-                    || (run && !vendetta_protocol_rt::uncertain(error));
-                self.again = nothing.then_some(asked);
+                self.again = refused(&error.to_string()).map(|_| asked);
                 return;
             }
         };

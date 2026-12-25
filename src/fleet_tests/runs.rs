@@ -608,7 +608,11 @@ fn a_run_that_does_not_start_says_why_and_leaves_nothing() {
     // What its provisioner refuses is said before anything is made, and listed.
     *fleet.service.reason.lock().unwrap() = Some("No workflow on main".into());
     let (refused, _) = fleet.launch(fleet.owner(), json!({"place": KIND}));
-    assert_eq!(format!("{:#}", refused.unwrap_err()), "No workflow on main");
+    // By a code, so that a client knows it may ask again.
+    assert_eq!(
+        format!("{:#}", refused.unwrap_err()),
+        "project_unreachable: No workflow on main"
+    );
     let place = fleet.place(KIND).unwrap();
     assert_eq!(
         (&place["clonable"], &place["reason"]),

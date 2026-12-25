@@ -362,9 +362,6 @@ impl Dialog {
         let open: Weak<()> = Arc::downgrade(&self.open);
         self.making = Arc::default();
         let making = self.making.clone();
-        let run = self
-            .place()
-            .is_some_and(|(_, choice)| launch::is_new_run(&choice));
         let manager = self.manager;
         self.dispatched = true;
         self.receiver = Some(receiver);
@@ -386,10 +383,7 @@ impl Dialog {
                         }
                         drop(held);
                         let answer = server.call(method, arguments.clone());
-                        making
-                            .lock()
-                            .unwrap()
-                            .answered(arguments, &answer, run, manager);
+                        making.lock().unwrap().answered(arguments, &answer, manager);
                         answer
                     },
                     arguments,

@@ -871,8 +871,8 @@ is; its worker is waited for 10 minutes, and one that fails is ended. A `host` f
 launch starts in the new checkout. It refuses before anything starts with
 `project_unknown` (no such id), `place_unknown`, `project_no_checkout` (a `local:` project
 elsewhere, another project's sandbox, or a folder already where the clone would go), or
-`project_unreachable` (its remote does not answer `ls-remote` within 10 s, or no git proxy
-or provider serves its git host for a sandbox). `check_only` answers `{checked, place,
+`project_unreachable` (its remote does not answer `ls-remote` within 10 s, no git proxy
+or provider serves its git host for a sandbox, or no run of it can be made). `check_only` answers `{checked, place,
 checkout, cwd, project}`, `{checked, place, clone: {url, into?}}`, `{checked, place, run}` for a run to make, or
 `{checked, place, refused}`.
 

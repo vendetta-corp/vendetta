@@ -44,7 +44,7 @@ pub enum Decision {
     /// Makes the project's own container, cloned from its origin, first.
     CreateContainer { url: String, name: String },
     /// Makes a run of the project's repository first: the one named, else one
-    /// named after the agent.
+    /// named after the agent's `--name`, else after the project.
     CreateRun {
         kind: RunKind,
         name: Option<String>,
@@ -232,6 +232,19 @@ fn served_hosts() -> Vec<String> {
 
 fn refused(code: &str, why: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{code}: {why}")
+}
+
+/// Why no run was begun, by a code of a start's refusal in place of its own:
+/// no agent started, so a launch may be asked again.
+fn unmade(error: anyhow::Error) -> anyhow::Error {
+    let said = format!("{error:#}");
+    match said.split_once(": ") {
+        Some((refusals::PLACE_UNKNOWN, _)) => error,
+        Some((code, why)) if code.contains('_') && !code.contains(' ') => {
+            refused(refusals::UNREACHABLE, why)
+        }
+        _ => refused(refusals::UNREACHABLE, said),
+    }
 }
 
 /// What launching `record` on `place` does, from what is known now: nothing
@@ -598,7 +611,7 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         } = &decision
             && name.as_deref().and_then(runs::making).is_none()
         {
-            runs::check(kind, repository)?;
+            runs::check(kind, repository).map_err(unmade)?;
         }
         Ok(decision)
     });
@@ -677,7 +690,8 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 words: agent.unwrap_or(&record.name),
                 repository,
                 project: Some(record.id.clone()),
-            })?;
+            })
+            .map_err(unmade)?;
             Ok(Placed::Answer(
                 json!({"place": job.target, "job": job, "run": kind}),
             ))
@@ -762,6 +776,30 @@ mod tests {
                 })
                 .collect(),
             ..ProjectRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_run_not_begun_is_refused_by_one_code() {
+        for (said, refused) in [
+            (
+                "No workflow on main",
+                "project_unreachable: No workflow on main",
+            ),
+            (
+                "host_busy: svc-x could not be ended yet",
+                "project_unreachable: svc-x could not be ended yet",
+            ),
+            (
+                "place_unknown: a new svc is named svc-NAME",
+                "place_unknown: a new svc is named svc-NAME",
+            ),
+            (
+                "No route to desk: timed out",
+                "project_unreachable: No route to desk: timed out",
+            ),
+        ] {
+            assert_eq!(unmade(anyhow::anyhow!(said)).to_string(), refused);
         }
     }
 
