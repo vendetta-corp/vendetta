@@ -2408,6 +2408,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_slash_typing(RustBuffer text, RustCallSta
 RustBuffer uniffi_vendetta_kit_fn_func_snooze_choices(RustBuffer json, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_PLACE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_PLACE
+RustBuffer uniffi_vendetta_kit_fn_func_start_place(RustBuffer start, RustBuffer workers, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_VIEW
 RustBuffer uniffi_vendetta_kit_fn_func_start_view(RustBuffer start, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -4346,6 +4351,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_slash_typing(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SNOOZE_CHOICES
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SNOOZE_CHOICES
 uint16_t uniffi_vendetta_kit_checksum_func_snooze_choices(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_PLACE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_PLACE
+uint16_t uniffi_vendetta_kit_checksum_func_start_place(void
     
 );
 #endif

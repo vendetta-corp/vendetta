@@ -15684,6 +15684,86 @@ public func FfiConverterTypeKitSlashCommandList_lower(_ value: KitSlashCommandLi
 
 
 /**
+ * Where a start's agent will run, as its chat names it once it does
+ * (`place::Facts`), beside the mark of `Start::run`.
+ */
+public struct KitStartPlace {
+    /**
+     * Its computer; a run with no name yet by its kind, "Acme run".
+     */
+    public var host: String?
+    public var sandbox: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Its computer; a run with no name yet by its kind, "Acme run".
+         */host: String?, sandbox: String?) {
+        self.host = host
+        self.sandbox = sandbox
+    }
+}
+
+#if compiler(>=6)
+extension KitStartPlace: Sendable {}
+#endif
+
+
+extension KitStartPlace: Equatable, Hashable {
+    public static func ==(lhs: KitStartPlace, rhs: KitStartPlace) -> Bool {
+        if lhs.host != rhs.host {
+            return false
+        }
+        if lhs.sandbox != rhs.sandbox {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(host)
+        hasher.combine(sandbox)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitStartPlace: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitStartPlace {
+        return
+            try KitStartPlace(
+                host: FfiConverterOptionString.read(from: &buf), 
+                sandbox: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitStartPlace, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.host, into: &buf)
+        FfiConverterOptionString.write(value.sandbox, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStartPlace_lift(_ buf: RustBuffer) throws -> KitStartPlace {
+    return try FfiConverterTypeKitStartPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStartPlace_lower(_ value: KitStartPlace) -> RustBuffer {
+    return FfiConverterTypeKitStartPlace.lower(value)
+}
+
+
+/**
  * What the chat shows of a start.
  */
 public struct KitStartView {
@@ -19016,11 +19096,16 @@ public struct PlaceView {
     public var sandbox: Bool
     public var newSandbox: Bool
     /**
-     * The kind of the new run it makes, whose mark it is drawn with.
+     * The kind of the new run it makes, or of the run it was until that
+     * ended, whose mark it is drawn with in the icon's place.
      */
     public var run: String?
     /**
-     * Its icon: `sandbox`, `run` (its kind's mark), `laptop` (a Mac), or `desktop`.
+     * It can be its project's default: a new run is asked for each time.
+     */
+    public var canBeDefault: Bool
+    /**
+     * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
      */
     public var glyph: String
 
@@ -19052,10 +19137,14 @@ public struct PlaceView {
          * What a start there does, or why it cannot, in a picker's row.
          */status: String, starts: Bool, sandbox: Bool, newSandbox: Bool, 
         /**
-         * The kind of the new run it makes, whose mark it is drawn with.
+         * The kind of the new run it makes, or of the run it was until that
+         * ended, whose mark it is drawn with in the icon's place.
          */run: String?, 
         /**
-         * Its icon: `sandbox`, `run` (its kind's mark), `laptop` (a Mac), or `desktop`.
+         * It can be its project's default: a new run is asked for each time.
+         */canBeDefault: Bool, 
+        /**
+         * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
          */glyph: String) {
         self.place = place
         self.title = title
@@ -19069,6 +19158,7 @@ public struct PlaceView {
         self.sandbox = sandbox
         self.newSandbox = newSandbox
         self.run = run
+        self.canBeDefault = canBeDefault
         self.glyph = glyph
     }
 }
@@ -19116,6 +19206,9 @@ extension PlaceView: Equatable, Hashable {
         if lhs.run != rhs.run {
             return false
         }
+        if lhs.canBeDefault != rhs.canBeDefault {
+            return false
+        }
         if lhs.glyph != rhs.glyph {
             return false
         }
@@ -19135,6 +19228,7 @@ extension PlaceView: Equatable, Hashable {
         hasher.combine(sandbox)
         hasher.combine(newSandbox)
         hasher.combine(run)
+        hasher.combine(canBeDefault)
         hasher.combine(glyph)
     }
 }
@@ -19160,6 +19254,7 @@ public struct FfiConverterTypePlaceView: FfiConverterRustBuffer {
                 sandbox: FfiConverterBool.read(from: &buf), 
                 newSandbox: FfiConverterBool.read(from: &buf), 
                 run: FfiConverterOptionString.read(from: &buf), 
+                canBeDefault: FfiConverterBool.read(from: &buf), 
                 glyph: FfiConverterString.read(from: &buf)
         )
     }
@@ -19177,6 +19272,7 @@ public struct FfiConverterTypePlaceView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.sandbox, into: &buf)
         FfiConverterBool.write(value.newSandbox, into: &buf)
         FfiConverterOptionString.write(value.run, into: &buf)
+        FfiConverterBool.write(value.canBeDefault, into: &buf)
         FfiConverterString.write(value.glyph, into: &buf)
     }
 }
@@ -30078,6 +30174,17 @@ public func snoozeChoices(json: String) -> String  {
 })
 }
 /**
+ * Where the agent of the wire `Start`, as JSON, will run (`start::start_place`).
+ */
+public func startPlace(start: String, workers: [String]) -> KitStartPlace  {
+    return try!  FfiConverterTypeKitStartPlace_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_start_place(
+        FfiConverterString.lower(start),
+        FfiConverterSequenceString.lower(workers),$0
+    )
+})
+}
+/**
  * A project colour's name, as both apps show it.
  * `start` is a topic's `start` JSON; none when it cannot be read.
  */
@@ -31626,6 +31733,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_snooze_choices() != 63630) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_start_place() != 44530) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_start_view() != 63869) {
