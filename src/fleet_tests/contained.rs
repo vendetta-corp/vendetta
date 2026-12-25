@@ -1259,3 +1259,40 @@ fn a_contained_worker_offers_no_run_and_sends_no_launch_elsewhere() {
     launch("lab", "clone").unwrap();
     launch("b", "svc").unwrap();
 }
+
+/// It leaves once asked, then answers: it is a made host's answer still.
+#[test]
+fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let leaves = |name: &str| {
+        let lab = made(&coordinator, &a, &link_a, name);
+        let (id, token) = (lab.id.clone(), lab.token.clone());
+        let direct = coordinator.direct.clone();
+        lab.link(
+            &coordinator,
+            Arc::new(move |method, _| {
+                let (worker_id, token) = (id.clone(), token.clone());
+                let left = client::one_exchange(&direct, Own::Leave { worker_id, token })?;
+                assert_eq!(left, Own::Left);
+                Ok(match method {
+                    "list_projects" => json!({"runs": [{"kind": "svc"}], "projects": []}),
+                    _ => json!({"job": {"id": "j"}, "place": "a"}),
+                })
+            }),
+        )
+    };
+    let _lab = leaves("lab");
+    let create = json!({"worker": "lab", "params": {"provider": "fixture"}});
+    let refused = link_a.call("fleet_create", create).unwrap_err().to_string();
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    let _lab = leaves("lab-2");
+    let listed = link_a.call(
+        "fleet_list",
+        json!({"method": "list_projects", "params": {}}),
+    );
+    let listed = listed.unwrap()["workers"].take();
+    assert!(!listed.to_string().contains("svc"), "{listed}");
+}

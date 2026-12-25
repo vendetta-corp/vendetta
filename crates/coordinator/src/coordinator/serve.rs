@@ -978,10 +978,21 @@ pub(super) fn worker_call(
             .flatten();
         let asked = params["method"] == "list_projects";
         let on = params["worker"].as_str().unwrap_or_default().to_owned();
+        // Before the call and after: one may leave, or join, while it is asked.
+        let checked = method == "fleet_create" || (method == "fleet_list" && asked);
+        let made_now = || {
+            if checked {
+                made_workers(coordinator)
+            } else {
+                Vec::new()
+            }
+        };
+        let mut made = made_now();
         let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
+        made.extend(made_now());
         match method {
-            "fleet_list" if asked => leave_out_made_runs(coordinator, &mut answer),
-            "fleet_create" => refuse_made_run(coordinator, &on, &answer)?,
+            "fleet_list" if asked => leave_out_made_runs(&made, &mut answer),
+            "fleet_create" => refuse_made_run(&made, &on, &answer)?,
             _ => {}
         }
         return Ok(answer);
@@ -1118,12 +1129,18 @@ fn joining<'a>(coordinator: &'a Coordinator, params: &Value) -> Option<super::sh
     Some(coordinator.shared.joining(&id, manager))
 }
 
-/// Drops the runs contained workers offer in a `fleet_list` of
+/// The contained workers' ids and names.
+fn made_workers(coordinator: &Coordinator) -> Vec<(String, String)> {
+    let records = coordinator.registry.records().into_iter();
+    let made = records.filter(super::registry::Record::made);
+    made.map(|record| (record.id, record.name)).collect()
+}
+
+/// Drops the runs contained workers, `made`, offer in a `fleet_list` of
 /// `list_projects`: they make none.
-fn leave_out_made_runs(coordinator: &Coordinator, answer: &mut Value) {
-    let made = coordinator.registry.all_provisioned();
+fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
     for worker in answer["workers"].as_array_mut().into_iter().flatten() {
-        if !made.iter().any(|id| worker["id"] == *id) {
+        if !made.iter().any(|(id, _)| worker["id"] == *id) {
             continue;
         }
         let Some(listing) = worker["result"].as_object_mut() else {
@@ -1139,17 +1156,14 @@ fn leave_out_made_runs(coordinator: &Coordinator, answer: &mut Value) {
     }
 }
 
-/// Refuses a contained worker's answer that it makes a run for a launch: the
-/// launch is asked again on the place such an answer names, whichever it is.
-fn refuse_made_run(coordinator: &Coordinator, name: &str, answer: &Value) -> Result<()> {
-    let made = || {
-        let records = coordinator.registry.records();
-        records
-            .iter()
-            .any(|record| record.name == name && record.made())
-    };
+/// Refuses the answer of `name`, one of the contained workers `made`, that it
+/// makes a run for a launch: the launch is asked again on the place such an
+/// answer names, whichever it is.
+fn refuse_made_run(made: &[(String, String)], name: &str, answer: &Value) -> Result<()> {
     ensure!(
-        answer["job"].is_null() || answer["clone"].is_object() || !made(),
+        answer["job"].is_null()
+            || answer["clone"].is_object()
+            || !made.iter().any(|(_, known)| known == name),
         "{}: {name} runs on a host another worker made, and makes no runs",
         vendetta_protocol::rpc::hosts::PROVISIONED_HOST
     );
