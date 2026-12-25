@@ -1701,7 +1701,7 @@ final class VendettaUITests: XCTestCase {
     /// other words shows the message's. The screenshots show what lifts, in light and dark mode.
     func testHoldingALinkInAMessage() {
         for mode in ["light", "dark"] {
-            // The app's own setting: the hosted simulator stays light whatever its system appearance is set to.
+            // The app's own setting: set through `XCUIDevice.appearance`, the hosted simulator stayed light.
             let app = launchLongChat(shape: "links", ["-appearance", mode])
             openChat(app, "topic-t-long")
             /// Holds the text starting with `words`, `dx` and `dy` into it, and closes the menu again.
