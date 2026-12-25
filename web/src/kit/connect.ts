@@ -54,6 +54,11 @@ export class Endpoints {
     this.inner.coordinatorAnswered();
   }
 
+  /** The app runs, told about once a second: a longer gap, as a frozen tab's, was time away. */
+  alive(now: number) {
+    this.inner.alive(now);
+  }
+
   /** The app is back from away, as a hidden tab: the coordinator is tried first, as its silence starts over. */
   resumed(now: number) {
     this.inner.resumed(now);

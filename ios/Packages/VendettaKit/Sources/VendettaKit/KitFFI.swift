@@ -1942,6 +1942,11 @@ public func FfiConverterTypeKitCommandLine_lower(_ value: KitCommandLine) -> Uns
 
 public protocol KitEndpointsProtocol: AnyObject, Sendable {
     
+    /**
+     * The app runs, told about once a second: a longer gap was time away.
+     */
+    func alive(nowMs: Int64) 
+    
     func answered(nowMs: Int64) 
     
     func coordinatorAnswered() 
@@ -2064,6 +2069,16 @@ public convenience init(coordinator: String, fallbackMs: Int64, retryMs: Int64) 
 
     
 
+    
+    /**
+     * The app runs, told about once a second: a longer gap was time away.
+     */
+open func alive(nowMs: Int64)  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_alive(self.uniffiClonePointer(),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+}
+}
     
 open func answered(nowMs: Int64)  {try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitendpoints_answered(self.uniffiClonePointer(),
@@ -19786,7 +19801,7 @@ public struct SecretCardWords {
      */
     public var provider: String
     /**
-     * Who asks, beyond its name: harness, project, sandbox, person; may be empty.
+     * Who asks, beyond its name: harness, project, sandbox, worker, person; may be empty.
      */
     public var requester: String
     public var items: [SecretItemWords]
@@ -19842,7 +19857,7 @@ public struct SecretCardWords {
          * The password manager the card is about.
          */provider: String, 
         /**
-         * Who asks, beyond its name: harness, project, sandbox, person; may be empty.
+         * Who asks, beyond its name: harness, project, sandbox, worker, person; may be empty.
          */requester: String, items: [SecretItemWords], 
         /**
          * A save's fields and manager.
@@ -32024,6 +32039,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitcommandline_update() != 57116) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_alive() != 64012) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_answered() != 59) {

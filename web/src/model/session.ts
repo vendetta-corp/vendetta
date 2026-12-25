@@ -134,7 +134,15 @@ export class Session {
   start() {
     this.stopped = false;
     clearInterval(this.retrier);
-    if (this.options.endpoints) this.retrier = setInterval(() => this.tryCoordinator(), 1000);
+    const endpoints = this.options.endpoints;
+    if (endpoints) {
+      endpoints.alive(Date.now());
+      this.retrier = setInterval(() => {
+        // A second told late was time frozen, which is no silence of the coordinator's.
+        endpoints.alive(Date.now());
+        this.tryCoordinator();
+      }, 1000);
+    }
     this.connect();
   }
 
@@ -190,11 +198,18 @@ export class Session {
   }
 
   /** Replace the connection at once, as when the page returns from being
-   *  hidden: a socket the browser suspended can look open long after it died. */
+   *  hidden or the network does: a socket the browser suspended can look open
+   *  long after it died. The coordinator's silence starts over, and while a
+   *  worker serves it is tried beside it, on a new connection: one begun
+   *  before is as dead as the link. */
   reconnect() {
     if (this.stopped || this.state.kind === "refused") return;
     this.link.nudged();
-    this.tryCoordinator(true);
+    this.options.endpoints?.resumed(Date.now());
+    const stale = this.trial;
+    this.trial = undefined;
+    stale?.close();
+    this.tryCoordinator();
     const old = this.socket;
     if (!old) return this.nudge();
     // The old socket's close must not schedule a retry of its own, nor count against its endpoint.

@@ -611,6 +611,84 @@ describe("a page that comes back while direct (#390)", () => {
   });
 });
 
+describe("back from away with a switched-off worker listed first (#997)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const WORKERS = [
+    { id: "00112233aabbccdd", name: "off", os: "linux", url: "ws://off", state: "linked" },
+    { id: "ffeeddccbbaa9988", name: "mac", os: "macos", url: "ws://mac", state: "linked" },
+  ];
+
+  /** Welcomed by the coordinator, whose link then ended. */
+  async function dropped() {
+    const { Endpoints } = await import("../kit/connect");
+    const endpoints = new Endpoints("ws://coordinator", { fallback: 10_000, retry: 30_000 });
+    const s = new Session({ url: "ws://coordinator", endpoints, credentials: { kind: "token", token: "t" }, pingInterval: 1000, resume: () => ({ epoch: "e", seq: 1 }), onFrame: () => {}, onState: () => {} });
+    s.start();
+    latest().readyState = FakeSocket.OPEN;
+    latest().onopen?.();
+    latest().frame({ type: "welcome", epoch: "e", seq: 1, workers: WORKERS });
+    latest().close();
+    return { s, endpoints };
+  }
+
+  /** The coordinator silent until the switched-off worker is tried. */
+  async function onTheWorkerThatIsOff() {
+    const made = await dropped();
+    for (let i = 0; i < 10 && latest().url !== "ws://off"; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      if (latest().url === "ws://coordinator" && latest().readyState === FakeSocket.CONNECTING) latest().close();
+    }
+    expect(latest().url).toBe("ws://off");
+    return made;
+  }
+
+  it("a page frozen as its link ended tries the coordinator, its timers running before it hears it is shown", async () => {
+    const { s, endpoints } = await dropped();
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(FakeSocket.all.map((socket) => socket.url)).toEqual(["ws://coordinator", "ws://coordinator"]);
+    expect(endpoints.direct()).toBeNull();
+    s.stop();
+  });
+
+  it("leaves the worker that never answered for the coordinator at once", async () => {
+    const { s, endpoints } = await onTheWorkerThatIsOff();
+    const before = FakeSocket.all.length;
+    s.reconnect();
+    expect(FakeSocket.all.slice(before).map((socket) => socket.url)).toEqual(["ws://coordinator"]);
+    latest().welcome();
+    expect(s.state.kind).toBe("online");
+    expect(endpoints.direct()).toBeNull();
+    s.stop();
+  });
+
+  it("replaces a try at the coordinator begun before, while a worker serves", async () => {
+    const { s, endpoints } = await onTheWorkerThatIsOff();
+    latest().welcome();
+    await vi.advanceTimersByTimeAsync(31_000);
+    const stale = latest();
+    expect(stale.url).toBe("ws://coordinator");
+    expect(stale.readyState).toBe(FakeSocket.CONNECTING);
+    const before = FakeSocket.all.length;
+    s.reconnect();
+    expect(stale.readyState).toBe(FakeSocket.CLOSED);
+    const trial = FakeSocket.all.slice(before).find((socket) => socket.url === "ws://coordinator")!;
+    trial.welcome();
+    expect(endpoints.direct()).toBeNull();
+    expect(latest().url).toBe("ws://coordinator");
+    s.stop();
+  });
+});
+
 describe("workers named in a batch of events", () => {
   it("are heard as a frame of their own is", async () => {
     const { Endpoints } = await import("../kit/connect");

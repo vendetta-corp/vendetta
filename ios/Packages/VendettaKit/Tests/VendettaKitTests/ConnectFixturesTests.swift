@@ -34,6 +34,7 @@ final class ConnectFixturesTests: XCTestCase {
                 case "failed": endpoints.failed(nowMs: at)
                 case "retry": XCTAssertEqual(endpoints.retryDue(nowMs: at), expect.string, what)
                 case "back": endpoints.coordinatorAnswered()
+                case "alive": endpoints.alive(nowMs: at)
                 case "resumed": endpoints.resumed(nowMs: at)
                 case "direct": XCTAssertEqual(endpoints.direct()?.name, expect.string, what)
                 case "workers": endpoints.workers(workers: Session.workers(step["workers"]))

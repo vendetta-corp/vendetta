@@ -579,7 +579,10 @@ is listed and in its header; its icon goes with the name where a worker is picke
 A device paired with the coordinator is paired with each worker too: while the coordinator
 does not answer, a client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
-the client spent suspended or hidden is no silence: back, it tries the coordinator first. It
+the client spent suspended, hidden, or without a network is no silence: back, it tries the
+coordinator first, or, while a worker serves it, at once beside that worker. Workers last heard
+`unreachable` are tried after the others. Until a connection was answered or failed since, it
+says that it connects, and a list that reads every worker `unreachable` marks none so. It
 keeps the coordinator's last `workers` for that, across its own restarts too: a worker that
 list gives no `url` is not tried any more, and a direct worker's list, which has none,
 neither takes a `url` away nor adds one.

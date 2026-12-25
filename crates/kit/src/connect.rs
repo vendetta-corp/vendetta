@@ -13,11 +13,18 @@
 //!   the coordinator's endpoints away nor names any.
 //! - Once the coordinator has not answered for [`Timers::fallback_ms`], the
 //!   app connects to a worker: the one that served last, else each in the
-//!   list's order until one answers. A move takes a fresh snapshot.
+//!   list's order until one answers, those last heard unlinked after the
+//!   others. A move takes a fresh snapshot.
 //! - While direct, the coordinator is tried every [`Timers::retry_ms`]; once
 //!   it answers, the app moves back.
 //! - Time the app spent away (suspended in the background, a hidden tab) is
-//!   no silence: back, it tries the coordinator first ([`Endpoints::resumed`]).
+//!   no silence, nor is time without a network: back, it tries the
+//!   coordinator first ([`Endpoints::resumed`]). An app that tells the time as
+//!   it runs ([`Endpoints::alive`]) need not notice by itself that it was away:
+//!   code that was waiting may run before the system says the app is back.
+//! - Until a connection was answered or failed since, a list that reads every
+//!   worker unlinked puts none out of reach: a worker cut off from the
+//!   coordinator, or a coordinator just started, said it.
 //!
 //! Every call takes the time as `now_ms`, so tests drive its timers.
 
@@ -52,6 +59,12 @@ impl Default for Timers {
         }
     }
 }
+
+/// An app that told no time for longer than this was not running.
+const AWAY_MS: i64 = 5_000;
+/// How often a coordinator is tried just after the app is back on a worker:
+/// the network may take a moment.
+const EAGER_RETRY_MS: i64 = 2_000;
 
 /// Where the app connects now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -95,8 +108,16 @@ pub struct Endpoints {
     failed: Vec<String>,
     /// When the coordinator is tried again, while direct.
     retry_at: Option<i64>,
+    /// Until when the coordinator is tried every [`EAGER_RETRY_MS`], while direct.
+    eager_until: i64,
     /// The endpoint the last connection went to, to tell a move.
     connected_to: Option<Option<String>>,
+    /// The worker connected directly has answered.
+    proven: bool,
+    /// A connection was answered or failed since the app started or was back.
+    settled: bool,
+    /// When the app last said it runs ([`Self::alive`]).
+    alive_at: Option<i64>,
 }
 
 impl Endpoints {
@@ -112,7 +133,11 @@ impl Endpoints {
             down_since: None,
             failed: Vec::new(),
             retry_at: None,
+            eager_until: i64::MIN,
             connected_to: None,
+            proven: false,
+            settled: false,
+            alive_at: None,
         }
     }
 
@@ -142,6 +167,7 @@ impl Endpoints {
             })
             .collect();
         self.workers = workers;
+        self.settled = true;
         if let Some(id) = &self.current
             && self.worker(id).is_none()
         {
@@ -176,6 +202,7 @@ impl Endpoints {
 
     /// Where to connect now.
     pub fn target(&mut self, now_ms: i64) -> Target {
+        self.notice_away(now_ms);
         if self.current.is_none()
             && self.paired_worker.is_none()
             && !self.workers.is_empty()
@@ -184,6 +211,7 @@ impl Endpoints {
                 .is_some_and(|since| now_ms - since >= self.timers.fallback_ms)
         {
             self.current = self.next_worker();
+            self.proven = false;
             if self.current.is_some() {
                 self.retry_at = Some(now_ms + self.timers.retry_ms);
             }
@@ -203,22 +231,25 @@ impl Endpoints {
         Target { url, worker, fresh }
     }
 
-    /// The worker to try next: the one that served last, else the first in
-    /// the list's order not yet failed this round; only one with an app endpoint.
+    /// The worker to try next, not yet failed this round and with an app
+    /// endpoint: those last heard linked first, and of them the one that
+    /// served last, else in the list's order.
     fn next_worker(&self) -> Option<String> {
-        let open = |id: &String| {
-            !self.failed.contains(id) && self.worker(id).is_some_and(|worker| worker.url.is_some())
-        };
-        self.last_worker.clone().filter(open).or_else(|| {
-            self.workers
-                .iter()
-                .map(|worker| worker.id.clone())
-                .find(open)
-        })
+        self.workers
+            .iter()
+            .filter(|worker| worker.url.is_some() && !self.failed.contains(&worker.id))
+            .min_by_key(|worker| {
+                (
+                    worker.state == WorkerState::Unreachable,
+                    self.last_worker.as_ref() != Some(&worker.id),
+                )
+            })
+            .map(|worker| worker.id.clone())
     }
 
     /// The current endpoint welcomed the app.
     pub fn answered(&mut self, now_ms: i64) {
+        self.settled = true;
         match &self.current {
             None => {
                 self.down_since = None;
@@ -226,6 +257,7 @@ impl Endpoints {
                 self.retry_at = None;
             }
             Some(id) => {
+                self.proven = true;
                 self.last_worker = Some(id.clone());
                 self.failed.clear();
                 self.retry_at.get_or_insert(now_ms + self.timers.retry_ms);
@@ -235,8 +267,14 @@ impl Endpoints {
 
     /// The current endpoint's connection failed or ended. A worker that
     /// fails makes way for the next; once each has, the coordinator is tried
-    /// again, and then the workers anew.
+    /// again, and then the workers anew. One that ended while the app was away
+    /// says nothing of its endpoint.
     pub fn failed(&mut self, now_ms: i64) {
+        if self.notice_away(now_ms) {
+            return;
+        }
+        self.settled = true;
+        self.proven = false;
         match self.current.take() {
             None => {
                 self.down_since.get_or_insert(now_ms);
@@ -263,28 +301,57 @@ impl Endpoints {
         if !due {
             return None;
         }
-        self.retry_at = Some(now_ms + self.timers.retry_ms);
+        let every = if now_ms < self.eager_until {
+            self.timers.retry_ms.min(EAGER_RETRY_MS)
+        } else {
+            self.timers.retry_ms
+        };
+        self.retry_at = Some(now_ms + every);
         Some(self.coordinator.clone())
     }
 
-    /// The app is back from away, as suspended in the background: the
-    /// coordinator was not tried meanwhile, so its silence starts over, and,
-    /// while direct, it is tried again at once.
-    pub fn resumed(&mut self, now_ms: i64) {
-        if self.current.is_some() {
-            self.retry_at = Some(now_ms);
-        } else {
-            self.down_since = None;
-            self.failed.clear();
+    /// The app runs: told about once a second. A longer gap was time away.
+    pub fn alive(&mut self, now_ms: i64) {
+        self.notice_away(now_ms);
+        self.alive_at = Some(now_ms);
+    }
+
+    /// Whether the app was away until now, by the time it last told; then as
+    /// [`Self::resumed`], once.
+    fn notice_away(&mut self, now_ms: i64) -> bool {
+        let away = self.alive_at.is_some_and(|at| now_ms - at > AWAY_MS);
+        if away {
+            self.alive_at = Some(now_ms);
+            self.resumed(now_ms);
         }
+        away
+    }
+
+    /// The app is back from away, as suspended in the background, or has a
+    /// network again: the coordinator was not tried meanwhile, so its silence
+    /// starts over. A worker that served stays while the coordinator is tried
+    /// again at once; one that never answered makes way for the coordinator.
+    pub fn resumed(&mut self, now_ms: i64) {
+        self.settled = false;
+        if self.current.is_some() && self.proven {
+            self.retry_at = Some(now_ms);
+            self.eager_until = now_ms + self.timers.fallback_ms;
+        } else {
+            self.on_coordinator();
+        }
+    }
+
+    fn on_coordinator(&mut self) {
+        self.current = None;
+        self.proven = false;
+        self.down_since = None;
+        self.failed.clear();
+        self.retry_at = None;
     }
 
     /// A retry found the coordinator answering: the app moves back to it.
     pub fn coordinator_answered(&mut self) {
-        self.current = None;
-        self.down_since = None;
-        self.failed.clear();
-        self.retry_at = None;
+        self.on_coordinator();
     }
 
     /// The worker serving directly, if any: what the app shows as "direct to NAME".
@@ -305,8 +372,9 @@ impl Endpoints {
     }
 
     fn unlinked(&self, worker: &str) -> bool {
-        self.worker(worker)
-            .is_some_and(|known| known.state == WorkerState::Unreachable)
+        let linked = |known: &Worker| known.state == WorkerState::Linked;
+        self.worker(worker).is_some_and(|known| !linked(known))
+            && (self.settled || self.workers.iter().any(linked))
     }
 
     /// Whether a chat on `worker` (its `worker` id) is out of reach, and
@@ -358,6 +426,7 @@ impl Endpoints {
             return false;
         }
         self.workers = saved.listed;
+        self.settled = false;
         self.paired_worker = saved.paired_worker;
         self.last_worker = saved
             .last_worker
@@ -541,6 +610,11 @@ mod web {
             self.0.coordinator_answered();
         }
 
+        /// The app runs, told about once a second: a longer gap was time away.
+        pub fn alive(&mut self, now_ms: f64) {
+            self.0.alive(now_ms as i64);
+        }
+
         /// The app is back from away: the coordinator is tried first.
         pub fn resumed(&mut self, now_ms: f64) {
             self.0.resumed(now_ms as i64);
@@ -690,6 +764,11 @@ mod ffi {
 
         pub fn coordinator_answered(&self) {
             self.with(Endpoints::coordinator_answered);
+        }
+
+        /// The app runs, told about once a second: a longer gap was time away.
+        pub fn alive(&self, now_ms: i64) {
+            self.with(|endpoints| endpoints.alive(now_ms));
         }
 
         /// The app is back from away: the coordinator is tried first.
