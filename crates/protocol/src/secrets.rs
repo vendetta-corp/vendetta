@@ -1185,6 +1185,10 @@ pub struct SilentWorker {
     pub id: String,
     pub name: String,
     pub why: String,
+    /// It, or the coordinator, was asked and did not answer: ask again later.
+    /// One that was not linked is told of by an event once it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 /// What a method that only acts answers: `secret_revoke`,
