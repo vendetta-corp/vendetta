@@ -286,6 +286,7 @@ mod tests {
             actor: Actor::Owner,
             items: Vec::new(),
             granted: None,
+            also: Vec::new(),
             scope: None,
             program: None,
             origin: None,

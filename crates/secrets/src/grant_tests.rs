@@ -83,24 +83,19 @@ fn the_audit_names_every_grant_a_read_relied_on() {
     let phrase = approve(&setup, &[PHRASE], Scope::Once);
     let mut handing = read(&setup, &[PAT, KEY, PHRASE]);
     let answer = handing.answer(&stop()).unwrap();
-    let all = json!({"by": "grant", "grant": pat, "also": [key, phrase]});
-    assert_eq!(answer["granted"], all);
-    // Told again, it names them all still.
-    let again = handing.answer(&stop()).unwrap();
-    let named = |granted: &Value| {
-        let also = granted["also"].as_array().unwrap().iter();
-        sorted(
-            also.chain([&granted["grant"]])
-                .map(|id| id.as_str().unwrap().to_owned()),
-        )
-    };
-    assert_eq!(named(&again["granted"]), named(&all));
+    assert_eq!(answer["granted"], json!({"by": "grant", "grant": pat}));
+    // Read again for the same call, they are all named still.
+    handing.answer(&stop()).unwrap();
     handing.taken();
+    let all = sorted([pat.clone(), key, phrase]);
     let (entries, _) = setup.secrets.audit_page(None, Some(2)).unwrap();
-    for (entry, outcome) in entries.iter().zip(["ok", "sent"]) {
+    for (entry, outcome) in entries.into_iter().zip(["ok", "sent"]) {
         assert_eq!(entry.outcome, outcome);
-        let granted = serde_json::to_value(&entry.granted).unwrap();
-        assert_eq!(named(&granted), named(&all), "{outcome}");
+        let Some(GrantedBy::Grant { grant }) = entry.granted else {
+            panic!("{:?}", entry.granted)
+        };
+        let named = sorted(entry.also.into_iter().chain([grant]));
+        assert_eq!(named, all, "{outcome}");
     }
     assert_eq!(left(&setup), [pat], "the lasting one alone");
 }
@@ -119,11 +114,10 @@ fn a_one_time_approval_is_not_used_where_something_lasting_covers_the_item() {
     let project = decide(&setup, card, true, Some(Scope::Project)).unwrap();
     let mut handing = read(&setup, &[PAT, PHRASE]);
     let granted = handing.answer(&stop()).unwrap()["granted"].clone();
-    assert_eq!(
-        granted,
-        json!({"by": "grant", "grant": project, "also": [phrase]})
-    );
+    assert_eq!(granted, json!({"by": "grant", "grant": project}));
     handing.taken();
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].also, [phrase]);
     assert_eq!(left(&setup), sorted([once.clone(), project.clone()]));
     // An allow entry.
     setup.secrets.revoke(&Who::Owner, &project).unwrap();
@@ -303,4 +297,37 @@ fn no_approval_is_used_whose_items_the_others_give() {
     handing.answer(&stop()).unwrap();
     handing.taken();
     assert_eq!(left(&setup), [middle]);
+}
+
+/// Another side may run another version: it is told of one grant, as each knows it.
+#[test]
+fn nothing_sent_to_another_side_names_several_grants() {
+    let setup = setup();
+    let pat = approve(&setup, &[PAT], Scope::Session);
+    let key = approve(&setup, &[KEY], Scope::Once);
+    policy(&setup, &format!("[[allow]]\nitem = \"{PHRASE}\""));
+    let one = |id: &str| json!({"by": "grant", "grant": id});
+    let params = json!({"references": [PAT, KEY, PHRASE], "wait_ms": 0});
+    let me = Who::Agent(agent("c1"));
+    let mut asked = methods::serve_handing(&setup.secrets, "secret_request", params, &me, &stop());
+    let asked = asked.answer(&stop()).unwrap();
+    assert_eq!(asked, json!({"state": "granted", "granted": one(&pat)}));
+    let mut handing = read(&setup, &[PAT, KEY, PHRASE]);
+    // The second answer is a retry's.
+    for _ in 0..2 {
+        let answer = handing.answer(&stop()).unwrap();
+        assert_eq!(answer["granted"], one(&pat));
+        assert!(!answer.to_string().contains("also"));
+        let told = std::mem::take(&mut setup.calls.lock().unwrap().told);
+        let told = serde_json::to_value(told).unwrap();
+        assert!(!told.to_string().contains("also"));
+        let by: Vec<_> = told
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| &c["granted"])
+            .collect();
+        // Each item's own.
+        assert_eq!(by, [&one(&pat), &one(&key), &json!({"by": "allow"})]);
+    }
 }

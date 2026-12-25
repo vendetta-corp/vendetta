@@ -529,6 +529,7 @@ impl Secrets {
             actor,
             items: Vec::new(),
             granted: None,
+            also: Vec::new(),
             scope: None,
             program: None,
             origin: None,

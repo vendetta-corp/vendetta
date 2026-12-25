@@ -373,6 +373,7 @@ fn entry(
         actor: actor(person, context.actor.clone()),
         items: vec![item],
         granted: context.granted.clone(),
+        also: Vec::new(),
         scope: None,
         program: context
             .program

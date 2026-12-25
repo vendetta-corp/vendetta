@@ -643,9 +643,6 @@ pub enum RequestState {
 pub enum GrantedBy {
     Grant {
         grant: String,
-        /// The other grants a read of several items relied on.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        also: Vec<String>,
     },
     Allow,
     Yolo,
@@ -660,25 +657,6 @@ impl GrantedBy {
     pub fn grant(grant: impl Into<String>) -> Self {
         Self::Grant {
             grant: grant.into(),
-            also: Vec::new(),
-        }
-    }
-
-    /// Every one of `grants`; `None` without any.
-    pub fn grants(grants: impl IntoIterator<Item = String>) -> Option<Self> {
-        let mut grants = grants.into_iter();
-        Some(Self::Grant {
-            grant: grants.next()?,
-            also: grants.collect(),
-        })
-    }
-
-    /// The grants relied on, in words: `grant g-1`, `grants g-1, g-2`.
-    pub fn grant_words(&self) -> Option<String> {
-        match self {
-            Self::Grant { grant, also } if also.is_empty() => Some(format!("grant {grant}")),
-            Self::Grant { grant, also } => Some(format!("grants {grant}, {}", also.join(", "))),
-            _ => None,
         }
     }
 }
@@ -1248,6 +1226,10 @@ pub struct AuditEntry {
     pub items: Vec<AuditItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedBy>,
+    /// The other grants a read of several items relied on. Only this worker's audit has
+    /// them: what goes to another side names one grant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
     /// The program `exec` ran (its file name alone, never its arguments).

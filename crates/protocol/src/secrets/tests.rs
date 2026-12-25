@@ -145,7 +145,6 @@ fn worker_method_shapes_round_trip() {
     round_trip::<DecideArgs>(
         json!({"request": "r8", "allow": true, "scope": "once", "vault": "v3"}),
     );
-    round_trip::<GrantedBy>(json!({"by": "grant", "grant": "g1", "also": ["g2"]}));
     round_trip::<DecideAnswer>(json!({"grant": "g1"}));
     round_trip::<RevokeArgs>(json!({"grant": "g1"}));
     round_trip::<ConfigSecretArgs>(json!({"reference": "pass://Vendetta/Webhook/secret"}));
@@ -200,7 +199,7 @@ fn grants_and_audit_round_trip() {
         {"seq": 119, "at_ms": 5, "action": "reveal", "actor": agent(),
             "items": [{"scheme": "pass", "vault": "Agents", "title": "GitHub PAT",
                 "field": "password"}],
-            "granted": {"by": "grant", "grant": "g1"}, "program": "gh",
+            "granted": {"by": "grant", "grant": "g1"}, "also": ["g2"], "program": "gh",
             "reason": "publish the release", "outcome": "ok"},
         {"seq": 118, "at_ms": 4, "action": "allow", "actor": {"kind": "owner"},
             "items": [{"scheme": "pass", "vault": "Agents", "title": "GitHub PAT"}],

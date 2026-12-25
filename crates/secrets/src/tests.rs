@@ -11,6 +11,8 @@ pub(crate) struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
     pub(crate) reveal: usize,
+    /// What each reveal told its provider of the call.
+    pub(crate) told: Vec<Context>,
     /// Each save's vault id and title.
     pub(crate) saved: Vec<(String, String)>,
 }
@@ -160,7 +162,7 @@ impl Providers for Fixture {
         &self,
         _: &str,
         _: &RevealArgs,
-        _: &super::Asker,
+        asker: &super::Asker,
         _: &AtomicBool,
     ) -> Result<SecretValue> {
         if self.slow.load(Ordering::Acquire) {
@@ -170,7 +172,9 @@ impl Providers for Fixture {
         if *self.state.lock().unwrap() == ProviderState::Locked {
             return Err(error(ErrorCode::Locked, ""));
         }
-        self.calls.lock().unwrap().reveal += 1;
+        let mut calls = self.calls.lock().unwrap();
+        calls.reveal += 1;
+        calls.told.push(asker.context.clone());
         Ok(SecretValue::new(VALUE.into()))
     }
     fn urls(
