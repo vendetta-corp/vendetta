@@ -69,11 +69,13 @@ const KEY_FIELDS: [&str; 5] = [
     "current",
 ];
 
-/// The arguments that name prompts by the ids `prompts` gives, by method.
-const PROMPT_ARGS: [(&str, &str); 3] = [
+/// The arguments that name a prompt or a secret request by the id its listing
+/// gives, by method.
+const PROMPT_ARGS: [(&str, &str); 4] = [
     ("cancel_prompt", "prompt"),
     ("interrupt_agent", "held"),
     ("prompts", "prompts"),
+    ("secret_decide", "request"),
 ];
 
 /// Fields that hold lists of them.
@@ -84,10 +86,10 @@ pub struct Wrapping {
     /// Wraps one of the remote's keys with its name; `None` for one that
     /// is not its own.
     pub key: fn(&str, &str) -> Option<String>,
-    /// Names one of the remote's prompts here, by the remote's name and its
-    /// own id for it.
+    /// Names one of the remote's prompts or secret requests here, by the
+    /// remote's name and its own id for it.
     pub prompt: fn(&str, &str) -> String,
-    /// The remote and its own id, for a prompt so named.
+    /// The remote and its own id, for one so named.
     pub prompt_of: fn(&str) -> Option<(&str, &str)>,
     /// The field marking a final reference as the remote's.
     pub marker: &'static str,
@@ -146,17 +148,24 @@ impl Wrapping {
         }
     }
 
-    /// [`Self::wrap`] for what `method` answered: the prompts it names are
-    /// the remote's too.
+    /// [`Self::wrap`] for what `method` answered: the prompts and requests it
+    /// names are the remote's too.
     pub fn wrap_answer(&self, name: &str, method: &str, value: &mut Value) {
         self.wrap(name, value);
-        let named = |entry: &mut Value| {
-            if let Some(Value::String(id)) = entry.get_mut("prompt") {
+        let rename = |entry: &mut Value, field: &str| {
+            if let Some(Value::String(id)) = entry.get_mut(field) {
                 *id = (self.prompt)(name, id);
             }
         };
+        let named = |entry: &mut Value| rename(entry, "prompt");
         match method {
             "send_message" | "send_image" | "cancel_prompt" => named(value),
+            "secret_requests" => {
+                let requests = value.get_mut("requests").and_then(Value::as_array_mut);
+                for request in requests.into_iter().flatten() {
+                    rename(request, "id");
+                }
+            }
             "prompts" => {
                 let mut each = |field: &str, change: &dyn Fn(&mut Value)| {
                     let entries = value.get_mut(field).and_then(Value::as_array_mut);
@@ -173,8 +182,8 @@ impl Wrapping {
         }
     }
 
-    /// The prompts of the remote `name` that `method`'s `args` name, by its
-    /// own ids again.
+    /// The prompts and requests of the remote `name` that `method`'s `args`
+    /// name, by its own ids again.
     pub fn unwrap_prompts(&self, name: &str, method: &str, args: &mut Value) {
         let own = |id: &mut String| {
             if let Some((_, inner)) = (self.prompt_of)(id).filter(|(remote, _)| *remote == name) {
@@ -429,6 +438,10 @@ mod tests {
             ),
             json!({"prompts": [{"prompt": "shop:5f-1"}], "unanswered": ["shop:5f-2"]})
         );
+        assert_eq!(
+            answered("secret_requests", json!({"requests": [{"id": "9c"}]})),
+            json!({"requests": [{"id": "shop:9c"}]})
+        );
         // A question's text is not a prompt's id.
         assert_eq!(
             answered("read_agent", json!({"prompt": "Which one?"})),
@@ -453,6 +466,13 @@ mod tests {
                 json!({"prompts": ["shop:5f-1", "other:5f-1", "5f-1"]})
             ),
             json!({"prompts": ["5f-1", "other:5f-1", "5f-1"]})
+        );
+        assert_eq!(
+            asked(
+                "secret_decide",
+                json!({"request": "shop:9c", "allow": true})
+            ),
+            json!({"request": "9c", "allow": true})
         );
         assert_eq!(
             asked("create_agent", json!({"prompt": "shop:5f-1"})),

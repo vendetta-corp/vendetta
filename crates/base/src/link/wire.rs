@@ -214,6 +214,9 @@ pub struct File {
 
 /// The events a worker passes on to its fleet: what makes a listing change.
 pub fn passed_on(event: &vendetta_protocol::Event) -> bool {
+    if let vendetta_protocol::Event::Secrets { changed } = event {
+        return changed.contains(&vendetta_protocol::secrets::Changed::Requests);
+    }
     matches!(
         event,
         vendetta_protocol::Event::Agents

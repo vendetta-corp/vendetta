@@ -319,6 +319,7 @@ pub(crate) fn agent(key: &str) -> AgentRef {
         project: Some("vendetta".into()),
         sandbox: None,
         person: None,
+        worker: None,
     }
 }
 

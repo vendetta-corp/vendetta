@@ -25,8 +25,8 @@ pub enum Reach {
     /// listings, changes a record the coordinator shares, or asks the worker
     /// concerned itself.
     Fleet,
-    /// It runs on the worker that gave the id it names, of a prompt or an
-    /// alert, which these may ask of another's.
+    /// It runs on the worker that gave the id it names, of a prompt, an alert,
+    /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker an argument names (`at`), else on this one.
     At,
@@ -123,6 +123,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     ),
     (Given(Anyone), &["prompts"]),
     (Given(OwnerOrWorker), &["cancel_alert", "cancel_prompt"]),
+    (Given(Owner), &["secret_decide"]),
     // Listings merged across the workers.
     (
         Fleet,
@@ -140,6 +141,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "notifications",
             "overview",
             "resources_snapshot",
+            "secret_requests",
         ],
     ),
     // Records the coordinator keeps for every worker.
@@ -245,8 +247,6 @@ const TABLE: &[(Reach, &[&str])] = &[
             "sandbox_update",
             "sandboxes_update_all",
             "schedule_history",
-            "secret_decide",
-            "secret_requests",
             "start_declared",
             "trust_project",
         ],

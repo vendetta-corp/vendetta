@@ -227,7 +227,7 @@ pub struct SecretCardWords {
     pub what: String,
     /// The password manager the card is about.
     pub provider: String,
-    /// Who asks, beyond its name: harness, project, sandbox, person; may be empty.
+    /// Who asks, beyond its name: harness, project, sandbox, worker, person; may be empty.
     pub requester: String,
     pub items: Vec<SecretItemWords>,
     /// A save's fields and manager.
@@ -307,6 +307,9 @@ fn requester(requester: &SecretRequester, harnesses: &[Harness]) -> String {
     }
     if let Some(sandbox) = some(&requester.sandbox) {
         parts.push(format!("in {}", isolated(sandbox)));
+    }
+    if let Some(worker) = some(&requester.worker) {
+        parts.push(format!("on {}", isolated(worker)));
     }
     if let Some(person) = some(&requester.person) {
         parts.push(format!("{}'s agent", isolated(person)));

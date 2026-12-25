@@ -17,7 +17,7 @@ Hosts a worker makes as VMs (`hosts`, docs/hosts.md). Read with `sandboxes.md` a
 - What it makes the coordinator keep is bounded: a new store or field it fills needs a bound of its own, far under a link line and the store's limit for all, and an entry in `serve::remove_worker`.
 - Its `shared_set` is checked by `Shared::beyond`, and its part's size by `Shared::crowded`. A team with another worker's agent changes only as its own agents there end, or a process key becomes its conversation's, or while an owner's `fleet_create` for that team runs (`Stores::joining`).
 - Its changes are spent from an allowance (`Stores::serve_made`), and over it `shared::update` waits there and makes the change again. One that a listing makes again anyway takes `update_now`, which never waits.
-- The receiving worker checks again (`control::server::auth::refuse_linked`): `secret_*` is refused over the coordinator's link whoever asks, and `host_*` needs an owner's worker.
+- The receiving worker checks again (`control::server::auth::refuse_linked`): of `secret_*` only approval cards pass the link; they and `host_*` need an owner's worker.
 - Destroy and update are refused while any agent of its worker runs (`host_busy`), by the host's own word: stopping it first is the owner's way past.
 - Seeded config: `[plugins.terminal-tmux]`, `[claude] login = "coordinator"`, its tags, and `[sandboxes] runtime` `podman` on a `vm`, `none` on a `microvm`.
 - passt args: `vendetta_vm::net` only; `--no-map-gw`, and `--map-host-loopback` only with `host_loopback` (from `[coordinator] url`). Full VMs run their own passt unit (libvirt's can't drop the mapping).

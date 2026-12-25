@@ -114,8 +114,8 @@ pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
     .then_some((id, inner))
 }
 
-/// The id of prompt `id` of the worker enrolled as `worker`, as the others of
-/// its fleet name it: `WORKER/id`.
+/// The id of prompt or secret request `id` of the worker enrolled as `worker`,
+/// as the others of its fleet name it: `WORKER/id`.
 pub fn worker_prompt(worker: &str, id: &str) -> String {
     format!("{worker}/{id}")
 }

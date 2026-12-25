@@ -2029,8 +2029,8 @@ not an event, a link other than a sandbox's or a person's own (below), or a file
 | `secret_ask {label, reason?, command?, wait_ms?, request?}` | agents | `{value}`: a value only the owner has now (a 2FA code, a PIN), which the owner types on a card (`access` `ask`, scope `once`); never granted by YOLO, a grant, or an allow entry. `label` (1 to 80 characters) says what, in the agent's words. Undecided within `wait_ms`: `secrets_pending: request ID`; called again with `request`, it answers the value once, then `secrets_expired`. The answer waits in the worker's memory only, at most 5 minutes after the owner gave it, dropped when a call has it, it is denied, or the worker restarts. `vendetta secret ask` calls it. |
 | `secret_run {method, params?, wait_ms?, request?}` | agents | `{state, request?, result?}`: `params` are checked against the method's own arguments, then a card (`access` `confirm`, scope `once`) shows a line for the method and one per argument (at most 24), each as it runs: refused when too long to show (200 characters) or holding spacing or characters a card would not show as they are. `plugin_install_confirm {id}` shows the plugin, source, commit and what it asks for, then each worker's state; it is refused for an entry with no commit or confirmed already. Allowed, `method` runs once as the owner and `result` is what it answered, or its error; the worker's log and a [note](#annotations-and-notes) in the agent's chat say it ran or failed. `request` is the card's id in every state; `pending` means the owner has not answered: pick up with the same `method`, `params` and `request` (else `secrets_not_found`; a command that changed since is refused). A second pickup is `secrets_expired`. `denied` or `expired`: nothing ran. Refused `owner_only:` for approvals, secrets, credentials and sharing; refused for a method the control does not dispatch, that takes a handle, or that serves only its own caller (a plugin, a link, a coordinator). Only the owner's terminal and the app plugin decide the card. A caller that is not an agent is refused `owner_only: secret_run is for agents` (the owner) or `owner_only: secret_run: …`. `vendetta owner run` and `vendetta plugin fleet confirm` from an agent call it. |
 | `secret_confirm {subject?, wait_ms?, request?}` | agents | `{state, request?}` as `secret_request` answers: a card (`access` `confirm`, scope `once`) listing what waits now. `subject` `secrets` (the default): config's secrets (`config_pending`); allowed, `secret_policy_confirm` with its hash, as the deciding owner. `owner_agents`: `[owner] agents_may`, a line per name saying what it lets agents do, new ones marked, and what agents never do; allowed, `owner_agents_confirm` with the list it showed. Only the owner's terminal and the app plugin decide it. `granted` with no `request` when nothing waits. A config changed since the card ends it, `secrets_expired`. `vendetta secret confirm` and `vendetta owner confirm` from an agent call it. |
-| `secret_requests {}` | the owner, `approves_secrets` plugins | `{requests: [request]}`, oldest first: the approval cards. Asks and confirmations go only to the owner's terminal and the app plugin. |
-| `secret_decide {request, allow, scope?, minutes?, vault?, value?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent); `value` an ask's answer (1 byte to 16 KiB), which allowing one needs and no other request takes. An ask or a confirmation is decided only by the owner's terminal or the app plugin; a confirmation whose config changed since answers `changed`. |
+| `secret_requests {request?}` | the owner, `approves_secrets` plugins | `{requests: [request], unanswered?, withheld?}`, oldest first: the approval cards, of this worker and every other linked one, whose `id` is `WORKER/<id>` and whose requester names its `worker`. With `request`, that one alone, and no other worker is asked for one of this worker's. `unanswered: [{id, name, why}]` lists the workers that did not answer within 3 s: a request of theirs may be open still. A terminal that came in over ssh from another host is given this worker's own alone, `withheld` saying why. Another worker's text comes without control or invisible characters. A worker whose approvals are off for the calling plugin gives it none, nor the coordinator's plugin for that platform (`coordinator-app` as `app`). Asks and confirmations go only to the owner's terminal and the app plugin. |
+| `secret_decide {request, allow, scope?, minutes?, vault?, value?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent); `value` an ask's answer (1 byte to 16 KiB), which allowing one needs and no other request takes. An ask or a confirmation is decided only by the owner's terminal or the app plugin; a confirmation whose config changed since answers `changed`. Another worker's request is decided there, by its own policy for the caller, which its audit names, or refused with nothing sent: `worker_unreachable`, `secrets_unsealed`, or, for a terminal that came in over ssh, `owner_only`. `worker_uncertain`: it may have been decided. An ask's `value` crosses sealed to that worker's key (below). |
 | `secret_grants {}` | the owner, `approves_secrets` plugins; agents their own | `{grants: [grant]}`. |
 | `secret_revoke {grant}` | the owner, `approves_secrets` plugins; an agent its own | `{}`. |
 | `secret_audit {before?, limit?}` | the owner, `approves_secrets` plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
@@ -2047,7 +2047,7 @@ Agents inside a sandbox, and a person's agents, are below.
 
 A request: `{id, access, at_ms, expires_ms, requester, items?, save?, ask?, confirm?,
 reason?, command?, scopes}`. `access` `read`, `save`, `ask`, or `confirm`; `requester` `{kind: agent, conversation_key, title?,
-provider?, project?, sandbox?, person?}`; each item
+provider?, project?, sandbox?, person?, worker?}`, `worker` the name of another worker the agent runs on; each item
 `{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault: {id,
 name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
 instead (visible to agents and writable, the agent's first); `ask` `{label, origin?}`, the
@@ -2061,9 +2061,9 @@ item and project, reads only). A request expires
 after 10 minutes. A call that would open a card showing the same as one its requester has open,
 for the same whole command (a save: with the same values), waits on that one, if no call
 waits on it now and it has 2 minutes left; calls confirming the same config share one. At most
-16 are open for one requester, a sandbox's agents together, and 64 for all agents (the owner's
-terminal's are not among those): past that a call that needs a new card is `secrets_failed`,
-saying to wait for the owner's answer.
+16 are open for one requester, a sandbox's agents together, and 64 for all agents of the worker
+(the owner's terminal's are not among those): past that a call that needs a new card is
+`secrets_failed`, saying to wait for the owner's answer.
 
 A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
 `subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
@@ -2122,15 +2122,24 @@ command?}`) until the owner confirms it; until then calls for its scheme are
 `secrets_unavailable` and it is never sent a reference or a value.
 
 Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
-`secrets_denied` (the owner said no, or the provider refused, as its words say), `secrets_pending`, `secrets_expired`, and
-`secrets_origin` (a fill's page is not on the item's site). An agent's
+`secrets_denied` (the owner said no, or the provider refused, as its words say), `secrets_pending`, `secrets_expired`,
+`secrets_origin` (a fill's page is not on the item's site), and `secrets_unsealed` (an ask's `value` cannot be sealed to
+the worker whose agent asks, as one on a host another worker made: nothing was sent, and the request is open still). An agent's
 reference outside its visible vaults is `secrets_not_found`, with no card.
 
 When the owner decides an agent's request and none of its calls is waiting, the worker sends
 that agent one line through `send_message`'s guards, naming the request id to run again with.
 
 Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, `grants`,
-`audit`, `policy`, and `providers`.
+`audit`, `policy`, and `providers`. `requests` is also told when another worker's changed or its
+link came or went.
+
+Over the coordinator's link a worker answers `secret_requests` and `secret_decide` alone, and only
+for one of the owner's own workers, which adds `passed {plugin?, sealed?}`. `plugin {name, apps}` is
+the plugin that asks there (`apps`: the app plugin), held to this worker's own policy for one of
+that name; without it, the owner's terminal asks. `sealed {data, key}` stands for `value`, which is
+refused there: the value under a key made for it, and that key sealed to the worker as a
+[synced credential](#synced-credentials)'s is, bound to the request.
 
 ### Plugin secrets
 
@@ -2508,7 +2517,8 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 `process_replaced`, `conversation_unsaved`, and `keep_agents` and `ephemeral_agents`, which
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
-that worker: `prompts` and `cancel_prompt` for a prompt, `WORKER/<id>` here, and `cancel_alert`.
+that worker: `prompts` and `cancel_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
+`secret_decide` for an approval card, also `WORKER/<id>`.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
 not come, fails `worker_uncertain`: it may have run. A call that is only for a worker's own agents, such as
@@ -2548,8 +2558,9 @@ make again then, and a `shared_merge` refused. They are dropped when it leaves o
 manager of its own, a hello, join, or claim that makes its record or its run larger than 8 KiB,
 and more than 256 KiB of deleted chats waiting are refused too; of its `places`, those not
 named `host` or as a sandbox are left out, as are an `os` or `tags` no place has. Its `reads`,
-`paired`, and `plugins_state` are ignored, and its pipe to `tools:coordinator` shut. A worker serves no `secret_*` over the
-coordinator's link, and `host_*` there to the owner's workers only (`owner_only:`).
+`paired`, and `plugins_state` are ignored, and its pipe to `tools:coordinator` shut. Of `secret_*` a worker
+serves approval cards alone over the coordinator's link, and these and `host_*` to the owner's
+workers only (`owner_only:`).
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;

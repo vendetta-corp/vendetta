@@ -438,14 +438,17 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let project: String?
 	/// The container sandbox the agent runs in.
 	public let sandbox: String?
+	/// The worker the agent runs on, another than the one that shows this card.
+	public let worker: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
 
-	public init(name: String, provider: String?, project: String?, sandbox: String?, person: String?) {
+	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
 		self.sandbox = sandbox
+		self.worker = worker
 		self.person = person
 	}
 }

@@ -185,9 +185,19 @@ impl Worker {
     /// The owner at a terminal of their own, outside tmux, to call this
     /// worker as [`Self::as_agent`] calls it for an agent.
     pub(crate) fn owner(&self) -> Agent {
+        self.owner_in(&[])
+    }
+
+    /// As [`Self::owner`], in a terminal that came in over ssh from another host.
+    pub(crate) fn owner_over_ssh(&self) -> Agent {
+        let connection = std::ffi::OsStr::new("192.0.2.7 50000 192.0.2.1 22");
+        self.owner_in(&[("SSH_CONNECTION", connection)])
+    }
+
+    fn owner_in(&self, set: &[(&str, &std::ffi::OsStr)]) -> Agent {
         let (master, slave) = pty();
         let cwd = self.agents_dir();
-        let pid = terminal_child(&self.launcher(true), &cwd, &[], slave);
+        let pid = terminal_child(&self.launcher(true), &cwd, set, slave);
         Agent {
             _terminal: Some(master),
             pid,
@@ -360,9 +370,29 @@ impl Worker {
         method: &str,
         params: Value,
     ) -> anyhow::Result<Value> {
-        let answer = agent.dir.join(format!("called-{}", agent.pid));
+        self.call_as(agent, &agent.pid.to_string(), method, params)
+    }
+
+    /// [`Self::as_agent`] while another call of `agent`'s still waits.
+    pub(crate) fn as_agent_beside(
+        &self,
+        agent: &Agent,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        self.call_as(agent, &format!("{}-beside", agent.pid), method, params)
+    }
+
+    fn call_as(
+        &self,
+        agent: &Agent,
+        caller: &str,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let answer = agent.dir.join(format!("called-{caller}"));
         let _ = std::fs::remove_file(&answer);
-        let request = agent.dir.join(format!("call-{}", agent.pid));
+        let request = agent.dir.join(format!("call-{caller}"));
         let partial = request.with_extension("tmp");
         std::fs::write(
             &partial,

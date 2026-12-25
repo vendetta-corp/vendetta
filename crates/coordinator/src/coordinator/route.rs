@@ -20,10 +20,12 @@ use std::{
 use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::reach::{Reach, reach};
 use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
+use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
     Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
     worker_prompt,
 };
+use vendetta_protocol_rt::deadline;
 
 /// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
@@ -37,6 +39,7 @@ pub(crate) const LISTINGS: &[&str] = &[
     "live",
     "notifications",
     "agent_notes",
+    "secret_requests",
 ];
 
 /// What another worker asks of the Master's: starting it, and the command
@@ -45,6 +48,12 @@ pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
+/// How long a worker has for its approval cards, its channel's hello included:
+/// the owner's press on another waits for them. `VENDETTA_TEST_SECRET_CARDS_MS`
+/// in a test.
+fn cards_time() -> Duration {
+    vendetta_protocol::deadline("SECRET_CARDS", Duration::from_secs(2))
+}
 
 const BOUNDS: Bounds = Bounds {
     wait_max: 600,
@@ -173,8 +182,10 @@ impl Router {
     }
 
     /// Worker `from`'s event, told to every other worker: a transcript's
-    /// key wrapped as `from`'s.
+    /// key wrapped as `from`'s. That approval cards changed is told to the
+    /// owner's workers alone.
     pub fn event(&self, from: &str, event: Event) {
+        let private = matches!(event, Event::Secrets { .. });
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
@@ -182,11 +193,17 @@ impl Router {
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).
             Event::ProxyTargets => return,
+            // Its open requests are the others' to show, and nothing else of its secrets.
+            Event::Secrets { changed } if changed.contains(&Changed::Requests) => Event::Secrets {
+                changed: vec![Changed::Requests],
+            },
             event if vendetta_base::link::wire::passed_on(&event) => event,
             _ => return,
         };
-        for (_, _, link) in self.others(from) {
-            link.event(&event);
+        for (id, _, link) in self.others(from) {
+            if !private || self.registry.is_owner_worker(&id) {
+                link.event(&event);
+            }
         }
     }
 
@@ -200,7 +217,7 @@ impl Router {
         params: Value,
     ) -> Result<Value> {
         match method {
-            "fleet_list" => self.list(caller, params),
+            "fleet_list" => self.list(caller, owner_caller, params),
             "fleet_call" => self.call(owner_caller, params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
@@ -225,7 +242,7 @@ impl Router {
         Ok(result)
     }
 
-    fn list(&self, caller: &str, params: Value) -> Result<Value> {
+    fn list(&self, caller: &str, owner_caller: bool, params: Value) -> Result<Value> {
         let method = params["method"].as_str().unwrap_or_default().to_owned();
         anyhow::ensure!(
             LISTINGS.contains(&method.as_str()),
@@ -233,18 +250,23 @@ impl Router {
         );
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let others = self.others(caller);
+        let within = match method.as_str() {
+            SECRET_REQUESTS => cards_time(),
+            _ => LISTING_TIME * 2,
+        };
         let workers: Vec<Value> = std::thread::scope(|scope| {
             let calls: Vec<_> = others
                 .iter()
                 .map(|(id, name, link)| {
                     let (method, args) = (&method, args.clone());
                     vendetta_instance::scoped(scope, move || -> Value {
-                        let answer = link
-                            .lease()
-                            .and_then(|mut lease| lease.call(method, args, LISTING_TIME));
+                        let answer = deadline::by(Instant::now() + within, || {
+                            link.lease_for_caller(owner_caller)?
+                                .call(method, args, LISTING_TIME)
+                        });
                         match answer {
                             Ok(mut result) => {
-                                WRAPPING.wrap(id, &mut result);
+                                WRAPPING.wrap_answer(id, method, &mut result);
                                 json!({"id": id, "name": name, "result": result})
                             }
                             // Linked but not answering: named, so the caller
@@ -603,6 +625,7 @@ mod tests {
             ("prompts", json!({"prompts": ["5f-1"]})),
             ("cancel_prompt", json!({"prompt": "5f-1"})),
             ("cancel_alert", json!({"id": 3})),
+            ("secret_decide", json!({"request": "9c", "allow": false})),
         ] {
             let unlinked = of_worker(method, params);
             assert!(unlinked.starts_with("worker_unreachable:"), "{unlinked}");

@@ -4,9 +4,10 @@
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::io::{BufRead, IsTerminal, Write};
+use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 use vendetta_protocol::secrets::{
-    self as wire, Actor, AuditAnswer, ConfirmSubject, GrantedBy, GrantsAnswer, PolicyView, Scope,
-    SecretRequest, SecretSearchAnswer, StatusAnswer, Subject,
+    self as wire, Actor, AuditAnswer, ConfirmSubject, GrantedBy, GrantsAnswer, PolicyView,
+    RequestsAnswer, Scope, SecretRequest, SecretSearchAnswer, StatusAnswer, Subject,
 };
 use vendetta_protocol_rt::Client;
 
@@ -284,13 +285,7 @@ pub fn command(command: Command) -> Result<()> {
             if json {
                 return print_json(&answer);
             }
-            let requests: Vec<SecretRequest> = serde_json::from_value(answer["requests"].clone())?;
-            if requests.is_empty() {
-                println!("No requests wait.");
-            }
-            for request in &requests {
-                print!("{}", request_text(request));
-            }
+            print!("{}", requests_text(&serde_json::from_value(answer)?));
         }
         Command::Decide {
             request,
@@ -299,19 +294,15 @@ pub fn command(command: Command) -> Result<()> {
             scope,
             minutes,
         } => {
-            let open: Vec<SecretRequest> = serde_json::from_value(
-                client.call(wire::SECRET_REQUESTS, json!({}))?["requests"].clone(),
+            let listed: RequestsAnswer = serde_json::from_value(
+                client.call(wire::SECRET_REQUESTS, json!({"request": request}))?,
             )?;
-            let access = open
-                .iter()
-                .find(|found| found.id == request)
-                .map(|found| found.access);
+            let open = listed.requests.first();
+            let access = open.map(|found| found.access);
             let mut params =
                 json!({"request": request, "allow": allow, "scope": scope, "minutes": minutes});
             if allow && access == Some(wire::Access::Ask) {
                 let label = open
-                    .iter()
-                    .find(|found| found.id == request)
                     .and_then(|found| found.ask.as_ref())
                     .map(|ask| ask.label.clone())
                     .unwrap_or_default();
@@ -319,11 +310,15 @@ pub fn command(command: Command) -> Result<()> {
                 let text = std::str::from_utf8(value.expose())
                     .map_err(|_| anyhow::anyhow!("The value is not UTF-8 text"))?;
                 params["value"] = json!(text);
-                client.call(wire::SECRET_DECIDE, params)?;
+                client
+                    .call(wire::SECRET_DECIDE, params)
+                    .map_err(undecided)?;
                 println!("Sent.");
                 return Ok(());
             }
-            let answer = client.call(wire::SECRET_DECIDE, params)?;
+            let answer = client
+                .call(wire::SECRET_DECIDE, params)
+                .map_err(undecided)?;
             match (allow, answer["grant"].as_str()) {
                 (false, _) => println!("Denied."),
                 (true, _) if access == Some(wire::Access::Confirm) => println!("Confirmed."),
@@ -636,6 +631,43 @@ fn status_text(status: &StatusAnswer) -> String {
     out
 }
 
+/// The open requests, then the workers that did not answer: theirs may be open.
+fn requests_text(answer: &RequestsAnswer) -> String {
+    let mut out: String = answer.requests.iter().map(request_text).collect();
+    let whole = answer.unanswered.is_empty() && answer.withheld.is_none();
+    if out.is_empty() {
+        out.push_str(if whole {
+            "No requests wait.\n"
+        } else {
+            "No requests are listed.\n"
+        });
+    }
+    for silent in &answer.unanswered {
+        out.push_str(&format!(
+            "{} did not answer; what its agents ask for may be missing. {}\n",
+            silent.name, silent.why
+        ));
+    }
+    if let Some(why) = &answer.withheld {
+        out.push_str(&format!("Not listed: {why}\n"));
+    }
+    out
+}
+
+/// A decision that failed: one that may have been made all the same is unknown,
+/// not refused.
+fn undecided(error: anyhow::Error) -> anyhow::Error {
+    let said = format!("{error:#}");
+    let unknown = said.split(':').next() == Some(WORKER_UNCERTAIN);
+    if unknown || vendetta_protocol_rt::uncertain(&error) {
+        anyhow::anyhow!(
+            "Whether your answer was taken is unknown: {said}. While the request is open, `vendetta secret requests` lists it"
+        )
+    } else {
+        error
+    }
+}
+
 fn request_text(request: &SecretRequest) -> String {
     let who = actor_text(&request.requester);
     if let Some(ask) = &request.ask {
@@ -721,9 +753,16 @@ fn actor_text(actor: &Actor) -> String {
         Actor::Plugin { name, path } => format!("plugins.{name}.{}", path.join(".")),
         Actor::Agent(agent) => {
             let title = agent.title.as_deref().unwrap_or(&agent.conversation_key);
-            match &agent.project {
-                Some(project) => format!("{title} ({project})"),
-                None => title.to_owned(),
+            let worker = agent.worker.as_ref().map(|worker| format!("on {worker}"));
+            let of: Vec<&str> = [&agent.project, &worker]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            if of.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title} ({})", of.join(", "))
             }
         }
     }
@@ -742,6 +781,39 @@ fn when(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_worker_is_named_and_an_unknown_outcome_is_not_a_refusal() {
+        let mut answer = RequestsAnswer::default();
+        assert_eq!(requests_text(&answer), "No requests wait.\n");
+        answer.unanswered.push(wire::SilentWorker {
+            id: "00112233aabbccdd".into(),
+            name: "studio".into(),
+            why: "Not linked to the coordinator now".into(),
+        });
+        answer.withheld = Some("this terminal came in over ssh".into());
+        assert_eq!(
+            requests_text(&answer),
+            "No requests are listed.\n\
+             studio did not answer; what its agents ask for may be missing. \
+             Not linked to the coordinator now\n\
+             Not listed: this terminal came in over ssh\n"
+        );
+
+        let said = |error: anyhow::Error| format!("{:#}", undecided(error));
+        for unknown in [
+            anyhow::anyhow!("worker_uncertain: the link ended; it may have been decided"),
+            vendetta_protocol_rt::Uncertain("Control request secret_decide ended".into()).into(),
+        ] {
+            let said = said(unknown);
+            assert!(
+                said.starts_with("Whether your answer was taken is unknown: "),
+                "{said}"
+            );
+        }
+        let refused = "worker_unreachable: studio is not linked to the coordinator now";
+        assert_eq!(said(anyhow::anyhow!(refused)), refused);
+    }
     use vendetta_protocol::secrets::{
         AgentRef, ConfigReference, PendingConfig, Policy, ProviderClaim, RequestedItem, SecretRef,
     };
@@ -760,6 +832,7 @@ mod tests {
                 project: Some("vendetta".into()),
                 sandbox: None,
                 person: None,
+                worker: None,
             }),
             items: vec![RequestedItem {
                 reference: SecretRef::parse("test://Agents/GitHub PAT").unwrap(),

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     os::unix::net::UnixStream,
-    sync::{Arc, Mutex, mpsc::Receiver},
+    sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
@@ -27,6 +27,7 @@ use vendetta_people::people::remote::{
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, deletions::DeletedConversation};
+use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
 
 /// What the coordinator's link needs of the control server.
@@ -61,7 +62,7 @@ const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
 
 /// Why a call about another worker's agent is refused while this one is not linked.
-const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
+pub(super) const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
 
 /// Whether `args` name another worker's agent or conversation: by a handle of
 /// this connection's, or by a wrapped key.
@@ -618,12 +619,12 @@ pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
 }
 
 /// Each answering worker's `(id, name, result)`, and those whose call failed.
-type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
+pub(super) type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
 
 /// The coordinator's `fleet_list`: each linked worker's answer, and those
 /// whose call failed. None while the coordinator last said this worker is
 /// alone.
-fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
+pub(super) fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
     if ALONE
         .lock()
         .unwrap()
@@ -1788,7 +1789,7 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     /// A thread is telling the coordinator of them.
-    static TELLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TELLING: AtomicBool = AtomicBool::new(false);
 }
 /// The most keys one `fleet_chats_deleted` names, as the coordinator takes.
 const TELL_CHUNK: usize = 256;
@@ -1854,6 +1855,9 @@ pub fn changed(hooks: &Hooks) {
         Event::Projects,
         Event::Notes,
         Event::Prompts,
+        Event::Secrets {
+            changed: vec![Changed::Requests],
+        },
     ] {
         (hooks.deliver)(&event);
     }

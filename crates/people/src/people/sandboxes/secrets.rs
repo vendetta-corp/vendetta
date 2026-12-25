@@ -236,6 +236,7 @@ fn agent_ref(sandbox: &str, key: &str, wrapped: String, listed: &[Value]) -> Age
         project: Some(sandbox.to_owned()),
         sandbox: Some(sandbox.to_owned()),
         person: None,
+        worker: None,
     }
 }
 

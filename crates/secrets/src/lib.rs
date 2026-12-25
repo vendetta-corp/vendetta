@@ -24,6 +24,8 @@ mod sight;
 pub mod store;
 pub mod sweep;
 
+pub use requests::OPEN_TOTAL;
+
 mod decide;
 mod policy_ops;
 mod reveal;
@@ -285,7 +287,8 @@ pub trait OwnerAgents: Send + Sync {
 
 pub(crate) use vendetta_protocol::now_ms;
 
-/// A new id: `prefix` and 16 random hex digits.
+/// A new id: `prefix` and 16 random hex digits, a request's as
+/// `vendetta_protocol::secrets::valid_request_id` knows it.
 pub(crate) fn new_id(prefix: &str) -> String {
     let mut bytes = [0u8; 8];
     let read = std::fs::File::open("/dev/urandom")
@@ -567,6 +570,7 @@ impl Secrets {
                             project: None,
                             sandbox: None,
                             person: None,
+                            worker: None,
                         }),
                         Subject::Project { .. } => Actor::Owner,
                     };

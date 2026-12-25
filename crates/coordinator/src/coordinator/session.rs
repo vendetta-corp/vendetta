@@ -20,7 +20,7 @@ use vendetta_base::{
     link::{Driver, Handler, Lines, Link, Pass},
     park::{self, Connection},
 };
-use vendetta_protocol::Event;
+use vendetta_protocol::{Event, secrets::Changed};
 
 /// Passes one turn on the pool runs at most while messages keep coming;
 /// past them the link is due at once, behind the jobs already waiting.
@@ -164,6 +164,9 @@ impl Session {
             Event::Sandboxes,
             Event::Notes,
             Event::Prompts,
+            Event::Secrets {
+                changed: vec![Changed::Requests],
+            },
         ] {
             coordinator.router.event(id, event);
         }

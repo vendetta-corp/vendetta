@@ -417,6 +417,16 @@ impl Control {
         }
     }
 
+    /// Whether the owner's terminal, as [`Self::terminal_owner_check`] found it,
+    /// is one that came in over ssh: an agent of another worker's may be who
+    /// connected, and no ancestor of the caller here says so.
+    pub(crate) fn over_ssh(&self) -> bool {
+        match &self.owner {
+            Some(Owner::Gate(gate)) => gate.over_ssh(&self.terminals),
+            Some(Owner::Always) | None => false,
+        }
+    }
+
     /// Supervised plugins and callers no agent of this worker's runs (rule 1
     /// alone), or why not: what reads and desktop focus need.
     pub(crate) fn not_agent_check(&self) -> Result<(), Refusal> {
