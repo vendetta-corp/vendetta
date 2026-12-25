@@ -83,6 +83,22 @@ def beside(root, call, tmux, slow):
 
     ready = wait(lambda: agent('idle'), lambda: f'The second Claude never became ready:\n{screen()}', timeout=90)
     key = {'id': ready['id']}
+
+    def shown():
+        model = call('agent_info', key)['model'] or {}
+        return model.get('name'), model.get('effort')
+
+    # No level chosen in this session: a model runs at the one saved for it (low for Sonnet,
+    # above), else at its own default, which Claude's catalog names.
+    # By the owner's own command in the chat, then by the apps' model picker.
+    switched = call('send_message', {**key, 'text': '/model claude-fable-5-1'})
+    assert switched.get('submitted') is True, switched
+    wait(lambda: shown() == ('Fable 5.1', 'high'), lambda: f'/model did not show its effort: {shown()}\n{screen()}')
+    switched = call('set_agent_choice', {**key, 'model': 'claude-sonnet-5-6'})
+    assert switched['changed'] is True, switched
+    wait(lambda: shown() == ('Sonnet 5.6', 'low'), lambda: f'The switch did not show its effort: {shown()}\n{screen()}')
+    print('PASS a switched model shows the effort it runs with before any reply')
+
     sent = call('send_message', {**key, 'text': SPAWN})
     assert sent.get('submitted') is True, sent
     wait(lambda: LAUNCHED in screen() and 'background agent' in screen(),
@@ -140,6 +156,12 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark',
             'projects': {str(root / 'beside'): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        catalog = config / 'cache/model-catalog'
+        catalog.mkdir(parents=True)
+        levels = ['low', 'medium', 'high', 'xhigh', 'max']
+        (catalog / 'owned.json').write_text(json.dumps({'fetchedAt': 1, 'catalog': {'config': {'models': [
+            {'id': 'claude-fable-5-1', 'name': 'Fable 5.1', 'runtime': {'default_effort': 'high', 'effort_levels': levels}},
+            {'id': 'claude-sonnet-5-6', 'name': 'Sonnet 5.6', 'runtime': {'default_effort': 'medium', 'effort_levels': levels}}]}}}))
         project = root / 'project'
         for path in (project, root / 'beside'):
             subprocess.run(['git', 'init', '-q', str(path)], check=True, env=git_env.clean())
@@ -273,7 +295,8 @@ def main():
         idle = wait(agent, f'The agent did not settle idle:\n{screen()}', timeout=30)
         changed = call('set_agent_choice', {'id': idle['id'], 'model': 'opus'})
         assert changed['changed'] is True and changed['queued'] is False, f'{changed}\n{screen()}'
-        wait(lambda: pair()[0] == 'Opus', lambda: f'The switch did not show: {shown()}\n{screen()}')
+        # Claude keeps a level chosen in the session: shown before any reply tells it.
+        wait(lambda: pair() == ('Opus', 'max'), lambda: f'The switch did not show with its effort: {shown()}\n{screen()}')
         assert 'Switch model?' not in screen(), screen()
         print('PASS a switch the owner picked goes through without Claude asking again in the terminal')
 

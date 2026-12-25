@@ -7,7 +7,8 @@ use super::worker::{Worker, folders};
 use serde_json::{Value, json};
 use vendetta_protocol::reach::{Asker, of_agents};
 
-/// These take a handle alone, and a sandbox that does not run lists none.
+/// These take a handle alone, and a sandbox that does not run lists none: only
+/// who may ask is checked.
 const FILES: &[&str] = &[
     "read_agent_file",
     "read_agent_file_image",
@@ -40,6 +41,15 @@ fn every_call_about_a_sandboxes_agent_is_its_sandboxes() {
     )
     .unwrap();
 
+    for (method, _, asker) in of_agents().filter(|(method, ..)| FILES.contains(method)) {
+        if asker == Asker::Owner {
+            let refused = worker
+                .as_agent(&caller, method, json!({"id": "any"}))
+                .expect_err(method)
+                .to_string();
+            assert!(refused.contains("owner_only"), "{method}: {refused}");
+        }
+    }
     for (method, names, asker) in of_agents().filter(|(method, ..)| !FILES.contains(method)) {
         let mut args = json!({});
         for name in names {

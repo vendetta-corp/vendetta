@@ -271,6 +271,26 @@ export function authFailed(e) {
   return /Please run \/login|Login expired|OAuth token revoked/.test(text);
 }
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** What Claude's header line says its next prompt runs with, as the helper
+ * takes it. It names the level wherever one was chosen, lowered as Claude does
+ * (`Sonnet 5.6 with high effort`). It names none at the model's own default,
+ * or where the environment asks for one (`wanted`), which Claude lowers unsaid:
+ * the helper knows what each model takes. Null where the
+ * level cannot be known: the environment has Claude send none, or a model has
+ * a cap of its own. */
+export async function headerEffort(api, model) {
+  const named = /^(.+) with (\S+) effort$/.exec(model);
+  if (named) return EFFORTS.includes(named[2]) ? { model: named[1], level: named[2] } : null;
+  const forced = String(await api.effortLevel() ?? '').trim().toLowerCase();
+  if (forced && !EFFORTS.includes(forced)) return null;
+  const settings = await api.settings.read();
+  if (Object.values(settings?.modelSettings ?? {}).some(own => own?.maxEffortLevel !== undefined)) return null;
+  const cap = settings?.maxEffortLevel;
+  return { model, ...(forced ? { wanted: forced } : {}), ...(EFFORTS.includes(cap) ? { cap } : {}) };
+}
+
 /** The rate-limit windows and cost of `$.session.usage()` or a measurement,
  * as the helper takes them. */
 export function shownUsage(usage) {
@@ -624,6 +644,9 @@ export class NativeBridge {
     // the newest, and the session's cost; null before the first reading.
     this.usage = null;
     this.usageTicks = 0;
+    // The model and effort Claude's header last named; null when unknown.
+    this.effort = null;
+    this.headerRun = 0;
     // When the session last had a response: its limits are as of then.
     this.respondedAt = null;
     // Escape in the terminal ended a turn: Claude drops prompts from Mods,
@@ -927,6 +950,16 @@ export class NativeBridge {
     this.usage = { limits, cost_usd };
     return JSON.stringify(limits) !== JSON.stringify(before?.limits ?? []) || cost_usd !== (before?.cost_usd ?? null);
   }
+  // Claude draws its header anew at every model or effort change, scrolled out
+  // of view too: what the next prompt runs with, before any reply tells it.
+  async header(api, { model, isLive }) {
+    if (!isLive || typeof model !== 'string' || !model || model.length > 128) return;
+    const run = ++this.headerRun;
+    const effort = await headerEffort(api, model).catch(() => null);
+    if (run !== this.headerRun) return;
+    this.effort = effort;
+    await this.publish(api);
+  }
   // A response arrived: its limits are the newest, read at once.
   async responded(api) {
     try { this.respondedAt = Math.floor(await api.clock.now()); } catch { return; }
@@ -1016,6 +1049,7 @@ export class NativeBridge {
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage, stopped: this.stopped,
+      ...(this.effort ? { effort: this.effort } : {}),
       ...(approvals.length ? { approvals } : {}),
       ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}),
       // What a model switch may ask with no hook of the Mod's called: the worker reads whether it does off the screen.

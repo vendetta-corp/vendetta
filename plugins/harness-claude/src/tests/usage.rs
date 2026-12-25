@@ -116,7 +116,7 @@ both! {
             )],
         );
         assert_eq!(shown(&path).2, Some("low".into()));
-        // A switched model shows by its catalog id; its effort is unknown until set or answered.
+        // A switched model shows by its catalog id; no record names its effort until set or answered.
         append(
             &path,
             &[claude_command_output(

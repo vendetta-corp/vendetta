@@ -225,8 +225,10 @@ const TABLE: &[(Reach, &[&str])] = &[
             "cancel_prompt",
             "chat_people",
             "delete_history",
+            "delete_selection",
             "person_notes",
             "plan_history_deletion",
+            "plan_selection",
             "project_files",
             "prompts",
             "sandbox_fetch",
@@ -258,14 +260,12 @@ const TABLE: &[(Reach, &[&str])] = &[
             "chooser_focus_master",
             "chooser_shown",
             "confirm_master_start",
-            "delete_selection",
             "focus_agent",
             "focus_sandbox_agent",
             "focus_window",
             "list_tmux_sessions",
             "master_location",
             "open_project",
-            "plan_selection",
             "previous_agent",
             "window_viewports",
         ],
@@ -276,12 +276,10 @@ const TABLE: &[(Reach, &[&str])] = &[
             "agent_key",
             "agent_plan",
             "alert",
-            "bind_session_profile",
             "caller_identity",
             "live_end",
             "live_set",
             "notify_reply",
-            "record_prompt",
             "secret_ask",
             "secret_caller",
             "secret_confirm",
@@ -296,6 +294,10 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (
+        Here("the scheduler asks it of the worker it runs beside"),
+        &["quiet_schedule", "record_prompt"],
+    ),
+    (
         Here("a plugin tells or asks the worker that runs it"),
         &[
             "actions",
@@ -303,6 +305,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "agent_note",
             "annotate_agents",
             "app_address",
+            "bind_session_profile",
             "command_feed_take",
             "command_mode",
             "deletions_list",
@@ -383,7 +386,6 @@ const TABLE: &[(Reach, &[&str])] = &[
             "host_calls",
             "host_reply",
             "host_take",
-            "quiet_schedule",
             "remote_service_call",
             "schedule_remove",
             "schedule_sync",
@@ -510,27 +512,130 @@ mod tests {
         assert!(stale.is_empty(), "no method of the socket: {stale:?}");
     }
 
+    /// The arguments `method` takes, of its schema.
+    fn arguments(method: &str) -> BTreeSet<String> {
+        let (_, describe) = typed_methods()
+            .into_iter()
+            .find(|(typed, _)| *typed == method)
+            .unwrap();
+        let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
+        let (arguments, _) = describe(&mut generator);
+        // Arguments two methods share are behind a reference.
+        let shared = arguments["$ref"]
+            .as_str()
+            .and_then(|to| generator.definitions().get(to.rsplit('/').next()?));
+        shared.unwrap_or(&arguments)["properties"]
+            .as_object()
+            .map(|taken| taken.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
     #[test]
     fn an_agents_method_takes_the_arguments_that_name_it() {
         for (method, names, _) in of_agents() {
-            let (_, describe) = typed_methods()
-                .into_iter()
-                .find(|(typed, _)| *typed == method)
-                .unwrap();
-            let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
-            let (arguments, _) = describe(&mut generator);
-            // Arguments two methods share are behind a reference.
-            let shared = arguments["$ref"]
-                .as_str()
-                .and_then(|to| generator.definitions().get(to.rsplit('/').next()?));
-            let taken = &shared.unwrap_or(&arguments)["properties"];
+            let taken = arguments(method);
             for name in names {
                 assert!(NAMES.contains(name), "{method}: {name} is not in NAMES");
-                assert!(
-                    taken.get(*name).is_some(),
-                    "{method} takes no {name}: {arguments}"
-                );
+                assert!(taken.contains(*name), "{method} takes no {name}: {taken:?}");
             }
         }
+    }
+
+    /// The methods that take an argument agents are named by and are not in an
+    /// [`Agent`] row, each looked at: nothing else sends such a call to the
+    /// agent's worker.
+    const REVIEWED: &[&[&str]] = &[
+        // An agent's, and this worker's alone or a gap, as its row says.
+        &[
+            "add_person_note",
+            "adopt_declared",
+            "agent_instructions",
+            "agent_known",
+            "agent_note",
+            "alert",
+            "bind_session_profile",
+            "chat_people",
+            "confirm_master_start",
+            "focus_agent",
+            "focus_sandbox_agent",
+            "live_end",
+            "live_set",
+            "person_notes",
+            "picture_read",
+            "plan_history_deletion",
+            "prompts",
+            "quiet_schedule",
+            "record_prompt",
+            "report_shown",
+            "team_update",
+        ],
+        // An agent's, which its handler sends on or the coordinator records.
+        &[
+            "acknowledge_members",
+            "assign_agents",
+            "create_agent",
+            "delete_agent",
+            "list_history",
+            "mute_agents",
+            "plugin_prompt",
+            "release_agents",
+            "set_agent_order",
+            "set_managers",
+            "set_pin",
+            "set_team_choice",
+            "set_team_updates",
+            "team",
+        ],
+        // The argument names something else, such as a schedule or a share.
+        &[
+            "approve_project_item",
+            "cancel_alert",
+            "coordinator_remove",
+            "create_schedule",
+            "delete_schedule",
+            "deletions_recover_prepared",
+            "deletions_transition",
+            "disable_schedule",
+            "enable_schedule",
+            "harness_logo",
+            "leave_share",
+            "notification_delivered",
+            "plugin_install_confirm",
+            "plugin_install_retry",
+            "project_set",
+            "run_schedule",
+            "schedule_history",
+            "schedule_remove",
+            "start_declared",
+            "trigger_schedule",
+            "trust_project",
+            "unshare",
+            "update_schedule",
+            "worker_set_icon",
+            "workflow_set",
+        ],
+    ];
+
+    #[test]
+    fn a_method_that_may_name_an_agent_is_an_agents_or_reviewed() {
+        let reviewed: BTreeSet<&str> = REVIEWED.iter().copied().flatten().copied().collect();
+        let may_name: BTreeSet<&str> = TABLE
+            .iter()
+            .filter(|(reach, _)| !matches!(reach, Agent(..)))
+            .flat_map(|(_, methods)| methods.iter().copied())
+            .filter(|method| {
+                arguments(method)
+                    .iter()
+                    .any(|name| NAMES.contains(&name.as_str()))
+            })
+            .collect();
+        let missed: Vec<_> = may_name.difference(&reviewed).collect();
+        assert!(
+            missed.is_empty(),
+            "these may name another worker's agent, which only an Agent row sends there; \
+             give them one, or add them to REVIEWED: {missed:?}"
+        );
+        let stale: Vec<_> = reviewed.difference(&may_name).collect();
+        assert!(stale.is_empty(), "no longer to review: {stale:?}");
     }
 }

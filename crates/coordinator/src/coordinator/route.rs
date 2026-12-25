@@ -19,6 +19,7 @@ use std::{
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::reach::{Asker, Reach, reach};
+use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 use vendetta_protocol::{Event, worker_identity, worker_key};
 
 /// The listings a worker may ask the fleet's of.
@@ -286,7 +287,14 @@ impl Router {
             args["id"] = json!(id);
         }
         let timeout = BOUNDS.timeout(method, &args);
-        let mut result = lease.call(method, args, timeout)?;
+        let mut result = lease.call(method, args, timeout).map_err(|error| {
+            // Said in the error's words, all of it that crosses to the asking worker.
+            if vendetta_protocol_rt::uncertain(&error) {
+                anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
+            } else {
+                error
+            }
+        })?;
         WRAPPING.wrap(id, &mut result);
         Ok(result)
     }
