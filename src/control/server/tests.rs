@@ -1757,15 +1757,25 @@ fn service_call_over_coordinator_link_requires_linked_owner() {
 /// worker that is not the owner's.
 #[test]
 fn over_the_coordinators_link_secrets_are_only_the_cards_and_their_decisions() {
-    let decide = json!({"request": "none", "allow": false});
-    let cards = [("secret_requests", json!({})), ("secret_decide", decide)];
+    let decide = json!({"request": "none", "allow": false, "passed": {}});
+    let cards = [
+        ("secret_requests", json!({"passed": {}})),
+        ("secret_decide", decide),
+    ];
     for (method, params) in cards.clone() {
         let refused = over_the_coordinators_link(false, method, params).unwrap_err();
         assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+        // Whoever asks there is said, never taken for the owner.
+        let unsaid = json!({"request": "none", "allow": false});
+        let refused = over_the_coordinators_link(true, method, unsaid).unwrap_err();
+        assert!(refused.contains("says who asks"), "{method}: {refused}");
     }
     let [(requests, none), (decide, gone)] = cards;
     let listed = over_the_coordinators_link(true, requests, none).unwrap();
     assert_eq!(listed, json!({"requests": []}));
+    let plain = json!({"request": "none", "allow": true, "value": "typed", "passed": {}});
+    let refused = over_the_coordinators_link(true, decide, plain).unwrap_err();
+    assert!(refused.contains("crosses sealed"), "{refused}");
     let gone = over_the_coordinators_link(true, decide, gone).unwrap_err();
     assert!(gone.starts_with("secrets_expired"), "{gone}");
     for (method, params) in [
@@ -1776,6 +1786,7 @@ fn over_the_coordinators_link_secrets_are_only_the_cards_and_their_decisions() {
         ("secret_policy", json!({})),
         ("secret_policy_set", json!({"policy": {}})),
         ("secret_run", json!({"method": "workflows"})),
+        ("plugin_secret_read", json!({"reference": "local://a/b"})),
     ] {
         let refused = over_the_coordinators_link(true, method, params).unwrap_err();
         assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
@@ -2375,7 +2386,7 @@ fn a_coordinator_plugin_asks_whether_its_reference_is_confirmed() {
 
 /// What the coordinator passes on runs as the owner's here, so this worker
 /// asks who is behind it: no secret is any other worker's to ask for, and
-/// its hosts are the owner's workers' alone.
+/// its cards and its hosts are the owner's workers' alone.
 #[test]
 fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_workers() {
     use crate::control::methods::Control;
@@ -2402,6 +2413,8 @@ fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_w
         "host_create",
         "host_destroy",
         "jobs",
+        "secret_decide",
+        "secret_requests",
         "service_call",
     ] {
         assert!(refused(&link(false), method), "{method}");

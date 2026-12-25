@@ -213,9 +213,10 @@ card, unless a live call does: what the owner gives must not go to the wrong one
 
 With a coordinator each worker lists the others' open requests too, and passes a decision on to
 the worker that asked (`worker::fleet::secret_requests`, `secret_decide`), which keeps the policy,
-the grants, the audit, and the limits and joining of cards. A caller is checked where it calls, `visible` included. A typed answer
-crosses sealed to the asking worker's key (`sealed::seal_answer`); a host another worker made has
-no such key here, so its asks are answered on it.
+the grants, the audit, and the limits and joining of cards. A caller is checked where it calls, and
+by the worker that asked, which hears who it is (`Passed`): Telegram's approvals off there hold for
+every Telegram. A typed answer crosses sealed to that worker's key (`sealed::seal_answer`); a host
+another worker made has no such key here, so its asks are answered on it.
 
 ### Asks and confirmations
 

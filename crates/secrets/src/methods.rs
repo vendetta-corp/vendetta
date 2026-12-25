@@ -76,14 +76,14 @@ fn owner_or(secrets: &Secrets, method: &str, who: &Who, role: Role) -> Result<()
     }
 }
 
-/// Whether `who` may see and decide the open requests, as [`serve`] checks for
-/// this worker's own, and if so, whether asks and confirmations too.
-pub fn decides(secrets: &Secrets, method: &str, who: &Result<Who, String>) -> Result<bool> {
+/// `who`, when it may see and decide the open requests, as [`serve`] checks for
+/// this worker's own: another worker's are for it too.
+pub fn decider(secrets: &Secrets, method: &str, who: &Result<Who, String>) -> Result<Who> {
     let who = who
         .as_ref()
         .map_err(|why| anyhow!("owner_only: {method} is for the owner: {why}"))?;
     owner_or(secrets, method, who, Role::Cards)?;
-    Ok(crate::asks::sees_typed(who))
+    Ok(who.clone())
 }
 
 /// Whether `who` may set or confirm the policy: the owner's terminal or the

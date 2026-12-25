@@ -24,7 +24,7 @@ mod sight;
 pub mod store;
 pub mod sweep;
 
-pub use asks::typed;
+pub use requests::OPEN_TOTAL;
 
 mod decide;
 mod policy_ops;

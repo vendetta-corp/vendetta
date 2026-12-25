@@ -228,7 +228,6 @@ fn a_call_waits_on_no_card_another_waits_on() {
             minutes: None,
             vault: None,
             value: Some(SecretValue::new(VALUE.into())),
-            sealed: None,
         };
         setup.secrets.decide(&Who::Owner, &answer).unwrap();
         assert_eq!(second.join().unwrap().unwrap().expose(), VALUE);

@@ -49,8 +49,7 @@ pub(crate) fn sees_typed(who: &Who) -> bool {
     )
 }
 
-/// Whether a request is an ask or a confirmation, which only [`sees_typed`] callers get.
-pub fn typed(access: Access) -> bool {
+fn typed(access: Access) -> bool {
     matches!(access, Access::Ask | Access::Confirm)
 }
 

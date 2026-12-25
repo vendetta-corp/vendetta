@@ -346,7 +346,6 @@ pub(crate) fn decide_with(
         minutes: (scope == Some(Scope::Project)).then_some(DEFAULT_PROJECT_MINUTES),
         vault,
         value,
-        sealed: None,
     };
     let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
     drop(args);
