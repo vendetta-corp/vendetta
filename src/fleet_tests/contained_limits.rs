@@ -305,6 +305,26 @@ fn a_contained_workers_run_and_hello_say_little() {
     assert!(saved < pad.len() as u64, "workers.json has {saved} bytes");
 }
 
+/// Its kind's mark is its maker's word: as long as one may be, the run links.
+#[test]
+fn a_run_of_any_mark_joins_and_links() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let maker = StandIn::join(&coordinator, "maker");
+    let link_maker = maker.link(&coordinator, refuse_all());
+    let kind = json!({"kind": "svc", "name": "Service run", "glyph": "S",
+                      "svg": "x".repeat(8 * 1024), "png": "x".repeat(24 * 1024)});
+    let invited = link_maker.call(
+        "coordinator_invite_for",
+        json!({"name": "svc-x", "provisioned_by": maker.id, "run": kind}),
+    );
+    let code = invited.unwrap()["code"].as_str().unwrap().to_owned();
+    let run = StandIn::join_with(&coordinator, &code, "svc-x");
+    let link = run.link(&coordinator, refuse_all());
+    let listed = link.call("list_workers", json!({})).unwrap();
+    assert_eq!(listed["workers"][0]["run"], kind);
+}
+
 #[test]
 fn a_contained_workers_plugins_are_no_part_of_the_fleets_installs() {
     timers(&[("COORDINATOR_POLL", "100")]);

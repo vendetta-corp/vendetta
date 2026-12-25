@@ -88,10 +88,15 @@ impl Record {
     }
 
     /// Refuses a made host's that says more of itself than one has to: every
-    /// record is in one file, and in what each worker lists.
+    /// record is in one file, and in what each worker lists. Its run's kind is
+    /// the word of the worker that made it.
     fn short(&self) -> Result<()> {
+        let said = Self {
+            run: None,
+            ..self.clone()
+        };
         ensure!(
-            !self.made() || serde_json::to_vec(self)?.len() <= MADE_RECORD,
+            !self.made() || serde_json::to_vec(&said)?.len() <= MADE_RECORD,
             "{}: the worker says too much of itself",
             vendetta_protocol::rpc::hosts::PROVISIONED_HOST
         );
