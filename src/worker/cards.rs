@@ -23,8 +23,12 @@ use vendetta_secrets::{Who, coded};
 /// The other workers' requests are listed within this, or theirs are unanswered:
 /// a little over what the coordinator gives each of them.
 const LISTED_WITHIN: Duration = Duration::from_secs(3);
-/// How long another worker may take over a decision.
-const DECIDED_WITHIN: Duration = Duration::from_secs(70);
+/// A decision on another worker's request ends within this, all it waits on
+/// included: a messaging router that waits for it stops beating for 90 s at most.
+/// `VENDETTA_TEST_SECRET_DECIDE_MS` in a test.
+fn decided_within() -> Duration {
+    vendetta_protocol::deadline("SECRET_DECIDE", Duration::from_secs(60))
+}
 
 /// Why a terminal that came in over ssh has only this worker's own cards.
 const OVER_SSH: &str = "this terminal came in over ssh, so other workers' requests are neither shown nor decided in it: use the app, or a terminal on the machine whose agent asks";
@@ -75,23 +79,31 @@ pub fn requests(
             listed(&link, SECRET_REQUESTS, &args)
         })
     });
-    let unasked = match &asked {
-        Some(Err(_)) => "The coordinator did not answer",
-        _ => "Not linked to the coordinator now",
+    // Whether the coordinator itself did not answer, so no worker's link is known.
+    let unheard = matches!(asked, Some(Err(_)));
+    let unasked = if unheard {
+        "The coordinator did not answer"
+    } else {
+        "Not linked to the coordinator now"
     };
     let (answered, failed) = asked.and_then(Result::ok).unwrap_or_default();
     for (id, name) in others {
         if answered.iter().any(|(answered, ..)| *answered == id) {
             continue;
         }
-        let why = match failed.iter().find(|failed| failed.id == id) {
+        let (why, asked) = match failed.iter().find(|failed| failed.id == id) {
             // One that refuses `who`, such as a platform whose approvals are off
             // there, has none for it.
             Some(failed) if failed.why.contains("owner_only: ") => continue,
-            Some(failed) => plain(&failed.why),
-            None => unasked.into(),
+            Some(failed) => (plain(&failed.why), true),
+            None => (unasked.into(), unheard),
         };
-        own.unanswered.push(SilentWorker { id, name, why });
+        own.unanswered.push(SilentWorker {
+            id,
+            name,
+            why,
+            asked,
+        });
     }
     for (id, name, result) in answered {
         own.requests.extend(theirs(&id, &plain(&name), result));
@@ -155,8 +167,22 @@ pub(super) fn clean(value: &mut Value) {
 /// worker checked and no terminal that came in `over_ssh` is. What the owner
 /// typed crosses sealed to that worker, so neither the coordinator nor anything
 /// on the way reads it. Refused `worker_unreachable` or `secrets_unsealed`,
-/// nothing was sent; `worker_uncertain`, it may have been decided.
-pub fn decide(mut args: DecideArgs, who: &Who, over_ssh: impl FnOnce() -> bool) -> Result<Value> {
+/// nothing was sent; `worker_uncertain`, it may have been decided. Either way it
+/// ends by one deadline ([`decided_within`]).
+pub fn decide(args: DecideArgs, who: &Who, over_ssh: impl FnOnce() -> bool) -> Result<Value> {
+    let within = decided_within();
+    deadline::by(Instant::now() + within, || {
+        decide_there(args, who, over_ssh, within)
+    })
+}
+
+/// [`decide`], the worker taking the decision within `most`.
+fn decide_there(
+    mut args: DecideArgs,
+    who: &Who,
+    over_ssh: impl FnOnce() -> bool,
+    most: Duration,
+) -> Result<Value> {
     let (worker, request) = prompt_worker(&args.request).context("Not another worker's request")?;
     ensure!(
         *who != Who::Owner || !over_ssh(),
@@ -182,18 +208,16 @@ pub fn decide(mut args: DecideArgs, who: &Who, over_ssh: impl FnOnce() -> bool) 
     let mut lease = link
         .lease()
         .map_err(|error| anyhow!("worker_unreachable: {error:#}"))?;
-    let mut answer = lease
-        .call("fleet_call", asked, DECIDED_WITHIN)
-        .map_err(|error| {
-            let said = plain(&format!("{error:#}"));
-            if uncertain(&error) {
-                anyhow!("{WORKER_UNCERTAIN}: {said}; it may have been decided")
-            } else if said.starts_with(COORDINATOR_UNREACHABLE) {
-                anyhow!("worker_unreachable: {said}")
-            } else {
-                anyhow!(said)
-            }
-        })?;
+    let mut answer = lease.call("fleet_call", asked, most).map_err(|error| {
+        let said = plain(&format!("{error:#}"));
+        if uncertain(&error) {
+            anyhow!("{WORKER_UNCERTAIN}: {said}; it may have been decided")
+        } else if said.starts_with(COORDINATOR_UNREACHABLE) {
+            anyhow!("worker_unreachable: {said}")
+        } else {
+            anyhow!(said)
+        }
+    })?;
     clean(&mut answer);
     Ok(answer)
 }
