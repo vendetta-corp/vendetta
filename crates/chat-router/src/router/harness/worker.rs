@@ -235,7 +235,10 @@ pub fn open_with(
                     args["request"].is_null() || request["id"] == args["request"]
                 };
                 let requests: Vec<_> = harness.secret_requests.iter().filter(only).collect();
-                let silent = |id| json!({"id": id, "name": "studio", "why": "Did not answer"});
+                let silent = |id| {
+                    json!({"id": id, "name": "studio", "why": "Did not answer",
+                        "asked": !harness.secrets_unlinked})
+                };
                 let unanswered = harness.secrets_unanswered.iter().map(silent);
                 Ok(json!({"requests": requests, "unanswered": unanswered.collect::<Vec<_>>()}))
             }
