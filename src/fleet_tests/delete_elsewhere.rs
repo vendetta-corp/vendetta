@@ -85,14 +85,11 @@ fn an_old_kept_manager_is_deleted_on_another_worker_as_on_this_one() {
         crate::world::worker::Worker::start_in(instance, &path, Some(dir), &config, None).unwrap();
     let a = Worker(a, std::sync::OnceLock::new(), None);
     let b = Worker::start("b", "");
-    let a_id = a.join(&coordinator, "a");
+    a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    let made = {
-        let link = StandIn::of(&a, "a-again").link(&coordinator, refuse_all());
-        let invite = json!({"name": "lab", "provisioned_by": a_id});
-        let asked = link.call("coordinator_invite_for", invite).unwrap();
-        StandIn::join_with(&coordinator, asked["code"].as_str().unwrap(), "lab")
-    };
+    let maker = StandIn::join(&coordinator, "maker");
+    let link = maker.link(&coordinator, refuse_all());
+    let made = super::contained::made(&coordinator, &maker, &link, "lab");
     let made = made.link(&coordinator, refuse_all());
 
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
