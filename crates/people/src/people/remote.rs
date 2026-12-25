@@ -177,7 +177,7 @@ pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
 }
 
 /// Every key `args` names in `fields`, as a string or a list of them.
-pub(super) fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
+pub fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
     let mut keys = Vec::new();
     for field in fields {
         match &args[*field] {

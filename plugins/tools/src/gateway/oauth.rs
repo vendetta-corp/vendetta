@@ -33,8 +33,50 @@ const FAILED_FOR: Duration = Duration::from_secs(600);
 pub const LOGIN_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Why the owner's sign-in can't be used now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignIn {
+    /// None is kept, or it ran out and holds nothing to renew it with.
+    Missing,
+    /// The server, or its token endpoint, turned it down.
+    Refused,
+    /// Its vault or its token endpoint did not answer.
+    Failed,
+}
+
+/// The token endpoint turned a renewal down.
 #[derive(Debug)]
-pub struct SignIn;
+struct TurnedDown;
+
+impl std::fmt::Display for TurnedDown {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("it refused the renewal")
+    }
+}
+
+impl std::error::Error for TurnedDown {}
+
+/// Whether a token endpoint's answer that gave no token turns the renewal
+/// down, rather than telling of trouble of its own (5xx, too many requests,
+/// `temporarily_unavailable`) or saying nothing that can be read.
+fn turns_down(status: u16, body: &[u8]) -> bool {
+    if status >= 500 || status == 429 {
+        return false;
+    }
+    let error_status = (400..500).contains(&status);
+    if body.trim_ascii().is_empty() {
+        return error_status;
+    }
+    let Ok(answer) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let error = &answer["error"];
+    let its_own = matches!(
+        error.as_str(),
+        Some("temporarily_unavailable" | "server_error" | "slow_down")
+    );
+    // Some answer 200 with an `error`.
+    !its_own && (error_status || !error.is_null())
+}
 
 /// The item fields a sign-in is kept in.
 const ACCESS: &str = "access_token";
@@ -377,8 +419,8 @@ fn expires(expires_in: Option<Duration>) -> u64 {
 }
 
 /// One server's renewal: held while it runs, with the refresh token that
-/// last failed and until when it is not tried again.
-type Renewal = Arc<Mutex<Option<(String, Instant)>>>;
+/// last failed, until when it is not tried again, and why.
+type Renewal = Arc<Mutex<Option<(String, Instant, SignIn)>>>;
 
 /// The owner's sign-ins, by server name.
 pub struct Tokens {
@@ -435,7 +477,14 @@ impl Tokens {
     /// A token good for a while: the kept one, or one renewed now. `refused`
     /// is the token a server just turned down, which is not returned again.
     pub fn token(&self, name: &str, url: &str, refused: Option<&str>) -> Result<String, SignIn> {
-        let access = self.read(name, ACCESS).map_err(|_| SignIn)?;
+        let unread = |error: VaultError| {
+            eprintln!("vendetta-tools: {name}'s sign-in could not be read: {error}");
+            SignIn::Failed
+        };
+        let access = self.read(name, ACCESS).map_err(|error| match error {
+            VaultError::NotFound(_) => SignIn::Missing,
+            error => unread(error),
+        })?;
         let expiry = self
             .read(name, EXPIRES)
             .ok()
@@ -458,16 +507,22 @@ impl Tokens {
         {
             return Ok(now);
         }
-        let refresh = self
-            .read(name, REFRESH)
-            .ok()
-            .filter(|refresh| !refresh.is_empty())
-            .ok_or(SignIn)?;
-        if let Some((tried, until)) = failed.as_ref()
+        // Nothing to renew it with: the server refused it, or it ran out.
+        let ended = if refused.is_some() {
+            SignIn::Refused
+        } else {
+            SignIn::Missing
+        };
+        let refresh = match self.read(name, REFRESH) {
+            Ok(refresh) if !refresh.is_empty() => refresh,
+            Ok(_) | Err(VaultError::NotFound(_)) => return Err(ended),
+            Err(error) => return Err(unread(error)),
+        };
+        if let Some((tried, until, why)) = failed.as_ref()
             && *tried == refresh
             && Instant::now() < *until
         {
-            return Err(SignIn);
+            return Err(*why);
         }
         match self.renew(name, url, &refresh) {
             Ok(token) => {
@@ -476,8 +531,13 @@ impl Tokens {
             }
             Err(error) => {
                 eprintln!("vendetta-tools: {name}'s sign-in could not be renewed: {error:#}");
-                *failed = Some((refresh, Instant::now() + FAILED_FOR));
-                Err(SignIn)
+                let why = if error.is::<TurnedDown>() {
+                    SignIn::Refused
+                } else {
+                    SignIn::Failed
+                };
+                *failed = Some((refresh, Instant::now() + FAILED_FOR, why));
+                Err(why)
             }
         }
     }
@@ -492,11 +552,22 @@ impl Tokens {
         let resource = self.read(name, RESOURCE).unwrap_or_else(|_| url.to_owned());
         let endpoint = checked("token endpoint", &endpoint)?;
         let reach = Reach::kept(Class::named(&self.read(name, REACH).unwrap_or_default()));
+        // The answer's status, and whether it turns the renewal down.
+        let answered = std::cell::Cell::new(None);
         let response = client(&id, secret.as_deref(), &endpoint)?
             .exchange_refresh_token(&RefreshToken::new(refresh.to_owned()))
             .add_extra_param("resource", resource)
-            .request(&|request| send(&reach, request))
-            .map_err(|error| anyhow::anyhow!("{}", brief(&error)))?;
+            .request(&|request| {
+                let response = send(&reach, request)?;
+                let status = response.status().as_u16();
+                answered.set(Some((status, turns_down(status, response.body()))));
+                Ok::<_, SendError>(response)
+            })
+            .map_err(|error| match answered.get() {
+                Some((_, true)) => TurnedDown.into(),
+                Some((status, false)) => anyhow::anyhow!("{} ({status})", brief(&error)),
+                None => anyhow::anyhow!("{}", brief(&error)),
+            })?;
         let token = response.access_token().secret().clone();
         let mut fields = BTreeMap::new();
         fields.insert(ACCESS.to_owned(), token.clone());
@@ -865,6 +936,137 @@ mod tests {
         let state = again.state.clone();
         again.finish("c", &state, &tokens).unwrap();
         assert_eq!(tokens.token("shop", &base, None).unwrap(), "access-4");
+    }
+
+    /// Why a sign-in can't be used: none or run out, turned down, or no answer.
+    #[test]
+    fn a_sign_in_that_cannot_be_used_says_why() {
+        let answering = |status: u16, text: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let (mut line, mut length) = (String::new(), 0);
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                        if let Some(value) =
+                            line.to_ascii_lowercase().strip_prefix("content-length: ")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                        line.clear();
+                    }
+                    let mut body = vec![0u8; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let mut out = stream;
+                    let _ = write!(
+                        out,
+                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    );
+                }
+            });
+            base
+        };
+        let silent = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
+        };
+        let url = "http://127.0.0.1:1/mcp";
+        let kept = |endpoint: &str, refresh: &str| {
+            let vault = Arc::new(Fake::default());
+            for (field, value) in [
+                (ACCESS, "old"),
+                (REFRESH, refresh),
+                (EXPIRES, "1"),
+                (CLIENT, "c"),
+                (ENDPOINT, &format!("{endpoint}/token")),
+                (REACH, "loopback"),
+            ] {
+                vault.put(&format!("local://MCP/shop/{field}"), value);
+            }
+            Tokens::new(vault, "local://MCP")
+        };
+        let none = Tokens::new(Arc::new(Fake::default()), "local://MCP");
+        assert_eq!(none.token("shop", url, None), Err(SignIn::Missing));
+        let ran_out = kept(&silent, "");
+        assert_eq!(ran_out.token("shop", url, None), Err(SignIn::Missing));
+        assert_eq!(
+            ran_out.token("shop", url, Some("old")),
+            Err(SignIn::Refused)
+        );
+        // A vault that does not answer is not a missing sign-in.
+        let vault = Arc::new(Fake::default());
+        vault
+            .pending
+            .lock()
+            .unwrap()
+            .push("local://MCP/shop/access_token".into());
+        let unread = Tokens::new(vault, "local://MCP");
+        assert_eq!(unread.token("shop", url, None), Err(SignIn::Failed));
+        for (endpoint, why) in [
+            (
+                &answering(400, r#"{"error":"invalid_grant"}"#),
+                SignIn::Refused,
+            ),
+            (
+                &answering(401, r#"{"error":"invalid_client"}"#),
+                SignIn::Refused,
+            ),
+            (
+                &answering(400, r#"{"error":"invalid_request"}"#),
+                SignIn::Refused,
+            ),
+            (
+                &answering(400, r#"{"error":"invalid_refresh_token"}"#),
+                SignIn::Refused,
+            ),
+            (
+                &answering(401, r#"{"error":"invalid_token"}"#),
+                SignIn::Refused,
+            ),
+            (
+                &answering(403, r#"{"error":"access_denied"}"#),
+                SignIn::Refused,
+            ),
+            (
+                &answering(200, r#"{"error":"bad_refresh_token"}"#),
+                SignIn::Refused,
+            ),
+            (&answering(401, r#""#), SignIn::Refused),
+            (&answering(400, r#"{"message":"no"}"#), SignIn::Refused),
+            (
+                &answering(503, r#"{"error":"invalid_grant"}"#),
+                SignIn::Failed,
+            ),
+            (&answering(500, r#""#), SignIn::Failed),
+            (
+                &answering(429, r#"{"error":"rate_limited"}"#),
+                SignIn::Failed,
+            ),
+            (
+                &answering(400, r#"{"error":"temporarily_unavailable"}"#),
+                SignIn::Failed,
+            ),
+            (
+                &answering(400, r#"{"error":"server_error"}"#),
+                SignIn::Failed,
+            ),
+            (&answering(400, r#"{"error":"slow_down"}"#), SignIn::Failed),
+            (&answering(403, r#"<html>blocked</html>"#), SignIn::Failed),
+            (&answering(200, r#"{}"#), SignIn::Failed),
+            (&silent, SignIn::Failed),
+        ] {
+            let tokens = kept(endpoint, "refresh-0");
+            // The second time it is not tried again, and says the same.
+            for _ in 0..2 {
+                assert_eq!(
+                    tokens.token("shop", url, None),
+                    Err(why),
+                    "{endpoint} {why:?}"
+                );
+            }
+        }
     }
 
     #[test]

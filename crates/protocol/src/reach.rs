@@ -1,0 +1,641 @@
+//! Where each method of the control socket runs when what it names is another
+//! worker's or a sandbox's: one table of every method [`crate::schema`] lists.
+//! The worker's fleet route and its sandbox route forward by it, and refuse a
+//! call that names an agent they cannot reach. A method missing here fails
+//! `every_method_says_where_it_runs`, so a new one is never answered by the
+//! wrong worker unnoticed.
+
+/// Who may make a call of an agent another worker or a sandbox runs. The worker
+/// asked checks it: the one that runs the agent takes the call as its owner's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    /// Whoever may make it of this worker's own agents.
+    Anyone,
+    /// The owner, or this worker itself.
+    OwnerOrWorker,
+    Owner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// It runs where the agent or conversation it names does, which these
+    /// arguments name: a handle (`id`) or keys.
+    Agent(&'static [&'static str], Asker),
+    /// This worker answers for the whole fleet: it merges the workers'
+    /// listings, changes a record the coordinator shares, or asks the worker
+    /// concerned itself.
+    Fleet,
+    /// It runs on the worker an argument names (`at`), else on this one.
+    At,
+    /// It is this worker's alone, and why.
+    Here(&'static str),
+    /// It should reach further and does not yet: the issue that says so.
+    Gap(u32),
+}
+
+/// The arguments that name agents, in any method.
+pub const NAMES: &[&str] = &[
+    "id",
+    "conversation_key",
+    "process_key",
+    "key",
+    "agent",
+    "agents",
+    "manager",
+    "managers",
+    "members",
+    "previous",
+    "current",
+];
+
+/// The tracking issue of the calls that do not reach the whole fleet.
+const FLEET_GAPS: u32 = 949;
+
+use Asker::{Anyone, Owner, OwnerOrWorker};
+use Reach::{Agent, At, Fleet, Gap, Here};
+
+const ID: &[&str] = &["id"];
+const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
+
+/// Every method, by where it runs.
+const TABLE: &[(Reach, &[&str])] = &[
+    (
+        Agent(ID, Anyone),
+        &[
+            "agent_place",
+            "answer_agent_question",
+            "close_agent",
+            "close_idle_agent",
+            "idle_agent_status",
+            "interrupt_agent",
+            "kill_agent",
+            "prepare_agent_messages",
+            "read_agent",
+            "read_agent_approval",
+            "read_agent_dialog",
+            "read_agent_history",
+            "read_agent_messages",
+            "read_agent_progress",
+            "read_agent_question",
+            "read_agent_todos",
+            "restart_agent",
+            "send_image",
+            "send_message",
+            "wait_for_agent",
+        ],
+    ),
+    (
+        Agent(ID_OR_CONVERSATION, Anyone),
+        &["agent_commands", "agent_info", "rename_agent"],
+    ),
+    (
+        Agent(ID, Owner),
+        &[
+            "answer_agent_approval",
+            "answer_agent_dialog",
+            "read_agent_file",
+            "read_agent_file_image",
+            "read_agent_page",
+            "screen",
+            "stage_agent_file",
+        ],
+    ),
+    (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
+    (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
+    // The reconciler resumes the declared agents it placed elsewhere.
+    (Agent(ID, OwnerOrWorker), &["resume_agent"]),
+    (
+        Agent(&["agents"], Owner),
+        &["ephemeral_agents", "keep_agents"],
+    ),
+    (Agent(&["agent"], Anyone), &["deliver_first"]),
+    (Agent(&["process_key"], Anyone), &["process_gone"]),
+    (
+        Agent(&["previous", "current"], Anyone),
+        &["process_replaced"],
+    ),
+    (
+        Agent(&["conversation_key", "process_key"], Anyone),
+        &["conversation_unsaved"],
+    ),
+    // Listings merged across the workers.
+    (
+        Fleet,
+        &[
+            "agent_notes",
+            "alerts",
+            "fleet_resources",
+            "launch_options",
+            "list_agents",
+            "list_history",
+            "list_projects",
+            "list_sandboxes",
+            "list_workers",
+            "live",
+            "notifications",
+            "overview",
+            "resources_snapshot",
+        ],
+    ),
+    // Records the coordinator keeps for every worker.
+    (
+        Fleet,
+        &[
+            "acknowledge_members",
+            "agent_order",
+            "assign_agents",
+            "create_schedule",
+            "delete_schedule",
+            "disable_schedule",
+            "enable_schedule",
+            "list_order",
+            "list_schedules",
+            "mute_agents",
+            "pins",
+            "project_colors",
+            "project_set",
+            "release_agents",
+            "schedule_snapshot",
+            "set_agent_order",
+            "set_managers",
+            "set_pin",
+            "set_team_choice",
+            "set_team_updates",
+            "team",
+            "teams",
+            "update_schedule",
+        ],
+    ),
+    // The coordinator's own, asked over the link.
+    (
+        Fleet,
+        &[
+            "coordinator_invite",
+            "coordinator_remove",
+            "coordinator_status",
+            "credential_approve",
+            "credential_forget",
+            "credential_list",
+            "credential_sync",
+            "list_releases",
+            "plugin_install_confirm",
+            "plugin_install_retry",
+            "plugin_installs",
+            "rollout_start",
+            "rollout_status",
+            "worker_set_icon",
+        ],
+    ),
+    // Each asks the worker concerned itself.
+    (
+        Fleet,
+        &[
+            "create_agent",
+            "delete_agent",
+            "master_feed",
+            "plugin_prompt",
+            "read_final",
+            "run_schedule",
+            "start_master",
+            "trigger_schedule",
+        ],
+    ),
+    (
+        At,
+        &[
+            "host_create",
+            "host_destroy",
+            "host_list",
+            "host_options",
+            "host_start",
+            "host_stop",
+            "host_update",
+            "jobs",
+            "service_call",
+        ],
+    ),
+    (
+        Gap(FLEET_GAPS),
+        &[
+            "add_person_note",
+            "adopt_declared",
+            "agent_instructions",
+            "approve_project_item",
+            "cancel_alert",
+            "cancel_prompt",
+            "chat_people",
+            "delete_history",
+            "delete_selection",
+            "person_notes",
+            "plan_history_deletion",
+            "plan_selection",
+            "project_files",
+            "prompts",
+            "sandbox_fetch",
+            "sandbox_project_create",
+            "sandbox_project_finish",
+            "sandbox_project_remove",
+            "sandbox_project_remove_plan",
+            "sandbox_projects",
+            "sandbox_recreate",
+            "sandbox_runtimes",
+            "sandbox_start",
+            "sandbox_stats",
+            "sandbox_stop",
+            "sandbox_update",
+            "sandboxes_update_all",
+            "schedule_history",
+            "secret_decide",
+            "secret_requests",
+            "start_declared",
+            "trust_project",
+        ],
+    ),
+    (
+        Here("it acts on this machine's own terminals and windows"),
+        &[
+            "agent_in_window",
+            "agent_location",
+            "canvas_color",
+            "chooser_focus_master",
+            "chooser_shown",
+            "confirm_master_start",
+            "focus_agent",
+            "focus_sandbox_agent",
+            "focus_window",
+            "list_tmux_sessions",
+            "master_location",
+            "open_project",
+            "previous_agent",
+            "window_viewports",
+        ],
+    ),
+    (
+        Here("an agent asks it about itself, on its own worker"),
+        &[
+            "agent_key",
+            "agent_plan",
+            "alert",
+            "caller_identity",
+            "live_end",
+            "live_set",
+            "notify_reply",
+            "secret_ask",
+            "secret_caller",
+            "secret_confirm",
+            "secret_fill",
+            "secret_request",
+            "secret_reveal",
+            "secret_run",
+            "secret_save",
+            "secret_save_check",
+            "secret_search",
+            "set_agent_plan",
+        ],
+    ),
+    (
+        Here("the scheduler asks it of the worker it runs beside"),
+        &["quiet_schedule", "record_prompt"],
+    ),
+    (
+        Here("a plugin tells or asks the worker that runs it"),
+        &[
+            "actions",
+            "activity",
+            "agent_note",
+            "annotate_agents",
+            "app_address",
+            "bind_session_profile",
+            "command_feed_take",
+            "command_mode",
+            "deletions_list",
+            "deletions_recover_prepared",
+            "deletions_transition",
+            "deliver_notifications",
+            "dictation_state",
+            "expose_public",
+            "expose_report",
+            "expose_sync",
+            "expose_targets",
+            "git_report",
+            "git_targets",
+            "harness_call",
+            "hold_alerts",
+            "lease_fence",
+            "notification_delivered",
+            "picture_read",
+            "picture_report",
+            "picture_targets",
+            "plugin_secret_read",
+            "plugin_secret_references",
+            "plugin_secret_save",
+            "plugin_secret_update",
+            "provider_inherits",
+            "provider_targets",
+            "proxy_report",
+            "proxy_sync",
+            "proxy_target",
+            "proxy_targets",
+            "public_address",
+            "raise_event",
+            "report_dictation",
+            "report_health",
+            "report_shown",
+            "secret_config",
+            "secret_confirmed",
+            "service_reply",
+            "service_take",
+            "services",
+            "set_actions",
+            "set_command_mode",
+            "set_harness",
+            "set_providers",
+            "set_services",
+            "share_items_report",
+            "subscribe",
+            "tailnet",
+            "test_notification",
+            "tools_caller",
+            "tools_report",
+            "tools_status",
+            "tools_targets",
+            "ui_remove_page",
+            "ui_reply",
+            "ui_set_contributions",
+            "ui_set_page",
+            "ui_take",
+        ],
+    ),
+    (
+        Here("each worker's plugins show and run their own"),
+        &[
+            "plugin_call",
+            "ui_call",
+            "ui_contributions",
+            "ui_page",
+            "ui_page_keys",
+        ],
+    ),
+    (
+        Here("a sandbox's host or the coordinator asks it over its link"),
+        &[
+            "agent_known",
+            "claude_push",
+            "claude_sync",
+            "delete_bound_chats",
+            "host_calls",
+            "host_reply",
+            "host_take",
+            "remote_service_call",
+            "schedule_remove",
+            "schedule_sync",
+            "schedule_upsert",
+            "set_declared",
+            "team_update",
+        ],
+    ),
+    // docs/dev/coordinator.md, "Behavior to preserve".
+    (
+        Here("people and shares stay on the admin's worker"),
+        &[
+            "leave_share",
+            "people",
+            "people_add",
+            "people_connect",
+            "people_master",
+            "people_overview",
+            "people_remove",
+            "people_remove_plan",
+            "people_rename",
+            "people_update",
+            "share",
+            "shares",
+            "sharing_search",
+            "sharing_set",
+            "sharing_sources",
+            "unshare",
+        ],
+    ),
+    (
+        Here("it is this worker's own library, login, policy, or state"),
+        &[
+            "auto_delete_plan",
+            "check_links",
+            "check_project_file",
+            "claude_login",
+            "config_reload",
+            "git_login",
+            "harness_logo",
+            "harnesses",
+            "hello",
+            "mcp_add",
+            "mcp_import",
+            "mcp_list",
+            "mcp_login_begin",
+            "mcp_login_finish",
+            "mcp_remove",
+            "owner_agents",
+            "owner_agents_confirm",
+            "preview_schedule",
+            "scheduler_status",
+            "secret_audit",
+            "secret_grants",
+            "secret_policy",
+            "secret_policy_confirm",
+            "secret_policy_set",
+            "secret_revoke",
+            "secret_status",
+            "skill_import",
+            "skill_install",
+            "skill_list",
+            "skill_remove",
+            "skill_review",
+            "skill_update",
+            "skip_set",
+            "start_scheduler",
+            "stop_scheduler",
+            "tools_harness_import",
+            "worker_memory",
+            "worker_status",
+            "workflow_effective",
+            "workflow_install",
+            "workflow_remove",
+            "workflow_review",
+            "workflow_set",
+            "workflow_update",
+            "workflows",
+        ],
+    ),
+];
+
+/// Where `method` runs; `None` for no method of the control socket.
+pub fn reach(method: &str) -> Option<Reach> {
+    TABLE
+        .iter()
+        .find(|(_, methods)| methods.contains(&method))
+        .map(|(reach, _)| *reach)
+}
+
+/// Every method of an agent's, with the arguments that name it and who may
+/// make it of another worker's.
+pub fn of_agents() -> impl Iterator<Item = (&'static str, &'static [&'static str], Asker)> {
+    TABLE.iter().flat_map(|(reach, methods)| {
+        let named = match reach {
+            Agent(names, asker) => Some((*names, *asker)),
+            _ => None,
+        };
+        methods
+            .iter()
+            .filter_map(move |method| named.map(|(names, asker)| (*method, names, asker)))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::typed_methods;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_method_says_where_it_runs() {
+        let mut placed = BTreeSet::new();
+        for method in TABLE.iter().flat_map(|(_, methods)| methods.iter()) {
+            assert!(placed.insert(*method), "{method} is placed twice");
+        }
+        let methods: BTreeSet<&str> = crate::schema::methods().into_iter().collect();
+        let missing: Vec<_> = methods.difference(&placed).collect();
+        assert!(
+            missing.is_empty(),
+            "say in TABLE where these run when what they name is another worker's or a sandbox's: {missing:?}"
+        );
+        let stale: Vec<_> = placed.difference(&methods).collect();
+        assert!(stale.is_empty(), "no method of the socket: {stale:?}");
+    }
+
+    /// The arguments `method` takes, of its schema.
+    fn arguments(method: &str) -> BTreeSet<String> {
+        let (_, describe) = typed_methods()
+            .into_iter()
+            .find(|(typed, _)| *typed == method)
+            .unwrap();
+        let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
+        let (arguments, _) = describe(&mut generator);
+        // Arguments two methods share are behind a reference.
+        let shared = arguments["$ref"]
+            .as_str()
+            .and_then(|to| generator.definitions().get(to.rsplit('/').next()?));
+        shared.unwrap_or(&arguments)["properties"]
+            .as_object()
+            .map(|taken| taken.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn an_agents_method_takes_the_arguments_that_name_it() {
+        for (method, names, _) in of_agents() {
+            let taken = arguments(method);
+            for name in names {
+                assert!(NAMES.contains(name), "{method}: {name} is not in NAMES");
+                assert!(taken.contains(*name), "{method} takes no {name}: {taken:?}");
+            }
+        }
+    }
+
+    /// The methods that take an argument agents are named by and are not in an
+    /// [`Agent`] row, each looked at: nothing else sends such a call to the
+    /// agent's worker.
+    const REVIEWED: &[&[&str]] = &[
+        // An agent's, and this worker's alone or a gap, as its row says.
+        &[
+            "add_person_note",
+            "adopt_declared",
+            "agent_instructions",
+            "agent_known",
+            "agent_note",
+            "alert",
+            "bind_session_profile",
+            "chat_people",
+            "confirm_master_start",
+            "focus_agent",
+            "focus_sandbox_agent",
+            "live_end",
+            "live_set",
+            "person_notes",
+            "picture_read",
+            "plan_history_deletion",
+            "prompts",
+            "quiet_schedule",
+            "record_prompt",
+            "report_shown",
+            "team_update",
+        ],
+        // An agent's, which its handler sends on or the coordinator records.
+        &[
+            "acknowledge_members",
+            "assign_agents",
+            "create_agent",
+            "delete_agent",
+            "list_history",
+            "mute_agents",
+            "plugin_prompt",
+            "release_agents",
+            "set_agent_order",
+            "set_managers",
+            "set_pin",
+            "set_team_choice",
+            "set_team_updates",
+            "team",
+        ],
+        // The argument names something else, such as a schedule or a share.
+        &[
+            "approve_project_item",
+            "cancel_alert",
+            "coordinator_remove",
+            "create_schedule",
+            "delete_schedule",
+            "deletions_recover_prepared",
+            "deletions_transition",
+            "disable_schedule",
+            "enable_schedule",
+            "harness_logo",
+            "leave_share",
+            "notification_delivered",
+            "plugin_install_confirm",
+            "plugin_install_retry",
+            "project_set",
+            "run_schedule",
+            "schedule_history",
+            "schedule_remove",
+            "start_declared",
+            "trigger_schedule",
+            "trust_project",
+            "unshare",
+            "update_schedule",
+            "worker_set_icon",
+            "workflow_set",
+        ],
+    ];
+
+    #[test]
+    fn a_method_that_may_name_an_agent_is_an_agents_or_reviewed() {
+        let reviewed: BTreeSet<&str> = REVIEWED.iter().copied().flatten().copied().collect();
+        let may_name: BTreeSet<&str> = TABLE
+            .iter()
+            .filter(|(reach, _)| !matches!(reach, Agent(..)))
+            .flat_map(|(_, methods)| methods.iter().copied())
+            .filter(|method| {
+                arguments(method)
+                    .iter()
+                    .any(|name| NAMES.contains(&name.as_str()))
+            })
+            .collect();
+        let missed: Vec<_> = may_name.difference(&reviewed).collect();
+        assert!(
+            missed.is_empty(),
+            "these may name another worker's agent, which only an Agent row sends there; \
+             give them one, or add them to REVIEWED: {missed:?}"
+        );
+        let stale: Vec<_> = reviewed.difference(&may_name).collect();
+        assert!(stale.is_empty(), "no longer to review: {stale:?}");
+    }
+}

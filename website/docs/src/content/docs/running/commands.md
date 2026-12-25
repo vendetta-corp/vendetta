@@ -3187,7 +3187,7 @@ Options:
 
 ### `vendetta mcp list`
 
-The library's servers
+The library's servers: each one's URL, state and who gets it
 
 ```text
 vendetta mcp list [OPTIONS]

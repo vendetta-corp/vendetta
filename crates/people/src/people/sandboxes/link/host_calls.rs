@@ -7,7 +7,10 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use vendetta_protocol::{
@@ -130,14 +133,53 @@ pub(super) fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
         });
 }
 
+/// The calls of a sandbox's this host answers now, each with what ends it.
+#[derive(Default)]
+pub(super) struct Serving(Mutex<Vec<(u64, Arc<AtomicBool>)>>);
+
+/// One of [`Serving`], until it is answered.
+pub(super) struct Served<'a> {
+    serving: &'a Serving,
+    pub(super) ended: Arc<AtomicBool>,
+}
+
+impl Serving {
+    pub(super) fn begin(&self, call: u64) -> Served<'_> {
+        let ended = Arc::new(AtomicBool::new(false));
+        self.0.lock().unwrap().push((call, ended.clone()));
+        Served {
+            serving: self,
+            ended,
+        }
+    }
+
+    /// The sandbox's caller of `call` went.
+    pub(super) fn end(&self, call: u64) {
+        for (serving, ended) in &*self.0.lock().unwrap() {
+            if *serving == call {
+                ended.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+impl Drop for Served<'_> {
+    fn drop(&mut self) {
+        let mut serving = self.serving.0.lock().unwrap();
+        serving.retain(|(_, ended)| !Arc::ptr_eq(ended, &self.ended));
+    }
+}
+
 /// Takes one of a sandbox's plugin commands, asks the host's plugin, and answers.
 pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
+    // Before it is taken: its end may be told at once after.
+    let served = link.serving.begin(call);
     let Ok(payload) = link.call("host_take", json!({"call": call}), Duration::from_secs(10)) else {
         return;
     };
     let result = (|| -> Result<Value> {
         if secrets::is_secret(&payload) {
-            return secrets::serve(&link.sandbox.name, &payload, &AtomicBool::new(false));
+            return secrets::serve(&link.sandbox.name, &payload, &served.ended);
         }
         if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
             return answer;
@@ -151,6 +193,9 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
         });
         vendetta_plugins::ui::wait(inner, &answer, COMMAND_TIME)
     })();
+    if served.ended.load(Ordering::Acquire) {
+        return;
+    }
     let reply = match result {
         Ok(result) => json!({"call": call, "result": result}),
         Err(error) => json!({"call": call, "error": format!("{error:#}")}),
