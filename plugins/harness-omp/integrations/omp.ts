@@ -1,5 +1,5 @@
 // Vendetta observer and private native input bridge. Journals contain metadata only.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { type FSWatcher, mkdirSync, readFileSync, renameSync, watch, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
@@ -950,6 +950,34 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   let moved: (ModelMoved & { login_expired: boolean; at_ms: number }) | undefined;
   let moveChecked = false;
   let historyLast = "";
+  // The model and effort the session last ran with, and when either last changed:
+  // omp tells extensions of neither, but writes both to its session file.
+  let choice = "";
+  let choiceMs: number | undefined;
+  let choiceWatch: { path: string; watcher: FSWatcher } | undefined;
+  function readChoice(): string {
+    try { return `${context?.model?.provider}/${context?.model?.id} ${pi.getThinkingLevel?.() ?? ""}`; } catch { return choice; }
+  }
+  /** Looks at each write of the session file, in memory alone; again after omp replaced it. */
+  function watchChoice() {
+    if (choiceWatch?.path === sessionFile) return;
+    choiceWatch?.watcher.close();
+    choiceWatch = undefined;
+    if (!sessionFile) return;
+    try {
+      const watcher = watch(sessionFile, (event) => {
+        if (event === "rename") { watcher.close(); if (choiceWatch?.watcher === watcher) { choiceWatch = undefined; watchChoice(); } }
+        const now = readChoice();
+        if (now === choice || !session) return;
+        choice = now;
+        choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
+        publish();
+      });
+      watcher.on("error", () => { watcher.close(); if (choiceWatch?.watcher === watcher) choiceWatch = undefined; });
+      watcher.unref?.();
+      choiceWatch = { path: sessionFile, watcher };
+    } catch { /* Not written yet: looked for again at the next turn. */ }
+  }
   const questions = new Set<string>();
   const approvals = new Set<string>();
   // The root session's calls' inputs, by call, while they may ask; its approvals
@@ -1446,6 +1474,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       ...(turn ? { turn } : {}),
       ...(work.length ? { background: work } : {}),
       ...(moved ? { model_moved: moved } : {}),
+      ...(choiceMs ? { choice_ms: choiceMs } : {}),
       ...(state === "limited" && resets ? { limit_resets_ms: resets } : {}),
       // omp reads its stored login again for each request: signing in again
       // needs no new process, so the login never reads renewed.
@@ -1511,6 +1540,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     refused = false;
     resets = undefined;
     detail = active ? "Working" : "Ready for a prompt";
+    choice = readChoice();
+    watchChoice();
     questions.clear(); approvals.clear(); publish();
     registerAsk();
     startBridge();
@@ -1650,6 +1681,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       return;
     }
     invalidate();
+    watchChoice();
     imageReserved = false;
     active = false;
     questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined;
@@ -1745,6 +1777,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     invalidate();
     bridge?.close(); bridge = undefined;
+    choiceWatch?.watcher.close(); choiceWatch = undefined;
     context = undefined;
     active = false; phase = "stopped"; detail = "Session ended";
     questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined; review = undefined;

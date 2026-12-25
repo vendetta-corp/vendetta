@@ -52,6 +52,8 @@ The owner's rules: change them only when asked; add new ones here.
   question open. omp cannot restart itself.
 - Model and effort change natively (`ctx.models.resolve`, `setModel`, `setThinkingLevel`),
   even mid-turn and outside tmux; refused while a question or approval is open.
+- omp tells extensions of no model or effort change, but writes each to its session file: a watch
+  on that file compares the two in memory and moves `choice_ms`. A session with no file yet has none.
 - Titles: in tmux the pane title stands. Outside, the worker asks the harness for the title of
   the transcript omp holds open (`<time>_<id>.jsonl`), else of the conversation by its id (omp
   also holds a lock named for it open), at most every 5 s: omp rewrites an empty title slot in

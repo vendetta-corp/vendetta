@@ -6,7 +6,9 @@ installed, and a synthetic loopback model. Launched by Vendetta on opus at high
 effort, the idle agent moves to sonnet at low: its agent_info shows the new pair
 before any response, and the launch a restore repeats names them instead. While a
 turn runs, a change waits for the turn and never interrupts it; then it shows.
-A level Claude does not take is refused before anything is sent.
+A level Claude does not take is refused before anything is sent. choice_ms, which the
+apps read agent_info on, moves for a switch made in the chat, in the terminal or held
+behind a turn, once agent_info has it.
 Once a reply warmed the prompt cache, Claude asks in its terminal before a model
 switch; the one the owner picked through Vendetta goes through without that
 dialog. A dialog the Mod cannot settle (here a settings hook that asks before
@@ -242,6 +244,14 @@ def main():
             name, effort = shown()
             return (name or '').split(' ')[0], effort
 
+        def told():
+            return next(a for a in call('list_agents')['agents'] if a['id'] == found['id']).get('choice_ms')
+
+        def tells(since, expected, how):
+            # The apps read agent_info once when choice_ms moves: that one read has the new pair.
+            wait(lambda: told() != since, lambda: f'{how}: choice_ms never moved from {since}: {shown()}\n{screen()}', timeout=30)
+            assert pair() == expected, f'{how}: told before agent_info knew: {shown()}\n{screen()}'
+
         def launches():
             # What a resume repeats, and what it started with where none is kept.
             return [saved.get('own') or saved['command'] for saved in
@@ -255,6 +265,15 @@ def main():
         assert any('--model=sonnet' in c and '--effort=low' in c and '--model=opus' not in c
                    and '--effort=high' not in c for c in commands), commands
         print('PASS an idle agent moves to another model and effort, shown at once and kept for restores')
+
+        since = told()
+        assert call('send_message', {'id': found['id'], 'text': '/effort medium'}).get('submitted') is True
+        tells(since, ('Sonnet', 'medium'), '/effort in the chat')
+        since = told()
+        tmux('send-keys', '-t', receipt['target'], '-l', '/effort low')
+        tmux('send-keys', '-t', receipt['target'], 'Enter')
+        tells(since, ('Sonnet', 'low'), '/effort in the terminal')
+        print('PASS choice_ms moves once agent_info has a switch made in the chat or the terminal')
 
         # Slower than the worker waits: saved once Claude runs on it, never when it was refused.
         # A second one sent meanwhile and refused leaves the first's.
@@ -297,13 +316,15 @@ def main():
         sent = call('send_message', {'id': found['id'], 'text': HELD})
         assert sent.get('submitted') is True, sent
         running = wait(lambda: agent('running'), f'The turn did not start:\n{screen()}', timeout=30)
+        since = told()
         changed = call('set_agent_choice', {'id': running['id'], 'effort': 'max'})
         assert changed['changed'] is True and changed['queued'] is True, changed
         assert agent('running') is not None, f'The change interrupted the turn:\n{screen()}'
         assert shown()[1] == 'low', shown()
+        assert told() == since, 'choice_ms moved before the held change applied'
         release.set()
         wait(lambda: REPLY in screen(), f'The turn did not finish:\n{screen()}', timeout=60)
-        wait(lambda: shown()[1] == 'max', lambda: f'The queued effort never applied: {shown()}\n{screen()}', timeout=30)
+        tells(since, ('Sonnet', 'max'), 'a change held behind a turn')
         print('PASS a change sent mid-turn waits for the turn, then shows')
 
         # The reply warmed the cache: Claude would ask before re-reading it.

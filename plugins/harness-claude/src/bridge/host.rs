@@ -2,8 +2,8 @@
 
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, Held, Identity, MAX_OUTPUT_CHARS, Operation, Pending, Poll,
-    Queued, Settle, Settlement, Snapshot,
+    Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
+    Pending, Poll, Queued, Settle, Settlement, Snapshot, SwitchLines, Switching,
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
@@ -58,6 +58,12 @@ pub(super) struct Host {
     pub(super) policy_wait: Option<Instant>,
     /// The Mod's poll waiting for a command: while it is open, the Mod is there.
     pub(super) held: Option<Held>,
+    /// The model and effort Claude's header last named.
+    pub(super) header: Option<HeaderEffort>,
+    pub(super) switching: Option<Switching>,
+    pub(super) switches: SwitchLines,
+    /// When either last changed, as the record tells it.
+    pub(super) choice_ms: Option<i64>,
 }
 
 impl Host {
@@ -244,6 +250,48 @@ impl Host {
         servers.sort();
         servers
     }
+    /// Notes a model or effort the header newly names.
+    fn note_header(&mut self) {
+        let Some(now) = self.snapshot.as_ref().and_then(|s| s.effort.clone()) else {
+            return;
+        };
+        if self.header.as_ref() == Some(&now) {
+            return;
+        }
+        let was = self.header.replace(now.clone());
+        self.switching = match (was, self.switching.take()) {
+            (Some(was), Some(switching)) => Some(switching.then(was, now)),
+            (Some(was), None) => Some(Switching::new(was, now)),
+            // The first a helper reads is no change. One an earlier helper of the
+            // session did not live to tell has its line since that one last did.
+            (None, _) => {
+                let session = &self.identity.session_id;
+                let earlier = self.observed.as_ref().filter(|was| was.session == *session);
+                self.switches = SwitchLines::since(earlier.map_or_else(
+                    || chrono::Utc::now().timestamp_millis(),
+                    |was| was.choice_ms.map_or(was.heard, |told| told + 1),
+                ));
+                earlier.map(|_| Switching::handed_over(now))
+            }
+        };
+    }
+    /// Tells of a noted change once `agent_info` answers with it, else after
+    /// [`super::SWITCH_WAIT`] and again if its line comes later.
+    pub(super) fn settle_switch(&mut self) -> Result<()> {
+        let Some(switching) = &mut self.switching else {
+            return Ok(());
+        };
+        let (tell, over) = switching.look(&mut self.switches, &self.identity.session_id);
+        if over {
+            self.switching = None;
+        }
+        if tell {
+            let now = chrono::Utc::now().timestamp_millis();
+            self.choice_ms = Some(self.choice_ms.map_or(now, |was| now.max(was + 1)));
+            self.persist()?;
+        }
+        Ok(())
+    }
     pub(super) fn persist(&mut self) -> Result<()> {
         self.write(false)
     }
@@ -402,6 +450,7 @@ impl Host {
             background_since_ms: None,
             policy_wait: waiting,
             permission_mode,
+            choice_ms: self.choice_ms,
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
@@ -495,6 +544,8 @@ impl Host {
                 approval_ms,
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
+                choice_ms: record.hook.choice_ms,
+                heard: record.hook.heartbeat_ms,
                 at: updated_ms,
             });
         }
@@ -548,10 +599,13 @@ impl Host {
                     self.invalidate();
                     self.settled = None;
                     self.commands = None;
+                    self.header = None;
+                    self.switching = None;
                     self.identity.session_id = snapshot.session_id.clone();
                 }
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
+                self.note_header();
                 self.healthy = Some(Instant::now());
                 self.judge_servers(Instant::now());
                 self.persist()?;
