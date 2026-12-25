@@ -219,12 +219,11 @@ mod tests {
         use std::{io::BufReader, os::unix::net::UnixListener};
         use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
 
-        let dir = std::env::temp_dir().join(format!(
-            "vendetta-dashboard-test-{}",
-            vendetta_protocol_rt::process::uuid().unwrap()
-        ));
+        // Short, as macOS's own temporary folder leaves a socket's path little room.
+        let id = vendetta_protocol_rt::process::uuid().unwrap();
+        let dir = std::env::temp_dir().join(format!("vd-{}", &id[..13]));
         std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("control.sock");
+        let sock = dir.join("s");
         let listener = UnixListener::bind(&sock).unwrap();
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();

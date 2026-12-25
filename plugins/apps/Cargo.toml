@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-apps"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Apps: pages with a manifest and agent notes, from the marketplace's sources, in use by chats"
 license = "AGPL-3.0-only"

@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-resources"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The Vendetta apps' Resources page: CPU, memory, disks, agents, and sandboxes of every worker host"
 license = "AGPL-3.0-only"

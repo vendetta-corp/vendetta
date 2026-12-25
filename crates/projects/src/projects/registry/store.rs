@@ -279,6 +279,13 @@ pub fn contained() -> bool {
             .is_ok_and(|saved| saved.made.contains(&saved.me))
 }
 
+/// The workers that are [`contained`], by name.
+pub fn made() -> Vec<String> {
+    read(&vendetta_protocol_rt::state_directory())
+        .map(|saved| saved.made)
+        .unwrap_or_default()
+}
+
 /// Sends project `id`'s bindings to the coordinator, and keeps them as sent.
 pub(crate) fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
     let request = vendetta_protocol::rpc::coordinator::ProjectsBindings {

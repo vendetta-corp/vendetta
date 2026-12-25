@@ -198,30 +198,36 @@ fn an_agent_reads_only_the_launches_among_another_workers_jobs() {
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");
     let other = StandIn::join(&coordinator, "other");
-    let kinds = [
-        "people_add",
-        "host_create",
-        "project_create",
-        "project_clone",
-        "host_destroy",
+    let jobs = [
+        ("people_add", Some("ana")),
+        ("host_create", None),
+        ("project_create", None),
+        ("project_create", Some("ana")),
+        ("project_clone", None),
+        ("host_destroy", None),
     ];
+    let all = jobs.map(|(kind, person)| (kind.to_owned(), person.map(str::to_owned)));
     let _linked = other.link(
         &coordinator,
         Arc::new(move |method, _| match method {
-            "jobs" => Ok(json!({"jobs": kinds.map(|kind| json!({"id": kind, "kind": kind}))})),
+            "jobs" => {
+                let listed = jobs.map(|(kind, person)| json!({"kind": kind, "person": person}));
+                Ok(json!({ "jobs": listed }))
+            }
             _ => bail!("The stand-in serves no {method}"),
         }),
     );
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
-    let read = |jobs: Value| -> Vec<String> {
+    let read = |jobs: Value| -> Vec<(String, Option<String>)> {
         let jobs = jobs["jobs"].as_array().unwrap().iter();
-        jobs.map(|job| job["id"].as_str().unwrap().to_owned())
+        jobs.map(|job| serde_json::from_value(json!([job["kind"], job["person"]])).unwrap())
             .collect()
     };
     let at = json!({"at": "other"});
-    assert_eq!(read(a.owner("jobs", at.clone())), kinds);
-    let followed = a.0.as_agent(&caller, "jobs", at).unwrap();
-    assert_eq!(read(followed), ["host_create", "project_clone"]);
+    assert_eq!(read(a.owner("jobs", at.clone())), all);
+    let followed = read(a.0.as_agent(&caller, "jobs", at).unwrap());
+    let launched = ["host_create", "project_create", "project_clone"];
+    assert_eq!(followed, launched.map(|kind| (kind.to_owned(), None)));
 }
 
 /// One worker refuses, one does it, and the link of the third ends before its
@@ -442,6 +448,46 @@ fn a_call_naming_agents_of_several_workers_runs_on_each() {
         || "A shows both kept".into(),
         || (kept(&a, None)?.1 && kept(&a, Some(&b_id))?.1).then_some(()),
     );
+}
+
+/// A handle names an agent on the connection that listed it: another, which
+/// lists the same agent, refuses it and knows it by its own.
+#[test]
+fn a_handle_from_another_connection_is_refused() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let project = b.0.dir.join("theirs");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let _agent = b.0.start_agent(&project, "theirs");
+    let handle = |listing: Value| {
+        listing["agents"]
+            .as_array()?
+            .iter()
+            .find(|agent| agent["worker"]["id"] == *b_id && agent["session_id"] != "")
+            .map(|agent| agent["id"].clone())
+    };
+    let first = wait(
+        || "A lists B's agent".into(),
+        || handle(a.call("list_agents", json!({}))),
+    );
+    let other = a.0.subscribed(&[vendetta_protocol::Topic::Alerts]);
+    let second = wait(
+        || "another connection lists it".into(),
+        || handle(other.call("list_agents", json!({})).unwrap()),
+    );
+    assert_ne!(first, second);
+    let send = |id: &Value| {
+        let message = json!({"id": id, "text": "hello"});
+        other.call("send_message", message).unwrap()
+    };
+    let refused = send(&first);
+    assert_eq!(refused["submitted"], false, "{refused}");
+    assert_eq!(refused["rejected"], true, "{refused}");
+    assert_eq!(refused["reason"], "unavailable", "{refused}");
+    let sent = send(&second);
+    assert_eq!(sent["submitted"], true, "{sent}");
 }
 
 /// Each kind of call the coordinator passes on to worker `id`, named `name` and

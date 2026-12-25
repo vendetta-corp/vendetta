@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-kit"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Client logic shared by the Vendetta web and iOS apps"
 license = "AGPL-3.0-only"
