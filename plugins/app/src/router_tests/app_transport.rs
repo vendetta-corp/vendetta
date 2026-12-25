@@ -441,6 +441,70 @@ fn each_open_approvals_card_comes_back_after_the_app_restarts_and_is_answered_th
     assert!(shown[0]["approval"].get("decision").is_none());
 }
 
+/// On a worker's own app, a question and an approval of another worker's agent
+/// are answered in its chat, naming that agent.
+#[test]
+fn another_workers_question_and_approval_are_answered_on_a_workers_own_app() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (desk, vm) = ("00112233aabbccdd", "8899aabbccddeeff");
+    {
+        let mut harness = harness.lock();
+        let agent = &mut harness.agents[0];
+        agent["id"] = json!("live-a");
+        for (field, inner) in [
+            (
+                "process_key",
+                vendetta_protocol::process_key("boot", "claude", 7, "11"),
+            ),
+            (
+                "conversation_key",
+                vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a"),
+            ),
+        ] {
+            agent[field] = json!(vendetta_protocol::worker_key(vm, &inner).unwrap());
+        }
+        agent["worker"] = json!({"id": vm, "name": "vm"});
+    }
+    hub.lock().set_worker_id(Some(desk.into()));
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    assert!(hub.lock().elsewhere(&topic));
+    pending_question(&harness);
+    router.tick().unwrap();
+    for label in ["1", "Submit", "Send", "Done"] {
+        if app_press(&hub, &topic, label) {
+            router.tick().unwrap();
+        }
+    }
+    let called = |method: &str| -> Vec<Value> {
+        let harness = harness.lock();
+        let calls = harness.calls.iter().filter(|(name, _)| name == method);
+        calls.map(|(_, params)| params.clone()).collect()
+    };
+    let answered = called("answer_agent_question");
+    assert_eq!(answered.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(answered[0]["id"], "live-a");
+    {
+        let mut harness = harness.lock();
+        harness.questions.clear();
+        harness.agents[0]["question_pending"] = json!(false);
+        harness.agents[0]["state"] = json!("approval");
+        harness.approvals = vec![json!({"id": "a".repeat(32), "tool": "Bash",
+            "input": {"command": "make"}, "full": {"command": "make"}, "whole": true, "reason": null})];
+    }
+    router.tick().unwrap();
+    assert!(
+        app_press(&hub, &topic, "Allow once"),
+        "{:?}",
+        app_messages(&hub)
+    );
+    router.tick().unwrap();
+    let allowed = called("answer_agent_approval");
+    assert_eq!(allowed.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(allowed[0]["id"], "live-a");
+    assert_eq!(allowed[0]["approval_id"], "a".repeat(32));
+}
+
 /// Each open dialog has its card: a subagent's says who asks, and is answered as the agent's own.
 /// One only the terminal answers offers no buttons until it can be answered here.
 #[test]

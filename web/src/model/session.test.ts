@@ -600,13 +600,47 @@ describe("a page that comes back while direct (#390)", () => {
     expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(false);
     latest().frame({ type: "workers", seq: 2, workers: [{ id: "00112233aabbccdd", name: "desk", os: "linux", state: "linked" }, { id: "ffeeddccbbaa9988", name: "mac", os: "macos", state: "unreachable" }] });
     expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(true);
-    expect(endpoints.coordinatorDown()).toBe(false);
+    expect(endpoints.unreachableNote("mac")).toMatch(/^mac isn't linked to the coordinator\./);
     latest().close();
     for (let i = 0; i < 20; i++) {
       await vi.advanceTimersByTimeAsync(2000);
       if (latest().readyState === FakeSocket.CONNECTING) latest().close();
     }
     expect(new Set(FakeSocket.all.map((socket) => socket.url))).toEqual(new Set(["ws://desk"]));
+    s.stop();
+  });
+});
+
+describe("workers named in a batch of events", () => {
+  it("are heard as a frame of their own is", async () => {
+    const { Endpoints } = await import("../kit/connect");
+    const endpoints = new Endpoints("ws://desk", { fallback: 10_000, retry: 30_000 });
+    const heard: string[][] = [];
+    const s = new Session({
+      url: "ws://desk",
+      endpoints,
+      credentials: { kind: "token", token: "t" },
+      pingInterval: 1000,
+      resume: () => ({ epoch: "e", seq: 1 }),
+      onFrame: () => {},
+      onState: () => {},
+      onWorkers: (workers) => heard.push(workers.map((worker) => worker.state ?? "")),
+    });
+    const workers = (mac: string) => [
+      { id: "00112233aabbccdd", name: "desk", os: "linux", state: "linked" },
+      { id: "ffeeddccbbaa9988", name: "mac", os: "macos", state: mac },
+    ];
+    const batch = (seq: number, mac: string) => ({ type: "events", seq, events: [{ type: "typing", topic: "t" }, { type: "workers", workers: workers(mac) }, { type: "typing", topic: "t" }] });
+    s.start();
+    const socket = latest();
+    socket.readyState = FakeSocket.OPEN;
+    socket.onopen?.();
+    socket.frame({ type: "welcome", epoch: "e", seq: 1, self_worker: "00112233aabbccdd", workers: workers("linked") });
+    socket.frame(batch(4, "unreachable"));
+    expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(true);
+    socket.frame(batch(7, "linked"));
+    expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(false);
+    expect(heard).toEqual([["linked", "linked"], ["linked", "unreachable"], ["linked", "linked"]]);
     s.stop();
   });
 });
