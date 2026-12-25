@@ -489,6 +489,13 @@ before = ["itest"]
 needs = "omp"
 
 [[test]]
+run = "python3 tests/omp_background.py"
+tier = "nightly"
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/src/serving.rs", "crates/agents/src/agents/servers.rs", "src/worker/notifications/transitions.rs"]
+before = ["itest"]
+needs = "omp"
+
+[[test]]
 run = "python3 tests/tmux_native.py"
 tier = "nightly"
 paths = ["crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/session_profiles.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
@@ -1421,7 +1428,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/secrets_sandboxes.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/sandboxes/host_calls.rs", "crates/people/src/people/sandboxes/link/host_calls.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap"
 
@@ -2796,7 +2803,7 @@ run = "python3 tests/central_coordinator.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "crates/coordinator/src/coordinator/plugins.rs", "crates/plugins/src/lib.rs", "tests/central_coordinator.py", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
+note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp list has each state, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
 
 [[test]]
 run = "python3 tests/codex_late_bridge.py"
@@ -2810,4 +2817,4 @@ run = "python3 tests/central_mcp.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "MCP servers of the library through an owned worker: add, refusals, the gateway socket relays tools/list and tools/call, remove."
+note = "MCP servers of the library through an owned worker: add, refusals, the gateway socket relays tools/list and tools/call, mcp list has each state, remove."

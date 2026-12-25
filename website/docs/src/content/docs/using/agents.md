@@ -183,9 +183,9 @@ Claude's own APIs, and bridges its questions and permission dialogs.
   overload) is continued after 5 s, 30 s, and 2 min.
 - **Background work.** A turn that ends while its subagents, background tasks, or
   background commands run reads running until they end; the apps say "Background ·
-  2 jobs · 12m". You hear it finished only then; its manager hears at once. On Linux, a
-  background command that listens on a TCP port for 5 s is a server and leaves the agent
-  ready.
+  2 jobs · 12m". You hear it finished only then; its manager hears at once. In Claude
+  Code and omp, a background command that listens on a TCP port for 5 s is a server and
+  leaves the agent ready.
 
 ## Restart
 

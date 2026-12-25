@@ -251,3 +251,22 @@ fn a_command_the_bridge_answered_or_refused_shows_its_words_in_the_chat() {
         texts(&harness)
     );
 }
+
+#[test]
+fn a_message_refused_after_escape_in_the_terminal_says_what_was_stopped_and_that_it_was_not_sent() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":false,"rejected":true,"reason":"stopped"}));
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "go on", false);
+    router.tick().unwrap();
+    let texts = sent_texts(&harness);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.starts_with("Nothing was submitted. ")
+                && text.contains("command was stopped with Escape in this agent's terminal")
+                && text.contains("not sent")),
+        "{texts:?}"
+    );
+}

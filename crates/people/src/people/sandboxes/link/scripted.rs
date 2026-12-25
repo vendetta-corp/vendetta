@@ -527,6 +527,40 @@ fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable(
 }
 
 #[test]
+fn a_call_the_sandbox_holds_no_more_ends_here_once_it_says_what_it_holds() {
+    let linked = linked(&[]);
+    running(&linked);
+    let serving = &linked.link.serving;
+    let calls: Vec<_> = (1..=4).map(|call| serving.begin(call)).collect();
+    let ended = || -> Vec<bool> {
+        let ended = calls.iter().map(|call| &call.ended);
+        ended.map(|ended| ended.load(Ordering::Acquire)).collect()
+    };
+    calls[2].finishes();
+    let resync = |answer: Value| {
+        let before = linked.sandbox.asked("host_calls").len();
+        linked.sandbox.answer("host_calls", Ok(answer));
+        linked.sandbox.event(Event::Resync);
+        wait("what it holds asked", || {
+            linked.sandbox.asked("host_calls").len() > before
+        });
+    };
+    // Without `taken`, 9 alone says the answer was read.
+    let taken = |call: u64| {
+        linked
+            .sandbox
+            .asked("host_take")
+            .contains(&json!({"call": call}))
+    };
+    resync(json!({"calls": [9]}));
+    wait("the untaken call taken", || taken(9));
+    assert_eq!(ended(), [false; 4], "an older image does not say");
+    resync(json!({"calls": [2, 10], "taken": [1]}));
+    wait("the next one taken", || taken(10));
+    assert_eq!(ended(), [false, false, false, true], "3 is a save");
+}
+
+#[test]
 fn a_closed_event_channel_ends_the_link() {
     let linked = linked(&[]);
     running(&linked);

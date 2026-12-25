@@ -676,7 +676,8 @@ fn refuse_running_agents(name: &str, made: &made::Made) -> Result<()> {
 fn refuse_busy_with(name: &str, running: &[String]) -> Result<()> {
     ensure!(
         running.is_empty(),
-        "{HOST_BUSY}: agents run on {name}: {}. Stop them first",
+        "{HOST_BUSY}: agents run on {name}: {}. Stop them first, or the \
+         whole host: `vendetta host stop {name}`",
         running.join(", ")
     );
     Ok(())

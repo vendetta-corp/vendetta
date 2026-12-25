@@ -63,8 +63,6 @@ pub(super) struct WireSnapshot {
     #[serde(default)]
     pub(super) effort: Option<Value>,
     #[serde(default)]
-    pub(super) stopped: bool,
-    #[serde(default)]
     pub(super) approvals: Vec<Value>,
     #[serde(default)]
     pub(super) dialog: Option<Value>,
@@ -159,9 +157,6 @@ pub(super) struct Snapshot {
     pub(super) usage: Option<Usage>,
     /// The model and effort Claude's header names.
     pub(super) effort: Option<HeaderEffort>,
-    /// Escape in the terminal stopped the session, and nobody has typed
-    /// there since: Claude drops the Mod's prompts.
-    pub(super) stopped: bool,
     /// The permission dialogs open now, a subagent's too, oldest first: the
     /// owner can answer each from Vendetta unless it is `terminal`.
     pub(super) approvals: Vec<Approval>,
@@ -209,7 +204,6 @@ impl Snapshot {
                 .collect(),
             usage: part(wire.usage),
             effort: part::<HeaderEffort>(wire.effort).filter(HeaderEffort::valid),
-            stopped: wire.stopped,
             approvals: approvals(wire.approvals),
             dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
             unseen: part::<native::Dialog>(wire.unseen)
@@ -333,6 +327,9 @@ pub(super) enum Settlement {
     Uncertain,
     /// Run, and a dialog it opened waits for an answer in Claude's terminal.
     Terminal,
+    /// Unsent: Escape in the terminal stopped the session, and Claude takes
+    /// nothing from the Mod until someone types there.
+    Stopped,
     /// Unsent: Claude's question cannot take this answer; another can answer it.
     Invalid,
     /// A Send now interrupt left unsent: the prompts it was for already

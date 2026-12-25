@@ -7,7 +7,10 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use vendetta_protocol::{
@@ -110,34 +113,128 @@ pub(crate) fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
     )
 }
 
-/// Serves every plugin command the sandbox holds that no host took.
+/// Serves every call the sandbox holds that no host took, and ends the ones served
+/// here that it holds no more: their callers went while no link said so, or with the
+/// sandbox's last worker.
 pub(super) fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
     let (link, links) = (link.clone(), links.clone());
     let _ = vendetta_instance::Builder::new()
         .name("host-calls".into())
         .spawn(move || {
+            // Read before the sandbox is asked: one it announces meanwhile is not judged.
+            let served = link.serving.calls();
             let Ok(held) = link.call("host_calls", json!({}), Duration::from_secs(10)) else {
                 return;
             };
-            for call in held["calls"].as_array().into_iter().flatten() {
-                if let Some(call) = call.as_u64() {
-                    let (link, links) = (link.clone(), links.clone());
-                    let _ = vendetta_instance::Builder::new()
-                        .name("host-call".into())
-                        .spawn(move || serve_host_call(&link, &links, call));
+            let numbers = |field: &str| -> Option<Vec<u64>> {
+                let calls = held[field].as_array()?;
+                Some(calls.iter().filter_map(Value::as_u64).collect())
+            };
+            let untaken = numbers("calls").unwrap_or_default();
+            // An older image does not say which are taken: none is known to be gone.
+            if let Some(taken) = numbers("taken") {
+                for call in served {
+                    if !taken.contains(&call) && !untaken.contains(&call) {
+                        link.serving.lost(call);
+                    }
                 }
+            }
+            for call in untaken {
+                let (link, links) = (link.clone(), links.clone());
+                let _ = vendetta_instance::Builder::new()
+                    .name("host-call".into())
+                    .spawn(move || serve_host_call(&link, &links, call));
             }
         });
 }
 
+/// The calls of a sandbox's this host answers now, each with what ends it.
+#[derive(Default)]
+pub(super) struct Serving(Mutex<Vec<Entry>>);
+
+struct Entry {
+    call: u64,
+    ended: Arc<AtomicBool>,
+    /// A save: done here though its sandbox's worker went, as its caller cannot
+    /// send the values again.
+    finishes: bool,
+}
+
+/// One of [`Serving`], until it is answered.
+pub(super) struct Served<'a> {
+    serving: &'a Serving,
+    pub(super) ended: Arc<AtomicBool>,
+}
+
+impl Serving {
+    pub(super) fn begin(&self, call: u64) -> Served<'_> {
+        let ended = Arc::new(AtomicBool::new(false));
+        self.0.lock().unwrap().push(Entry {
+            call,
+            ended: ended.clone(),
+            finishes: false,
+        });
+        Served {
+            serving: self,
+            ended,
+        }
+    }
+
+    /// The sandbox's caller of `call` went.
+    pub(super) fn end(&self, call: u64) {
+        self.end_if(call, |_| true);
+    }
+
+    /// The sandbox holds `call` no more, and did not say its caller went.
+    pub(super) fn lost(&self, call: u64) {
+        self.end_if(call, |entry| !entry.finishes);
+    }
+
+    fn end_if(&self, call: u64, ends: impl Fn(&Entry) -> bool) {
+        for entry in &*self.0.lock().unwrap() {
+            if entry.call == call && ends(entry) {
+                entry.ended.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    fn calls(&self) -> Vec<u64> {
+        let serving = self.0.lock().unwrap();
+        serving.iter().map(|entry| entry.call).collect()
+    }
+}
+
+impl Served<'_> {
+    /// It is a save: see [`Entry::finishes`].
+    pub(super) fn finishes(&self) {
+        for entry in &mut *self.serving.0.lock().unwrap() {
+            if Arc::ptr_eq(&entry.ended, &self.ended) {
+                entry.finishes = true;
+            }
+        }
+    }
+}
+
+impl Drop for Served<'_> {
+    fn drop(&mut self) {
+        let mut serving = self.serving.0.lock().unwrap();
+        serving.retain(|entry| !Arc::ptr_eq(&entry.ended, &self.ended));
+    }
+}
+
 /// Takes one of a sandbox's plugin commands, asks the host's plugin, and answers.
 pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
+    // Before it is taken: its end may be told at once after.
+    let served = link.serving.begin(call);
     let Ok(payload) = link.call("host_take", json!({"call": call}), Duration::from_secs(10)) else {
         return;
     };
+    if secrets::is_save(&payload) {
+        served.finishes();
+    }
     let result = (|| -> Result<Value> {
         if secrets::is_secret(&payload) {
-            return secrets::serve(&link.sandbox.name, &payload, &AtomicBool::new(false));
+            return secrets::serve(&link.sandbox.name, &payload, &served.ended);
         }
         if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
             return answer;
@@ -151,6 +248,9 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
         });
         vendetta_plugins::ui::wait(inner, &answer, COMMAND_TIME)
     })();
+    if served.ended.load(Ordering::Acquire) {
+        return;
+    }
     let reply = match result {
         Ok(result) => json!({"call": call, "result": result}),
         Err(error) => json!({"call": call, "error": format!("{error:#}")}),

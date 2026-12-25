@@ -127,6 +127,8 @@ pub struct Link {
     activity_seq: Mutex<Option<(i64, u64)>>,
     /// The newest note number of its worker taken (`read_notes`).
     notes_seen: Mutex<Option<u64>>,
+    /// Its agents' calls the host answers now.
+    serving: host_calls::Serving,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -213,6 +215,7 @@ impl Link {
             team_updates_sync: Mutex::new((0, None)),
             activity_seq: Mutex::new(None),
             notes_seen: Mutex::new(None),
+            serving: Default::default(),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),

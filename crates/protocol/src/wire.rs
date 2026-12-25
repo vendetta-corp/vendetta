@@ -117,6 +117,9 @@ pub enum Event {
     /// Inside a sandbox: a plugin command waits for its host, whose link
     /// reads it with `host_take` and answers with `host_reply`.
     HostCall { call: u64 },
+    /// Inside a sandbox: a call's caller went before its answer. Its host may stop
+    /// the work; a reply is refused.
+    HostCallEnded { call: u64 },
     /// The services plugins serve changed; reread `services`.
     Services,
     /// A call waits for the plugin that serves `service`, which reads it with
@@ -212,7 +215,7 @@ impl Event {
             Self::ExposeTargets => Topic::Expose,
             Self::Ui { .. } => Topic::Ui,
             Self::UiCall { .. } | Self::UiWanted { .. } => Topic::UiCalls,
-            Self::HostCall { .. } => Topic::HostCalls,
+            Self::HostCall { .. } | Self::HostCallEnded { .. } => Topic::HostCalls,
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,

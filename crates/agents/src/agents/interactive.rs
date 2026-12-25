@@ -42,10 +42,6 @@ pub struct Inspection {
     /// The bridge queues text prompts itself.
     #[serde(default)]
     pub text_supported: bool,
-    /// The harness drops the bridge's prompts after Escape in the terminal
-    /// until someone types there.
-    #[serde(default)]
-    pub stopped: bool,
     /// The bridge moves the session to another model or effort itself,
     /// running or not.
     #[serde(default)]
@@ -117,8 +113,6 @@ struct Response {
     subagents: Option<Vec<vendetta_harness::native::Subagent>>,
     #[serde(default)]
     usage: Option<vendetta_harness::native::Usage>,
-    #[serde(default)]
-    stopped: bool,
     #[serde(default)]
     running: Option<vendetta_harness::native::Running>,
     #[serde(default)]
@@ -727,7 +721,6 @@ impl Client {
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             text_supported: response.text_supported,
-            stopped: response.stopped,
             choice_supported: response.choice_supported,
             replaced: response.replaced,
             dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
@@ -941,6 +934,10 @@ impl Client {
                     "Native interaction was rejected before submission",
                     why,
                 ));
+            }
+            // Escape in its terminal: the harness takes nothing until someone types there.
+            if response.rejected == Some(true) && response.error.as_deref() == Some("stopped") {
+                return Err(InputBlockReason::Stopped.into());
             }
             // Run, and a dialog it opened waits in the terminal.
             if response.error.as_deref() == Some("terminal_prompt") {
