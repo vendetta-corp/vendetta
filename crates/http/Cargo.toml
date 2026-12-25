@@ -6,4 +6,5 @@ description = "The strict HTTP client settings Vendetta's mutating requests shar
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 ureq.workspace = true

@@ -218,13 +218,24 @@ pub struct RenameIntent {
     pub(crate) name: Option<String>,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Progress {
     pub(super) message_id: String,
     pub(super) chunks: usize,
     pub(super) total_chunks: usize,
+    /// Of the chunks sent, without those of the task list the Master's chat adds.
     pub(super) fingerprint: String,
+    /// How many of the chunks sent are of that task list.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) listed: usize,
+    /// Of that whole task list, which may change before a reply cut part-way goes on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) footer: String,
 }
 
 #[derive(Deserialize, Serialize)]
