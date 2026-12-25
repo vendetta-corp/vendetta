@@ -339,6 +339,10 @@ pub struct Lease {
 }
 
 impl Lease {
+    pub(super) fn conn(&self) -> &Arc<Conn> {
+        &self.conn
+    }
+
     pub fn call(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let result = self.conn.request(self.c, method, params, timeout);
         if result.as_ref().is_err_and(vendetta_protocol_rt::uncertain) {

@@ -33,49 +33,6 @@ pub(super) fn when_sent(state: &crate::app::State, connection: u64, payload: Val
     }
 }
 
-/// Input for a chat another worker of the fleet runs, sent directly to this
-/// one: read-only here (docs/app-protocol.md, "Workers").
-pub(super) const ELSEWHERE: &str = "This chat's worker can't be reached from here.";
-
-/// Refuses input for `topic` when it is another worker's chat on this
-/// worker's own app; the coordinator's app reaches every worker.
-fn refuse_elsewhere(shared: &Shared, topic: &str) -> Result<()> {
-    if !super::coordinator::own_app() && shared.hub.lock().elsewhere(topic) {
-        bail!("worker_unreachable: {ELSEWHERE}");
-    }
-    Ok(())
-}
-
-/// As [`refuse_elsewhere`], for a conversation named by its key, as a
-/// history entry is: another worker's is wrapped with its id.
-fn refuse_elsewhere_key(shared: &Shared, key: &str) -> Result<()> {
-    if super::coordinator::own_app() {
-        return Ok(());
-    }
-    let own = shared.hub.lock().worker_id.clone();
-    if let (Some(own), Some((worker, _))) = (own, vendetta_protocol::worker_identity(key))
-        && worker != own
-    {
-        bail!("worker_unreachable: {ELSEWHERE}");
-    }
-    Ok(())
-}
-
-/// The chats an `agents` request that changes something names: `topic`,
-/// `topics`, `manager`, `members`, and `managers`.
-fn named_chats(args: &Value) -> Vec<&str> {
-    let mut chats: Vec<&str> = ["topic", "manager"]
-        .into_iter()
-        .filter_map(|field| args[field].as_str())
-        .collect();
-    for field in ["topics", "members", "managers"] {
-        if let Some(list) = args[field].as_array() {
-            chats.extend(list.iter().filter_map(Value::as_str));
-        }
-    }
-    chats
-}
-
 /// A request's short ID: a string of 1 to 64 bytes.
 fn short_field<'a>(value: Option<&'a str>, missing: &'static str) -> Result<&'a str> {
     value

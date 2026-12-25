@@ -34,6 +34,7 @@ function nativeApi($) {
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    effortLevel: () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'),
     skipsRemovalPrompts: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
     fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
@@ -270,6 +271,11 @@ export const register = on => {
     return { sections };
   });
 
+  // Observed: Escape over a turn or a command, never Vendetta's own interrupt;
+  // noted before Claude drops what it had queued. A command typed since lifts it.
+  on('session.stop', ($, e, next) => { bridge.stopped = true; return next(e); });
+  on('command.run', ($, e, next) => { bridge.typed(e); return next(e); });
+
   // Observed: whether Claude waits on the person, and on what.
   on('session.state', ($, e, next) => {
     bridge.sessionState(nativeApi($), e);
@@ -432,6 +438,11 @@ export const register = on => {
       }, error => { entry.race.claim('local'); entry.visible = false; throw error; });
       return await Promise.race([local, entry.race.remote]);
     } finally { next.signal.removeEventListener('abort', abort); }
+  });
+  // Observed: the header names the model and effort the next prompt runs with.
+  on('ui.render', { component: 'Welcome' }, ($, e, next) => {
+    void bridge.header(nativeApi($), e.props);
+    return next(e);
   });
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const api = nativeApi($);

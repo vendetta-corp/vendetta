@@ -2,6 +2,7 @@
 //! for the reporter's pipe, the far end answering as a sandbox's worker would.
 
 use super::*;
+use host_calls::Sent;
 use std::{io::Write, os::unix::net::UnixStream};
 use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
@@ -527,6 +528,40 @@ fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable(
 }
 
 #[test]
+fn a_call_the_sandbox_holds_no_more_ends_here_once_it_says_what_it_holds() {
+    let linked = linked(&[]);
+    running(&linked);
+    let serving = &linked.link.serving;
+    let calls: Vec<_> = (1..=4).map(|call| serving.begin(call)).collect();
+    let ended = || -> Vec<bool> {
+        let ended = calls.iter().map(|call| &call.ended);
+        ended.map(|ended| ended.load(Ordering::Acquire)).collect()
+    };
+    calls[2].finishes();
+    let resync = |answer: Value| {
+        let before = linked.sandbox.asked("host_calls").len();
+        linked.sandbox.answer("host_calls", Ok(answer));
+        linked.sandbox.event(Event::Resync);
+        wait("what it holds asked", || {
+            linked.sandbox.asked("host_calls").len() > before
+        });
+    };
+    // Without `taken`, 9 alone says the answer was read.
+    let taken = |call: u64| {
+        linked
+            .sandbox
+            .asked("host_take")
+            .contains(&json!({"call": call}))
+    };
+    resync(json!({"calls": [9]}));
+    wait("the untaken call taken", || taken(9));
+    assert_eq!(ended(), [false; 4], "an older image does not say");
+    resync(json!({"calls": [2, 10], "taken": [1]}));
+    wait("the next one taken", || taken(10));
+    assert_eq!(ended(), [false, false, false, true], "3 is a save");
+}
+
+#[test]
 fn a_closed_event_channel_ends_the_link() {
     let linked = linked(&[]);
     running(&linked);
@@ -621,5 +656,145 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
         wait("the agents read", || {
             linked.sandbox.asked("list_agents").len() > before
         });
+    }
+}
+
+/// Hands `answer` over for call 7, which was taken over a connection now gone, or over
+/// the link's own when `same`.
+fn hands_over(linked: &Linked, same: bool, ended: bool) -> host_calls::Sent {
+    let ours = linked.link.conn.lock().unwrap().clone().unwrap();
+    let last = {
+        let (near, _far) = UnixStream::pair().unwrap();
+        let carrier = Carrier::Stream(near.try_clone().unwrap());
+        open(carrier, near.try_clone().unwrap(), Box::new(near)).0
+    };
+    let over = host_calls::HandOver {
+        link: &linked.link,
+        call: 7,
+        took: if same { &ours } else { &last },
+        ended: &AtomicBool::new(ended),
+        until: Instant::now() + Duration::from_secs(1),
+    };
+    over.send(&mut vendetta_secrets::Handing::plain(Ok(json!("v"))))
+}
+
+#[test]
+fn an_answer_goes_over_another_connection_only_to_a_sandbox_that_says_it_holds_the_call() {
+    let linked = linked(&[]);
+    running(&linked);
+    let sent = || linked.sandbox.asked("host_reply");
+    for holds in [
+        // An older image: what is waiting there may be another call of that number.
+        json!({"calls": [7]}),
+        json!({"calls": [], "taken": [8]}),
+        json!({"calls": [], "taken": [], "answered": [7]}),
+    ] {
+        linked.sandbox.answer("host_calls", Ok(holds.clone()));
+        let became = hands_over(&linked, false, false);
+        let answered = holds["answered"] == json!([7]);
+        assert_eq!(became == Sent::Taken, answered, "{holds}");
+        assert!(sent().is_empty(), "{holds}");
+    }
+    linked
+        .sandbox
+        .answer("host_calls", Ok(json!({"calls": [], "taken": [7]})));
+    assert_eq!(hands_over(&linked, false, true), Sent::Missed);
+    assert!(sent().is_empty(), "its caller went");
+    assert_eq!(hands_over(&linked, false, false), Sent::Taken);
+    assert_eq!(sent(), [json!({"call": 7, "result": "v"})]);
+    // Over the one it was taken on there is nothing to ask.
+    let asked = linked.sandbox.asked("host_calls").len();
+    assert_eq!(hands_over(&linked, true, false), Sent::Taken);
+    assert_eq!(sent().len(), 2);
+    assert_eq!(linked.sandbox.asked("host_calls").len(), asked);
+}
+
+#[test]
+fn an_answer_the_sandbox_refused_for_now_is_sent_again_and_one_for_a_gone_call_is_not() {
+    let linked = linked(&[("host_reply", Err("host_gone: no such call".into()))]);
+    running(&linked);
+    let sent = || linked.sandbox.asked("host_reply").len();
+    assert_eq!(hands_over(&linked, true, false), Sent::Missed);
+    assert_eq!(sent(), 1);
+    linked.sandbox.answer("host_reply", Err("busy".into()));
+    assert_eq!(hands_over(&linked, true, false), Sent::Missed);
+    assert!(sent() > 2, "{}", sent());
+}
+
+#[test]
+fn an_answer_that_may_have_arrived_is_sent_again_only_while_the_sandbox_waits_for_it() {
+    for (holds, sent, became) in [
+        (
+            json!({"calls": [], "taken": [], "answered": [7]}),
+            1,
+            Sent::Taken,
+        ),
+        (json!({"calls": [], "taken": []}), 1, Sent::Unsure),
+        (json!({"calls": [7]}), 1, Sent::Unsure),
+        (json!({"calls": [], "taken": [7]}), 2, Sent::Taken),
+    ] {
+        let linked = linked(&[
+            ("host_reply", Err(HELD.into())),
+            ("host_calls", Ok(holds.clone())),
+        ]);
+        running(&linked);
+        thread::scope(|scope| {
+            let over = scope.spawn(|| hands_over(&linked, true, false));
+            wait("the answer to reach the sandbox", || {
+                !linked.sandbox.held.lock().unwrap().is_empty()
+            });
+            // Its channel ends before the sandbox says it has it.
+            linked.sandbox.answer("host_reply", Ok(json!({})));
+            let (_, c, _) = linked.sandbox.held.lock().unwrap().remove(0);
+            let error = Some("cut".into());
+            linked.sandbox.line(&Up::Closed { c, error });
+            assert_eq!(over.join().unwrap(), became, "{holds}");
+        });
+        assert_eq!(linked.sandbox.asked("host_reply").len(), sent, "{holds}");
+    }
+}
+
+/// The first try is late, and ends the call just before the second one comes.
+#[test]
+fn an_answer_whose_late_first_try_ended_the_call_is_not_taken_for_missed() {
+    for (then, became) in [
+        (
+            json!({"calls": [], "taken": [], "answered": [7]}),
+            Sent::Taken,
+        ),
+        (json!({"calls": [], "taken": []}), Sent::Unsure),
+        (json!({"calls": []}), Sent::Unsure),
+    ] {
+        let linked = linked(&[("host_reply", Err(HELD.into()))]);
+        running(&linked);
+        // The new link's own question, not this answer's.
+        wait("what it holds asked", || {
+            !linked.sandbox.asked("host_calls").is_empty()
+        });
+        let held = || {
+            wait("the sandbox to be asked", || {
+                !linked.sandbox.held.lock().unwrap().is_empty()
+            });
+            linked.sandbox.held.lock().unwrap().remove(0)
+        };
+        thread::scope(|scope| {
+            linked.sandbox.answer("host_calls", Err(HELD.into()));
+            let over = scope.spawn(|| hands_over(&linked, true, false));
+            let (_, c, _) = held();
+            let gone = "host_gone: no such call: it ended first";
+            linked.sandbox.answer("host_reply", Err(gone.into()));
+            let error = Some("cut".into());
+            linked.sandbox.line(&Up::Closed { c, error });
+            // It waits still when asked, and has its answer by the second try.
+            let (method, c, id) = held();
+            assert_eq!(method, "host_calls");
+            linked.sandbox.answer("host_calls", Ok(then.clone()));
+            let (result, error) = (Some(json!({"calls": [], "taken": [7]})), None);
+            linked
+                .sandbox
+                .frame(c, &Frame::Response { id, result, error });
+            assert_eq!(over.join().unwrap(), became, "{then}");
+        });
+        assert_eq!(linked.sandbox.asked("host_reply").len(), 2);
     }
 }

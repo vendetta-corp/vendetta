@@ -4,11 +4,18 @@ use super::{MAX_APPROVALS_BYTES, limit};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, io::Read, os::unix::net::UnixStream, path::PathBuf, time::Instant};
+use std::{
+    fs,
+    io::Read,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 use vendetta_harness::Reported;
 use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
 use vendetta_harness::status::Background;
 use vendetta_harness::wire::ToolCall;
+use vendetta_harness_claude::{EFFORTS, effort_of};
 use vendetta_protocol::State;
 use vendetta_protocol::plan::TodoSnapshot;
 use vendetta_protocol::{Answer, Question};
@@ -54,7 +61,7 @@ pub(super) struct WireSnapshot {
     #[serde(default)]
     pub(super) usage: Option<Value>,
     #[serde(default)]
-    pub(super) stopped: bool,
+    pub(super) effort: Option<Value>,
     #[serde(default)]
     pub(super) approvals: Vec<Value>,
     #[serde(default)]
@@ -73,6 +80,44 @@ pub(super) struct WireSnapshot {
     pub(super) permission_mode: Option<Value>,
     #[serde(default)]
     pub(super) turn: Option<Value>,
+}
+/// What Claude's header says the next prompt runs with. With no `level`, the
+/// model runs at the `wanted` one, else its default, under `cap`, lowered to one
+/// it takes.
+#[derive(Deserialize)]
+pub(super) struct HeaderEffort {
+    model: String,
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
+    wanted: Option<String>,
+    #[serde(default)]
+    cap: Option<String>,
+}
+impl HeaderEffort {
+    fn valid(&self) -> bool {
+        !self.model.is_empty()
+            && self.model.len() <= 128
+            && !self.model.chars().any(char::is_control)
+            && [&self.level, &self.wanted, &self.cap]
+                .into_iter()
+                .flatten()
+                .all(|level| EFFORTS.contains(&level.as_str()))
+    }
+    /// With what the model takes from Claude's catalogs under `config`.
+    pub(super) fn running(&self, config: Option<&Path>) -> native::Running {
+        native::Running {
+            model: self.model.clone(),
+            effort: self.level.clone().or_else(|| {
+                effort_of(
+                    config?,
+                    &self.model,
+                    self.wanted.as_deref(),
+                    self.cap.as_deref(),
+                )
+            }),
+        }
+    }
 }
 /// A short token the Mod names (a permission mode, a turn id), else nothing:
 /// ASCII letters, digits, and `-_.:`, at most 64. Never free text.
@@ -110,9 +155,8 @@ pub(super) struct Snapshot {
     pub(super) subagents: Vec<native::Subagent>,
     /// What Claude's status line reads, once the Mod has a reading.
     pub(super) usage: Option<Usage>,
-    /// Escape in the terminal stopped the session, and nobody has typed
-    /// there since: Claude drops the Mod's prompts.
-    pub(super) stopped: bool,
+    /// The model and effort Claude's header names.
+    pub(super) effort: Option<HeaderEffort>,
     /// The permission dialogs open now, a subagent's too, oldest first: the
     /// owner can answer each from Vendetta unless it is `terminal`.
     pub(super) approvals: Vec<Approval>,
@@ -159,7 +203,7 @@ impl Snapshot {
                 .take(native::MAX_SUBAGENTS)
                 .collect(),
             usage: part(wire.usage),
-            stopped: wire.stopped,
+            effort: part::<HeaderEffort>(wire.effort).filter(HeaderEffort::valid),
             approvals: approvals(wire.approvals),
             dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
             unseen: part::<native::Dialog>(wire.unseen)
@@ -283,6 +327,9 @@ pub(super) enum Settlement {
     Uncertain,
     /// Run, and a dialog it opened waits for an answer in Claude's terminal.
     Terminal,
+    /// Unsent: Escape in the terminal stopped the session, and Claude takes
+    /// nothing from the Mod until someone types there.
+    Stopped,
     /// Unsent: Claude's question cannot take this answer; another can answer it.
     Invalid,
     /// A Send now interrupt left unsent: the prompts it was for already

@@ -69,12 +69,27 @@ def reply(text, request):
     return 'ok'
 
 
-def beside(root, call, tmux, slow):
+def newest_sonnet(env):
+    """The Sonnet this Claude lists as its newest: its id, name and levels. Claude shows a model
+    newer than itself by its bare id and runs it at a level of its own choosing."""
+    asked = subprocess.run(
+        ['claude', '-p', '--safe-mode', '--tools', '', '--no-session-persistence', '--input-format', 'stream-json',
+         '--output-format', 'stream-json', '--verbose'],
+        input=json.dumps({'type': 'control_request', 'request_id': 'models', 'request': {'subtype': 'initialize'}}) + '\n',
+        capture_output=True, text=True, env=env, timeout=60)
+    said = [json.loads(line) for line in asked.stdout.splitlines() if line.startswith('{')]
+    models = next((line['response']['response']['models'] for line in said if line.get('type') == 'control_response'), [])
+    sonnet = next((model for model in models if model['value'] == 'sonnet'), None)
+    assert sonnet, f'Claude lists no Sonnet: {models}\n{asked.stderr}'
+    return sonnet['resolvedModel'], sonnet['description'].split(' · ')[0], sonnet['supportedEffortLevels']
+
+
+def beside(root, call, tmux, slow, sonnet, sonnet_name):
     """The same switches in an agent whose background subagent works on."""
     project = root / 'beside'
     # Started here in the default mode: auto mode's check of a subagent needs Claude's own server.
     target = tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'fixtures:', '-c', str(project),
-                  'claude', '--permission-mode', 'default', '--model', 'claude-sonnet-5-6').strip()
+                  'claude', '--permission-mode', 'default', '--model', sonnet).strip()
     screen = lambda: tmux('capture-pane', '-p', '-t', target)
 
     def agent(*states):
@@ -83,6 +98,22 @@ def beside(root, call, tmux, slow):
 
     ready = wait(lambda: agent('idle'), lambda: f'The second Claude never became ready:\n{screen()}', timeout=90)
     key = {'id': ready['id']}
+
+    def shown():
+        model = call('agent_info', key)['model'] or {}
+        return model.get('name'), model.get('effort')
+
+    # No level chosen in this session: a model runs at the one saved for it (low for Sonnet,
+    # above), else at its own default, which Claude's catalog names.
+    # By the owner's own command in the chat, then by the apps' model picker.
+    switched = call('send_message', {**key, 'text': '/model claude-fable-5-1'})
+    assert switched.get('submitted') is True, switched
+    wait(lambda: shown() == ('Fable 5.1', 'high'), lambda: f'/model did not show its effort: {shown()}\n{screen()}')
+    switched = call('set_agent_choice', {**key, 'model': sonnet})
+    assert switched['changed'] is True, switched
+    wait(lambda: shown() == (sonnet_name, 'low'), lambda: f'The switch did not show its effort: {shown()}\n{screen()}')
+    print('PASS a switched model shows the effort it runs with before any reply')
+
     sent = call('send_message', {**key, 'text': SPAWN})
     assert sent.get('submitted') is True, sent
     wait(lambda: LAUNCHED in screen() and 'background agent' in screen(),
@@ -174,6 +205,12 @@ def main():
                    XDG_STATE_HOME=str(state), XDG_CONFIG_HOME=str(root / 'xdg'),
                    VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        sonnet, sonnet_name, levels = newest_sonnet(env)
+        catalog = config / 'cache/model-catalog'
+        catalog.mkdir(parents=True, exist_ok=True)
+        (catalog / 'owned.json').write_text(json.dumps({'fetchedAt': 1, 'catalog': {'config': {'models': [
+            {'id': 'claude-fable-5-1', 'name': 'Fable 5.1', 'runtime': {'default_effort': 'high', 'effort_levels': levels}},
+            {'id': sonnet, 'name': sonnet_name, 'runtime': {'default_effort': 'medium', 'effort_levels': levels}}]}}}))
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
 
         def tmux(*args):
@@ -273,7 +310,8 @@ def main():
         idle = wait(agent, f'The agent did not settle idle:\n{screen()}', timeout=30)
         changed = call('set_agent_choice', {'id': idle['id'], 'model': 'opus'})
         assert changed['changed'] is True and changed['queued'] is False, f'{changed}\n{screen()}'
-        wait(lambda: pair()[0] == 'Opus', lambda: f'The switch did not show: {shown()}\n{screen()}')
+        # Claude keeps a level chosen in the session: shown before any reply tells it.
+        wait(lambda: pair() == ('Opus', 'max'), lambda: f'The switch did not show with its effort: {shown()}\n{screen()}')
         assert 'Switch model?' not in screen(), screen()
         print('PASS a switch the owner picked goes through without Claude asking again in the terminal')
 
@@ -300,7 +338,7 @@ def main():
         assert call('read_agent_dialog', {'id': idle['id']})['dialog'] is None
         print('PASS once answered in the terminal the switch applies and the agent takes input again')
 
-        beside(root, call, tmux, slow)
+        beside(root, call, tmux, slow, sonnet, sonnet_name)
     finally:
         release.set()
         reported.set()

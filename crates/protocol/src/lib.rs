@@ -20,6 +20,7 @@ pub mod plugin_shared_keys;
 pub mod project_file;
 pub mod prompt_lines;
 mod questions;
+pub mod reach;
 pub mod reference;
 pub mod relayed;
 pub mod rpc;

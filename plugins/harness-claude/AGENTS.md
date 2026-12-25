@@ -54,10 +54,14 @@ The owner's rules: change them only when asked; add new ones here.
   reloaded Mod knows no earlier turns). `vendetta_harness::status` alone judges it.
 - Servers do not count: a background shell whose command, or a process at most three levels
   below, holds a listening TCP socket (never Unix or UDP), after 5 s, and work again after 5 s
-  without. The helper judges it from `/proc` (`vendetta_harness::serving`), never command text;
-  elsewhere than Linux every shell counts. Never exempt another kind without asking the owner.
+  without. The helper judges it (`vendetta_harness::serving`, on Linux and macOS), never by command
+  text; elsewhere every shell counts. Never exempt another kind without asking the owner.
 - Subagents' calls join its tool calls as a shown line only; Claude's own forks never count;
   `subagents` are display only, never the session's state.
+- `/model` prints no effort, and Claude may change it with the model: a level chosen in the session
+  stays, else the new model's saved level or default counts. Between a switch and its reply the
+  effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
+  never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
 - Cost and account limits come only from the Mod's reading of Claude's status line.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the
@@ -65,8 +69,10 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Prompts and commands
 
-- After Escape in its terminal Claude drops the Mod's prompts until someone types there:
-  refuse with that reason; never work around it.
+- After Escape in its terminal, over a turn or a command, Claude refuses the Mod's prompts and
+  commands until someone types there: refuse with that reason; never work around it. The Escape is
+  `session.stop`'s to tell, never a turn's end (a command has none); only what Claude itself refused
+  is blamed on it.
 - A prompt sent while another enters Claude (a background task's end, one typed) is held as a
   mid-turn one is, never refused: it joins the turn that one starts, or goes once it is refused.
   Claude reads running meanwhile, so what needs it idle is refused, never held.

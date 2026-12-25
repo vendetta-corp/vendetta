@@ -330,9 +330,10 @@ impl State {
             .then(|| vendetta_protocol::reference::place_hash(key, own))
     }
 
-    /// Whether a link's `hash` names the conversation `key`.
-    pub(crate) fn names(&self, key: &str, hash: &str) -> bool {
-        vendetta_protocol::reference::names_here(key, self.own_id(), hash)
+    /// Whether a link's `hash` names the conversation of `entry`, a listed
+    /// one or a chat as the router saved it.
+    pub(crate) fn names(&self, entry: &Value, hash: &str) -> bool {
+        vendetta_protocol::reference::names_entry(entry, self.own_id(), hash)
     }
 
     /// This endpoint's worker's id: on the coordinator's app, that of the
@@ -383,7 +384,11 @@ impl State {
     /// saved once it changes: read again when the chats or this endpoint's
     /// worker change.
     fn remember_fleet_keys(&mut self) {
-        let mut bound: Vec<(&String, &String)> = self.conversation_keys.iter().collect();
+        let mut bound: Vec<(&String, &String)> = self
+            .link_keys
+            .iter()
+            .flat_map(|(topic, keys)| keys.iter().map(move |key| (topic, key)))
+            .collect();
         bound.sort();
         let mut links: HashMap<String, Vec<String>> = HashMap::with_capacity(bound.len());
         for (topic, key) in bound {
@@ -730,6 +735,7 @@ impl State {
         let mut shares = HashMap::new();
         let mut conversations = HashMap::new();
         let mut conversation_keys = HashMap::new();
+        let mut link_keys = HashMap::new();
         let mut masters = HashSet::new();
         let mut locals = HashSet::new();
         let mut listed_managers = HashMap::new();
@@ -740,10 +746,21 @@ impl State {
             }
             self.chats
                 .insert(chat.conversation_key.clone(), chat.topic.clone());
-            conversations.insert(
-                chat.topic.clone(),
-                vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
-            );
+            let keys: Vec<String> = vendetta_protocol::reference::link_keys(
+                &chat.conversation_key,
+                chat.early_keys.iter().map(String::as_str),
+                chat.process_key_spent,
+            )
+            .map(str::to_owned)
+            .collect();
+            // One links don't name says no hash, by which clients would open it.
+            if keys.contains(&chat.conversation_key) {
+                conversations.insert(
+                    chat.topic.clone(),
+                    vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
+                );
+            }
+            link_keys.insert(chat.topic.clone(), keys);
             conversation_keys.insert(chat.topic.clone(), chat.conversation_key.clone());
             if chat.muted {
                 muted.insert(chat.topic.clone());
@@ -999,6 +1016,7 @@ impl State {
                 .cloned(),
         );
         self.conversations = conversations;
+        self.link_keys = link_keys;
         if self.conversation_keys != conversation_keys {
             self.conversation_keys = conversation_keys;
             self.put_away_changes += 1;
@@ -1173,8 +1191,7 @@ impl State {
     }
 
     /// On a worker's own app with a coordinator, a chat whose agent runs on
-    /// another worker of the fleet: read-only here, since only the
-    /// coordinator reaches it (docs/app-protocol.md, "Workers").
+    /// another worker of the fleet.
     pub(crate) fn elsewhere(&self, topic: &str) -> bool {
         let Some(own) = self.worker_id.as_deref() else {
             return false;

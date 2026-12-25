@@ -118,7 +118,7 @@ export class AppStore {
   endpoints?: Endpoints;
   /** Whether the paired server is a coordinator: it named workers to fall back to. */
   coordinator = false;
-  /** The worker the app is paired with (`self_worker`): it never falls back, and other workers' chats are read-only. */
+  /** The worker the app is paired with (`self_worker`): it never falls back. */
   pairedWorker?: string;
   server?: string;
   hasCredentials = false;
