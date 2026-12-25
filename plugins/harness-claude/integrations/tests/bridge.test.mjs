@@ -2760,6 +2760,97 @@ test('a composer drawn while the session starts reads idle once it has, with no 
   } finally { await working.close(); }
 });
 
+// Whoever hears a settlement sends their next message at once, judged by the state the helper holds then.
+test('however a message, answer or interrupt ends, the helper holds the state it leaves before it is told', { timeout: 4000 }, async () => {
+  globalThis.crypto ??= webcrypto;
+  const send = async ({ bridge, $ }, more) => bridge.dispatch($, submit(1, 'hello', more), bridge.socket);
+  const running = bridge => { bridge.state = 'running'; bridge.currentTurn = 'turn'; };
+  // Claude takes its time: a heartbeat tells the state meanwhile.
+  const beat = ({ bridge, $ }) => bridge.publish($, true);
+  const drops = f => { f.$.prompt.submit = async () => { await beat(f); return { drop: 'no' }; }; };
+  const aborts = f => { f.$.turn = { abort: () => beat(f) }; };
+  const question = ({ bridge }) => {
+    running(bridge);
+    const e = input();
+    bridge.tools.set(e.tool_use_id, {});
+    const entry = bridge.openQuestion(e);
+    entry.wire.id = id;
+    entry.visible = true;
+    return { e, entry };
+  };
+  const ways = {
+    'a prompt Claude refused': ['rejected', 'idle', async f => { drops(f); await send(f); }],
+    'a prompt refused after Escape': ['stopped', 'idle', async f => { f.bridge.stopped = true; drops(f); await send(f); }],
+    'a prompt Claude took': ['accepted', 'running', send],
+    'a command that ran': ['accepted', 'idle', f => send(f, { text: '/compact' })],
+    'a command refused after Escape': ['stopped', 'idle', async f => {
+      f.bridge.stopped = true;
+      f.$.command.run = async () => { await beat(f); throw new Error('no'); };
+      await send(f, { text: '/compact' });
+    }],
+    'a command Claude does not know': ['rejected', 'idle', f => send(f, { text: '/unknown' })],
+    'a prompt held': ['accepted', 'running', async f => { running(f.bridge); await send(f); }],
+    'a held prompt withdrawn': ['accepted', 'running', async f => {
+      running(f.bridge);
+      await f.$.held.set([held(2, 'held')], 0);
+      await f.bridge.dispatch(f.$, submit(1, '', { op: 'withdraw', prompt: '2'.repeat(32) }), f.bridge.socket);
+    }],
+    'an interrupt': ['accepted', 'running', async f => {
+      running(f.bridge);
+      aborts(f);
+      await f.bridge.dispatch(f.$, submit(1, '', { op: 'interrupt' }), f.bridge.socket);
+    }],
+    'an answer': ['accepted', 'running', async f => {
+      const { e, entry } = question(f);
+      await f.bridge.dispatch(f.$, answer(), f.bridge.socket);
+      await beat(f);
+      await f.bridge.finishTool(f.$, e, await entry.race.remote, false, f.bridge.epoch);
+    }],
+    'a question cancelled': ['accepted', 'idle', async f => {
+      const { e } = question(f);
+      aborts(f);
+      await f.bridge.dispatch(f.$, answer({ cancel: true, answers: [] }), f.bridge.socket);
+      await f.bridge.finishTool(f.$, e, undefined, true, f.bridge.epoch);
+      await f.bridge.completeTurn(f.$, { turnId: 'turn', reason: 'aborted', isAborted: true }, f.bridge.epoch);
+    }],
+    'a permission dialog answered': ['accepted', 'running', async f => {
+      running(f.bridge);
+      const command = submit(1, '', { op: 'approve' });
+      const entry = { approval: { command, socket: f.bridge.socket } };
+      f.bridge.pending = command;
+      await beat(f);
+      await f.bridge.answered(f.$, entry, false);
+    }],
+  };
+  for (const [way, [status, state, run]] of Object.entries(ways)) {
+    const f = fixture();
+    const { bridge, $ } = f;
+    $.held = heldStore();
+    $.clock = { after: () => ({ cancel() {} }) };
+    $.command = { list: async () => { await beat(f); return [{ name: 'compact' }]; }, run: async () => { await beat(f); return {}; } };
+    $.prompt.submit = async ({ text }) => { await beat(f); return { text }; };
+    const { get } = $.held;
+    $.held.get = async () => { await beat(f); return get(); };
+    bridge.named = 'session';
+    let holds = null;
+    const told = [];
+    $.http.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith('/state')) {
+        // The helper has it only once the post is through.
+        await settle();
+        holds = body;
+      } else if (url.endsWith('/settle')) told.push([body.status, holds?.state, holds?.can_submit]);
+      return { ok: true, text: '{"v":1,"ok":true}' };
+    };
+    // As it stood before: told already.
+    await bridge.publish($);
+    await run(f);
+    while (!told.length) await settle();
+    assert.deepEqual(told, [[status, state, true]], way);
+  }
+});
+
 test('a prompt submitted while idle settles as read', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
