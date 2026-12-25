@@ -1,4 +1,5 @@
 import VendettaKit
+import UIKit
 import XCTest
 
 @testable import Vendetta
@@ -46,10 +47,10 @@ final class MentionLinkTests: XCTestCase {
             |---|---|
             | [Run 12](https://example.com/runs/12) | green |
             """
-        func row(_ id: String, _ text: String) throws -> ChatBubble.Row {
+        func row(_ id: String, _ text: String, day: Date? = nil) throws -> ChatBubble.Row {
             let message = Message(id: id, topic: "t", from: .agent, ts: 1, kind: .text, text: text, format: .markdown)
             return try XCTUnwrap(ChatBubble.Row(
-                message: message, look: kitLooks([message])[id]!, day: nil, collapsed: false, active: false,
+                message: message, look: kitLooks([message])[id]!, day: day, collapsed: false, active: false,
                 hidesToolCalls: false, sender: nil))
         }
         let shown = try row("links", text)
@@ -114,6 +115,13 @@ final class MentionLinkTests: XCTestCase {
         let after = try XCTUnwrap(lifts().links["Run 12"]).center(in: holder)
         XCTAssertEqual(after.x, before.x - 10, accuracy: 0.5)
         XCTAssertEqual(after.y, before.y, accuracy: 0.5)
+
+        // The row moving within its cell while the menu is open: it closes to where the link is now.
+        table.contentOffset.x = 0
+        cell.show(try row("links", text, day: Date(timeIntervalSince1970: 0)), actions: nil)
+        let moved = try XCTUnwrap(delegate.contextMenuInteraction?(
+            interaction, configuration: short.menu, dismissalPreviewForItemWithIdentifier: short.menu.identifier))
+        XCTAssertGreaterThan(moved.target.center.y, short.preview.target.center.y + 10)
 
         // The cell drawing another message holds no link of the one before.
         cell.show(try row("other", text), actions: nil)
