@@ -1697,6 +1697,37 @@ final class VendettaUITests: XCTestCase {
         XCTAssertFalse(element(app, "jump-to-latest").exists, "at the end, the chat follows what arrives")
     }
 
+    /// Holding a link in a message shows the link's own menu, wherever the link sits; holding
+    /// other words shows the message's. The screenshots show what lifts, in light and dark mode.
+    func testHoldingALinkInAMessage() {
+        let device = XCUIDevice.shared
+        let before = device.appearance
+        addTeardownBlock { @MainActor in device.appearance = before }
+        for (mode, name) in [(XCUIDevice.Appearance.light, "light"), (.dark, "dark")] {
+            device.appearance = mode
+            let app = launchLongChat(shape: "links")
+            openChat(app, "topic-t-long")
+            /// Holds the text starting with `words`, `dx` and `dy` into it, and closes the menu again.
+            func hold(_ words: String, dx: CGFloat = 24, dy: CGFloat = 10, link: Bool, _ shot: String) {
+                let text = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
+                XCTAssertTrue(text.waitForExistence(timeout: 10), words)
+                text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dx, dy: dy)).press(forDuration: 1)
+                let own = app.buttons[link ? "Open" : "Reply"]
+                XCTAssertTrue(own.waitForExistence(timeout: 5), "\(words): its menu")
+                XCTAssertFalse(app.buttons[link ? "Reply" : "Open"].exists, "\(words): only its menu")
+                screenshot(app, "held-\(shot)-\(name)")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+                XCTAssertTrue(own.waitForNonExistence(timeout: 5), "\(words): its menu closes")
+            }
+            hold("Release notes", link: true, "link")
+            // On its second line.
+            hold("Before the build", dy: 32, link: true, "wrapped-link")
+            hold("Checklist", link: true, "list-link")
+            hold("Run 12", link: true, "table-link")
+            hold("Nothing else", link: false, "message")
+        }
+    }
+
     /// Where `element` comes to rest once a scroll's deceleration ends.
     func settled(_ element: XCUIElement) -> CGFloat {
         var last = element.frame.minY
