@@ -2971,7 +2971,7 @@ fn teams() -> Value {
             "Failing",
             "exited",
             Some("g1"),
-            json!({"declared": {"folder": "/p", "id": "failing", "paused": false, "idle_stopped": false, "failed": "crash_loop"}})
+            json!({"declared": {"folder": "/p", "worker": "lab", "id": "failing", "paused": false, "idle_stopped": false, "failed": "crash_loop"}})
         ),
     ]);
     let row = |t: &str, depth: u32| json!({"band": "live", "depth": depth, "topic": t});
@@ -3024,6 +3024,20 @@ fn pick(view: &mut ChatView, label: &str) {
         .position(|e| e.label == label)
         .unwrap_or_else(|| panic!("{label}: {:?}", menu.entries));
     press(view, KeyCode::Enter);
+}
+
+#[test]
+fn a_declared_chat_starts_on_the_worker_that_runs_its_file() {
+    let mut view = view(&[teams()]);
+    open_row(&mut view, "t4");
+    view.model.outbox.clear();
+    pick(&mut view, "Start");
+    let sent = &view.model.outbox[0];
+    assert_eq!(sent["action"], "start_declared");
+    assert_eq!(
+        sent["args"],
+        json!({"folder": "/p", "at": "lab", "id": "failing"})
+    );
 }
 
 #[test]

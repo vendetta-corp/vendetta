@@ -149,6 +149,9 @@ impl App {
     /// added (or the selected declared agent alone), or stopping trusting it,
     /// once confirmed.
     pub(in crate::ui) fn project_file_mode(&mut self) {
+        if self.file_change_under_way() {
+            return;
+        }
         // What the dialog would list did not read back: decide nothing on it.
         if let Some(error) = &self.teams.files_error {
             self.error = error.clone();
@@ -169,12 +172,9 @@ impl App {
                 crate::project_file_ui::decide(file, only, &self.icons)
             }
         } else {
-            let file = self
-                .current_project()
-                .and_then(|project| self.row_file(&self.rows[project]));
-            match file {
+            match self.decided_file(row) {
                 Some(file) => crate::project_file_ui::decide(file, None, &self.icons),
-                None => Err("This project has no vendetta.toml.".into()),
+                None => Err(self.no_one_file()),
             }
         };
         match decided {
@@ -183,6 +183,70 @@ impl App {
                 self.mode = Mode::ProjectFile(confirm);
             }
             Err(error) => self.error = error,
+        }
+    }
+
+    /// Why the selected project's row decides about no file.
+    fn no_one_file(&self) -> String {
+        let project = self.current_project().map(|row| &self.rows[row].label);
+        let workers: Vec<&str> = project
+            .into_iter()
+            .flat_map(|name| self.files_named(name))
+            .filter_map(|file| file.worker.as_deref())
+            .collect();
+        match workers.is_empty() {
+            true => "This project has no vendetta.toml.".into(),
+            false => format!(
+                "Each of {} runs a vendetta.toml for it; select the one to decide on.",
+                workers.join(" and ")
+            ),
+        }
+    }
+
+    /// Asks the worker for a change of a project file, off this thread: the
+    /// worker that runs it may be slow to answer.
+    pub(in crate::ui) fn change_file(
+        &mut self,
+        socket: &std::path::Path,
+        change: impl FnOnce(&crate::server::Server) -> Result<String, String> + Send + 'static,
+    ) {
+        let socket = socket.to_path_buf();
+        self.file_change = Some(crate::background(move || {
+            let server = crate::server::shared(&socket).map_err(|error| format!("{error:#}"))?;
+            change(&server)
+        }));
+    }
+
+    /// Says that a change of a project file is still under way, when one is.
+    fn file_change_under_way(&mut self) -> bool {
+        if self.file_change.is_none() {
+            return false;
+        }
+        self.error = "A project file's change is still under way.".into();
+        true
+    }
+
+    pub(in crate::ui) fn poll_file_change(&mut self) {
+        let Some(changing) = &self.file_change else {
+            return;
+        };
+        let outcome = match changing.try_recv() {
+            Ok(outcome) => outcome,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("The change's outcome is unknown; check the file before trying again.".into())
+            }
+        };
+        self.file_change = None;
+        match outcome {
+            Ok(notice) => {
+                self.notice = notice;
+                self.changed();
+            }
+            Err(error) => {
+                self.notice.clear();
+                self.error = error;
+            }
         }
     }
 
@@ -214,15 +278,17 @@ impl App {
             return true;
         }
         let (folder, worker) = (file.folder.clone(), file.worker.clone());
-        let id = agent.id.clone();
-        match crate::server::shared(socket)
-            .map_err(|error| format!("{error:#}"))
-            .and_then(|server| {
-                crate::project_file_ui::start(&server, &folder, worker.as_deref(), &id)
-            }) {
-            Ok(notice) => self.notice = notice,
-            Err(error) => self.error = error,
+        let (id, starting) = (
+            agent.id.clone(),
+            format!("Starting {}…", agent.shown_name()),
+        );
+        if self.file_change_under_way() {
+            return true;
         }
+        self.notice = starting;
+        self.change_file(socket, move |server| {
+            crate::project_file_ui::start(server, &folder, worker.as_deref(), &id)
+        });
         true
     }
 
@@ -370,12 +436,15 @@ impl App {
 
     /// The trust key on a project file's info: the same decision as on its
     /// row, confirmed the same way.
-    pub(in crate::ui) fn decide_file(&mut self, folder: &str) {
+    pub(in crate::ui) fn decide_file(&mut self, place: &str) {
+        if self.file_change_under_way() {
+            return;
+        }
         if let Some(error) = &self.teams.files_error {
             self.error = error.clone();
             return;
         }
-        let Some(file) = self.teams.files.iter().find(|file| file.folder == folder) else {
+        let Some(file) = self.file_at(place) else {
             self.error = "The worker no longer lists that project file.".into();
             self.mode = Mode::Normal;
             return;

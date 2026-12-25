@@ -212,6 +212,9 @@ struct App {
     teams: Teams,
     /// A team change's outcome arrives here.
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
+    /// What a decision about a project file, or a declared agent's start, did
+    /// arrives here.
+    file_change: Option<mpsc::Receiver<Result<String, String>>>,
     /// A mute's outcome arrives here.
     muting: Option<mpsc::Receiver<MarkOutcome>>,
     /// A keep's outcome arrives here.
@@ -291,7 +294,7 @@ struct App {
     offset: usize,
     height: usize,
     expanded: HashMap<String, bool>,
-    /// Each project file's row the owner opened or folded, by folder; the
+    /// Each project file's row the owner opened or folded, by its place; the
     /// rest open while their file needs the owner.
     file_open: HashMap<String, bool>,
     /// `file_open` changed since it was saved.
@@ -377,6 +380,7 @@ impl App {
             restarting: None,
             teams: Teams::default(),
             team_change: None,
+            file_change: None,
             muting: None,
             keeping: None,
             pinning: None,

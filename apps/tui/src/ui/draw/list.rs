@@ -340,8 +340,13 @@ impl App {
                 continue;
             }
             if let Some(file) = self.file_of_row(row) {
+                // Several workers' files of one project name say whose each is.
+                let on = match self.files_named(&file.project).nth(1) {
+                    Some(_) => file.on(),
+                    None => String::new(),
+                };
                 let mut spans = vec![Span::styled(
-                    format!("{} vendetta.toml  ", self.icons.get(Icon::Declared)),
+                    format!("{} vendetta.toml{on}  ", self.icons.get(Icon::Declared)),
                     FG,
                 )];
                 let color = match file.icon() {

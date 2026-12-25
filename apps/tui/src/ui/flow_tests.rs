@@ -613,6 +613,16 @@ fn a_listing_asked_for_before_a_mute_never_undoes_it_and_d_again_unmutes() {
     );
 }
 
+/// Waits for the project file's change under way and takes its outcome.
+fn settle_file(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.file_change.is_some() {
+        assert!(Instant::now() < deadline, "the change never ended");
+        app.poll_file_change();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on_enter() {
     use super::tests::row_of;
@@ -643,6 +653,8 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     assert!(flow.worker.calls_of("trust_project").is_empty());
     flow.key(&mut app, KeyCode::Char('A'));
     flow.key(&mut app, KeyCode::Enter);
+    assert_eq!(app.notice, "Trusting…");
+    settle_file(&mut app);
     assert_eq!(
         flow.worker.calls_of("trust_project"),
         vec![json!({"folder": folder, "trusted": true, "hash": "h1"})]
@@ -659,6 +671,8 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     app.rebuild();
     app.selected = row_of(&app, "Backend");
     assert!(app.start_declared(flow.terminals.socket()));
+    assert_eq!(app.notice, "Starting Backend…");
+    settle_file(&mut app);
     assert_eq!(
         flow.worker.calls_of("start_declared"),
         vec![json!({"folder": folder, "id": "backend"})]
@@ -674,6 +688,7 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     app.rebuild();
     app.selected = row_of(&app, "Backend");
     assert!(app.start_declared(flow.terminals.socket()));
+    settle_file(&mut app);
     assert_eq!(
         flow.worker.calls_of("start_declared")[1],
         json!({"folder": folder, "at": "mac", "id": "backend"})
@@ -683,6 +698,7 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     app.selected = row_of(&app, "shop");
     flow.key(&mut app, KeyCode::Char('A'));
     flow.key(&mut app, KeyCode::Enter);
+    settle_file(&mut app);
     assert_eq!(
         flow.worker.calls_of("trust_project")[1],
         json!({"folder": folder, "at": "mac", "trusted": true, "hash": "h1"})
@@ -696,11 +712,56 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     app.selected = row_of(&app, "shop");
     flow.key(&mut app, KeyCode::Char('A'));
     flow.key(&mut app, KeyCode::Enter);
+    settle_file(&mut app);
     assert!(
         app.error.contains("the file changed since"),
         "{}",
         app.error
     );
+    assert!(app.notice.is_empty(), "{}", app.notice);
+}
+
+#[test]
+fn a_worker_slow_to_trust_a_project_file_holds_no_key_up() {
+    use super::tests::row_of;
+    use crate::project_file_ui::tests::listing;
+    let flow = Flow::new();
+    let (answer, asked) = std::sync::mpsc::channel::<()>();
+    flow.worker.answer("trust_project", move |_| {
+        // Until the test lets it, or for long enough to be noticed.
+        let _ = asked.recv_timeout(Duration::from_secs(5));
+        Ok(json!({}))
+    });
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files =
+        crate::project_file_ui::parse(listing("/p/shop", "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    flow.key(&mut app, KeyCode::Char('A'));
+    flow.key(&mut app, KeyCode::Enter);
+    // The keys go on, though nothing about a project file is asked twice.
+    app.poll_file_change();
+    assert!(app.file_change.is_some() && matches!(app.mode, Mode::Normal));
+    let selected = app.selected;
+    flow.key(&mut app, KeyCode::Down);
+    assert_ne!(app.selected, selected);
+    for ask in [App::project_file_mode as fn(&mut App), |app| {
+        app.decide_file("/p/shop")
+    }] {
+        app.error.clear();
+        ask(&mut app);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(app.error.contains("still under way"), "{}", app.error);
+    }
+    answer.send(()).unwrap();
+    settle_file(&mut app);
+    assert_eq!(app.notice, "Trusted; its agents start a few at a time.");
+    assert_eq!(flow.worker.calls_of("trust_project").len(), 1);
 }
 
 /// Three agents: an approval, a question, and one working.

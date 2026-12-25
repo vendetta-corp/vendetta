@@ -852,23 +852,87 @@ impl App {
         ))
     }
 
-    /// The project file of the project row `row`.
+    /// The project file the project row `row` speaks for: of several workers'
+    /// of its name, the first that needs the owner.
     pub(super) fn row_file(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
         if row.kind != Kind::Session {
             return None;
         }
+        let mut files = self.files_named(&row.label);
+        let first = files.next()?;
+        let Some(second) = files.next() else {
+            return Some(first);
+        };
+        [first, second]
+            .into_iter()
+            .chain(files)
+            .find(|file| file.icon().is_some())
+    }
+
+    /// The files of the project named `name`: one, unless several workers run
+    /// one of that name.
+    pub(super) fn files_named<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = &'a crate::project_file_ui::File> {
         self.teams
             .files
             .iter()
-            .find(|file| file.project == row.label)
+            .filter(move |file| file.project == name)
+    }
+
+    /// The project file at `place`.
+    pub(super) fn file_at(&self, place: &str) -> Option<&crate::project_file_ui::File> {
+        self.teams.files.iter().find(|file| file.place() == place)
+    }
+
+    /// The file a schedule comes from: of two in one folder, the one that
+    /// lists it.
+    pub(super) fn file_of_schedule(
+        &self,
+        source: &vendetta_schedule::Source,
+    ) -> Option<&crate::project_file_ui::File> {
+        let mut files = self
+            .teams
+            .files
+            .iter()
+            .filter(|file| file.folder == source.folder);
+        let first = files.clone().next();
+        files
+            .find(|file| {
+                file.schedules
+                    .iter()
+                    .any(|schedule| schedule.id == source.id)
+            })
+            .or(first)
+    }
+
+    /// The project file the trust key decides on at `row`: its own, the one
+    /// it is listed beneath or declared in, else its project's.
+    pub(super) fn decided_file(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
+        let listed =
+            |key: &str| self.file_at(key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?);
+        if row.kind == Kind::Session {
+            return self.row_file(row);
+        }
+        listed(&row.key)
+            .or_else(|| listed(row.parent.as_deref()?))
+            .or_else(|| {
+                let mark = self.row_declared(row)?;
+                self.file_at(&crate::project_file_ui::place(
+                    &mark.folder,
+                    mark.worker.as_deref(),
+                ))
+            })
+            .or_else(|| self.row_file(&self.rows[self.current_project()?]))
     }
 
     /// The project file a project's file row stands for.
     pub(super) fn file_of_row(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
-        let folder = row
-            .key
-            .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?;
-        self.teams.files.iter().find(|file| file.folder == folder)
+        self.file_at(
+            row.key
+                .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?,
+        )
     }
 
     /// The declared agent a row stands for while it is not running.
@@ -880,8 +944,8 @@ impl App {
         &crate::project_file_ui::Agent,
     )> {
         let rest = row.key.strip_prefix(crate::project_file_ui::ROW_PREFIX)?;
-        let (folder, id) = rest.rsplit_once('\x1f')?;
-        let file = self.teams.files.iter().find(|file| file.folder == folder)?;
+        let (place, id) = rest.rsplit_once('\x1f')?;
+        let file = self.file_at(place)?;
         Some((file, file.agents.iter().find(|agent| agent.id == id)?))
     }
 
@@ -898,6 +962,7 @@ impl App {
             })?;
             Some(crate::project_file_ui::Mark {
                 folder: file.folder.clone(),
+                worker: file.worker.clone(),
                 id: agent.id.clone(),
                 state: agent.state.to_owned(),
                 reason: agent.reason.clone(),
@@ -940,10 +1005,11 @@ impl App {
             Line::raw(""),
             Line::styled(
                 format!(
-                    "{} {} in {}/vendetta.toml",
+                    "{} {} in {}/vendetta.toml{}",
                     self.icons.get(Icon::Declared),
                     agent.id,
-                    file.folder.trim_end_matches('/')
+                    file.folder.trim_end_matches('/'),
+                    file.on()
                 ),
                 Style::default().fg(MUTED),
             ),
@@ -970,13 +1036,13 @@ impl App {
 
     /// Why the selection cannot be renamed here: its project file names it.
     pub(super) fn named_in_file(&self) -> Option<String> {
-        let (folder, id) = match self
+        let (folder, on, id) = match self
             .rows
             .get(self.selected)
             .and_then(|row| self.placeholder(row))
         {
             Some((file, agent)) if self.focus == Focus::Tree => {
-                (file.folder.clone(), agent.id.clone())
+                (file.folder.clone(), file.on(), agent.id.clone())
             }
             _ => {
                 let key = match self.selected_entry() {
@@ -984,11 +1050,12 @@ impl App {
                     None => self.row_conversation(self.rows.get(self.selected)?)?,
                 };
                 let mark = self.teams.declared.get(&key)?;
-                (mark.folder.clone(), mark.id.clone())
+                let on = crate::project_file_ui::on(mark.worker.as_deref());
+                (mark.folder.clone(), on, mark.id.clone())
             }
         };
         Some(format!(
-            "Its project's vendetta.toml names it; rename it there: name in [agents.{id}] of {}/vendetta.toml.",
+            "Its project's vendetta.toml names it; rename it there: name in [agents.{id}] of {}/vendetta.toml{on}.",
             folder.trim_end_matches('/')
         ))
     }
