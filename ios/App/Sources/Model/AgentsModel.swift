@@ -91,21 +91,22 @@ extension AppModel {
 
     /// Trusts or untrusts a project file's folder as the owner was shown it.
     func trust(_ file: ProjectFile, _ trusted: Bool = true) async {
-        await decide(file.folder, "trust_project", file.trust(trusted), done: trusted ? "Trusted \(file.project)" : "No longer trusting \(file.project)")
+        await decide(file.id, "trust_project", file.trust(trusted), done: trusted ? "Trusted \(file.project)" : "No longer trusting \(file.project)")
     }
 
     /// Approves an agent or schedule the trusted file added, as the owner was shown it.
     func approve(_ item: ProjectFile.Pending, in file: ProjectFile) async {
-        await decide(file.folder + "#" + item.kind + ":" + item.id, "approve_project_item", file.approve(item), done: "Approved \(item.id)")
+        await decide(file.id + "#" + item.kind + ":" + item.id, "approve_project_item", file.approve(item), done: "Approved \(item.id)")
     }
 
     /// Starts a paused or failed declared agent, by its file or by what its chat says declares it.
     func startDeclared(_ agent: ProjectFile.Agent, in file: ProjectFile) async {
-        await decide(file.folder + "#" + agent.id, "start_declared", file.start(agent), done: "Starting \(agent.id)")
+        await decide(file.id + "#" + agent.id, "start_declared", file.start(agent), done: "Starting \(agent.id)")
     }
 
-    func startDeclared(folder: String, id: String) async {
-        await decide(folder + "#" + id, "start_declared", ProjectFile.start(folder: folder, id: id), done: "Starting \(id)")
+    func startDeclared(_ declared: WireDeclared) async {
+        let file = ProjectFile.id(folder: declared.folder, worker: declared.worker)
+        await decide(file + "#" + declared.id, "start_declared", ProjectFile.start(declared), done: "Starting \(declared.id)")
     }
 
     /// One owner decision about a project file at a time each; one refused
@@ -299,7 +300,8 @@ extension AppModel {
         NewAgentForm.Known(
             projects: offeredProjects, listed: projectsLoaded,
             sandboxed: Set(listing.groups.values.filter { $0.sharedBy == nil && $0.sandbox != nil }.map(\.name)),
-            away: Set(listing.groups.values.filter { !$0.startsAgents }.map(\.id)), options: launchOptions, harnesses: harnesses, own: ownWorkerName)
+            away: Set(listing.groups.values.filter { !$0.startsAgents }.map(\.id)), options: launchOptions, harnesses: harnesses,
+            runWorkers: workers.filter { $0.run != nil }.map(\.name), own: ownWorkerName)
     }
 
     /// Starts an agent as its form says: `launch` is `NewAgentForm.create`, the project, place, harness, login, model,

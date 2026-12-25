@@ -510,6 +510,7 @@ pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Opti
     // That a project file declares it shows; where the sharer keeps it does not.
     if let Some(declared) = map.get_mut("declared").and_then(Value::as_object_mut) {
         declared.insert("folder".into(), json!(""));
+        declared.remove("worker");
     }
     map.insert("share".into(), share_json(share));
     Some(entry)
@@ -1377,7 +1378,7 @@ mod tests {
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
             "managers": [host], "cwd": "/secret", "shares": [{"person": "bob"}],
             "sandbox": {"name": "groceries", "host_pane": "%4"},
-            "declared": {"folder": "/secret/clone", "id": "lead", "paused": true}});
+            "declared": {"folder": "/secret/clone", "worker": "lab", "id": "lead", "paused": true}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
         assert_eq!(seen["share"], json!({"id": "s1"}));
         assert_eq!(

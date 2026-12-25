@@ -123,11 +123,16 @@ def reply(text, request):
     return 'ok'
 
 
-# A Mod from another release: a field this build does not know, and a usage
-# reading in another shape.
-SKEW = ('usage: this.usage, stopped: this.stopped,',
-        "usage: this.usage && { ...this.usage, limits_at_ms: null, windows: {} }, stopped: this.stopped, "
-        "release: 'another',")
+# A Mod from another release: what it reports holds a field this build does not
+# know, and a usage reading in another shape. Without `snapshot` it reports nothing,
+# and no session reads idle.
+SKEW = """
+const { snapshot } = NativeBridge.prototype;
+NativeBridge.prototype.snapshot = function () {
+  const told = snapshot.call(this);
+  return { ...told, usage: told.usage && { ...told.usage, limits_at_ms: null, windows: {} }, release: 'another' };
+};
+"""
 
 
 def main():
@@ -175,9 +180,7 @@ def main():
             subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
         bridge = config / 'skills/vendetta/hooks/bridge.js'
         if old is None:
-            text = bridge.read_text()
-            assert SKEW[0] in text, 'The Mod no longer sends usage where this test changes it'
-            bridge.write_text(text.replace(SKEW[0], SKEW[1]))
+            bridge.write_text(bridge.read_text() + SKEW)
         tmux_control.BINARY = installed
 
         def tmux(*args):

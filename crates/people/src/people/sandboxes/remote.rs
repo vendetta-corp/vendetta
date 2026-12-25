@@ -117,10 +117,10 @@ fn with(of: &Of, mut args: Value) -> Value {
 }
 
 fn call_and_follow(of: &Of, method: &str, args: Value) -> Result<()> {
-    let client = client()?;
+    let mut client = client()?;
     let result = client.call(method, with(of, args))?;
     match result.get("job") {
-        Some(job) => follow(&client, job, of.at.as_deref()),
+        Some(job) => follow(&mut client, job, of.at.as_deref()),
         None => {
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
@@ -130,20 +130,13 @@ fn call_and_follow(of: &Of, method: &str, args: Value) -> Result<()> {
 
 /// Prints a job's steps as they come, as the command would there: a person's
 /// job is mirrored here, a worker's (`at`) is its own.
-fn follow(client: &vendetta_protocol_rt::Client, job: &Value, at: Option<&str>) -> Result<()> {
+fn follow(client: &mut vendetta_protocol_rt::Client, job: &Value, at: Option<&str>) -> Result<()> {
     let id = job["id"].as_str().context("A job without an id")?;
     let target = job["target"].as_str().unwrap_or_default().to_owned();
     let deadline = Instant::now() + Duration::from_secs(2 * 60 * 60);
     let mut shown: Option<String> = None;
     loop {
-        let jobs = client.call("jobs", json!({"at": at}))?;
-        let current = jobs["jobs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|entry| entry["id"] == id)
-            .cloned()
-            .context("The job is gone: its worker restarted")?;
+        let current = crate::jobs::job(client, id, at)?;
         let step = current["step"].as_str().map(str::to_owned);
         if step.is_some() && step != shown {
             println!("== {target}: {}", step.as_deref().unwrap_or_default());
@@ -166,7 +159,7 @@ fn remove(
     plan_only: bool,
     confirm: Option<&str>,
 ) -> Result<()> {
-    let client = client()?;
+    let mut client = client()?;
     let plan = client.call(
         "sandbox_project_remove_plan",
         with(of, json!({"name": name, "delete_folder": delete_folder})),
@@ -203,7 +196,7 @@ fn remove(
         with(of, json!({"plan": plan["plan"]})),
     )?;
     follow(
-        &client,
+        &mut client,
         result.get("job").context("No job")?,
         of.at.as_deref(),
     )

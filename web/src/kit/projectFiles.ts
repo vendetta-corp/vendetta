@@ -2,6 +2,7 @@
 // declares with their states, and what a trusted file added since, waiting for
 // the owner's approval (docs/project-file.md).
 import { arr, type AgentState } from "./models";
+import { shortPath } from "./launch";
 import { nameMatches } from "./projects";
 import { knownHarnesses } from "./harnesses";
 import * as kit from "./rust";
@@ -19,6 +20,12 @@ export function parseProjectFiles(value: unknown): ProjectFile[] {
     return { ...file, hash: file.hash ?? "", agents: file.agents ?? [], schedules: file.schedules ?? [], pending: file.pending ?? [] };
   });
 }
+
+/** What names one file: its folder on the worker that runs it, as two workers may each run one in the same folder. A chat's declaration names its file alike. */
+export const fileKey = ({ folder, worker }: { folder: string; worker?: string }): string => (worker ? `${worker}:${folder}` : folder);
+
+/** Where a file is, for people: its folder, and its worker in a fleet. */
+export const fileWhere = ({ folder, worker }: { folder: string; worker?: string }): string => `${shortPath(folder)}${worker ? ` on ${worker}` : ""}`;
 
 /** The project files of one project, by its name. */
 export const filesOf = (files: readonly ProjectFile[] | undefined, project: string): ProjectFile[] => (files ?? []).filter((f) => f.project === project);
@@ -45,7 +52,7 @@ export const awaitsApproval = (file: ProjectFile, agent: DeclaredAgent): boolean
 /** A row of a project's Agents: one of its chats, or a declared agent no chat shows yet. */
 export type PlacedRow<R> = { kind: "chat"; row: R } | { kind: "declared"; file: ProjectFile; agent: DeclaredAgent; depth: number };
 
-type Declares = { id: string; declared?: { folder: string; id: string } };
+type Declares = { id: string; declared?: { folder: string; worker?: string; id: string } };
 type KitPlaced = { kind: "chat"; index: number } | { kind: "declared"; file: number; agent: number; depth: number };
 
 /**
@@ -62,12 +69,12 @@ export function placeDeclared<R extends { topic: Declares; depth: number }>(
   elsewhere: readonly Declares[] = [],
 ): PlacedRow<R>[] {
   if (!files.some((f) => f.agents.length)) return rows.map((row) => ({ kind: "chat", row }));
-  const chat = (t: Declares, depth = 0) => ({ id: t.id, folder: t.declared?.folder, declared: t.declared?.id, depth });
+  const chat = (t: Declares, depth = 0) => ({ id: t.id, folder: t.declared?.folder, worker: t.declared?.worker, declared: t.declared?.id, depth });
   const placed = JSON.parse(
     kit.placeDeclared(
       JSON.stringify({
         rows: rows.map((r) => chat(r.topic, r.depth)),
-        files: files.map((f) => ({ folder: f.folder, agents: f.agents.map((a) => ({ id: a.id, manager: a.manager, conversation_key: a.conversation_key, superseded: a.state === "superseded", manages: a.manages })) })),
+        files: files.map((f) => ({ folder: f.folder, worker: f.worker, agents: f.agents.map((a) => ({ id: a.id, manager: a.manager, conversation_key: a.conversation_key, superseded: a.state === "superseded", manages: a.manages })) })),
         keys: Object.fromEntries(chatOfKey),
         elsewhere: elsewhere.map((t) => chat(t)),
       }),
@@ -77,7 +84,7 @@ export function placeDeclared<R extends { topic: Declares; depth: number }>(
 }
 
 /** What stands for a declared agent no chat shows, its place in the file: the ID of its folded team. */
-export const placeholderId = (file: Pick<ProjectFile, "folder">, agent: Pick<DeclaredAgent, "id">): string => `declared:${file.folder}#${agent.id}`;
+export const placeholderId = (file: Pick<ProjectFile, "folder" | "worker">, agent: Pick<DeclaredAgent, "id">): string => `declared:${fileKey(file)}#${agent.id}`;
 
 /** What folding a team reads of a placed row. */
 export function placedTopic<R extends { topic: { id: string; state: AgentState } }>(p: PlacedRow<R>): { id: string; state: AgentState } {
@@ -111,17 +118,6 @@ export function searchPlaced<R extends { topic: Declares & { title: string }; de
     above.push(at);
   });
   return rows.filter((_, at) => kept.has(at));
-}
-
-/** What starting a declared agent starts, in one line: "Agent Lead: lumen · large · manages a team · in Boss's team". */
-export function agentLine(agent: DeclaredAgent, agents: readonly DeclaredAgent[] = []): string {
-  const view = fileView({ folder: "", project: "", hash: "", state: "trusted", trusted: true, agents: [...agents.filter((a) => a.id !== agent.id), agent], schedules: [], pending: [] });
-  return `Agent ${kit.declaredWords(JSON.stringify(agent))[0]}: ${view?.agents.at(-1)?.run ?? ""}`;
-}
-
-/** When a file schedule runs and what it starts, in one line: "Schedule nightly-review: cron 0 3 * * * (Europe/Athens) · prompts lead". */
-export function scheduleLine(schedule: FileSchedule): string {
-  return `Schedule ${schedule.id}: ${kit.fileScheduleWords(knownHarnesses(), JSON.stringify(schedule))[0]}`;
 }
 
 /** What approving a pending item starts, from the detail it carries. */

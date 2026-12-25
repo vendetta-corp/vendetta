@@ -11,6 +11,8 @@ pub const MAX_MESSAGES: usize = 1500;
 /// What a send says when nothing confirmed it: the connection that carried
 /// it dropped, or the app ended, before Vendetta said whether it took it.
 pub const UNCONFIRMED: &str = "Not confirmed";
+/// The paired server, as `Message::went_to` names it; a worker serving directly goes by its ID.
+pub const PAIRED: &str = "";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 4;
 /// The most content keys a `hello` lists as `known`.

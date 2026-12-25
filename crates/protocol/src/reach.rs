@@ -32,7 +32,8 @@ pub enum Reach {
     /// keeps what it is about and never passes it into a sandbox. For a plugin
     /// the asked worker supervises alone, such as the app.
     Kept,
-    /// It runs on the worker `at` names, for the owner only, else on this one.
+    /// It runs on the worker `at` names, for the owner only (`jobs` for this
+    /// worker's agents too), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),

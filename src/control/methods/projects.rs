@@ -75,8 +75,8 @@ const SESSIONS_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
 /// checkout of its project, agents in it or not. The session's own folder,
 /// never each pane's current one, which a shell moves through. The host is
 /// asked for them again only when the scan shows a session not filed yet, or
-/// after [`SESSIONS_FRESH`].
-fn file_sessions(control: &mut Control) {
+/// after [`SESSIONS_FRESH`]. Never inside a sandbox, whose place is its clone.
+pub(super) fn file_sessions(control: &mut Control) {
     /// When they were filed, and the sessions then, each with its own
     /// server: a host's sessions name their lifetimes as its panes do.
     type Filed = Option<(
@@ -85,6 +85,9 @@ fn file_sessions(control: &mut Control) {
     )>;
     vendetta_instance::instance_local! {
         static FILED: std::sync::Mutex<Filed> = std::sync::Mutex::new(None);
+    }
+    if vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some() {
+        return;
     }
     let Ok((_, panes)) = control.snapshot() else {
         return;
@@ -128,10 +131,7 @@ fn listing(control: &mut Control) -> Result<Value> {
     if inside && let Some(clone) = vendetta_instance::var_os("VENDETTA_PROJECT_DIR") {
         vendetta_projects::projects::registry::locate(&clone.to_string_lossy());
     }
-    // A sandbox's is its clone, filed above, and its host's read of it stays quick.
-    if !inside {
-        file_sessions(control);
-    }
+    file_sessions(control);
     let records = vendetta_projects::projects::registry::records()?;
     // Live agents by project, as `list_agents` files them.
     let listed = control.call("list_agents", json!({}))?;
@@ -164,7 +164,9 @@ fn listing(control: &mut Control) -> Result<Value> {
             }
         })
         .collect();
-    Ok(serde_json::to_value(Projects { projects })?)
+    vendetta_people::hosts::runs::refresh();
+    let runs = known.run_kinds();
+    Ok(serde_json::to_value(Projects { projects, runs })?)
 }
 
 fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

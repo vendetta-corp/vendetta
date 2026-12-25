@@ -210,6 +210,12 @@ impl Control {
             if name == "create_agent"
                 && (arguments.get("project_id").is_some() || arguments.get("place").is_some())
             {
+                if vendetta_projects::projects::placing::may_make_run(&arguments)
+                    && self.team_creator()?.is_none()
+                {
+                    self.require_owner_or_worker("create_agent")?;
+                }
+                super::projects::file_sessions(self);
                 let (arguments, extra) =
                     match vendetta_projects::projects::placing::place_launch(arguments)? {
                         vendetta_projects::projects::placing::Placed::Answer(answer) => {

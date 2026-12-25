@@ -1542,6 +1542,9 @@ final class AppModelTests: XCTestCase {
     /// The owner's sends with this client ID that reached the mock, in order.
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
 
+    /// The connection that serves this model, none between two.
+    func connection(of model: AppModel) -> MockSocket? { (model.factory as? MockServer)?.live }
+
     func owned(_ model: AppModel, _ client: String?, in topic: String = "t-running") -> [Message] {
         model.state.messages[topic]?.filter { $0.from == .owner && $0.clientId == client } ?? []
     }
@@ -3684,7 +3687,8 @@ final class AppModelTests: XCTestCase {
         let invalid = try XCTUnwrap(model.projectFiles.files(in: "xdealer").first)
         XCTAssertTrue(invalid.canUntrust)
         XCTAssertFalse(invalid.canTrust)
-        await model.startDeclared(folder: shop.folder, id: "images")
+        await model.startDeclared(
+            WireDeclared(folder: shop.folder, worker: nil, id: "images", paused: false, idle_stopped: false, failed: "crash_loop"))
         let after = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
         XCTAssertEqual(after.pending.map(\.id), ["weekly-digest"])
         XCTAssertEqual(after.agents.map(\.state), [.running, .paused, .starting, .starting])
@@ -4053,6 +4057,133 @@ extension AppModelTests {
         XCTAssertEqual(model.draft("t-thinking"), "Kept across the switch")
     }
 
+    /// A send unanswered as its coordinator goes: the worker that serves next never had
+    /// it, so it is not sent there and waits as not confirmed.
+    func testASendAnotherServerNeverHadIsNotConfirmedAndNotSentAgain() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockSocket.cutSends = [.taken]
+        model.send(text: "cut as the coordinator went", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "cut as the coordinator went" }?.clientId)
+        let went = await wait { self.sends(client).count == 1 }
+        MockFleet.setDown(true)
+        XCTAssertTrue(went)
+        let failed = await wait { model.direct?.name == "desk" && model.isOnline && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(failed)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertEqual(sends(client).count, 1, "never sent to desk")
+        // Sent again it may run twice, so its mark and its menu ask first, in those words.
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(model.sendAgainNote(message), AppModel.words.againTwice)
+    }
+
+    /// A message that waits for a link reads as not confirmed once the app moves to desk, and is only
+    /// then written there. Back on the coordinator, which never had it, it may run twice.
+    func testASendThatWaitedForItsLinkKeepsTheServerItWentTo() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.setDown(true)
+        let offline = await wait { !model.isOnline }
+        XCTAssertTrue(offline)
+        // Twice: written before the move is seen, it goes once more to desk.
+        MockSocket.cutSends = [.unheard, .unheard]
+        model.send(text: "waited for a link", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "waited for a link" }?.clientId)
+        let went = await wait { !self.sends(client).isEmpty && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(went, "written to desk, which never answers")
+        MockSocket.cutSends = []
+        MockFleet.setDown(false)
+        let back = await wait { model.direct == nil && model.isOnline }
+        XCTAssertTrue(back)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+    }
+
+    /// The same, back on a coordinator that names no chat's `fleet_key` yet: its snapshot sets the
+    /// chat's messages aside before the send fails, and it still comes back as not confirmed.
+    func testASendSetAsideWithItsChatComesBackNotConfirmed() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.lateKeys = true
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.state.topics["t-thinking"] != nil }
+        XCTAssertTrue(direct)
+        // Desk names this chat by another id than the coordinator will, as on a real fleet.
+        let aside = "t-desk-plan"
+        guard case .object(var topic) = MockSocket.topic(aside, "Plan", "idle", group: "g-mux") else { return XCTFail("a topic") }
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
+        let listed = await wait { model.state.topics[aside]?.fleetKey == "fleet-\(aside)" }
+        XCTAssertTrue(listed)
+        MockFleet.setDown(false)
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "cut as desk went", topic: aside)
+        let client = try XCTUnwrap(model.state.messages[aside]?.last { $0.text == "cut as desk went" }?.clientId)
+        // By way of vm, whose snapshot leaves the chat out as well: once the coordinator answers, the
+        // app says it is back while it is still on vm, and only then connects.
+        let back = await wait {
+            self.sends(client).count == 1 && model.direct == nil && self.connection(of: model) != nil && model.isOnline
+                && model.state.topics[aside] == nil
+        }
+        XCTAssertTrue(back, "on the coordinator, which names no key yet")
+        XCTAssertNil(model.state.messages[aside], "set aside")
+        topic["id"] = "t-named-late"
+        topic["fleet_key"] = .string("fleet-\(aside)")
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
+        let named = await wait { model.state.topics["t-named-late"] != nil }
+        XCTAssertTrue(named, "the coordinator's event reached this model")
+        let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first, "the chat took back what was set aside")
+        XCTAssertEqual(message.delivery, .failed)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(sends(client).count, 1, "never sent to the coordinator")
+    }
+
+    /// Marks sent from a page as its server went may have arrived: the page hears that, and keeps
+    /// its drafts without offering them as refused.
+    func testPageMarksAnotherServerNeverHadAreUnknownToTheirPage() async throws {
+        defer { MockSocket.diffThreads = [:] }
+        let model = await fleetModel()
+        // The coordinator takes them, and its answer goes nowhere: this connection says no more.
+        MockSocket.generation += 1
+        let mark = WirePageMark(
+            number: 1, plugin: "diff", page: "change-\(MockSocket.diffChange)", node: "f:0", line: nil, end_line: nil, note: "Cap it at 30 s")
+        let client = model.postPageMarks([mark], shown: [], text: "Fix these", topic: "t-thinking")
+        let taken = { MockSocket.pageMarkSends.filter { $0["client_id"].string == client }.count }
+        let went = await wait { taken() == 1 }
+        XCTAssertTrue(went)
+        MockFleet.setDown(true)
+        let outcome = await model.outcome(of: client)
+        XCTAssertEqual(outcome, .uncertain(AppModel.sendDropped))
+        XCTAssertEqual(taken(), 1, "never sent to desk")
+    }
+
+    /// What was on its way as the owner unpaired never goes to the next server paired.
+    func testNothingOnItsWayGoesToTheNextServerPaired() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "for the first server", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the first server" }?.clientId)
+        let cut = await wait { self.sends(client).count == 1 }
+        XCTAssertTrue(cut)
+        model.unpair()
+        XCTAssertTrue(model.unanswered.isEmpty)
+        XCTAssertTrue(model.unansweredRequests.isEmpty)
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+        let paired = await wait { model.isOnline && model.state.topics["t-running"] != nil }
+        XCTAssertTrue(paired)
+        // One sent now is heard after whatever the link sent as it came up.
+        model.send(text: "for the next one", topic: "t-running")
+        let next = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the next one" }?.clientId)
+        let heard = await wait { self.sends(next).count == 1 }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(sends(client).count, 1)
+    }
+
     /// The size a view draws at, as it would take it with all the room it wants.
     /// (Real iOS builds no accessibility tree for a test's hosting view, so tests
     /// read what drew from sizes, never identifiers.)
@@ -4137,6 +4268,124 @@ extension AppModelTests {
         // Desk's own snapshot named both unlinked; the coordinator's names them again.
         let marked = await wait { Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }) == ["desk", "vm"] }
         XCTAssertTrue(marked, "both workers marked again")
+    }
+
+    /// A picture `side` pixels square, base64.
+    private static func picture(_ side: CGFloat, jpeg: Bool = false) -> String {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { $0.cgContext.fillEllipse(in: $0.format.bounds) }
+        return ((jpeg ? image.jpegData(compressionQuality: 1) : image.pngData()) ?? Data()).base64EncodedString()
+    }
+
+    private static let acme: JSON = ["kind": "acme", "name": "Acme run", "glyph": "A", "svg": "<svg/>", "png": .string(picture(96))]
+
+    /// A chat on a run says the run's name behind its kind's mark, from the workers list, and a new agent's form knows it
+    /// for one.
+    func testAChatOnARunCarriesItsNameAndItsKindsMark() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-running")
+        XCTAssertEqual(feed.place.first, PlacePart(kind: .host, text: "vm"))
+        guard case .object(var vm) = MockFleet.other else { return XCTFail("no worker vm") }
+        vm["run"] = Self.acme
+        MockFleet.pushWorkers([MockFleet.worker, .object(vm)])
+        let marked = await wait { feed.place.first?.run?.kind == "acme" }
+        XCTAssertTrue(marked)
+        XCTAssertEqual(feed.place.first?.text, "vm")
+        XCTAssertNil(model.feed("t-thinking").place.first?.run, "desk is no run")
+        XCTAssertEqual(model.newAgentKnown.runWorkers, ["vm"])
+        MockFleet.toldWorkers()
+        let plain = await wait { feed.place.first?.run == nil }
+        XCTAssertTrue(plain)
+    }
+
+    /// While its run is made a chat says where its agent will run, not where it was asked for, and the step it is at; failed,
+    /// it says why with Retry and keeps the run's name.
+    func testAStartNamesItsRunAndTheStepItIsAt() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-thinking")
+        XCTAssertEqual(feed.place.first?.text, "desk")
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var topic) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-thinking" }) else {
+            return XCTFail("no such chat")
+        }
+        func tell(_ state: JSON, _ start: [String: JSON]) {
+            var start = start
+            (start["since_ms"], start["run"]) = (.number(MockSocket.nowMs()), Self.acme)
+            (topic["state"], topic["start"]) = (state, .object(start))
+            socket.event(["type": "topic", "topic": .object(topic)])
+        }
+        let steps: JSON = ["create", "enroll", "linked"]
+        tell("starting", ["phase": "launching", "step": "create", "steps": steps])
+        let asked = await wait { feed.place.first?.text == "Acme run" }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(feed.place.first?.run?.kind, "acme")
+        XCTAssertEqual(feed.start?.view().title, "Starting the Acme run…")
+        XCTAssertEqual(feed.start?.view().detail, "Step 1 of 3")
+        tell("starting", ["phase": "launching", "step": "enroll", "steps": steps, "place": "acme-login"])
+        let named = await wait { feed.place.first?.text == "acme-login" }
+        XCTAssertTrue(named)
+        XCTAssertEqual(feed.start?.view().title, "Waiting for acme-login…")
+        XCTAssertEqual(feed.start?.view().detail, "Step 2 of 3")
+        tell("exited", ["phase": "failed", "place": "acme-login", "reason": "acme-login ended before its worker linked", "retry": true])
+        let failed = await wait { feed.start?.view().failed == true }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(feed.start?.view().detail, "acme-login ended before its worker linked")
+        XCTAssertEqual(feed.start?.view().retry, true)
+        XCTAssertEqual(feed.place.first?.text, "acme-login")
+        XCTAssertEqual(feed.place.first?.run?.kind, "acme")
+    }
+
+    /// A chat whose start is under way or failed keeps its host's menu in its info where it names that worker, and none
+    /// where it will run on another; its sandbox has no state until the server says one.
+    func testAStartingChatsInfoKeepsItsHostsMenuAndClaimsNoSandboxState() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-thinking")
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var topic) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-thinking" }) else {
+            return XCTFail("no such chat")
+        }
+        topic["sandbox"] = nil
+        func tell(_ state: JSON, _ start: JSON) {
+            (topic["state"], topic["start"]) = (state, start)
+            socket.event(["type": "topic", "topic": .object(topic)])
+        }
+        func menu() throws -> Bool { model.names(try XCTUnwrap(feed.place.first { $0.kind == .host }), try XCTUnwrap(feed.topic)) }
+        let since: JSON = .number(MockSocket.nowMs())
+        tell("starting", ["phase": "launching", "step": "create", "place": "desk/shop-box", "since_ms": since])
+        let making = await wait { feed.place.map(\.text).starts(with: ["desk", "shop-box"]) }
+        XCTAssertTrue(making)
+        XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
+        XCTAssertTrue(try menu())
+        tell("exited", ["phase": "failed", "place": "desk/shop-box", "reason": "No room", "retry": true, "since_ms": since])
+        let failed = await wait { feed.start?.view().failed == true }
+        XCTAssertTrue(failed)
+        XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
+        XCTAssertTrue(try menu())
+        tell("starting", ["phase": "launching", "step": "create", "place": "vm", "since_ms": since])
+        let elsewhere = await wait { feed.place.first?.text == "vm" }
+        XCTAssertTrue(elsewhere)
+        XCTAssertFalse(try menu(), "it would hold desk's agents")
+        topic["sandbox"] = ["name": "shop-box", "state": "running"]
+        topic["start"] = nil
+        socket.event(["type": "topic", "topic": .object(topic)])
+        let runs = await wait { feed.place.first?.text == "desk" }
+        XCTAssertTrue(runs)
+        XCTAssertEqual(model.sandboxState(try XCTUnwrap(feed.topic)), "running")
+        XCTAssertTrue(try menu())
+    }
+
+    /// A run's mark is drawn only from a PNG of a mark's size: nothing else a plugin sends is read as a picture.
+    func testARunsMarkIsAPngOfAMarksSize() {
+        func drawn(_ png: String) -> Bool {
+            RunMark.image(WireRunKind(kind: "acme", name: "Acme run", glyph: "A", svg: "<svg/>", png: png)) != nil
+        }
+        XCTAssertTrue(drawn(Self.picture(96)))
+        XCTAssertFalse(drawn(""))
+        XCTAssertFalse(drawn("not base64"))
+        XCTAssertFalse(drawn(Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>".utf8).base64EncodedString()))
+        XCTAssertFalse(drawn(Self.picture(96, jpeg: true)))
+        XCTAssertFalse(drawn(Self.picture(300)))
     }
 
     /// Paired with worker desk (`self_worker`), the app never moves to another worker, even
@@ -4857,9 +5106,8 @@ extension AppModelTests {
         let edge = try XCTUnwrap(shop.place("edge"))
         XCTAssertFalse(shop.view(edge).starts)
         XCTAssertEqual(shop.view(edge).note, "edge is unreachable")
-        let groups = ProjectPlace.groups(shop.places)
-        let sandbox = try XCTUnwrap(groups.sandboxes.first)
-        XCTAssertEqual(shop.view(sandbox).note, "Makes a sandbox for shop first")
+        let sandbox = try XCTUnwrap(shop.placeViews.first(where: \.sandbox))
+        XCTAssertEqual(sandbox.note, "Makes a sandbox for shop first")
     }
 
     func testHomeListingFreezesWhileCoveredWithoutExtraRedraws() async throws {
@@ -4963,6 +5211,68 @@ extension AppModelTests {
             MockSocket.presences.contains { $0["foreground"].bool == true }
         }
         XCTAssertTrue(fg)
+        model.setForeground(false)
+    }
+
+    /// The scene passes inactive on its way back from the background: the time away still counts, and the link left
+    /// is replaced. A look at the notifications, inactive alone, leaves the link as it is.
+    func testBackFromTheBackgroundTheLinkIsReplaced() async throws {
+        let fresh = AppModel.freshLink
+        AppModel.freshLink = 0
+        defer { AppModel.freshLink = fresh }
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        XCTAssertNil(model.backgrounded)
+        model.sceneChanged(.active)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        XCTAssertNotNil(model.backgrounded)
+        XCTAssertEqual(model.onlineCount, before)
+        let left = Date().addingTimeInterval(-60)
+        model.backgrounded = left
+        model.sceneChanged(.inactive)
+        XCTAssertEqual(model.backgrounded, left)
+        model.sceneChanged(.active)
+        XCTAssertNil(model.backgrounded)
+        let replaced = await wait { model.onlineCount == before + 1 && model.isOnline }
+        XCTAssertTrue(replaced)
+        model.setForeground(false)
+    }
+
+    /// A call goes on while the phone is locked, on the app's own link: back on screen the link answers a ping
+    /// and stays, and the call with it.
+    func testBackDuringACallTheLinkAndTheCallStay() async throws {
+        MockVoiceCall.on = true
+        let fresh = AppModel.freshLink
+        AppModel.freshLink = 0
+        defer {
+            MockVoiceCall.on = false
+            AppModel.freshLink = fresh
+        }
+        let model = model()
+        model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
+        model.openVoice(topic: "t-coach")
+        model.start()
+        let talks = await wait { model.voiceCall != nil && model.isOnline && model.offersKnown }
+        XCTAssertTrue(talks)
+        let call = try XCTUnwrap(model.voiceCall)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        model.backgrounded = Date().addingTimeInterval(-60)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.active)
+        XCTAssertFalse(model.offersKnown)
+        let checked = await wait { model.offersKnown }
+        XCTAssertTrue(checked)
+        XCTAssertEqual(model.onlineCount, before)
+        XCTAssertTrue(model.voiceCall === call)
+        model.endVoiceMode()
+        model.endVoiceCall()
         model.setForeground(false)
     }
 

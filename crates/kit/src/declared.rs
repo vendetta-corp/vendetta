@@ -23,10 +23,13 @@ pub struct Agent {
     pub manages: bool,
 }
 
-/// One project file's agents.
+/// One project file's agents. Its folder is on the worker that runs it: two
+/// may each run one in the same folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct File {
     pub folder: String,
+    #[serde(default)]
+    pub worker: Option<String>,
     #[serde(default)]
     pub agents: Vec<Agent>,
 }
@@ -37,6 +40,8 @@ pub struct Chat {
     pub id: String,
     #[serde(default)]
     pub folder: Option<String>,
+    #[serde(default)]
+    pub worker: Option<String>,
     #[serde(default)]
     pub declared: Option<String>,
     #[serde(default)]
@@ -147,6 +152,7 @@ pub fn place(
         let mut chat_of: HashMap<&str, &str> = HashMap::new();
         for c in &all {
             if c.folder.as_deref() == Some(file.folder.as_str())
+                && c.worker == file.worker
                 && let Some(id) = c.declared.as_deref()
             {
                 chat_of.insert(id, &c.id);

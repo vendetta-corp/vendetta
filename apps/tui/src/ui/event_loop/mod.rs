@@ -190,6 +190,7 @@ pub fn run(
             app.poll_marks();
             app.poll_deletion();
             app.poll_team_change();
+            app.poll_file_change();
             app.poll_pin();
             while let Ok(result) = bg.hub.try_recv() {
                 app.hub = match result {

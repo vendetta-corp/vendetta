@@ -184,6 +184,7 @@ impl Background {
                                 entries: read.raw.entries.clone(),
                                 files: read.raw.files.clone(),
                                 projects: read.raw.projects.clone(),
+                                workers: read.raw.workers.clone(),
                                 sandboxes: read.raw.sandboxes.clone(),
                                 shares: read.raw.shares.clone(),
                                 pins: read.raw.pins.clone(),
@@ -363,13 +364,14 @@ struct WorkerRead {
 }
 
 /// The worker's replies as it gave them: agents, history, project files,
-/// projects, sandboxes, shares, pins, and the list order.
+/// projects, workers, sandboxes, shares, pins, and the list order.
 #[derive(Clone, Default)]
 struct Replies {
     agents: Vec<serde_json::Value>,
     entries: Vec<serde_json::Value>,
     files: Option<serde_json::Value>,
     projects: Option<serde_json::Value>,
+    workers: Option<serde_json::Value>,
     sandboxes: Option<serde_json::Value>,
     shares: Option<serde_json::Value>,
     pins: Option<serde_json::Value>,
@@ -386,6 +388,7 @@ impl WorkerRead {
             entries,
             files,
             projects,
+            workers,
             sandboxes: sandboxes_listed,
             shares,
             pins,
@@ -425,7 +428,18 @@ impl WorkerRead {
             teams.set_projects(
                 serde_json::from_value(listing["projects"].clone()).unwrap_or_default(),
             );
+            teams.runs = serde_json::from_value(listing["runs"].clone()).unwrap_or_default();
         }
+        let listed_workers = workers
+            .iter()
+            .flat_map(|listing| listing["workers"].as_array());
+        teams.run_workers = listed_workers
+            .flatten()
+            .filter_map(|worker| {
+                let run = serde_json::from_value(worker["run"].clone()).ok()?;
+                Some((worker["name"].as_str()?.to_owned(), run))
+            })
+            .collect();
         let history = sandbox_entries_exited(&recorded, &listed)
             .filter_map(|(value, exited)| {
                 let mut entry: vendetta_protocol::history::Entry =
@@ -460,6 +474,9 @@ pub(super) struct Snapshot {
     /// `list_projects`, for the headers' names.
     #[serde(default)]
     projects: Option<serde_json::Value>,
+    /// `list_workers`, for the runs among them.
+    #[serde(default)]
+    workers: Option<serde_json::Value>,
     /// `list_sandboxes`, for the sandbox projects with no agents.
     #[serde(default)]
     sandboxes: Option<serde_json::Value>,
@@ -513,6 +530,7 @@ impl Snapshot {
             entries: self.entries.clone(),
             files: self.files.clone(),
             projects: self.projects.clone(),
+            workers: self.workers.clone(),
             sandboxes: self.sandboxes.clone(),
             shares: self.shares.clone(),
             pins: self.pins.clone(),
@@ -595,6 +613,7 @@ fn read_worker(
                         vendetta_protocol::Topic::History,
                         vendetta_protocol::Topic::ProjectFiles,
                         vendetta_protocol::Topic::Projects,
+                        vendetta_protocol::Topic::Workers,
                         vendetta_protocol::Topic::Sandboxes,
                         vendetta_protocol::Topic::Shares,
                         vendetta_protocol::Topic::Harnesses,
@@ -613,7 +632,9 @@ fn read_worker(
                 changed = true;
                 records |= matches!(
                     event,
-                    vendetta_protocol::Event::Projects | vendetta_protocol::Event::Resync
+                    vendetta_protocol::Event::Projects
+                        | vendetta_protocol::Event::Workers
+                        | vendetta_protocol::Event::Resync
                 );
             };
             if read_at.is_some()
@@ -644,6 +665,11 @@ fn read_worker(
                             .filter(|value| !value.is_empty())
                             .map(str::to_owned)
                     });
+                }
+                if (records || due)
+                    && let Ok(listing) = connection.call("list_workers", serde_json::json!({}))
+                {
+                    raw.workers = Some(listing);
                 }
                 // Pins and the list order before the agents, which they
                 // order; a worker that cannot say keeps the last.
@@ -799,6 +825,94 @@ mod tests {
     use crate::ui::tests::{archived, rendered, tree};
     use serde_json::json;
     use std::sync::Arc;
+
+    /// The kinds of run and the runs going reach the New agent dialog, open
+    /// already or opened later.
+    #[test]
+    fn the_workers_runs_reach_the_new_agent_dialog() {
+        let flow = Flow::new();
+        let run =
+            json!({"kind": "github", "name": "GitHub run", "glyph": "", "svg": "", "png": ""});
+        let listed = json!([{"id": "git:repo", "name": "repo", "default_place": "github",
+            "checkouts": [{"place": "host", "path": "/tmp"}],
+            "places": [{"place": "github", "kind": "run", "clonable": true},
+                       {"place": "host", "os": "linux", "checkout": "/tmp"}]}]);
+        flow.worker
+            .reply("list_projects", json!({"projects": listed}));
+        // As a chooser's first read has them: each list is asked for at once.
+        let teams = || {
+            let state = Arc::new(std::sync::Mutex::new(None::<WorkerRead>));
+            let (read, reads) = mpsc::sync_channel(1);
+            let (terminals, published) = (flow.terminals.clone(), state.clone());
+            std::thread::spawn(move || {
+                read_worker(
+                    &terminals,
+                    &crate::config::History::default(),
+                    &published,
+                    &read,
+                    &std::sync::atomic::AtomicBool::new(false),
+                    Duration::from_millis(20),
+                )
+            });
+            loop {
+                reads
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("the worker is read");
+                if let Some(worker) = state.lock().unwrap().clone()
+                    && !worker.teams.projects.is_empty()
+                {
+                    break worker.teams;
+                }
+            }
+        };
+        let mut app = App::new(tree());
+        app.server = "/tmp/vendetta-test,100,1000".into();
+        app.teams = teams();
+        let dialog = crate::launch_ui::Dialog::new("repo".into(), "/tmp".into(), vec![])
+            .with_projects(app.teams.projects.clone());
+        app.launch_dialog = Some(dialog);
+        app.relist_launch();
+        let screen = rendered(&mut app, 120, 40);
+        assert!(screen.contains("New github run"), "{screen}");
+
+        flow.worker.reply(
+            "list_projects",
+            json!({"projects": listed, "runs": [run.clone()]}),
+        );
+        flow.worker.reply(
+            "list_workers",
+            json!({"workers": [{"name": "github-going", "run": run}]}),
+        );
+        app.teams = teams();
+        app.relist_launch();
+        let key = |app: &mut App, code| {
+            let (dialog, context) = app.keyed_screen().unwrap();
+            let key = crossterm::event::KeyEvent::from(code);
+            dialog.key(key, &context, &flow.terminals);
+        };
+        let joins = |app: &mut App| {
+            let screen = rendered(app, 120, 40);
+            assert!(screen.contains("New GitHub run"), "{screen}");
+            // Its name typed, the one going is joined.
+            for _ in 0..12 {
+                if rendered(app, 120, 40).contains("Run  ▏") {
+                    break;
+                }
+                key(app, KeyCode::Tab);
+            }
+            for c in "going".chars() {
+                key(app, KeyCode::Char(c));
+            }
+            let screen = rendered(app, 120, 40);
+            assert!(screen.contains("The agent joins github-going"), "{screen}");
+        };
+        joins(&mut app);
+
+        app.launch_dialog = None;
+        app.chat_place = Some(("repo".into(), "/tmp".into()));
+        crate::ui::keys::new_agent(&mut app, &None, None).unwrap();
+        joins(&mut app);
+    }
 
     /// The chooser lists the exited chats the apps do: one the history no
     /// longer holds, and one recorded under another tmux server, as after a
