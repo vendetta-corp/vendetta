@@ -197,6 +197,17 @@ fn ask_giver(link: &Arc<Link>, worker: &str, method: &str, args: Value) -> Resul
     )
 }
 
+/// Whether another worker's answer says this one's caller may never ask it.
+fn not_its_to_ask(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    [
+        "owner_only",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+    ]
+    .iter()
+    .any(|code| said.contains(&format!("{code}: ")))
+}
+
 /// `prompts`: a conversation's of the worker that runs it, those named by id
 /// each of the worker it was sent to, and otherwise this worker's own, which
 /// `local` lists. One whose worker cannot be asked is `unanswered`, never left
@@ -249,7 +260,7 @@ pub fn prompts(
                 listed.unanswered.extend(theirs.unanswered);
             }
             // Never to be answered: this worker may not follow it.
-            Err(error) if format!("{error:#}").contains("owner_only:") => {}
+            Err(error) if not_its_to_ask(&error) => {}
             Err(_) => listed.unanswered.extend(ids),
         }
     }
@@ -387,6 +398,13 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     local
 }
 
+/// The entries of `value`'s `list` that are objects: another worker writes them
+/// as it likes, and a field set on anything else panics.
+fn objects(value: &Value, list: &str) -> Vec<Value> {
+    let entries = value[list].as_array().cloned().unwrap_or_default();
+    entries.into_iter().filter(Value::is_object).collect()
+}
+
 /// This worker's Live Activities with every other linked worker's: an
 /// agent's named by its wrapped conversation, any other's by its worker too.
 pub fn live(mut local: Value) -> Value {
@@ -395,7 +413,7 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        for mut activity in result["activities"].as_array().cloned().unwrap_or_default() {
+        for mut activity in objects(&result, "activities") {
             let own = text(&activity, "id").to_owned();
             activity["id"] = json!(match activity["conversation_key"].as_str() {
                 Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
@@ -487,7 +505,7 @@ vendetta_instance::instance_local! {
 
 /// Another worker's `event`, or the link's change (`None`): the answers it
 /// changes are asked again.
-fn forget_kept(event: Option<&Event>) {
+pub(crate) fn forget_kept(event: Option<&Event>) {
     let mut kept = KEPT_ANSWERS.lock().unwrap();
     for (method, events) in KEPT {
         if event.is_none_or(|event| events.contains(event)) {
@@ -818,6 +836,10 @@ fn theirs(entry: &mut Value, id: &str, name: &str) {
         sandbox.insert("host_pane".into(), Value::Null);
     }
     map.remove("picture");
+    // The coordinator says which worker runs the Master, never its own listing.
+    if vendetta_base::enrollment::told_master().is_none_or(|master| master.id != id) {
+        map.remove("master");
+    }
     map.insert("worker".into(), worker);
 }
 
@@ -1181,11 +1203,8 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 format!("{name}/{own}")
             }
         };
-        for mut project in result["projects"].as_array().cloned().unwrap_or_default() {
-            let places: Vec<Value> = project["places"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+        for mut project in objects(&result, "projects") {
+            let places: Vec<Value> = objects(&project, "places")
                 .into_iter()
                 .map(|mut place| {
                     let own = text(&place, "place").to_owned();
@@ -1213,6 +1232,7 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                     // worker names them, so a launch by it goes there.
                     project["places"] = json!(places);
                     project["default_place"] = json!(theirs(text(&project, "default_place")));
+                    project["checkouts"] = json!(objects(&project, "checkouts"));
                     for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
                         checkout["place"] = json!(theirs(text(checkout, "place")));
                         checkout["worker"] = json!(id);
@@ -1545,7 +1565,10 @@ fn by_keys(
         part[*list] = json!(keys);
         let answer = match worker {
             None => control.call_inner(name, part),
-            Some(_) => forward(keys[0], &part),
+            Some(_) => forward(keys[0], &part).and_then(|answer| {
+                ensure!(answer[*list].is_array(), "its answer names no {list}");
+                Ok(answer)
+            }),
         };
         match answer {
             Ok(mut answer) => {

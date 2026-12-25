@@ -506,6 +506,9 @@ for certain is answered with none, shown with none, and typed nothing. An agent 
 started too lately to tell whether it is a client goes in `starting`: until it tells, a
 terminal that closes leaves its turn running. A hook under the server records the
 conversation as the server's (`HookRecord::shared`), for whichever terminals show it.
+A hook that records `background` work gives a shell's `commands`, the processes the harness
+runs for it, and the worker leaves a shell that is a server out of what keeps the agent
+working; a harness that judges its own sets `serving`.
 `prompt` gives a message to a conversation there, makes the request a command stands for,
 or answers that only a terminal takes the text, which is then typed. `holds` reads that
 terminal's cells and cursor before that, where only `Absent`, an empty prompt, has it

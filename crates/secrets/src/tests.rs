@@ -230,7 +230,7 @@ pub(crate) struct Setup {
     /// The schemes the admin's provider serves.
     pub(crate) admin: Arc<Mutex<Vec<String>>>,
     pub(crate) config: Arc<Mutex<String>>,
-    alerts: Arc<Mutex<Vec<String>>>,
+    pub(crate) alerts: Arc<Mutex<Vec<String>>>,
     pub(crate) notices: Arc<Mutex<Vec<(String, String)>>>,
     pub(crate) dir: tempfile::TempDir,
 }
@@ -1467,9 +1467,7 @@ fn deciding_an_expired_request_writes_nothing() {
         .unwrap()
         .request
         .unwrap();
-    let mut open = setup.secrets.requests.get(&id).unwrap();
-    open.request.expires_ms = 1;
-    setup.secrets.requests.add(open);
+    setup.secrets.requests.ends(&id, 1);
     assert!(
         setup
             .secrets

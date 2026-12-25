@@ -111,6 +111,10 @@ pub struct Background {
     /// ([`crate::serving`]). Judged by whoever can see its processes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serving: bool,
+    /// The commands a background shell runs now, of a harness that runs them
+    /// itself, with no shell process: the worker judges by them whether it serves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +254,7 @@ mod tests {
             id: "b".into(),
             kind,
             serving: false,
+            commands: Vec::new(),
         }
     }
 

@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 /// The stand-in plugin the coordinator supervises: each connection to
 /// `argv[1]` becomes one of the plugin's own to the coordinator, so the test
 /// speaks as the coordinator's app. Ends when its stdin closes.
-const BRIDGE: &str = r#"
+pub(super) const BRIDGE: &str = r#"
 import os, socket, sys, threading
 target = os.environ["VENDETTA_CONTROL_SOCKET"]
 server = socket.socket(socket.AF_UNIX)
@@ -52,7 +52,7 @@ const APP: &str = "coordinator-app";
 
 /// A connection of the coordinator's app, through the coordinator to the
 /// worker it is relayed to.
-fn connect(socket: &std::path::Path) -> vendetta_protocol_rt::Client {
+pub(super) fn connect(socket: &std::path::Path) -> vendetta_protocol_rt::Client {
     wait(
         || "the coordinator relays its app".into(),
         || {

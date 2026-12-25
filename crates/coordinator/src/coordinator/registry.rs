@@ -83,7 +83,21 @@ impl Record {
     pub(super) fn made(&self) -> bool {
         self.provisioned_by.is_some()
     }
+
+    /// Refuses a made host's that says more of itself than one has to: every
+    /// record is in one file, and in what each worker lists.
+    fn short(&self) -> Result<()> {
+        ensure!(
+            !self.made() || serde_json::to_vec(self)?.len() <= MADE_RECORD,
+            "{}: the worker says too much of itself",
+            vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+        );
+        Ok(())
+    }
 }
+
+/// The most bytes of a made host's record.
+const MADE_RECORD: usize = 8 * 1024;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -272,7 +286,9 @@ impl Registry {
     /// Records a worker; `token` is kept as its digest only. A worker whose
     /// identity key the coordinator knows, enrolled still or formerly, is
     /// the same worker: it keeps its id and name, and the new token replaces
-    /// the old. Returns the worker's id.
+    /// the old. A key is public and a join proves none, so a made host's code
+    /// takes no other worker's: only that host's own again. Returns the
+    /// worker's id.
     pub fn enroll(&self, mut record: Record, token: &str) -> Result<String> {
         let mut records = self.records.lock().unwrap();
         let known = records
@@ -285,6 +301,15 @@ impl Registry {
             .iter()
             .find(|former| former.identity_pub == record.identity_pub)
             .cloned();
+        let its_own = |known: usize| {
+            let known = &records[known];
+            known.provisioned_by == record.provisioned_by && known.name == record.name
+        };
+        ensure!(
+            !record.made() || (former.is_none() && known.is_none_or(its_own)),
+            "{}: the identity key is another worker's",
+            vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+        );
         if let Some(index) = known {
             let known = &records[index];
             (record.id, record.name, record.enrolled_ms, record.icon) = (
@@ -319,6 +344,7 @@ impl Registry {
         if record.enrolled_ms == 0 {
             record.enrolled_ms = now_ms();
         }
+        record.short()?;
         let id = record.id.clone();
         match known {
             Some(index) => records[index] = record,
@@ -400,7 +426,8 @@ impl Registry {
         let Some(index) = Self::authentic(&records, &hello.worker_id, &hello.token) else {
             bail!("Unknown worker or revoked token: join again");
         };
-        let record = &mut records[index];
+        // Checked before any of it is kept.
+        let mut record = records[index].clone();
         record.version = hello.version.clone();
         record.revision = hello.revision.clone();
         record.build = hello.build.clone();
@@ -408,6 +435,8 @@ impl Registry {
         record.master_harness = hello.master_harness.clone();
         record.master_logins = hello.master_logins.clone();
         record.last_seen_ms = now_ms();
+        record.short()?;
+        records[index] = record;
         self.save(&records)?;
         drop(records);
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
@@ -467,6 +496,13 @@ impl Registry {
             .unwrap()
             .iter()
             .any(|record| record.id == id && record.provisioned_by.is_none())
+    }
+
+    /// The workers on hosts other workers made.
+    pub fn all_provisioned(&self) -> Vec<String> {
+        let records = self.records.lock().unwrap();
+        let made = records.iter().filter(|record| record.made());
+        made.map(|record| record.id.clone()).collect()
     }
 
     /// Refuses `what` for worker `id` when it runs on a host another worker

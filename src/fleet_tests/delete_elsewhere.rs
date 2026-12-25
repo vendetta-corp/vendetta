@@ -129,7 +129,7 @@ fn an_old_kept_manager_is_deleted_on_another_worker_as_on_this_one() {
             let call = json!({"key": known, "history": false, "method": "delete_agent",
                 "params": args});
             let refused = format!("{:#}", made.call("fleet_call", call).unwrap_err());
-            assert!(refused.contains("only"), "{refused}");
+            assert!(refused.starts_with("provisioned_host: "), "{refused}");
         }
         assert_eq!(history(worker, &conversation).len(), 1);
 

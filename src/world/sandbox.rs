@@ -574,6 +574,29 @@ impl Boxes {
         self.freeze(name, paused);
     }
 
+    /// Restarts container `name`'s worker alone, as an update of its config
+    /// does: a new process on the same folders, the rest of the container up.
+    pub(crate) fn restart_worker(&self, name: &str) -> Result<()> {
+        let old = self
+            .worker(name)
+            .with_context(|| format!("{name} is not running"))?;
+        let (instance, tmux) = {
+            let state = self.state();
+            let made = &state.containers[name];
+            let running = made.running.as_ref().context("it stopped meanwhile")?;
+            (made.process("worker"), running.tmux.clone())
+        };
+        old.stop_now()?;
+        super::worker::end(&old.instance);
+        let toml = std::fs::read_to_string(old.config())?;
+        let worker = Worker::start_in(instance, &old.dir, None, &toml, Some(&tmux))?;
+        let mut state = self.state();
+        let made = state.containers.get_mut(name);
+        let running = made.and_then(|made| made.running.as_mut());
+        running.context("it stopped meanwhile")?.worker = Arc::new(worker);
+        Ok(())
+    }
+
     /// Ends container `name`'s reporters, as killing their processes does.
     pub(crate) fn end_reporters(&self, name: &str) {
         self.reporters(name, |reporters| {

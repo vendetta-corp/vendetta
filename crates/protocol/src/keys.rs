@@ -70,8 +70,15 @@ pub fn sandbox_identity(key: &str) -> Option<(&str, &str)> {
     (valid_sandbox_name(name) && inner_key(inner)).then_some((name, inner))
 }
 
+/// The longest key taken from another worker, sandbox, or person.
+const INNER_KEY: usize = 1024;
+
+/// A process or conversation key another worker, sandbox, or person may name:
+/// on one line, since keys are written into prompts as they are.
 fn inner_key(key: &str) -> bool {
-    process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some()
+    key.len() <= INNER_KEY
+        && !key.contains(|c: char| c.is_control() || crate::prompt_lines::LINE_BREAKS.contains(&c))
+        && (process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some())
 }
 
 /// A key naming one of another person's keys, which a worker wraps around
@@ -180,6 +187,29 @@ mod tests {
             None
         );
         assert_eq!(worker_identity(&sandbox), None);
+    }
+
+    #[test]
+    fn a_key_with_a_line_break_or_too_long_is_never_wrapped_nor_read() {
+        let id = "00112233aabbccdd";
+        let breaks = crate::prompt_lines::LINE_BREAKS.map(String::from);
+        for part in breaks
+            .into_iter()
+            .chain(["\u{1b}".into(), "x".repeat(1024)])
+        {
+            for inner in [
+                serialized_key("conversation", &["claude", &part]),
+                process_key(&part, "claude", 7, "11"),
+            ] {
+                assert_eq!(worker_key(id, &inner), None, "{part:?}");
+                assert_eq!(sandbox_key("shop", &inner), None, "{part:?}");
+                assert_eq!(peer_key("ana", &inner), None, "{part:?}");
+                let wrapped = serialized_key("worker", &[id, &inner]);
+                assert_eq!(worker_identity(&wrapped), None, "{part:?}");
+                let nested = serialized_key("machine", &["shop", &inner]);
+                assert_eq!(worker_key(id, &nested), None, "{part:?}");
+            }
+        }
     }
 
     #[test]

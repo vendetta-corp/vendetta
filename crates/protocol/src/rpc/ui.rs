@@ -1210,7 +1210,7 @@ pub struct LeaseFence {}
 
 request!(LeaseFence = "lease_fence" => Done);
 
-/// In a sandbox: the plugin commands no host took. Its host's link only.
+/// In a sandbox: the calls it holds for its host. Its host's link only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostCalls {}
@@ -1219,7 +1219,11 @@ request!(HostCalls = "host_calls" => HostCallList);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HostCallList {
+    /// The ones no host took.
     pub calls: Vec<u64>,
+    /// The ones taken and not answered: the host ends its work for any other.
+    #[serde(default)]
+    pub taken: Vec<u64>,
 }
 
 /// In a sandbox: reads a call held for the host, once. Its host's link only.
