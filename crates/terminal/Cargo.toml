@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-terminal"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "What a terminal or multiplexer provides to Vendetta"
 license = "AGPL-3.0-only"

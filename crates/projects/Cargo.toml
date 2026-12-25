@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-projects"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The projects layer of the vendetta binary: projects and their files, workflows, and schedules"
 license = "AGPL-3.0-only"

@@ -186,7 +186,7 @@ The first request on a connection is `hello`:
 
 ```json
 {"type":"request","id":1,"method":"hello","params":{"plugin":"notes","protocol":1}}
-{"type":"response","id":1,"result":{"protocol":1,"tmux_socket":"/tmp/tmux-1000/default","version":"0.2.0","build":"…"}}
+{"type":"response","id":1,"result":{"protocol":1,"tmux_socket":"/tmp/tmux-1000/default","version":"0.3.0","build":"…"}}
 ```
 
 The reply names the worker's version and build. `plugin` is a label. The worker knows the plugin by its process: the PID and start time of the exact program it started. A wrapper script must `exec` the plugin, or the worker supervises the wrapper and refuses the calls only a supervised plugin may make, `report_health` among them.
