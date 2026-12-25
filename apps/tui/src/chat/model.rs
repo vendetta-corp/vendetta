@@ -13,6 +13,8 @@ use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS, RequestResult};
 use vendetta_kit::chat_row::Busy;
 use vendetta_kit::connect::{Endpoints, Worker};
 use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
+use vendetta_kit::start::{KitStartPlace, start_place, start_view};
+use vendetta_ui_common::icons::IconSet;
 
 mod outgoing;
 pub(crate) use outgoing::Arrived;
@@ -280,11 +282,47 @@ impl Model {
         self.endpoints.as_ref().and_then(Endpoints::direct)
     }
 
+    /// Where a chat's agent runs, or its start will (`start_place`).
+    pub(crate) fn place(&self, topic: &Topic) -> KitStartPlace {
+        let to = topic.start.as_ref().map(|s| start_place(s, &self.workers));
+        if let Some(to) = to.filter(|to| to.host.is_some()) {
+            return to;
+        }
+        let worker = topic.worker.as_ref();
+        let known = worker.and_then(|w| self.workers.iter().find(|known| known.id == w.id));
+        KitStartPlace {
+            host: worker.map(|worker| worker.name.clone()),
+            sandbox: None,
+            run: known.and_then(|known| known.run.clone()),
+        }
+    }
+
+    /// What stands for the computer `place` names: a run's mark, else its
+    /// worker's icon; none where fonts lack it.
+    pub(crate) fn mark(
+        &self,
+        topic: &Topic,
+        place: &KitStartPlace,
+        icons: &IconSet,
+    ) -> Option<String> {
+        if let Some(run) = &place.run {
+            return icons.glyph(&run.glyph).map(str::to_owned);
+        }
+        icons.worker(&self.worker_icon(topic)?).map(str::to_owned)
+    }
+
     /// The icon of a chat's worker, as the kit picks it from the worker's OS
     /// and the owner's choice; none off a coordinator.
     pub(crate) fn worker_icon(&self, topic: &Topic) -> Option<String> {
-        let worker = topic.worker.as_ref()?;
-        let known = self.workers.iter().find(|known| known.id == worker.id);
+        let named = topic.start.as_ref().and_then(|start| {
+            let host = start_place(start, &self.workers).host?;
+            self.workers.iter().find(|known| known.name == host)
+        });
+        let known = match (named, &topic.worker) {
+            (None, None) => return None,
+            (None, Some(worker)) => self.workers.iter().find(|known| known.id == worker.id),
+            (named, _) => named,
+        };
         Some(vendetta_kit::names::worker_icon(
             known.map_or("", |known| known.os.as_str()),
             known.and_then(|known| known.icon.clone()),
@@ -1410,6 +1448,23 @@ impl Model {
         {
             self.load_older(&topic);
         }
+    }
+
+    /// Starts a failed start's agent again, in its chat; false when it offers none.
+    pub(crate) fn retry_start(&mut self, topic: &str) -> bool {
+        let start = self.topic(topic).and_then(|t| t.start.as_ref());
+        if !start.is_some_and(|start| start_view(start, now_ms()).retry) {
+            return false;
+        }
+        if !self.pending_actions(topic).iter().any(|a| a == "retry") {
+            self.agent_action(
+                topic,
+                "retry",
+                json!({"topic": topic}),
+                ToastSubject::default(),
+            );
+        }
+        true
     }
 
     /// Retry on a chat whose history read failed: the server reads it again,

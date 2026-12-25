@@ -398,6 +398,12 @@ impl ChatView {
         };
         let unreachable = self.model.unreachable(&topic);
         let queue = self.queue_lines(&topic.id);
+        let start = Paragraph::new(self.start_lines(&topic, now)).wrap(Wrap { trim: true });
+        let start_height = match topic.start {
+            // Never all of the room: the chat keeps some.
+            Some(_) => (start.line_count(area.width) as u16).min(area.height / 3),
+            None => 0,
+        };
         let composer_height = if unreachable.is_some() {
             2
         } else {
@@ -405,9 +411,10 @@ impl ChatView {
                 + u16::from(!self.note_people().0.is_empty())
         };
         // The title row, then a blank line before the transcript.
-        let [header, body, queued, composer] = Layout::vertical([
+        let [header, body, starting, queued, composer] = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
+            Constraint::Length(start_height),
             Constraint::Length(queue.len() as u16),
             Constraint::Length(composer_height),
         ])
@@ -415,6 +422,7 @@ impl ChatView {
         frame.render_widget(Paragraph::new(self.header(&topic, icons, now)), header);
         self.draw_transcript(frame, body, &topic, now);
         self.draw_find_and_menu(frame, body);
+        frame.render_widget(start, starting);
         if !queue.is_empty() {
             frame.render_widget(Paragraph::new(queue), queued);
         }
@@ -539,6 +547,33 @@ impl ChatView {
         lines
     }
 
+    /// A new agent's start under its chat, as the apps' card: what it is doing
+    /// and how far that is, or why it failed, with the key that tries again.
+    fn start_lines(&self, topic: &Topic, now: i64) -> Vec<Line<'static>> {
+        let Some(start) = &topic.start else {
+            return Vec::new();
+        };
+        let view = vendetta_kit::start::start_view(start, now);
+        let tone = match view.tone.as_str() {
+            "error" => crate::dialog::RED,
+            "attention" => YELLOW,
+            _ => FG,
+        };
+        let mut title = vec![Span::styled(view.title, Style::default().fg(tone))];
+        if view.retry
+            && let Some(key) = self.keys.label(ChatAction::RetryHistory)
+        {
+            title.push(Span::styled(
+                format!("  {key} Retry"),
+                Style::default().fg(MUTED),
+            ));
+        }
+        let detail = view
+            .detail
+            .map(|detail| Line::styled(detail, Style::default().fg(MUTED)));
+        std::iter::once(Line::from(title)).chain(detail).collect()
+    }
+
     pub(super) fn header(&self, topic: &Topic, icons: &IconSet, now: i64) -> Line<'static> {
         let state = list::shown(self.model.state_of(topic));
         let glyph = state.map_or(icons.get(Icon::Exited), |s| s.icon(icons));
@@ -570,16 +605,11 @@ impl ChatView {
             .and_then(|id| self.model.chat.state.groups.get(id))
             .map(|group| group.title());
         // The worker by its icon and name; a tag standing in for the icon is its name.
-        let worker = topic.worker.as_ref().map(|w| {
-            match self
-                .model
-                .worker_icon(topic)
-                .as_deref()
-                .and_then(|i| icons.worker(i))
-            {
-                Some(glyph) => format!("{glyph} {}", w.name),
-                None => w.name.clone(),
-            }
+        let at = self.model.place(topic);
+        let mark = self.model.mark(topic, &at, icons);
+        let worker = at.host.map(|name| match mark {
+            Some(glyph) => format!("{glyph} {name}"),
+            None => name,
         });
         let place: Vec<&str> = [project.as_deref(), worker.as_deref()]
             .into_iter()
