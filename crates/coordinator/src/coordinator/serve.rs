@@ -224,20 +224,27 @@ pub fn serve() -> Result<()> {
     });
     let pools = Pools::new(CALLS);
     let calls = Calls::start("coord-poll-fleet", pools.links.clone(), pools.calls.clone())?;
+    let registry = Registry::open(
+        state.join("workers.json"),
+        vendetta_people::people::sharing::build_info(),
+        {
+            let subscribers = subscribers.clone();
+            Box::new(move |event| subscribers.publish(event))
+        },
+    )?;
+    let router = super::route::Router::knowing(
+        registry
+            .records()
+            .iter()
+            .map(|record| (record.id.clone(), record.name.clone())),
+    );
     let coordinator = Arc::new(Coordinator {
-        registry: Registry::open(
-            state.join("workers.json"),
-            vendetta_people::people::sharing::build_info(),
-            {
-                let subscribers = subscribers.clone();
-                Box::new(move |event| subscribers.publish(event))
-            },
-        )?,
+        registry,
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
-        router: super::route::Router::default(),
+        router,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
         master: super::master::Master::new(
             super::config_path(),

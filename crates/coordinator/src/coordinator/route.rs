@@ -88,12 +88,27 @@ struct Session {
 #[derive(Default)]
 pub struct Router {
     sessions: Mutex<HashMap<String, Session>>,
+    /// Each worker's name by its id, kept while it is not linked: a refusal
+    /// names it.
+    names: Mutex<HashMap<String, String>>,
 }
 
 impl Router {
+    /// The workers enrolled before this run, `(id, name)`.
+    pub fn knowing(names: impl IntoIterator<Item = (String, String)>) -> Self {
+        Self {
+            names: Mutex::new(names.into_iter().collect()),
+            ..Self::default()
+        }
+    }
+
     /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
     pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+        self.names
+            .lock()
+            .unwrap()
+            .insert(id.to_owned(), name.to_owned());
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
@@ -126,7 +141,12 @@ impl Router {
             .unwrap()
             .get(id)
             .map(|session| session.link.clone())
-            .with_context(|| format!("worker_unreachable: worker {id} is not linked"))
+            .with_context(|| match self.names.lock().unwrap().get(id) {
+                Some(name) => {
+                    format!("worker_unreachable: {name} is not linked to the coordinator now")
+                }
+                None => "worker_unreachable: its worker is not one of the coordinator's".into(),
+            })
     }
 
     /// Every linked worker: `(id, name, link)`.
