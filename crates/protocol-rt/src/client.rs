@@ -250,6 +250,25 @@ impl Client {
         self.call_inner(method, params, Some(timeout))
     }
 
+    /// The web link of a page in this worker's pages folder: in the
+    /// coordinator's app when it has one, which knows the page by this
+    /// worker's name too, else in the worker's own app; none without either.
+    pub fn page_link(&self, page: &str) -> Option<String> {
+        let ask = |method| {
+            self.call_timeout(method, serde_json::json!({}), Duration::from_secs(5))
+                .unwrap_or_default()
+        };
+        let fleet = ask("coordinator_status");
+        if let (Some(app), Some(worker)) =
+            (fleet["app_url"].as_str(), fleet["worker_name"].as_str())
+            && let Some(link) =
+                vendetta_protocol::page_link(app, &vendetta_protocol::fleet_page(worker, page))
+        {
+            return Some(link);
+        }
+        vendetta_protocol::page_link(ask("app_address")["url"].as_str()?, page)
+    }
+
     /// Calls a typed worker method ([`vendetta_protocol::rpc`]).
     pub fn request<R: rpc::Request>(&self, request: &R) -> Result<R::Reply> {
         let reply = self.call_inner(R::METHOD, request.params()?, None)?;
@@ -515,6 +534,54 @@ mod tests {
         match read_frame(reader).unwrap() {
             Some(Frame::Request { id, method, .. }) => (id, method),
             other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_page_is_linked_in_the_coordinators_app_else_in_the_workers_own() {
+        let own = json!({"url": "wss://desk.ts.net:8743/v1", "port": 8743});
+        let hub = "wss://hub.ts.net/v1";
+        for (fleet, address, link) in [
+            (
+                json!({"state": "linked", "app_url": hub, "worker_name": "desk"}),
+                own.clone(),
+                Some("https://hub.ts.net/?page=desk~plan%20b"),
+            ),
+            // Joined while the coordinator runs no app, or before it said the name.
+            (
+                json!({"state": "linked", "worker_name": "desk"}),
+                own.clone(),
+                Some("https://desk.ts.net:8743/?page=plan%20b"),
+            ),
+            (
+                json!({"state": "linked", "app_url": hub}),
+                own.clone(),
+                Some("https://desk.ts.net:8743/?page=plan%20b"),
+            ),
+            (
+                json!({"state": "off"}),
+                own,
+                Some("https://desk.ts.net:8743/?page=plan%20b"),
+            ),
+            (json!({"state": "off"}), json!({}), None),
+        ] {
+            let said = fleet.to_string();
+            let (_directory, path, server) = serve(move |reader, writer| {
+                while let Ok(Some(Frame::Request { id, method, .. })) = read_frame(reader) {
+                    let result = match method.as_str() {
+                        "coordinator_status" => fleet.clone(),
+                        "app_address" => address.clone(),
+                        other => panic!("unexpected {other}"),
+                    };
+                    let (result, error) = (Some(result), None);
+                    write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+                }
+            });
+            let client = Client::connect(&path, "test").unwrap();
+            assert_eq!(client.page_link("plan b").as_deref(), link, "{said}");
+            client.close();
+            drop(client);
+            server.join().unwrap();
         }
     }
 

@@ -458,7 +458,8 @@ impl Hub {
                 let info = state
                     .page_info(page)
                     .context("That page is no longer in the pages folder")?;
-                Some((info.title, path))
+                let place = state.page_place(input.topic.as_deref(), page, &path);
+                Some((info.title, place))
             }
             None => None,
         };
@@ -685,7 +686,7 @@ impl Hub {
             (_, text, Some(marked)) => {
                 Some(crate::page_marks::prompt(text.as_deref(), &marked.block))
             }
-            (Some((title, path)), Some(text), None) => Some(page_prompt(title, path, text)),
+            (Some((title, place)), Some(text), None) => Some(page_prompt(title, place, text)),
             _ => input.text.clone(),
         };
         first.reply_to = reply_to;

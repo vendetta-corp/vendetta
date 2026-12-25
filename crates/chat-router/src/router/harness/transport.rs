@@ -82,6 +82,7 @@ impl Transport for FakeTransport {
             question_cards: state.question_cards,
             approval_buttons: state.approval_buttons,
             takes_files: state.takes_files,
+            shows_pages: state.shows_pages,
             away_from_worker: state.away_from_worker,
             ..Capabilities::default()
         }

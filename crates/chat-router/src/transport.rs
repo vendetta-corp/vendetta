@@ -858,6 +858,9 @@ pub struct Capabilities {
     /// Whether a final reply's linked documents (PDFs, archives, text)
     /// attach here as files; elsewhere they stay links.
     pub takes_files: bool,
+    /// Whether a final reply's linked pages attach here, from the pages
+    /// folder; elsewhere they stay links.
+    pub shows_pages: bool,
     /// Whether progress after an owner prompt starts a new message below it,
     /// rather than editing the one above.
     pub progress_follows_input: bool,
@@ -896,6 +899,7 @@ impl Default for Capabilities {
             native_references: false,
             takes_media: false,
             takes_files: false,
+            shows_pages: false,
             progress_follows_input: false,
             wants_history: false,
             shows_from_memory: false,

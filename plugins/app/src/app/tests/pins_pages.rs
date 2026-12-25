@@ -352,6 +352,77 @@ fn pages_send_text_with_their_title_and_file() {
     );
 }
 
+/// The copy of a page made on another worker, or in a sandbox, is named to its
+/// agent as that agent has it.
+#[test]
+fn a_page_made_elsewhere_is_named_to_its_agent_by_its_own_file() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let chat = topic(&mut app).thread.unwrap();
+    let worker = wire::TopicWorker {
+        id: "00112233aabbccdd".into(),
+        name: "build box".into(),
+    };
+    let sandbox = wire::AgentSandbox {
+        name: "groceries".into(),
+        state: wire::SandboxState::Running,
+    };
+    let here = |page: &str| {
+        fs::canonicalize(pages.join(format!("{page}.html")))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    for (worker, sandbox, page, place) in [
+        (Some(&worker), None, "build box~plan", Some("plan")),
+        (
+            Some(&worker),
+            Some(&sandbox),
+            "build box~groceries--plan",
+            Some("plan"),
+        ),
+        (None, Some(&sandbox), "groceries--plan", Some("plan")),
+        // Its own page, whatever it is called.
+        (None, None, "build box~plan", None),
+        (Some(&worker), None, "plan", None),
+    ] {
+        let blob = write_page(&pages, page, "<title>Plan</title>");
+        hub.lock().set_chats(vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "conversation".into(),
+            worker: worker.cloned(),
+            sandbox: sandbox.cloned(),
+            local: worker.is_none(),
+            ..Default::default()
+        }]);
+        hub.submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: format!("from-{page}-{}", worker.is_some()),
+            device: None,
+            topic: Some(chat.clone()),
+            text: Some("Done".into()),
+            reply_to: None,
+            progress_item: None,
+            attachments: Vec::new(),
+            page: Some(blob),
+            marks: Vec::new(),
+        })
+        .unwrap();
+        let place = place.map_or_else(
+            || here(page),
+            |own| format!("{own}.html in your pages folder"),
+        );
+        assert_eq!(
+            hub.lock().incoming.back().unwrap().text.as_deref(),
+            Some(format!("Sent from the Vendetta page \"Plan\" ({place}):\nDone").as_str()),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     let (directory, hub, app) = hub();

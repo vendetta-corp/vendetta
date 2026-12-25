@@ -574,6 +574,10 @@ listen = "{relay_socket}"
             page = client.call('read_agent_page', {'id': handle, 'page': 'plan'})
             assert base64.b64decode(page['data']).startswith(b'<p>hi'), page
             assert client.call('read_agent_page', {'id': handle, 'page': '../x'}, error=True)
+            # By name, as another worker's app asks for it.
+            named = client.call('read_page', {'page': f'{name}--plan'})
+            assert named == {'page': f'{name}--plan', 'data': page['data']}, named
+            assert client.call('read_page', {'page': f'{name}--none'}, error=True)
             print('PASS reply images, /photo files, and pages come from the sandbox as bytes')
 
             wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'

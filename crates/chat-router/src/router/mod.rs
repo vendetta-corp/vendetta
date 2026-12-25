@@ -73,6 +73,7 @@ mod live;
 mod writes;
 pub use alerts::{Origin, OriginKind, origin_name, shown_origin};
 pub use live::{Listed as LiveListed, StatusAgent, StatusSource};
+pub use pages::keep_page;
 #[path = "../commands.rs"]
 pub mod commands;
 #[path = "../delivery_diagnostics.rs"]
@@ -110,6 +111,8 @@ mod idle_timeout;
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../pages.rs"]
+mod pages;
 #[path = "../progress.rs"]
 pub mod progress;
 #[path = "../recovery.rs"]

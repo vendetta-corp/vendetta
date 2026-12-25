@@ -184,6 +184,25 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 wire::AgentPage,
             >(page)?)?)
         }
+        "read_page" => {
+            let mut read: wire::ReadPage = serde_json::from_value(args.clone())?;
+            let Some((link, page)) = links.page(&read.page) else {
+                return Ok(None);
+            };
+            control.require_owner(name)?;
+            let named = std::mem::replace(&mut read.page, page);
+            read.at = None;
+            match link.call(name, serde_json::to_value(read)?, Duration::from_secs(60)) {
+                Ok(page) => {
+                    let mut page: wire::PageFile = serde_json::from_value(page)?;
+                    page.page = named;
+                    Ok(serde_json::to_value(page)?)
+                }
+                // The copy a reply left here is still the host's to show.
+                Err(_) if super::inside::page(&named).is_ok() => return Ok(None),
+                Err(error) => Err(error),
+            }
+        }
         "plan_history_deletion" => {
             if needs_sandbox(control, args) {
                 control.require_owner(name)?;

@@ -133,6 +133,13 @@ impl Links {
         self.links.lock().unwrap().get(name).cloned()
     }
 
+    /// The sandbox a page named `SANDBOX--PAGE` is of, and its name there.
+    pub(crate) fn page(&self, name: &str) -> Option<(Arc<Link>, String)> {
+        name.match_indices("--")
+            .filter(|(at, _)| at + 2 < name.len())
+            .find_map(|(at, _)| Some((self.get(&name[..at])?, name[at + 2..].to_owned())))
+    }
+
     /// The link of `name`, reading the projects again first when it has
     /// none yet: a project just added is linked before its first launch.
     pub(crate) fn get_fresh(self: &Arc<Self>, name: &str) -> Option<Arc<Link>> {

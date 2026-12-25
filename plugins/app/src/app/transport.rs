@@ -511,6 +511,7 @@ impl Transport for App {
             native_references: true,
             takes_media: true,
             takes_files: true,
+            shows_pages: true,
             progress_follows_input: true,
             wants_history: true,
             // Messages live in the hub's memory; the apps read history from transcripts.

@@ -22,6 +22,7 @@ pub(super) const METHODS: &[Method] = &[
     ("read_agent_file_image", files::read_agent_file),
     ("read_agent_file", files::read_agent_file_piece),
     ("read_agent_page", files::read_agent_file),
+    ("read_page", files::read_page),
     ("read_agent_progress", read_agent_progress),
     ("read_agent_tool", read_agent_tool),
     ("read_agent_todos", read_agent_todos),

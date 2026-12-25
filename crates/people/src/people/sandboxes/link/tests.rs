@@ -216,6 +216,30 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
 }
 
 #[test]
+fn a_page_named_with_its_sandbox_is_that_sandboxes() {
+    let named = |name: &str| (name.to_owned(), Arc::new(Link::new(sandbox(name))));
+    let links = Links {
+        links: Mutex::new([named("m"), named("a--b")].into()),
+        publish: Box::new(|_| {}),
+        config: None,
+    };
+    for (name, found) in [
+        ("m--plan", Some(("m", "plan"))),
+        ("m--plan--b", Some(("m", "plan--b"))),
+        ("a--b--plan", Some(("a--b", "plan"))),
+        ("a--plan", None),
+        ("plan", None),
+        ("m--", None),
+    ] {
+        let page = links.page(name);
+        let page = page
+            .as_ref()
+            .map(|(link, page)| (link.sandbox.name.as_str(), page.as_str()));
+        assert_eq!(page, found, "{name}");
+    }
+}
+
+#[test]
 fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
     let links = Arc::new(Links {
         links: Mutex::default(),

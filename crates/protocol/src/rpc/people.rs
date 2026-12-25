@@ -56,6 +56,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<ReadAgentFile>(),
         typed::<StageAgentFile>(),
         typed::<ReadAgentPage>(),
+        typed::<ReadPage>(),
         typed::<CredentialApprove>(),
         typed::<CredentialForget>(),
         typed::<CredentialList>(),
@@ -1106,6 +1107,28 @@ pub struct ReadAgentPage {
 }
 
 request!(ReadAgentPage = "read_agent_page" => AgentPage);
+
+/// A page of a worker's pages folder by its file name without `.html`;
+/// `SANDBOX--PAGE` is the page of that project sandbox, whether or not it was
+/// copied to the worker's folder. The owner and supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadPage {
+    pub page: String,
+    /// The worker that has it, by name; this one by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+request!(ReadPage = "read_page" => PageFile);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PageFile {
+    pub page: String,
+    /// Its HTML, base64.
+    pub data: String,
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]

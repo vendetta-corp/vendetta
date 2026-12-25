@@ -366,6 +366,7 @@ impl Shared {
 
 mod agents;
 pub(crate) mod coordinator;
+mod fleet_pages;
 mod handle;
 mod harnesses;
 mod notes;

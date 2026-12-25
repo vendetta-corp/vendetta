@@ -224,6 +224,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "host_stop",
             "host_update",
             "jobs",
+            "read_page",
             "sandbox_fetch",
             "sandbox_project_create",
             "sandbox_project_finish",
@@ -576,6 +577,7 @@ mod tests {
             "person_notes",
             "picture_read",
             "plan_history_deletion",
+            "plan_selection",
             "quiet_schedule",
             "record_prompt",
             "report_shown",
@@ -610,16 +612,20 @@ mod tests {
             "deletions_transition",
             "disable_schedule",
             "enable_schedule",
+            "expose_report",
+            "git_report",
             "harness_logo",
             "leave_share",
             "notification_delivered",
             "plugin_install_confirm",
             "plugin_install_retry",
             "project_set",
+            "proxy_report",
             "run_schedule",
             "schedule_history",
             "schedule_remove",
             "start_declared",
+            "tools_report",
             "trigger_schedule",
             "trust_project",
             "unshare",
@@ -628,6 +634,10 @@ mod tests {
             "workflow_set",
         ],
     ];
+
+    /// Arguments that list agents or conversations inside their own records,
+    /// as `plan_selection` does.
+    const LISTS: &[&str] = &["targets", "entries", "scopes"];
 
     #[test]
     fn a_method_that_may_name_an_agent_is_an_agents_or_reviewed() {
@@ -639,7 +649,7 @@ mod tests {
             .filter(|method| {
                 arguments(method)
                     .iter()
-                    .any(|name| NAMES.contains(&name.as_str()))
+                    .any(|name| NAMES.iter().chain(LISTS).any(|known| known == name))
             })
             .collect();
         let missed: Vec<_> = may_name.difference(&reviewed).collect();

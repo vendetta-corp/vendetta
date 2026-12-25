@@ -18,7 +18,37 @@ pub(super) const PIN_CHECK: Duration = Duration::from_secs(2);
 #[cfg(test)]
 pub(super) const PIN_CHECK: Duration = Duration::ZERO;
 
+/// Where the page a device names is kept.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PageHome {
+    /// In this pages folder, by this name.
+    Here(String),
+    /// In another worker's, by its name there; what is here is a copy, by the
+    /// name the fleet has for it (`vendetta_protocol::fleet_page`).
+    On { worker: String, page: String },
+}
+
 impl State {
+    /// Where the page a device names `name` is kept: this worker's own may be
+    /// named as the coordinator's app names it.
+    pub(crate) fn page_home(&self, name: &str) -> PageHome {
+        let own = self.self_worker.as_ref().map(|worker| &worker.name);
+        let named = self
+            .worker_names
+            .iter()
+            .chain(own)
+            .filter_map(|worker| Some((worker, vendetta_protocol::page_of(worker, name)?)))
+            .max_by_key(|(worker, _)| worker.len());
+        match named {
+            Some((worker, page)) if Some(worker) == own => PageHome::Here(page.to_owned()),
+            Some((worker, page)) => PageHome::On {
+                worker: worker.clone(),
+                page: page.to_owned(),
+            },
+            None => PageHome::Here(name.to_owned()),
+        }
+    }
+
     /// A chat's pinned pages as their files now are; a page whose file is
     /// gone is left out.
     pub(super) fn pins(&self, topic: &TopicMeta) -> Vec<wire::Pin> {
@@ -101,12 +131,38 @@ impl State {
     /// title, and the chat it was last delivered or pinned in (`null` for
     /// the root chat or none).
     pub(crate) fn open_page(&self, page: &str) -> Result<Value> {
+        let own = match self.page_home(page) {
+            PageHome::Here(own) => own,
+            PageHome::On { .. } => page.to_owned(),
+        };
+        let page = own.as_str();
         ensure!(valid_page_name(page), "That is not a page");
         let info = self
             .page_info(page)
             .context("That page is no longer in the pages folder")?;
         let topic = self.page_topic(page);
         Ok(json!({"blob": info.blob, "title": info.title, "topic": topic}))
+    }
+
+    /// Where the agent of `topic` finds `page`, whose file here is `path`: the
+    /// copy of a page made elsewhere is in the agent's own pages folder, under
+    /// its own name.
+    pub(super) fn page_place(&self, topic: Option<&str>, page: &str, path: &Path) -> String {
+        let worker = topic.and_then(|topic| self.listed_worker(topic));
+        let mut own = worker
+            .and_then(|worker| vendetta_protocol::page_of(&worker.name, page))
+            .unwrap_or(page);
+        if let Some(sandbox) = topic.and_then(|topic| self.sandboxes.get(topic)) {
+            own = own
+                .strip_prefix(sandbox.name.as_str())
+                .and_then(|rest| rest.strip_prefix("--"))
+                .unwrap_or(own);
+        }
+        if own == page {
+            path.display().to_string()
+        } else {
+            format!("{own}.html in your pages folder")
+        }
     }
 
     /// Pins a page to a chat, after the chat's other pins; a page already
@@ -554,14 +610,15 @@ pub(crate) fn save_page_state(directory: &Path, blob: &str, data: &Value) -> Res
     .context("The page's state could not be saved")
 }
 
-/// The line before what the owner sent from a page: which page, and its file.
+/// The line before what the owner sent from a page: which page, and its file
+/// ([`State::page_place`]).
 pub(super) const FROM_PAGE: &str = "Sent from the Vendetta page ";
 
-pub(super) fn page_prompt(title: &str, path: &Path, text: &str) -> String {
+pub(super) fn page_prompt(title: &str, place: &str, text: &str) -> String {
     format!(
         "{FROM_PAGE}{} ({}):\n{text}",
         wire::quoted_json(title),
-        wire::single_line(&path.display().to_string())
+        wire::single_line(place)
     )
 }
 

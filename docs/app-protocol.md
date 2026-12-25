@@ -1958,17 +1958,22 @@ the end of a reply. A final reply's links to `.html` files inside that folder
 `mime: "text/html"` on the message; other transports keep the link. A
 [sandbox](sandboxes.md) agent's pages come from its sandbox and are kept in that
 folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
-sandbox cannot give shows as the link's text alone. A page's
+sandbox cannot give shows as the link's text alone. A page of another worker's
+agent comes from that worker, and is kept as `WORKER~<page>.html`, `WORKER` its
+name (`WORKER~NAME--<page>.html` from a sandbox there). A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 
 A page's web link is `<web base>/?page=<name>`: `<web base>` is
 `[plugins.app] public_url` as an origin, `wss://` read as `https://`
 (`ws://` as `http://`) and its path dropped, and `<name>` the file name without
-`.html`, URL-encoded; `vendetta page link FILE` prints it. In a final reply, a
-web link with exactly that base, written as a Markdown link or bare, attaches
-its page as a `file://` link does, with the same limits. The web client opens
-such a link with `open`.
+`.html`, URL-encoded; `vendetta page link FILE` prints it. On a worker whose
+coordinator runs an app, the base is that app's and the name `WORKER~<page>`. In
+a final reply, a web link with exactly that base, or the base of the agent's own
+worker, written as a Markdown link or bare, attaches its page as a `file://` link
+does, with the same limits. The web client opens such a link with `open`, which
+reads a page of another worker there each time, and shows the copy kept here
+while that worker is out of reach.
 
 Clients render pages without network access or storage of their own, and give
 each page this script API:

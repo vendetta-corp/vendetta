@@ -1127,7 +1127,7 @@ impl State {
     }
 
     /// The worker the listings name for a chat, as [`Self::topic_worker`].
-    fn listed_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
+    pub(super) fn listed_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
         }

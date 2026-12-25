@@ -220,3 +220,81 @@ fn a_connection_follows_at_most_sixteen_pages() {
     let missing = page(&mut a, "missing", "watch", json!({"blob": blob("gone")}));
     assert!(missing["ok"] == false, "{missing}");
 }
+
+/// A page another worker keeps opens by the fleet's name for it, read there
+/// each time; while that worker cannot be asked, the copy opens, or the reason
+/// is said when there is none.
+#[test]
+fn a_page_of_another_worker_opens_by_name() {
+    limited(|| {
+        let fixture = fixture_with(Some("control.sock"));
+        let html = Arc::new(Mutex::new(Some("<title>Plan</title>")));
+        let calls = {
+            let html = html.clone();
+            fake_control(
+                fixture.directory.join("control.sock"),
+                move |method, params| {
+                    if method != "read_page" {
+                        return Some(Ok(json!({})));
+                    }
+                    use base64::Engine;
+                    Some(match *html.lock().unwrap() {
+                        Some(html) => Ok(json!({"page": params["page"],
+                        "data": base64::engine::general_purpose::STANDARD.encode(html)})),
+                        None => Err("worker_unreachable: no worker mini is linked".into()),
+                    })
+                },
+            )
+        };
+        let pages = fixture.directory.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        std::fs::write(pages.join("plan.html"), "<title>Mine</title>").unwrap();
+        {
+            let mut state = fixture.hub.lock();
+            state.pages = pages.clone();
+            state.set_self_worker(Some(wire::TopicWorker {
+                id: "a".into(),
+                name: "desk".into(),
+            }));
+            state.set_worker_names(
+                vec!["a".into(), "b".into()],
+                vec!["desk".into(), "mini".into()],
+            );
+        }
+        let (mut device, _, _) = pair(&fixture);
+        let mut open =
+            |request: &str, name: &str| page(&mut device, request, "open", json!({"page": name}));
+        let opened = open("o1", "mini~plan");
+        assert_eq!(opened["data"]["title"], "Plan", "{opened}");
+        assert_eq!(
+            opened["data"]["blob"]
+                .as_str()
+                .unwrap()
+                .split_once('.')
+                .unwrap()
+                .1,
+            "mini~plan"
+        );
+        *html.lock().unwrap() = Some("<title>Plan v2</title>");
+        assert_eq!(open("o2", "mini~plan")["data"]["title"], "Plan v2");
+        *html.lock().unwrap() = None;
+        assert_eq!(open("o3", "mini~plan")["data"]["title"], "Plan v2");
+        let refused = open("o4", "mini~other");
+        assert_eq!(
+            (&refused["ok"], &refused["message"]),
+            (&json!(false), &json!("no worker mini is linked"))
+        );
+        // This worker's own, as it and as the coordinator's app name it.
+        assert_eq!(open("o5", "plan")["data"]["title"], "Mine");
+        assert_eq!(open("o6", "desk~plan")["data"]["title"], "Mine");
+        let asked: Vec<Value> = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == "read_page")
+            .map(|(_, params)| params.clone())
+            .collect();
+        assert_eq!(asked.len(), 4, "{asked:?}");
+        assert_eq!(asked[0], json!({"page": "plan", "at": "mini"}));
+    });
+}

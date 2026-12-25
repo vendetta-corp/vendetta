@@ -58,6 +58,13 @@ pub fn open_with(
                     .context("sandbox_unsupported: No such page in the sandbox.")?;
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
             }
+            // By its name on the worker: a sandbox's with the sandbox's.
+            "read_page" => {
+                let page = args["page"].as_str().unwrap_or_default();
+                let data = harness.worker_pages.get(page).context("No such page")?;
+                Ok(json!({"page": page, "data": STANDARD.encode(data)}))
+            }
+            "app_address" => Ok(json!({"url": harness.app_url})),
             "stage_agent_file" => {
                 let piece = STANDARD.decode(args["data"].as_str().unwrap_or_default())?;
                 ensure!(piece.len() <= vendetta_protocol::rpc::people::MAX_STAGED_PIECE);
@@ -379,6 +386,8 @@ pub fn open_with(
                 Ok(json!({
                     "state": if harness.linked { "linked" } else { "unreachable" },
                     "worker_id": harness.fleet_id,
+                    "app_url": harness.fleet_app.as_ref().map(|(url, _)| url),
+                    "worker_name": harness.fleet_app.as_ref().map(|(_, name)| name),
                 }))
             }
             "conversation_unsaved" if harness.unsaved_unknown => {
