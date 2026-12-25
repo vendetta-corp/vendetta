@@ -9,6 +9,7 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
+use vendetta_kit::launch::{self, PlaceView, RunWords};
 use vendetta_protocol::rpc::projects::ListedProject;
 
 /// The colours a project can have.
@@ -25,6 +26,8 @@ const INPUTS: [Input; 3] = [Input::Name, Input::Color, Input::Place];
 
 pub struct Dialog {
     project: ListedProject,
+    /// The places that can be its default, as the kit lists them.
+    places: Vec<PlaceView>,
     name: String,
     color: u32,
     place: String,
@@ -34,8 +37,11 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    pub fn new(project: ListedProject) -> Self {
+    pub fn new(project: ListedProject, runs: Vec<RunWords>) -> Self {
+        let mut places = crate::launch_ui::launch_project(&project, runs).views();
+        places.retain(|place| place.can_be_default);
         Self {
+            places,
             name: project.record.name.clone(),
             color: project.record.color % COLORS,
             place: project.record.default_place.clone(),
@@ -93,25 +99,20 @@ impl Dialog {
     }
 
     fn cycle_place(&mut self, backwards: bool) {
-        let places: Vec<&str> = self
-            .project
-            .places
-            .iter()
-            .map(|choice| choice.place.as_str())
-            .collect();
+        let places = &self.places;
         if places.is_empty() {
             return;
         }
         let index = places
             .iter()
-            .position(|place| *place == self.place)
+            .position(|view| view.place == self.place)
             .unwrap_or(0);
         let next = if backwards {
             crate::select::previous(index, places.len())
         } else {
             crate::select::next(index, places.len())
         };
-        self.place = places[next].to_owned();
+        self.place = places[next].place.clone();
     }
 
     /// Returns true when the dialog closes.
@@ -171,21 +172,14 @@ impl Dialog {
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
         let color = vendetta_kit::colors::project_color_name(self.color);
         let place = self
-            .project
             .places
             .iter()
-            .find(|choice| choice.place == self.place)
+            .find(|view| view.place == self.place)
             .map_or_else(
-                || self.place.clone(),
-                |choice| {
-                    let mut words = vec![choice.place.clone()];
-                    if !choice.os.is_empty() {
-                        words.push(choice.os.clone());
-                    }
-                    if !choice.tags.is_empty() {
-                        words.push(choice.tags.join(", "));
-                    }
-                    words.join(" · ")
+                || launch::place_title(&self.place),
+                |view| match view.detail.as_str() {
+                    "" => view.name.clone(),
+                    detail => format!("{} · {detail}", view.name),
                 },
             );
         let fields = [
@@ -314,10 +308,13 @@ mod tests {
 
     #[test]
     fn the_editor_sets_only_what_changed() {
-        let mut dialog = Dialog::new(project());
+        let mut dialog = Dialog::new(project(), Vec::new());
         assert_eq!(dialog.arguments().unwrap(), None);
         // Nothing changed: Enter closes without a call.
-        assert!(press(&mut Dialog::new(project()), KeyCode::Enter));
+        assert!(press(
+            &mut Dialog::new(project(), Vec::new()),
+            KeyCode::Enter
+        ));
         press(&mut dialog, KeyCode::Backspace);
         dialog.paste("x");
         press(&mut dialog, KeyCode::Tab);
@@ -340,9 +337,33 @@ mod tests {
         assert_eq!(dialog.color, 11);
     }
 
+    /// A new run is asked for each time: never a default.
+    #[test]
+    fn a_new_run_is_no_default_place() {
+        let mut listed = project();
+        listed.places.insert(
+            1,
+            serde_json::from_value(
+                serde_json::json!({"place": "github", "kind": "run", "clonable": true}),
+            )
+            .unwrap(),
+        );
+        let mut dialog = Dialog::new(listed, Vec::new());
+        dialog.field = 2;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen.push(dialog.place.clone());
+            press(&mut dialog, KeyCode::Right);
+        }
+        assert_eq!(seen, ["host", "lab", "host"]);
+        let text =
+            crate::test_support::screen(80, 24, |frame| dialog.draw(frame, &Keys::default()));
+        assert!(text.contains("lab · Linux · gpu"), "{text}");
+    }
+
     #[test]
     fn the_editor_shows_every_field_and_its_hints() {
-        let dialog = Dialog::new(project());
+        let dialog = Dialog::new(project(), Vec::new());
         let text =
             crate::test_support::screen(120, 40, |frame| dialog.draw(frame, &Keys::default()));
         for shown in ["Name", "Colour", "Default place", "choice"] {

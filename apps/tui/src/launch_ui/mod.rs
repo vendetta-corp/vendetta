@@ -8,19 +8,18 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak, mpsc};
-use vendetta_app_wire::{LaunchModel, PlaceKind, ProjectPlace};
+use std::sync::{Arc, Mutex, Weak, mpsc};
+use vendetta_app_wire::{LaunchModel, PlaceKind, ProjectPlace, RunKind, Start, StartPhase};
 use vendetta_kit::agent_toasts::refused;
-use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject};
+use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject, PlaceView, RunWords};
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
 use vendetta_protocol::Profile;
 use vendetta_protocol::rpc::projects::{HOST, ListedProject};
 
 /// Said when what was reviewed is no longer what would start.
 const CHANGED: &str = "What this starts has changed: review it again";
-/// How often a launch that clones first asks whether the clone is done.
-const CLONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+/// How often a launch whose place is made first asks how far that is.
+const PLACE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest request a new manager's brief carries, as the worker allows.
 const MAX_TASK: usize = 32 * 1024;
 /// The members a dialog lists by name before counting the rest.
@@ -127,6 +126,8 @@ enum Input {
     Provider,
     Project,
     Place,
+    /// The name of the new run the place makes.
+    RunName,
     Folder,
     Profile,
     Model,
@@ -261,9 +262,9 @@ pub struct Dialog {
     /// A page's draft opened it: an agent's first message is asked too.
     first: bool,
     receiver: Option<mpsc::Receiver<Result<Launched, String>>>,
-    /// The launch waits for the clone it asked for: Esc closes the dialog
+    /// The launch under way. While its place is made, Esc closes the dialog
     /// and both go on.
-    cloning: Arc<AtomicBool>,
+    making: Arc<Mutex<Making>>,
     /// Held while the dialog is open: a launch that ends after it closed
     /// opens nothing.
     open: Arc<()>,
@@ -274,6 +275,10 @@ pub struct Dialog {
     shared: Option<SharedProject>,
     /// The project records, as `list_projects` lists them.
     projects: Vec<ListedProject>,
+    /// The kinds of run their places make.
+    runs: Vec<RunWords>,
+    /// The workers that are runs, by name.
+    run_workers: Vec<String>,
     /// Untouched by the owner: the provider follows the default as the
     /// worker's harnesses come up.
     provisional: bool,
@@ -299,35 +304,109 @@ struct PickedPlace {
     /// Its record's id.
     project: String,
     seen: ProjectPlace,
+    /// The kinds of run then, which word a run once it is gone.
+    runs: Vec<RunWords>,
+    /// The name typed for the new run it makes.
+    run_name: String,
 }
 
-/// What a place offers a launch, in words: its os and tags, then its
-/// checkout or a clone, unless it starts `by_folder`, or why it cannot start
-/// there. `on` is the computer a sandbox is on, none for this one.
-fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> String {
-    let on = on.unwrap_or("this host");
-    let sandbox = place.kind == Some(PlaceKind::Sandbox);
-    let mut words = vec![match (sandbox, &place.checkout) {
-        (false, _) => place.place.clone(),
-        (true, None) => format!("new sandbox on {on}"),
-        (true, Some(_)) => format!("sandbox {} on {on}", place.place),
-    }];
-    if !place.os.is_empty() {
-        words.push(vendetta_kit::names::os_name(&place.os));
+/// What a place offers a launch, as the kit's pickers say it: its name, then
+/// its system and tags, then what a start there does, unless it starts
+/// `by_folder`; why it cannot start there is said beneath the fields.
+fn place_words(place: &PlaceView, by_folder: bool) -> String {
+    let status = (place.starts && !by_folder).then_some(place.status.as_str());
+    [Some(place.name.as_str()), Some(&place.detail), status]
+        .into_iter()
+        .flatten()
+        .filter(|words| !words.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// A listed project as the kit reads one, its new runs of the kinds `runs`.
+pub(crate) fn launch_project(listed: &ListedProject, runs: Vec<RunWords>) -> LaunchProject {
+    LaunchProject {
+        name: listed.record.name.clone(),
+        record: Some(listed.record.id.clone()),
+        default_place: listed.record.default_place.clone(),
+        places: listed.places.iter().cloned().map(|p| p.wire()).collect(),
+        chats: listed.record.chats,
+        runs,
+        ..LaunchProject::default()
     }
-    if !place.tags.is_empty() {
-        words.push(place.tags.join(", "));
+}
+
+/// The kinds of run as the kit words them.
+pub(crate) fn run_words(runs: &[RunKind]) -> Vec<RunWords> {
+    runs.iter()
+        .map(|run| RunWords {
+            kind: run.kind.clone(),
+            name: run.name.clone(),
+        })
+        .collect()
+}
+
+/// A launch under way, as its thread follows it.
+#[derive(Default)]
+struct Making {
+    /// Its start once its place is made first, which the kit words.
+    start: Option<Start>,
+    /// What to ask for again once it failed; none when it may have started.
+    again: Option<serde_json::Value>,
+}
+
+impl Making {
+    /// Takes `create_agent`'s answer to `asked`, a new `run`'s launch or
+    /// another. A refusal started nothing, nor has a job making its place: a
+    /// run's then has its name, by which asking again joins the same one.
+    fn answered(
+        &mut self,
+        mut asked: serde_json::Value,
+        answer: &anyhow::Result<serde_json::Value>,
+        run: bool,
+        manager: bool,
+    ) {
+        let answer = match answer {
+            Ok(answer) if answer["job"].is_object() => answer,
+            Ok(_) => return,
+            Err(error) => {
+                let nothing = refused(&error.to_string()).is_some()
+                    || (run && !vendetta_protocol_rt::uncertain(error));
+                self.again = nothing.then_some(asked);
+                return;
+            }
+        };
+        let place = answer["place"].as_str().unwrap_or(HOST);
+        let run: Option<RunKind> = serde_json::from_value(answer["run"].clone()).ok();
+        if run.is_some() {
+            // Another worker's run is asked for through its maker.
+            let maker = asked["place"].as_str().and_then(|at| at.split_once('/'));
+            asked["place"] = match maker {
+                Some((maker, _)) => format!("{maker}/{place}").into(),
+                None => place.into(),
+            };
+        }
+        self.again = Some(asked);
+        let mut start = Start {
+            phase: StartPhase::Launching,
+            reason: None,
+            since_ms: vendetta_protocol::now_ms_i64(),
+            step: None,
+            steps: Vec::new(),
+            place: (place != HOST).then(|| place.to_owned()),
+            run,
+            retry: false,
+            manager,
+        };
+        at_step(&mut start, &answer["job"]);
+        self.start = Some(start);
     }
-    if !launch::starts(place, false) {
-        let why = launch::status(place, false);
-        words.push(format!("can't start: {}", why.trim_end_matches('.')));
-    } else if !by_folder {
-        words.push(match &place.checkout {
-            Some(path) => path.clone(),
-            None => "clones it there".into(),
-        });
-    }
-    words.join(" · ")
+}
+
+/// The step `job` is on, of its steps.
+fn at_step(start: &mut Start, job: &serde_json::Value) {
+    start.step = job["step"].as_str().map(str::to_owned);
+    start.steps = serde_json::from_value(job["steps"].clone()).unwrap_or_default();
 }
 
 /// Another person's project this person may start agents in.

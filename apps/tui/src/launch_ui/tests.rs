@@ -2,7 +2,6 @@
 
 use super::*;
 use crossterm::event::KeyModifiers;
-use vendetta_protocol::rpc::projects::PlaceChoice;
 
 #[test]
 fn profiles_follow_provider_and_always_offer_inheritance() {
@@ -695,7 +694,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("lab · Linux · gpu, fast · clones it there · default"),
+        text.contains("lab · Linux · gpu, fast · Clones it there first · default"),
         "{text}"
     );
     assert!(text.contains("a new clone/src/app on lab"), "{text}");
@@ -704,7 +703,8 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("mac · macOS · can't start: git.example.dev did not")
+        text.contains("‹ mac · macOS ›")
+            && text.contains("Can't start here: git.example.dev did not answer")
             && text.contains("none on mac"),
         "{text}"
     );
@@ -725,7 +725,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
             "place": "host"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
-    assert!(text.contains("host · Linux · /tmp"), "{text}");
+    assert!(text.contains("This computer · Linux · In /tmp"), "{text}");
     // Here with a folder the owner did not type outside it (a sandbox pane's):
     // its checkout here.
     let mut prefilled = Dialog::new("repo".into(), "/var/lib/vendetta".into(), vec![])
@@ -781,8 +781,8 @@ fn here_with_no_checkout_it_clones_by_the_projects_id() {
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("host · macOS · clones it there · default")
-            && text.contains("a new clone on host")
+        text.contains("This computer · macOS · Clones it there first · default")
+            && text.contains("a new clone here")
             && !text.contains("/nonexistent-u"),
         "{text}"
     );
@@ -816,11 +816,19 @@ fn a_launch_waiting_for_its_clone_lets_the_dialog_close() {
     dialog.set_pending_for_test(receiver);
     // Waiting for its receipt: nothing closes it.
     assert!(dialog.busy() && !press(&mut dialog, KeyCode::Esc));
-    dialog
-        .cloning
-        .store(true, std::sync::atomic::Ordering::Relaxed);
+    dialog.making.lock().unwrap().answered(
+        serde_json::json!({"place": "mac"}),
+        &Ok(serde_json::json!({"place": "mac", "clone": {},
+            "job": {"id": "j1", "step": "clone", "steps": ["clone"]}})),
+        false,
+        false,
+    );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
-    assert!(text.contains("Cloning it on"), "{text}");
+    assert!(
+        text.contains("Cloning the project on mac…")
+            && text.contains("Esc closes this; the launch goes on."),
+        "{text}"
+    );
     assert!(!dialog.busy() && !press(&mut dialog, KeyCode::Char('x')));
     assert!(press(&mut dialog, KeyCode::Esc));
 }
@@ -923,9 +931,9 @@ fn the_review_names_the_place_and_the_sandbox_and_box_it_is() {
         dialog.review("Claude", "Enter"),
         "Starts Claude in its checkout in the sandbox shop on the host pi, shown in the project's Agents window. Enter confirms."
     );
-    // A place that is no sandbox reads as before.
+    // A place that is no sandbox reads as before; computers list first.
     dialog.field = at(&dialog, Input::Place);
-    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Left);
     assert_eq!(
         dialog.review("Claude", "Enter"),
         "Starts Claude in a new clone on lab, made first. Enter confirms."
@@ -990,47 +998,6 @@ fn a_worktree_folder_prefills_the_main_checkout_and_a_typed_one_wins() {
     assert_eq!(
         typed.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src"), "place": "host"})
-    );
-}
-
-#[test]
-fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
-    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap().wire();
-    let mac = choice(serde_json::json!({"place": "mac", "os": "macos", "clonable": true}));
-    assert_eq!(
-        place_words(&mac, mac.on.as_deref(), false),
-        "mac · macOS · clones it there"
-    );
-    let edge = choice(serde_json::json!({"place": "edge", "os": "linux",
-        "reason": "worker_unreachable: Not linked to the coordinator now"}));
-    assert_eq!(
-        place_words(&edge, edge.on.as_deref(), false),
-        "edge · Linux · can't start: Not linked to the coordinator now"
-    );
-    let bare = choice(serde_json::json!({"place": "edge", "reason": "worker_unreachable"}));
-    assert_eq!(
-        place_words(&bare, bare.on.as_deref(), false),
-        "edge · can't start: That host does not answer now"
-    );
-}
-
-#[test]
-fn a_sandbox_reads_as_one_never_as_a_host() {
-    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap().wire();
-    let fresh = choice(
-        serde_json::json!({"place": "shop", "kind": "sandbox", "os": "linux", "clonable": true}),
-    );
-    assert_eq!(
-        place_words(&fresh, fresh.on.as_deref(), false),
-        "new sandbox on this host · Linux · clones it there"
-    );
-    let made = choice(
-        serde_json::json!({"place": "mac/shop", "kind": "sandbox", "on": "mac",
-        "os": "linux", "checkout": "/src/shop"}),
-    );
-    assert_eq!(
-        place_words(&made, made.on.as_deref(), false),
-        "sandbox mac/shop on mac · Linux · /src/shop"
     );
 }
 
@@ -1291,7 +1258,7 @@ fn a_sandbox_picked_in_a_host_project_shows_and_sends_no_login() {
     press(&mut dialog, KeyCode::Right);
     let text = shown(&dialog);
     assert!(
-        text.contains("sandbox repo on this host")
+        text.contains("repo · Sandbox on this computer · Linux · In /src/repo")
             && text.contains("Folder  /src/repo in the sandbox")
             && !text.contains("Login"),
         "{text}"
@@ -1348,7 +1315,7 @@ fn a_host_picked_in_a_project_named_like_a_sandbox_keeps_its_login() {
     // The row names no checkout or clone: it starts in the folder.
     let text = shown(&dialog);
     assert!(
-        text.contains("host · Linux ") && !text.contains("host · Linux · /tmp"),
+        text.contains("This computer · Linux ") && !text.contains("Linux · In /tmp"),
         "{text}"
     );
 }
@@ -1402,7 +1369,7 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     );
     let text = shown(&dialog);
     assert!(
-        text.contains("sandbox repo on this host · Linux · can't start: No longe")
+        text.contains("repo · Sandbox on this computer · Linux")
             && text.contains("Sandbox repo is no longer listed")
             && !text.contains("Login"),
         "{text}"
@@ -1430,8 +1397,7 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     dialog.relist(&unlinked, None);
     let text = shown(&dialog);
     assert!(
-        text.contains("mac · macOS · can't start: Not reachable now")
-            && text.contains("mac is unreachable"),
+        text.contains("‹ mac · macOS ›") && text.contains("mac is unreachable"),
         "{text}"
     );
 }

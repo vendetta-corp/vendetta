@@ -1,6 +1,7 @@
 //! Launch dialog rendering and `Screen` implementation.
 
 use super::*;
+use vendetta_kit::start::start_view;
 
 impl Dialog {
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
@@ -16,18 +17,14 @@ impl Dialog {
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
             format!("{} · {}'s sandbox", shared.project, shared.by)
         });
-        let place = self.place().map_or_else(String::new, |(record, choice)| {
-            let words = place_words(&choice, self.computer(&choice).as_deref(), self.by_folder());
-            if choice.place == record.record.default_place {
-                format!("{words} · default")
-            } else {
-                words
-            }
-        });
         let here = self.here_instead();
         let elsewhere = self.elsewhere().map(|(_, choice)| {
             let at = if choice.kind == Some(PlaceKind::Sandbox) {
                 "in the sandbox".to_owned()
+            } else if launch::is_new_run(&choice) {
+                "in the run".to_owned()
+            } else if choice.place == HOST {
+                "here".to_owned()
             } else {
                 format!("on {}", choice.place)
             };
@@ -47,6 +44,20 @@ impl Dialog {
             .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
         let provider = crate::harnesses::name(&self.provider);
         let form = self.form();
+        let view = form.place.as_ref();
+        let place = view.map_or_else(String::new, |view| {
+            let words = place_words(view, self.by_folder());
+            if self
+                .record()
+                .is_some_and(|p| p.record.default_place == view.place)
+            {
+                format!("{words} · default")
+            } else {
+                words
+            }
+        });
+        let place_off = view.is_some_and(|view| !view.starts);
+        let run_name = self.typed_run_name();
         let harness_denied = form
             .harnesses
             .iter()
@@ -109,7 +120,18 @@ impl Dialog {
                     dialog::Field::fixed("Project", "Chats · or type a project")
                 }
                 Input::Project => dialog::Field::text("Project", &self.project),
-                Input::Place => dialog::Field::choice("Place", &place),
+                Input::Place => dialog::Field::choice("Place", &place).muted(place_off),
+                Input::RunName => {
+                    let (label, placeholder) = form
+                        .run
+                        .as_ref()
+                        .map_or(("", ""), |run| (&run.label, &run.placeholder));
+                    if run_name.is_empty() && focused != Some(index) {
+                        dialog::Field::fixed(label, placeholder)
+                    } else {
+                        dialog::Field::text(label, run_name)
+                    }
+                }
                 Input::Folder if elsewhere.is_some() => {
                     dialog::Field::fixed("Folder", elsewhere.as_deref().unwrap_or_default())
                 }
@@ -163,14 +185,11 @@ impl Dialog {
                 ));
             }
         }
-        let status = if self.cloning() {
-            let place = self
-                .place()
-                .map_or_else(|| "its place".to_owned(), |(_, choice)| choice.place);
+        let status = if let Some(start) = self.making() {
+            let view = start_view(&start, vendetta_protocol::now_ms_i64());
+            let far = view.detail.map(|far| format!(" {far}")).unwrap_or_default();
             Some((
-                format!(
-                    "Cloning it on {place} first; it starts once the clone is done. Esc closes this; the clone and the launch go on."
-                ),
+                format!("{}{far}\nEsc closes this; the launch goes on.", view.title),
                 dialog::Tone::Info,
             ))
         } else if self.receiver.is_some() {
@@ -195,8 +214,10 @@ impl Dialog {
                 self.review(&provider, &keys.label(Action::Confirm)),
                 dialog::Tone::Warn,
             ))
-        } else if form.lost.is_some() || self.project_gone() {
-            // Said at once: it went away with the form open.
+        } else if let Some(problem) = form.run.as_ref().and_then(|run| run.problem.clone()) {
+            Some((problem, dialog::Tone::Bad))
+        } else if place_off || self.project_gone() {
+            // Said at once: nothing starts there, or it went away with the form open.
             form.refused
                 .clone()
                 .map(|refused| (refused, dialog::Tone::Bad))
@@ -262,6 +283,11 @@ impl Dialog {
             dialog::hints(&[(String::from("…"), "waiting; do not retry")])
         } else if !self.warning.is_empty() {
             dialog::action_hints(keys, &[(Action::Cancel, "close")])
+        } else if self.again().is_some() {
+            dialog::action_hints(
+                keys,
+                &[(Action::Confirm, "retry"), (Action::Cancel, "close")],
+            )
         } else if self.dispatched {
             dialog::action_hints(keys, &[(Action::Cancel, "close; inspect before retrying")])
         } else if self.confirming() {

@@ -24,11 +24,15 @@ impl Dialog {
         // What the form shows, and where the chooser starts it.
         let mut value: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&form.create)?;
+        let place = value
+            .get("place")
+            .and_then(|place| place.as_str())
+            .map(str::to_owned);
         for field in ["project", "cwd", "group", "project_id", "place"] {
             value.remove(field);
         }
         value.insert("provider".into(), self.provider.as_str().into());
-        for (field, at) in self.destination()? {
+        for (field, at) in self.destination(place)? {
             value.insert(field.into(), at.into());
         }
         let mut value = value.into();
@@ -38,8 +42,8 @@ impl Dialog {
         Ok(value)
     }
 
-    /// Where it starts, as `create_agent` names it.
-    fn destination(&self) -> anyhow::Result<Vec<(&'static str, String)>> {
+    /// Where it starts, as `create_agent` names it; `place` as the kit's form does.
+    fn destination(&self, place: Option<String>) -> anyhow::Result<Vec<(&'static str, String)>> {
         if let Some(shared) = &self.shared {
             return Ok(vec![
                 ("person", shared.person.clone()),
@@ -53,7 +57,7 @@ impl Dialog {
             if let Some((record, choice)) = self.place() {
                 let mut at = vec![
                     ("project_id", record.record.id.clone()),
-                    ("place", choice.place),
+                    ("place", place.unwrap_or(choice.place)),
                 ];
                 at.extend(self.subdir().map(|subdir| ("subdir", subdir)));
                 return Ok(at);
@@ -138,14 +142,24 @@ impl Dialog {
         Ok(())
     }
 
-    /// A launch is out, other than one waiting for its clone, which goes on
-    /// without the dialog.
+    /// A launch is out, other than one whose place is being made, which goes
+    /// on without the dialog.
     pub(crate) fn busy(&self) -> bool {
-        self.receiver.is_some() && !self.cloning()
+        self.receiver.is_some() && self.making().is_none()
     }
 
-    pub(super) fn cloning(&self) -> bool {
-        self.receiver.is_some() && self.cloning.load(Ordering::Relaxed)
+    /// The start under way, once its place is made first.
+    pub(super) fn making(&self) -> Option<Start> {
+        self.receiver.as_ref()?;
+        self.making.lock().unwrap().start.clone()
+    }
+
+    /// What a failed launch asks for again, when it started nothing.
+    pub(super) fn again(&self) -> Option<serde_json::Value> {
+        if self.receiver.is_some() {
+            return None;
+        }
+        self.making.lock().unwrap().again.clone()
     }
 
     #[cfg(test)]
@@ -177,6 +191,7 @@ impl Dialog {
             Err(error) => {
                 self.error = match refused(&error) {
                     Some(said) => said.to_owned(),
+                    None if self.again().is_some() => error.clone(),
                     None => {
                         format!("{error}\nLaunch may have started. Inspect before trying again.")
                     }
@@ -197,6 +212,11 @@ impl Dialog {
             Input::Folder => {
                 self.folder_edited = true;
                 self.cwd.push_str(&dialog::pasted_line(text));
+            }
+            Input::RunName => {
+                if let Some(name) = self.run_name() {
+                    name.push_str(&dialog::pasted_line(text));
+                }
             }
             Input::Model => self.model.push_str(dialog::pasted_line(text).trim()),
             Input::TeamModel => self.team_model.push_str(dialog::pasted_line(text).trim()),
@@ -233,12 +253,19 @@ impl Dialog {
     pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         let action = keys.action(key);
         if self.receiver.is_some() {
-            return self.cloning() && matches!(action, Some(Action::Cancel | Action::Abort));
+            return self.making().is_some()
+                && matches!(action, Some(Action::Cancel | Action::Abort));
         }
         if matches!(action, Some(Action::Cancel | Action::Abort)) {
             return true;
         }
         if self.dispatched {
+            if action == Some(Action::Confirm)
+                && let Some(arguments) = self.again()
+            {
+                self.error.clear();
+                self.dispatch(arguments, terminals);
+            }
             return false;
         }
         // Anything but moving between fields is the owner's choice.
@@ -249,51 +276,7 @@ impl Dialog {
             if action == Some(Action::Confirm) {
                 self.recheck();
                 if let Some(arguments) = self.reviewed.clone() {
-                    let (sender, receiver) = mpsc::channel();
-                    let terminals = terminals.clone();
-                    // A first message waits for the agent to take input too.
-                    let manager = self.manager || arguments.get("prompt").is_some();
-                    let server = self.server.clone();
-                    let cloning = self.cloning.clone();
-                    let open: Weak<()> = Arc::downgrade(&self.open);
-                    self.dispatched = true;
-                    self.receiver = Some(receiver);
-                    std::thread::spawn(move || {
-                        // A manager's launch waits for it to take its brief, on a
-                        // connection of its own so the chooser's calls never wait.
-                        // One on a place with no checkout clones it first: it
-                        // follows the clone's job, and the dialog may close.
-                        let create = |server: &crate::server::Server| {
-                            vendetta_protocol::rpc::projects::create_after_job(
-                                |method, arguments| {
-                                    if method == "jobs" {
-                                        cloning.store(true, Ordering::Relaxed);
-                                    }
-                                    server.call(method, arguments)
-                                },
-                                arguments,
-                                CLONE_POLL,
-                                |_| {},
-                            )
-                        };
-                        let value = if manager {
-                            crate::server::dedicated(terminals.socket())
-                                .and_then(|server| create(&server))
-                        } else {
-                            crate::server::shared(terminals.socket())
-                                .and_then(|server| create(&server))
-                        };
-                        let result = value
-                            .and_then(|value| {
-                                launched(&value, |key| {
-                                    // Closed while it cloned: nothing opens under the owner.
-                                    anyhow::ensure!(open.upgrade().is_some(), "The dialog closed");
-                                    crate::sandboxes_ui::focus(terminals.socket(), &server, key)
-                                })
-                            })
-                            .map_err(|error| error.to_string());
-                        let _ = sender.send(result);
-                    });
+                    self.dispatch(arguments, terminals);
                 }
             }
             return false;
@@ -301,7 +284,12 @@ impl Dialog {
         let input = self.input();
         let editing = matches!(
             input,
-            Input::Project | Input::Folder | Input::Model | Input::TeamModel | Input::Request
+            Input::Project
+                | Input::RunName
+                | Input::Folder
+                | Input::Model
+                | Input::TeamModel
+                | Input::Request
         );
         if editing
             && let KeyCode::Char(c) = key.code
@@ -364,6 +352,73 @@ impl Dialog {
         false
     }
 
+    /// Sends `arguments` on a thread of its own, which follows a place made first.
+    fn dispatch(&mut self, arguments: serde_json::Value, terminals: &Terminals) {
+        let (sender, receiver) = mpsc::channel();
+        let terminals = terminals.clone();
+        // A first message waits for the agent to take input too.
+        let waits = self.manager || arguments.get("prompt").is_some();
+        let server = self.server.clone();
+        let open: Weak<()> = Arc::downgrade(&self.open);
+        self.making = Arc::default();
+        let making = self.making.clone();
+        let run = self
+            .place()
+            .is_some_and(|(_, choice)| launch::is_new_run(&choice));
+        let manager = self.manager;
+        self.dispatched = true;
+        self.receiver = Some(receiver);
+        std::thread::spawn(move || {
+            // A manager's launch waits for it to take its brief, on a
+            // connection of its own so the chooser's calls never wait.
+            let create = |server: &crate::server::Server| {
+                vendetta_protocol::rpc::projects::create_after_job(
+                    |method, arguments| {
+                        if method != "create_agent" {
+                            return server.call(method, arguments);
+                        }
+                        let mut held = making.lock().unwrap();
+                        held.again = None;
+                        // Its place is made: what is left is the agent's start.
+                        if let Some(start) = &mut held.start {
+                            (start.step, start.steps) = (None, Vec::new());
+                            start.since_ms = vendetta_protocol::now_ms_i64();
+                        }
+                        drop(held);
+                        let answer = server.call(method, arguments.clone());
+                        making
+                            .lock()
+                            .unwrap()
+                            .answered(arguments, &answer, run, manager);
+                        answer
+                    },
+                    arguments,
+                    PLACE_POLL,
+                    |job| {
+                        if let Some(start) = &mut making.lock().unwrap().start {
+                            at_step(start, job);
+                        }
+                    },
+                )
+            };
+            let value = if waits {
+                crate::server::dedicated(terminals.socket()).and_then(|server| create(&server))
+            } else {
+                crate::server::shared(terminals.socket()).and_then(|server| create(&server))
+            };
+            let result = value
+                .and_then(|value| {
+                    launched(&value, |key| {
+                        // Closed while its place was made: nothing opens under the owner.
+                        anyhow::ensure!(open.upgrade().is_some(), "The dialog closed");
+                        crate::sandboxes_ui::focus(terminals.socket(), &server, key)
+                    })
+                })
+                .map_err(|error| error.to_string());
+            let _ = sender.send(result);
+        });
+    }
+
     /// Removes the last character of `input`'s text, or `all` of it.
     fn erase(&mut self, input: Input, all: bool) {
         let text = match input {
@@ -371,6 +426,10 @@ impl Dialog {
                 self.folder_edited = true;
                 &mut self.cwd
             }
+            Input::RunName => match self.run_name() {
+                Some(name) => name,
+                None => return,
+            },
             Input::Model => &mut self.model,
             Input::TeamModel => &mut self.team_model,
             Input::Request => &mut self.task,
