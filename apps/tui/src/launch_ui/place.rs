@@ -63,9 +63,7 @@ impl Dialog {
 
     /// This worker's sandbox `name`.
     pub(super) fn sandbox_here(&self, name: &str) -> Option<&crate::sandboxes_ui::Project> {
-        self.sandboxes
-            .iter()
-            .find(|sandbox| sandbox.worker.is_none() && sandbox.name == name)
+        own_sandbox(&self.sandboxes, name)
     }
 
     /// The computer a sandbox place is on, by name; none for this one.
@@ -445,7 +443,7 @@ impl Dialog {
         };
         let picked = self.picked_place();
         crate::launch_options::form(&NewAgentAsk {
-            project: Some(self.launch_project()),
+            project: Some(on_hosts(self.launch_project(), &self.sandboxes)),
             place: picked.map(|picked| picked.seen.place.clone()),
             seen: picked.map(|picked| picked.seen.clone()),
             run_name: self.typed_run_name().to_owned(),

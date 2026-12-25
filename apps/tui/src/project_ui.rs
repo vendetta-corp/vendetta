@@ -37,8 +37,13 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    pub fn new(project: ListedProject, runs: Vec<RunWords>) -> Self {
-        let mut places = crate::launch_ui::launch_project(&project, runs).views();
+    pub fn new(
+        project: ListedProject,
+        runs: Vec<RunWords>,
+        sandboxes: &[crate::sandboxes_ui::Project],
+    ) -> Self {
+        let listed = crate::launch_ui::launch_project(&project, runs);
+        let mut places = crate::launch_ui::on_hosts(listed, sandboxes).views();
         places.retain(|place| place.can_be_default);
         Self {
             places,
@@ -308,11 +313,11 @@ mod tests {
 
     #[test]
     fn the_editor_sets_only_what_changed() {
-        let mut dialog = Dialog::new(project(), Vec::new());
+        let mut dialog = Dialog::new(project(), Vec::new(), &[]);
         assert_eq!(dialog.arguments().unwrap(), None);
         // Nothing changed: Enter closes without a call.
         assert!(press(
-            &mut Dialog::new(project(), Vec::new()),
+            &mut Dialog::new(project(), Vec::new(), &[]),
             KeyCode::Enter
         ));
         press(&mut dialog, KeyCode::Backspace);
@@ -348,7 +353,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let mut dialog = Dialog::new(listed, Vec::new());
+        let mut dialog = Dialog::new(listed, Vec::new(), &[]);
         dialog.field = 2;
         let mut seen = Vec::new();
         for _ in 0..3 {
@@ -363,7 +368,7 @@ mod tests {
 
     #[test]
     fn the_editor_shows_every_field_and_its_hints() {
-        let dialog = Dialog::new(project(), Vec::new());
+        let dialog = Dialog::new(project(), Vec::new(), &[]);
         let text =
             crate::test_support::screen(120, 40, |frame| dialog.draw(frame, &Keys::default()));
         for shown in ["Name", "Colour", "Default place", "choice"] {

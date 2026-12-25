@@ -296,6 +296,7 @@ impl App {
                 self.project_dialog = Some(crate::project_ui::Dialog::new(
                     record.clone(),
                     crate::launch_ui::run_words(&self.teams.runs),
+                    &self.teams.sandbox_projects,
                 ));
             }
             None => {

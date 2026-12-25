@@ -336,6 +336,31 @@ pub(crate) fn launch_project(listed: &ListedProject, runs: Vec<RunWords>) -> Lau
     }
 }
 
+/// `project` with the host each of this worker's `sandboxes` is on, which its
+/// places leave out and the kit words.
+pub(crate) fn on_hosts(
+    mut project: LaunchProject,
+    sandboxes: &[crate::sandboxes_ui::Project],
+) -> LaunchProject {
+    let places = project.places.iter_mut();
+    for place in places.filter(|place| place.kind == Some(PlaceKind::Sandbox)) {
+        if place.on.is_none() {
+            place.on = own_sandbox(sandboxes, &place.place).and_then(|own| own.on_host.clone());
+        }
+    }
+    project
+}
+
+/// This worker's sandbox `name`.
+fn own_sandbox<'a>(
+    sandboxes: &'a [crate::sandboxes_ui::Project],
+    name: &str,
+) -> Option<&'a crate::sandboxes_ui::Project> {
+    sandboxes
+        .iter()
+        .find(|sandbox| sandbox.worker.is_none() && sandbox.name == name)
+}
+
 /// The kinds of run as the kit words them.
 pub(crate) fn run_words(runs: &[RunKind]) -> Vec<RunWords> {
     runs.iter()

@@ -930,6 +930,9 @@ fn the_review_names_the_place_and_the_sandbox_and_box_it_is() {
         dialog.review("Claude", "Enter"),
         "Starts Claude in its checkout in the sandbox shop on the host pi, shown in the project's Agents window. Enter confirms."
     );
+    // Its Place row names the same host.
+    let text = shown(&dialog);
+    assert!(text.contains("shop · Sandbox on pi · Linux"), "{text}");
     // A place that is no sandbox reads as before; computers list first.
     dialog.field = at(&dialog, Input::Place);
     press(&mut dialog, KeyCode::Left);
