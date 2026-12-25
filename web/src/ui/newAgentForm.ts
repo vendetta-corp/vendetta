@@ -43,7 +43,7 @@ export function useOwnName(): string | undefined {
 
 /** What the owner picked in a form but its project, for the form that takes its place. */
 export interface NewAgentPicks {
-  placed?: { project: string; place: string; seen?: Wire.ProjectPlace; /** The name typed for the new run it makes. */ runName?: string };
+  placed?: { project: string; place: string; seen?: Wire.ProjectPlace; /** The kinds of run then. */ runs?: readonly Wire.RunKind[]; /** The name typed for the new run it makes. */ runName?: string };
   provider: string;
   picks: { harness: string; login?: Login; choice: Choice; team: Choice };
 }
@@ -67,16 +67,20 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
   const listed = mine && project && placesOf(project).find((p) => p.place === mine.place);
   // Kept as last listed: once it is gone, it reads as it did.
   useEffect(() => {
-    if (listed) setPlaced((p) => (p && p.place === listed.place && p.seen !== listed ? { ...p, seen: listed } : p));
+    if (listed) setPlaced((p) => (p && p.place === listed.place && p.seen !== listed ? { ...p, seen: listed, runs: project?.runs } : p));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listed]);
+  // A kind goes with the last worker that makes it: the place picked keeps its name and mark.
+  const runs = (listed ? undefined : mine?.runs) ?? project?.runs;
+  const asked = useMemo(() => (project && runs !== project.runs ? { ...project, runs } : project), [project, runs]);
   // Another project was picked: going back to the first starts on its default.
   useEffect(() => {
     if (key !== undefined) setPlaced((p) => (p && p.project !== key ? undefined : p));
   }, [key]);
 
   const ask: Ask = useMemo(
-    () => ({ project, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, own }),
-    [project, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, own],
+    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, own }),
+    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, own],
   );
   const form = useMemo(() => newAgentForm(ask, options, harnesses), [ask, options, harnesses]);
   /** The picks as the form keeps them, which a new one joins. */
@@ -105,11 +109,14 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
     choice: kept.choice,
     team: kept.team,
     /** The place picked once its project lists it no more, for its picker to show. */
-    lostPlace: form.lost && form.place ? { ...(mine?.seen ?? { place: form.place.place, kind: form.place.sandbox ? ("sandbox" as const) : form.place.run ? ("run" as const) : ("host" as const), os: "", tags: [], clonable: false }), refused: form.lost, reason: undefined } : undefined,
+    lostPlace: form.lost && form.place ? form.place : undefined,
+    /** The kinds of run, the one picked among them once it is gone. */
+    runs,
     /** The name typed for the new run the place shown makes. */
     runName: mine?.runName ?? "",
-    nameRun: (runName: string) => key !== undefined && form.place && setPlaced({ project: key, place: form.place.place, seen: mine?.seen, runName }),
-    pickPlace: (place: string) => key !== undefined && setPlaced({ project: key, place }),
+    nameRun: (runName: string) => key !== undefined && form.place && setPlaced({ project: key, place: form.place.place, seen: mine?.seen, runs: mine?.runs, runName }),
+    /** Picked again, a place keeps what was typed for it. */
+    pickPlace: (place: string) => key !== undefined && place !== mine?.place && setPlaced({ project: key, place }),
     pickProvider: (value: string) => {
       if (form.harnesses.find((h) => h.id === value)?.reason) return;
       setProvider(value);

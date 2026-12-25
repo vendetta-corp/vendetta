@@ -111,7 +111,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const managing = kind === "manager";
   // A project is chosen for a manager, for an agent whose project was named, and once one that asks where is.
   const picking = managing || project !== undefined || (!!chosenProject && offersPlaces(chosenProject));
-  const { form, provider, choices, choice, team, lostPlace, pickPlace, runName, nameRun, pickProvider, pickLogin, setChoice, setTeam, formFor } = useNewAgent({ project: chosenProject, manager: managing });
+  const { form, provider, choices, choice, team, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickLogin, setChoice, setTeam, formFor } = useNewAgent({ project: chosenProject, manager: managing });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   /** Whether a press on a project's row picks it; else it starts an agent there. */
   const picks = (p: LaunchProject) => managing || offersPlaces(p);
@@ -262,7 +262,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               <span className="field__label" aria-hidden>
                 Host
               </span>
-              <HostPick field project={chosenProject} form={form} onOpen={() => setPickingPlace(true)} />
+              <HostPick field project={chosenProject} form={form} runs={runs} onOpen={() => setPickingPlace(true)} />
               <RunName form={form} value={runName} disabled={starting !== null} onChange={nameRun} onEnter={toProject} />
               {form.note && (
                 <p className={cx("field__help", blocked && "is-error")} role={blocked ? "alert" : undefined}>

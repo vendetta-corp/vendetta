@@ -8,7 +8,7 @@ import * as chat from "../../kit/chatState";
 import { shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
 import { type Topic, sandboxDown, stateLabel } from "../../kit/models";
-import { placeOfChat, placeView } from "../../kit/places";
+import { placeOfChat, placeViews } from "../../kit/places";
 import { outOfReach } from "../../kit/rowLook";
 import { groupTitle } from "../../kit/sharing";
 import { managersOf, teamOrder } from "../../kit/teams";
@@ -79,7 +79,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
     const agents = Object.values(store.state.topics)
       .filter((t) => t.worker?.id === id && t.id !== topic && t.state !== "exited")
       .sort((a, b) => chat.activity(store.state, b) - chat.activity(store.state, a));
-    const view = here && placeView(here, project, !!record?.chats);
+    const view = here && record && placeViews(record).find((v) => v.place === here.place);
     const refused = view && !view.starts ? view.status : undefined;
     const where = view?.sandbox_name ? `${name}, sandbox ${view.sandbox_name}` : name;
     return [
@@ -200,7 +200,8 @@ function Runs({ topic, info, provider }: { topic: string; info: Topic; provider?
               {info.staleBuild && <UpdateNote topic={info} />}
             </Row>
           )}
-          <Row label="Model">{facts?.supported ? <ModelPicks topic={topic} info={facts} reread={() => void refresh()} /> : facts || error ? <span className="about__aside">{error ?? "Not recorded"}</span> : <Spinner size={13} label="Reading the agent's records" />}</Row>
+          {/* Starting, or failed to: it has no records yet, and its state above says so. */}
+          {!info.start && <Row label="Model">{facts?.supported ? <ModelPicks topic={topic} info={facts} reread={() => void refresh()} /> : facts || error ? <span className="about__aside">{error ?? "Not recorded"}</span> : <Spinner size={13} label="Reading the agent's records" />}</Row>}
           {info.permissionMode && <Row label="Permissions">{permissionModeLabel(info.permissionMode) ?? info.permissionMode}</Row>}
           {context && (
             <Row label="Context">

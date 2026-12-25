@@ -17,6 +17,9 @@ export interface StartView {
   queues: boolean;
 }
 
+/** Where the agent will run, as its chat names it once it does; `workers` by name. */
+export const startPlace = (start: Wire.Start, workers: string[]): { host: string | null; sandbox: string | null } => JSON.parse(kit.startPlace(JSON.stringify(start), workers) ?? "{}");
+
 /** The start as both apps show it at `now`; undefined when the kit cannot read it. */
 export function startView(start: Wire.Start, now = Date.now()): StartView | undefined {
   const json = kit.startView(JSON.stringify(start), now);

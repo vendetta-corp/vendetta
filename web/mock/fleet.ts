@@ -71,6 +71,15 @@ export function resetFleet() {
 /** Whether workers make runs here. */
 export const makesRuns = (): boolean => fleet.runs.length > 0;
 
+/** The name of a new run of `project`: the first of `github-PROJECT`, `github-PROJECT-2` and on that none has. */
+export function freeRun(project: string): string {
+  const base = `${RUN_KIND.kind}-${project.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? base : `${base}-${n}`;
+    if (!fleet.runs.some((run) => run.name === name)) return name;
+  }
+}
+
 /** The run `name` as a worker, made when there is none: every app hears of it. */
 export function runNamed(name: string): { id: string; name: string } {
   const going = fleet.runs.find((run) => run.name === name);

@@ -138,6 +138,13 @@ export function placeFor(record: Record_, place: unknown): { place?: Place; /** 
   return { place: found, ...(found !== listed ? { run: named } : {}) };
 }
 
+/** Where a start on `place` says it goes, as the server names it: nowhere for this computer's own. */
+export function startsAt(place: Place): { place: string } | undefined {
+  if (place.place === "host") return undefined;
+  const on = place.on ?? relayed();
+  return { place: place.kind === "sandbox" && on ? `${on}/${place.place}` : place.place };
+}
+
 /** `project_set`: each field given, as the worker checks it; the old name when it was renamed. */
 export function projectSet(args: J): { error?: string; renamed?: { from: string; to: string } } {
   const record = recordById(args.id);

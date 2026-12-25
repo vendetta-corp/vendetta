@@ -100,6 +100,12 @@
   background: currentColor;
   mask: center / contain no-repeat;
 }
+@media (forced-colors: active) {
+  .run-mark {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}
 
 /* A team in words: Manager, and a member's manager. */
 .team-tag {

@@ -5,6 +5,7 @@ import { type ReactNode, useMemo } from "react";
 import { type PlaceFacts, type PlacePart, placeLine } from "../../kit/lists";
 import { type SandboxState, type Topic, unreachableWorker } from "../../kit/models";
 import type { HistoryEntry } from "../../kit/support";
+import { startPlace } from "../../kit/start";
 import type * as Wire from "../../kit/wire";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
@@ -26,8 +27,12 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
   // A shared chat runs at its sharer's, named only while they are out of reach: its project says whose it is.
   const sharer = topic?.shared && topic.shared.state !== "linked" ? topic.shared.by : undefined;
   const away = useApp((s) => !!sharer || (!!topic && !!unreachableWorker(topic, s.endpoints)));
-  const host = useApp((s) => sharer ?? s.workerNameOf(topic?.worker));
-  const run = useApp((s) => (sharer ? undefined : s.runOf(topic?.worker?.id)));
+  const workers = useApp((s) => s.workerList);
+  // Until its agent runs, its start says where it will.
+  const start = topic?.start;
+  const to = useMemo(() => (start ? startPlace(start, workers.map((w) => w.name)) : undefined), [start, workers]);
+  const host = useApp((s) => sharer ?? to?.host ?? s.workerNameOf(topic?.worker));
+  const run = useApp((s) => (sharer ? undefined : to?.host ? start?.run : s.runOf(topic?.worker?.id)));
   const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : undefined));
   const manager = useApp((s) => (topic ? s.managerNameOf(topic.id) : undefined));
   return useMemo(() => {
@@ -36,7 +41,7 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
     const facts: PlaceFacts = {
       host,
       away,
-      sandbox: topic.sandbox?.name,
+      sandbox: topic.sandbox?.name ?? to?.sandbox ?? undefined,
       sandboxDown: down,
       project: group?.name,
       sharedBy: group?.sharedBy,
@@ -45,7 +50,7 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
     };
     const parts = placeLine(facts).filter((part) => !without?.includes(part.kind));
     return run ? parts.map((part) => (part.kind === "host" ? { ...part, run } : part)) : parts;
-  }, [topic, host, away, run, group, manager, without]);
+  }, [topic, host, to, away, run, group, manager, without]);
 }
 
 /** A conversation without a chat here: history and the Overview name its project and sandbox, and no host. */

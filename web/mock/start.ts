@@ -18,11 +18,19 @@ const FIRST = "701";
 /** What the next starts play: a scenario (by default "ready", "manager" for a manager, or "run" for one on a new run), ms between frames, a phase or a step of making its place to stay in, and how long ago each phase began. */
 export const script: { scenario?: string; step: number; hold?: string; age: number } = { step: 400, age: 0 };
 
+/** Where a start goes, as the server names it: `later`, once its job has begun. */
+export interface At {
+  place: string;
+  run?: J;
+  later?: boolean;
+}
+
 /** A start in a chat: its first message (added once shown), whether it is a manager's, its title once ready, and what runs then. */
 interface Start {
   first?: J;
   shown: boolean;
   manager: boolean;
+  at?: At;
   title?: string;
   then?: () => void;
 }
@@ -52,10 +60,10 @@ export function setScript(params: URLSearchParams) {
  * Plays a start in a chat made for it: `topic` exists, `first` is its first message
  * (not yet added), and `then` runs once it is ready.
  */
-export function playStart(topic: string, first: J | undefined, manager: boolean, then?: () => void, onRun = false) {
+export function playStart(topic: string, first: J | undefined, manager: boolean, then?: () => void, at?: At) {
   const title = typeof first?.text === "string" && first.text.trim() ? first.text.trim().split("\n")[0].slice(0, 40) : undefined;
-  starts[topic] = { first, shown: false, manager, title, then };
-  playing[topic] = scenario(script.scenario ?? (onRun ? "run" : manager ? "manager" : "ready")).frames.filter((f) => f.type !== "snapshot");
+  starts[topic] = { first, shown: false, manager, at, title, then };
+  playing[topic] = scenario(script.scenario ?? (at?.run ? "run" : manager ? "manager" : "ready")).frames.filter((f) => f.type !== "snapshot");
   // The chat and its first message come at once, with Create's reply; the rest one step apart.
   next(topic, 0);
 }
@@ -105,11 +113,14 @@ function play(topic: string, s: Start, frame: J): boolean {
   if (frame.type === "topic") {
     const { start, state, title } = frame.topic;
     const { start: _, ...base } = topics[topic];
+    if (start?.step && s.at) s.at.later = false;
+    const at = s.at && { ...(s.at.later ? {} : { place: s.at.place }), ...(s.at.run ? { run: s.at.run } : {}) };
+    const reason = start?.reason?.replace(start.place, s.at?.place);
     // Failed, its agent exited: auto-delete would count from now, as for any stopped chat.
     if (state === "exited") stoppedMs[topic] ??= Date.now();
     else delete stoppedMs[topic];
     const named = title !== "Claude" && title !== "Manager" && s.title ? { title: s.title } : {};
-    topics[topic] = { ...base, ...named, state, ...(start ? { start: { ...start, ...(s.manager ? { manager: true } : {}), since_ms: Date.now() - script.age } } : {}) };
+    topics[topic] = { ...base, ...named, state, ...(start ? { start: { ...start, ...at, ...(reason ? { reason } : {}), ...(s.manager ? { manager: true } : {}), since_ms: Date.now() - script.age } } : {}) };
     emit({ type: "topic", topic: topics[topic] });
     return !!start && (start.phase === script.hold || (!!start.step && start.step === script.hold));
   }

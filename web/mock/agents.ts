@@ -3,8 +3,8 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { placeFor, projectChoices, projectSet, recordById, withProjectId } from "./projects";
-import { runNamed } from "./fleet";
+import { placeFor, projectChoices, projectSet, recordById, startsAt, withProjectId } from "./projects";
+import { RUN_KIND, freeRun, runNamed } from "./fleet";
 import { manualOrder, syncList } from "./list";
 import { todos, startedBy, add, blob, blobs, conversationHash, oldHash, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests, historyPictures } from "./world";
 import { timing } from "./schedules";
@@ -636,7 +636,7 @@ export function handleAgents(ws: any, frame: J) {
     case "info": {
       // As the server: a chat with no conversation behind it is refused before anything runs.
       const topic = frame.args?.topic;
-      if (typeof topic !== "string" || !topics[topic]) {
+      if (typeof topic !== "string" || !topics[topic] || topics[topic].start) {
         return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
       }
       return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()), ...(loginsOf[topic] ? { login: loginsOf[topic], logins: [loginsOf[topic]] } : {}) });
@@ -786,7 +786,7 @@ export function handleAgents(ws: any, frame: J) {
     case "commands": {
       // As the server: a chat with no conversation is refused; a list takes a moment to gather.
       const topic = frame.args?.topic;
-      if (typeof topic !== "string" || !topics[topic]) {
+      if (typeof topic !== "string" || !topics[topic] || topics[topic].start) {
         return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "That chat has no conversation" }));
       }
       return later(() => ok(agentCommands(topic)), 500);
@@ -877,8 +877,11 @@ export function handleAgents(ws: any, frame: J) {
       // What a manager's request carries shows at once, read once briefed: its scenario has no first message.
       if (managing && first) emit({ type: "message", message: add({ ...first, receipt: "read", outcome: "accepted" }) });
       const onRun = where?.place?.kind === "run";
+      // As the server: a run named after its project has its name once its job begins.
+      const run = onRun ? (where.run ?? freeRun(project)) : undefined;
+      const goes = run ? { place: run, run: RUN_KIND, later: !where?.run } : where?.place && startsAt(where.place);
       playStart(topicId, managing ? undefined : first, managing, () => {
-        if (onRun) emit({ type: "topic", topic: (topics[topicId] = { ...topics[topicId], worker: runNamed(where.run ?? `${where.place!.place}-agent`) }) });
+        if (onRun) emit({ type: "topic", topic: (topics[topicId] = { ...topics[topicId], worker: runNamed(run!) }) });
         if (managing) {
           // Briefed: the owner's request with its team, as the brief the manager took.
           const names = team.map((m) => m.title).join(", ") || "none yet";
@@ -891,7 +894,7 @@ export function handleAgents(ws: any, frame: J) {
           if (topics[topicId].state !== "idle") setState(topicId, "idle");
           drainQueue(topicId);
         }, first ? 1200 : 300);
-      }, onRun);
+      }, goes);
       return;
     }
     case "retry": {
