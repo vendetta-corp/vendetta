@@ -353,8 +353,11 @@ turn left: how many jobs, servers not counted, and when the turn ended; and `tur
 present only while it runs a turn: when the worker first saw that turn running, kept through
 approvals and questions, and after a worker restart when its status record last changed
 state; a harness that names its turns starts a new turn when the name changes, with no idle
-between); `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
-across records that omit it. Claude reports both, from its Mod (read at each turn's
+between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
+a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
+answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
+alone; and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
+across records that omit it. Claude reports the turn and the mode, from its Mod (read at each turn's
 start and every beat). Codex's and Agy's hooks pass `turn_id` and `permission_mode` through
 when their payload carries those snake_case fields (Agy's camelCase ones are not read).
 Codex's rollout names each turn, agy's names it by the prompt's step, omp's extension numbers

@@ -73,6 +73,10 @@ impl State {
                 .live_states
                 .get(&topic.id)
                 .and_then(|live| live.permission_mode.clone()),
+            choice_ms: self
+                .live_states
+                .get(&topic.id)
+                .and_then(|live| live.choice_ms),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             stale_build: self
                 .stale_builds
@@ -1502,9 +1506,14 @@ impl State {
         changed.sort();
         let shown = |hub: &Self, topic: &TopicMeta| {
             let topic = hub.wire_topic(topic);
-            (topic.state, topic.turn_started_ms)
+            (
+                topic.state,
+                topic.turn_started_ms,
+                topic.permission_mode,
+                topic.choice_ms,
+            )
         };
-        let before: Vec<Option<(TopicState, Option<i64>)>> = changed
+        let before: Vec<_> = changed
             .iter()
             .map(|id| {
                 self.persisted

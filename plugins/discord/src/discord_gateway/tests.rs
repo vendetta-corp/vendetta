@@ -385,6 +385,45 @@ fn dropping_gateway_joins_idle_listener_without_stopping_other_transports() {
 }
 
 #[test]
+fn dropping_a_gateway_leaves_a_press_whose_acknowledgement_hangs() {
+    let (listener, url) = listener();
+    let server_url = url.clone();
+    let (done, finished) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let mut socket = accept(&listener);
+        hello(&mut socket, 10_000);
+        receive_op(&mut socket, 2);
+        ready(&mut socket, &server_url, 1, "pressed-session");
+        let press = json!({"op": 0, "t": "INTERACTION_CREATE", "s": 2, "d": {
+            "id": "99", "type": 3, "token": "synthetic-interaction", "application_id": "42",
+            "guild_id": "123", "channel_id": "456", "member": {"user": {"id": "7", "bot": false}}
+        }});
+        server_send(&mut socket, press);
+        hold(socket, finished);
+    });
+    // Takes the acknowledgement and never answers it.
+    let callbacks = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gateway = Gateway::start_for_test(
+        url,
+        "synthetic-token".into(),
+        Arc::new(AtomicBool::new(false)),
+        "7".into(),
+        "123".into(),
+        format!("http://{}", callbacks.local_addr().unwrap()),
+    )
+    .unwrap();
+    let held = callbacks.accept().unwrap();
+    let start = Instant::now();
+    drop(gateway);
+    let took = start.elapsed();
+    eprintln!("a press's acknowledgement: the stop took {took:?}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    let _ = done.send(());
+    server.join().unwrap();
+    drop(held);
+}
+
+#[test]
 fn synthetic_unrelated_message_flood_preserves_heartbeat_resume_and_owner_queue() {
     let (listener, url) = listener();
     let server_url = url.clone();

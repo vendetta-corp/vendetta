@@ -472,3 +472,91 @@ fn keyboard_cleanup_preserves_native_text_and_media_without_legacy_fallback() {
         original["components"][0]["components"][1]
     );
 }
+
+#[test]
+fn a_stop_cuts_a_request_that_sends_nothing_and_leaves_the_message_refused_unsent() {
+    let armed = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let hang = armed.clone();
+    let server = Server::new(move |request| {
+        let mut reply = ordinary_reply(request);
+        if request.method == "GET"
+            && let Some(stop) = hang.lock().take()
+        {
+            reply.delay = Duration::from_secs(60);
+            reply.stop = Some(stop);
+        }
+        reply
+    });
+    // The check of the channel a message goes to.
+    let mut client = server.connect();
+    let text = client.render("Done.", Format::Markdown).unwrap().remove(0);
+    *armed.lock() = Some(client.stop.clone());
+    let start = Instant::now();
+    let error = client.send(&destination(), &text).unwrap_err();
+    let took = start.elapsed();
+    eprintln!("a channel's check: the stop took {took:?}");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    let refused = error.downcast_ref::<crate::Refused>();
+    assert!(refused.is_some_and(|refused| refused.retry_after.is_some()));
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|request| request.method == "GET")
+    );
+}
+
+#[test]
+fn a_stop_cuts_an_attachments_download() {
+    let armed = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let hang = armed.clone();
+    let server = Server::new(move |request| {
+        if request.path == "/cdn/300/501" {
+            return Reply {
+                delay: Duration::from_secs(60),
+                stop: hang.lock().take(),
+                ..Reply::bytes(png(), "image/png")
+            };
+        }
+        ordinary_reply(request)
+    });
+    let mut client = server.connect();
+    let mut current = message("401", "300", "42", "a photo");
+    current["attachments"] = json!([attachment("501", "image/png", png().len())]);
+    server.push(&mut client, dispatch(current));
+    let incoming = client.poll(None, &[destination()], &history()).unwrap();
+    *armed.lock() = Some(client.stop.clone());
+    let start = Instant::now();
+    assert!(
+        client
+            .download(incoming[0].photo.as_ref().unwrap())
+            .is_err()
+    );
+    let took = start.elapsed();
+    eprintln!("an attachment's download: the stop took {took:?}");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn a_send_the_stop_meets_ends_known_and_the_next_is_refused_unsent() {
+    let armed = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let hang = armed.clone();
+    let server = Server::new(move |request| {
+        let mut reply = ordinary_reply(request);
+        if request.method == "POST" {
+            reply.delay = Duration::from_millis(300);
+            reply.stop = hang.lock().take();
+        }
+        reply
+    });
+    let mut client = server.connect();
+    let text = client.render("Done.", Format::Markdown).unwrap().remove(0);
+    *armed.lock() = Some(client.stop.clone());
+    client.send(&destination(), &text).unwrap();
+    let error = client.send(&destination(), &text).unwrap_err();
+    let refused = error.downcast_ref::<crate::Refused>();
+    assert!(refused.is_some_and(|refused| refused.retry_after.is_some()));
+    let posts = server.requests();
+    let posts = posts.iter().filter(|request| request.method == "POST");
+    assert_eq!(posts.count(), 1);
+}

@@ -5337,4 +5337,86 @@ extension AppModelTests {
         let feed = model.feed(try XCTUnwrap(working, "the mock has a chat at work").id)
         XCTAssertNotNil(ChatFacts.Progress(feed).tool)
     }
+
+    /// `/model` and `/effort` run no turn: the server's word that the choice changed reads it again.
+    func testAModelSwitchedByAMessageShowsByItself() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let topic = "t-lead"
+        addTeardownBlock { @MainActor in
+            MockSocket.agentChoices[topic] = nil
+            MockSocket.choiceMs[topic] = nil
+        }
+        func moment() -> ChatFacts.Moment { .init(topic: topic, info: model.state.topics[topic], running: false) }
+        let facts = ChatFacts()
+        facts.read(model, topic: topic)
+        let read = await wait { facts.modelName != nil }
+        XCTAssertTrue(read)
+        XCTAssertNotEqual(facts.modelName, "Sonnet 5")
+
+        // Each alone moves the moment the chips read at.
+        let first = moment()
+        model.send(text: "/model Sonnet 5", topic: topic)
+        let toldModel = await wait { moment() != first }
+        XCTAssertTrue(toldModel)
+        facts.read(model, topic: topic)
+        let newModel = await wait { facts.modelName == "Sonnet 5" }
+        XCTAssertTrue(newModel)
+
+        let second = moment()
+        model.send(text: "/effort low", topic: topic)
+        let toldEffort = await wait { moment() != second }
+        XCTAssertTrue(toldEffort)
+        facts.read(model, topic: topic)
+        let newEffort = await wait { facts.effort == "low" }
+        XCTAssertTrue(newEffort)
+    }
+
+    /// The chat's screen reads again by itself: as the server tells of a switch, and back online
+    /// after a read the connection took with it.
+    func testAReadLostToADisconnectIsRepeatedOnceOnline() async throws {
+        let paths = FakePaths()
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let topic = "t-lead"
+        let facts = ChatFacts()
+        struct Chat: View {
+            @Environment(AppModel.self) private var model
+            let facts: ChatFacts
+            let topic: String
+
+            var body: some View {
+                Color.clear.modifier(FactsReader(facts: facts, topic: topic, info: model.state.topics[topic], running: false))
+            }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 370, height: 400))
+        window.rootViewController = UIHostingController(rootView: Chat(facts: facts, topic: topic).environment(model))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            MockSocket.agentChoices[topic] = nil
+            MockSocket.choiceMs[topic] = nil
+            MockSocket.unanswered = [:]
+        }
+        let opened = await wait { facts.modelName != nil }
+        XCTAssertTrue(opened)
+        model.send(text: "/effort low", topic: topic)
+        let told = await wait { facts.effort == "low" }
+        XCTAssertTrue(told, "read as the server tells of it")
+
+        MockSocket.unanswered[topic] = 1
+        model.send(text: "/model Sonnet 5", topic: topic)
+        let lost = await wait { MockSocket.unanswered[topic] == 0 }
+        XCTAssertTrue(lost)
+        XCTAssertNotEqual(facts.modelName, "Sonnet 5")
+        let first = try XCTUnwrap(MockSocket.live)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        let back = await wait { MockSocket.live !== first && model.isOnline }
+        XCTAssertTrue(back)
+        let read = await wait { facts.modelName == "Sonnet 5" }
+        XCTAssertTrue(read)
+    }
 }

@@ -502,6 +502,7 @@ fn saved_and_resumed_with_nothing_missed_a_chat_keeps_what_its_worker_last_said(
     turn["topics"][0]["background"] = Value::Null;
     turn["topics"][0]["turn_started_ms"] = json!(7_000);
     turn["topics"][0]["permission_mode"] = json!("acceptEdits");
+    turn["topics"][0]["choice_ms"] = json!(6_000);
     turn["topics"][0]["tools"] = json!([{"name": "Bash", "detail": "make"}]);
     frame["topics"] = json!([frame["topics"][0], turn["topics"][0]]);
     chat.apply(&frame);
@@ -518,6 +519,7 @@ fn saved_and_resumed_with_nothing_missed_a_chat_keeps_what_its_worker_last_said(
     assert_eq!(turn.turn_started_ms, Some(7_000));
     assert_eq!(turn.permission_mode.as_deref(), Some("acceptEdits"));
     assert_eq!(background.permission_mode, None);
+    assert_eq!((turn.choice_ms, background.choice_ms), (Some(6_000), None));
     assert_eq!(turn.tools.len(), 1);
 }
 

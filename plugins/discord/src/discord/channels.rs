@@ -394,6 +394,7 @@ impl Discord {
             true,
         ) {
             Ok(renamed) => renamed,
+            Err(error) if error.is::<crate::Refused>() => return Err(error),
             Err(error) => {
                 return Ok(match error.downcast_ref::<RateLimited>() {
                     Some(RateLimited(delay)) => RenameOutcome::Deferred(*delay),

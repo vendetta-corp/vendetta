@@ -223,6 +223,8 @@ pub(crate) struct Live {
     pub(crate) turn_started_ms: Option<i64>,
     /// Its harness's permission mode, where it reports one.
     pub(crate) permission_mode: Option<String>,
+    /// When its model or effort last changed, where its harness says.
+    pub(crate) choice_ms: Option<i64>,
 }
 
 pub(crate) struct State {
