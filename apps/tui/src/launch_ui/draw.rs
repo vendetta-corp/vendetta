@@ -46,7 +46,7 @@ impl Dialog {
         let form = self.form();
         let view = form.place.as_ref();
         let place = view.map_or_else(String::new, |view| {
-            let words = place_words(view, self.by_folder());
+            let words = place_words(view, self.by_folder() || form.run.is_some());
             if self
                 .record()
                 .is_some_and(|p| p.record.default_place == view.place)
@@ -57,7 +57,6 @@ impl Dialog {
             }
         });
         let place_off = view.is_some_and(|view| !view.starts);
-        let run_name = self.typed_run_name();
         let harness_denied = form
             .harnesses
             .iter()
@@ -122,15 +121,8 @@ impl Dialog {
                 Input::Project => dialog::Field::text("Project", &self.project),
                 Input::Place => dialog::Field::choice("Place", &place).muted(place_off),
                 Input::RunName => {
-                    let (label, placeholder) = form
-                        .run
-                        .as_ref()
-                        .map_or(("", ""), |run| (&run.label, &run.placeholder));
-                    if run_name.is_empty() && focused != Some(index) {
-                        dialog::Field::fixed(label, placeholder)
-                    } else {
-                        dialog::Field::text(label, run_name)
-                    }
+                    let hint = form.run.as_ref().map_or("", |run| &run.placeholder);
+                    dialog::Field::text("Run", &self.run_name).hint(hint)
                 }
                 Input::Folder if elsewhere.is_some() => {
                     dialog::Field::fixed("Folder", elsewhere.as_deref().unwrap_or_default())
@@ -225,7 +217,7 @@ impl Dialog {
                 .clone()
                 .map(|refused| (refused, dialog::Tone::Bad))
         } else {
-            None
+            self.run_note().map(|note| (note, dialog::Tone::Info))
         };
         let width = dialog::width_for(frame.area().width, 76);
         let status = status.map(|(text, tone)| dialog::status(&text, tone));

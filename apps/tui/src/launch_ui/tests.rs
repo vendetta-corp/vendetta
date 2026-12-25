@@ -1769,6 +1769,11 @@ fn type_name(dialog: &mut Dialog, name: &str) {
     }
 }
 
+/// `text` on one line, as it reads unwrapped.
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `dialog` once its launch is known.
 fn ended(dialog: &mut Dialog) -> Result<Option<LaunchReceipt>, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1800,14 +1805,22 @@ fn a_new_run_is_a_place_after_the_computers_and_each_going_one_a_worker() {
     press(&mut dialog, KeyCode::Left);
     // The row's own field, after it, empty with what an empty name means.
     assert_eq!(at(&dialog, Input::RunName), at(&dialog, Input::Place) + 1);
-    let form = dialog.form();
-    let run = form.run.as_ref().unwrap();
     let text = shown(&dialog);
     assert!(
-        text.contains("‹ New GitHub run · Starts one for this agent ›")
-            && text.contains(&format!("{}  {}", run.label, run.placeholder)),
+        text.contains("‹ New GitHub run ›")
+            && text.contains("Run  Run name, or the project's")
+            && text.contains("Starts a new GitHub run first"),
         "{text}"
     );
+    // Focused too, until something is typed.
+    dialog.field = at(&dialog, Input::RunName);
+    let text = shown(&dialog);
+    assert!(text.contains("Run  ▏Run name, or the project's"), "{text}");
+    press(&mut dialog, KeyCode::Char('x'));
+    let text = shown(&dialog);
+    assert!(text.contains("Run  x▏ "), "{text}");
+    press(&mut dialog, KeyCode::Backspace);
+    dialog.field = at(&dialog, Input::Place);
     assert_eq!(dialog.arguments().unwrap()["place"], "github");
     // A going run starts it as any worker does.
     press(&mut dialog, KeyCode::Right);
@@ -1824,7 +1837,8 @@ fn a_new_run_takes_a_name_and_says_what_is_wrong_with_one() {
     press(&mut dialog, KeyCode::Enter);
     let text = shown(&dialog);
     assert!(
-        text.contains("Starts Claude in github-fix-login, made first"),
+        words(&text)
+            .contains("Starts Claude in github-fix-login. Starts a new GitHub run first. Enter"),
         "{text}"
     );
     // A bad one is said at once, and refuses the review.
@@ -1844,14 +1858,18 @@ fn a_new_run_takes_a_name_and_says_what_is_wrong_with_one() {
     // One going is joined, by the kit's word for it.
     type_name(&mut dialog, "going");
     assert_eq!(dialog.arguments().unwrap()["place"], "github-going");
-    let review = dialog.review("Claude", "Enter");
-    assert!(
-        review.contains("in github-going") && !review.contains("made first"),
-        "{review}"
+    let text = shown(&dialog);
+    assert!(text.contains("The agent joins github-going"), "{text}");
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in github-going. The agent joins github-going. Enter confirms."
     );
-    // The name stays with the place as the places are read again.
-    dialog.relist(&with_run(None), None);
-    assert_eq!(dialog.typed_run_name(), "going");
+    // The name stays as one steps past the place and back.
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.arguments().unwrap()["place"], "host");
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.arguments().unwrap()["place"], "github-going");
 }
 
 #[test]
@@ -1887,7 +1905,7 @@ fn a_new_run_that_cannot_start_is_off_with_its_reason() {
             dialog.draw(frame, &Keys::default());
         });
         // Wrapped where it is narrow.
-        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words = words(&text);
         assert!(
             words.contains("‹ New GitHub run ›") && words.contains(reason),
             "{text}"
@@ -1974,7 +1992,7 @@ fn a_runs_steps_show_and_a_failed_one_is_tried_again_by_its_name() {
     );
     assert!(ended(&mut dialog).is_err());
     let text = shown(&dialog);
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = words(&text);
     assert!(
         words.contains(&format!("Starting github-repo failed: {failed}"))
             && words.contains("Enter retry")
@@ -2030,7 +2048,7 @@ fn a_launch_that_may_have_started_offers_no_retry() {
         enter(&mut dialog);
         assert!(ended(&mut dialog).is_err());
         let text = shown(&dialog);
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = words(&text);
         assert_eq!(text.contains("Enter retry"), retried, "{text}");
         assert_eq!(text.contains("may have started"), !retried, "{text}");
         enter(&mut dialog);

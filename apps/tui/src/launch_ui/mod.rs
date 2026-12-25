@@ -284,6 +284,8 @@ pub struct Dialog {
     provisional: bool,
     /// The place picked; `None` is the project's `default_place`.
     place: Option<PickedPlace>,
+    /// The name typed for a new run, kept while other places are looked at.
+    run_name: String,
     /// The record it starts in, as last listed, once it no longer is.
     gone: Option<ListedProject>,
     /// The sandbox it starts in is no longer listed.
@@ -306,15 +308,13 @@ struct PickedPlace {
     seen: ProjectPlace,
     /// The kinds of run then, which word a run once it is gone.
     runs: Vec<RunWords>,
-    /// The name typed for the new run it makes.
-    run_name: String,
 }
 
 /// What a place offers a launch, as the kit's pickers say it: its name, then
-/// its system and tags, then what a start there does, unless it starts
-/// `by_folder`; why it cannot start there is said beneath the fields.
-fn place_words(place: &PlaceView, by_folder: bool) -> String {
-    let status = (place.starts && !by_folder).then_some(place.status.as_str());
+/// its system and tags, then what a start there does, unless it starts by
+/// folder or that is `said` beneath the fields, as why it cannot start is.
+fn place_words(place: &PlaceView, said: bool) -> String {
+    let status = (place.starts && !said).then_some(place.status.as_str());
     [Some(place.name.as_str()), Some(&place.detail), status]
         .into_iter()
         .flatten()

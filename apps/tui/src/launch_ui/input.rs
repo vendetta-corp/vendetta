@@ -213,11 +213,7 @@ impl Dialog {
                 self.folder_edited = true;
                 self.cwd.push_str(&dialog::pasted_line(text));
             }
-            Input::RunName => {
-                if let Some(name) = self.run_name() {
-                    name.push_str(&dialog::pasted_line(text));
-                }
-            }
+            Input::RunName => self.run_name.push_str(&dialog::pasted_line(text)),
             Input::Model => self.model.push_str(dialog::pasted_line(text).trim()),
             Input::TeamModel => self.team_model.push_str(dialog::pasted_line(text).trim()),
             // A request may span lines; other control characters never reach it.
@@ -420,10 +416,7 @@ impl Dialog {
                 self.folder_edited = true;
                 &mut self.cwd
             }
-            Input::RunName => match self.run_name() {
-                Some(name) => name,
-                None => return,
-            },
+            Input::RunName => &mut self.run_name,
             Input::Model => &mut self.model,
             Input::TeamModel => &mut self.team_model,
             Input::Request => &mut self.task,
