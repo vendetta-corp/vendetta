@@ -207,7 +207,7 @@ impl Router {
             "fleet_call" => self.call(owner_caller, params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
-            "fleet_host" => self.host(params),
+            "fleet_host" => self.host(owner_caller, params),
             "fleet_final" => self.final_text(params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
@@ -408,19 +408,20 @@ impl Router {
 }
 
 impl Router {
-    /// A call about the hosts worker `{worker}` (its name) makes, there:
-    /// `{method, params}`, `method` one of [`HOST_CALLS`]. The asking worker
-    /// checked that its caller is the owner; the named worker runs it as
-    /// the owner's.
-    fn host(&self, params: Value) -> Result<Value> {
+    /// A call about what worker `{worker}` (its name) has, there: its hosts,
+    /// sandboxes, and jobs. `{method, params}`, `method` one that runs on the
+    /// worker it names. The asking worker checked that its caller is the owner;
+    /// the named worker runs it as the owner's.
+    fn host(&self, owner_caller: bool, params: Value) -> Result<Value> {
         let name = params["worker"]
             .as_str()
             .context("fleet_host names a worker")?;
         let method = params["method"].as_str().unwrap_or_default();
         anyhow::ensure!(
-            HOST_CALLS.contains(&method),
-            "Not a call about a worker's hosts: {method}"
+            reach(method) == Some(Reach::At),
+            "Not a call for a worker by its name: {method}"
         );
+        enforce_call_policy(owner_caller, method)?;
         let link = self
             .sessions
             .lock()
@@ -430,22 +431,10 @@ impl Router {
             .map(|session| session.link.clone())
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        link.lease()?.call(method, args, BOUNDS.long)
+        link.lease_for_caller(owner_caller)?
+            .call(method, args, BOUNDS.long)
     }
 }
-
-/// What a worker asks of another's hosts: the owner's, checked by the asking
-/// worker.
-pub(crate) const HOST_CALLS: &[&str] = &[
-    "host_options",
-    "host_list",
-    "host_create",
-    "host_start",
-    "host_stop",
-    "host_update",
-    "host_destroy",
-    "jobs",
-];
 
 /// What one worker asks of another's schedule.
 pub(crate) const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];
@@ -461,9 +450,9 @@ enum CallerPolicy {
 
 fn call_policy(method: &str) -> CallerPolicy {
     match reach(method) {
-        Some(Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker) | Reach::Given(_)) => {
-            CallerPolicy::OwnerWorkerOnly
-        }
+        Some(
+            Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker) | Reach::Given(_) | Reach::At,
+        ) => CallerPolicy::OwnerWorkerOnly,
         _ if matches!(
             method,
             "quiet_schedule" | "secret_requests" | "service_call"

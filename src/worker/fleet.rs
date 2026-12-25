@@ -62,6 +62,9 @@ pub type Handles = vendetta_people::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
+/// How long a call on a worker named by `at` may take: past what the
+/// coordinator gives it, as a sandbox takes minutes to start or stop.
+const AT_TIME: Duration = Duration::from_secs(190);
 
 /// Why a call about another worker's agent is refused while this one is not linked.
 const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
@@ -89,6 +92,9 @@ fn may_ask(control: &Control, name: &str, asker: Asker) -> Result<()> {
 
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    if reach(name) == Some(Reach::At) {
+        return at_worker(control, name, args);
+    }
     let Some(link) = link() else {
         // Joined but unlinked: the other workers still show where a project
         // can start, each unreachable.
@@ -180,6 +186,40 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             _ => Ok(None),
         },
     }
+}
+
+/// `name` on the worker `at` names, for the owner only, or `None` for this
+/// worker, which it may name too.
+fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    let at = args["at"].as_str().unwrap_or_default();
+    if at.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        args["person"].is_null(),
+        "worker_unsupported: people are their own worker's: {name} takes a person or a worker"
+    );
+    if at == vendetta_projects::projects::registry::me() {
+        return Ok(None);
+    }
+    may_ask(control, name, Asker::Owner)?;
+    let link = link().with_context(|| {
+        format!(
+            "{}: {at} is another worker, and the coordinator cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    let mut params = args.clone();
+    if let Some(params) = params.as_object_mut() {
+        params.remove("at");
+    }
+    ask(
+        &link,
+        "fleet_host",
+        json!({"worker": at, "method": name, "params": params}),
+        AT_TIME,
+    )
+    .map(Some)
 }
 
 /// The worker that gave the id of the prompt `args` name, when not this one.

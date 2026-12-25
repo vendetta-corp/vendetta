@@ -45,9 +45,8 @@ pub enum ProjectCommand {
         /// A VM's OS disk, thin, as 40G ([vms] disk by default).
         #[arg(long)]
         disk: Option<String>,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Remove a sandbox project: its container, volumes, and clone, and its
     /// folder when Vendetta made it (new or cloned). The plan says first what
@@ -67,9 +66,8 @@ pub enum ProjectCommand {
         /// Confirm without a terminal, as typing NAME would.
         #[arg(long, value_name = "NAME")]
         confirm: Option<String>,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Change a sandbox project: the tags agents select its sandbox by, and
     /// its size, applied when its sandbox is next recreated.
@@ -91,9 +89,8 @@ pub enum ProjectCommand {
     },
     /// The sandbox projects, as JSON.
     List {
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
 }
 

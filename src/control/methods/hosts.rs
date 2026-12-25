@@ -1,5 +1,6 @@
 //! The VM sandbox runtimes and the hosts this worker makes (docs/hosts.md):
-//! the owner's (and supervised plugins'), each change a job.
+//! the owner's (and supervised plugins'), each change a job. Another worker's
+//! (`at`) go there before they come here (`worker::fleet`).
 
 use super::*;
 use vendetta_protocol::rpc::{
@@ -28,36 +29,15 @@ fn sandbox_runtimes(_: &mut Control, _: &str, arguments: Value) -> Result<Value>
     )?)
 }
 
-/// The call on the fleet's worker `at`, when named: the owner's only,
-/// checked here before it goes.
-fn forwarded(
-    control: &Control,
-    name: &str,
-    at: Option<&str>,
-    arguments: &Value,
-) -> Result<Option<Value>> {
-    let Some(at) = at else {
-        return Ok(None);
-    };
-    control.require_owner(name)?;
-    vendetta_people::hosts::elsewhere(at, name, arguments.clone()).map(Some)
-}
-
 fn host_options(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner_or_worker(name)?;
-    let args: HostOptions = serde_json::from_value(arguments.clone())?;
-    if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
-        return Ok(answer);
-    }
+    let _: HostOptions = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(vendetta_people::hosts::options()?)?)
 }
 
 fn host_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner_or_worker(name)?;
-    let args: HostList = serde_json::from_value(arguments.clone())?;
-    if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
-        return Ok(answer);
-    }
+    let _: HostList = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(vendetta_people::hosts::list()?)?)
 }
 
@@ -67,22 +47,17 @@ fn started(job: vendetta_protocol::rpc::people::Job) -> Result<Value> {
 
 fn host_create(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner_or_worker(name)?;
-    let args: HostCreate = serde_json::from_value(arguments.clone())?;
-    if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
-        return Ok(answer);
-    }
-    started(vendetta_people::hosts::create(args)?)
+    started(vendetta_people::hosts::create(serde_json::from_value(
+        arguments,
+    )?)?)
 }
 
-/// A made host's job here, or on the worker `at` that made it.
+/// A made host's job.
 macro_rules! host_job {
     ($method:ident, $args:ty, $job:path) => {
         fn $method(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
             control.require_owner_or_worker(name)?;
-            let args: $args = serde_json::from_value(arguments.clone())?;
-            if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
-                return Ok(answer);
-            }
+            let args: $args = serde_json::from_value(arguments)?;
             started($job(&args.name)?)
         }
     };

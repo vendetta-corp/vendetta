@@ -1,35 +1,41 @@
-//! `vendetta sandbox … --person PERSON`: the admin's sandbox and container
-//! project commands in another person's Vendetta. They go through this
-//! worker, whose link has that person's worker carry them out as them; jobs
-//! there are followed here, step by step.
+//! `vendetta sandbox … --person PERSON` and `--at WORKER`: the sandbox and
+//! container project commands in another person's Vendetta, for the admin, or
+//! on another worker of the fleet, for its owner. They go through this
+//! worker, which has the other carry them out; jobs there are followed here,
+//! step by step.
 
-use super::cli::{Command, ProjectCommand};
+use super::cli::{Command, Of, ProjectCommand};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-/// Runs `command` through the worker when it names a person.
+/// Runs `command` through the worker when it names a person or a worker.
 pub fn command(command: &Command) -> Option<Result<()>> {
-    let (person, method, args) = match command {
-        Command::Start { name, person } => (person, "sandbox_start", json!({"name": name})),
-        Command::Stop { name, person } => (person, "sandbox_stop", json!({"name": name})),
-        Command::Fetch { name, person } => (person, "sandbox_fetch", json!({"name": name})),
+    if let Command::Runtimes { at: at @ Some(_) } = command {
+        let of = Of {
+            person: None,
+            at: at.clone(),
+        };
+        return Some(call_and_follow(&of, "sandbox_runtimes", json!({})));
+    }
+    let (of, method, args) = match command {
+        Command::Start { name, of } => (of, "sandbox_start", json!({"name": name})),
+        Command::Stop { name, of } => (of, "sandbox_stop", json!({"name": name})),
+        Command::Fetch { name, of } => (of, "sandbox_fetch", json!({"name": name})),
         Command::Update {
             name,
             reference,
-            person,
+            of,
         } => (
-            person,
+            of,
             "sandbox_update",
             json!({"name": name, "ref": reference}),
         ),
-        Command::Recreate { name, stop, person } => (
-            person,
-            "sandbox_recreate",
-            json!({"name": name, "stop": stop}),
-        ),
+        Command::Recreate { name, stop, of } => {
+            (of, "sandbox_recreate", json!({"name": name, "stop": stop}))
+        }
         Command::Project { command } => match command {
-            ProjectCommand::List { person } => (person, "sandbox_projects", json!({})),
+            ProjectCommand::List { of } => (of, "sandbox_projects", json!({})),
             // Done here: tags are the owner's, on this worker's own projects.
             ProjectCommand::Set { .. } => return None,
             ProjectCommand::Add {
@@ -39,20 +45,26 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                 clone,
                 make_git,
                 memory,
-                person,
+                on_host,
+                runtime,
+                cpus,
+                disk,
+                of,
                 ..
             } => {
-                // Read only for a person's: another's is read where it is made.
-                person.as_ref()?;
+                // Read only for another's: it is read again where it is made.
+                of.other()?;
                 let input = std::io::stdin().lock();
                 let from = match from(existing.as_deref(), *new, clone.as_deref(), name, input) {
                     Ok(from) => from,
                     Err(error) => return Some(Err(error)),
                 };
                 (
-                    person,
+                    of,
                     "sandbox_project_create",
-                    json!({"from": from, "make_git": make_git, "memory": memory}),
+                    json!({"from": from, "make_git": make_git, "memory": memory,
+                           "host": on_host, "runtime": runtime,
+                           "size": {"cpus": cpus, "disk": disk}}),
                 )
             }
             ProjectCommand::Remove {
@@ -60,26 +72,20 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                 delete_folder,
                 plan,
                 confirm,
-                person,
+                of,
                 ..
             } => {
-                let person = person.as_ref()?;
-                return Some(remove(
-                    person,
-                    name,
-                    *delete_folder,
-                    *plan,
-                    confirm.as_deref(),
-                ));
+                of.other()?;
+                return Some(remove(of, name, *delete_folder, *plan, confirm.as_deref()));
             }
         },
         _ => return None,
     };
-    let person = person.as_ref()?;
-    Some(call_and_follow(person, method, args))
+    of.other()?;
+    Some(call_and_follow(of, method, args))
 }
 
-/// What a person's project is made from, as `sandbox_project_create` takes it;
+/// What another's project is made from, as `sandbox_project_create` takes it;
 /// `input` holds the URL of a `--clone -`.
 fn from(
     existing: Option<&std::path::Path>,
@@ -100,16 +106,21 @@ fn client() -> Result<vendetta_protocol_rt::Client> {
     vendetta_protocol_rt::worker("sandbox-cli")
 }
 
-fn with_person(person: &str, mut args: Value) -> Value {
-    args["person"] = json!(person);
+/// `args` for the person or the worker `of` names.
+fn with(of: &Of, mut args: Value) -> Value {
+    match (&of.person, &of.at) {
+        (Some(person), _) => args["person"] = json!(person),
+        (None, Some(at)) => args["at"] = json!(at),
+        (None, None) => {}
+    }
     args
 }
 
-fn call_and_follow(person: &str, method: &str, args: Value) -> Result<()> {
+fn call_and_follow(of: &Of, method: &str, args: Value) -> Result<()> {
     let client = client()?;
-    let result = client.call(method, with_person(person, args))?;
+    let result = client.call(method, with(of, args))?;
     match result.get("job") {
-        Some(job) => follow(&client, job),
+        Some(job) => follow(&client, job, of.at.as_deref()),
         None => {
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
@@ -117,21 +128,22 @@ fn call_and_follow(person: &str, method: &str, args: Value) -> Result<()> {
     }
 }
 
-/// Prints a job's steps as they come, as the command would there.
-fn follow(client: &vendetta_protocol_rt::Client, job: &Value) -> Result<()> {
+/// Prints a job's steps as they come, as the command would there: a person's
+/// job is mirrored here, a worker's (`at`) is its own.
+fn follow(client: &vendetta_protocol_rt::Client, job: &Value, at: Option<&str>) -> Result<()> {
     let id = job["id"].as_str().context("A job without an id")?;
     let target = job["target"].as_str().unwrap_or_default().to_owned();
     let deadline = Instant::now() + Duration::from_secs(2 * 60 * 60);
     let mut shown: Option<String> = None;
     loop {
-        let jobs = client.call("jobs", json!({}))?;
+        let jobs = client.call("jobs", json!({"at": at}))?;
         let current = jobs["jobs"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|entry| entry["id"] == id)
             .cloned()
-            .context("The job is gone: your worker restarted")?;
+            .context("The job is gone: its worker restarted")?;
         let step = current["step"].as_str().map(str::to_owned);
         if step.is_some() && step != shown {
             println!("== {target}: {}", step.as_deref().unwrap_or_default());
@@ -148,7 +160,7 @@ fn follow(client: &vendetta_protocol_rt::Client, job: &Value) -> Result<()> {
 }
 
 fn remove(
-    person: &str,
+    of: &Of,
     name: &str,
     delete_folder: bool,
     plan_only: bool,
@@ -157,16 +169,16 @@ fn remove(
     let client = client()?;
     let plan = client.call(
         "sandbox_project_remove_plan",
-        with_person(
-            person,
-            json!({"name": name, "delete_folder": delete_folder}),
-        ),
+        with(of, json!({"name": name, "delete_folder": delete_folder})),
     )?;
     if plan_only {
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
-    println!("Removing {person}'s sandbox project {name}:");
+    println!(
+        "Removing {}'s sandbox project {name}:",
+        of.other().unwrap_or_default()
+    );
     let warnings: Vec<&str> = plan["warnings"]
         .as_array()
         .into_iter()
@@ -188,9 +200,13 @@ fn remove(
     );
     let result = client.call(
         "sandbox_project_remove",
-        with_person(person, json!({"plan": plan["plan"]})),
+        with(of, json!({"plan": plan["plan"]})),
     )?;
-    follow(&client, result.get("job").context("No job")?)
+    follow(
+        &client,
+        result.get("job").context("No job")?,
+        of.at.as_deref(),
+    )
 }
 
 #[cfg(test)]

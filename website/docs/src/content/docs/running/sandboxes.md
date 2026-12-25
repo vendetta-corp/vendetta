@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -63,7 +63,9 @@ state directory, changed only through `vendetta sandbox project`:
 | `vendetta sandbox project list` | The sandbox projects as JSON. |
 
 The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
-`update`: that person's Vendetta does it as them, and the steps show here.
+`update`: that person's Vendetta does it as them, and the steps show here. With a
+[coordinator](/running/coordinator/), `--at WORKER` on any of them, `update-all`, and `runtimes`
+does it on another of your workers; `--existing DIR` and `--host` are that worker's.
 
 Each step checks before it acts (`config`, `image`, `clone`, `claude`, `create`,
 `restart`, `ready`), so running a command that failed again finishes it, with the sizes

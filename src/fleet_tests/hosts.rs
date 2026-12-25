@@ -88,6 +88,14 @@ fn a_workers_host_is_its_own_and_contained() {
         }),
     ));
     assert!(fleet_file.starts_with("owner_only"), "{fleet_file}");
+    // Nor runs anything on a worker by its name.
+    for method in vendetta_protocol::reach::at_a_worker() {
+        let refused = error(link_lab.call(
+            "fleet_host",
+            json!({"worker": "a", "method": method, "params": {}}),
+        ));
+        assert!(refused.starts_with("owner_only"), "{method}: {refused}");
+    }
     link_a
         .call("worker_set_icon", json!({"id": a.id, "icon": "cloud"}))
         .unwrap();
@@ -182,7 +190,7 @@ fn a_workers_host_is_its_own_and_contained() {
         json!({"worker": "e", "method": "list_agents", "params": {}}),
     ));
     assert!(
-        other.contains("Not a call about a worker's hosts"),
+        other.contains("Not a call for a worker by its name"),
         "{other}"
     );
 

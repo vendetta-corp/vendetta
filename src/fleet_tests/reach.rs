@@ -5,7 +5,7 @@
 //! says so.
 
 use super::*;
-use vendetta_protocol::reach::{Asker, of_agents};
+use vendetta_protocol::reach::{Asker, at_a_worker, of_agents};
 
 /// A stand-in's answer that lists one agent and notes every other call.
 struct Remote {
@@ -271,6 +271,65 @@ fn a_call_to_several_workers_tells_what_each_did() {
     );
     assert!(said.starts_with("Refused on cut: "), "{said}");
     assert!(said.ends_with(". Changed on does"), "{said}");
+}
+
+#[test]
+fn every_call_that_names_a_worker_runs_on_it() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let remote = Remote::new(7);
+    let linked = other.link(&coordinator, remote.answer());
+    wait(
+        || "A reaches the other worker by its name".into(),
+        || a.try_owner("jobs", json!({"at": "other"})).ok(),
+    );
+    let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    for method in at_a_worker() {
+        let args = json!({"at": "other", "name": "box"});
+        let before = remote.heard.lock().unwrap().len();
+        let refused =
+            a.0.as_agent(&caller, method, args.clone())
+                .expect_err(method);
+        assert!(
+            refused.to_string().contains("owner_only"),
+            "{method}: {refused:#}"
+        );
+        assert_eq!(
+            remote.heard.lock().unwrap().len(),
+            before,
+            "{method} was asked for an agent"
+        );
+        a.owner(method, args);
+        // Once, and as its own: no worker is named to it.
+        assert_eq!(remote.heard.lock().unwrap().len(), before + 1, "{method}");
+        assert_eq!(
+            remote.last().unwrap(),
+            (method.to_owned(), json!({"name": "box"}))
+        );
+    }
+    let refused = |args: Value| format!("{:#}", a.try_owner("sandbox_start", args).unwrap_err());
+    let both = refused(json!({"at": "other", "person": "ana", "name": "box"}));
+    assert!(both.contains("takes a person or a worker"), "{both}");
+    let unknown = refused(json!({"at": "nobody", "name": "box"}));
+    assert!(
+        unknown.contains("worker_unreachable: no worker nobody is linked"),
+        "{unknown}"
+    );
+    // Its own name is this worker.
+    let before = remote.heard.lock().unwrap().len();
+    assert_eq!(a.owner("jobs", json!({"at": "a"})), json!({"jobs": []}));
+    assert_eq!(remote.heard.lock().unwrap().len(), before);
+
+    drop(linked);
+    coordinator.cut();
+    wait(
+        || "A is not linked".into(),
+        || (a.status()["state"] != "linked").then_some(()),
+    );
+    let unlinked = refused(json!({"at": "other", "name": "box"}));
+    assert!(unlinked.contains("coordinator_unreachable: "), "{unlinked}");
 }
 
 #[test]
