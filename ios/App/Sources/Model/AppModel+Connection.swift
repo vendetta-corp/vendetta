@@ -235,6 +235,12 @@ extension AppModel {
         namedWorker(topic).flatMap { worker in workers.first { $0.id == worker.id }?.run }
     }
 
+    /// Whether a chat names the worker its place says, not another its start will run on: that one's agents are not known.
+    func names(_ host: PlacePart, _ topic: Topic) -> Bool { topic.start == nil || hostName(topic) == host.text }
+
+    /// A chat's sandbox's state in a word; nil until the server says one, as while the sandbox is made.
+    func sandboxState(_ topic: Topic) -> String? { topic.sandbox.map { $0.stateLabel ?? "running" } }
+
     /// The icon that host is drawn with.
     func hostIcon(_ topic: Topic) -> String? { namedWorker(topic).flatMap { listedWorkerIcon($0.id) } }
 

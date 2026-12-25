@@ -4206,6 +4206,45 @@ extension AppModelTests {
         XCTAssertEqual(feed.place.first?.run?.kind, "acme")
     }
 
+    /// A chat whose start is under way or failed keeps its host's menu in its info where it names that worker, and none
+    /// where it will run on another; its sandbox has no state until the server says one.
+    func testAStartingChatsInfoKeepsItsHostsMenuAndClaimsNoSandboxState() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-thinking")
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var topic) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-thinking" }) else {
+            return XCTFail("no such chat")
+        }
+        topic["sandbox"] = nil
+        func tell(_ state: JSON, _ start: JSON) {
+            (topic["state"], topic["start"]) = (state, start)
+            socket.event(["type": "topic", "topic": .object(topic)])
+        }
+        func menu() throws -> Bool { model.names(try XCTUnwrap(feed.place.first { $0.kind == .host }), try XCTUnwrap(feed.topic)) }
+        let since: JSON = .number(MockSocket.nowMs())
+        tell("starting", ["phase": "launching", "step": "create", "place": "desk/shop-box", "since_ms": since])
+        let making = await wait { feed.place.map(\.text).starts(with: ["desk", "shop-box"]) }
+        XCTAssertTrue(making)
+        XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
+        XCTAssertTrue(try menu())
+        tell("exited", ["phase": "failed", "place": "desk/shop-box", "reason": "No room", "retry": true, "since_ms": since])
+        let failed = await wait { feed.start?.view().failed == true }
+        XCTAssertTrue(failed)
+        XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
+        XCTAssertTrue(try menu())
+        tell("starting", ["phase": "launching", "step": "create", "place": "vm", "since_ms": since])
+        let elsewhere = await wait { feed.place.first?.text == "vm" }
+        XCTAssertTrue(elsewhere)
+        XCTAssertFalse(try menu(), "it would hold desk's agents")
+        topic["sandbox"] = ["name": "shop-box", "state": "running"]
+        topic["start"] = nil
+        socket.event(["type": "topic", "topic": .object(topic)])
+        let runs = await wait { feed.place.first?.text == "desk" }
+        XCTAssertTrue(runs)
+        XCTAssertEqual(model.sandboxState(try XCTUnwrap(feed.topic)), "running")
+        XCTAssertTrue(try menu())
+    }
+
     /// A run's mark is drawn only from a PNG of a mark's size: nothing else a plugin sends is read as a picture.
     func testARunsMarkIsAPngOfAMarksSize() {
         func drawn(_ png: String) -> Bool {

@@ -208,12 +208,16 @@ struct AgentInfoSheet: View {
         if host != nil || sandbox != nil || info.group != nil || info.checkout != nil {
             InfoGroup {
                 if let host {
-                    if info.start == nil {
+                    if model.names(host, info) {
                         FactRow(label: "Host", control: true) { self.host(host, info) }
                     } else {
-                        // Where it will run: nothing to do there yet.
+                        // Nothing to do there yet.
                         FactRow(label: "Host") {
-                            if let run = host.run { RunMark(run: run, size: 13).accessibilityHidden(true) }
+                            if let run = host.run {
+                                RunMark(run: run, size: 13).accessibilityHidden(true)
+                            } else if let icon = model.workers.first(where: { $0.name == host.text }).flatMap({ model.listedWorkerIcon($0.id) }) {
+                                WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true)
+                            }
                             Text(host.text).lineLimit(1)
                         }
                     }
@@ -221,7 +225,9 @@ struct AgentInfoSheet: View {
                 if let sandbox {
                     FactRow(label: "Sandbox") {
                         Text(info.sandbox?.name ?? sandbox.text).lineLimit(1)
-                        Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        if let state = model.sandboxState(info) {
+                            Text(state).foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        }
                     }
                 }
                 if info.group != nil {
