@@ -133,7 +133,7 @@ fn a_one_time_approval_is_not_used_where_something_lasting_covers_the_item() {
     let granted = handing.answer(&stop()).unwrap()["granted"].clone();
     assert_eq!(granted, json!({"by": "grant", "grant": key}));
     handing.taken();
-    assert_eq!(left(&setup), [once.clone()]);
+    assert_eq!(left(&setup), [once.as_str()]);
     // YOLO.
     policy(&setup, "yolo = true");
     let mut handing = read(&setup, &[PAT, KEY]);
@@ -165,7 +165,7 @@ fn reads_at_the_same_time_never_share_a_one_time_approval() {
     // Both were granted; whichever reads first has KEY's.
     two[0].answer(&stop()).unwrap();
     assert_eq!(code(two[1].answer(&stop())), Some(ErrorCode::Expired));
-    assert_eq!(kept(&setup), [phrase.clone()], "the refused one took none");
+    assert_eq!(kept(&setup), [phrase.as_str()], "the refused one took none");
     assert_eq!(reveals(&setup), 2);
     let [first, second] = two;
     first.taken();
