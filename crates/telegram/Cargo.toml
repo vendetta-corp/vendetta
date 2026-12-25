@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-telegram-bot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Shared Telegram Bot API client and Markdown entity renderer for Vendetta"
 license = "AGPL-3.0-only"
