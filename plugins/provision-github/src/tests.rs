@@ -322,18 +322,34 @@ fn a_run_is_cancelled_by_its_id_and_waited_for() {
         assert_eq!(ending.join().unwrap().unwrap(), Value::Null);
     });
     let asked = stand.read("argv");
-    assert_eq!(
-        asked
-            .lines()
-            .filter(|line| line.contains("/cancel"))
-            .count(),
-        2
-    );
     assert!(stand.github.kept.read().unwrap().is_empty());
 
     // Ended already, or never started: nothing is asked.
     destroy().unwrap();
     assert_eq!(stand.read("argv"), asked);
+}
+
+#[test]
+fn a_cancel_github_took_and_dropped_is_sent_again() {
+    let stand = Stand::new();
+    stand.started(41);
+    stand.create("github-a").unwrap();
+    // The first is taken and does nothing, the next is refused, the third ends the run.
+    let gh = r#"#!/bin/sh
+root=${0%/*}
+status=200 body='{"status":"queued"}'
+case "$*" in
+*/runs/41/cancel*)
+  cat > /dev/null; echo >> "$root/cancels"; status=202 body='{}'
+  [ "$(wc -l < "$root/cancels")" -ne 2 ] || status=500 ;;
+*) [ "$(cat "$root/cancels" 2> /dev/null | wc -l)" -lt 3 ] || body='{"status":"completed"}' ;;
+esac
+printf 'HTTP/2.0 %s X\r\n\r\n%s' "$status" "$body"
+"#;
+    fs::write(stand.file("gh"), gh).unwrap();
+    stand.call("destroy", json!({"name": "github-a"})).unwrap();
+    assert_eq!(stand.read("cancels").lines().count(), 3);
+    assert!(stand.github.kept.read().unwrap().is_empty());
 }
 
 #[test]

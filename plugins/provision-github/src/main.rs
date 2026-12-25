@@ -218,22 +218,24 @@ impl GitHub {
         Ok(ended.filter_map(|run| run["id"].as_u64()).collect())
     }
 
-    /// Cancels run `name` and waits until it ended.
+    /// Cancels run `name` and waits until it ended. GitHub may take a cancel
+    /// and drop it, of a run just started above all: it is sent at every look.
     fn destroy(&self, name: &str, until: Instant) -> Result<()> {
         let Some(run) = self.kept.read()?.remove(name) else {
             return Ok(());
         };
         let api = run.api();
-        let mut cancelled = false;
+        let mut taken = false;
         while !self.is_over(&run, &api, until)? {
-            if !cancelled {
-                let answer = self.gh.post(&format!("{api}/cancel"), &json!({}), until)?;
+            let answer = self.gh.post(&format!("{api}/cancel"), &json!({}), until);
+            // Once GitHub took one, what it says of another ends no wait.
+            if !taken {
+                let answer = answer?;
                 // One that ends just now is a conflict.
                 if answer.status != 409 {
                     answer.ok()?;
                 }
-                cancelled = true;
-                continue;
+                taken = true;
             }
             ensure!(
                 Instant::now() + self.look < until,
