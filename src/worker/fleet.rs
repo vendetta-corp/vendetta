@@ -860,6 +860,17 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Why worker `name` gave no history: what the coordinator says of it, by its name.
+fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
+    if format!("{error:#}").starts_with("worker_unreachable: ") {
+        return error;
+    }
+    let name = if name.is_empty() { "its worker" } else { name };
+    error.context(format!(
+        "worker_unreachable: {name} did not give its history"
+    ))
+}
+
 /// `list_history` of conversations named by key: this worker's own, then
 /// each other worker's asked of that worker by its keys, in one call per
 /// worker, which finds one of any age while its transcript is kept, where the
@@ -890,7 +901,7 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                        "params": {"conversation_keys": inner}}),
                 LISTING_TIME,
             )
-            .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            .map_err(|error| unheard(&name, error))?;
             add_recorded(&mut listing, answer["recorded"].clone());
             if answer["incomplete"] == true {
                 listing["incomplete"] = json!(true);

@@ -275,6 +275,8 @@ pub struct Harness {
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.
     pub history_answers: Option<usize>,
+    /// The refusal of any history read once an agent was stopped.
+    pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
     /// How `process_gone` says each process was ended, by its key.

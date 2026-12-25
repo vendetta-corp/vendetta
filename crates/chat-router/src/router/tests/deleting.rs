@@ -639,7 +639,11 @@ fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_h
 /// request repeated, while nobody knows.
 #[test]
 fn delete_deletes_another_workers_conversation_on_its_worker() {
-    let nothing = |why| Some(format!("{why}. Nothing was deleted."));
+    let nothing = |why| {
+        Some(format!(
+            "The agent has stopped, but nothing was deleted: {why}. Send /delete again"
+        ))
+    };
     // The reply, what the chat is told, and whether the router deletes the chat.
     let cases = [
         (None, None, false),
@@ -709,7 +713,7 @@ fn delete_deletes_another_workers_conversation_on_its_worker() {
                 "{what}: {said:?}"
             ),
             None => assert!(
-                !said.iter().any(|text| text.contains("Nothing was deleted")),
+                !said.iter().any(|text| text.contains("nothing was deleted")),
                 "{what}: {said:?}"
             ),
         }
@@ -717,6 +721,35 @@ fn delete_deletes_another_workers_conversation_on_its_worker() {
             assert!(router.state.topics[0].pending.is_none(), "{what}");
         }
     }
+}
+
+/// Its worker went away between the stop and the deletion.
+#[test]
+fn delete_says_the_agent_stopped_when_its_worker_then_goes() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    harness.lock().history_refused_once_stopped =
+        Some("worker_unreachable: b is not linked to the coordinator now");
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert!(router.state.topics[0].pending.is_none());
+    let said = sent_texts(&harness);
+    let told: Vec<_> = said
+        .iter()
+        .filter(|text| text.contains("deleted"))
+        .collect();
+    assert_eq!(
+        told.last().unwrap().as_str(),
+        "The agent has stopped, but nothing was deleted: b is not linked to the coordinator now. Send /delete again to delete it."
+    );
+    assert!(
+        !said.iter().any(|text| text.contains("Nothing was sent")),
+        "{said:?}"
+    );
 }
 
 #[test]

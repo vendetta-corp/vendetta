@@ -805,7 +805,14 @@ impl Router {
     pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
         match self.terminate_topic(index, sequence, false)? {
             Terminated::Refused => Ok(()),
-            Terminated::Exited { .. } => self.delete_exited(index, sequence),
+            Terminated::Exited { .. } => {
+                let done = self.delete_exited(index, sequence);
+                // Its worker went before it was asked to delete anything.
+                match done.as_ref().err().and_then(sandboxes::refused) {
+                    Some(why) => self.not_deleted(index, &why.to_string()),
+                    None => done,
+                }
+            }
             Terminated::Stopping { continues } => {
                 let topic = &self.state.topics[index];
                 let key = topic.conversation_key.clone();
@@ -833,7 +840,7 @@ impl Router {
         match self.delete_conversation(index, sequence)? {
             Conversation::Deleted => Ok(()),
             Conversation::Runs => self.kept_running(index),
-            Conversation::Refused(why) => self.kept(index, &format!("{why}. Nothing was deleted.")),
+            Conversation::Refused(why) => self.not_deleted(index, &why),
             Conversation::Unrecorded => self.delete_bound_topic(index, sequence),
         }
     }
@@ -841,6 +848,15 @@ impl Router {
     /// Ends a deletion whose conversation another process runs now: both stay.
     pub(super) fn kept_running(&mut self, index: usize) -> Result<()> {
         self.kept(index, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
+    }
+
+    /// Ends a deletion refused with `why` once its agent had stopped.
+    fn not_deleted(&mut self, index: usize, why: &str) -> Result<()> {
+        let why = why.trim_end_matches('.');
+        self.kept(
+            index,
+            &format!("The agent has stopped, but nothing was deleted: {why}. Send /delete again to delete it."),
+        )
     }
 
     /// Ends a deletion that deleted nothing, saying why in its chat.
@@ -922,7 +938,7 @@ impl Router {
                     Conversation::Runs
                 } else {
                     let why = reply["reason"].as_str().unwrap_or("Refused");
-                    Conversation::Refused(why.trim_end_matches('.').to_owned())
+                    Conversation::Refused(why.to_owned())
                 })
             }
             Ok(_) => Err(anyhow::anyhow!(UNCERTAIN)),
@@ -934,10 +950,7 @@ impl Router {
                 Ok(Conversation::Unrecorded)
             }
             Err(error) => match sandboxes::refused(&error) {
-                Some(why) => {
-                    let why = why.to_string();
-                    Ok(Conversation::Refused(why.trim_end_matches('.').to_owned()))
-                }
+                Some(why) => Ok(Conversation::Refused(why.to_string())),
                 None => Err(error.context(UNCERTAIN)),
             },
         }

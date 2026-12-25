@@ -339,6 +339,11 @@ pub fn open_with(
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
             "list_history" => {
+                if let Some(refused) = harness.history_refused_once_stopped
+                    && !harness.lifecycle.is_empty()
+                {
+                    anyhow::bail!(refused);
+                }
                 if let Some(left) = &mut harness.history_answers {
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
