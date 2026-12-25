@@ -289,6 +289,9 @@ fn file_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Val
             enrolled().into_iter().map(|(_, name)| name).collect(),
         ),
     };
+    // A made host runs none, whether it answers or not.
+    let made = registry::made();
+    silent.retain(|worker| !made.contains(worker));
     files.extend(file::listing().files);
     files.retain(|file| file.folder == folder);
     // One of this worker's own is still unnamed before its first sync.
