@@ -10,7 +10,7 @@ pub(crate) const VALUE: &str = "fixture-value-0123";
 pub(crate) struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
-    reveal: usize,
+    pub(crate) reveal: usize,
     /// Each save's vault id and title.
     pub(crate) saved: Vec<(String, String)>,
 }

@@ -6,6 +6,7 @@
 //! their chat history.
 
 use super::*;
+use crate::requests::Answer;
 use vendetta_protocol::secrets::{
     AskTarget, ConfigChange, ConfirmSubject, ConfirmTarget, MAX_LABEL, MAX_VALUE,
     SecretRequestAnswer,
@@ -101,9 +102,11 @@ impl Secrets {
             held: None,
             vault: None,
             answer: None,
+            handing: false,
             command: whole,
             waiting: 0,
             counted: false,
+            unheard: false,
             used: false,
             from: Vec::new(),
         };
@@ -128,6 +131,19 @@ impl Secrets {
         ask: &AskValue,
         stop: &AtomicBool,
     ) -> Result<SecretValue> {
+        let mut asking = self.asking(agent, ask, stop)?;
+        let value = asking.value()?;
+        asking.used("ok");
+        Ok(value)
+    }
+
+    /// [`Self::ask_value`] up to the owner's answer, which is still on the card.
+    pub(crate) fn asking(
+        &self,
+        agent: &AgentRef,
+        ask: &AskValue,
+        stop: &AtomicBool,
+    ) -> Result<Asking<'_>> {
         let until = Self::until(ask.wait_ms);
         let open = match &ask.request {
             Some(id) => {
@@ -167,29 +183,21 @@ impl Secrets {
             RequestState::Denied => return Err(error(ErrorCode::Denied, "")),
             RequestState::Expired => return Err(error(ErrorCode::Expired, "")),
         }
-        let value = self.requests.take_answer(&id);
         let program = ask.command.first().and_then(|program| {
             std::path::Path::new(program)
                 .file_name()
                 .map(|name| cut(&name.to_string_lossy(), 64))
         });
-        self.with_store(|store| {
-            let outcome = if value.is_some() {
-                "ok"
-            } else {
-                ErrorCode::Expired.as_str()
-            };
-            let mut entry = Self::entry(AuditAction::Reveal, Actor::Agent(agent.clone()), outcome);
-            entry.access = Some(Access::Ask);
-            entry.label = label;
-            entry.granted = Some(GrantedBy::Owner);
-            entry.program = program;
-            entry.origin = ask.origin.clone();
-            self.audit(store, entry);
-            Ok(())
-        })?;
-        self.changed(&[Changed::Audit]);
-        value.ok_or_else(|| error(ErrorCode::Expired, "its value was used already"))
+        Ok(Asking {
+            secrets: self,
+            agent: agent.clone(),
+            id,
+            label,
+            program,
+            origin: ask.origin.clone(),
+            out: false,
+            tried: false,
+        })
     }
 
     /// What waits for `subject`'s confirmation now: its hash and lines.
@@ -681,4 +689,85 @@ fn cut(text: &str, max: usize) -> String {
     let mut cut: String = text.chars().take(max - 1).collect();
     cut.push('…');
     cut
+}
+
+/// An ask the owner answered, its value on the card until a call has it.
+pub(crate) struct Asking<'a> {
+    secrets: &'a Secrets,
+    agent: AgentRef,
+    id: String,
+    label: Option<String>,
+    program: Option<String>,
+    origin: Option<String>,
+    /// The value is on its way: no other call gets it.
+    out: bool,
+    tried: bool,
+}
+
+impl Asking<'_> {
+    pub(crate) fn answer(&mut self) -> Result<serde_json::Value> {
+        let value = self.value()?;
+        Ok(serde_json::to_value(
+            vendetta_protocol::secrets::SecretAskAnswer { value },
+        )?)
+    }
+
+    fn value(&mut self) -> Result<SecretValue> {
+        let answer = self.secrets.requests.hand_answer(&self.id);
+        let first = !std::mem::replace(&mut self.tried, true);
+        match answer {
+            Answer::Value(value) => {
+                self.out = true;
+                Ok(value)
+            }
+            Answer::Handing => Err(error(ErrorCode::Pending, &format!("request {}", self.id))),
+            Answer::Gone => {
+                if first {
+                    self.audit(ErrorCode::Expired.as_str());
+                }
+                Err(error(ErrorCode::Expired, "its value was used already"))
+            }
+        }
+    }
+
+    pub(crate) fn back(&mut self) {
+        if std::mem::take(&mut self.out) {
+            self.secrets.requests.handed(&self.id, false);
+        }
+    }
+
+    /// The value is gone from the card, handed over as `outcome` says.
+    pub(crate) fn used(&mut self, outcome: &str) {
+        if std::mem::take(&mut self.out) {
+            self.secrets.requests.handed(&self.id, true);
+            self.audit(outcome);
+        }
+    }
+
+    pub(crate) fn missed(&self) {
+        if self.secrets.requests.answered(&self.id) {
+            self.secrets.unheard(&self.id);
+        }
+    }
+
+    fn audit(&self, outcome: &str) {
+        let _ = self.secrets.with_store(|store| {
+            let actor = Actor::Agent(self.agent.clone());
+            let mut entry = Secrets::entry(AuditAction::Reveal, actor, outcome);
+            entry.access = Some(Access::Ask);
+            entry.label.clone_from(&self.label);
+            entry.granted = Some(GrantedBy::Owner);
+            entry.program.clone_from(&self.program);
+            entry.origin.clone_from(&self.origin);
+            self.secrets.audit(store, entry);
+            Ok(())
+        });
+        self.secrets.changed(&[Changed::Audit]);
+    }
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.back();
+    }
 }

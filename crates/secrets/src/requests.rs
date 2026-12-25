@@ -68,16 +68,32 @@ pub(crate) struct Open {
     /// An ask's answer until its agent takes it, it is denied, or
     /// [`ANSWER_KEPT_MS`] after the owner gave it.
     pub answer: Option<SecretValue>,
+    /// Its answer is on its way to a call, which may still miss it.
+    pub handing: bool,
     /// The whole command its values go to, hashed: the card shows only its start.
     pub command: Option<[u8; 32]>,
     /// Calls waiting on it now: a decision with none gets the agent a notice.
     pub waiting: usize,
     /// Whether the call [`Requests::add`] gave this copy is in `waiting` already.
     pub counted: bool,
+    /// It was decided while a call that had gone still counted as waiting.
+    pub unheard: bool,
     /// A once decision was used.
     pub used: bool,
     /// The requests whose failed saves' values this card took.
     pub from: Vec<String>,
+}
+
+/// How long a call waits for an answer on its way to another: longer than one try takes.
+const HANDING: Duration = Duration::from_secs(12);
+
+/// What [`Requests::hand_answer`] finds.
+pub(crate) enum Answer {
+    Value(SecretValue),
+    /// Another call may be getting it.
+    Handing,
+    /// Used, or kept long enough.
+    Gone,
 }
 
 /// The least time a card has left for a repeat to wait on it, not on one of its own.
@@ -298,7 +314,7 @@ impl Requests {
     }
 
     /// A request as it stands, without an ask's answer, which only
-    /// [`Self::take_answer`] hands out.
+    /// [`Self::hand_answer`] hands out.
     pub(crate) fn get(&self, id: &str) -> Option<Open> {
         let mut found = self.open.lock().unwrap().get(id).cloned()?;
         found.answer = None;
@@ -380,9 +396,60 @@ impl Requests {
         Some(settled)
     }
 
-    /// An ask's answer, taken once.
-    pub(crate) fn take_answer(&self, id: &str) -> Option<SecretValue> {
-        self.open.lock().unwrap().get_mut(id)?.answer.take()
+    /// An ask's answer, for one call at a time: the card keeps it, no longer than it
+    /// would, until [`Self::handed`] says whether the call has it. One on its way to
+    /// another call is waited for, at most [`HANDING`].
+    pub(crate) fn hand_answer(&self, id: &str) -> Answer {
+        let until = Instant::now() + HANDING;
+        let mut open = self.open.lock().unwrap();
+        loop {
+            let Some(found) = open.get_mut(id) else {
+                return Answer::Gone;
+            };
+            let Some(answer) = found.answer.clone() else {
+                return Answer::Gone;
+            };
+            if !found.handing {
+                found.handing = true;
+                return Answer::Value(answer);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Answer::Handing;
+            }
+            open = self.changed.wait_timeout(open, left).unwrap().0;
+        }
+    }
+
+    /// Whether an ask's answer is on its card, free to be taken.
+    pub(crate) fn answered(&self, id: &str) -> bool {
+        let open = self.open.lock().unwrap();
+        open.get(id)
+            .is_some_and(|found| found.answer.is_some() && !found.handing)
+    }
+
+    /// Whether the call [`Self::hand_answer`] gave the answer has it.
+    pub(crate) fn handed(&self, id: &str, taken: bool) {
+        if let Some(found) = self.open.lock().unwrap().get_mut(id) {
+            found.handing = false;
+            if taken {
+                found.answer = None;
+            }
+        }
+        self.changed.notify_all();
+    }
+
+    /// A decision whose only call had gone, once: whether it was allowed.
+    pub(crate) fn take_unheard(&self, id: &str) -> Option<(Open, bool)> {
+        let mut open = self.open.lock().unwrap();
+        let found = open.get_mut(id)?;
+        if !std::mem::take(&mut found.unheard) {
+            return None;
+        }
+        let allowed = matches!(found.decision, Some(Decision::Allowed(_)));
+        let mut found = found.clone();
+        found.answer = None;
+        Some((found, allowed))
     }
 
     /// Expires the undecided ones past their time and forgets the settled
@@ -445,7 +512,9 @@ impl Requests {
         self.open.lock().unwrap().get_mut(id)?.held.take()
     }
 
-    /// Waits until `id` is settled, `until`, or `stop`: its decision, if any.
+    /// Waits until `id` is settled, `until`, or `stop`: its decision, if any. After
+    /// `stop` there is none, though the owner just decided: nobody would hear it, so
+    /// what they gave stays for the request's next call.
     /// `counted`: [`Self::add`] counted this call as waiting.
     pub(crate) fn wait(
         &self,
@@ -455,23 +524,35 @@ impl Requests {
         stop: &AtomicBool,
     ) -> Option<Decision> {
         let mut open = self.open.lock().unwrap();
-        if let Some(found) = open.get_mut(id).filter(|_| !counted) {
-            found.waiting += 1;
+        let mut undecided = false;
+        if let Some(found) = open.get_mut(id) {
+            undecided = found.decision.is_none();
+            if !counted {
+                found.waiting += 1;
+            }
         }
         let decision = loop {
             match open.get(id) {
                 None => break Some(Decision::Expired),
+                Some(_) if stop.load(Ordering::Acquire) => break None,
                 Some(found) if found.decision.is_some() => break found.decision.clone(),
                 Some(_) => {}
             }
             let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() || stop.load(Ordering::Acquire) {
+            if left.is_zero() {
                 break None;
             }
             open = self.changed.wait_timeout(open, left.min(LOOK)).unwrap().0;
         };
         if let Some(found) = open.get_mut(id) {
             found.waiting = found.waiting.saturating_sub(1);
+            found.unheard = undecided
+                && decision.is_none()
+                && found.waiting == 0
+                && matches!(
+                    found.decision,
+                    Some(Decision::Allowed(_) | Decision::Denied)
+                );
         }
         decision
     }
@@ -505,9 +586,11 @@ mod tests {
             held: None,
             vault: None,
             answer: None,
+            handing: false,
             command: None,
             waiting: 0,
             counted: false,
+            unheard: false,
             used: false,
             from: Vec::new(),
         }
