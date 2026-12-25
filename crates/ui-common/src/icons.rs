@@ -336,6 +336,11 @@ mod tests {
         let text = IconSet::resolve(Icons::Text, Coverage::default());
         assert_eq!(text.worker("apple"), None);
         assert_eq!(text.worker("🦊"), Some("🦊"));
+        // One declared elsewhere, as a kind of run's.
+        assert_eq!(icons.glyph("\u{f179}"), Some("\u{f179}"));
+        assert_eq!(icons.glyph("\u{f09b}"), None);
+        assert_eq!(text.glyph("\u{f179}"), None);
+        assert_eq!(icons.glyph(""), None);
     }
 
     #[test]

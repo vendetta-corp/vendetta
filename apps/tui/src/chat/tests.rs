@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use session::{Credentials, Incoming, Settings};
 use std::path::Path;
 use vendetta_kit::models::AgentState;
+use vendetta_protocol::Icons;
 use vendetta_ui_common::icons::{Icon, IconSet};
 
 pub(crate) fn fixture(name: &str) -> Vec<Value> {
@@ -3684,4 +3685,120 @@ fn a_menu_opened_without_the_chat_starts_on_what_it_can_do_and_disables_what_it_
     open_row(&mut view, "t1");
     view.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT));
     assert_eq!(view.chat_menu.as_ref().unwrap().at, 0);
+}
+
+/// The kit's fixture of a start on a new run, named `scenario`: its frames, with
+/// the run's glyph one fonts have.
+fn run_start(scenario: &str) -> Vec<Value> {
+    let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../fixtures/kit/fast_create.json");
+    let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let scenarios = raw["scenarios"].as_array().unwrap();
+    let found = scenarios.iter().find(|s| s["name"] == scenario).unwrap();
+    let mut frames = found["frames"].as_array().unwrap().clone();
+    for frame in &mut frames {
+        if frame["topic"]["start"]["run"].is_object() {
+            frame["topic"]["start"]["run"]["glyph"] = json!("\u{f09b}");
+        }
+    }
+    frames
+}
+
+fn drawn_with(view: &mut ChatView, icons: Icons, width: u16) -> String {
+    let icons = IconSet::detect(icons);
+    crate::test_support::rows(width, 24, |frame| {
+        view.draw(frame, frame.area(), &icons, false, None)
+    })
+    .join("\n")
+}
+
+#[test]
+fn a_chat_whose_run_is_being_made_shows_its_step_and_the_runs_mark() {
+    let frames = run_start("run");
+    // Up to the second step.
+    let mut view = view(&frames[..5]);
+    view.open_chat("t7");
+    for width in [70, 140] {
+        let screen = drawn_with(&mut view, Icons::Nerd, width);
+        assert!(
+            screen.contains("Waiting for acme-vendetta…") && screen.contains("Step 2 of 3"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Retry"), "{screen}");
+        // The header has no room for it where it is narrow.
+        assert_eq!(screen.contains("\u{f09b} acme-vendetta"), width == 140);
+        // Without the glyph, its name alone.
+        let screen = drawn_with(&mut view, Icons::Text, width);
+        assert!(
+            screen.contains("acme-vendetta") && !screen.contains('\u{f09b}'),
+            "{screen}"
+        );
+    }
+    // Once started the strip goes.
+    for frame in &frames[5..] {
+        view.model.apply(Incoming::Frame(frame.clone()));
+    }
+    let screen = drawn_with(&mut view, Icons::Nerd, 140);
+    assert!(!screen.contains("Waiting for"), "{screen}");
+}
+
+#[test]
+fn a_run_that_failed_says_why_and_its_key_and_its_menu_retry_it() {
+    let mut view = view(&run_start("run_failed"));
+    view.open_chat("t7");
+    for width in [70, 140] {
+        let screen = drawn_with(&mut view, Icons::Nerd, width);
+        assert!(
+            screen.contains("The agent didn't start  Ctrl+R Retry")
+                && screen.contains("Starting acme-vendetta failed"),
+            "{screen}"
+        );
+    }
+    view.model.outbox.clear();
+    let asked = |view: &ChatView| -> Vec<Value> {
+        let retries = view.model.outbox.iter();
+        retries
+            .filter(|frame| frame["action"] == "retry")
+            .cloned()
+            .collect()
+    };
+    let retry = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    view.key(retry);
+    let sent = asked(&view);
+    assert_eq!(sent.len(), 1, "{:?}", view.model.outbox);
+    assert_eq!(
+        (&sent[0]["type"], &sent[0]["args"]["topic"]),
+        (&json!("agents"), &json!("t7"))
+    );
+    // Asked once while it is on its way.
+    view.key(retry);
+    assert_eq!(asked(&view).len(), 1);
+    let mut view = super::tests::view(&run_start("run_failed"));
+    pick_from_menu(&mut view, "t7", "Retry start");
+    assert_eq!(asked(&view).len(), 1);
+}
+
+/// A run going has its mark from the worker list, in the list and the header.
+#[test]
+fn a_chat_on_a_run_that_is_going_has_its_mark() {
+    let mut snapshot = fixture("sync.json")[0].clone();
+    snapshot["workers"] = json!([
+        {"id": "w9", "name": "github-login", "os": "linux", "state": "linked", "run": {
+            "kind": "github", "name": "GitHub run", "glyph": "\u{f09b}", "svg": "", "png": ""}},
+    ]);
+    for topic in snapshot["topics"].as_array_mut().unwrap() {
+        if topic["id"] == "t1" {
+            topic["worker"] = json!({"id": "w9", "name": "github-login"});
+        }
+    }
+    let mut view = view(&[snapshot]);
+    let topic = view.model.topic("t1").unwrap().clone();
+    let tag = |view: &ChatView, icons| {
+        list::worker_tag(&view.model, &topic, &IconSet::detect(icons)).unwrap()
+    };
+    assert_eq!(tag(&view, Icons::Nerd), "\u{f09b}");
+    assert!(tag(&view, Icons::Text).starts_with("git"));
+    view.open_chat("t1");
+    let screen = drawn_with(&mut view, Icons::Nerd, 140);
+    assert!(screen.contains("\u{f09b} github-login"), "{screen}");
 }
