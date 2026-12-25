@@ -72,7 +72,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
 #[serde(deny_unknown_fields)]
 pub struct Jobs {
     /// Another worker of the fleet, by name: its jobs, of which an agent
-    /// reads those a launch starts, `host_create` and `project_clone`.
+    /// reads those a launch starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
 }
