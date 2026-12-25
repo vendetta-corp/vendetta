@@ -48,6 +48,8 @@ public actor Session {
     public typealias ResumePoint = @Sendable () async -> (epoch: String, seq: UInt64)
     /// The worker serving directly, or nil on the paired server, after each change.
     public typealias EndpointHandler = @Sendable (KitWorker?) async -> Void
+    /// Hears the worker a send is about to be written to, nil for the paired server.
+    public typealias ServerNote = @Sendable (String?) async -> Void
 
     let factory: SocketFactory
     let url: URL
@@ -70,6 +72,8 @@ public actor Session {
     /// A connection trying the coordinator, while a worker serves.
     var trial: SocketConnection?
     var socket: SocketConnection?
+    /// The worker `socket` goes to; nil on the paired server.
+    var server: String?
     var task: Task<Void, Never>?
     /// The frame sent last, written or given up: the next one is written after it.
     private(set) var last: Task<SendDelivery, Never>?
@@ -170,8 +174,10 @@ public actor Session {
     /// Writes a frame after those sent before it, as a later one may take back an earlier: command mode
     /// off after on. It takes its place now, while it or one before may still wait for `ready`, the link
     /// checked, and all check at the same time. With `own`, it goes on that connection or not at all.
+    /// `noting` hears the server it goes to before it is written.
     private func write(
-        _ frame: JSON, on own: SocketConnection? = nil, once ready: @escaping () async -> Bool = { true }
+        _ frame: JSON, on own: SocketConnection? = nil, noting: ServerNote? = nil,
+        once ready: @escaping () async -> Bool = { true }
     ) async -> SendDelivery {
         let before = last
         let text = frame.serialized()
@@ -179,6 +185,7 @@ public actor Session {
             let live = await ready()
             _ = await before?.value
             guard live, state == .online, let socket, own == nil || own === socket else { return .notSent }
+            await noting?(server)
             do {
                 try await socket.send(text)
                 return .written
@@ -208,11 +215,13 @@ public actor Session {
     /// been silent: a ping, and a fresh connection if that goes unanswered.
     /// Written at most once and never again on its own: a send that finds no
     /// live link in time is not sent, and one whose write fails is unconfirmed.
+    /// `noting` hears where it goes, by its own connection: the app may be on
+    /// its way to another server by then.
     public func sendChecked(
         _ frame: JSON, staleAfter: Double = LinkHealth.checkAfter, pingWait: Double = LinkHealth.pingWait,
-        reconnectWait: Double = LinkHealth.reconnectWait
+        reconnectWait: Double = LinkHealth.reconnectWait, noting: ServerNote? = nil
     ) async -> SendDelivery {
-        await write(frame) {
+        await write(frame, noting: noting) {
             await self.live(staleAfter: staleAfter, pingWait: pingWait, reconnectWait: reconnectWait)
         }
     }
@@ -293,8 +302,10 @@ public actor Session {
     /// Returns true when the server refused this device.
     func connectOnce() async throws -> Bool {
         link.connecting()
-        let socket = try await factory.connect(await target())
+        let (to, worker) = await target()
+        let socket = try await factory.connect(to)
         self.socket = socket
+        server = worker
         let hello = link.token() != nil
         let point = hello && !link.fresh() ? await resume() : (epoch: "", seq: UInt64(0))
         let known = hello ? await self.known() : []
@@ -387,14 +398,14 @@ public actor Session {
         }
     }
 
-    /// Where this connection goes: the paired server, or a worker while the coordinator is silent.
-    func target() async -> URL {
-        guard let endpoints else { return url }
+    /// Where this connection goes: the paired server, or a worker (its ID) while the coordinator is silent.
+    func target() async -> (URL, worker: String?) {
+        guard let endpoints else { return (url, nil) }
         let target = endpoints.target(nowMs: Self.now())
         // Another endpoint holds other state: it is read whole.
         if target.fresh { link.resync() }
         await onEndpoint(target.worker)
-        return URL(string: target.url) ?? url
+        return (URL(string: target.url) ?? url, target.worker?.id)
     }
 
     /// While a worker serves: once due, a connection to the coordinator, and back to it if it answers.

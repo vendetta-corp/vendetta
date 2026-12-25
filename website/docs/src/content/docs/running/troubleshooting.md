@@ -83,7 +83,7 @@ Its last turn ended on its provider refusing the login. When another session has
 
 ### A message reads "Offline. Not sent." or "Not confirmed"
 
-The device lost its connection. **Retry** sends it again. Sending a "Not confirmed" one again is safe: Vendetta runs it at most once.
+The device lost its connection. **Retry** sends it again. A "Not confirmed" one runs at most once on the server it first went to. When another server has taken over, such as a worker while the coordinator is down, Retry warns you: check the chat first, as it may run twice.
 
 ## The worker
 

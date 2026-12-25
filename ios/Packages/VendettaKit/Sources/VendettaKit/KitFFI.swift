@@ -648,6 +648,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func everything()  -> KitReport
     
     /**
+     * Fails a send that did not leave this device (`Chat::fail_local`).
+     */
+    func failLocal(clientId: String, why: String)  -> KitReport
+    
+    /**
      * Sends still unconfirmed fail, but for those `keep` names: the ones
      * the app sends once more when it reconnects.
      */
@@ -684,6 +689,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * The chats Mark as read would mark: of `among`, or every chat.
      */
     func markable(among: [String]?)  -> [String]
+    
+    /**
+     * Whether Send again may run a send twice (`Message::may_run_twice`).
+     */
+    func mayRunTwice(clientId: String, server: String?)  -> Bool
     
     /**
      * What the server reads of a held message (`read::narration_text`); empty when it is not held.
@@ -809,6 +819,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * Inserts or replaces messages an app made, as frames' messages are.
      */
     func upsert(messages: [KitMessage])  -> KitReport
+    
+    /**
+     * Notes the server a send is written to (`Chat::went_to`).
+     */
+    func wentTo(clientId: String, server: String?)  -> KitReport
     
 }
 /**
@@ -975,6 +990,18 @@ open func everything() -> KitReport  {
 }
     
     /**
+     * Fails a send that did not leave this device (`Chat::fail_local`).
+     */
+open func failLocal(clientId: String, why: String) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_fail_local(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterString.lower(why),$0
+    )
+})
+}
+    
+    /**
      * Sends still unconfirmed fail, but for those `keep` names: the ones
      * the app sends once more when it reconnects.
      */
@@ -1070,6 +1097,18 @@ open func markable(among: [String]?) -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_markable(self.uniffiClonePointer(),
         FfiConverterOptionSequenceString.lower(among),$0
+    )
+})
+}
+    
+    /**
+     * Whether Send again may run a send twice (`Message::may_run_twice`).
+     */
+open func mayRunTwice(clientId: String, server: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_may_run_twice(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionString.lower(server),$0
     )
 })
 }
@@ -1350,6 +1389,18 @@ open func upsert(messages: [KitMessage]) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_upsert(self.uniffiClonePointer(),
         FfiConverterSequenceTypeKitMessage.lower(messages),$0
+    )
+})
+}
+    
+    /**
+     * Notes the server a send is written to (`Chat::went_to`).
+     */
+open func wentTo(clientId: String, server: String?) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_went_to(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionString.lower(server),$0
     )
 })
 }
@@ -13646,14 +13697,18 @@ public struct KitRequestWords {
     public var offline: String
     public var timedOut: String
     public var dropped: String
+    public var againOnce: String
+    public var againTwice: String
     public var fetchTimeoutMs: Int64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(offline: String, timedOut: String, dropped: String, fetchTimeoutMs: Int64) {
+    public init(offline: String, timedOut: String, dropped: String, againOnce: String, againTwice: String, fetchTimeoutMs: Int64) {
         self.offline = offline
         self.timedOut = timedOut
         self.dropped = dropped
+        self.againOnce = againOnce
+        self.againTwice = againTwice
         self.fetchTimeoutMs = fetchTimeoutMs
     }
 }
@@ -13674,6 +13729,12 @@ extension KitRequestWords: Equatable, Hashable {
         if lhs.dropped != rhs.dropped {
             return false
         }
+        if lhs.againOnce != rhs.againOnce {
+            return false
+        }
+        if lhs.againTwice != rhs.againTwice {
+            return false
+        }
         if lhs.fetchTimeoutMs != rhs.fetchTimeoutMs {
             return false
         }
@@ -13684,6 +13745,8 @@ extension KitRequestWords: Equatable, Hashable {
         hasher.combine(offline)
         hasher.combine(timedOut)
         hasher.combine(dropped)
+        hasher.combine(againOnce)
+        hasher.combine(againTwice)
         hasher.combine(fetchTimeoutMs)
     }
 }
@@ -13700,6 +13763,8 @@ public struct FfiConverterTypeKitRequestWords: FfiConverterRustBuffer {
                 offline: FfiConverterString.read(from: &buf), 
                 timedOut: FfiConverterString.read(from: &buf), 
                 dropped: FfiConverterString.read(from: &buf), 
+                againOnce: FfiConverterString.read(from: &buf), 
+                againTwice: FfiConverterString.read(from: &buf), 
                 fetchTimeoutMs: FfiConverterInt64.read(from: &buf)
         )
     }
@@ -13708,6 +13773,8 @@ public struct FfiConverterTypeKitRequestWords: FfiConverterRustBuffer {
         FfiConverterString.write(value.offline, into: &buf)
         FfiConverterString.write(value.timedOut, into: &buf)
         FfiConverterString.write(value.dropped, into: &buf)
+        FfiConverterString.write(value.againOnce, into: &buf)
+        FfiConverterString.write(value.againTwice, into: &buf)
         FfiConverterInt64.write(value.fetchTimeoutMs, into: &buf)
     }
 }
@@ -31785,6 +31852,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_everything() != 37144) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_fail_local() != 11568) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_fail_unconfirmed() != 20766) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -31813,6 +31883,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_markable() != 44121) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_may_run_twice() != 7532) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_narration_text() != 17294) {
@@ -31882,6 +31955,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_went_to() != 55399) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitcarryswitch_give_up() != 36759) {

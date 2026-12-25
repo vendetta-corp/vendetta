@@ -1726,10 +1726,7 @@ fn by_keys(
         part[*list] = json!(keys);
         let answer = match worker {
             None => control.call_inner(name, part),
-            Some(_) => forward(keys[0], &part).and_then(|answer| {
-                ensure!(answer[*list].is_array(), "its answer names no {list}");
-                Ok(answer)
-            }),
+            Some(_) => forward(keys[0], &part),
         };
         sides.add(on, list, answer);
     }

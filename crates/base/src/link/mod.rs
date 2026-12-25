@@ -51,6 +51,12 @@ const LOCAL_WRITE: Duration = Duration::from_secs(5);
 /// many as a worker's target takes of both (`plugins/claude-proxy`).
 pub(crate) const PIPES: usize = 192;
 
+/// How long the other end has to answer a channel's hello.
+/// `VENDETTA_TEST_LINK_HELLO_MS` in a test.
+fn hello_time() -> Duration {
+    vendetta_protocol::deadline("LINK_HELLO", Duration::from_secs(10))
+}
+
 enum Reply {
     Done(Value),
     Refused(String),
@@ -498,7 +504,7 @@ impl Link {
         } else {
             json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
         };
-        self.request(c, "hello", hello, Duration::from_secs(10))
+        self.request(c, "hello", hello, hello_time())
             .map_err(|error| anyhow!("{error:#}"))?;
         Ok(lease)
     }
