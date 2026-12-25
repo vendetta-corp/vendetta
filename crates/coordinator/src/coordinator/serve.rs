@@ -1149,7 +1149,7 @@ fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
         listing.remove("runs");
         let projects = listing.get_mut("projects").and_then(Value::as_array_mut);
         for project in projects.into_iter().flatten() {
-            if let Some(places) = project["places"].as_array_mut() {
+            if let Some(places) = project.get_mut("places").and_then(Value::as_array_mut) {
                 places.retain(|place| place["kind"] != "run");
             }
         }
