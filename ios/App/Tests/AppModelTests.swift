@@ -5096,6 +5096,32 @@ extension AppModelTests {
         model.setForeground(false)
     }
 
+    /// The scene passes inactive on its way back from the background: the time away still counts, and the link left
+    /// is replaced. A look at the notifications, inactive alone, leaves the link as it is.
+    func testBackFromTheBackgroundTheLinkIsReplaced() async throws {
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        XCTAssertNil(model.backgrounded)
+        model.sceneChanged(.active)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        XCTAssertNotNil(model.backgrounded)
+        XCTAssertEqual(model.onlineCount, before)
+        let left = Date().addingTimeInterval(-60)
+        model.backgrounded = left
+        model.sceneChanged(.inactive)
+        XCTAssertEqual(model.backgrounded, left)
+        model.sceneChanged(.active)
+        XCTAssertNil(model.backgrounded)
+        let replaced = await wait { model.onlineCount == before + 1 && model.isOnline }
+        XCTAssertTrue(replaced)
+        model.setForeground(false)
+    }
+
     func testColdLaunchStartsPresenceRenewalWhenOnline() async throws {
         let model = model()
         model.presenceRenewalInterval = .milliseconds(50)

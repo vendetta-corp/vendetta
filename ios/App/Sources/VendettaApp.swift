@@ -94,7 +94,7 @@ struct VendettaApp: App {
                 }
         }
         .onChange(of: phase, initial: true) { _, phase in
-            model.setForeground(Self.isForeground(phase))
+            model.sceneChanged(phase)
             if Self.isForeground(phase), !Self.testing, !Self.hostsUnitTests {
                 Task { await AppDelegate.requestNotificationsOnce() }
             }
