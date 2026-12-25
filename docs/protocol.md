@@ -180,6 +180,7 @@ afresh.
 | `ui_call {call, plugin}` | Topic `ui_calls`: an action waits for `plugin`, which reads it with `ui_take` and answers with `ui_reply`. |
 | `ui_wanted {plugin, page}` | Topic `ui_calls`: a device opened a page `plugin` builds on request; publish it with `ui_set_page`. |
 | `host_call {call}` | Topic `host_calls`, inside a sandbox: a plugin command waits for the host, whose link reads it with `host_take` and answers with `host_reply`. |
+| `host_call_ended {call}` | Topic `host_calls`, inside a sandbox: the caller of a `secret_*` call went before its answer; the host stops waiting on the owner for it, and its card stays. |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
@@ -363,6 +364,15 @@ its process's start, kept by conversation in the state directory's `created.json
 at most, the earliest created dropped past it) and the same across restarts and resumes;
 deleting the conversation forgets it. Absent when unknown, as for a conversation of an
 earlier boot without a transcript. The app takes it as a new chat's `created_ms`.
+
+They carry `early_keys`, the process keys their conversation was listed by before its
+harness named a session, oldest first and 32 at most, so a [link](app-protocol.md#references)
+made then still names it: across restarts and resumes, and once it exited. A process key is
+its process's first conversation's alone. `process_key_spent: true` marks an entry whose own
+process key names another conversation, or may have been given to more than one: a link by
+that key does not name the entry. The worker keeps them in the state directory's
+`early-keys.json`, keys only, 4096 at most (exited agents' oldest dropped past it); deleting
+the conversation forgets its own. Both are absent when empty or false.
 
 `list_agents` and `list_history` entries carry `annotations: {PLUGIN: {key: value}}` while a
 supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
@@ -1097,9 +1107,11 @@ Inside a sandbox, `plugin_call` for a plugin its worker does not run, such as `v
 diff`'s, waits for the host (100 s): the sandbox's worker publishes `host_call {call}`
 (topic `host_calls`), with the caller's work tree `top` and `branch` as its own git reads
 them, and the host's link reads it with `host_take {call}` and answers with `host_reply
-{call, result?, error?}`; with `host_calls {}`, `{calls}` the ones no host took, which a link
-asks once subscribed and after a `resync`, so a call announced while no link heard it is still
-answered. All three are only for the host's link. The host asks its own plugin
+{call, result?, error?}`, refused when nobody waits for it; with `host_calls {}`, `{calls, taken}`
+the ones no host took and the ones taken and not answered, which a link asks once subscribed and
+after a `resync`: a call announced while no link heard it is still answered, and the host stops
+its work for one in neither, but a save. A call's number is random, so one from before the
+sandbox's worker restarted is unknown to it. All three are only for the host's link. The host asks its own plugin
 with the caller's key wrapped as this sandbox's, `sandbox` its name, and `cwd` and `top`
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
 sandboxes register them inside one though no such plugin runs there. The sandbox's worker asks the same way
@@ -2040,7 +2052,12 @@ the command it runs, cut to 200 characters, in memory only. `scopes`, the first 
 `session` (the requesting conversation, across resumes, until deleted, 7 days at most), `once` (one call),
 `project` (every agent of its project, for `minutes`), `always` (an allow entry for the
 item and project, reads only). A request expires
-after 10 minutes.
+after 10 minutes. A call that would open a card showing the same as one its requester has open,
+for the same whole command (a save: with the same values), waits on that one, if no call
+waits on it now and it has 2 minutes left; calls confirming the same config share one. At most
+16 are open for one requester, a sandbox's agents together, and 64 for all agents (the owner's
+terminal's are not among those): past that a call that needs a new card is `secrets_failed`,
+saying to wait for the owner's answer.
 
 A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
 `subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
@@ -2305,9 +2322,9 @@ loopback or the tailnet, and no other call carries one.
 | `mcp_remove {name}` | the owner | Removes a server from the library. |
 | `mcp_login_begin {name, redirect}` | the owner | Begins signing in to a server: `{session, url}`, `url` the address to open, which sends the browser back to `redirect`, a loopback address the caller listens on. |
 | `mcp_login_finish {session, code, state}` | the owner | Exchanges the code the browser brought and keeps the sign-in in the `[plugins.tools] tokens` vault. The server's row. |
-| `mcp_list {}` | any caller | `{revision, skip, servers: [{name, url, headers, oauth, gets}]}`; headers are references; `gets` as in `skill_list` (a target with only some of its tools reads `TARGET (some tools)`). |
+| `mcp_list {}` | any caller | `{revision, skip, servers: [{name, url, headers, oauth, state, gets}], unavailable?}`; headers are references; `url` shows `…` for the query's values and each path segment that is long and shaped like a key, in every server row; a shorter key in the path, or one in the host name, is shown; `gets` as in `skill_list` (a target with only some of its tools reads `TARGET (some tools)`). `state` is how the server was when the tools plugin's gateway last reached for it for an agent's session: `ok`, `needs_sign_in` (`mcp_login_begin`), `refused` (it turned down the token of the sign-in, a header's secret or a key in the URL; a refused call stands until a call is answered, the owner signs in, the definition changes or the plugin restarts; if a listing was refused too, the next one that passes clears it), `needs_confirm` (a header's reference waits for the owner), `failed` (it did not start; the plugin's log says why) or `unknown` (not reached for since the plugin started). `unavailable` says why no state is known: the tools plugin does not answer, and the servers are those it last kept on this host, or it is an older version that does not say. On a worker joined to a coordinator that does not answer, the call fails. |
 | `skip_set {add, remove}` | the owner | Leaves out (`add`) or gives again (`remove`) library entries for the owner's own agents on every host: `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL`. The list lives with the library and reaches workers in the manifest. `{skip}`, every skip now. |
-| `share_items_report {skills, mcp}` | the plugin that shares tools | The library's names and states, whole: `skills: [{id, name, description, source, state: "ok", reason}]`, `mcp: [{id, name, transport: "http", tools?, source, state: "ok"\|"failed", reason}]`, `tools` the names its last listing gave; `failed` is a server that would not answer, whose sign-in is missing (`vendetta mcp login NAME`) or whose references wait for you (`vendetta secret confirm`). Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
+| `share_items_report {skills, mcp}` | the plugin that shares tools | The library's names and states, whole: `skills: [{id, name, description, source, state: "ok", reason}]`, `mcp: [{id, name, transport: "http", tools?, source, state: "ok"\|"failed", reason}]`, `tools` the names its last listing gave; `failed` is a server that would not answer, whose sign-in is missing or refused (`vendetta mcp login NAME`) or whose references wait for you (`vendetta secret confirm`). Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
 
 Each target's `vendetta-tools/shared/state.json` is `{skills, mcp, gateway, revision}`: digests, whether the gateway is offered, and a revision that
 changes whenever the folder's content does (the library's or the target's picks). No harness reads

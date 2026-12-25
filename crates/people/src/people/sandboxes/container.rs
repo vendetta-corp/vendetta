@@ -1278,6 +1278,11 @@ mod tests {
         git(&["checkout", "-q", "-"]);
         std::fs::write(repo.join("a.txt"), "b").unwrap();
         git(&["stash", "-q"]);
+        std::fs::write(repo.join("a.txt"), "c").unwrap();
+        git(&["stash", "-q"]);
+        assert_eq!(said(), "2 stashes");
+        // Its log expired, and the last one is still there.
+        git(&["reflog", "expire", "--expire=now", "refs/stash"]);
         assert_eq!(said(), "1 stash");
         // A linked worktree as the folder: the repository it is of stays.
         let linked = directory.path().join("linked");
@@ -1296,7 +1301,7 @@ mod tests {
         assert_eq!(said(), "1 stash and 2 commits not pushed");
         git(&["worktree", "remove", "--force", &path]);
         git(&["branch", "-q", "-D", "linked"]);
-        git(&["stash", "drop", "-q"]);
+        git(&["update-ref", "-d", "refs/stash"]);
         git(&["worktree", "add", "-q", "--detach", "trees/one"]);
         assert_eq!(said(), "");
         std::fs::write(repo.join("trees/one/a.txt"), "c").unwrap();

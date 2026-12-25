@@ -17,11 +17,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     ops::ControlFlow,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use vendetta_agents::agents::owner::Refusal;
 use vendetta_base::conduit::{Reply, respond, respond_raw};
+use vendetta_base::peer::while_connected;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, WORKER_STARTING, rpc::plugins as rpc_plugins,
 };
@@ -218,12 +222,18 @@ impl Session {
             method if vendetta_people::people::sandboxes::secrets::forwards(method) => {
                 (|| -> Result<Value> {
                     let caller = control.call("caller_identity", json!({}))?;
-                    vendetta_people::people::sandboxes::secrets::forward(
-                        method,
-                        params,
-                        &caller,
-                        |call| hub.lock().unwrap().publish(&Event::HostCall { call }),
-                    )
+                    let peer = writer.peer()?;
+                    // The caller's end alone: a stop ends it by `host_calls::close`.
+                    let never = AtomicBool::new(false);
+                    while_connected(&peer, &never, |gone| {
+                        vendetta_people::people::sandboxes::secrets::forward(
+                            method,
+                            params,
+                            &caller,
+                            gone,
+                            |event| hub.lock().unwrap().publish(event),
+                        )
+                    })
                 })()
             }
             // A subscriber (or a supervised plugin / process holding an
