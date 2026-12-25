@@ -185,6 +185,10 @@ impl Session {
         } else {
             (method, params, None)
         };
+        if let Err(error) = super::auth::refuse_linked(control, &method) {
+            respond(writer, &mut *reply_buf, id, Err(error))?;
+            return Ok(());
+        }
         crate::control::load::count(crate::control::load::Count::Served(
             crate::control::load::served(&method),
             caller,

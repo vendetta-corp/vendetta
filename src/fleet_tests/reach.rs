@@ -58,7 +58,7 @@ impl Remote {
 }
 
 /// `method`'s arguments with `key` in each of `names`, and what it needs beside.
-fn naming(method: &str, names: &[&str], key: &str) -> Value {
+pub(super) fn naming(method: &str, names: &[&str], key: &str) -> Value {
     let mut args = match method {
         // Checked whole before it is routed.
         "send_image" => json!({"text": "", "images": [{"mime_type": "image/png",
@@ -143,8 +143,27 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
         "{error:#}"
     );
 
-    // Out of reach: that is the reason, whatever the call.
+    // Its worker dropped off: the coordinator says so, by its name.
     drop(linked);
+    let error = wait(
+        || "the coordinator drops the other worker".into(),
+        || {
+            a.try_owner(
+                "set_agent_choice",
+                json!({"conversation_key": wrapped, "model": "opus"}),
+            )
+            .err()
+            .map(|error| format!("{error:#}"))
+            .filter(|error| error.contains("worker_unreachable: "))
+        },
+    );
+    assert!(
+        error.contains("worker_unreachable: other is not linked to the coordinator now"),
+        "{error}"
+    );
+    assert!(!error.contains(&other.id), "{error}");
+
+    // This worker's own link down: that is the reason, whatever the call.
     coordinator.cut();
     wait(
         || "A is not linked".into(),

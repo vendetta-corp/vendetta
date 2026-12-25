@@ -286,8 +286,8 @@ pub(super) fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
     let (teams, mutes) = if named.iter().any(|(process, _)| stored(process))
         || named.iter().any(|(process, _)| mutes.contains(process))
     {
-        let _ = vendetta_agents::agents::teams::update(|teams| Ok(teams.rename(&named)));
-        let _ = vendetta_agents::agents::mutes::update(|mutes| {
+        let _ = vendetta_agents::agents::teams::update_now(|teams| Ok(teams.rename(&named)));
+        let _ = vendetta_agents::agents::mutes::update_now(|mutes| {
             vendetta_agents::agents::kept::rename(mutes, &named);
             Ok(())
         });

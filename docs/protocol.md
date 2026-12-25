@@ -315,6 +315,8 @@ the session's input until someone closed it there: an info-only one run bare (`/
 `/release-notes`) is answered from what the Mod reads, the receipt's `output` its answer
 and `completed: true`; any other (`/config`, `/plugin`, `/resume`, a bare `/model`, …) is
 refused, `reason: "terminal_only"` with the Mod's line in `message`.
+After Escape in Claude's terminal, over a turn or a command, Claude takes no prompt from Vendetta
+until someone types there: refused, `reason: "stopped"` with a sentence for the sender in `message`.
 
 The worker records who sent each accepted prompt other than a slash command
 (one Claude's Mod holds aside):
@@ -2405,9 +2407,9 @@ and its own methods below, and refuses the rest.
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](coordinator.md#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
 | `plugin_install_confirm {id}` | as `plugin_installs` | The entry, `confirmed`: every worker that turns its plugin on installs it, now and later; the coordinator pins its `source` and `commit` in the untargeted `[[shared]]` (none for Vendetta's own) before it records the confirmation. Refused `install_unknown:` for no such entry and `install_refused:` for one with no commit. `vendetta plugin fleet confirm ID`. |
 | `plugin_install_retry {id}` | as `plugin_installs` | The entry, its `retry` set to the store's new version: each worker that failed it fetches and reads it again once it hears a `retry` above the one it last read under. Refused `install_refused:` when no worker failed it. `vendetta plugin fleet retry ID`. |
-| `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
+| `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, for one join. |
 | `coordinator_invite_for {name, provisioned_by}` | a worker, on its link | As `coordinator_invite`, for a [host](#hosts) the asking worker makes (`provisioned_by` its own id): the worker that joins with it is `provisioned_by` it. Such a worker is never sealed a synced credential (an approval re-wrapping one to it is refused `provisioned_host`), never granted a lease, and makes no hosts. The worker asks it only for its owner's `host_create`. |
-| `coordinator_local_secret {method, args}` | a worker, on its link, for the owner at its terminal | `method` is `status`, `search` or `save` of the coordinator's `local-secrets` ([secrets](#secrets)), `args` as the provider takes them: what `vendetta secret save --vault local://VAULT` sends from a worker that runs no `local-secrets`. Saved as the owner's: no plugin owns the item. Refused `admin_only:` for a worker on a host another worker made. |
+| `coordinator_local_secret {method, args}` | a worker, on its link, for the owner at its terminal | `method` is `status`, `search` or `save` of the coordinator's `local-secrets` ([secrets](#secrets)), `args` as the provider takes them: what `vendetta secret save --vault local://VAULT` sends from a worker that runs no `local-secrets`. Saved as the owner's: no plugin owns the item. Refused `provisioned_host:` for a worker on a host another worker made. |
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked}]}`: the workers it made. |
 | `coordinator_remove_provisioned {id}` | a worker, on its link | As `coordinator_remove`, for a worker it made only. `{}`. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
@@ -2426,7 +2428,8 @@ vendetta:worker:v1/<len>:<ID>/<len>:<inner key>
 `vendetta-protocol` has `worker_key(id, inner)` and `worker_identity(key) -> (id, inner)`,
 and `key_provider` reads through it. `reference::place_hash(key, own_id)` hashes a
 conversation's key so wrapped, with an empty id on a worker that has joined no
-coordinator: a chat's `fleet_key`, and what an alert opens.
+coordinator: a chat's `fleet_key`, and what an alert opens. An `inner` over 1024
+bytes, or with a control character or line break, is no key.
 
 ### Enrollment and the link
 
@@ -2501,7 +2504,7 @@ linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
 `fleet_host {worker, method, params}` (a [host](#hosts) method or `jobs` on the worker
 named `worker`, for the owner, whom the asking worker checked),
-`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked; refused `admin_only:` from a worker on a host another worker made), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal; the last two refused `admin_only:` from a worker on a host another worker made), `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
+`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
 (`run_schedule` on the worker a [schedule](#schedules) runs on), `fleet_chats_deleted {deleted}`
 (conversations of its own it deleted, `[{conversation, processes}]`, which the coordinator keeps
@@ -2511,6 +2514,24 @@ link makes: refused with `app` while the coordinator's app is not connected ther
 `{topics, left}`, `left` the keys to ask again, as of a worker that does not answer; one that runs
 again in another process keeps its chats), the project calls below,
 and its [lease](#leases) and schedule calls.
+
+A worker on a [host](#hosts) another worker made is refused each of these `provisioned_host:`,
+and reaches no other worker, but for what is its own: `coordinator_app`, `lease_acquire`
+(answered the holder), `fleet_chats_deleted`, `fleet_call` of a
+[`team_update`](#teams-and-mutes), `schedules_claim` of a run that targets it,
+`fleet_list` (`{workers: []}`), `list_workers` (itself), `projects_sync` (files its `places`
+only; `trust` and `bindings` answered empty), and `shared_set` and `shared_merge` of its own
+agents' entries (else `refused`, or `provisioned_host:` for a merge). Its own entries are at
+most 256 in `teams`, `mutes`, and `order` each, and 16 in `pins`, of 128 KiB a store; a change
+may shrink what is over. In a team with another worker's agent, its own keys change from a
+process key to a conversation key alone. It makes 120 changes at once and one more each half
+second: a `shared_set` over that is answered `{conflict: true, version, value, wait_ms}`, to
+make again then, and a `shared_merge` refused. They are dropped when it leaves or is removed. A `team_update` for a
+manager of its own, a hello, join, or claim that makes its record or its run larger than 8 KiB,
+and more than 256 KiB of deleted chats waiting are refused too; of its `places`, those not
+named `host` or as a sandbox are left out, as are an `os` or `tags` no place has. Its `reads`,
+`paired`, and `plugins_state` are ignored, and its pipe to `tools:coordinator` shut. A worker serves no `secret_*` over the
+coordinator's link, and `host_*` there to the owner's workers only (`owner_only:`).
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;
@@ -2629,12 +2650,15 @@ its own keys unwrapped, and reads it as its own. A change is the whole new copy 
 version it was made from, `shared_set {store, base, value}`: `{version}`, or, when another
 came first, `{conflict: true, version, value}`, the newer copy to make it again on; a
 change that drops a team managed on another worker, or that team's members on other
-workers, is answered `{refused, version, value}` and not taken. A worker makes each change
+workers, is answered `{refused, version, value}` and not taken, but for an owner's worker's
+of a team managed on a made [host](#hosts). A worker makes each change
 from the copy it last heard, never its saved file. A
 worker's first link adds what it held alone with `shared_merge {store, value}`. While the
 coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
 manager on another worker goes there as `team_update {manager, text, update, name,
-request?}`, which only the coordinator's link may call; a manager's `create_agent {place}`
+request?}`, which only the coordinator's link may call. From a [host](#hosts) another worker
+made, the coordinator passes on a team update alone, to a manager with an agent of that host
+in its team, six a minute, and adds `host`; the manager gets the text quoted. A manager's `create_agent {place}`
 on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
 runs with the team's model and effort for its provider, named in the call there.
 `launch_options` lists `places`: `host`, this worker's sandboxes, then each other linked
@@ -2729,7 +2753,8 @@ the one worker that fires it, or none while no worker can:
   on the worker that made it.
 
 `epoch` rises whenever the target moves. The coordinator sends each linked worker
-`{"schedules": {version, records}}` at welcome and whenever they change; `version`
+`{"schedules": {version, records}}` at welcome and whenever they change (a [host](#hosts)
+another worker made gets those that target it alone); `version`
 only rises. On the link, worker to coordinator:
 
 | Method | Result |

@@ -2866,7 +2866,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_worker_icon(RustBuffer os, RustBuffer ico
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
-RustBuffer uniffi_vendetta_kit_fn_func_worker_unreachable_note(RustBuffer name, int8_t direct, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_worker_unreachable_note(RustBuffer name, RustBuffer cut_off, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_VENDETTA_KIT_RUSTBUFFER_ALLOC

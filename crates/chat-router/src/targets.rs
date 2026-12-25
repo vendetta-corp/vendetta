@@ -65,7 +65,12 @@ impl Router {
             {
                 continue;
             }
-            let mut agent: Agent = serde_json::from_value(value.clone())
+            // Another worker writes its entries as it likes: one that cannot be
+            // read is left out, and holds up no other chat.
+            let elsewhere = value["process_key"]
+                .as_str()
+                .is_none_or(|key| vendetta_protocol::worker_identity(key).is_some());
+            let read = serde_json::from_value(value.clone())
                 .ok()
                 // A sandbox it names must be one this plugin can read: it is
                 // never matched by pane or process, as a host agent would be.
@@ -75,7 +80,11 @@ impl Router {
                         .as_ref()
                         .is_none_or(|sandbox| vendetta_protocol::valid_sandbox_name(&sandbox.name))
                 })
-                .ok_or_else(|| anyhow::anyhow!("Invalid agent discovery metadata"))?;
+                .context("Invalid agent discovery metadata");
+            let mut agent = match read {
+                Err(_) if elsewhere => continue,
+                read => read?,
+            };
             // Another person's agent: listed only with its sharer, in a
             // group of their own; one that names no valid person is skipped.
             if let Some(shared) = &agent.shared {
@@ -92,14 +101,16 @@ impl Router {
             if vendetta_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
                 agent.title.clear();
             }
-            ensure!(
-                bounded(&agent.id, 512)
-                    && bounded(&agent.conversation_key, 8192)
-                    && bounded(&agent.process_key, 8192)
-                    && (agent.session_id.is_empty()
-                        == (agent.conversation_key == agent.process_key)),
-                "Invalid agent identity"
-            );
+            let known = bounded(&agent.id, 512)
+                && bounded(&agent.conversation_key, 8192)
+                && bounded(&agent.process_key, 8192)
+                && (agent.session_id.is_empty() == (agent.conversation_key == agent.process_key));
+            let placed = bounded(crate::project_key(&agent), 8192)
+                && crate::project_title(&agent).len() <= 8192;
+            if elsewhere && !(known && placed) {
+                continue;
+            }
+            ensure!(known, "Invalid agent identity");
             agents.push(agent);
         }
         self.personal_master = self
@@ -462,7 +473,7 @@ impl Router {
                         "This chat's agent runs on worker {name}, which can't be reached now. Send it again once it is back"
                     )),
                     crate::backend::Reach::CoordinatorDown => Some(
-                        "This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back".to_owned(),
+                        "This chat's agent runs on another worker, and this one has no link to the coordinator now. Send it again once it is linked".to_owned(),
                     ),
                     crate::backend::Reach::Unknown => Some(
                         "This chat's agent runs on another worker, which doesn't list this conversation now: it may be down. Send it again once it is back".to_owned(),

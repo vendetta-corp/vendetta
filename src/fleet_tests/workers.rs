@@ -94,6 +94,42 @@ fn a_worker_lists_the_fleets_workers_with_their_icons_while_its_link_is_down_too
 }
 
 #[test]
+fn a_worker_asks_again_for_a_list_of_workers_it_could_not_take() {
+    timers(&[("COORDINATOR_POLL", "200"), ("WORKERS_AGAIN", "1000")]);
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let icon = |worker: &Worker| -> Value {
+        let listed = workers(worker);
+        let b = listed.into_iter().find(|(name, ..)| name == "b");
+        b.map_or(Value::Null, |(.., icon)| icon)
+    };
+    wait(
+        || format!("a lists both: {:?}", workers(&a)),
+        || (workers(&a).len() == 2).then_some(()),
+    );
+    // A folder where A keeps the list: the next one cannot be kept.
+    let kept = a.state().join("coordinator/workers.json");
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::create_dir_all(kept.join("in the way")).unwrap();
+    b.owner("worker_set_icon", json!({"id": b_id, "icon": "🦀"}));
+    wait(
+        || "A's ask failed and waits to go again".into(),
+        || {
+            a.0.run(crate::worker::coordinator::workers_asked_again)
+                .then_some(())
+        },
+    );
+    // Nothing changes on the coordinator from here on.
+    std::fs::remove_dir_all(&kept).unwrap();
+    wait(
+        || format!("a asks again: {:?}", workers(&a)),
+        || (icon(&a) == json!("🦀")).then_some(()),
+    );
+}
+
+#[test]
 fn requests_that_are_no_workers_link_keep_no_worker_from_joining() {
     timers(&[("COORDINATOR_POLL", "200")]);
     let coordinator = Coordinator::start("");
