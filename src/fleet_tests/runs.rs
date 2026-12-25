@@ -440,6 +440,40 @@ fn a_manager_makes_a_run_on_another_worker_and_names_it_through_either() {
     assert_eq!(fleet.service.specs.lock().unwrap().len(), 1);
 }
 
+/// No container can be made here: the program that would is this test's own,
+/// which takes no such arguments. The manager hears so from the job itself.
+#[test]
+fn a_manager_follows_a_container_made_on_another_worker_to_its_end() {
+    let fleet = fleet(&[]);
+    let b = Worker::with_tmux("b", Some(&fleet.service.forge), |dir| {
+        format!("[sandboxes]\ncheckouts = {:?}\n", dir.join("projects"))
+    });
+    b.join(&fleet.coordinator, "b");
+    // Joined, it serves the project's Git: told each time, as joining forgets it once.
+    let served = json!({"source": {"hosts": ["git.example.dev"]}, "targets": []});
+    let served = serde_json::from_value(served).unwrap();
+    wait(
+        || format!("b offers its container: {}", fleet.projects()),
+        || {
+            b.0.run(|| vendetta_people::git_proxy::report(&served).unwrap());
+            fleet
+                .place("b/shop")
+                .filter(|place| place["clonable"] == true)
+        },
+    );
+    let lead = fleet.a.0.start_agent(&fleet.a.0.dir.join("shop"), "lead");
+    let (failed, steps) = fleet.launch(
+        |method, params| fleet.a.0.as_agent(&lead, method, params),
+        json!({"place": "b/shop"}),
+    );
+    let failed = format!("{:#}", failed.unwrap_err());
+    assert!(
+        failed.starts_with("Cloning it on b/shop failed: "),
+        "{failed}"
+    );
+    assert!(!steps.is_empty());
+}
+
 #[test]
 fn a_machine_of_a_failed_create_that_comes_later_cannot_join() {
     let fleet = fleet(&[]);
