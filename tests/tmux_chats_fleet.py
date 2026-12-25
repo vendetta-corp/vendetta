@@ -377,17 +377,20 @@ def main():
         own.type('after the restart')
         own.shows('after the restart', description='The composer did not show the typed text')
         own.keys('Enter')
-        own.shows('Answered: after the restart', description='The restarted agent did not answer in its chat')
+        own.until(lambda text: 'Answered: after the restart' in text,
+                  lambda: f'The restarted agent did not answer in its chat: {on_b(session)} {log("a")} {log("b")}')
         after = workers['b']['fixtures'] / f'input-{again["pid"]}'
         assert after.read_bytes().count(b'after the restart') == 1, after.read_bytes()
         stopped, deleted = start('b', 'b-stopped'), start('b', 'b-deleted')
         device.done('stop', topic=device.chat(stopped))
-        wait(lambda: not Path(f'/proc/{stopped["pid"]}').exists(), 'The stopped agent runs on')
+        wait(lambda: not Path(f'/proc/{stopped["pid"]}').exists(),
+             lambda: f'The stopped agent runs on: {log("a")} {log("b")}')
         gone = device.chat(deleted)
         device.done('delete', topic=gone)
-        wait(lambda: not Path(f'/proc/{deleted["pid"]}').exists(), 'The deleted agent runs on')
+        wait(lambda: not Path(f'/proc/{deleted["pid"]}').exists(),
+             lambda: f'The deleted agent runs on: {log("a")} {log("b")}')
         wait(lambda: all(entry.get('topic') != gone for entry in device.done('history')['value']['entries']),
-             'The deleted agent\'s chat stayed on A\'s app')
+             lambda: f'The deleted agent\'s chat stayed on A\'s app: {log("a")} {log("b")}')
         device.client.close()
         print('PASS a device paired with A renames, restarts, stops, and deletes B\'s agents')
         # Out of the message box first, which would take the q as a draft.

@@ -103,16 +103,16 @@ make compost
 
 # An omp stand-in: answers each message in its transcript at once ("Answered:
 # TEXT", or MARKDOWN when the text asks for markdown), and writes a reply of its
-# own when the test leaves one in `say-PID`. `--resume SESSION` goes on with that one.
+# own when the test leaves one in `say-PID`. `--resume FILE` goes on with that transcript.
 FAKE = '''#!{python}
 import ctypes, datetime, json, os, pathlib, sys, threading, time, tty
 ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 temp = pathlib.Path({temp!r})
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
-# Resumed, as `omp --resume SESSION` is, it goes on with that conversation.
-resumed = "--resume" in sys.argv
-session = sys.argv[sys.argv.index("--resume") + 1] if resumed else "fake-" + str(pid)
+# Resumed, it goes on with the conversation of the transcript named.
+resumed = pathlib.Path(sys.argv[sys.argv.index("--resume") + 1]) if "--resume" in sys.argv else None
+session = json.loads(resumed.read_text().splitlines()[0])["id"] if resumed else "fake-" + str(pid)
 # Raw before it says it is ready: going raw drops whatever was typed before it.
 tty.setraw(0)
 hook_path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
@@ -122,7 +122,7 @@ hook_path.with_suffix(".tmp").write_text(json.dumps(record))
 hook_path.with_suffix(".tmp").replace(hook_path)
 folder = pathlib.Path({sessions!r}) / "sessions" / "fake"
 folder.mkdir(parents=True, exist_ok=True)
-transcript = folder / ("2026-01-01T00-00-00_" + session + ".jsonl")
+transcript = resumed or folder / ("2026-01-01T00-00-00_" + session + ".jsonl")
 lock = threading.Lock()
 turns = [len(transcript.read_text().splitlines()) if transcript.exists() else 0]
 def now():
