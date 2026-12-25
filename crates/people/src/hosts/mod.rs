@@ -737,7 +737,7 @@ fn refuse_running_agents(name: &str, made: &made::Made) -> Result<()> {
 
 fn refuse_busy_with(name: &str, run: bool, running: &[String]) -> Result<()> {
     let whole = if run {
-        "cancel it at its service: it is removed once its worker is gone".to_owned()
+        "cancel it at its service: it is removed within about two minutes".to_owned()
     } else {
         format!("the whole host: `vendetta host stop {name}`")
     };

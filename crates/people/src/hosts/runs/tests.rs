@@ -665,7 +665,8 @@ fn the_owner_ends_a_run_that_is_over_whatever_its_worker_says() {
     linked(|world| {
         over_and_linked(world);
         let refused = |name| super::super::destroy(name).unwrap_err().to_string();
-        let busy = "host_busy: agents run on svc-on: fix the build. Stop them first";
+        let busy = "host_busy: agents run on svc-on: fix the build. Stop them first, or \
+                    cancel it at its service: it is removed within about two minutes";
         assert_eq!(refused("svc-on"), busy);
         world.away.store(true, Ordering::Release);
         assert!(refused("svc-over").starts_with("host_busy: agents run on svc-over"));

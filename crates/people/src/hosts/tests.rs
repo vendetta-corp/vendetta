@@ -226,7 +226,7 @@ fn destroy_is_refused_naming_the_running_agents() {
     assert_eq!(
         refused.to_string(),
         "host_busy: agents run on svc-x: claude. Stop them first, or cancel it at its \
-         service: it is removed once its worker is gone"
+         service: it is removed within about two minutes"
     );
 }
 
