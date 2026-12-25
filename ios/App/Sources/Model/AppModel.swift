@@ -277,6 +277,9 @@ final class AppModel {
             if workerLinks != oldValue { refreshLooks(feeds.keys) }
         }
     }
+    /// The workers out of reach as the endpoints judged them last: they change also as a connection
+    /// is answered or fails, with the same list.
+    var workersAway: Set<String> = [] { didSet { if workersAway != oldValue { refreshLooks(feeds.keys) } } }
     /// The coordinator's workers with their OS and icon, as its latest list gives them, kept
     /// between runs so icons draw before the first snapshot; empty off a coordinator.
     var workers: [WireWorkerAddress] = AppModel.savedWorkers()
@@ -646,7 +649,7 @@ final class AppModel {
     @ObservationIgnored var cleared = AnsweredMessages()
     @ObservationIgnored var presenceRenewal: Task<Void, Never>?
     @ObservationIgnored var presenceRenewalInterval: Duration = .seconds(60)
-    /// When the app last left the foreground.
+    /// When the app last went to the background; nil once back on screen.
     @ObservationIgnored var backgrounded: Date?
     /// The count the app icon shows, set only when it changes.
     @ObservationIgnored var badge: Int?

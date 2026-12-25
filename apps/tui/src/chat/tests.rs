@@ -2806,8 +2806,9 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
         listed("w1", "box", vendetta_app_wire::WorkerState::Linked),
         listed("w2", "pi", vendetta_app_wire::WorkerState::Unreachable),
     ]);
-    view.model
-        .apply(Incoming::Endpoint(session::Reach(endpoints.clone())));
+    view.model.apply(Incoming::Endpoint(Box::new(session::Reach(
+        endpoints.clone(),
+    ))));
     view.model.chat.state.topics.get_mut("t1").unwrap().worker =
         Some(vendetta_app_wire::TopicWorker {
             id: "w2".into(),
