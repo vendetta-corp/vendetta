@@ -295,7 +295,7 @@
       ]
     },
     {
-      "name": "a link found ended after time away is no failure: the silence is counted from the next",
+      "name": "a link found ended after time away is no failure: the silence is counted from the start of the next",
       "steps": [
         {"at": 0, "do": "alive"},
         {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
@@ -307,13 +307,10 @@
         {"at": 61500, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
         {"at": 62000, "do": "alive"},
         {"at": 66000, "do": "alive"},
+        {"at": 66500, "do": "failed"},
         {"at": 70000, "do": "alive"},
-        {"at": 74000, "do": "alive"},
-        {"at": 74000, "do": "failed"},
-        {"at": 78000, "do": "alive"},
-        {"at": 78500, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 82000, "do": "alive"},
-        {"at": 84000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}}
+        {"at": 71000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 71500, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}}
       ]
     },
     {
@@ -389,6 +386,20 @@
         {"at": 60000, "do": "resumed"},
         {"at": 60000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": true},
         {"at": 60000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
+      ]
+    },
+    {
+      "name": "a connection that hung was silent from its start: a worker serves as soon as it is given up",
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 60000, "do": "failed"},
+        {"at": 60500, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 60600, "do": "answered"},
+        {"at": 90000, "do": "resumed"},
+        {"at": 90000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 105000, "do": "failed"},
+        {"at": 105500, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}}
       ]
     }
   ]

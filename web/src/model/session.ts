@@ -138,8 +138,10 @@ export class Session {
     if (endpoints) {
       endpoints.alive(Date.now());
       this.retrier = setInterval(() => {
-        // A second told late was time frozen, which is no silence of the coordinator's.
-        endpoints.alive(Date.now());
+        // A second told late was time frozen, which is no silence of the coordinator's; a hidden
+        // tab's timers may only be slowed, and the page says itself when it is shown again.
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") endpoints.slowed();
+        else endpoints.alive(Date.now());
         this.tryCoordinator();
       }, 1000);
     }

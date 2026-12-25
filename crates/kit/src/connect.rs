@@ -104,6 +104,8 @@ pub struct Endpoints {
     last_worker: Option<String>,
     /// Since when the coordinator has not answered.
     down_since: Option<i64>,
+    /// When the connection to it that was not answered yet began.
+    tried_at: Option<i64>,
     /// Workers that failed in this round of trying them.
     failed: Vec<String>,
     /// When the coordinator is tried again, while direct.
@@ -131,6 +133,7 @@ impl Endpoints {
             current: None,
             last_worker: None,
             down_since: None,
+            tried_at: None,
             failed: Vec::new(),
             retry_at: None,
             eager_until: i64::MIN,
@@ -226,6 +229,7 @@ impl Endpoints {
             .and_then(|worker| worker.url.clone())
             .unwrap_or_else(|| self.coordinator.clone());
         let to = self.current.clone();
+        self.tried_at = to.is_none().then_some(now_ms);
         let fresh = self.connected_to.as_ref().is_some_and(|last| *last != to);
         self.connected_to = Some(to);
         Target { url, worker, fresh }
@@ -250,6 +254,7 @@ impl Endpoints {
     /// The current endpoint welcomed the app.
     pub fn answered(&mut self, now_ms: i64) {
         self.settled = true;
+        self.tried_at = None;
         match &self.current {
             None => {
                 self.down_since = None;
@@ -277,7 +282,9 @@ impl Endpoints {
         self.proven = false;
         match self.current.take() {
             None => {
-                self.down_since.get_or_insert(now_ms);
+                // One that hung was silent from its start.
+                let since = self.tried_at.take().unwrap_or(now_ms);
+                self.down_since.get_or_insert(since);
                 // A whole round failed: the next fallback tries them all again.
                 if self.next_worker().is_none() {
                     self.failed.clear();
@@ -316,6 +323,12 @@ impl Endpoints {
         self.alive_at = Some(now_ms);
     }
 
+    /// The app runs, but its timers are slowed, as a hidden tab's: gaps say
+    /// nothing until [`Self::alive`] is told again.
+    pub fn slowed(&mut self) {
+        self.alive_at = None;
+    }
+
     /// Whether the app was away until now, by the time it last told; then as
     /// [`Self::resumed`], once.
     fn notice_away(&mut self, now_ms: i64) -> bool {
@@ -345,6 +358,7 @@ impl Endpoints {
         self.current = None;
         self.proven = false;
         self.down_since = None;
+        self.tried_at = None;
         self.failed.clear();
         self.retry_at = None;
     }
@@ -613,6 +627,11 @@ mod web {
         /// The app runs, told about once a second: a longer gap was time away.
         pub fn alive(&mut self, now_ms: f64) {
             self.0.alive(now_ms as i64);
+        }
+
+        /// Its timers are slowed, as a hidden tab's: gaps say nothing.
+        pub fn slowed(&mut self) {
+            self.0.slowed();
         }
 
         /// The app is back from away: the coordinator is tried first.

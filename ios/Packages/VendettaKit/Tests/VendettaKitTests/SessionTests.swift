@@ -535,6 +535,56 @@ final class ComingBackTests: XCTestCase {
         XCTAssertTrue(dead.isClosed)
         await session.stop()
     }
+
+    /// A try at the coordinator that hangs is no time away: the worker that ends meanwhile makes way for the next,
+    /// and no second try begins beside the first.
+    func testAHangingTryIsNoTimeAway() async throws {
+        let factory = FleetFactory()
+        let (session, endpoints) = await leftForAWorker(factory, silent: [], worker: "off", retryMs: 1_000)
+        let served = await eventually { await session.state == .online && endpoints.direct()?.name == "off" }
+        XCTAssertTrue(served)
+        let tries = factory.hosts.filter { $0 == "hub" }.count
+        factory.set(silent: ["hub"])
+        let tried = await eventually { factory.hosts.last == "hub" }
+        XCTAssertTrue(tried)
+        // Longer than the gap the endpoints take for time away.
+        try await Task.sleep(nanoseconds: 6_500_000_000)
+        XCTAssertEqual(factory.hosts.filter { $0 == "hub" }.count, tries + 1)
+        factory.last("off")?.drop()
+        let next = await eventually { endpoints.direct()?.name == "on" }
+        XCTAssertTrue(next, "\(factory.hosts)")
+        await session.stop()
+    }
+
+    /// Back on screen, a link a call uses, or one just welcomed, stays when it answers; one that does not is
+    /// replaced soon, and one neither used nor new at once.
+    func testBackALinkInUseOrJustMadeStaysWhileItAnswers() async throws {
+        let ping = #"{"type":"ping"}"#
+        for (inUse, fresh, answers) in [(true, 0.0, true), (false, 5.0, true), (true, 0.0, false), (false, 0.0, true)] {
+            let factory = FleetFactory()
+            let session = Session(
+                factory: factory, url: URL(string: "wss://hub/v1")!, credentials: .token("t"), pingInterval: 60,
+                resume: { ("hub", 0) }, onFrame: { _, _ in }, onState: { _ in })
+            await session.start()
+            let online = await eventually { await session.state == .online }
+            XCTAssertTrue(online)
+            let link = try XCTUnwrap(factory.last("hub"))
+            let checked = inUse || fresh > 0
+            let back = Task { await session.back(inUse: inUse, fresh: fresh, pingWait: answers ? 5 : 0.3) }
+            if checked {
+                let pinged = await eventually { link.sentSoFar.contains(ping) }
+                XCTAssertTrue(pinged)
+                // What came before it died says nothing of a link.
+                link.reply(answers ? #"{"type":"pong"}"# : #"{"type":"toast","text":"Old"}"#)
+            }
+            let stayed = await back.value
+            XCTAssertEqual(stayed, checked && answers)
+            let up = await eventually(2) { await session.state == .online && factory.hosts.count == (stayed ? 1 : 2) }
+            XCTAssertTrue(up, "\(factory.hosts)")
+            XCTAssertEqual(link.isClosed, !stayed)
+            await session.stop()
+        }
+    }
 }
 
 final class LinkHealthTests: XCTestCase {

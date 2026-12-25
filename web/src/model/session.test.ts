@@ -660,6 +660,19 @@ describe("back from away with a switched-off worker listed first (#997)", () => 
     s.stop();
   });
 
+  it("a hidden tab whose timers are slowed to once a minute still moves to a worker", async () => {
+    vi.stubGlobal("document", { visibilityState: "hidden" });
+    const { s, endpoints } = await dropped();
+    await vi.advanceTimersByTimeAsync(1000);
+    for (let i = 0; i < 5 && !endpoints.direct(); i++) {
+      if (latest().readyState === FakeSocket.CONNECTING) latest().close();
+      vi.setSystemTime(Date.now() + 59_000);
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(endpoints.direct()?.name).toBe("off");
+    s.stop();
+  });
+
   it("leaves the worker that never answered for the coordinator at once", async () => {
     const { s, endpoints } = await onTheWorkerThatIsOff();
     const before = FakeSocket.all.length;
