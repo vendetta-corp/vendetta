@@ -333,6 +333,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     });
     let processes = [
         (100, (1, "fish".into())),

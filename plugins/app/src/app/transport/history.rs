@@ -11,9 +11,10 @@ pub(super) fn history_id(entry: &crate::HistoryEntry) -> u64 {
 }
 
 /// Whether `text`, an owner prompt read from the transcript, is two or more
-/// of this chat's own sends in a row joined line by line: a harness that runs
-/// prompts queued behind a turn as one (agy) records them so, and the chat
-/// already shows each.
+/// of this chat's own sends in a row, joined: a harness that runs prompts
+/// queued behind a turn as one records them so (agy line by line, Claude a
+/// blank line between), and the chat already shows each. The router parts
+/// what the worker still lists; this needs no listing.
 fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text: &str) -> bool {
     let text = text.trim();
     if !text.contains('\n') {
@@ -22,6 +23,13 @@ fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text:
     let sends: Vec<[String; 2]> = messages
         .into_iter()
         .filter(|shown| !shown.history && shown.from == Sender::Owner && shown.origin.is_none())
+        // One cancelled or dropped is in no turn.
+        .filter(|shown| {
+            !matches!(
+                shown.receipt,
+                Some(wire::Receipt::Cancelled | wire::Receipt::Dropped)
+            )
+        })
         .map(|shown| match (shown.kind, &shown.transcript) {
             (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
             _ => crate::app_wire::as_sent(shown.text.trim()),
@@ -31,24 +39,28 @@ fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text:
     (0..2).any(|shared| joins(sends.iter().map(|send| send[shared].as_str()), text))
 }
 
-/// Whether `text` is two or more of `sends` in a row, joined line by line.
+/// Whether `text` is two or more of `sends` in a row, a line break or a blank
+/// line between each. One without text (a photo alone) left none in it.
 fn joins<'a>(sends: impl Iterator<Item = &'a str>, text: &str) -> bool {
-    let sends: Vec<&str> = sends.collect();
+    let sends: Vec<&str> = sends.filter(|send| !send.is_empty()).collect();
     (0..sends.len()).any(|start| {
-        let mut joined = String::new();
+        let mut rest = text;
         for (count, send) in sends[start..].iter().enumerate() {
-            if send.is_empty() {
-                return false;
-            }
             if count > 0 {
-                joined.push('\n');
+                let Some(next) = rest
+                    .strip_prefix("\n\n")
+                    .or_else(|| rest.strip_prefix('\n'))
+                else {
+                    return false;
+                };
+                rest = next;
             }
-            joined.push_str(send);
-            if joined.len() >= text.len() {
-                return count > 0 && joined == text;
-            }
-            if !text.starts_with(joined.as_str()) {
+            let Some(after) = rest.strip_prefix(send) else {
                 return false;
+            };
+            rest = after;
+            if rest.is_empty() {
+                return count > 0;
             }
         }
         false
@@ -437,5 +449,16 @@ mod joined_tests {
         let lines = [sent("one\ntwo", false), sent("three", false)];
         assert!(joined_sends(&lines[..], "one\ntwo\nthree"));
         assert!(!joined_sends(&lines[..], "one\ntwo\nthree\nfour"));
+        // A blank line between, past a photo alone and a cancelled one.
+        let mut held = [
+            sent("one", false),
+            sent("", false),
+            sent("taken back", false),
+            sent("two\n\nmore", false),
+        ];
+        held[2].receipt = Some(wire::Receipt::Cancelled);
+        assert!(joined_sends(&held[..], "one\n\ntwo\n\nmore"));
+        assert!(!joined_sends(&held[..], "one\n\n\ntwo\n\nmore"));
+        assert!(!joined_sends(&held[..], "one two\n\nmore"));
     }
 }

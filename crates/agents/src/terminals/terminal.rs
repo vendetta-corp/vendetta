@@ -15,13 +15,18 @@ use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 use vendetta_terminal::{Backend, client};
 
 pub use vendetta_terminal::{
-    Input as Typed, KeyPress, LaunchDestination, LaunchReceipt, Pin, Screen, Session, TerminalRef,
-    Viewport, is_shell,
+    Input as Typed, KeyPress, LaunchDestination, LaunchReceipt, PaneProcess, Pin, Screen, Session,
+    TerminalRef, Viewport, is_shell,
 };
+
+/// How long [`Terminal::launched`] asks again, and how often.
+const LAUNCH_ROOT: Duration = Duration::from_secs(2);
+const LAUNCH_ROOT_RETRY: Duration = Duration::from_millis(100);
 
 /// A terminal pane with the agents the core placed in it.
 pub type Pane = vendetta_terminal::Pane<Agent>;
@@ -146,6 +151,26 @@ pub trait Terminal: Send + Sync {
 
     /// The live process the pane at `location` was started with.
     fn master_receipt(&self, location: &TerminalRef) -> Result<Receipt>;
+
+    /// The process `receipt`'s launch started: what the launch itself read,
+    /// else looked up, again for a moment while the lookup fails.
+    fn launched(&self, receipt: &LaunchReceipt) -> Result<Receipt> {
+        if let Some(process) = &receipt.process {
+            return Ok(Receipt {
+                target: receipt.target.clone(),
+                server: receipt.server_key.clone(),
+                pane_pid: process.pid,
+                pane_start: process.start.clone(),
+            });
+        }
+        let deadline = Instant::now() + vendetta_protocol::timer("LAUNCH_ROOT", LAUNCH_ROOT);
+        loop {
+            match self.master_receipt(&receipt.location()) {
+                Err(_) if Instant::now() < deadline => std::thread::sleep(LAUNCH_ROOT_RETRY),
+                found => return found,
+            }
+        }
+    }
 
     /// Settle a starting Master once its agent is discovered.
     fn observe_master_start(&self, server: &str, panes: &[Pane]) {
@@ -351,6 +376,25 @@ pub mod tests {
                 agents: vec![],
             })
             .collect()
+    }
+
+    #[test]
+    fn a_launch_that_read_its_process_is_not_looked_up_again() {
+        let terminals = Terminals::new("/nonexistent/socket".into());
+        let receipt = LaunchReceipt {
+            target: "$1:@2.%3".into(),
+            server_key: "/nonexistent/socket,1,2,boot".into(),
+            launch_token: None,
+            process: Some(PaneProcess {
+                pid: 42,
+                start: "7".into(),
+            }),
+        };
+        let found = terminals.launched(&receipt).unwrap();
+        assert_eq!(
+            (found.target, found.server, found.pane_pid, found.pane_start),
+            (receipt.target, receipt.server_key, 42, "7".into())
+        );
     }
 
     pub fn master_pane() -> Pane {

@@ -205,6 +205,16 @@ extension AppModel {
         return reads.count
     }
 
+    /// How new a link may be, in seconds, to be checked rather than replaced as the app comes back.
+    nonisolated(unsafe) static var freshLink = 5.0
+
+    /// The scene's phase. Away begins as it goes to the background: inactive comes on the way back
+    /// too, just before active, and must not make the time away look like none.
+    func sceneChanged(_ phase: ScenePhase) {
+        if phase == .background { backgrounded = backgrounded ?? Date() }
+        setForeground(VendettaApp.isForeground(phase))
+    }
+
     func setForeground(_ value: Bool) {
         foreground = value
         sendPresence()
@@ -219,17 +229,20 @@ extension AppModel {
             takeShares()
             ensureLiveStatus()
             if away > 5, let session {
-                // The coordinator was not tried while away: that is no silence to fall back on.
-                endpoints?.resumed(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-                forgetReach()
+                let known = offersKnown
                 offersKnown = false
-                Task { await session.reconnect() }
+                // A call, voice mode or command mode kept its link up meanwhile, and a call ends with it.
+                let inUse = voiceCall != nil || voiceMode != nil || command != nil
+                Task { [weak self] in
+                    guard await session.back(inUse: inUse, fresh: Self.freshLink), known, let self, link == .online else { return }
+                    offersKnown = true
+                    runAsked()
+                }
             } else {
                 reconnectNow()
             }
             runAsked()
         } else {
-            backgrounded = Date()
             flush()
             saveShareTargets()
             // In the background the Live Activity is the line's remote: without one, the line ends.
@@ -486,8 +499,8 @@ extension AppModel {
     func show(_ route: Route) {
         if case .topic(let id?) = route, state.topics[id] == nil { return }
         closeCovers()
-        if wide { selection = route } else if opensInMore(route) {
-            morePath = [route]
+        if wide { selection = route } else if opensOnTab(route) {
+            stacks[tab] = [route]
         } else {
             tab = .inbox
             path = [route]
@@ -499,17 +512,17 @@ extension AppModel {
     func push(_ route: Route) {
         if case .topic(let id?) = route, state.topics[id] == nil { return }
         closeCovers()
-        if wide { selection = route } else if opensInMore(route) {
-            morePath.append(route)
+        if wide { selection = route } else if opensOnTab(route) {
+            stacks[tab, default: []].append(route)
         } else {
             tab = .inbox
             path.append(route)
         }
     }
 
-    /// A screen opened from the More tab stays on its stack; chats open on Inbox's.
-    private func opensInMore(_ route: Route) -> Bool {
+    /// A screen opened from another tab than Inbox stays on its stack; chats open on Inbox's.
+    private func opensOnTab(_ route: Route) -> Bool {
         if case .topic = route { return false }
-        return tab == .more
+        return tab != .inbox
     }
 }

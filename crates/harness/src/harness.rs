@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 14;
+pub const CONTRACT: u32 = 15;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -27,6 +27,12 @@ pub trait Harness: Send + Sync {
     /// The transcript whose header names this conversation, if it exists yet.
     fn locate(&self, _session: &SessionRef) -> Result<Option<Located>> {
         unsupported("locate")
+    }
+    /// Whether nothing of this conversation is saved: no file named for it
+    /// in the session folders, the harness's and the process's, each read
+    /// whole. An error wherever that can't be told.
+    fn unsaved(&self, _session: &SessionProcess) -> Result<bool> {
+        unsupported("unsaved")
     }
     /// The completed replies past the cursor; with none, a baseline at the end.
     fn messages(&self, _read: &MessagesRead) -> Result<Messages> {

@@ -52,6 +52,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var outbox: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
     private var closed = false
+    private var greeted = false
+    /// Open, its snapshot or welcome sent: an event now reaches the app after it.
+    var serves: Bool { lock.withLock { greeted && !closed } }
     /// A connection to a worker directly (MockFleet), not the paired server.
     var worker = false
     /// The server that made it, which counts its media requests.
@@ -64,6 +67,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         MockSocket.made += 1
         return MockSocket.made
     }
+    /// How many of a chat's next info reads fail, as before a new agent is bound to it.
+    nonisolated(unsafe) static var unbound: [String: Int] = [:]
+    /// How many of a chat's next info reads are never answered, as one the connection drops under.
+    nonisolated(unsafe) static var unanswered: [String: Int] = [:]
     /// `MUX_START_QUEUED=1`: a message waits behind a starting agent's first.
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = ProcessInfo.processInfo.environment["MUX_START_QUEUED"] == nil
         ? runningQueue : runningQueue.merging(["t-starting": [["id": "s1", "text": "Then compare the sizes before and after"]]]) { $1 }
@@ -391,6 +398,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The model and effort each chat's agent runs on, as its records read once
     /// `set_choice` moved it; others read Opus 5.5 at xhigh.
     nonisolated(unsafe) static var agentChoices: [String: (name: String, effort: String)] = [:]
+    /// When each of those last changed, as the chat's topic says.
+    nonisolated(unsafe) static var choiceMs: [String: Double] = [:]
     /// The last create action's arguments.
     nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.
@@ -565,7 +574,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         guard born == Self.generation else { return }
         let frame = MockFleet.fields(frame, self)
         // The list a snapshot or welcome carries is the last sent: a `list` event follows only a change.
-        if ["snapshot", "welcome"].contains(frame["type"].string ?? "") { MockList.sent = frame["list"] }
+        let greets = ["snapshot", "welcome"].contains(frame["type"].string ?? "")
+        if greets { MockList.sent = frame["list"] }
         if frame["type"] == "agents_result", ["stop", "interrupt"].contains(frame["action"].string ?? ""),
             let request = frame["request"].string, Self.answered[request] == nil
         {
@@ -573,6 +583,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
         let text = MockDemo.renamed(frame.serialized())
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
+            if greets { greeted = true }
             if let waiter {
                 self.waiter = nil
                 return waiter

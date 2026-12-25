@@ -28,6 +28,15 @@ pub struct SessionRef {
     pub hint: Option<PathBuf>,
 }
 
+/// One exact conversation, and a live process that ran it, whose environment
+/// may name its own session folders.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionProcess {
+    pub session_id: String,
+    pub pid: u32,
+}
+
 /// A conversation's transcript, whose header names it, and its working directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

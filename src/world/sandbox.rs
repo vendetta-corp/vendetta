@@ -74,6 +74,8 @@ struct Running {
     reporters: Vec<Reporter>,
     /// Paused: the runtime says it is busy, and its reporters are frozen.
     paused: bool,
+    /// Cut off: no reporter starts in it.
+    cut: bool,
 }
 
 impl Made {
@@ -338,6 +340,7 @@ impl Boxes {
                 _server: server,
                 reporters: Vec::new(),
                 paused: false,
+                cut: false,
             });
         }
         Ok(())
@@ -487,6 +490,11 @@ impl Boxes {
     /// The reporter, on a thread of container `name`'s instance: the near
     /// end of its stdio.
     fn reporter(&self, name: &str) -> Result<UnixStream> {
+        let cut = |made: &Made| made.running.as_ref().is_some_and(|running| running.cut);
+        ensure!(
+            !self.state().containers.get(name).is_some_and(cut),
+            "{name} is cut off"
+        );
         let worker = self
             .worker(name)
             .with_context(|| format!("{name} is not running"))?;
@@ -574,6 +582,29 @@ impl Boxes {
         self.freeze(name, paused);
     }
 
+    /// Restarts container `name`'s worker alone, as an update of its config
+    /// does: a new process on the same folders, the rest of the container up.
+    pub(crate) fn restart_worker(&self, name: &str) -> Result<()> {
+        let old = self
+            .worker(name)
+            .with_context(|| format!("{name} is not running"))?;
+        let (instance, tmux) = {
+            let state = self.state();
+            let made = &state.containers[name];
+            let running = made.running.as_ref().context("it stopped meanwhile")?;
+            (made.process("worker"), running.tmux.clone())
+        };
+        old.stop_now()?;
+        super::worker::end(&old.instance);
+        let toml = std::fs::read_to_string(old.config())?;
+        let worker = Worker::start_in(instance, &old.dir, None, &toml, Some(&tmux))?;
+        let mut state = self.state();
+        let made = state.containers.get_mut(name);
+        let running = made.and_then(|made| made.running.as_mut());
+        running.context("it stopped meanwhile")?.worker = Arc::new(worker);
+        Ok(())
+    }
+
     /// Ends container `name`'s reporters, as killing their processes does.
     pub(crate) fn end_reporters(&self, name: &str) {
         self.reporters(name, |reporters| {
@@ -581,6 +612,21 @@ impl Boxes {
                 reporter.end();
             }
         });
+    }
+
+    /// Cuts container `name` off from its host, or lets its host link it again.
+    pub(crate) fn cut(&self, name: &str, cut: bool) {
+        if let Some(running) = self
+            .state()
+            .containers
+            .get_mut(name)
+            .and_then(|made| made.running.as_mut())
+        {
+            running.cut = cut;
+        }
+        if cut {
+            self.end_reporters(name);
+        }
     }
 
     /// How many reporters run in container `name`, and of those how many
@@ -948,17 +994,17 @@ mod tests {
         let listed = host.worker.call("list_sandboxes", json!({})).unwrap();
         assert_eq!(listed["sandboxes"][0]["image_current"], true, "{listed}");
         // Stopped, its worker ends; started, a new one links.
-        use vendetta_people::people::sandboxes::cli::Command;
+        use vendetta_people::people::sandboxes::cli::{Command, Of};
         host.sandbox(Command::Stop {
             name: "box".into(),
-            person: None,
+            of: Of::default(),
         })
         .unwrap();
         host.wait_state("box", "stopped");
         assert!(host.boxes.worker("world-box").is_none());
         host.sandbox(Command::Start {
             name: "box".into(),
-            person: None,
+            of: Of::default(),
         })
         .unwrap();
         host.wait_state("box", "running");
@@ -976,9 +1022,10 @@ mod tests {
             &[("VENDETTA_TEST_WORLD_SCHEDULER_HELD", "1")],
         );
         host.create("box");
-        host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
+        use vendetta_people::people::sandboxes::cli::{Command, Of};
+        host.sandbox(Command::Stop {
             name: "box".into(),
-            person: None,
+            of: Of::default(),
         })
         .unwrap();
         host.wait_state("box", "stopped");

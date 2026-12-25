@@ -1,7 +1,7 @@
 ---
 title: "Notifications"
 description: "The worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-24
 lead: false
 ---
 
@@ -31,7 +31,7 @@ vendetta notify run     # foreground, for a service manager
 The worker applies a saved config by itself, plugins turned on or off included
 ([Configuration](/running/configuration/)). `notify start` logs the worker and its plugins to
 `~/.local/state/vendetta/notifications/worker.log`; `notify run` logs to standard error,
-such as the systemd journal. To run it at login, see
+such as the systemd journal, and under launchd to that same file. To run it at login, see
 [Run at login](https://docs.vendetta.sh/running/run-at-login/).
 
 When an install replaces the binary a running worker uses, `notify status`, the

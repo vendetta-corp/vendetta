@@ -147,6 +147,36 @@ fn quote_lines(opening: &str) -> String {
     quoted.join("\n")
 }
 
+/// The end of a host's update that is over the bound.
+const CUT: &str = "\n  > … (cut)";
+
+/// The team update `manager` gets of what made host `host` sent it: all of
+/// `text` quoted, whatever it says it is, under this worker's own words. The
+/// line a host's relay opens with is those words, said once.
+pub fn from_host(host: &str, manager: &str, text: &str) -> String {
+    let head = format!(
+        "{TEAM_UPDATE}\nAll of it as the made host \"{}\" sent it:\n",
+        line(host, TITLE_CHARS)
+    );
+    let footer = footer(reach(&crate::agents::teams::current(), manager));
+    let text: String = text
+        .strip_prefix(TEAM_UPDATE)
+        .filter(|rest| rest.starts_with('\n'))
+        .unwrap_or(text)
+        .chars()
+        .filter(|character| LINE_BREAKS.contains(character) || !character.is_control())
+        .collect();
+    let mut quote = quote_lines(&text);
+    let room = NOTICE_BYTES - head.len() - footer.len() - CUT.len();
+    if quote.len() > room {
+        quote.truncate(quote.floor_char_boundary(room));
+        // Not within a line's own quote mark.
+        quote.truncate(quote.trim_end().len());
+        quote.push_str(CUT);
+    }
+    format!("{head}{quote}{footer}")
+}
+
 /// The line before the members still waiting on a manager. The apps read
 /// it (crates/kit/src/team.rs).
 pub(super) const WAITING_LINE: &str = "Still waiting on you, idle since you were told:";

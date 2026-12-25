@@ -77,6 +77,11 @@ vendetta_instance::instance_local! {
 }
 
 impl Registry {
+    /// Whether `plugin` declared its harness, in this run or a kept one.
+    fn declares(&self, plugin: &str) -> bool {
+        self.entries.values().any(|entry| entry.plugin == plugin)
+    }
+
     /// The entries in their plugins' order.
     fn ordered(&self) -> Vec<&Entry> {
         let mut entries: Vec<&Entry> = self.entries.values().collect();
@@ -135,8 +140,8 @@ struct Kept {
 /// Keeps the harnesses of `plugins`, the enabled harness plugins, first
 /// listed winning a conflict, and forgets every other: their files go.
 /// Reads the kept files the first time. Those of `on_demand` run while asked
-/// for; one that never declared its harness is asked for now, so its agents
-/// are known.
+/// for; one with no declaration runs, and starts again, until it declares, so its
+/// agents are known and it can be launched.
 pub fn configure(directory: &Path, plugins: &[String], on_demand: &[String]) {
     let mut registry = REGISTRY.lock().unwrap();
     registry.stopping = false;
@@ -164,15 +169,15 @@ pub fn configure(directory: &Path, plugins: &[String], on_demand: &[String]) {
         registry.entries.remove(&id);
         forget_file(directory, &id);
     }
-    for plugin in &registry.on_demand {
-        if !registry
-            .entries
-            .values()
-            .any(|entry| &entry.plugin == plugin)
-        {
-            vendetta_plugins::demand(plugin);
-        }
-    }
+    let undeclared = |plugin: &&String| !registry.declares(plugin);
+    vendetta_plugins::hold(
+        registry
+            .plugins
+            .iter()
+            .filter(undeclared)
+            .cloned()
+            .collect(),
+    );
     identify(&registry);
     if registry.entries.len() != before {
         drop(registry);
@@ -189,14 +194,23 @@ pub fn await_declared(by: Instant) {
 /// send one: its agents are not known. One that never does counts no longer than the limit.
 pub fn undeclared() -> bool {
     let registry = REGISTRY.lock().unwrap();
-    let declared = |plugin: &String| {
-        registry
-            .entries
-            .values()
-            .any(|entry| entry.plugin == *plugin)
-    };
     registry.declared_by.is_some_and(|by| Instant::now() < by)
-        && (registry.directory.is_none() || !registry.plugins.iter().all(declared))
+        && (registry.directory.is_none()
+            || !registry
+                .plugins
+                .iter()
+                .all(|plugin| registry.declares(plugin)))
+}
+
+/// The enabled harness plugins with no declaration, kept or new.
+pub fn never_declared() -> Vec<String> {
+    let registry = REGISTRY.lock().unwrap();
+    registry
+        .plugins
+        .iter()
+        .filter(|plugin| !registry.declares(plugin))
+        .cloned()
+        .collect()
 }
 
 /// Outside the worker, as `vendetta snapshot`: identifies the agents of the
@@ -460,6 +474,7 @@ pub fn set(
             remote: Some(Arc::new(remote)),
         },
     );
+    vendetta_plugins::release(plugin);
     identify(&registry);
     drop(registry);
     // Its agents' watch set, which a restart lost, goes to it on the next pass.

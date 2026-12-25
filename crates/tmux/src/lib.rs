@@ -23,8 +23,8 @@ pub use vendetta_protocol_rt::process::server_identity;
 pub use vendetta_terminal::canonical_socket;
 
 pub use vendetta_terminal::{
-    LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
-    server_namespace, server_parts, validate_session,
+    LaunchDestination, LaunchReceipt, Pane, PaneProcess, Root, Screen, Session, TerminalRef,
+    is_shell, server_namespace, server_parts, validate_session,
 };
 
 /// The longest a tmux command may take before it is killed; a server that

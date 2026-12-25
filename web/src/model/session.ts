@@ -42,6 +42,12 @@ interface Heard {
 /** Frames whose kind says something of the link. */
 const LINK_FRAMES = new Set(["error", "paired", "welcome", "snapshot"]);
 
+/** The newest `workers` event in `frame`, alone or in an `events` batch. */
+function workersEvent(frame: Record<string, unknown>): Record<string, unknown> | undefined {
+  const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
+  return events.findLast((event) => event.type === "workers");
+}
+
 /**
  * What became of one send written through `Session.sendChecked`: written to a
  * live connection, never left this browser, or a write that failed on the link,
@@ -128,7 +134,17 @@ export class Session {
   start() {
     this.stopped = false;
     clearInterval(this.retrier);
-    if (this.options.endpoints) this.retrier = setInterval(() => this.tryCoordinator(), 1000);
+    const endpoints = this.options.endpoints;
+    if (endpoints) {
+      endpoints.alive(Date.now());
+      this.retrier = setInterval(() => {
+        // A second told late was time frozen, which is no silence of the coordinator's; a hidden
+        // tab's timers may only be slowed, and the page says itself when it is shown again.
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") endpoints.slowed();
+        else endpoints.alive(Date.now());
+        this.tryCoordinator();
+      }, 1000);
+    }
     this.connect();
   }
 
@@ -184,11 +200,18 @@ export class Session {
   }
 
   /** Replace the connection at once, as when the page returns from being
-   *  hidden: a socket the browser suspended can look open long after it died. */
+   *  hidden or the network does: a socket the browser suspended can look open
+   *  long after it died. The coordinator's silence starts over, and while a
+   *  worker serves it is tried beside it, on a new connection: one begun
+   *  before is as dead as the link. */
   reconnect() {
     if (this.stopped || this.state.kind === "refused") return;
     this.link.nudged();
-    this.tryCoordinator(true);
+    this.options.endpoints?.resumed(Date.now());
+    const stale = this.trial;
+    this.trial = undefined;
+    stale?.close();
+    this.tryCoordinator();
     const old = this.socket;
     if (!old) return this.nudge();
     // The old socket's close must not schedule a retry of its own, nor count against its endpoint.
@@ -477,17 +500,18 @@ export class Session {
       }
       const endpoints = this.options.endpoints;
       if (endpoints && (type === "snapshot" || type === "welcome")) {
-        // Before its list: a worker's pairing reads it for showing only.
+        // Before its list: who serves decides what the list puts out of reach.
         endpoints.serving(typeof frame.self_worker === "string" ? frame.self_worker : undefined);
         endpoints.workers(frame.workers);
         if (!welcomedBefore) endpoints.answered(Date.now());
         this.options.onEndpoint?.(endpoints.direct());
         this.options.onWorkers?.(Array.isArray(frame.workers) ? (frame.workers as WorkerAddress[]) : []);
       }
-      if (endpoints && type === "workers") {
-        endpoints.workers(frame.workers);
+      const named = endpoints && workersEvent(frame);
+      if (named) {
+        endpoints.workers(named.workers);
         this.options.onEndpoint?.(endpoints.direct());
-        this.options.onWorkers?.(Array.isArray(frame.workers) ? (frame.workers as WorkerAddress[]) : []);
+        this.options.onWorkers?.(Array.isArray(named.workers) ? (named.workers as WorkerAddress[]) : []);
       }
       if (heard?.welcomed) {
         if (heard.stream) inflater = new kit.Inflater();

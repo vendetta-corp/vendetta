@@ -275,6 +275,25 @@ pub struct ProcessReplaced {
 
 request!(ProcessReplaced = "process_replaced" => Replaced);
 
+/// Whether nothing was ever saved of a conversation of this worker's, so
+/// nothing can resume it: one a harness left before its first message.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationUnsaved {
+    pub conversation_key: String,
+    /// The live process that left it, whose environment may name its own
+    /// session folders.
+    pub process_key: String,
+}
+
+request!(ConversationUnsaved = "conversation_unsaved" => Unsaved);
+
+/// What [`ConversationUnsaved`] proved; false wherever it can't be told.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Unsaved {
+    pub unsaved: bool,
+}
+
 /// What [`ProcessReplaced`] found.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Replaced {
@@ -534,6 +553,9 @@ pub struct ProjectItem {
     /// The project's root as `project_files` names it, or another checkout of it.
     #[serde(default)]
     pub folder: String,
+    /// The file's `worker`; without it, the one that lists a file of this folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Its project, for untrusting one with no checkout left to name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
@@ -685,6 +707,10 @@ pub struct Described {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its next prompt runs with last changed, as its
+    /// harness says: `agent_info` names them, read again when this moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
     /// When its conversation was created: the first time its worker saw it,
@@ -726,7 +752,8 @@ pub struct HistoryList {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<RecordedConversation>,
     /// Of conversations named by key: one left out may still be there, as a
-    /// record could not be read or its sandbox does not run.
+    /// record could not be read, its sandbox does not run, or a worker did not
+    /// answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
 }
@@ -755,6 +782,14 @@ pub struct HistoryListing {
     pub named: bool,
     pub conversation_key: String,
     pub process_key: String,
+    /// The process keys its conversation was listed by before it had a
+    /// session, oldest first: links made then name it by one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first, or may name either
+    /// of two: links by it don't open this one.
+    #[serde(default, skip_serializing_if = "off")]
+    pub process_key_spent: bool,
     #[serde(default, skip_serializing_if = "off")]
     pub master: bool,
     pub manager: bool,

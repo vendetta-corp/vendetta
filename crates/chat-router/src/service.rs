@@ -14,7 +14,9 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint, PAIR};
+use vendetta_protocol::services::{
+    BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
+};
 use vendetta_protocol::{Destination, Event, ServiceCall, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat};
 
@@ -27,9 +29,10 @@ const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
 /// `pair`'s answer.
 pub type Pair = fn(&Path, &Endpoint) -> Result<Value>;
 
-/// The app's starting chats, failed ones too, for the owner: `starts`
-/// lists them, `delete_start {topic}` deletes one as the app's Delete does.
-pub type Starts = fn(&str, &Value) -> Result<Value>;
+/// The app's chats, for the owner: `starts` lists the starting ones, failed
+/// ones too, `delete_start {topic}` deletes one as the app's Delete does, and
+/// `ended_chats` lists the exited ones.
+pub type Chats = fn(&str, &Value) -> Result<Value>;
 
 /// `starts`: the app's starting chats, failed ones too.
 pub const STARTS: &str = "starts";
@@ -41,7 +44,7 @@ pub const DELETE_START: &str = "delete_start";
 pub struct Apps {
     pub endpoint: Endpoint,
     pub pair: Pair,
-    pub starts: Starts,
+    pub chats: Chats,
 }
 
 /// `endpoint` and `pair` only where the plugin serves the apps; `bound_topics` always.
@@ -64,6 +67,11 @@ fn declaration(platform: &str, apps: bool) -> Value {
         );
         methods.push(
             json!({"name": DELETE_START, "callers": ["owner"], "deadline_ms": 10000, "max_calls": 2}),
+        );
+        // What the chooser lists beside its own history.
+        methods.push(
+            json!({"name": ENDED_CHATS, "callers": ["owner"], "deadline_ms": 2000,
+            "max_calls": 4, "max_result": 4 << 20}),
         );
     }
     json!([{"name": platform, "methods": methods}])
@@ -174,9 +182,9 @@ fn answer(
             let apps = apps.context("No method pair")?;
             (apps.pair)(directory, &apps.endpoint)
         }
-        STARTS | DELETE_START => {
+        STARTS | DELETE_START | ENDED_CHATS => {
             let apps = apps.with_context(|| format!("No method {method}"))?;
-            (apps.starts)(method, args)
+            (apps.chats)(method, args)
         }
         BOUND_TOPICS => {
             let key = |name: &str| {
@@ -545,7 +553,7 @@ mod tests {
                 public_url: "wss://host.example/v1".into(),
             },
             pair: paired,
-            starts: |method, args| Ok(json!({"method": method, "args": args})),
+            chats: |method, args| Ok(json!({"method": method, "args": args})),
         };
         let paired = answer("app", PAIR, &json!({}), Some(&apps), directory.path()).unwrap();
         assert_eq!(
@@ -553,9 +561,9 @@ mod tests {
             json!({"code": "ABC", "directory": directory.path(), "listen": "127.0.0.1:8790"})
         );
         assert!(answer_err("telegram", PAIR, directory.path()).contains("No method pair"));
-        // The owner's starts and their deletion, the app's alone.
+        // The owner's starts, their deletion, and ended chats, the app's alone.
         let methods = declaration("app", true)[0]["methods"].clone();
-        for name in [STARTS, DELETE_START] {
+        for name in [STARTS, DELETE_START, ENDED_CHATS] {
             let method = methods
                 .as_array()
                 .unwrap()

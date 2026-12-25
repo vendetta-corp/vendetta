@@ -40,6 +40,7 @@ mod held_terminals;
 mod hostless;
 mod idle;
 mod late_exit;
+mod left_chats;
 mod loading;
 mod master_start;
 mod muted_chats;

@@ -1156,7 +1156,8 @@ both! {
         // Still running: no result yet.
         let open = tool_detail("claude", CLAUDE_SESSION, Some(&path), &key("toolu_a")).unwrap().unwrap();
         assert_eq!((open.name.as_str(), open.status), ("Bash", ToolStatus::Running));
-        assert!(open.input.starts_with("cargo test\n--locked\n\n{") && open.input.contains("\"description\": \"Run\""), "{}", open.input);
+        let shown: Vec<_> = open.input.iter().map(|field| (field.label.as_str(), field.text.as_str())).collect();
+        assert_eq!(shown, [("description", "Run"), ("command", "cargo test\n--locked")]);
         let output: String = (0..60).map(|n| format!("line {n}\n")).collect();
         writeln!(file, "{}", claude_record(dir.path(), "u1", "user", "", json!([
             {"type":"tool_result","tool_use_id":"toolu_a","content":output},
@@ -1170,7 +1171,7 @@ both! {
         assert_eq!((failed.status, failed.output.as_deref()), (ToolStatus::Failed, Some("No such file")));
         // Text that looks like JSON stays text.
         let grep = tool_detail("claude", CLAUDE_SESSION, Some(&path), &key("toolu_c")).unwrap().unwrap();
-        assert!(grep.input.contains("\"[1, 2]\""), "{}", grep.input);
+        assert!(grep.input.iter().any(|field| field.text == "[1, 2]"), "{:?}", grep.input);
         assert_eq!(grep.status, ToolStatus::Running);
     }
 

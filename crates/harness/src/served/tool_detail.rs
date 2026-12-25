@@ -4,7 +4,7 @@
 //! kept of it.
 
 use anyhow::{Context, Result, ensure};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom},
@@ -13,9 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::Kit;
+use super::{Kit, tool_input::input_fields};
 use vendetta_protocol::relayed::{
-    DETAIL_INPUT_BYTES, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, ToolDetail, ToolStatus,
+    DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, ToolDetail, ToolStatus,
 };
 
 /// How far back from the transcript's end a call is looked for.
@@ -122,7 +122,7 @@ impl Found {
 
     fn detail(self, provider: &Kit, key: &str) -> Option<ToolDetail> {
         let (name, input) = self.call?;
-        let (input, input_truncated) = render_input(&input);
+        let (input, input_truncated) = input_fields(&input);
         let (status, output) = match self.result {
             Some((text, true)) => (ToolStatus::Failed, text),
             Some((text, false)) => (ToolStatus::Ok, text),
@@ -223,62 +223,6 @@ fn scan_back(
     Ok(())
 }
 
-/// What a tool was given, as the owner would read it: a command as typed,
-/// anything else as indented JSON. At most `DETAIL_INPUT_BYTES` of it.
-fn render_input(input: &Value) -> (String, bool) {
-    let text = match input {
-        Value::String(text) => text.clone(),
-        Value::Object(map) => match command(map) {
-            Some((command, rest)) if rest.is_empty() => command,
-            Some((command, rest)) => format!("{command}\n\n{}", pretty(&Value::Object(rest))),
-            None => pretty(input),
-        },
-        other => pretty(other),
-    };
-    cut_end(text, DETAIL_INPUT_BYTES)
-}
-
-fn pretty(value: &Value) -> String {
-    serde_json::to_string_pretty(value).unwrap_or_default()
-}
-
-/// A shell call's command, and the arguments besides it.
-fn command(map: &Map<String, Value>) -> Option<(String, Map<String, Value>)> {
-    let key = ["command", "cmd"].into_iter().find(|key| {
-        map.get(*key).is_some_and(|value| {
-            value.is_string()
-                || value
-                    .as_array()
-                    .is_some_and(|items| items.iter().all(Value::is_string))
-        })
-    })?;
-    let text = match &map[key] {
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" "),
-        _ => return None,
-    };
-    let mut rest = map.clone();
-    rest.remove(key);
-    Some((text, rest))
-}
-
-/// `text` within `max` bytes, from its start.
-fn cut_end(mut text: String, max: usize) -> (String, bool) {
-    if text.len() <= max {
-        return (text, false);
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
-    (text, true)
-}
-
 /// The end of `text`: its last lines within the line and byte caps.
 fn tail(text: &str) -> (String, bool) {
     let text = text.trim_end_matches(['\n', '\r']);
@@ -299,27 +243,9 @@ fn tail(text: &str) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
-    fn a_command_reads_as_typed_and_other_arguments_as_json() {
-        let (shell, cut) = render_input(&json!({"command": "cargo test\n--locked"}));
-        assert_eq!((shell.as_str(), cut), ("cargo test\n--locked", false));
-        let (mixed, _) = render_input(&json!({"command": "ls", "timeout": 5}));
-        assert!(
-            mixed.starts_with("ls\n\n{") && mixed.contains("\"timeout\": 5"),
-            "{mixed}"
-        );
-        let (args, _) = render_input(&json!({"file_path": "/a", "limit": 3}));
-        assert!(args.contains("\n  \"file_path\": \"/a\""), "{args}");
-        let (argv, _) = render_input(&json!({"cmd": ["ls", "-la"]}));
-        assert_eq!(argv, "ls -la");
-    }
-
-    #[test]
-    fn a_long_input_keeps_its_start_and_a_long_output_its_end() {
-        let (input, cut) = render_input(&json!({"command": "é".repeat(DETAIL_INPUT_BYTES)}));
-        assert!(cut && input.len() <= DETAIL_INPUT_BYTES);
+    fn a_long_output_keeps_its_end() {
         let many: String = (0..100).map(|n| format!("line {n}\n")).collect();
         let (out, cut) = tail(&many);
         assert!(

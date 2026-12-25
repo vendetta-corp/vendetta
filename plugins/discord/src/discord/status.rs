@@ -111,7 +111,8 @@ impl Discord {
         );
     }
 
-    // Err is strictly preflight: no POST has been attempted. Once dispatched,
+    // Err is strictly preflight: no POST has been attempted, as when a stop
+    // came first (`Refused`). Once dispatched,
     // only an explicit rate-limit rejection permits another creation attempt.
     pub(super) fn post_status(
         &mut self,
@@ -130,6 +131,7 @@ impl Discord {
                 true,
             ) {
                 Ok(receipt) => receipt,
+                Err(error) if error.is::<crate::Refused>() => return Err(error),
                 Err(error) => {
                     return Ok(match error.downcast_ref::<RateLimited>() {
                         Some(RateLimited(delay)) => {

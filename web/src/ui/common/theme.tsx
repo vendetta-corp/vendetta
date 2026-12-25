@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../../kit/colors";
 import { groupTitle } from "../../kit/sharing";
 import { providerName } from "../../kit/usage";
+import type * as Wire from "../../kit/wire";
 import { store, useApp } from "../../model/store";
 import { cx } from "./controls";
 import type { MenuItem } from "./dialogs";
@@ -123,4 +124,10 @@ export function ProviderIcon({ provider, size = 12, className, decorative }: { p
       )}
     </span>
   );
+}
+
+/** A kind of run's own mark, in the text's colour: a plugin's SVG, drawn only as a mask, in which nothing runs or loads. */
+export function RunMark({ run, size = 12, className, decorative }: { run: Wire.RunKind; size?: number; className?: string; decorative?: boolean }) {
+  const named = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": run.name, title: run.name };
+  return <span className={cx("run-mark", className)} {...named} style={{ width: size, height: size, maskImage: `url("data:image/svg+xml,${encodeURIComponent(run.svg)}")` }} />;
 }

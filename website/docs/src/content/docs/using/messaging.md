@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 lead: false
 ---
 
@@ -328,7 +328,7 @@ it**:
 - An uncertain deletion counts as done.
 - An unconfirmed tool image is skipped at once, so the final answer still arrives.
 - A send the platform refuses is not uncertain: a rate-limited reply waits and is
-  sent later; any other refused part is skipped. The journal names the reason.
+  sent later; any other refused part is skipped. The worker's log names the reason.
 
 To retire a Telegram one sooner, stop the worker, then:
 
@@ -341,7 +341,7 @@ vendetta telegram recovery retire --checkpoint BASENAME --revision REVISION \
 Checkpoints in `~/.local/state/vendetta/notifications/` hold IDs, cursors, and
 receipts, never credentials, prompts, or replies. Don't delete them to force a
 retry. A chat whose checkpoint is out of step is dropped as it loads, with a
-journal line. If a platform's checkpoint can't be read at all, its chats stop
+log line. If a platform's checkpoint can't be read at all, its chats stop
 updating and you get an alert naming the platform.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs

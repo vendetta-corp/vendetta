@@ -54,6 +54,7 @@ fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<
             name: worker.name,
             os: worker.os,
             icon: worker.icon,
+            run: worker.run,
         })
         .collect();
     Some(Fleet {

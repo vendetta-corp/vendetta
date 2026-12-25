@@ -68,7 +68,7 @@ pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
         .spawn(resume_cut_off);
 }
 
-fn publish(event: Event) {
+pub(crate) fn publish(event: Event) {
     if let Some(peers) = crate::people::peers::peers() {
         (peers.context.publish)(&event);
     }
@@ -143,12 +143,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
     let result = match name {
         // Host agents too: a job says what it does and how far, nothing secret.
         "jobs" => {
-            let wire::Jobs { at } = parse(args)?;
-            if let Some(at) = at {
-                // Another worker's, for the owner following a host's job there.
-                control.require_owner(name)?;
-                return crate::hosts::elsewhere(&at, name, args.clone()).map(Some);
-            }
+            let _: wire::Jobs = parse(args)?;
             answer(wire::JobList { jobs: jobs::list() })
         }
         // People are systemd units: refused on a Mac before a job starts.
@@ -289,7 +284,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             answer(wire::JobStarted { job })
         }
         "sandboxes_update_all" => {
-            let wire::SandboxesUpdateAll {} = parse(args)?;
+            let _: wire::SandboxesUpdateAll = parse(args)?;
             // What the worker starts itself on an install whose sandboxes are
             // behind, now: an update starts it once healthy, from no terminal.
             control.require_not_agent(name)?;

@@ -257,9 +257,14 @@ impl State {
         if self.workers == workers {
             return;
         }
+        self.hold_list();
+        let places = self.placements_shown();
         self.workers = workers;
         let event = json!({"type": "workers", "workers": self.workers});
         self.emit(event);
+        // A host's reach moves what is kept of its chats' teams.
+        self.places_moved(&places);
+        self.release_list();
     }
 
     pub(crate) fn emit(&mut self, event: Value) {

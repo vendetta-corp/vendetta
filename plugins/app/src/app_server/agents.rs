@@ -699,14 +699,14 @@ pub(super) fn forget_client(shared: &Shared) {
 /// connection, since agent handles belong to it. Nothing is typed into the
 /// agent's terminal or added to the chat, and nothing is retried; the router
 /// sees the exit as any other and marks the chat exited.
-pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, String)> {
     // Another person's agent: only they stop it, and nothing is sent.
     ensure!(
         vendetta_protocol::peer_identity(conversation).is_none(),
         "sharer_only: Only the person who shares this project can stop its agents. Nothing was stopped."
     );
     let client = client(shared)?;
-    let id = chat_agent(shared, &client, conversation, "Nothing was stopped.")?;
+    let (id, process) = chat_agent(shared, &client, conversation, "Nothing was stopped.")?;
     // Record restorable metadata before the process exits, so a later prompt
     // in the chat resumes the conversation.
     look(shared, &client, "list_history", "Nothing was stopped.")?;
@@ -721,7 +721,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
             json!({"id": id, "guard_state": true}),
             CALL_TIMEOUT,
         )
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, "Nothing was stopped.").unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -731,12 +731,12 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
         stopped["continues"] = receipt["continues"].clone();
     }
     if receipt["terminated"] == true {
-        return Ok(stopped);
+        return Ok((stopped, process));
     }
     // It got the SIGTERM and runs on: the chat shows it stopping, then Force stop.
     if receipt["stopping"] == true {
         stopped["stopping"] = true.into();
-        return Ok(stopped);
+        return Ok((stopped, process));
     }
     if receipt["rejected"] != true {
         return Err(uncertain());
@@ -749,14 +749,14 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
 /// Force stop: the core's `kill_agent`, SIGKILL to the exact process a Stop
 /// did not end; a question or approval open does not hold it back. The core
 /// refuses any other process, a new run of the chat's conversation included.
-pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, String)> {
     const UNDONE: &str = "Nothing was force stopped.";
     ensure!(
         vendetta_protocol::peer_identity(conversation).is_none(),
         "sharer_only: Only the person who shares this project can stop its agents. {UNDONE}"
     );
     let client = client(shared)?;
-    let id = live_agent(shared, &client, conversation, UNDONE)?;
+    let (id, process) = live_agent(shared, &client, conversation, UNDONE)?;
     let uncertain = || {
         anyhow::Error::new(vendetta_protocol_rt::Uncertain(
             "The force stop's outcome is unknown; check the agent before trying again.".into(),
@@ -764,12 +764,12 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<Va
     };
     let receipt = client
         .call_timeout("kill_agent", json!({"id": id}), CALL_TIMEOUT)
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
     if receipt["killed"] == true {
-        return Ok(json!({}));
+        return Ok((json!({}), process));
     }
     if receipt["rejected"] != true {
         return Err(uncertain());
@@ -794,7 +794,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
         "sharer_only: Only the person who shares this project can restart its agents. {UNDONE}"
     );
     let client = client(shared)?;
-    let id = live_agent(shared, &client, conversation, UNDONE)?;
+    let (id, _) = live_agent(shared, &client, conversation, UNDONE)?;
     let uncertain = || {
         anyhow::Error::new(vendetta_protocol_rt::Uncertain(
             "The restart's outcome is unknown; check the agent before trying again.".into(),
@@ -806,7 +806,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
             json!({"id": id, "force": force}),
             RESTART_TIMEOUT,
         )
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -849,14 +849,48 @@ pub(super) fn look(
         })
 }
 
+/// Refuses what changes the agent of a chat whose worker is out of reach: the
+/// listings lack that agent, which runs on all the same.
+fn worker_in_reach(
+    shared: &Shared,
+    client: &vendetta_protocol_rt::Client,
+    conversation: &str,
+    undone: &str,
+) -> Result<()> {
+    use vendetta_protocol::rpc::coordinator::{ListWorkersReply, WorkerState};
+    let Some((id, _)) = vendetta_protocol::worker_identity(conversation) else {
+        return Ok(());
+    };
+    let listed = look(shared, client, "list_workers", undone)?;
+    let away = serde_json::from_value::<ListWorkersReply>(listed)?
+        .workers
+        .into_iter()
+        .find(|worker| worker.id == id && worker.state == WorkerState::Unreachable);
+    if let Some(worker) = away {
+        bail!(
+            "worker_unreachable: {} can't be reached. {undone}",
+            worker.name
+        );
+    }
+    Ok(())
+}
+
+/// The refusal of a call that never left for the agent's worker, as its link
+/// ended just before; none when the call may have run.
+fn unsent(error: &anyhow::Error, undone: &str) -> Option<anyhow::Error> {
+    let said = error.to_string();
+    (!vendetta_protocol_rt::uncertain(error) && said.starts_with("worker_unreachable: "))
+        .then(|| anyhow::anyhow!("{said}. {undone}"))
+}
+
 /// The exact live agent behind a chat's conversation, with no question or
-/// approval open. Each refusal ends with `undone`.
+/// approval open: its handle and process key. Each refusal ends with `undone`.
 pub(super) fn chat_agent(
     shared: &Shared,
     client: &vendetta_protocol_rt::Client,
     conversation: &str,
     undone: &str,
-) -> Result<String> {
+) -> Result<(String, String)> {
     let (id, agent) = listed_agent(shared, client, conversation, undone)?;
     ensure!(
         agent["state"] != "approval",
@@ -866,7 +900,11 @@ pub(super) fn chat_agent(
         agent["question_pending"] != true,
         "A question is waiting; answer or cancel it first. {undone}"
     );
-    Ok(id)
+    Ok((id, process_of(&agent)))
+}
+
+fn process_of(agent: &Value) -> String {
+    agent["process_key"].as_str().unwrap_or_default().to_owned()
 }
 
 /// The exact live agent behind a chat's conversation, whatever it waits on.
@@ -875,8 +913,8 @@ fn live_agent(
     client: &vendetta_protocol_rt::Client,
     conversation: &str,
     undone: &str,
-) -> Result<String> {
-    listed_agent(shared, client, conversation, undone).map(|(id, _)| id)
+) -> Result<(String, String)> {
+    listed_agent(shared, client, conversation, undone).map(|(id, agent)| (id, process_of(&agent)))
 }
 
 /// The one listed agent of `conversation`, with its handle.
@@ -886,6 +924,7 @@ fn listed_agent(
     conversation: &str,
     undone: &str,
 ) -> Result<(String, Value)> {
+    worker_in_reach(shared, client, conversation, undone)?;
     let listed = look(shared, client, "list_agents", undone)?;
     let agents = listed["agents"]
         .as_array()
@@ -925,7 +964,7 @@ fn listed_agent(
 pub(super) fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
     const UNDONE: &str = "Nothing was interrupted.";
     let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
-    let id = chat_agent(shared, &client, conversation, UNDONE)?;
+    let (id, _) = chat_agent(shared, &client, conversation, UNDONE)?;
     let uncertain = || {
         anyhow::Error::new(vendetta_protocol_rt::Uncertain(
             "The interrupt's outcome is unknown; check the agent before trying again.".into(),
@@ -933,7 +972,7 @@ pub(super) fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Valu
     };
     let receipt = client
         .call_timeout("interrupt_agent", json!({"id": id}), CALL_TIMEOUT)
-        .map_err(|_| uncertain())?;
+        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id.as_str() {
         return Err(uncertain());
     }

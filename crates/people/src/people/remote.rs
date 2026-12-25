@@ -6,8 +6,10 @@
 //! Who may call what, and the boundary, stay with `sandboxes::route` and
 //! `peers::route`.
 
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, hash::Hash, marker::PhantomData, time::Duration};
+use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 
 /// A remote worker's agent or entry, as a handle names it.
 pub trait Target: Clone + Eq + Hash {
@@ -69,11 +71,28 @@ const KEY_FIELDS: [&str; 5] = [
     "current",
 ];
 
+/// The arguments that name a prompt or a secret request by the id its listing
+/// gives, by method.
+const PROMPT_ARGS: [(&str, &str); 4] = [
+    ("cancel_prompt", "prompt"),
+    ("interrupt_agent", "held"),
+    ("prompts", "prompts"),
+    ("secret_decide", "request"),
+];
+
+/// Fields that hold lists of them.
+const KEY_LISTS: [&str; 4] = ["members", "agents", "managers", "early_keys"];
+
 /// How one kind of remote worker's answers are made safe to hand on.
 pub struct Wrapping {
     /// Wraps one of the remote's keys with its name; `None` for one that
     /// is not its own.
     pub key: fn(&str, &str) -> Option<String>,
+    /// Names one of the remote's prompts or secret requests here, by the
+    /// remote's name and its own id for it.
+    pub prompt: fn(&str, &str) -> String,
+    /// The remote and its own id, for one so named.
+    pub prompt_of: fn(&str) -> Option<(&str, &str)>,
     /// The field marking a final reference as the remote's.
     pub marker: &'static str,
     /// Fields removed wherever they appear.
@@ -101,9 +120,7 @@ impl Wrapping {
                         Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
                             *item = (self.key)(name, key).map_or(Value::Null, Value::String);
                         }
-                        Value::Array(keys)
-                            if field == "members" || field == "agents" || field == "managers" =>
-                        {
+                        Value::Array(keys) if KEY_LISTS.contains(&field.as_str()) => {
                             keys.retain_mut(|key| match key {
                                 Value::String(text) => match (self.key)(name, text) {
                                     Some(wrapped) => {
@@ -129,6 +146,62 @@ impl Wrapping {
                 }
             }
             Value::Array(items) => items.iter_mut().for_each(|item| self.wrap(name, item)),
+            _ => {}
+        }
+    }
+
+    /// [`Self::wrap`] for what `method` answered: the prompts and requests it
+    /// names are the remote's too.
+    pub fn wrap_answer(&self, name: &str, method: &str, value: &mut Value) {
+        self.wrap(name, value);
+        let rename = |entry: &mut Value, field: &str| {
+            if let Some(Value::String(id)) = entry.get_mut(field) {
+                *id = (self.prompt)(name, id);
+            }
+        };
+        let named = |entry: &mut Value| rename(entry, "prompt");
+        match method {
+            "send_message" | "send_image" | "cancel_prompt" => named(value),
+            "secret_requests" => {
+                let requests = value.get_mut("requests").and_then(Value::as_array_mut);
+                for request in requests.into_iter().flatten() {
+                    rename(request, "id");
+                }
+            }
+            "prompts" => {
+                let mut each = |field: &str, change: &dyn Fn(&mut Value)| {
+                    let entries = value.get_mut(field).and_then(Value::as_array_mut);
+                    entries.into_iter().flatten().for_each(change);
+                };
+                each("prompts", &named);
+                each("unanswered", &|id| {
+                    if let Value::String(id) = id {
+                        *id = (self.prompt)(name, id);
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The prompts and requests of the remote `name` that `method`'s `args`
+    /// name, by its own ids again.
+    pub fn unwrap_prompts(&self, name: &str, method: &str, args: &mut Value) {
+        let own = |id: &mut String| {
+            if let Some((_, inner)) = (self.prompt_of)(id).filter(|(remote, _)| *remote == name) {
+                *id = inner.to_owned();
+            }
+        };
+        let field = PROMPT_ARGS.iter().find(|(named, _)| *named == method);
+        match field.and_then(|(_, field)| args.get_mut(*field)) {
+            Some(Value::String(id)) => own(id),
+            Some(Value::Array(ids)) => {
+                for id in ids {
+                    if let Value::String(id) = id {
+                        own(id);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -177,7 +250,7 @@ pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
 }
 
 /// Every key `args` names in `fields`, as a string or a list of them.
-pub(super) fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
+pub fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
     let mut keys = Vec::new();
     for field in fields {
         match &args[*field] {
@@ -237,6 +310,64 @@ pub fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
     if let Some(entries) = listing[list].as_array_mut() {
         entries.extend(added);
     }
+}
+
+/// What a call about a list of agents did on each side that runs some of them:
+/// one answer when all did it, else an error that says what each did.
+#[derive(Default)]
+pub struct Sides {
+    merged: Option<Value>,
+    unknown: Vec<String>,
+    refused: Vec<String>,
+    changed: Vec<String>,
+}
+
+impl Sides {
+    /// Adds what `on` answered for its part, whose agents are in `list`. An answer
+    /// without that list, which another's may be, says nothing of them was done.
+    pub fn add(&mut self, on: &str, list: &str, answer: Result<Value>) {
+        let answer = answer.and_then(|answer| {
+            ensure!(answer[list].is_array(), "its answer names no {list}");
+            Ok(answer)
+        });
+        match answer {
+            Ok(mut answer) => {
+                self.changed.push(format!("Changed on {on}"));
+                match &mut self.merged {
+                    Some(merged) => {
+                        let more = answer[list].as_array_mut().map(std::mem::take);
+                        extend(merged, list, more.unwrap_or_default());
+                    }
+                    None => self.merged = Some(answer),
+                }
+            }
+            Err(error) if may_have_run(&error) => {
+                let why = format!("{error:#}");
+                let why = why.strip_prefix(WORKER_UNCERTAIN).unwrap_or(&why);
+                let why = why.trim_start_matches(": ");
+                self.unknown.push(format!("Unknown on {on}: {why}"));
+            }
+            Err(error) => self.refused.push(format!("Refused on {on}: {error:#}")),
+        }
+    }
+
+    /// The one answer, or what each side did: what is unknown first, as it is
+    /// what the caller has to look at.
+    pub fn answer(self) -> Result<Option<Value>> {
+        let lead = match (self.unknown.is_empty(), self.refused.is_empty()) {
+            (true, true) => return Ok(self.merged),
+            (true, false) => String::new(),
+            (false, _) => format!("{WORKER_UNCERTAIN}: "),
+        };
+        let sides = [self.unknown, self.refused, self.changed].concat();
+        bail!("{lead}{}", sides.join(". "))
+    }
+}
+
+/// Whether a call that failed with `error` may have run all the same: a link on
+/// its way ended, or no answer came in time.
+fn may_have_run(error: &anyhow::Error) -> bool {
+    vendetta_protocol_rt::uncertain(error) || error.to_string().starts_with(WORKER_UNCERTAIN)
 }
 
 /// Adds `recorded`, conversations a remote still records, to a history
@@ -300,6 +431,46 @@ mod tests {
         const PREFIX: &'static str = "test";
     }
 
+    /// An answer another gives may have any shape: one that does not name the
+    /// agents it was asked about is that side's refusal, first or last to come.
+    #[test]
+    fn a_side_whose_answer_names_no_agents_did_not_change_them() {
+        let odd = [
+            json!("agents"),
+            json!(7),
+            json!(null),
+            json!(["agents"]),
+            json!({}),
+            json!({"agents": "one"}),
+        ];
+        for odd in odd {
+            for first in [true, false] {
+                let mut sides = Sides::default();
+                let mut answers = vec![
+                    ("this host", json!({"agents": ["own"], "kept": true})),
+                    ("box", odd.clone()),
+                ];
+                if first {
+                    answers.reverse();
+                }
+                for (on, answer) in answers {
+                    sides.add(on, "agents", Ok(answer));
+                }
+                assert_eq!(
+                    sides.answer().unwrap_err().to_string(),
+                    "Refused on box: its answer names no agents. Changed on this host",
+                    "{odd}"
+                );
+            }
+        }
+        let mut sides = Sides::default();
+        for (on, agent) in [("this host", "own"), ("box", "its")] {
+            sides.add(on, "agents", Ok(json!({"agents": [agent], "kept": true})));
+        }
+        let both = json!({"agents": ["own", "its"], "kept": true});
+        assert_eq!(sides.answer().unwrap(), Some(both));
+    }
+
     #[test]
     fn handles_are_stable_per_target() {
         let mut handles = Handles::default();
@@ -329,6 +500,83 @@ mod tests {
         assert_eq!(
             bounds.timeout("read_agent", &json!({})),
             Duration::from_secs(70)
+        );
+    }
+
+    /// A prompt goes by the remote's name wherever an answer names it, and
+    /// back to the remote by the remote's own id; another remote's stays as it is.
+    #[test]
+    fn a_remotes_prompts_are_named_as_its_own() {
+        let wrapping = Wrapping {
+            key: |_, _| None,
+            prompt: vendetta_protocol::sandbox_prompt,
+            prompt_of: vendetta_protocol::prompt_sandbox,
+            marker: "sandbox",
+            removed: &[],
+            emptied: &[],
+        };
+        let answered = |method: &str, mut value: Value| {
+            wrapping.wrap_answer("shop", method, &mut value);
+            value
+        };
+        for method in ["send_message", "send_image", "cancel_prompt"] {
+            assert_eq!(
+                answered(method, json!({"prompt": "5f-1"})),
+                json!({"prompt": "shop:5f-1"}),
+                "{method}"
+            );
+        }
+        // Not followed: it has no prompt to name.
+        assert_eq!(
+            answered("send_message", json!({"id": "a"})),
+            json!({"id": "a"})
+        );
+        assert_eq!(
+            answered(
+                "prompts",
+                json!({"prompts": [{"prompt": "5f-1"}], "unanswered": ["5f-2"]})
+            ),
+            json!({"prompts": [{"prompt": "shop:5f-1"}], "unanswered": ["shop:5f-2"]})
+        );
+        assert_eq!(
+            answered("secret_requests", json!({"requests": [{"id": "9c"}]})),
+            json!({"requests": [{"id": "shop:9c"}]})
+        );
+        // A question's text is not a prompt's id.
+        assert_eq!(
+            answered("read_agent", json!({"prompt": "Which one?"})),
+            json!({"prompt": "Which one?"})
+        );
+
+        let asked = |method: &str, mut args: Value| {
+            wrapping.unwrap_prompts("shop", method, &mut args);
+            args
+        };
+        assert_eq!(
+            asked("cancel_prompt", json!({"prompt": "shop:5f-1"})),
+            json!({"prompt": "5f-1"})
+        );
+        assert_eq!(
+            asked("interrupt_agent", json!({"id": "a", "held": "shop:5f-1"})),
+            json!({"id": "a", "held": "5f-1"})
+        );
+        assert_eq!(
+            asked(
+                "prompts",
+                json!({"prompts": ["shop:5f-1", "other:5f-1", "5f-1"]})
+            ),
+            json!({"prompts": ["5f-1", "other:5f-1", "5f-1"]})
+        );
+        assert_eq!(
+            asked(
+                "secret_decide",
+                json!({"request": "shop:9c", "allow": true})
+            ),
+            json!({"request": "9c", "allow": true})
+        );
+        assert_eq!(
+            asked("create_agent", json!({"prompt": "shop:5f-1"})),
+            json!({"prompt": "shop:5f-1"})
         );
     }
 

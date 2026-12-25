@@ -75,10 +75,20 @@ pub(super) fn command_request(
             request,
             action,
             move |worker| {
-                if action_name == "stop" {
-                    stop_agent(worker, &conversation)
-                } else if action_name == "force_stop" {
-                    force_stop_agent(worker, &conversation)
+                if action_name != "interrupt" {
+                    let (done, process) = if action_name == "stop" {
+                        stop_agent(worker, &conversation)?
+                    } else {
+                        force_stop_agent(worker, &conversation)?
+                    };
+                    // Its agent exited, unless the Stop only reached it.
+                    if done["stopping"] != true
+                        && let Some(topic) = &topic
+                    {
+                        worker.hub.lock().mark_stopped(topic, &process);
+                        worker.hub.changed.notify_all();
+                    }
+                    Ok(done)
                 } else {
                     let done = interrupt_turn(worker, &conversation)?;
                     // The chat keeps where its turn was cut short, for every device and reload.

@@ -276,6 +276,35 @@ fn rate_limited_reply_waits_then_sends_without_uncertainty() {
 }
 
 #[test]
+fn a_reply_told_to_wait_longer_than_the_clock_counts_waits() {
+    let (_directory, harness, mut router) = refused_delivery_fixture(Some(Duration::MAX));
+    for _ in 0..2 {
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["first"]);
+    }
+}
+
+#[test]
+fn reply_a_stop_left_unsent_is_sent_once_by_the_next_run() {
+    for discord in [false, true] {
+        let (directory, harness, mut router) = refused_delivery_fixture(Some(Duration::ZERO));
+        harness.lock().discord = discord;
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none(), "{discord}");
+        assert_eq!(replies(&harness), ["first"]);
+        drop(router);
+        harness.lock().discord = false;
+        let mut resumed = reopen(&directory, &harness);
+        resumed.tick().unwrap();
+        assert_eq!(
+            replies(&harness),
+            ["first", "refused", "remainder", "NEXT REPLY"]
+        );
+        assert!(resumed.state.notices.is_empty());
+    }
+}
+
+#[test]
 fn refused_chunk_is_skipped_once_and_later_replies_continue() {
     let (directory, harness, mut router) = refused_delivery_fixture(None);
     router.tick().unwrap();

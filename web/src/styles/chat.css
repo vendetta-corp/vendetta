@@ -759,6 +759,49 @@ button.thinking__label {
   word-break: break-word;
   tab-size: 4;
 }
+.tool-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: 4px var(--space-sm) 10px;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+.tool-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tool-field.is-short {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+.tool-field__label {
+  flex: none;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.tool-field__value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tool-field__prose,
+.tool-field__code {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+}
+.tool-field__prose .md p {
+  white-space: pre-wrap;
+}
+.tool-field__code {
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 4;
+}
 .tool-call__loading,
 .tool-call__unavailable {
   display: flex;

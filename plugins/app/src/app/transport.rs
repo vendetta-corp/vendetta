@@ -748,6 +748,10 @@ impl Transport for App {
         self.delete_topic(destination)
     }
 
+    fn chat_activity(&self, destination: &Destination) -> Option<u64> {
+        self.chat_activity(destination)
+    }
+
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
         let markdown = matches!(format, Format::Markdown);
         let format = match format {

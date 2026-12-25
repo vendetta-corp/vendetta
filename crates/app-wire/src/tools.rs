@@ -59,8 +59,10 @@ pub struct LiveEdit {
 pub const DETAIL_OUTPUT_LINES: usize = 40;
 /// The most bytes of a call's output [`ToolDetail`] keeps, from its end.
 pub const DETAIL_OUTPUT_BYTES: usize = 4096;
-/// The most bytes of a call's input [`ToolDetail`] keeps, from its start.
+/// The most bytes of a call's input [`ToolDetail`] keeps, labels and values from the first field on.
 pub const DETAIL_INPUT_BYTES: usize = 16 * 1024;
+/// The most fields of a call's input [`ToolDetail`] keeps.
+pub const DETAIL_INPUT_FIELDS: usize = 200;
 
 /// Where a tool call stands.
 #[typeshare]
@@ -88,6 +90,36 @@ pub struct ToolDetailRequest {
     pub key: String,
 }
 
+/// How a [`ToolField`]'s value reads.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldStyle {
+    /// Words, in the text font; a long value is Markdown.
+    Prose,
+    /// Code, a command or a path: monospaced, as written.
+    Code,
+}
+
+/// One argument of a tool call, or one part of an object or array argument.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolField {
+    /// The argument's name, or an array item's number from 1; empty for an input that is one string.
+    pub label: String,
+    /// Its value, with real line breaks and quotes. Empty for an object or array, whose
+    /// parts follow it one level deeper.
+    pub text: String,
+    pub style: FieldStyle,
+    /// It fits beside its label.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub short: bool,
+    /// How many objects and arrays it is inside.
+    #[serde(default)]
+    pub depth: u32,
+}
+
 /// One tool call in full, bounded.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -97,9 +129,9 @@ pub struct ToolDetail {
     /// The tool's own name, as its line shows it.
     pub name: String,
     pub status: ToolStatus,
-    /// What it was given, pretty-printed: a command as it was typed, arguments
-    /// as indented JSON. At most [`DETAIL_INPUT_BYTES`], from its start.
-    pub input: String,
+    /// What it was given, as fields, short ones before long ones at each depth. At most
+    /// [`DETAIL_INPUT_FIELDS`] and [`DETAIL_INPUT_BYTES`], from the first field on.
+    pub input: Vec<ToolField>,
     /// `input` stops short of the whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub input_truncated: bool,

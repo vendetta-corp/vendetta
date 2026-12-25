@@ -12,6 +12,9 @@ use typeshare::typeshare;
 pub struct Declared {
     /// The project folder.
     pub folder: String,
+    /// The worker that runs the file: `start_declared` takes it as `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     /// Its id in the file.
     pub id: String,
     pub paused: bool,
@@ -27,6 +30,10 @@ pub struct Declared {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectFile {
     pub folder: String,
+    /// The worker that runs it, whose folder that is: `trust_project`,
+    /// `approve_project_item`, and `start_declared` take it back as `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     pub project: String,
     /// The file's content hash, which `trust_project` and
     /// `approve_project_item` take back as what the owner was shown.
@@ -50,17 +57,20 @@ pub struct ProjectFile {
     /// those in effect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<FileSchedule>,
-    /// Agents and schedules added to the trusted file since it was trusted:
-    /// none runs until the owner approves it (`approve_project_item`).
+    /// The owner's installed workflows it applies to its agents, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<String>,
+    /// Agents, schedules, and workflows added to the trusted file since it was
+    /// trusted: none runs until the owner approves it (`approve_project_item`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<PendingItem>,
 }
 
-/// An agent or schedule a trusted project file added, waiting for approval.
+/// An agent, schedule, or workflow a trusted project file added, waiting for approval.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PendingItem {
-    /// `agent` or `schedule`.
+    /// `agent`, `schedule`, or `workflow`.
     pub kind: String,
     pub id: String,
     /// What approving it starts: the agent, or the schedule.
@@ -243,7 +253,8 @@ pub enum Refusal {
     /// Making a host on a worker joined to no coordinator.
     #[serde(rename = "host_needs_coordinator")]
     HostNeedsCoordinator,
-    /// Another worker's chat, on a worker's own app: read-only there.
+    /// Another worker's chat or agent, while that worker, or the one serving
+    /// the app, has no link to the coordinator.
     #[serde(rename = "worker_unreachable")]
     WorkerUnreachable,
     /// What only the coordinator does, while this worker's link is down.

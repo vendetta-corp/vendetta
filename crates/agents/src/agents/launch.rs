@@ -417,7 +417,7 @@ pub fn record_origin<H: Terminal + ?Sized>(
     receipt: &LaunchReceipt,
     origin: &Origin,
 ) -> Result<()> {
-    let root = host.master_receipt(&receipt.location())?;
+    let root = host.launched(receipt)?;
     let path = process_launch_path(&root.server, root.pane_pid, &root.pane_start)?;
     let mut saved =
         read_private_json::<SavedLaunch>(&path)?.context("missing durable launch arguments")?;
@@ -504,7 +504,7 @@ impl ResumeGuard {
     }
 
     fn record<H: Terminal + ?Sized>(&self, host: &H, receipt: &LaunchReceipt) -> Result<()> {
-        let receipt = host.master_receipt(&receipt.location())?;
+        let receipt = host.launched(receipt)?;
         save_launch_value(
             &self.path,
             &ResumeIntent {
@@ -556,7 +556,7 @@ fn remember_launch<H: Terminal + ?Sized>(
     let mut launched = crate::agents::launch::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));
     let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
-    let root = host.master_receipt(&receipt.location())?;
+    let root = host.launched(&receipt)?;
     let saved = SavedLaunch {
         provider: provider.into(),
         cwd: cwd.into(),
@@ -1062,7 +1062,7 @@ fn master_command_with_resume<H: Terminal + ?Sized>(
         resume.claim()?;
     }
     let receipt = place(host, cwd, destination, command)?;
-    let master = host.master_receipt(&receipt.location())?;
+    let master = host.launched(&receipt)?;
     ensure!(
         master.server == receipt.server_key,
         "Master server changed after launch; do not replay"

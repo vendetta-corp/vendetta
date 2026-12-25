@@ -2,9 +2,8 @@
 use super::super::*;
 use super::commands::{ActionCall, command_request, page_marks, page_request};
 use super::{
-    MAX_READS, TRANSCRIBE_BYTES, TRANSCRIBE_SECONDS, explain, named_chats, read_frame,
-    refuse_elsewhere, refuse_elsewhere_key, short_field, spawn_narration, spawn_reply,
-    spawn_tool_detail,
+    MAX_READS, TRANSCRIBE_BYTES, TRANSCRIBE_SECONDS, explain, read_frame, short_field,
+    spawn_narration, spawn_reply, spawn_tool_detail,
 };
 
 pub(super) fn handle_get_message(shared: &Shared, value: &Value) -> Result<Option<Value>> {
@@ -95,10 +94,6 @@ pub(super) fn handle_send(
     }
     let outcome = (|| -> Result<String> {
         let topic = send.topic.clone();
-        // Another worker's chat, direct to this one: it would never arrive.
-        if let Some(topic) = &topic {
-            refuse_elsewhere(shared, topic)?;
-        }
         if let Some(topic) = &topic
             && starting::starting_chat(shared, topic)
         {
@@ -231,9 +226,6 @@ pub(super) fn handle_press(
         && shared.hub.lock().command(device, request).is_some()
     {
         return Ok(None);
-    }
-    if let Some(topic) = &press.topic {
-        refuse_elsewhere(shared, topic)?;
     }
     shared.hub.press(
         connection,
@@ -693,7 +685,6 @@ pub(super) fn handle_queue(shared: &Shared, device: &str, value: &Value) -> Resu
         .topic
         .as_deref()
         .context("Only agent chats have a queue")?;
-    refuse_elsewhere(shared, topic)?;
     let id = edit
         .id
         .as_deref()
@@ -783,28 +774,6 @@ pub(super) fn handle_action(
             },
             args,
         );
-    }
-    // Mute is the owner's own; whatever else changes another
-    // worker's chat is refused here, before it is recorded.
-    if kind == "agents"
-        && !matches!(
-            action.as_str(),
-            "mute"
-                | "reorder"
-                | "pin"
-                | "snooze"
-                | "unsnooze"
-                | "settle"
-                | "unsettle"
-                | "set_team_updates"
-        )
-    {
-        for topic in named_chats(args) {
-            refuse_elsewhere(shared, topic)?;
-        }
-        if let Some(key) = args["conversation_key"].as_str() {
-            refuse_elsewhere_key(shared, key)?;
-        }
     }
     // The same request again, after a dropped link: its first
     // result, or that once it ends; it runs once.

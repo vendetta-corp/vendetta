@@ -71,7 +71,8 @@ pub(crate) fn schemas() -> Vec<Typed> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Jobs {
-    /// Another worker of the fleet, by name: its jobs, the owner's only.
+    /// Another worker of the fleet, by name: its jobs, of which an agent
+    /// reads those a launch starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
 }
@@ -247,6 +248,10 @@ pub struct SandboxProjects {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 request!(SandboxProjects = "sandbox_projects" => SandboxProjectList);
@@ -307,6 +312,10 @@ pub struct SandboxProjectCreate {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it becomes: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub from: ProjectSource,
     /// The person's confirmation that an existing folder that is no git
     /// repository gets `git init` and one commit.
@@ -361,6 +370,10 @@ pub struct SandboxProjectFinish {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub name: String,
 }
 
@@ -375,6 +388,10 @@ pub struct SandboxProjectRemovePlan {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub name: String,
     /// A folder the person brought goes too.
     #[serde(default, skip_serializing_if = "super::off")]
@@ -407,6 +424,10 @@ pub struct SandboxProjectRemove {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// The plan `sandbox_project_remove_plan` gave.
     pub plan: String,
 }
@@ -424,6 +445,10 @@ macro_rules! sandbox_actions {
             /// Another person's, for the admin.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub person: Option<String>,
+            /// Another worker of the fleet, by name, whose it is: the owner's
+            /// only, through the coordinator.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub at: Option<String>,
             pub name: String,
             /// `sandbox_update`'s ref to update its clone to.
             #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
@@ -460,6 +485,10 @@ pub struct SandboxRecreate {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub name: String,
     /// Stops a running sandbox first, which ends its agents; refused
     /// (`sandbox_busy`) while it runs without it.
@@ -473,7 +502,12 @@ request!(SandboxRecreate = "sandbox_recreate" => JobStarted);
 /// (`sandboxes_update`), or gives the one already running.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxesUpdateAll {}
+pub struct SandboxesUpdateAll {
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(SandboxesUpdateAll = "sandboxes_update_all" => JobStarted);
 
@@ -1088,6 +1122,10 @@ pub struct AgentPage {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxStats {
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Each one's writable layer too, which the runtime is slow to size.
     #[serde(default, skip_serializing_if = "super::off")]
     pub disk: bool,

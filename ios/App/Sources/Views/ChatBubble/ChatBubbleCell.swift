@@ -417,21 +417,55 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak button] in button?.setImage(ChatBubble.copyIcon(false), for: .normal) }
     }
 
+    /// A link of the row: its menu's identifier while it is held.
+    private final class HeldLink: NSObject, NSCopying {
+        /// Its message's ID.
+        let message: String
+        let link: TextTiles.Link
+        /// The texts it is in, and the view they show through.
+        let tiles: TextTiles
+        let clip: UIView
+
+        init(message: String, link: TextTiles.Link, tiles: TextTiles, clip: UIView) {
+            self.message = message
+            self.link = link
+            self.tiles = tiles
+            self.clip = clip
+        }
+
+        func copy(with zone: NSZone? = nil) -> Any { self }
+    }
+
     /// The link under a point in the row.
-    private func link(at point: CGPoint) -> URL? {
-        if !label.isHidden, let url = label.link(at: holder.convert(point, to: label)) { return url }
+    private func link(at point: CGPoint) -> HeldLink? {
+        guard let row else { return nil }
+        func held(_ tiles: TextTiles, _ clip: UIView) -> HeldLink? {
+            tiles.link(at: holder.convert(point, to: tiles)).map { HeldLink(message: row.message.id, link: $0, tiles: tiles, clip: clip) }
+        }
+        if !label.isHidden, let link = held(label, label) { return link }
         guard body.bounds.contains(holder.convert(point, to: body)) else { return nil }
-        if let url = text.link(at: holder.convert(point, to: text)) { return url }
+        if let link = held(text, body) { return link }
         for scroll in scrolls where !scroll.view.isHidden {
-            if let url = scroll.text.link(at: holder.convert(point, to: scroll.text)) { return url }
+            if let link = held(scroll.text, scroll.view) { return link }
         }
         return nil
     }
 
+    /// A held link alone, lifted from where it shows; nil (the whole row) for the message's own
+    /// menu, and once the cell no longer draws the link.
+    private func preview(_ identifier: any NSCopying) -> UITargetedPreview? {
+        guard let held = identifier as? HeldLink, held.message == row?.message.id, holder.window != nil, !held.clip.isHidden,
+            let (words, rect) = held.tiles.drawn(held.link)
+        else { return nil }
+        let shown = holder.convert(rect, from: held.tiles).intersection(holder.convert(held.clip.bounds, from: held.clip))
+        guard !shown.isEmpty else { return nil }
+        return LinkText.Coordinator.lifted(words, accent: Quiet.mineUI, from: shown, in: holder)
+    }
+
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
         guard let row else { return }
-        if let url = link(at: recognizer.location(in: holder)) {
-            open(url, row.message)
+        if let held = link(at: recognizer.location(in: holder)) {
+            open(held.link.url, row.message)
         } else if row.thinking {
             think()
         }
@@ -456,8 +490,9 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     ) -> UIContextMenuConfiguration? {
         guard let row else { return nil }
         let message = row.message
-        if let url = link(at: location), url.scheme != "vendetta-chat" {
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        if let held = link(at: location), held.link.url.scheme != "vendetta-chat" {
+            let url = held.link.url
+            return UIContextMenuConfiguration(identifier: held, previewProvider: nil) { [weak self] _ in
                 UIMenu(children: LinkText.Coordinator.actions(for: url) { self?.open(url, message) })
             }
         }
@@ -490,6 +525,20 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             }
             return UIMenu(children: items)
         }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        preview(identifier)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        preview(identifier)
     }
 
     private func share(_ text: String) {

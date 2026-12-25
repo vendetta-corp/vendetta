@@ -442,7 +442,8 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
             {"place": "box", "os": "linux", "tags": [], "clonable": true},
             {"place": "host", "os": "linux", "tags": [], "checkout": "/p", "clonable": false},
             {"place": "vm", "os": "linux", "tags": [], "clonable": true},
-            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true}]},
+            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true},
+            {"place": "svc", "kind": "run", "os": "", "tags": [], "clonable": true}]},
     ]}));
     assert_eq!(projects.projects.len(), 2, "{projects:?}");
     super::projections::name_places(&mut projects, "desk", &["desk".into(), "vm".into()]);
@@ -456,7 +457,9 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
     assert_eq!(projects.projects[0].default_place, "desk");
     assert_eq!(named(0), ["desk", "vm"]);
     assert_eq!(projects.projects[1].default_place, "desk/box");
-    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu"]);
+    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu", "desk/svc"]);
+    // The worker that makes a run, as a sandbox's.
+    assert_eq!(projects.projects[1].places[4].on.as_deref(), Some("desk"));
 }
 
 #[test]
@@ -656,9 +659,11 @@ fn a_links_chat_is_found_or_said_why_not() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let listed = boxed("listed");
+    let early = |pid: u32| vendetta_protocol::process_key("boot", "claude", pid, "11");
+    let early_listed = early(2);
     let _calls = fake_control(socket_path.clone(), move |method, _| match method {
         "list_history" => Some(Ok(
-            json!({"entries": [{"id": "h1", "conversation_key": listed}]}),
+            json!({"entries": [{"id": "h1", "conversation_key": listed, "early_keys": [early_listed]}]}),
         )),
         _ => None,
     });
@@ -668,8 +673,8 @@ fn a_links_chat_is_found_or_said_why_not() {
     std::fs::write(
         fixture.directory.join("messaging-app-owner.json"),
         json!({"topics": [
-            {"conversation_key": boxed("live"), "destination": {"thread": chat}},
-            {"conversation_key": boxed("deleted"), "deleted": true, "destination": {"thread": "t-gone"}},
+            {"conversation_key": boxed("live"), "early_keys": [early(1)], "destination": {"thread": chat}},
+            {"conversation_key": boxed("deleted"), "early_keys": [early(3)], "deleted": true, "destination": {"thread": "t-gone"}},
             {"conversation_key": boxed("reset"), "deleted": true, "superseded": true},
         ]})
         .to_string(),
@@ -686,8 +691,21 @@ fn a_links_chat_is_found_or_said_why_not() {
         serde_json::from_value::<wire::LinkedChat>(reply["value"].clone()).unwrap()
     };
     // As its sandbox writes it, and as the host did before.
-    for hash in [conversation_hash(&key("live")), key_hash(&boxed("live"))] {
+    // And as either did before it had a session.
+    for hash in [
+        conversation_hash(&key("live")),
+        key_hash(&boxed("live")),
+        conversation_hash(&early(1)),
+    ] {
         assert_eq!(ask(hash).topic.as_ref(), Some(&chat));
+    }
+    for (pid, reason) in [
+        (2, "That conversation has no chat in the app"),
+        (3, "That conversation was deleted"),
+        (4, "Vendetta can't find that conversation"),
+    ] {
+        let found = ask(conversation_hash(&early(pid)));
+        assert_eq!((found.topic, found.reason.as_deref()), (None, Some(reason)));
     }
     for (session, reason) in [
         ("listed", "That conversation has no chat in the app"),

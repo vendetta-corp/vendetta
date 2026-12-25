@@ -20,6 +20,8 @@ pub const LINK_PROTOCOL: u32 = 7;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
+/// A call that reached another worker, whose answer did not come: it may have run.
+pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
 /// A coordinator's method called on a worker.
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
@@ -89,6 +91,9 @@ pub struct Worker {
     /// The owner's pick ([`worker_icon_valid`]); absent, the default for `os`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Set for a run's worker (`coordinator_invite_for`): its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<vendetta_app_wire::RunKind>,
     #[serde(default)]
     pub sandboxes: Vec<WorkerSandbox>,
     #[serde(default)]
@@ -109,7 +114,7 @@ pub struct ListWorkersReply {
     pub workers: Vec<Worker>,
 }
 
-/// A single-use code a worker joins with: 10 minutes, 5 tries. Owner only,
+/// A single-use code a worker joins with, for 10 minutes. Owner only,
 /// on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -559,6 +564,14 @@ pub struct ProjectsSyncReply {
     /// worker that runs its file last sent them ([`ProjectsWorkflows`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub workflows: std::collections::BTreeMap<String, Vec<String>>,
+    /// The workers on hosts another worker made, runs among them, by name:
+    /// none runs a project's file. Such a caller is told itself alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<String>,
+    /// The workers that are runs, by name, the caller too when it is one:
+    /// none has a declared agent placed on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<String>,
 }
 
 /// The bindings of a project's declared agents, from the worker that runs
@@ -810,6 +823,7 @@ mod tests {
                     outdated: true,
                 }],
                 leases: vec![lease()],
+                run: None,
             }],
         });
         round_trip(Invitation {

@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -30,10 +30,12 @@ The projects are on the left, each with how many of its agents are waiting, work
 ready, and exited (`4 ▶  3 ○  5 ×`), and the selected project's agents beneath them:
 pinned, then declared in its [`vendetta.toml`](/running/project-file/), then live, then other
 tabs, then exited conversations, each group in the order the apps keep (newest first until
-you move one). The Master is always first, then **Chats**, which holds every chat outside a
-project, then pinned projects, then the rest, the one with the newest agent first. A new
-message or a change of state never moves a row; **O** cycles to sorting by activity, name,
-or status instead.
+you move one). Exited conversations include the ended chats the apps list, however old and
+wherever they ran (up to 2,000, while the app plugin runs); **e** hides them all. The
+Master is always first, then **Chats**, which holds every chat outside a project, then
+pinned projects, then the rest, the one with the newest agent first. A new message or a
+change of state never moves a row; **O** cycles to sorting by activity, name, or status
+instead.
 
 **\*** pins the selected agent or project, or unpins it, on every device, and `⚲` marks it.
 A pinned member stays beneath its manager, first among its team.
@@ -46,7 +48,9 @@ or worktree each runs in. Each agent's row ends with its folder and branch, such
 
 **n** starts a new agent in the selected project; its **Place** (←/→) is the project's
 default place, or any other, each shown with its OS, tags, and checkout there
-([Managed agents](/using/agents/)). Its **Login**, after the harness, picks the login it runs on,
+([Managed agents](/using/agents/)). **New GitHub run** makes a [runner](/running/hosts/#github-actions) first, by
+the name you type or the project's; the name of a run already going puts the agent on it. The dialog
+shows the steps while it is made, and if that fails, why: **Enter** tries the same run again. Its **Login**, after the harness, picks the login it runs on,
 such as "Claude on the coordinator" or "omp's own login", starting on the default for that place.
 A harness or login a [placement rule](/running/configuration/) denies on the place shows grayed with
 the reason and cannot launch; changing the place moves such a pick to the allowed default.
@@ -218,8 +222,8 @@ and effort.
 Reading: ↑/↓ select a message, PgUp/PgDn and the wheel scroll, End jumps to the newest.
 `.` on a message lists what to do with it: copy its text, a code block, or a link, open a
 link, read it in full, reply; on your own, **Send now** or **Cancel** while it waits, and
-**Send again** or **Discard** when it failed. Shift+C copies at once. `f` finds words: `n`
-older, `N` newer, Esc closes.
+**Send again** (it says when it may run twice) or **Discard** when it failed. Shift+C
+copies at once. `f` finds words: `n` older, `N` newer, Esc closes.
 
 ## Preview
 
@@ -245,6 +249,9 @@ stopped reporting reads unknown, with how long ("status stale for 3h").
 - **Enter on a project header** opens the project; a missing session is recreated with a
   shell in its folder.
 - **x on an exited row** [deletes](/using/agents/#keeping-and-deleting) it; its files stay.
+- **Enter on an ended chat older than the history**, in its project, opens its chat. A
+  message there resumes it, if the worker it ran on is reachable and still has its saved
+  conversation.
 - **!** in history shows agents that asked for something: questions, approvals,
   completions, usage limits, and errors.
 
@@ -463,7 +470,7 @@ so is 1–9.
 | `messageActions`, `copyMessage` | The message's actions / copy it | ., C |
 | `findInChat` | Find in this chat | f |
 | `attachFile`, `pasteImage` | Attach a file / the clipboard's image or files | Ctrl+f, Ctrl+v |
-| `retryHistory` | Load again what failed | Ctrl+r |
+| `retryHistory` | Try again what failed: a new agent's start, a chat's history, or Chats' link | Ctrl+r |
 | `selectPrevious`, `selectNext` | The previous / next message | Up and k, Down and j |
 | `scrollUp`, `scrollDown` | Scroll a page | PageUp, PageDown |
 | `halfPageUp`, `halfPageDown` | Scroll half a page | none |

@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { placeFor, projectChoices, projectSet, recordById, withProjectId } from "./projects";
+import { placeFor, projectChoices, projectSet, recordById, startsAt, withProjectId } from "./projects";
+import { RUN_KIND, freeRun, runGoing, runNamed } from "./fleet";
 import { manualOrder, syncList } from "./list";
 import { todos, startedBy, add, blob, blobs, conversationHash, oldHash, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests, historyPictures } from "./world";
 import { timing } from "./schedules";
@@ -67,6 +68,16 @@ const LOGIN_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex",
 /** A denied login as the server's refusal names it: "omp's own Claude login", "omp's coordinator Codex login", "omp's own login". */
 const loginWords = (harness: string, login: J): string =>
   login.provider === "native" ? `${harness}'s own login` : `${harness}'s ${login.source === "own" ? "own" : "coordinator"} ${LOGIN_LABELS[login.provider] ?? login.provider} login`;
+
+/** A Claude model's name by its id, as the agent's records show it. */
+export const modelName = (id: string): string => LAUNCH_OPTIONS.providers.flatMap((p) => p.models).find((m) => m.id === id)?.name ?? id;
+
+/** Tells every client that a chat's model or effort changed, as the server does once its agent's records say so. */
+export function choiceChanged(topic: string) {
+  const last = topics[topic].choice_ms ?? 0;
+  topics[topic] = { ...topics[topic], choice_ms: Math.max(Date.now(), last + 1) };
+  emit({ type: "topic", topic: topics[topic] });
+}
 
 function agentInfo(topic: string, at: number): J {
   const info = recordedInfo(topic, at);
@@ -635,7 +646,7 @@ export function handleAgents(ws: any, frame: J) {
     case "info": {
       // As the server: a chat with no conversation behind it is refused before anything runs.
       const topic = frame.args?.topic;
-      if (typeof topic !== "string" || !topics[topic]) {
+      if (typeof topic !== "string" || !topics[topic] || topics[topic].start) {
         return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
       }
       return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()), ...(loginsOf[topic] ? { login: loginsOf[topic], logins: [loginsOf[topic]] } : {}) });
@@ -785,7 +796,7 @@ export function handleAgents(ws: any, frame: J) {
     case "commands": {
       // As the server: a chat with no conversation is refused; a list takes a moment to gather.
       const topic = frame.args?.topic;
-      if (typeof topic !== "string" || !topics[topic]) {
+      if (typeof topic !== "string" || !topics[topic] || topics[topic].start) {
         return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "That chat has no conversation" }));
       }
       return later(() => ok(agentCommands(topic)), 500);
@@ -834,10 +845,8 @@ export function handleAgents(ws: any, frame: J) {
       const record = args.project_id === undefined ? undefined : recordById(args.project_id);
       if (args.project_id !== undefined && !record) return fail("project_unknown: no project has that id");
       // Chats with no place is this worker's own.
-      if (record && (!record.chats || args.place !== undefined)) {
-        const where = placeFor(record, args.place);
-        if (where.refusal) return fail(where.refusal);
-      }
+      const where = record && (!record.chats || args.place !== undefined) ? placeFor(record, args.place) : undefined;
+      if (where?.refusal) return fail(where.refusal);
       // As the worker: one login the harness runs on, and its place's rules allow; absent, the place's default, else the harness's.
       const harness = String(args.provider ?? LAUNCH_OPTIONS.default_provider);
       const offeredBy = LAUNCH_OPTIONS.providers.find((p) => p.provider === harness);
@@ -877,7 +886,13 @@ export function handleAgents(ws: any, frame: J) {
       ok({ topic: topicId });
       // What a manager's request carries shows at once, read once briefed: its scenario has no first message.
       if (managing && first) emit({ type: "message", message: add({ ...first, receipt: "read", outcome: "accepted" }) });
+      const onRun = where?.place?.kind === "run";
+      // As the server: a run named after its project has its name once its job begins.
+      const run = onRun ? (where.run ?? freeRun(project)) : undefined;
+      // The kind goes only with a run made for the agent, never with one going that it joins.
+      const goes = run ? { place: run, ...(runGoing(run) ? {} : { run: RUN_KIND }), later: !where?.run } : where?.place && startsAt(where.place);
       playStart(topicId, managing ? undefined : first, managing, () => {
+        if (onRun) emit({ type: "topic", topic: (topics[topicId] = { ...topics[topicId], worker: runNamed(run!) }) });
         if (managing) {
           // Briefed: the owner's request with its team, as the brief the manager took.
           const names = team.map((m) => m.title).join(", ") || "none yet";
@@ -890,7 +905,7 @@ export function handleAgents(ws: any, frame: J) {
           if (topics[topicId].state !== "idle") setState(topicId, "idle");
           drainQueue(topicId);
         }, first ? 1200 : 300);
-      });
+      }, goes);
       return;
     }
     case "retry": {
@@ -912,7 +927,7 @@ export function handleAgents(ws: any, frame: J) {
       const args = frame.args ?? {};
       const topic = topics[args.topic];
       if (!topic) return fail("That chat has no conversation");
-      if (topic.state === "exited") return fail("The agent isn't working on a turn.");
+      if (topic.state === "exited") return fail("The agent isn't running.");
       const provider = providers[topic.id] ?? "claude";
       if (!HARNESSES.find((h) => h.id === provider)?.capabilities.includes("changes_model_live")) return fail(`${provider} cannot change a running agent's model or effort`);
       const choice: J = { ...(args.model !== undefined ? { model: args.model } : {}), ...(args.effort !== undefined ? { effort: args.effort } : {}) };
@@ -926,10 +941,10 @@ export function handleAgents(ws: any, frame: J) {
       agentChoiceSets.push(structuredClone(args));
       // One whose hooks take longer than the worker waits.
       if (choice.model === "slow-switch") return ok({ ...choice, queued: false, saved: false, switching: true });
-      const names: Record<string, string> = Object.fromEntries(LAUNCH_OPTIONS.providers.flatMap((p) => p.models.map((m) => [m.id, m.name])));
       const moved = (agentChoices[topic.id] ??= {});
-      if (choice.model) (moved.id = choice.model), (moved.name = names[choice.model] ?? choice.model);
+      if (choice.model) (moved.id = choice.model), (moved.name = modelName(choice.model));
       if (choice.effort) moved.effort = choice.effort;
+      if (!queued) choiceChanged(topic.id);
       return ok({ ...choice, queued, saved: true });
     }
     case "team_choices": {

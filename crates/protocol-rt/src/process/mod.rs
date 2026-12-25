@@ -108,6 +108,11 @@ pub fn zombie(pid: u32) -> bool {
     imp::zombie(pid)
 }
 
+/// Whether process `pid` is stopped by a signal, as Ctrl+Z does.
+pub fn suspended(pid: u32) -> bool {
+    imp::suspended(pid)
+}
+
 /// The process group in front of `pid`'s controlling terminal, its leader's
 /// pid; `None` when it has no terminal or is gone.
 pub fn foreground_group(pid: u32) -> Option<u32> {
@@ -493,6 +498,30 @@ mod tests {
         }
         let refused = pinned.terminate().unwrap_err();
         assert_eq!(refused.raw_os_error(), Some(libc::ESRCH));
+    }
+
+    #[test]
+    fn a_process_is_suspended_from_its_stop_signal_until_it_is_continued() {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let signal = |signal| {
+            // SAFETY: this test's own child, not reaped yet.
+            assert_eq!(unsafe { libc::kill(pid as libc::pid_t, signal) }, 0);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while suspended(pid) != (signal == libc::SIGSTOP) {
+                assert!(std::time::Instant::now() < deadline, "signal {signal}");
+                std::thread::yield_now();
+            }
+        };
+        assert!(!suspended(pid));
+        signal(libc::SIGSTOP);
+        signal(libc::SIGCONT);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(!suspended(pid));
     }
 
     #[test]

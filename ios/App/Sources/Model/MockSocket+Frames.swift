@@ -253,6 +253,11 @@ extension MockSocket {
                 coach(after: frame["text"].string ?? "")
                 return
             }
+            let command = (frame["text"].string ?? "").split(separator: " ", maxSplits: 1).map(String.init)
+            if let chat = topic.string, command.count == 2, ["/model", "/effort"].contains(command[0]) {
+                switchChoice(chat, model: command[0] == "/model" ? command[1] : nil, effort: command[0] == "/effort" ? command[1] : nil)
+                return
+            }
             if let chat = topic.string, ["/mute", "/unmute"].contains(frame["text"].string ?? "") {
                 // As the router: the chat's topic event, then a notice.
                 let muted = frame["text"] == "/mute"
@@ -567,6 +572,16 @@ extension MockSocket {
             case "info":
                 // As an agent's records read: model, context, session, and limits.
                 let topic = frame["args"]["topic"].string ?? ""
+                if let left = Self.unanswered[topic], left > 0 {
+                    Self.unanswered[topic] = left - 1
+                    return
+                }
+                if let left = Self.unbound[topic], left > 0 {
+                    Self.unbound[topic] = left - 1
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "That chat has no conversation"])
+                    return
+                }
                 let provider = Self.provider(topic), codex = provider == "codex"
                 let soon = (now + 8_040_000)
                 let choice = Self.agentChoices[topic] ?? (name: codex ? "GPT-5.5" : "Opus 5.5", effort: "xhigh")

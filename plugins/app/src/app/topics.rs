@@ -6,6 +6,7 @@ impl State {
     pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
         let (_, name) = parse_name(&topic.name);
         let state = self.topic_state(topic);
+        let place = self.placement(topic);
         // The router names a chat `PROJECT / TITLE` by its project's name.
         let project = topic
             .group
@@ -19,12 +20,9 @@ impl State {
             // The worker's flag, never the chat's name; without a Master,
             // the chat that was its is an ordinary chat.
             master: self.has_master && self.masters.contains(&topic.id),
-            manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
-            team_updates: self
-                .teams
-                .get(&topic.id)
-                .and_then(|place| place.team_updates),
-            managers: self.topic_managers(topic),
+            manager: place.manager,
+            team_updates: place.team_updates,
+            managers: place.managers,
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             // The owner's picture, else the one drawn for its conversation.
@@ -75,6 +73,10 @@ impl State {
                 .live_states
                 .get(&topic.id)
                 .and_then(|live| live.permission_mode.clone()),
+            choice_ms: self
+                .live_states
+                .get(&topic.id)
+                .and_then(|live| live.choice_ms),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             stale_build: self
                 .stale_builds
@@ -118,6 +120,8 @@ impl State {
         match &topic.start {
             Some(start) if start.phase == wire::StartPhase::Failed => TopicState::Exited,
             Some(_) => TopicState::Starting,
+            // Its Stop is confirmed, before a listing or the router's name says so.
+            None if self.stopped.contains_key(&topic.id) => TopicState::Exited,
             // Ready, and the router has not bound it yet: working on its
             // first message, or waiting for the owner's.
             // Its agent exited before the router bound it.
@@ -141,11 +145,103 @@ impl State {
         }
     }
 
+    /// A chat's place in a team as devices see it: what the listings and the
+    /// teams say now, and, while they cannot say (#915), what was last shown.
+    /// They cannot until the teams are read, nor for a manager [`Self::away`]
+    /// whose team the teams lack. A release from a team the teams still name
+    /// stands.
+    pub(super) fn placement(&self, topic: &TopicMeta) -> Placement {
+        let read = self.teams.get(&topic.id);
+        let mut place = Placement {
+            manager: read.is_some_and(|place| place.manager),
+            team_updates: read.and_then(|place| place.team_updates),
+            managers: self.listed_place(topic),
+        };
+        let Some(kept) = &topic.place else {
+            return place;
+        };
+        if kept.manager && !place.manager && (!self.teams_read || self.away(topic)) {
+            place.manager = true;
+            place.team_updates = kept.team_updates;
+        }
+        for id in &kept.managers {
+            let Some(manager) = self.persisted.topics.get(id) else {
+                continue;
+            };
+            if !manager.deleted
+                && !place.managers.contains(id)
+                && !self.teams.get(id).is_some_and(|place| place.manager)
+                && (!self.teams_read || self.away(manager))
+            {
+                place.managers.push(id.clone());
+            }
+        }
+        place
+    }
+
+    /// Whether a chat's host is out of reach: the listings lack it, and its
+    /// worker is another one not known to be linked. The listings alone lack
+    /// an agent long exited too.
+    fn away(&self, topic: &TopicMeta) -> bool {
+        let Some(worker) = &topic.worker else {
+            return false;
+        };
+        // A worker read to have joined no coordinator, or left it, has no
+        // other host. The coordinator's app never reads one.
+        if self.worker_read && self.worker_id.is_none() {
+            return false;
+        }
+        !self.topic_workers.contains_key(&topic.id)
+            && !self.locals.contains(&topic.id)
+            && self.own_id() != Some(worker.id.as_str())
+            && !self
+                .workers
+                .iter()
+                .any(|at| at.id == worker.id && at.state == wire::WorkerState::Linked)
+    }
+
+    /// A chat's managers' chats, as [`Self::placement`] gives them.
+    pub(super) fn topic_managers(&self, topic: &TopicMeta) -> Vec<String> {
+        self.placement(topic).managers
+    }
+
+    /// Every chat's [`Self::placement`], by chat.
+    pub(super) fn placements_shown(&self) -> HashMap<String, Placement> {
+        self.persisted
+            .topics
+            .values()
+            .filter(|topic| !topic.deleted)
+            .map(|topic| (topic.id.clone(), self.placement(topic)))
+            .collect()
+    }
+
+    /// Each chat keeps the place shown for it, saved once it changes. Nothing
+    /// is kept before the teams are read: what shows then may be incomplete.
+    fn remember_places(&mut self, shown: &HashMap<String, Placement>) {
+        if !self.teams_read {
+            return;
+        }
+        let mut changed = false;
+        for meta in self.persisted.topics.values_mut() {
+            let Some(place) = shown.get(&meta.id) else {
+                continue;
+            };
+            let place = (*place != Placement::default()).then(|| place.clone());
+            if meta.place != place {
+                meta.place = place;
+                changed = true;
+            }
+        }
+        if changed && let Err(error) = self.save() {
+            eprintln!("app: a chat's place in a team was not saved: {error:#}");
+        }
+    }
+
     /// A chat's managers' chats, oldest first: the core's teams, else, for a
     /// chat they do not place yet, its agent's listing, else, for a new
     /// agent's chat not bound yet, the manager whose team it joins. A new
     /// member shows under its manager from its first `topic` event.
-    pub(super) fn topic_managers(&self, topic: &TopicMeta) -> Vec<String> {
+    fn listed_place(&self, topic: &TopicMeta) -> Vec<String> {
         let shown = |manager: &String| self.persisted.topics.contains_key(manager);
         if let Some(place) = self.teams.get(&topic.id)
             && !place.managers.is_empty()
@@ -238,9 +334,10 @@ impl State {
             .then(|| vendetta_protocol::reference::place_hash(key, own))
     }
 
-    /// Whether a link's `hash` names the conversation `key`.
-    pub(crate) fn names(&self, key: &str, hash: &str) -> bool {
-        vendetta_protocol::reference::names_here(key, self.own_id(), hash)
+    /// Whether a link's `hash` names the conversation of `entry`, a listed
+    /// one or a chat as the router saved it.
+    pub(crate) fn names(&self, entry: &Value, hash: &str) -> bool {
+        vendetta_protocol::reference::names_entry(entry, self.own_id(), hash)
     }
 
     /// This endpoint's worker's id: on the coordinator's app, that of the
@@ -291,7 +388,11 @@ impl State {
     /// saved once it changes: read again when the chats or this endpoint's
     /// worker change.
     fn remember_fleet_keys(&mut self) {
-        let mut bound: Vec<(&String, &String)> = self.conversation_keys.iter().collect();
+        let mut bound: Vec<(&String, &String)> = self
+            .link_keys
+            .iter()
+            .flat_map(|(topic, keys)| keys.iter().map(move |key| (topic, key)))
+            .collect();
         bound.sort();
         let mut links: HashMap<String, Vec<String>> = HashMap::with_capacity(bound.len());
         for (topic, key) in bound {
@@ -380,8 +481,12 @@ impl State {
             .keys()
             .map(|topic| (topic.clone(), self.topic_fleet_key(topic)))
             .collect();
+        self.hold_list();
+        let places = self.placements_shown();
         self.worker_id = id;
         self.worker_read = true;
+        // Left the coordinator, no chat's host is out of reach.
+        self.places_moved(&places);
         self.remember_fleet_keys();
         let mut changed: Vec<String> = self
             .conversation_keys
@@ -399,6 +504,7 @@ impl State {
                 self.emit_topic(&meta);
             }
         }
+        self.release_list();
     }
 
     /// A project group as clients get it: a received shared project is its
@@ -608,6 +714,7 @@ impl State {
     }
 
     fn set_chats_held(&mut self, chats: Vec<BoundChat>) {
+        let places_before = self.placements_shown();
         self.chats.clear();
         let mut muted = HashSet::new();
         let mut kept = HashSet::new();
@@ -632,6 +739,7 @@ impl State {
         let mut shares = HashMap::new();
         let mut conversations = HashMap::new();
         let mut conversation_keys = HashMap::new();
+        let mut link_keys = HashMap::new();
         let mut masters = HashSet::new();
         let mut locals = HashSet::new();
         let mut listed_managers = HashMap::new();
@@ -642,10 +750,21 @@ impl State {
             }
             self.chats
                 .insert(chat.conversation_key.clone(), chat.topic.clone());
-            conversations.insert(
-                chat.topic.clone(),
-                vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
-            );
+            let keys: Vec<String> = vendetta_protocol::reference::link_keys(
+                &chat.conversation_key,
+                chat.early_keys.iter().map(String::as_str),
+                chat.process_key_spent,
+            )
+            .map(str::to_owned)
+            .collect();
+            // One links don't name says no hash, by which clients would open it.
+            if keys.contains(&chat.conversation_key) {
+                conversations.insert(
+                    chat.topic.clone(),
+                    vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
+                );
+            }
+            link_keys.insert(chat.topic.clone(), keys);
             conversation_keys.insert(chat.topic.clone(), chat.conversation_key.clone());
             if chat.muted {
                 muted.insert(chat.topic.clone());
@@ -750,13 +869,6 @@ impl State {
             self.put_away_changes += 1;
         }
         self.locals = locals;
-        changed.extend(
-            self.listed_managers
-                .keys()
-                .chain(listed_managers.keys())
-                .filter(|topic| self.listed_managers.get(*topic) != listed_managers.get(*topic))
-                .cloned(),
-        );
         self.listed_managers = listed_managers;
         changed.extend(
             self.deletes
@@ -908,6 +1020,7 @@ impl State {
                 .cloned(),
         );
         self.conversations = conversations;
+        self.link_keys = link_keys;
         if self.conversation_keys != conversation_keys {
             self.conversation_keys = conversation_keys;
             self.put_away_changes += 1;
@@ -918,6 +1031,15 @@ impl State {
         self.declared = declared;
         self.shared = shared;
         self.shares = shares;
+        // A manager's listing moves its members' places too.
+        let places = self.placements_shown();
+        changed.extend(
+            places
+                .iter()
+                .filter(|(topic, place)| places_before.get(*topic) != Some(*place))
+                .map(|(topic, _)| topic.clone()),
+        );
+        self.remember_places(&places);
         // A group's sharer or sandbox follows its chats.
         for group in self.wire_groups() {
             if !groups_before.contains(&group) {
@@ -1073,8 +1195,7 @@ impl State {
     }
 
     /// On a worker's own app with a coordinator, a chat whose agent runs on
-    /// another worker of the fleet: read-only here, since only the
-    /// coordinator reaches it (docs/app-protocol.md, "Workers").
+    /// another worker of the fleet.
     pub(crate) fn elsewhere(&self, topic: &str) -> bool {
         let Some(own) = self.worker_id.as_deref() else {
             return false;
@@ -1319,6 +1440,57 @@ impl State {
         self.release_list();
     }
 
+    /// Shows chat `id` exited at once, as a Stop's confirmed exit of
+    /// `process` reaches the listing and the router's name only later. Not one
+    /// whose conversation another process already runs.
+    pub(crate) fn mark_stopped(&mut self, id: &str, process: &str) {
+        let Some(topic) = self.persisted.topics.get(id).cloned() else {
+            return;
+        };
+        let resumed = self
+            .conversation_keys
+            .get(id)
+            .and_then(|key| self.processes.get(key))
+            .is_some_and(|listed| listed != process);
+        if topic.deleted || resumed {
+            return;
+        }
+        self.hold_list();
+        self.stopped.insert(id.to_owned(), process.to_owned());
+        self.emit_topic(&topic);
+        self.release_list();
+    }
+
+    /// Takes each listed conversation's process: a stopped chat another
+    /// process runs is stopped no more.
+    pub(crate) fn set_processes(&mut self, processes: HashMap<String, String>) {
+        self.processes = processes;
+        let resumed: Vec<String> = self
+            .stopped
+            .iter()
+            .filter(|(topic, process)| {
+                self.conversation_keys
+                    .get(*topic)
+                    .and_then(|key| self.processes.get(key))
+                    .is_some_and(|listed| listed != *process)
+            })
+            .map(|(topic, _)| topic.clone())
+            .collect();
+        if resumed.is_empty() {
+            return;
+        }
+        self.hold_list();
+        for id in resumed {
+            self.stopped.remove(&id);
+            if let Some(topic) = self.persisted.topics.get(&id).cloned()
+                && !topic.deleted
+            {
+                self.emit_topic(&topic);
+            }
+        }
+        self.release_list();
+    }
+
     fn set_live_states_held(&mut self, states: &HashMap<String, Live>) {
         let live: HashMap<String, Live> = self
             .conversation_keys
@@ -1334,9 +1506,14 @@ impl State {
         changed.sort();
         let shown = |hub: &Self, topic: &TopicMeta| {
             let topic = hub.wire_topic(topic);
-            (topic.state, topic.turn_started_ms)
+            (
+                topic.state,
+                topic.turn_started_ms,
+                topic.permission_mode,
+                topic.choice_ms,
+            )
         };
-        let before: Vec<Option<(TopicState, Option<i64>)>> = changed
+        let before: Vec<_> = changed
             .iter()
             .map(|id| {
                 self.persisted
@@ -1363,20 +1540,25 @@ impl State {
     }
 
     fn set_teams_held(&mut self, teams: HashMap<String, Placement>) {
-        let changed: Vec<String> = self
-            .teams
-            .keys()
-            .chain(teams.keys())
-            .filter(|topic| self.teams.get(*topic) != teams.get(*topic))
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let before = self.placements_shown();
         self.teams = teams;
+        self.teams_read = true;
+        self.places_moved(&before);
+    }
+
+    /// Saves each chat's place and tells devices of those that differ from
+    /// `before`.
+    pub(super) fn places_moved(&mut self, before: &HashMap<String, Placement>) {
+        let places = self.placements_shown();
+        let mut changed: Vec<&String> = places
+            .iter()
+            .filter(|(topic, place)| before.get(*topic) != Some(*place))
+            .map(|(topic, _)| topic)
+            .collect();
+        changed.sort();
+        self.remember_places(&places);
         for id in changed {
-            if let Some(topic) = self.persisted.topics.get(&id).cloned()
-                && !topic.deleted
-            {
+            if let Some(topic) = self.persisted.topics.get(id).cloned() {
                 self.emit_topic(&topic);
             }
         }
