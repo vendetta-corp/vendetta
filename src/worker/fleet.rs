@@ -10,6 +10,7 @@
 //! This worker checks its caller's rights before forwarding, as for its
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
+use super::cards::{clean, plain};
 use crate::control::methods::Control;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -28,7 +29,7 @@ use vendetta_protocol::project_file::{FileStatus, Listing};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
-use vendetta_protocol::secrets::Changed;
+use vendetta_protocol::secrets::{Changed, SilentWorker};
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
 
 /// What the coordinator's link needs of the control server.
@@ -107,6 +108,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             );
             return Ok(Some(listing));
         }
+        if name == "schedule_history" && vendetta_projects::projects::registry::coordinated() {
+            return past_runs(control, None, args).map(Some);
+        }
         // Another worker's conversation is unknown here, never gone, while
         // this host is of the fleet.
         let elsewhere = match reach(name) {
@@ -155,7 +159,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(Some(listing))
         }
         "list_projects" => projects(control, &link, args).map(Some),
-        "schedule_history" => past_runs(control, &link, args).map(Some),
+        "schedule_history" => past_runs(control, Some(&link), args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
@@ -1347,17 +1351,35 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     Ok(board)
 }
 
-/// Schedules' past runs, each kept by the worker that ran it, oldest first.
-fn past_runs(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+/// Schedules' past runs, each kept by the worker that ran it, oldest first, and
+/// the workers whose runs are missing.
+fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("schedule_history", args.clone())?;
     let hidden = match control.is_owner()? {
         true => Default::default(),
         false => vendetta_scheduler::private()?,
     };
-    for (_, _, result) in fleet(link, "schedule_history", args) {
+    let asked = match link {
+        Some(link) => asked(link, "schedule_history", args),
+        None => Asked {
+            answered: Vec::new(),
+            unanswered: unlinked(),
+        },
+    };
+    for (_, _, mut result) in asked.answered {
+        clean(&mut result);
         let mut runs = result["history"].as_array().cloned().unwrap_or_default();
         runs.retain(|run| !hidden.contains(text(run, "id")));
         extend(&mut listing, "history", runs);
+    }
+    let silent = asked.unanswered.into_iter().map(|worker| SilentWorker {
+        id: worker.id,
+        name: plain(&worker.name),
+        why: plain(&worker.why),
+    });
+    let silent: Vec<SilentWorker> = silent.collect();
+    if !silent.is_empty() {
+        listing["unanswered"] = serde_json::to_value(silent)?;
     }
     if let Some(runs) = listing["history"].as_array_mut() {
         runs.sort_by_key(|run| run["started_ms"].as_i64());

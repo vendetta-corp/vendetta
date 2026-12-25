@@ -9,6 +9,7 @@ use anyhow::Result;
 use chrono::{DateTime, Local};
 use serde_json::json;
 use std::path::PathBuf;
+use vendetta_protocol::{rpc::schedules::ScheduleRuns, secrets::SilentWorker};
 use vendetta_protocol_rt::{person_reads, table};
 use vendetta_schedule::History;
 
@@ -156,6 +157,7 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
         Cli::RunNow { id } => (Command::RunNow { id: id.take() }, true),
     };
     // Another worker's schedule runs there, and its past runs are kept there.
+    let mut silent: Vec<SilentWorker> = Vec::new();
     let asked = match &command_ {
         Command::RunNow { id } => {
             let answer = agents.ask_worker("run_schedule", json!({"id": id}))?;
@@ -164,10 +166,21 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
         Command::History { id } => {
             let args = id.as_ref().map_or(json!({}), |id| json!({"id": id}));
             let answer = agents.ask_worker("schedule_history", args)?;
-            answer.map(|answer| answer["history"].clone())
+            let answer: Option<ScheduleRuns> = answer.map(serde_json::from_value).transpose()?;
+            match answer {
+                Some(answer) => {
+                    silent = answer.unanswered;
+                    Some(serde_json::to_value(answer.history)?)
+                }
+                None => None,
+            }
         }
         _ => None,
     };
+    // Beside the runs, so what reads them as JSON still can.
+    for worker in &silent {
+        eprintln!("{}", silent_text(worker));
+    }
     if json {
         return match asked {
             Some(answer) => print_json(&answer),
@@ -191,7 +204,8 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
         };
         let events: Vec<History> = serde_json::from_value(events)?;
         if events.is_empty() {
-            println!("{}", no_runs(id.as_deref(), &status()?.schedules));
+            let schedules = status()?.schedules;
+            println!("{}", no_runs(id.as_deref(), &schedules, silent.is_empty()));
         } else {
             print!("{}", history_text(&events));
         }
@@ -273,13 +287,21 @@ fn last(outcome: &Outcome) -> String {
 }
 
 /// What `history` says with no run to show, of `id`'s when it names one.
-fn no_runs(id: Option<&str>, schedules: &[StatusRecord]) -> String {
+/// Why no run is listed; that there is none is known only when every worker
+/// answered, `whole`.
+fn no_runs(id: Option<&str>, schedules: &[StatusRecord], whole: bool) -> String {
     match id {
         Some(id) if !schedules.iter().any(|entry| entry.record.schedule.id == id) => {
             format!("There is no schedule {id}; `vendetta schedule list` shows them.")
         }
+        _ if !whole => "No runs are listed.".into(),
         _ => "No runs yet.".into(),
     }
+}
+
+fn silent_text(worker: &SilentWorker) -> String {
+    let SilentWorker { name, why, .. } = worker;
+    format!("{name} did not answer; the runs it keeps are missing. {why}")
 }
 
 fn history_text(events: &[History]) -> String {
@@ -366,9 +388,22 @@ mod tests {
         }))
         .unwrap();
         let schedules = [entry];
-        assert_eq!(no_runs(None, &schedules), "No runs yet.");
-        assert_eq!(no_runs(Some("review"), &schedules), "No runs yet.");
-        assert!(no_runs(Some("reviwe"), &schedules).starts_with("There is no schedule reviwe;"));
+        assert_eq!(no_runs(None, &schedules, true), "No runs yet.");
+        assert_eq!(no_runs(Some("review"), &schedules, true), "No runs yet.");
+        assert!(
+            no_runs(Some("reviwe"), &schedules, true).starts_with("There is no schedule reviwe;")
+        );
+        // A worker that did not answer may keep some.
+        assert_eq!(no_runs(None, &schedules, false), "No runs are listed.");
+        let silent = SilentWorker {
+            id: "w2".into(),
+            name: "mini".into(),
+            why: "Not linked to the coordinator now".into(),
+        };
+        assert_eq!(
+            silent_text(&silent),
+            "mini did not answer; the runs it keeps are missing. Not linked to the coordinator now"
+        );
         let text = list_text(&schedules);
         assert!(text.starts_with("ID      STATE  RUNS"), "{text}");
         assert!(

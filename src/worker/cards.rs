@@ -134,7 +134,7 @@ fn theirs(id: &str, name: &str, mut result: Value) -> impl Iterator<Item = Secre
 
 /// `text` as another worker wrote it, on one line, without what a terminal obeys
 /// or a reader cannot see.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     text.chars()
         .filter(|c| !vendetta_kit::secret_card::hidden(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -142,7 +142,7 @@ fn plain(text: &str) -> String {
 }
 
 /// Every text in `value` made [`plain`].
-fn clean(value: &mut Value) {
+pub(super) fn clean(value: &mut Value) {
     match value {
         Value::String(text) => *text = plain(text),
         Value::Array(items) => items.iter_mut().for_each(clean),
