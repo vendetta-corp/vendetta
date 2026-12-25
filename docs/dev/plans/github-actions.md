@@ -21,7 +21,7 @@ stopping it work as now.
 A run is a worker, and so a place of its own, named `KIND-NAME` after the plugin's kind:
 `github-login`. Another provider's would be `gitlab-login`, with nothing else to change.
 
-- `--place github` makes a new run, named after its agent.
+- `--place github` makes a new run, named after the agent's `--name`, else the project.
 - `--place github-login` is the run of that name, made if there is none. More agents started with it
   share the run, and an agent on it starts its own there.
 
@@ -29,7 +29,7 @@ One run per feature can hold a manager and its team, each member in its own work
 
 In the place picker of web, iOS and the chooser (`crates/kit/src/launch.rs` words it for all three):
 
-- **New GitHub run**, with a field for its name, empty for the agent's. Greyed with the reason when it
+- **New GitHub run**, with a field for its name, empty for the project's. Greyed with the reason when it
   can't start, such as no workflow on the default branch.
 - Each run going, by its name, as any worker.
 

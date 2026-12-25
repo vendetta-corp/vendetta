@@ -572,10 +572,11 @@ pub struct CreateArgs {
     /// Where it runs: `host` (this worker), a project sandbox, or, with a
     /// coordinator, another worker or one of its sandboxes (WORKER,
     /// WORKER/SANDBOX), or a run a provisioner plugin adds: KIND makes a new
-    /// one named after --name, KIND-NAME is the one of that name, made if
-    /// there is none. `vendetta agent options` lists them (default: the
-    /// project's default place). On another worker, --cwd is that worker's
-    /// folder, and a manager's agent joins its team, muted, as here.
+    /// one named after --name, else the project; KIND-NAME is the one of that
+    /// name, made if there is none. `vendetta agent options` lists them
+    /// (default: the project's default place). On another worker, --cwd is
+    /// that worker's folder, and a manager's agent joins its team, muted, as
+    /// here.
     #[arg(long)]
     pub place: Option<String>,
     /// The terminal, such as tmux or kitty (default: [launch] terminal).
