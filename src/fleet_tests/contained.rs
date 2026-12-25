@@ -145,6 +145,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "coordinator_invite_for",
             json!({"name": "deeper", "provisioned_by": lab.id}),
         ),
+        ("coordinator_cancel_invite", json!({"name": "lab"})),
         ("coordinator_provisioned", json!({})),
         ("coordinator_remove_provisioned", json!({"id": lab.id})),
         // What the fleet shares.
