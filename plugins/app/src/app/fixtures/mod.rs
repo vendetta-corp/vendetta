@@ -137,6 +137,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             queues: Vec::new(),
             progress: Vec::new(),
             older: Vec::new(),
+            waiting: Vec::new(),
             workers: Vec::new(),
             self_worker: None,
             list,
@@ -274,6 +275,70 @@ fn receipts() -> Value {
                     {"id": "302", "from": "owner", "text": "and this", "history": false, "delivery": "accepted", "receipt": "dropped"},
                     {"id": "303", "from": "owner", "text": "untracked", "history": false, "delivery": "accepted"},
                     {"id": "304", "from": "owner", "text": "forgotten", "history": false, "delivery": "accepted"},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
+        },
+    })
+}
+
+/// The plugin restarted while messages waited: the router still follows one,
+/// which its snapshot lists by ID, learns of another later, and forgot two.
+fn receipts_restart() -> Value {
+    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
+    let owner = |id: &str, text: &str| {
+        let mut message = message(id, Some("t1"), Sender::Owner, text);
+        message.outcome = Some(wire::Outcome::Accepted);
+        message.receipt = Some(wire::Receipt::Waiting);
+        message.cancellable = true;
+        message
+    };
+    let waiting = |id: &str| wire::MessageReceipt {
+        topic: Some("t1".into()),
+        id: id.into(),
+        receipt: Some(wire::Receipt::Waiting),
+        cancellable: true,
+    };
+    let mut restarted = snapshot("b", 1, vec![chat.clone()], Vec::new());
+    restarted["waiting"] = json!([waiting("401")]);
+    let frames = vec![
+        snapshot(
+            "a",
+            5,
+            vec![chat],
+            vec![
+                owner("401", "still held"),
+                owner("402", "heard of later"),
+                owner("403", "forgotten"),
+                owner("404", "read since"),
+            ],
+        ),
+        restarted,
+        event(2, wire::frame("receipt", &waiting("402"))),
+        event(
+            3,
+            wire::frame(
+                "receipt",
+                &wire::MessageReceipt {
+                    receipt: Some(wire::Receipt::Read),
+                    cancellable: false,
+                    ..waiting("404")
+                },
+            ),
+        ),
+    ];
+    json!({
+        "description": "Waiting owner prompts over a restart, which forgets the messages: one the snapshot still lists by ID (`waiting`), one a `receipt` event brings back, one nobody knows, which waits no longer and is not read, and one read since.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "401", "from": "owner", "text": "still held", "history": false, "delivery": "accepted", "receipt": "waiting"},
+                    {"id": "402", "from": "owner", "text": "heard of later", "history": false, "delivery": "accepted", "receipt": "waiting"},
+                    {"id": "403", "from": "owner", "text": "forgotten", "history": false, "delivery": "accepted"},
+                    {"id": "404", "from": "owner", "text": "read since", "history": false, "delivery": "accepted", "receipt": "read"},
                 ],
             },
             "queues": {},
@@ -578,6 +643,7 @@ fn client_fixtures_are_current() {
         ("media-subtitles", media::media_subtitles()),
         ("catch-up", catch_up()),
         ("receipts", receipts()),
+        ("receipts-restart", receipts_restart()),
         ("progress", cards::progress()),
         ("progress-catch-up", cards::progress_catch_up()),
         ("progress-plan", progress_plan::progress_plan()),

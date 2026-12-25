@@ -29,7 +29,7 @@ wire_types! {
     SecretDecision, SecretCard, Progress, ProgressSummary, ProgressPhase, ProgressItem,
     ProgressChangeKind, ProgressChange, ProgressUpdate, AgentProgress, ProgressItemRef,
     ProgressItemTarget, Message, Note, NotePerson, Spoken, ProgressDelta, TopicHistory,
-    RetryHistory, GetMessage, MessageCopy, Origin, OriginVia, OriginViaKind, OriginKind, Ref,
+    RetryHistory, GetMessage, MessageReceipt, MessageCopy, Origin, OriginVia, OriginViaKind, OriginKind, Ref,
     Timer, TimerState, AlertSound, Group, PeerState, SharedFrom, ShareTo,
     LoginSource, LoginProvider, AgentLogin, LaunchLogin, PlacementVerdict, DeniedLogin,
     SandboxState, Declared, ProjectFile, PendingItem, FileSchedule, ProjectFileState,

@@ -152,8 +152,18 @@ impl Chat {
         self.changes.list = true;
         self.state.pinned = Pinned::read(frame.get("pinned"));
         self.changes.pinned = true;
+        // The snapshot's own messages say so themselves.
+        let mut waiting = each::<wire::MessageReceipt>(frame.get("waiting"));
+        let brought = messages.iter().filter(|m| waits(m));
+        waiting.extend(brought.map(|m| wire::MessageReceipt {
+            topic: m.topic.clone(),
+            id: m.id.clone(),
+            receipt: m.receipt,
+            cancellable: m.cancellable,
+        }));
         // Read whole, revisions included.
         self.upsert_all(messages);
+        self.settle_waiting(&waiting);
         let gaps: Vec<(String, u64)> = self
             .state
             .gaps
@@ -163,6 +173,33 @@ impl Chat {
         gaps.into_iter()
             .flat_map(|(k, boundary)| self.fill_gap(&k, boundary))
             .collect()
+    }
+
+    /// Shows as waiting the messages the snapshot lists (`waiting`), and no
+    /// others: what this server doesn't follow it would never settle, and it
+    /// stays in its chat without a word on its delivery.
+    fn settle_waiting(&mut self, listed: &[wire::MessageReceipt]) {
+        let still: HashMap<(&str, &str), bool> = listed
+            .iter()
+            .map(|w| {
+                (
+                    (w.topic.as_deref().unwrap_or(ROOT), w.id.as_str()),
+                    w.cancellable,
+                )
+            })
+            .collect();
+        for (k, list) in &mut self.state.messages {
+            for m in list.iter_mut().filter(|m| m.from == Sender::Owner) {
+                let waits = still.get(&(k.as_str(), m.id.as_str())).copied();
+                if settle(m, waits) {
+                    let change = self.changes.messages.entry(k.clone()).or_default();
+                    change.updated.insert(m.id.clone());
+                }
+            }
+        }
+        for m in self.state.unclaimed.values_mut().flatten() {
+            settle(m, None);
+        }
     }
 
     /// The oldest message of chat `k` read so far after `boundary`, to ask before.
@@ -435,6 +472,14 @@ impl Chat {
                     return vec![Effect::Alerted { topic, id }];
                 }
             }
+            "receipt" => {
+                if let Ok(told) = wire::MessageReceipt::deserialize(frame) {
+                    self.update(told.topic.as_deref(), &told.id, |m| {
+                        m.receipt = told.receipt;
+                        m.cancellable = told.cancellable;
+                    });
+                }
+            }
             "buttons_cleared" => {
                 // How it can still be answered, or why not, when it says.
                 let answerable: Option<wire::Answerable> = frame
@@ -445,6 +490,8 @@ impl Chat {
                 if let Some(id) = id(frame, "id") {
                     self.update(text(frame, "topic").as_deref(), &id, |m| {
                         m.buttons.clear();
+                        // Nobody follows an owner's message that waited: it waits no longer.
+                        settle(m, None);
                         if let Some(question) = m.question.as_mut() {
                             question.resolved = true;
                             if answerable.is_some() {
@@ -581,4 +628,26 @@ impl Chat {
             }
         }
     }
+}
+
+/// The owner's message waits for its agent.
+fn waits(message: &Message) -> bool {
+    message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting)
+}
+
+/// Sets whether an owner's message waits, and with Cancel (`waits`): one that
+/// doesn't loses a waiting receipt alone. True when that changed it.
+fn settle(message: &mut Message, waits: Option<bool>) -> bool {
+    let waiting = Some(wire::Receipt::Waiting);
+    let receipt = match waits {
+        Some(_) => waiting,
+        None if message.receipt == waiting => None,
+        None => message.receipt,
+    };
+    let next = (receipt, waits.unwrap_or(false));
+    if (message.receipt, message.cancellable) == next {
+        return false;
+    }
+    (message.receipt, message.cancellable) = next;
+    true
 }

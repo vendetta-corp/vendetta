@@ -763,6 +763,21 @@ export interface GetMessage {
 }
 
 /**
+ * What became of an owner's message, by its ID alone, as the server may no
+ * longer hold the message: the `receipt` event, and each entry of a
+ * snapshot's `waiting`.
+ */
+export interface MessageReceipt {
+	/** Absent for the root chat. */
+	topic?: string;
+	id: string;
+	/** Absent when nobody knows any more. */
+	receipt?: Receipt;
+	/** As the message's own. */
+	cancellable?: boolean;
+}
+
+/**
  * The reply to `get_message`, to that connection alone and without `seq`:
  * the message as it is now, absent when the server no longer holds it.
  */
@@ -1711,6 +1726,12 @@ export interface Snapshot {
 	 * request reads them.
 	 */
 	older?: string[];
+	/**
+	 * Every owner message that waits for its agent, also one past the
+	 * snapshot's messages or from before a restart. One a client holds as
+	 * waiting that is not here waits no longer.
+	 */
+	waiting?: MessageReceipt[];
 	/**
 	 * Every worker of this server's coordinator, which a client connects to
 	 * directly, with the same token, while the coordinator does not answer.

@@ -104,6 +104,55 @@ fn send_now_is_pressed_only_on_the_owners_waiting_message() {
     );
 }
 
+/// A chat keeps so many messages: one pushed out while it waits is followed on by
+/// its ID, so Cancel still reaches the router and its end still reaches a device.
+#[test]
+fn a_waiting_message_past_what_a_chat_keeps_is_followed_by_its_id() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let mut mine = wire::Message::new(
+        "7".into(),
+        topic.clone(),
+        Sender::Owner,
+        1,
+        Kind::Text,
+        "also check the logs".into(),
+    );
+    mine.receipt = Some(wire::Receipt::Waiting);
+    hub.lock().push_message(mine);
+    let listed = |hub: &Hub| hub.lock().snapshot_json()["waiting"].clone();
+    let waiting = |cancellable: bool| {
+        let mut entry = json!({"topic": topic, "id": "7", "receipt": "waiting"});
+        if cancellable {
+            entry["cancellable"] = json!(true);
+        }
+        json!([entry])
+    };
+    assert_eq!(listed(&hub), waiting(false));
+    for _ in 0..MAX_TOPIC_MESSAGES {
+        app.send_tracked(&destination, &rendered(json!({"text":"working"})))
+            .unwrap();
+    }
+    assert!(hub.lock().message(&topic, "7").is_none(), "pushed out");
+    assert_eq!(listed(&hub), waiting(false));
+    let press = |data: &str| hub.press(1, topic.clone(), "7", data, None, None);
+    assert!(press(crate::CANCEL_WAITING).is_err(), "not offered yet");
+    assert!(app.input_cancellable(&destination, "7").unwrap());
+    assert_eq!(listed(&hub), waiting(true));
+    press(crate::CANCEL_WAITING).unwrap();
+    let update = hub.lock().incoming.pop_front().unwrap();
+    assert_eq!(update.callback.unwrap().message_id, "7");
+    app.input_delivery(&destination, "7", Some(wire::Receipt::Cancelled))
+        .unwrap();
+    assert!(listed(&hub).is_null());
+    let told: Value = serde_json::from_str(&hub.lock().recorded().last().unwrap().1).unwrap();
+    assert_eq!(
+        (&told["type"], &told["id"], &told["receipt"]),
+        (&json!("receipt"), &json!("7"), &json!("cancelled"))
+    );
+}
+
 #[test]
 fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     let (_directory, hub, mut app) = hub();

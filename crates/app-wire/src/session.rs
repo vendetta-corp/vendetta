@@ -28,6 +28,11 @@ pub struct Snapshot {
     /// request reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
+    /// Every owner message that waits for its agent, also one past the
+    /// snapshot's messages or from before a restart. One a client holds as
+    /// waiting that is not here waits no longer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<MessageReceipt>,
     /// Every worker of this server's coordinator, which a client connects to
     /// directly, with the same token, while the coordinator does not answer.
     /// Empty from a worker with no coordinator.

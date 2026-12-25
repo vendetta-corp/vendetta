@@ -1,0 +1,248 @@
+{
+  "description": "Waiting owner prompts over a restart, which forgets the messages: one the snapshot still lists by ID (`waiting`), one a `receipt` event brings back, one nobody knows, which waits no longer and is not read, and one read since.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "401",
+          "receipt": "waiting",
+          "text": "still held"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "402",
+          "receipt": "waiting",
+          "text": "heard of later"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "403",
+          "text": "forgotten"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "404",
+          "receipt": "read",
+          "text": "read since"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "running",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "vendetta"
+        }
+      ],
+      "harnesses": [],
+      "list": {
+        "sections": [
+          {
+            "id": "g1",
+            "rows": [
+              {
+                "band": "live",
+                "depth": 0,
+                "topic": "t1"
+              }
+            ],
+            "title": "vendetta"
+          }
+        ]
+      },
+      "messages": [
+        {
+          "cancellable": true,
+          "format": "plain",
+          "from": "owner",
+          "id": "401",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "fdf8c1b2e5d80c0b"
+          ],
+          "text": "still held",
+          "topic": "t1",
+          "ts": 1700000000401
+        },
+        {
+          "cancellable": true,
+          "format": "plain",
+          "from": "owner",
+          "id": "402",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "e184ef9830429713"
+          ],
+          "text": "heard of later",
+          "topic": "t1",
+          "ts": 1700000000402
+        },
+        {
+          "cancellable": true,
+          "format": "plain",
+          "from": "owner",
+          "id": "403",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "79f5c66a38e555a3"
+          ],
+          "text": "forgotten",
+          "topic": "t1",
+          "ts": 1700000000403
+        },
+        {
+          "cancellable": true,
+          "format": "plain",
+          "from": "owner",
+          "id": "404",
+          "kind": "text",
+          "outcome": "accepted",
+          "receipt": "waiting",
+          "same": [
+            "0cd03b52ffd8ed4f"
+          ],
+          "text": "read since",
+          "topic": "t1",
+          "ts": 1700000000404
+        }
+      ],
+      "queues": [],
+      "root_read": "0",
+      "seq": 5,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "reload_pending": false,
+          "state": "running",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "device": "d1",
+      "epoch": "b",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "vendetta"
+        }
+      ],
+      "harnesses": [],
+      "list": {
+        "sections": [
+          {
+            "id": "g1",
+            "rows": [
+              {
+                "band": "live",
+                "depth": 0,
+                "topic": "t1"
+              }
+            ],
+            "title": "vendetta"
+          }
+        ]
+      },
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "reload_pending": false,
+          "state": "running",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot",
+      "waiting": [
+        {
+          "cancellable": true,
+          "id": "401",
+          "receipt": "waiting",
+          "topic": "t1"
+        }
+      ]
+    },
+    {
+      "cancellable": true,
+      "id": "402",
+      "receipt": "waiting",
+      "seq": 2,
+      "topic": "t1",
+      "type": "receipt"
+    },
+    {
+      "id": "404",
+      "receipt": "read",
+      "seq": 3,
+      "topic": "t1",
+      "type": "receipt"
+    }
+  ]
+}
