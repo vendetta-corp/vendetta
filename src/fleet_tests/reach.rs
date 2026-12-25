@@ -286,8 +286,15 @@ fn every_call_that_names_a_worker_runs_on_it() {
         || a.try_owner("jobs", json!({"at": "other"})).ok(),
     );
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    let wrapped = vendetta_protocol::worker_key(&other.id, &remote.conversation).unwrap();
     for method in at_a_worker() {
-        let args = json!({"at": "other", "name": "box"});
+        let mut args = json!({"at": "other", "name": "box"});
+        let mut told = json!({"name": "box"});
+        // It names an agent too, as this worker lists it and as its own does.
+        if method == "adopt_declared" {
+            args["agent"] = json!(wrapped);
+            told["agent"] = json!(remote.conversation);
+        }
         let before = remote.heard.lock().unwrap().len();
         let refused =
             a.0.as_agent(&caller, method, args.clone())
@@ -304,11 +311,14 @@ fn every_call_that_names_a_worker_runs_on_it() {
         a.owner(method, args);
         // Once, and as its own: no worker is named to it.
         assert_eq!(remote.heard.lock().unwrap().len(), before + 1, "{method}");
-        assert_eq!(
-            remote.last().unwrap(),
-            (method.to_owned(), json!({"name": "box"}))
-        );
+        assert_eq!(remote.last().unwrap(), (method.to_owned(), told));
     }
+    let own = json!({"at": "other", "name": "box", "agent": caller.key()});
+    let refused_own = format!("{:#}", a.try_owner("adopt_declared", own).unwrap_err());
+    assert!(
+        refused_own.contains("binds only an agent it runs"),
+        "{refused_own}"
+    );
     let refused = |args: Value| format!("{:#}", a.try_owner("sandbox_start", args).unwrap_err());
     let both = refused(json!({"at": "other", "person": "ana", "name": "box"}));
     assert!(both.contains("takes a person or a worker"), "{both}");

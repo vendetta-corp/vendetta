@@ -4,10 +4,7 @@
 
 use super::*;
 use vendetta_protocol::rpc::{
-    hosts::{
-        HostCreate, HostDestroy, HostList, HostOptions, HostStart, HostStop, HostUpdate,
-        SandboxRuntimes,
-    },
+    hosts::{HostDestroy, HostList, HostOptions, HostStart, HostStop, HostUpdate, SandboxRuntimes},
     people::JobStarted,
 };
 

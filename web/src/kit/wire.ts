@@ -263,6 +263,8 @@ export interface SecretRequester {
 	project?: string;
 	/** The container sandbox the agent runs in. */
 	sandbox?: string;
+	/** The worker the agent runs on, another than the one that shows this card. */
+	worker?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
 }
@@ -941,6 +943,11 @@ export interface PendingItem {
 /** A project's `vendetta.toml`, as `project_files` lists it. */
 export interface ProjectFile {
 	folder: string;
+	/**
+	 * The other worker that runs it, whose folder that is: `trust_project`,
+	 * `approve_project_item`, and `start_declared` take it back as `at`.
+	 */
+	worker?: string;
 	project: string;
 	/**
 	 * The file's content hash, which `trust_project` and

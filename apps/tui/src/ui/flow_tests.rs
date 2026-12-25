@@ -710,6 +710,29 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
         vec![json!({"folder": folder, "id": "backend"})]
     );
     assert_eq!(app.notice, "Starting it on the worker's next pass.");
+    // Another worker's file is that worker's to trust and start.
+    let theirs = |state: &str, agents: [&str; 3]| {
+        let mut files = listing(&folder, state, agents);
+        files["files"][0]["worker"] = json!("mac");
+        crate::project_file_ui::parse(files).unwrap()
+    };
+    app.teams.files = theirs("trusted", ["running", "paused", "failed"]);
+    app.rebuild();
+    app.selected = row_of(&app, "Backend");
+    assert!(app.start_declared(flow.terminals.socket()));
+    assert_eq!(
+        flow.worker.calls_of("start_declared")[1],
+        json!({"folder": folder, "at": "mac", "id": "backend"})
+    );
+    app.teams.files = theirs("untrusted", ["untrusted"; 3]);
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    flow.key(&mut app, KeyCode::Char('A'));
+    flow.key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        flow.worker.calls_of("trust_project")[1],
+        json!({"folder": folder, "at": "mac", "trusted": true, "hash": "h1"})
+    );
     // A refusal is the worker's sentence.
     flow.worker
         .answer("trust_project", |_| Err("the file changed since".into()));
