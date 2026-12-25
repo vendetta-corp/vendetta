@@ -274,7 +274,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let Some(provider) = vendetta_base::harnesses::id_of(&provider)
         .filter(|p| vendetta_agents::agents::harness::capabilities(p).launchable)
     else {
-        bail!("Unsupported provider");
+        return Err(vendetta_agents::agents::harnesses::unsupported(&provider));
     };
     ensure!(
         args.session_profile
