@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -229,6 +230,67 @@ def tells_how_an_agent_ended_that_no_look_saw(job):
     assert process.returncode == 0 and "The agent is done." in output, output
 
 
+def tells_how_an_agent_ended_whose_output_waits(job):
+    """Its pane's pipe is not read, so the pane is never dead; tmux has its status all the same."""
+    job.step("install")
+    process = job.start("agents")
+    try:
+        until("it joined", lambda: "vendetta agent list" in job.log())
+        pane = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:",
+                        "read code; head -c 1000000 /dev/zero | tr '\\0' x; exit $code")
+        job.tmux("pipe-pane", "-O", "-t", pane, "exec sleep 40")
+        job.tmux("send-keys", "-t", pane, "0", "Enter")
+        until("it ended", lambda: job.tmux("display-message", "-p", "-t", pane, "#{pane_dead}:#{pane_dead_status}") == "0:0")
+        job.launched(pane)
+        output, _ = process.communicate(timeout=20)
+    finally:
+        process.kill()
+    assert process.returncode == 0 and "The agent is done." in output, output
+
+
+def has_tmux_look_for_an_end_it_missed(job):
+    """A tmux that knows of the end only once its server got another SIGCHLD, as 3.4 with libutempter."""
+    server = subprocess.Popen([sys.executable, "-c", "import pathlib, signal, sys, time; "
+                               "signal.signal(signal.SIGCHLD, lambda *_: pathlib.Path(sys.argv[1]).touch()); "
+                               "print(flush=True); time.sleep(60)", str(job.root / "looked")],
+                              stdout=subprocess.PIPE)
+    server.stdout.readline()
+    job.program("bin/tmux", f"""#!/bin/sh
+case "$*" in
+    *pane_dead_status*) [ -e "$STAND/looked" ] || {{ echo 1::; exit; }} ;;
+    *'#{{pid}}'*) echo {server.pid}; exit ;;
+esac
+exec {shutil.which("tmux")} "$@"
+""")
+    try:
+        tells_how_an_agent_ended_that_no_look_saw(job)
+    finally:
+        server.kill()
+        server.wait()
+
+
+def says_what_tmux_knows_of_an_end_it_cannot_tell(job):
+    job.step("install")
+    job.program("bin/tmux", f"""#!/bin/sh
+case "$*" in *pane_dead_status*) echo 1::; exit ;; esac
+exec {shutil.which("tmux")} "$@"
+""")
+    process = job.start("agents")
+    try:
+        until("it joined", lambda: "vendetta agent list" in job.log())
+        pane = job.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "shop:", "sleep 40")
+        job.launched(pane)
+        job.agents([{"process_key": "a", "pane": pane}])
+        until("the first is known", lambda: not job.tmux("show-hooks", "-g", "after-new-window").count("remain"))
+        looks = job.log().count("vendetta agent list")
+        until("it was seen", lambda: job.log().count("vendetta agent list") > looks + 2)
+        job.agents([])
+        output, _ = process.communicate(timeout=20)
+    finally:
+        process.kill()
+    assert process.returncode == 1 and "how is not known (tmux: dead 1, status ?, signal ?)" in output, output
+
+
 def ends_when_no_agent_comes(job):
     job.step("install")
     job.agents([FLEETS])
@@ -248,6 +310,8 @@ def ends_when_it_cannot_join(job):
 CHECKS = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
           one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
           one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
+          tells_how_an_agent_ended_whose_output_waits, has_tmux_look_for_an_end_it_missed,
+          says_what_tmux_knows_of_an_end_it_cannot_tell,
           ends_when_no_agent_comes, ends_when_it_cannot_join]
 
 
