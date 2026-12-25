@@ -8,6 +8,7 @@ use crate::status::HookRecord;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -236,6 +237,11 @@ pub struct NativeRecord {
     /// reports ([`NativeRecord::handing_over`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// The first session any helper of this root served: another than the
+    /// record's says the root had more than one conversation, which the one
+    /// record it keeps does not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub first_session: String,
 }
 
 /// How long a replaced helper's last state stands from its last write: as
@@ -303,6 +309,21 @@ pub fn earlier_records(
             let gone = vendetta_protocol_rt::process::process_start(helper) != helper_start;
             Some((path, gone))
         })
+        .collect()
+}
+
+/// The sessions the native records of harness `id`'s root are of: the first
+/// it had, and each record's.
+pub fn sessions_of(dir: &Path, id: &str, root: u32, start: &str) -> BTreeSet<String> {
+    earlier_records(dir, id, root, start, Path::new(""))
+        .iter()
+        .filter_map(|(path, _)| NativeRecord::read(path))
+        .filter(|record| {
+            let hook = &record.hook;
+            hook.provider == id && hook.pid == root && hook.process_start == start
+        })
+        .flat_map(|record| [record.first_session, record.hook.session_id])
+        .filter(|session| !session.is_empty())
         .collect()
 }
 
@@ -649,6 +670,7 @@ mod tests {
             .unwrap(),
             known: None,
             replaced,
+            first_session: String::new(),
         };
         let limit = HANDOVER.as_millis() as i64;
         assert!(record("idle", true, 1_000).handing_over(1_000 + limit));

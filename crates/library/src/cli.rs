@@ -5,9 +5,9 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use std::time::Duration;
 use vendetta_protocol::rpc::library::{
-    Confirmed, ImportedSkill, McpAdd, McpImport, McpList, McpLoginBegin, McpLoginFinish, McpRemove,
-    McpRow, ReviewedSkill, SkillImport, SkillInstall, SkillList, SkillRemove, SkillReview,
-    SkillReviewed, SkillRow, SkillUpdate,
+    Confirmed, ImportedSkill, McpAdd, McpImport, McpList, McpListing, McpLoginBegin,
+    McpLoginFinish, McpRemove, McpRow, McpState, ReviewedSkill, SkillImport, SkillInstall,
+    SkillList, SkillRemove, SkillReview, SkillReviewed, SkillRow, SkillUpdate,
 };
 use vendetta_protocol_rt::Client;
 
@@ -494,7 +494,7 @@ fn import_servers(names: Vec<String>, yes: bool) -> Result<()> {
         println!(
             "{}  {}  (in {})",
             server.name,
-            server.url,
+            crate::mcp::shown_url(&server.url),
             server.who.join(", ")
         );
         for (header, value) in &server.headers {
@@ -755,7 +755,7 @@ pub enum McpCommand {
         #[arg(long)]
         yes: bool,
     },
-    /// The library's servers.
+    /// The library's servers: each one's URL, state and who gets it.
     List {
         /// Print JSON.
         #[arg(long)]
@@ -766,6 +766,75 @@ pub enum McpCommand {
 fn mcp_line(server: &McpRow) -> String {
     let login = if server.oauth { "  signed in" } else { "" };
     format!("{:<24} {}{login}", server.name, server.url)
+}
+
+/// A server's state, and what the owner does about it.
+fn state_text(server: &McpRow) -> String {
+    let name = &server.name;
+    match server.state {
+        McpState::Ok => "ok".to_owned(),
+        McpState::NeedsSignIn => format!("needs sign-in: `vendetta mcp login {name}`"),
+        McpState::Refused => refused_text(server),
+        McpState::NeedsConfirm => "waits for you: `vendetta secret confirm`".to_owned(),
+        McpState::Failed => "couldn't start: the tools plugin's log says why".to_owned(),
+        McpState::Unknown => "state unknown".to_owned(),
+    }
+}
+
+/// What to do about each secret the server was sent, any of which it may have refused.
+fn refused_text(server: &McpRow) -> String {
+    let mut sent = Vec::new();
+    if server
+        .headers
+        .values()
+        .any(|value| !crate::mcp::references_in(value).is_empty())
+    {
+        sent.push("the secret its header names");
+    }
+    if crate::mcp::url_keyed(&server.url) {
+        sent.push("the key in its URL");
+    }
+    let login = format!("`vendetta mcp login {}`", server.name);
+    if sent.is_empty() {
+        return format!("token refused: {login}");
+    }
+    let check = format!("token refused: check {}", sent.join(" and "));
+    // A header of the owner's own `Authorization` is sent instead of the sign-in.
+    let own = server
+        .headers
+        .keys()
+        .any(|header| header.eq_ignore_ascii_case("authorization"));
+    if own {
+        check
+    } else {
+        format!("{check}, or {login}")
+    }
+}
+
+/// `mcp list`: a line per server, then why states are unknown when some are.
+fn listing_lines(listing: &McpListing) -> Vec<String> {
+    let mut lines: Vec<String> = listing
+        .servers
+        .iter()
+        .map(|server| {
+            format!(
+                "{}  {}  {}",
+                mcp_line(server),
+                state_text(server),
+                gets_text(&server.gets)
+            )
+        })
+        .collect();
+    if let Some(why) = &listing.unavailable {
+        lines.push(format!("No server's state is known. {why}"));
+    } else if listing
+        .servers
+        .iter()
+        .any(|server| server.state == McpState::Unknown)
+    {
+        lines.push("A server's state is known once an agent's session has used it.".to_owned());
+    }
+    lines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1010,8 +1079,8 @@ pub fn run_mcp(command: McpCommand) -> Result<()> {
             } else if listing.servers.is_empty() {
                 println!("No MCP servers: `vendetta mcp add NAME URL`");
             } else {
-                for server in &listing.servers {
-                    println!("{}  {}", mcp_line(server), gets_text(&server.gets));
+                for line in listing_lines(&listing) {
+                    println!("{line}");
                 }
             }
         }
@@ -1069,6 +1138,77 @@ fn query_value(url: &str, key: &str) -> Option<String> {
 /// other scheme reaches `xdg-open`.
 fn opens(url: &str) -> bool {
     url.starts_with("https://") && url.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    fn row(state: McpState) -> McpRow {
+        McpRow {
+            name: "shop".into(),
+            url: "https://mcp.example.com/mcp".into(),
+            oauth: true,
+            state,
+            ..McpRow::default()
+        }
+    }
+
+    #[test]
+    fn a_line_says_the_state_and_what_to_do() {
+        for (state, says) in [
+            (McpState::Ok, "  ok  "),
+            (
+                McpState::NeedsSignIn,
+                "needs sign-in: `vendetta mcp login shop`",
+            ),
+            (
+                McpState::Refused,
+                "token refused: `vendetta mcp login shop`",
+            ),
+            (McpState::NeedsConfirm, "`vendetta secret confirm`"),
+            (McpState::Failed, "couldn't start"),
+            (McpState::Unknown, "state unknown"),
+        ] {
+            let listing = McpListing {
+                servers: vec![row(state)],
+                ..McpListing::default()
+            };
+            let lines = listing_lines(&listing);
+            assert!(lines[0].contains(says), "{lines:?}");
+            assert_eq!(lines.len() > 1, state == McpState::Unknown, "{lines:?}");
+        }
+        // A header of the owner's is what was refused, not the sign-in.
+        let mut keyed = row(McpState::Refused);
+        keyed
+            .headers
+            .insert("authorization".into(), "local://MCP/shop/key".into());
+        assert_eq!(
+            state_text(&keyed),
+            "token refused: check the secret its header names"
+        );
+        // One that never signed in and has a key in its URL, as a listing shows it.
+        let mut url = row(McpState::Refused);
+        url.oauth = false;
+        url.url = "https://mcp.example.com/mcp?api_key=…".into();
+        assert_eq!(
+            state_text(&url),
+            "token refused: check the key in its URL, or `vendetta mcp login shop`"
+        );
+    }
+
+    #[test]
+    fn a_listing_with_no_tools_plugin_says_why_nothing_is_known() {
+        let listing = McpListing {
+            servers: vec![row(McpState::Unknown)],
+            unavailable: Some("The tools plugin is not running".into()),
+            ..McpListing::default()
+        };
+        assert_eq!(
+            listing_lines(&listing)[1],
+            "No server's state is known. The tools plugin is not running"
+        );
+    }
 }
 
 #[cfg(test)]

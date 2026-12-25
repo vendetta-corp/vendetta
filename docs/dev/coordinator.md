@@ -42,16 +42,13 @@ These rules are the owner's: change them only when asked.
   never passes on what the coordinator gave it. Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
 - Where a method runs when what it names is another worker's or a sandbox's is one table,
-  `vendetta_protocol::reach`, which the fleet and sandbox routes and the coordinator's policy
-  read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
-  with the reason a refusal gives.
+  `vendetta_protocol::reach`, which the fleet and sandbox routes read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
+  with the reason a refusal gives. It says nothing of a contained worker, which is refused
+  them all: `coordinator::policy` names what one may ask (`hosts.md`).
 - A call is routed by its method and the keys and handles it names (`route.rs`
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
   agent is never answered as this worker's: it goes there, or is refused with why
   (`worker_unreachable`, `worker_unsupported`).
-- What a worker gives an id itself (a prompt, an alert, an approval card) is `Given` in the
-  table, and its id here names its worker. One whose worker does not answer is `unanswered`,
-  never read as gone.
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
   `origin_for_sandbox` for prompts), since the other runs the call as its owner.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).

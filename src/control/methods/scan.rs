@@ -555,6 +555,7 @@ impl Control {
             background: agent.background,
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
+            choice_ms: agent.choice_ms,
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

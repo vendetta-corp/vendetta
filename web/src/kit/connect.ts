@@ -74,11 +74,6 @@ export class Endpoints {
     return this.inner.workerUnreachable(worker);
   }
 
-  /** Whether the worker serving the app has lost the coordinator, and so every other worker. */
-  coordinatorDown(): boolean {
-    return this.inner.coordinatorDown();
-  }
-
   /** The note in an out-of-reach chat's composer's place. */
   unreachableNote(name: string): string {
     return this.inner.unreachableNote(name);

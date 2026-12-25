@@ -467,3 +467,98 @@ fn delete_controls_and_reactions_over_the_bot_api() {
         1
     );
 }
+
+/// A photo whose `getFile` hangs as the plugin is told to stop: the router ends at once, and its
+/// next run tells the owner, who sent it once and sees no answer.
+#[test]
+fn a_stop_cuts_a_photos_download_and_the_next_run_tells_the_owner() {
+    use vendetta_chat_router::testing::http::Reply;
+    let stop = Arc::new(AtomicBool::new(false));
+    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    // One for each run: the first sits in its hung request.
+    let serve = |stopping: Arc<AtomicBool>| {
+        let served = calls.clone();
+        vendetta_chat_router::testing::http::Server::new(move |request| {
+            let method = request.path.rsplit('/').next().unwrap().to_owned();
+            let payload = request.json();
+            served.lock().push((method.clone(), payload.clone()));
+            let result = match method.as_str() {
+                "getMe" => json!({"id":123,"is_bot":true,"has_topics_enabled":true}),
+                "getUpdates" if payload["offset"].as_i64().unwrap_or(0) <= 1 => json!([
+                    {"update_id":1,"message":{"message_id":1001,"date":1,"message_thread_id":77,
+                        "chat":{"id":42,"type":"private"},"from":{"id":42,"is_bot":false},
+                        "photo":[{"file_id":"photo","file_unique_id":"unique","file_size":70,
+                            "width":1,"height":1}]}}
+                ]),
+                "getUpdates" => json!([]),
+                "createForumTopic" => json!({"message_thread_id":77,"name":payload["name"]}),
+                "sendMessage" => json!({"message_id":500,"chat":{"id":42},"message_thread_id":77}),
+                "getFile" => {
+                    return Reply {
+                        delay: Duration::from_secs(60),
+                        stop: Some(stopping.clone()),
+                        ..Reply::json(Value::Null)
+                    };
+                }
+                _ => json!(true),
+            };
+            Reply::json(json!({"ok":true,"result":result}))
+        })
+    };
+    let hanging = serve(stop.clone());
+    let (directory, harness, mut fixture_router) = fixture("idle");
+    let backend = std::mem::replace(
+        &mut fixture_router.control,
+        Backend::script(|_, _| bail!("Unused fixture backend")),
+    );
+    let run = |server: &vendetta_chat_router::testing::http::Server,
+               backend: Backend,
+               stop: Arc<AtomicBool>| {
+        let transport = crate::telegram::Telegram::connect_for_test(
+            &crate::TelegramSettings {
+                owner_id: 42,
+                token: vendetta_credentials::TokenSource::Env {
+                    env: "UNUSED_STOP_TOKEN".into(),
+                },
+            },
+            stop.clone(),
+            &server.endpoint,
+            &format!("123:{}", "x".repeat(35)),
+        )
+        .unwrap();
+        let path = directory.path().join("telegram.json");
+        Router::open(path, backend, Box::new(transport), false, stop, None).unwrap()
+    };
+    let mut router = run(&hanging, backend, stop.clone());
+    let started = Instant::now();
+    while !stop.load(Ordering::Acquire) {
+        assert!(started.elapsed() < Duration::from_secs(20), "no download");
+        let _ = router.tick();
+    }
+    let took = started.elapsed();
+    eprintln!("a photo's download: the stop took {took:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    let backend = std::mem::replace(
+        &mut router.control,
+        Backend::script(|_, _| bail!("Unused fixture backend")),
+    );
+    drop(router);
+    let told = || {
+        let calls = calls.lock();
+        let texts = calls.iter().filter(|(method, _)| method == "sendMessage");
+        texts
+            .filter_map(|(_, payload)| payload["text"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(), [""; 0]);
+    let server = serve(Arc::default());
+    let mut router = run(&server, backend, Arc::default());
+    let _ = router.tick();
+    router.tick().unwrap();
+    assert!(
+        told().iter().any(|text| text.contains("interrupted")),
+        "{:?}",
+        told()
+    );
+    assert!(mutations(&harness).is_empty());
+}

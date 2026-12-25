@@ -212,6 +212,8 @@ mod tests {
 
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {
+            early_keys: Vec::new(),
+            process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: "界 Task".into(),
             state,
@@ -272,6 +274,7 @@ mod tests {
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }
     }
 

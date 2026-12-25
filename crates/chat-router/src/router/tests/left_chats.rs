@@ -168,3 +168,71 @@ fn a_conversation_given_up_gets_a_chat_when_listed_again() {
     drop(router);
     assert_eq!(open_chats(&reopen(&directory, &harness)).len(), 2);
 }
+
+/// Claude's /resume right after a start: the chat goes on as the conversation
+/// resumed, and a link made before the start had its session, which was the
+/// first conversation's, opens nothing rather than the second.
+#[test]
+fn a_chat_that_goes_on_as_the_resumed_conversation_leaves_the_firsts_early_keys() {
+    use vendetta_protocol::reference::{conversation_hash, link};
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().status_enabled = true;
+    let text = format!("[a]({})", link(&conversation_hash("early"), None));
+    let mut started = showing("new");
+    started["early_keys"] = json!(["early"]);
+    harness.lock().agents = vec![started];
+    router.tick().unwrap();
+    assert_ne!(router.outbound_references(&text), "a");
+    {
+        let mut harness = harness.lock();
+        harness.agents = vec![showing("old")];
+        harness.unsaved.insert("conversation-new".into());
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let chats = open_chats(&router);
+    assert_eq!(chats.len(), 1, "{chats:?}");
+    assert_eq!(chats[0].0, "conversation-old");
+    assert_eq!(router.outbound_references(&text), "a");
+}
+
+/// A chat made before its agent had a session goes on as the conversation the
+/// agent shows, which a link by its process key names only if it was the first.
+#[test]
+fn a_chat_from_before_the_session_opens_by_its_process_key_only_for_the_first() {
+    use vendetta_protocol::reference::{conversation_hash, link};
+    let process = vendetta_protocol::process_key("boot", "opencode", 7, "11");
+    let text = format!("[a]({})", link(&conversation_hash(&process), None));
+    for first in [true, false] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().status_enabled = true;
+        let listed = |mut agent: Value| {
+            // One that gets its chat before it has a session.
+            agent["provider"] = json!("opencode");
+            agent["process_key"] = json!(process);
+            agent
+        };
+        let mut unnamed = listed(agent("idle"));
+        unnamed["session_id"] = json!("");
+        unnamed["conversation_key"] = json!(process);
+        // Listed again without a session, its key names nothing meanwhile.
+        unnamed["process_key_spent"] = json!(first);
+        harness.lock().agents = vec![unnamed];
+        router.tick().unwrap();
+        assert_eq!(router.outbound_references(&text) == "a", first);
+        let mut named = listed(showing("a"));
+        if first {
+            named["early_keys"] = json!([process]);
+        } else {
+            // Keys its chat still holds are not the next conversation's.
+            router.state.topics[0].early_keys = vec![process.clone()];
+        }
+        harness.lock().agents = vec![named];
+        router.tick().unwrap();
+        let chats = open_chats(&router);
+        assert_eq!(chats.len(), 1, "{chats:?}");
+        assert_eq!(chats[0].0, "conversation-a");
+        assert!(!router.state.topics[0].process_key_spent);
+        assert_eq!(router.outbound_references(&text) != "a", first);
+    }
+}

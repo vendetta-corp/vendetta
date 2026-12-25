@@ -70,6 +70,7 @@ fn fast_poll_config() -> PollConfig {
         retry_min: Duration::from_millis(15),
         retry_max: Duration::from_millis(60),
         resume_wait: Duration::from_secs(2),
+        send_grace: Duration::from_millis(100),
     }
 }
 
@@ -247,6 +248,10 @@ struct MockBotState {
     /// While set, `getFile` is not answered.
     hold_get_file: bool,
     held_files: usize,
+    /// Calls of this method are taken but not answered while it is named here.
+    hang: Option<&'static str>,
+    /// How many are hung now.
+    hung: usize,
     files: HashMap<String, (String, Vec<u8>)>,
     fail_get_file: VecDeque<(u16, Value)>,
     send_scripted_errors: VecDeque<(u16, Value)>,
@@ -594,6 +599,14 @@ fn handle_http_connection(
             }
             _ => (200u16, json!({"ok": true, "result": true})),
         };
+        if g.hang == Some(method) {
+            g.hung += 1;
+            cv.notify_all();
+            while g.hang == Some(method) && !stop.load(Ordering::Relaxed) {
+                let _ = cv.wait_for(&mut g, Duration::from_millis(25));
+            }
+            g.hung -= 1;
+        }
         cv.notify_all();
         out
     };
@@ -1321,7 +1334,8 @@ impl TestHarness {
         stop: Arc<AtomicBool>,
     ) -> thread::JoinHandle<Result<()>> {
         let token = format!("999:{}", "x".repeat(35));
-        let mut client = BotClient::for_test(&token, api_base, stop.clone()).unwrap();
+        // As in production: the plugin's stop is not the client's own.
+        let mut client = BotClient::for_test(&token, api_base, Arc::default()).unwrap();
         client.set_request_timeout(bot_timeout);
         let identity = client.get_me().unwrap();
         let store = StateStore::open_in(state_dir.to_path_buf()).unwrap();
@@ -2816,6 +2830,15 @@ const CHATS: [i64; 2] = [-1001, -1002];
 
 /// A loop with an idle agent, `conv-1` and `conv-2`, for each of [`CHATS`].
 fn two_groups(bot_init: MockBotState, config: PollConfig) -> TestHarness {
+    two_groups_within(bot_init, config, Duration::from_secs(5))
+}
+
+/// [`two_groups`] whose requests to Telegram end within `bot_timeout`.
+fn two_groups_within(
+    bot_init: MockBotState,
+    config: PollConfig,
+    bot_timeout: Duration,
+) -> TestHarness {
     let worker = FakeWorker::new();
     {
         let mut w = worker.shared.0.lock();
@@ -2841,7 +2864,7 @@ fn two_groups(bot_init: MockBotState, config: PollConfig) -> TestHarness {
             ]
         }),
         config,
-        Duration::from_secs(5),
+        bot_timeout,
     );
     harness.wait_ready();
     harness
@@ -2936,6 +2959,224 @@ fn e2e_stop_does_not_wait_for_an_open_poll() {
         1,
         "the loop ended only once its poll had"
     );
+}
+
+/// Stops the loop: how long it took.
+fn timed_stop(harness: &mut TestHarness, what: &str) -> Duration {
+    let start = Instant::now();
+    harness.stop_loop();
+    let took = start.elapsed();
+    eprintln!("{what}: the stop took {took:?}");
+    took
+}
+
+/// Has `conv-1` take a prompt, and its first typing sign or anything later hang if `hang` names it.
+fn prompted(harness: &TestHarness, hang: Option<&'static str>) {
+    harness.worker.hold(Some("plugin_prompt"));
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "a request", None));
+    harness
+        .worker
+        .wait_until("the prompt held", |w| w.held == 1);
+    harness.bot.snapshot().hang = hang;
+    harness.worker.hold(None);
+}
+
+#[test]
+fn e2e_stop_cuts_a_typing_sign_that_hangs() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, Some("sendChatAction"));
+    harness
+        .bot
+        .wait_until("the typing sign hung", |b| b.hung == 1);
+    let took = timed_stop(&mut harness, "a typing sign");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn e2e_stop_waits_for_the_answer_being_sent_and_begins_no_more() {
+    const ANSWERS: usize = 8;
+    let timeout = Duration::from_millis(400);
+    let mut harness = two_groups_within(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+        timeout,
+    );
+    polled_only(
+        &harness,
+        (1..=ANSWERS as i64)
+            .map(|id| message(id, CHATS[0], "/help", None))
+            .collect(),
+    );
+    harness.worker.hold(None);
+    harness.bot.wait_until("an answer hung", |b| b.hung == 1);
+    let took = timed_stop(&mut harness, "queued answers");
+    assert!(took < timeout * 4, "{took:?}");
+    let sent = harness.bot.snapshot().sent_messages.len();
+    assert!(sent < ANSWERS, "{sent} answers begun");
+    // What was not posted is told.
+    let worker = harness.worker.shared.0.lock();
+    assert!(!worker.alerts.is_empty());
+}
+
+#[test]
+fn e2e_stop_during_a_post_tells_its_caller_how_much_was_sent() {
+    let mut harness = two_groups(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+    );
+    let worker = harness.worker.clone();
+    let args = json!({"chat": CHATS[0], "text": "a long post ".repeat(500)});
+    let caller = Caller {
+        kind: CallerKind::Worker,
+        plugin: None,
+        on_behalf: None,
+    };
+    let posting = thread::spawn(move || worker.call_post_service(args, caller));
+    harness.bot.wait_until("its start hung", |b| b.hung == 1);
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    // sleep-ok: past the grace, within which the stop would send the rest
+    thread::sleep(fast_poll_config().send_grace * 5);
+    harness.bot.snapshot().hang = None;
+    let reply = posting.join().unwrap();
+    harness.stop_loop();
+    let error = reply["error"].as_str().unwrap();
+    assert!(error.contains("only 1 of its 2 messages"), "{error}");
+    assert_eq!(harness.bot.snapshot().sent_messages.len(), 1);
+}
+
+#[test]
+fn e2e_post_whose_next_message_is_uncertain_says_so() {
+    let harness = two_groups(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+    );
+    let worker = harness.worker.clone();
+    let args = json!({"chat": CHATS[0], "text": "a long post ".repeat(500)});
+    let caller = Caller {
+        kind: CallerKind::Worker,
+        plugin: None,
+        on_behalf: None,
+    };
+    let posting = thread::spawn(move || worker.call_post_service(args, caller));
+    harness.bot.wait_until("its start hung", |b| b.hung == 1);
+    {
+        let mut bot = harness.bot.snapshot();
+        let error = json!({"ok": false, "error_code": 502, "description": "Bad Gateway"});
+        bot.send_scripted_errors.push_back((502, error));
+        bot.hang = None;
+    }
+    let reply = posting.join().unwrap();
+    let error = reply["error"].as_str().unwrap();
+    assert!(
+        error.contains("1 of its 2 messages were sent, and the next may have been"),
+        "{error}"
+    );
+}
+
+/// Telegram answers, slowly: an answer's first part takes longer than the grace, and is posted
+/// just after the stop.
+#[test]
+fn e2e_stop_during_a_slow_send_that_succeeds_still_posts_the_rest() {
+    let grace = Duration::from_millis(800);
+    let mut config = fast_poll_config();
+    config.send_grace = grace;
+    let mut harness = two_groups_within(MockBotState::default(), config, TEST_TIMEOUT);
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    let answer = "a long answer ".repeat(1200);
+    harness.worker.append_reply("conv-1", "m1", &answer, true);
+    harness
+        .bot
+        .wait_until("its first part under way", |b| b.hung == 1);
+    // sleep-ok: the part outlasts the grace before the stop comes
+    thread::sleep(grace + Duration::from_millis(100));
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    let bot = harness.bot.snapshot();
+    let sent = bot.sent_messages.iter();
+    let sent: usize = sent
+        .map(|m| m["text"].as_str().unwrap().matches("answer").count())
+        .sum();
+    assert_eq!(sent, 1200);
+    let worker = harness.worker.shared.0.lock();
+    assert!(worker.alerts.is_empty(), "{:?}", worker.alerts);
+}
+
+#[test]
+fn e2e_stop_tells_the_owner_that_what_it_left_unsent_was_not_posted() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    let answer = "a long answer ".repeat(1200);
+    harness.worker.append_reply("conv-1", "m1", &answer, true);
+    harness
+        .bot
+        .wait_until("its first part under way", |b| b.hung == 1);
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    // sleep-ok: past the grace, within which the stop would send the rest
+    thread::sleep(fast_poll_config().send_grace * 5);
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    assert_eq!(harness.bot.snapshot().sent_messages.len(), 1);
+    let worker = harness.worker.shared.0.lock();
+    let told: Vec<_> = worker.alerts.iter().map(|a| a["text"].clone()).collect();
+    assert_eq!(
+        told,
+        [format!(
+            "Telegram group {}: an answer to a member's message was not posted, or only in part.",
+            CHATS[0]
+        )]
+    );
+}
+
+#[test]
+fn e2e_answer_being_sent_as_the_plugin_is_killed_is_not_sent_again() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    harness
+        .worker
+        .append_reply("conv-1", "m1", "Answer cut by a kill", true);
+    harness.bot.wait_until("the answer hung", |b| b.hung == 1);
+    // What a kill leaves.
+    let killed = harness._tmp.path().join("killed");
+    std::fs::create_dir(&killed).unwrap();
+    std::fs::copy(
+        harness.state_dir.join("state.json"),
+        killed.join("state.json"),
+    )
+    .unwrap();
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    harness.worker.shared.0.lock().alerts.clear();
+    harness.state_dir = killed;
+    harness.restart();
+    harness
+        .worker
+        .wait_until("the owner told", |w| !w.alerts.is_empty());
+    assert_eq!(offered(&harness, &["a request"]), [1]);
+    let bot = harness.bot.snapshot();
+    let answers = bot.sent_messages.iter();
+    let sent = answers.filter(|m| m["text"] == "Answer cut by a kill");
+    assert_eq!(sent.count(), 1);
 }
 
 #[test]
@@ -3545,10 +3786,10 @@ fn owners_reply_comes(meanwhile: Meanwhile) {
     assert_eq!(told_unposted(&worker), usize::from(is_gone));
 }
 
-/// Whether an alert says that an answer may not have been posted.
+/// Whether an alert says that an answer was not posted, or may not have been.
 fn is_unposted(alert: &Value) -> bool {
     let text = alert["text"].as_str();
-    text.is_some_and(|text| text.contains("may not have been posted"))
+    text.is_some_and(|text| text.contains("an answer to a member's message"))
 }
 
 /// How often the owner was told so.

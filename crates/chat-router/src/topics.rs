@@ -460,6 +460,7 @@ impl Router {
         {
             if exact.is_none() && revived.is_none() {
                 self.rekey(left, &agent.conversation_key);
+                self.state.topics[left].hold(agent);
                 self.state.topics[left].start_over();
                 self.state.drop_retired_twins();
                 self.save()?;
@@ -495,7 +496,7 @@ impl Router {
                 self.archived_names.remove(&old_key);
                 self.live_text.remove(&old_key);
                 let topic = &mut self.state.topics[index];
-                topic.conversation_key = agent.conversation_key.clone();
+                topic.hold(agent);
                 topic.session_known = true;
                 topic.start_over();
                 self.save()?;
@@ -702,6 +703,8 @@ impl Router {
             deleted: false,
             superseded: false,
             worker: self.own_worker(&agent.conversation_key),
+            early_keys: agent.early_keys.clone(),
+            process_key_spent: agent.process_key_spent,
             closing: false,
             state: None,
             observed_ms: None,
@@ -1231,6 +1234,9 @@ impl Router {
         topic.worker = worker;
         let process = same_form(&topic.process_key, key);
         let before = std::mem::replace(&mut topic.process_key, process.clone());
+        for early in &mut topic.early_keys {
+            *early = same_form(early, key);
+        }
         if let Some(since) = self.restarts.remove(&before) {
             self.restarts.insert(process, since);
         }

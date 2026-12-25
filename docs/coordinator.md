@@ -77,7 +77,7 @@ On the coordinator:
 vendetta coordinator invite            # or: invite desk, to name the worker
 ```
 
-It prints a code that works once, for 10 minutes; five wrong tries end it. On the worker:
+It prints a code that works once, for 10 minutes. On the worker:
 
 ```sh
 vendetta coordinator join https://coordinator.example.ts.net CODE
@@ -381,8 +381,9 @@ vendetta schedule add --id review --cron '30 9 * * 1-5' \
 `run-now` runs it on its worker. While the coordinator is down, each worker still
 runs its own schedules, and the coordinator hears what ran once it is back; adding,
 changing, or removing one waits for it. Each worker keeps the history of the runs it
-made, and `history` and the apps show those of every linked worker. Joining, a worker's schedules become the coordinator's; leaving, it keeps
-those it ran.
+made. `history` and the apps show those of every linked worker, and `history` names
+each that did not answer. Joining, a worker's schedules become the coordinator's;
+leaving, it keeps those it ran.
 
 ## Teams and mutes
 
@@ -401,7 +402,8 @@ coordinator is down. Changes wait for it: muting, assigning, or releasing then f
 alone to the coordinator's. One that leaves keeps its last copy as its own.
 
 A team managed on one worker changes only there: the coordinator refuses another worker's
-change that drops it or its members on other workers (`shared_refused`). Each worker logs
+change that drops it or its members on other workers (`shared_refused`). A team managed on a
+[host](hosts.md) one of them made, all of your own workers change. Each worker logs
 every team and mute it drops on its own and why, as when an agent's process ended before
 its provider named a conversation, and every copy from the coordinator that drops one.
 

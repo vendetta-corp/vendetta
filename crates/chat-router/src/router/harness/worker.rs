@@ -230,8 +230,14 @@ pub fn open_with(
                     !harness.secret_approvals_off,
                     "owner_only: this platform's secret approvals are off"
                 );
-                Ok(json!({"requests": harness.secret_requests,
-                          "unanswered": harness.secrets_unanswered}))
+                harness.secret_reads.push(args.clone());
+                let only = |request: &&Value| {
+                    args["request"].is_null() || request["id"] == args["request"]
+                };
+                let requests: Vec<_> = harness.secret_requests.iter().filter(only).collect();
+                let silent = |id| json!({"id": id, "name": "studio", "why": "Did not answer"});
+                let unanswered = harness.secrets_unanswered.iter().map(silent);
+                Ok(json!({"requests": requests, "unanswered": unanswered.collect::<Vec<_>>()}))
             }
             "secret_decide" => {
                 if let Some(why) = &harness.refuse_secret_decide {
@@ -350,6 +356,11 @@ pub fn open_with(
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
             "list_history" => {
+                if let Some(refused) = harness.history_refused_once_stopped
+                    && !harness.lifecycle.is_empty()
+                {
+                    anyhow::bail!(refused);
+                }
                 if let Some(left) = &mut harness.history_answers {
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
@@ -415,9 +426,8 @@ pub fn open_with(
             // Another worker's conversation, deleted there.
             "delete_agent" => {
                 assert_eq!(args["exited"], true, "one that runs again is left running");
-                if let Some(why) = harness.refuse_delete_agent {
-                    return Ok(json!({"agent": args["agent"], "deleted": false,
-                        "rejected": true, "reason": why}));
+                if let Some(reply) = harness.delete_agent_reply.clone() {
+                    return reply.map_err(anyhow::Error::msg);
                 }
                 harness.lifecycle.push("conversation deleted");
                 harness
