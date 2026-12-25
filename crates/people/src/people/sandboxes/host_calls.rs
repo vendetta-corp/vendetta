@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -19,6 +19,8 @@ use vendetta_protocol::rpc::{plugins::HOST_COMMAND_TIME, ui::HostCallList};
 
 /// Calls waiting at once, at most.
 const MAX: usize = 32;
+/// Answered calls a host may still ask of: more than it takes at once.
+const ANSWERED: usize = 64;
 /// How often a waiting call looks whether its caller went.
 const POLL: Duration = Duration::from_millis(200);
 
@@ -31,6 +33,8 @@ struct Call {
 #[derive(Default)]
 struct Registry {
     calls: HashMap<u64, Call>,
+    /// The numbers of the last [`ANSWERED`] calls answered, oldest first.
+    answered: VecDeque<u64>,
     /// The worker stops: no host takes a call any more.
     closed: bool,
 }
@@ -110,10 +114,14 @@ pub fn ask(payload: Value, time: Duration) -> Result<Value> {
 
 /// The calls held now, for a host that may have missed an event (a new link, or
 /// an event queue that overflowed): it takes the ones it has not, and ends its
-/// work for any that is not here.
+/// work for any that is not here. With them the last ones answered, for a host whose
+/// link ended before it heard that its answer came.
 pub fn held() -> HostCallList {
     let registry = registry().lock().unwrap();
-    let mut held = HostCallList::default();
+    let mut held = HostCallList {
+        answered: registry.answered.iter().copied().collect(),
+        ..HostCallList::default()
+    };
     for (id, call) in &registry.calls {
         if call.taken {
             held.taken.push(*id);
@@ -142,7 +150,12 @@ pub fn reply(call: u64, result: Result<Value, String>) -> Result<()> {
     // Sent under the lock: a wait that ends finds the answer, or its call still here.
     let mut registry = registry().lock().unwrap();
     let held = registry.calls.remove(&call).context(gone)?;
-    held.reply.try_send(result).ok().context(gone)
+    held.reply.try_send(result).ok().context(gone)?;
+    if registry.answered.len() == ANSWERED {
+        registry.answered.pop_front();
+    }
+    registry.answered.push_back(call);
+    Ok(())
 }
 
 /// Waits for the host's answer to a plugin command; past its time the call is dropped.
@@ -282,6 +295,7 @@ mod tests {
         let (call, answer) = begin(json!({})).unwrap();
         drop(answer);
         assert!(reply(call, Ok(json!(1))).is_err());
+        assert!(!held().answered.contains(&call), "nobody has it");
         // One that came as the wait ended is heard.
         let (call, answer) = begin(json!({})).unwrap();
         reply(call, Ok(json!(1))).unwrap();
@@ -300,7 +314,12 @@ mod tests {
         reply(call, Ok(json!({"id": "c1"}))).unwrap();
         assert_eq!(wait(call, &answer).unwrap(), json!({"id": "c1"}));
         assert!(reply(call, Ok(json!(1))).is_err(), "answered once");
-        assert!(!held().taken.contains(&call));
+        let now = held();
+        assert!(!now.taken.contains(&call));
+        assert!(
+            now.answered.contains(&call),
+            "a host may ask whether it was"
+        );
         let (call, answer) = begin(json!({})).unwrap();
         reply(call, Err("refused".into())).unwrap();
         assert_eq!(wait(call, &answer).unwrap_err().to_string(), "refused");

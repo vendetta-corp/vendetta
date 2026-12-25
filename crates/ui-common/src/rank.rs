@@ -139,6 +139,7 @@ mod tests {
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }
     }
 

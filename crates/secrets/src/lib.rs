@@ -13,6 +13,7 @@ pub mod cli;
 pub mod client;
 pub mod exec;
 mod github_app;
+mod handing;
 pub mod methods;
 mod origin;
 pub mod plugin_api;
@@ -185,6 +186,7 @@ pub(crate) fn creates_vault(scheme: &str, agent: bool, forwarded: bool, admin: b
 }
 
 pub use asks::Command;
+pub use handing::Handing;
 pub(crate) use sight::Sight;
 pub use sight::{Asker, Context, Given, target_of};
 
@@ -695,9 +697,11 @@ impl Secrets {
             held,
             vault: None,
             answer: None,
+            handing: false,
             command: command_hash(&ask.command),
             waiting: 0,
             counted: false,
+            unheard: false,
             used: false,
             from: Vec::new(),
         };
@@ -754,6 +758,12 @@ impl Secrets {
         let decision = self
             .requests
             .wait(&open.request.id, open.counted, until, stop);
+        // Decided as its caller went: nobody was told.
+        if decision.is_none()
+            && let Some((open, allowed)) = self.requests.take_unheard(&open.request.id)
+        {
+            self.notice(&open, allowed);
+        }
         let (state, granted) = match decision {
             None => (RequestState::Pending, None),
             Some(Decision::Allowed(granted)) => (RequestState::Granted, Some(granted)),
@@ -831,6 +841,8 @@ pub(crate) fn audit_items(items: &[Resolved]) -> Vec<AuditItem> {
         .collect()
 }
 
+#[cfg(test)]
+mod handing_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]

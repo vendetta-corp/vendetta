@@ -62,6 +62,10 @@ The owner's rules: change them only when asked; add new ones here.
   stays, else the new model's saved level or default counts. Between a switch and its reply the
   effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
   never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
+- `choice_ms` moves when that header names another model or effort, and only once the transcript
+  records the switch, each line counted for one switch: clients read `agent_info` on it, once.
+  Unrecorded after 2 s it moves all the same, and again if the line comes within a minute. A
+  helper's first header is no change.
 - Cost and account limits come only from the Mod's reading of Claude's status line.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the

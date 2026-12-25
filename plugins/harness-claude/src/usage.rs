@@ -53,6 +53,67 @@ const EFFORT_SET: &str = "<local-command-stdout>Set effort level to ";
 const EFFORT_AUTO: &str = "<local-command-stdout>Effort level set to auto";
 const MODEL_SET: &str = "<local-command-stdout>Set model to `";
 
+/// What one of those outputs says.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// The model, by the name Claude shows for it.
+    Model(String),
+    /// The level chosen, or none for the model's own.
+    Effort(Option<String>),
+}
+
+fn switch(output: &str) -> Option<Switch> {
+    if let Some(rest) = output.strip_prefix(EFFORT_SET) {
+        let level = rest.split([' ', '<', ':']).next().unwrap_or_default();
+        return (!level.is_empty()
+            && level.len() <= 16
+            && level.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| Switch::Effort(Some(level.to_owned())));
+    }
+    if output.starts_with(EFFORT_AUTO) {
+        return Some(Switch::Effort(None));
+    }
+    let (name, _) = output.strip_prefix(MODEL_SET)?.split_once('`')?;
+    let name = name.strip_suffix(" (default)").unwrap_or(name).trim();
+    (!name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control))
+        .then(|| Switch::Model(name.to_owned()))
+}
+
+/// How far back from its end [`switches`] reads a transcript.
+const SWITCH_BYTES: u64 = 256 * 1024;
+
+/// What `/model` and `/effort` lines a session's transcript records from the byte
+/// `from` and the time `since` on, oldest first, and where the last ends.
+pub fn switches(transcript: &Path, session_id: &str, from: u64, since: i64) -> (Vec<Switch>, u64) {
+    use std::io::{BufRead, Read, Seek, SeekFrom};
+    let mut found = (Vec::new(), from);
+    let Ok(mut file) = fs::File::open(transcript) else {
+        return found;
+    };
+    let length = file.metadata().map_or(0, |meta| meta.len());
+    let mut at = from.max(length.saturating_sub(SWITCH_BYTES));
+    if file.seek(SeekFrom::Start(at)).is_err() {
+        return found;
+    }
+    for line in std::io::BufReader::new(file.take(SWITCH_BYTES)).split(b'\n') {
+        let Ok(line) = line else { break };
+        at += line.len() as u64 + 1;
+        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if record["type"] == "user"
+            && record["isSidechain"] == false
+            && record["sessionId"] == session_id
+            && info::timestamp_ms(&record).is_some_and(|written| written >= since)
+            && let Some(switch) = record["message"]["content"].as_str().and_then(switch)
+        {
+            found.0.push(switch);
+            found.1 = at;
+        }
+    }
+    found
+}
+
 impl UsageRecords for Usage {
     fn markers(&self) -> &'static [&'static str] {
         &[
@@ -98,13 +159,10 @@ impl UsageRecords for Usage {
         // A model `/model` switched to is named as Claude showed it; the
         // catalog gives its id.
         let switched = self.switched.as_deref().map(|name| {
-            catalog
-                .iter()
-                .find(|entry| entry.name.as_deref() == Some(name))
-                .map_or_else(
-                    || (name.to_owned(), None),
-                    |entry| (entry.id.clone(), Some(entry)),
-                )
+            catalog.iter().find(|entry| entry.name == name).map_or_else(
+                || (name.to_owned(), None),
+                |entry| (entry.id.clone(), Some(entry)),
+            )
         });
         let id = switched
             .as_ref()
@@ -117,7 +175,7 @@ impl UsageRecords for Usage {
         let model = id.map(|id| {
             let mut model = info::model(id, None);
             if let Some(name) = listed
-                .and_then(|entry| entry.name.clone())
+                .map(|entry| entry.name.clone())
                 .or_else(|| self.switched.clone())
             {
                 model.name = name;
@@ -229,36 +287,18 @@ impl Usage {
     /// response. `/model` names no effort, and Claude may change it with the model:
     /// a live session's comes from its Mod.
     fn command(&mut self, record: &Value) {
-        let Some(text) = record["message"]["content"].as_str() else {
+        let Some(switch) = record["message"]["content"].as_str().and_then(switch) else {
             return;
         };
-        if let Some(rest) = text.strip_prefix(EFFORT_SET) {
-            let level = rest.split([' ', '<', ':']).next().unwrap_or_default();
-            if !level.is_empty()
-                && level.len() <= 16
-                && level.chars().all(|c| c.is_ascii_alphanumeric())
-            {
-                self.effort = Some(level.to_owned());
-                self.turn_effort = None;
+        match switch {
+            Switch::Effort(level) => self.effort = level,
+            Switch::Model(name) => {
+                self.switched = Some(name);
+                self.effort = None;
+                self.thinking = None;
             }
-        } else if text.starts_with(EFFORT_AUTO) {
-            self.effort = None;
-            self.turn_effort = None;
-        } else if let Some(rest) = text.strip_prefix(MODEL_SET) {
-            let Some((name, _)) = rest.split_once('`') else {
-                return;
-            };
-            let name = name.strip_suffix(" (default)").unwrap_or(name).trim();
-            if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
-                return;
-            }
-            self.switched = Some(name.to_owned());
-            self.effort = None;
-            self.turn_effort = None;
-            self.thinking = None;
-        } else {
-            return;
         }
+        self.turn_effort = None;
         self.at = info::timestamp_ms(record).or(self.at);
     }
 }
@@ -313,15 +353,18 @@ pub fn config_root(transcript: &Path) -> Option<PathBuf> {
 /// One model of Claude Code's cached catalog.
 struct Listed {
     id: String,
-    name: Option<String>,
+    name: String,
     window: Option<u64>,
     /// Its default effort, and those it takes.
     effort: Option<String>,
     efforts: Vec<String>,
+    /// Of the catalog Claude publishes, not the account's own.
+    published: bool,
     fetched: i64,
 }
 
-/// The models Claude Code's cached catalogs list, the newest catalog first.
+/// The models Claude Code's cached catalogs list: the account's own first, which may
+/// hold its organization's defaults and levels, then the published; the newest of each first.
 fn catalog(config: &Path) -> Vec<Listed> {
     let Ok(entries) = fs::read_dir(config.join("cache/model-catalog")) else {
         return Vec::new();
@@ -342,14 +385,18 @@ fn catalog(config: &Path) -> Vec<Listed> {
         let configs = published
             .as_array()
             .map_or(std::slice::from_ref(published), Vec::as_slice);
-        for config in configs.iter().chain([&value["catalog"]["config"]]) {
+        let own = (&value["catalog"]["config"], false);
+        for (config, published) in configs.iter().map(|config| (config, true)).chain([own]) {
             for model in config["models"].as_array().into_iter().flatten() {
-                let Some(id) = info::label(&model["id"]) else {
+                // The account's `*.badges.json` lists its models again by id alone.
+                let (Some(id), Some(name)) =
+                    (info::label(&model["id"]), info::label(&model["name"]))
+                else {
                     continue;
                 };
-                listed.push(Listed {
+                let entry = Listed {
                     id,
-                    name: info::label(&model["name"]),
+                    name,
                     window: model["runtime"]["max_input_tokens"]
                         .as_u64()
                         .or_else(|| model["context_window"].as_u64())
@@ -361,19 +408,23 @@ fn catalog(config: &Path) -> Vec<Listed> {
                         .flatten()
                         .filter_map(info::label)
                         .collect(),
+                    published,
                     fetched,
-                });
+                };
+                if entry.window.is_some() || entry.effort.is_some() || !entry.efforts.is_empty() {
+                    listed.push(entry);
+                }
             }
         }
     }
-    listed.sort_by_key(|entry| std::cmp::Reverse(entry.fetched));
+    listed.sort_by_key(|entry| (entry.published, std::cmp::Reverse(entry.fetched)));
     listed
 }
 
 /// The effort the model Claude shows as `name` runs at when asked for `wanted`,
 /// else at its default, under `cap`: the highest it takes up to there, as Claude
 /// lowers one. None for a model without effort, or in none of the catalogs
-/// Claude keeps under `config`; the newest that lists it counts.
+/// Claude keeps under `config`; the first that lists it counts.
 pub fn effort_of(
     config: &Path,
     name: &str,
@@ -383,7 +434,7 @@ pub fn effort_of(
     let name = name.strip_suffix(" (1M context)").unwrap_or(name);
     let entry = catalog(config)
         .into_iter()
-        .find(|entry| entry.name.as_deref() == Some(name))?;
+        .find(|entry| entry.name == name)?;
     let rank = |level: &str| EFFORTS.iter().position(|known| *known == level);
     let most = rank(wanted.or(entry.effort.as_deref())?)?;
     let most = cap.and_then(rank).map_or(most, |cap| most.min(cap));

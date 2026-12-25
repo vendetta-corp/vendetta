@@ -1,7 +1,7 @@
 //! Host-served sandbox plugin commands, tools delivery reports, activity feed,
 //! and sandbox agent notes.
 
-use super::{Link, Links};
+use super::{Lease, Link, Links, conn::Conn};
 use crate::people::sandboxes::{Sandbox, secrets};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -11,12 +11,13 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{
     Event,
     rpc::{plugins::COMMAND_TIME, ui::Note},
 };
+use vendetta_secrets::Handing;
 
 pub(super) type ActivityRead = vendetta_protocol::rpc::activity::Activity;
 
@@ -226,18 +227,23 @@ impl Drop for Served<'_> {
 pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
     // Before it is taken: its end may be told at once after.
     let served = link.serving.begin(call);
-    let Ok(payload) = link.call("host_take", json!({"call": call}), Duration::from_secs(10)) else {
+    let taken = link.lease().and_then(|mut lease| {
+        let payload = lease.call("host_take", json!({"call": call}), REPLY_TIME)?;
+        Ok((lease.conn().clone(), payload))
+    });
+    let Ok((took, payload)) = taken else {
         return;
     };
+    let until = Instant::now() + secrets::patience(&payload);
     if secrets::is_save(&payload) {
         served.finishes();
     }
-    let result = (|| -> Result<Value> {
+    let handing = (|| -> Result<Handing<'static>> {
         if secrets::is_secret(&payload) {
             return secrets::serve(&link.sandbox.name, &payload, &served.ended);
         }
         if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
-            return answer;
+            return answer.map(|answer| Handing::plain(Ok(answer)));
         }
         let caller = host_caller(&link.sandbox, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
@@ -247,18 +253,149 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
             plugin,
         });
         vendetta_plugins::ui::wait(inner, &answer, COMMAND_TIME)
-    })();
-    if served.ended.load(Ordering::Acquire) {
-        return;
-    }
-    let reply = match result {
-        Ok(result) => json!({"call": call, "result": result}),
-        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+            .map(|answer| Handing::plain(Ok(answer)))
+    })()
+    .unwrap_or_else(|error| Handing::plain(Err(error)));
+    let over = HandOver {
+        link,
+        call,
+        took: &took,
+        ended: &served.ended,
+        until,
     };
-    if let Err(error) = link.call("host_reply", reply, Duration::from_secs(10)) {
-        eprintln!(
-            "Sandbox {}: answering a plugin command: {error:#}",
-            link.sandbox.name
-        );
+    over.run(handing);
+}
+
+/// How long the sandbox has to take one request about a call.
+const REPLY_TIME: Duration = Duration::from_secs(10);
+/// Between tries of an answer whose link is down.
+const RETRY: Duration = Duration::from_millis(500);
+
+/// The answer to a call this host took, on its way back to the sandbox.
+pub(super) struct HandOver<'a> {
+    pub(super) link: &'a Link,
+    pub(super) call: u64,
+    /// The connection the call was taken over.
+    pub(super) took: &'a Arc<Conn>,
+    pub(super) ended: &'a AtomicBool,
+    /// When the sandbox gives the call up.
+    pub(super) until: Instant,
+}
+
+/// What became of an answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The call has it.
+    Taken,
+    /// It may have it.
+    Unsure,
+    /// It has not, and will not.
+    Missed,
+}
+
+/// What the sandbox says of a call.
+enum Standing {
+    /// It waits for its answer.
+    Waits,
+    /// It has one.
+    Answered,
+    /// It is not there.
+    Gone,
+    /// An older image, which says too little to tell.
+    Unknown,
+}
+
+impl HandOver<'_> {
+    pub(super) fn run(&self, mut handing: Handing<'_>) {
+        match self.send(&mut handing) {
+            Sent::Taken => handing.taken(),
+            Sent::Unsure => handing.unsure(),
+            Sent::Missed => handing.missed(),
+        }
+    }
+
+    /// Sends the answer, again over the sandbox's next link when this one is down,
+    /// until the call has it, ended, or is past its time.
+    pub(super) fn send(&self, handing: &mut Handing<'_>) -> Sent {
+        // A try may have arrived, or may yet: only the sandbox knows, and from then on
+        // the answer is this call's alone.
+        let mut unsure = false;
+        let mut said: Option<anyhow::Error> = None;
+        loop {
+            if !unsure && self.ended.load(Ordering::Acquire) {
+                break;
+            }
+            match self.try_once(handing, &mut unsure) {
+                Ok(true) => return Sent::Taken,
+                Ok(false) => break,
+                Err(error) => said = Some(error),
+            }
+            if Instant::now() >= self.until {
+                break;
+            }
+            std::thread::sleep(vendetta_protocol::timer("HOST_REPLY", RETRY));
+        }
+        if let Some(error) = said {
+            eprintln!(
+                "Sandbox {}: answering a plugin command: {error:#}",
+                self.link.sandbox.name
+            );
+        }
+        if unsure { Sent::Unsure } else { Sent::Missed }
+    }
+
+    /// Whether the call has its answer, or never will; an error is worth another try.
+    fn try_once(&self, handing: &mut Handing<'_>, unsure: &mut bool) -> Result<bool> {
+        let mut lease = self.link.lease()?;
+        // The same worker still holds it, unless a try may have arrived. Over another
+        // connection, only a sandbox that says it holds this very call is answered.
+        if *unsure || !Arc::ptr_eq(lease.conn(), self.took) {
+            match self.standing(&mut lease)? {
+                Standing::Waits => {}
+                Standing::Answered => return Ok(true),
+                Standing::Gone | Standing::Unknown => return Ok(false),
+            }
+        }
+        let reply = match handing.answer(self.ended) {
+            Ok(result) => json!({"call": self.call, "result": result}),
+            Err(error) => json!({"call": self.call, "error": format!("{error:#}")}),
+        };
+        match lease.call("host_reply", reply, REPLY_TIME) {
+            Ok(_) => Ok(true),
+            Err(error) if vendetta_protocol_rt::uncertain(&error) => {
+                *unsure = true;
+                Err(error)
+            }
+            Err(error) => {
+                let gone = format!("{error:#}").starts_with("host_gone");
+                if !*unsure {
+                    handing.back();
+                } else if gone {
+                    // An earlier try may be what ended it.
+                    return Ok(matches!(self.standing(&mut lease)?, Standing::Answered));
+                }
+                if gone { Ok(false) } else { Err(error) }
+            }
+        }
+    }
+
+    fn standing(&self, lease: &mut Lease) -> Result<Standing> {
+        let held = lease.call("host_calls", json!({}), REPLY_TIME)?;
+        let has = |field: &str| -> Option<bool> {
+            let calls = held[field].as_array()?;
+            Some(calls.iter().any(|call| call.as_u64() == Some(self.call)))
+        };
+        Ok(match (has("taken"), has("answered")) {
+            (None, _) => {
+                eprintln!(
+                    "Sandbox {}: its image is too old to say whether call {} still waits; its answer is not sent. `vendetta sandbox update-all` renews it",
+                    self.link.sandbox.name, self.call
+                );
+                Standing::Unknown
+            }
+            (Some(true), _) => Standing::Waits,
+            (_, Some(true)) => Standing::Answered,
+            _ => Standing::Gone,
+        })
     }
 }

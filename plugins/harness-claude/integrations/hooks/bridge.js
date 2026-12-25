@@ -277,16 +277,16 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
  * takes it. It names the level wherever one was chosen, lowered as Claude does
  * (`Sonnet 5.6 with high effort`). It names none at the model's own default,
  * or where the environment asks for one (`wanted`), which Claude lowers unsaid:
- * the helper knows what each model takes. Null where the
+ * the helper knows what each model takes. `unknown` where the
  * level cannot be known: the environment has Claude send none, or a model has
  * a cap of its own. */
 export async function headerEffort(api, model) {
   const named = /^(.+) with (\S+) effort$/.exec(model);
-  if (named) return EFFORTS.includes(named[2]) ? { model: named[1], level: named[2] } : null;
+  if (named) return EFFORTS.includes(named[2]) ? { model: named[1], level: named[2] } : { model: named[1], unknown: true };
   const forced = String(await api.effortLevel() ?? '').trim().toLowerCase();
-  if (forced && !EFFORTS.includes(forced)) return null;
+  if (forced && !EFFORTS.includes(forced)) return { model, unknown: true };
   const settings = await api.settings.read();
-  if (Object.values(settings?.modelSettings ?? {}).some(own => own?.maxEffortLevel !== undefined)) return null;
+  if (Object.values(settings?.modelSettings ?? {}).some(own => own?.maxEffortLevel !== undefined)) return { model, unknown: true };
   const cap = settings?.maxEffortLevel;
   return { model, ...(forced ? { wanted: forced } : {}), ...(EFFORTS.includes(cap) ? { cap } : {}) };
 }
@@ -954,7 +954,7 @@ export class NativeBridge {
   async header(api, { model, isLive }) {
     if (!isLive || typeof model !== 'string' || !model || model.length > 128) return;
     const run = ++this.headerRun;
-    const effort = await headerEffort(api, model).catch(() => null);
+    const effort = await headerEffort(api, model).catch(() => ({ model, unknown: true }));
     if (run !== this.headerRun) return;
     this.effort = effort;
     await this.publish(api);

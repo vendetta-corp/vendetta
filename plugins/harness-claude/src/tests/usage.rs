@@ -360,3 +360,77 @@ both! {
         assert!(info.limits.is_empty() && info.plan.is_none());
     }
 }
+
+/// An organization's defaults and levels are in the account's own catalog alone.
+#[test]
+fn the_accounts_own_catalog_counts_before_a_newer_published_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalogs = dir.path().join("cache/model-catalog");
+    fs::create_dir_all(&catalogs).unwrap();
+    let model = |id: &str, name: &str, default: &str| {
+        json!({"id":id,"name":name,
+            "runtime":{"default_effort":default,"effort_levels":["low","medium","high"]}})
+    };
+    let account = |fetched: i64, default: &str| {
+        json!({"fetchedAt":fetched,"catalog":{"config":{"models":[
+            model("claude-sonnet-5-6", "Sonnet 5.6", default)]}}})
+    };
+    let published = json!({"fetchedAt":3,"document":{"surfaces":{"cc":{"model_selector_config":[
+        {"models":[model("claude-sonnet-5-6", "Sonnet 5.6", "high"),
+            model("claude-fable-5-1", "Fable 5.1", "medium")]}]}}}});
+    fs::write(catalogs.join("a.json"), account(1, "medium").to_string()).unwrap();
+    fs::write(catalogs.join("b.json"), account(2, "low").to_string()).unwrap();
+    fs::write(catalogs.join("c.json"), published.to_string()).unwrap();
+    let effort = |name: &str| crate::effort_of(dir.path(), name, None, None);
+    assert_eq!(
+        effort("Sonnet 5.6").as_deref(),
+        Some("low"),
+        "the account's newest"
+    );
+    assert_eq!(
+        effort("Fable 5.1").as_deref(),
+        Some("medium"),
+        "only published"
+    );
+}
+
+/// Claude keeps `*.badges.json` beside an account's catalog, whose models have no name
+/// or window: never the one that counts, whichever file is read first.
+#[test]
+fn a_catalog_entry_without_a_name_or_window_hides_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalogs = dir.path().join("cache/model-catalog");
+    let project = dir.path().join("projects/-work");
+    fs::create_dir_all(&catalogs).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let own =
+        |model: Value| json!({"fetchedAt":9,"catalog":{"config":{"models":[model]}}}).to_string();
+    fs::write(
+        catalogs.join("a-cc.badges.json"),
+        own(json!({"id":"claude-opus-5-6","section":"main"})),
+    )
+    .unwrap();
+    fs::write(
+        catalogs.join("b.json"),
+        own(json!({"id":"claude-opus-5-6","name":"Opus 5.6"})),
+    )
+    .unwrap();
+    fs::write(
+        catalogs.join("published-c.json"),
+        json!({"fetchedAt":1,"document":{"surfaces":{"cc":{"model_selector_config":[{"models":[
+            {"id":"claude-opus-5-6","name":"Opus 5.6","runtime":{"max_input_tokens":1_000_000}}]}]}}}})
+        .to_string(),
+    )
+    .unwrap();
+    let transcript = project.join("session.jsonl");
+    let mut usage = super::super::usage::Usage::default();
+    vendetta_harness::usage::UsageRecords::observe(
+        &mut usage,
+        &json!({"type":"assistant","isSidechain":false,"sessionId":"session","message":{
+            "id":"m","model":"claude-opus-5-6","usage":{"input_tokens":10,"output_tokens":1}}}),
+        "session",
+    );
+    let info = vendetta_harness::usage::UsageRecords::info(&usage, true, &transcript);
+    assert_eq!(info.model.unwrap().name, "Opus 5.6");
+    assert_eq!(info.context.unwrap().window, Some(1_000_000));
+}
