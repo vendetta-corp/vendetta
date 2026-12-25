@@ -442,6 +442,8 @@ mod tests {
         idle_stopped: bool,
     ) -> HistoryListing {
         HistoryListing {
+            early_keys: Vec::new(),
+            process_key_spent: false,
             entry: history::Entry {
                 boot: "b".into(),
                 server: String::new(),

@@ -11,7 +11,8 @@ stops a running tool: Claude drops prompts from Mods until someone types there,
 so Vendetta's next prompt is refused with that reason, and once a prompt is
 typed in the terminal, Vendetta's runs again. A prompt held when Escape stops
 the tool joins its result and reads read; one held when Escape stops an answer
-reads dropped and never runs.
+reads dropped and never runs. Escape over a /compact, sent by Vendetta or typed
+there, has the next prompt refused with the same reason.
 """
 import json
 import os
@@ -64,6 +65,7 @@ kinds = []
 answering = threading.Event()
 released = threading.Event()
 streaming = threading.Event()
+compacting = threading.Event()
 
 
 def reply(text, request):
@@ -72,12 +74,22 @@ def reply(text, request):
     last = json.dumps([message for message in request.get('messages', [])
                        if message.get('role') == 'user'][-1:])
     tool = None
+    if 'create a detailed summary' in text:
+        kinds.append('compact')
+        # Still compacting when the owner presses Escape.
+        compacting.set()
+        released.wait(120)
+        return
     if TITLE_ASK in text or 'Write the title' in text:
         kinds.append('title')
         answer = 'Synthetic interrupt fixture'
     elif LATER in last:
         kinds.append('later')
         answer = LATER_REPLY
+    # Claude joins it to the prompt before that Escape left unanswered.
+    elif TYPED in last:
+        kinds.append('typed')
+        answer = TYPED_REPLY
     elif STREAMED in last:
         kinds.append('streamed')
         # Still answering when the owner presses Escape.
@@ -87,9 +99,6 @@ def reply(text, request):
     elif DROPPED in last:
         kinds.append('dropped')
         answer = 'The dropped prompt ran.'
-    elif TYPED in last:
-        kinds.append('typed')
-        answer = TYPED_REPLY
     elif ESCAPED_ID in last:
         kinds.append('escaped-result')
         answer = 'The slow tool finished, which Escape should have prevented.'
@@ -136,6 +145,13 @@ def reply(text, request):
 
 def slow_tool_running():
     return subprocess.run(['pgrep', '-f', MARKER], capture_output=True).returncode == 0
+
+
+def assert_stopped(receipt):
+    """The refusal says Escape stopped the agent, and that nothing was sent."""
+    message = receipt.pop('message', '')
+    assert receipt == {'id': receipt['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
+    assert 'command was stopped with Escape' in message and 'was not sent' in message, message
 
 
 def queued_tool_ran():
@@ -274,7 +290,7 @@ def main():
         assert fate == 'read', fate
         # Claude's own rule: a person's Stop stands until they type.
         receipt = call('send_message', {'id': agent['id'], 'text': LATER})
-        assert receipt == {'id': agent['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
+        assert_stopped(receipt)
         assert 'later' not in kinds, kinds
         tmux('send-keys', '-t', 'interrupt', '-l', TYPED)
         wait(lambda: TYPED in screen(), lambda: f'The typed prompt did not show:\n{screen()}')
@@ -301,6 +317,53 @@ def main():
         assert fate == 'dropped', fate
         assert 'dropped' not in kinds, kinds
         print('PASS a prompt held when Escape stops an answer reads dropped and is never sent')
+
+        # Escape over /compact, sent by Vendetta or typed, ends no turn, and Claude
+        # drops prompts from Mods all the same.
+        def type_prompt():
+            # What Escape put back in the message box goes first.
+            tmux('send-keys', '-t', 'interrupt', 'C-u')
+            tmux('send-keys', '-t', 'interrupt', '-l', TYPED)
+            wait(lambda: f'❯ {TYPED}' in screen(), lambda: f'The typed prompt did not show:\n{screen()}')
+            tmux('send-keys', '-t', 'interrupt', 'Enter')
+            wait(lambda: kinds.count('typed') > typed,
+                 lambda: f'The typed prompt did not run:\n{screen()}\n{kinds}', timeout=60)
+            return wait(lambda: claude('idle'), lambda: f'The session never read idle:\n{screen()}')
+
+        for typed_there in (False, True):
+            typed = kinds.count('typed')
+            agent = type_prompt()
+            # Vendetta's prompts go again: what it says next is of this Escape, not the last.
+            later = kinds.count('later')
+            receipt = call('send_message', {'id': agent['id'], 'text': LATER})
+            assert receipt.get('submitted') is True, receipt
+            wait(lambda: kinds.count('later') > later, lambda: f'The prompt did not run:\n{screen()}\n{kinds}')
+            agent = wait(lambda: claude('idle'), lambda: f'The session never read idle:\n{screen()}')
+            compacting.clear()
+            if typed_there:
+                tmux('send-keys', '-t', 'interrupt', '-l', '/compact')
+                wait(lambda: '❯ /compact' in screen(), lambda: f'/compact did not show:\n{screen()}')
+                tmux('send-keys', '-t', 'interrupt', 'Enter')
+            else:
+                receipt = call('send_message', {'id': agent['id'], 'text': '/compact'})
+                assert receipt.get('submitted') is True, receipt
+            assert compacting.wait(60), f'/compact did not run:\n{screen()}\n{kinds}'
+            wait(lambda: 'Compacting' in screen(), lambda: f'Claude does not show it compacts:\n{screen()}')
+            tmux('send-keys', '-t', 'interrupt', 'Escape')
+            wait(lambda: 'Compacting' not in screen(), lambda: f'Escape did not stop /compact:\n{screen()}')
+            agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle:\n{screen()}')
+            later = kinds.count('later')
+            assert_stopped(call('send_message', {'id': agent['id'], 'text': LATER}))
+            assert kinds.count('later') == later, kinds
+            # A command is refused as a prompt is.
+            compacts = kinds.count('compact')
+            assert_stopped(call('send_message', {'id': agent['id'], 'text': '/compact'}))
+            assert kinds.count('compact') == compacts, kinds
+            # Vendetta never sends /clear: that is not Escape's doing.
+            receipt = call('send_message', {'id': agent['id'], 'text': '/clear'})
+            assert receipt.get('rejected') is True and receipt.get('reason') != 'stopped', receipt
+            print(f'PASS after Escape over a /compact {"typed there" if typed_there else "Vendetta sent"}, '
+                  'the next prompt is refused, saying so')
     finally:
         released.set()
         if rpc is not None:

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     os::unix::net::UnixStream,
-    sync::{Arc, Mutex, mpsc::Receiver},
+    sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
@@ -29,9 +29,11 @@ use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::secrets::{
-    Actor, Changed, DecideArgs, RequestsAnswer, SECRET_DECIDE, SECRET_REQUESTS, SecretRequest,
+    Actor, Changed, DecideArgs, Passed, PassedPlugin, RequestsAnswer, SECRET_DECIDE,
+    SECRET_REQUESTS, SealedAnswer, SecretRequest,
 };
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
+use vendetta_secrets::Who;
 
 /// What the coordinator's link needs of the control server.
 pub struct Hooks {
@@ -342,6 +344,17 @@ fn ask_giver(link: &Arc<Link>, worker: &str, method: &str, args: Value) -> Resul
     )
 }
 
+/// Whether another worker's answer says this one's caller may never ask it.
+fn not_its_to_ask(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    [
+        "owner_only",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+    ]
+    .iter()
+    .any(|code| said.contains(&format!("{code}: ")))
+}
+
 /// `prompts`: a conversation's of the worker that runs it, those named by id
 /// each of the worker it was sent to, and otherwise this worker's own, which
 /// `local` lists. One whose worker cannot be asked is `unanswered`, never left
@@ -394,7 +407,7 @@ pub fn prompts(
                 listed.unanswered.extend(theirs.unanswered);
             }
             // Never to be answered: this worker may not follow it.
-            Err(error) if format!("{error:#}").contains("owner_only:") => {}
+            Err(error) if not_its_to_ask(&error) => {}
             Err(_) => listed.unanswered.extend(ids),
         }
     }
@@ -402,104 +415,149 @@ pub fn prompts(
 }
 
 /// Cancels the alert `args` name on the worker that set it, or `None` for
-/// this worker's own: another's has the number this worker's listing gave it.
+/// this worker's own: another's has the number this worker's listing gave it,
+/// so the one that listed it says which of its own that is.
 pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
-    let Some(id) = args["id"].as_u64().filter(|id| id >> OWN_ALERTS != 0) else {
+    let Some(id) = args["id"].as_u64().filter(|id| id & ELSEWHERE != 0) else {
         return Ok(None);
     };
-    let known = super::coordinator::workers().workers;
-    let mut workers = known.iter().filter(|worker| alert_id(&worker.id, id) == id);
-    let Some(worker) = workers.next() else {
-        return Ok(None);
-    };
-    ensure!(
-        workers.next().is_none(),
-        "Another worker's alerts are numbered as {}'s are; cancel it there",
-        worker.name
-    );
     may_ask(control, "cancel_alert", Asker::OwnerOrWorker)?;
     let link = link().context(UNLINKED)?;
-    let own = id & ((1 << OWN_ALERTS) - 1);
-    let mut cancelled = ask_giver(&link, &worker.id, "cancel_alert", json!({"id": own}))?;
+    let asked = asked(&link, "alerts", &json!({}));
+    let found = asked.answered.iter().find_map(|(worker, _, listed)| {
+        let alerts = listed["alerts"].as_array()?;
+        let mut own = alerts.iter().filter_map(|alert| alert["id"].as_u64());
+        Some((worker, own.find(|own| alert_id(worker, *own) == id)?))
+    });
+    let Some((worker, own)) = found else {
+        let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
+        let known = super::coordinator::workers().workers;
+        let mut silent = known
+            .iter()
+            .filter(|worker| alert_id(&worker.id, id) == id && !answered(&worker.id));
+        let Some(worker) = silent.next() else {
+            bail!("No alert {id} is waiting");
+        };
+        let why = asked
+            .unanswered
+            .iter()
+            .find(|silent| silent.id == worker.id);
+        let why = why.map_or("Not linked to the coordinator now", |silent| &silent.why);
+        bail!("worker_unreachable: {}: {why}", worker.name);
+    };
+    let mut cancelled = ask_giver(&link, worker, "cancel_alert", json!({"id": own}))?;
     cancelled["id"] = json!(id);
     Ok(Some(cancelled))
 }
 
-/// The open requests of this worker, `local`, and of every other: an agent's
-/// there, by its wrapped conversation, naming its worker. Asks and
-/// confirmations only where `typed`. A worker that did not answer is
-/// `unanswered`: what it asked for may be open still.
-pub fn secret_requests(mut local: RequestsAnswer, typed: bool) -> RequestsAnswer {
-    let others = || {
-        let me = vendetta_base::enrollment::enrollment().map(|enrolled| enrolled.worker_id);
-        let workers = super::coordinator::workers().workers;
-        workers
-            .into_iter()
-            .map(|worker| worker.id)
-            .filter(move |id| me.as_ref() != Some(id))
+/// The open requests of this worker, `local`, and of every other, as each
+/// gives them to `who`: an agent's there, by its wrapped conversation, naming
+/// its worker. A worker that did not answer is `unanswered`: what it asked for
+/// may be open still.
+pub fn secret_requests(mut local: RequestsAnswer, who: &Who) -> RequestsAnswer {
+    let me = vendetta_base::enrollment::enrollment().map(|enrolled| enrolled.worker_id);
+    let others = super::coordinator::workers().workers.into_iter();
+    let others = others
+        .map(|worker| worker.id)
+        .filter(|id| me.as_ref() != Some(id));
+    let Ok(passed) = passed(who, None) else {
+        return local;
     };
-    let answered = match link().map(|link| listed(&link, SECRET_REQUESTS, &json!({}))) {
-        Some(Ok((answered, _))) => answered,
-        // Not one of the owner's own workers: the others' are not for it.
-        Some(Err(error)) if format!("{error:#}").contains("owner_only:") => return local,
-        _ => Vec::new(),
-    };
-    local
-        .unanswered
-        .extend(others().filter(|id| !answered.iter().any(|(answered, ..)| answered == id)));
+    let args = json!({"passed": passed});
+    let (answered, failed) = link()
+        .and_then(|link| listed(&link, SECRET_REQUESTS, &args).ok())
+        .unwrap_or_default();
+    local.unanswered.extend(others.filter(|id| {
+        // One that refuses `who`, such as a platform whose approvals are off
+        // there, has none for it.
+        let refused = |failed: &Unanswered| failed.id == *id && failed.why.contains("owner_only: ");
+        !answered.iter().any(|(answered, ..)| answered == id) && !failed.iter().any(refused)
+    }));
     for (_, name, mut result) in answered {
-        let requests = result["requests"].as_array_mut().map(std::mem::take);
+        let requests = (result.get_mut("requests"))
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take);
         // Read one by one: one this worker cannot read hides none of the others.
-        for request in requests.unwrap_or_default() {
-            let Ok(mut request) = serde_json::from_value::<SecretRequest>(request) else {
-                continue;
-            };
-            let Actor::Agent(agent) = &mut request.requester else {
-                continue;
-            };
-            agent.worker = Some(name.clone());
-            if typed || !vendetta_secrets::typed(request.access) {
-                local.requests.push(request);
-            }
-        }
+        let requests = requests
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|request| serde_json::from_value::<SecretRequest>(request).ok())
+            .filter_map(|mut request| {
+                let Actor::Agent(agent) = &mut request.requester else {
+                    return None;
+                };
+                agent.worker = Some(name.clone());
+                Some(request)
+            });
+        // As many as a worker holds open: a made host's word goes no further.
+        local
+            .requests
+            .extend(requests.take(vendetta_secrets::OPEN_TOTAL));
     }
     local.requests.sort_by_key(|request| request.at_ms);
     local
 }
 
-/// Decides another worker's open request there, for a caller this worker
-/// checked. What the owner typed crosses sealed to that worker, so neither the
-/// coordinator nor anything on the way reads it. Without `typed`, as Telegram's
-/// and Discord's callers, an ask or a confirmation is refused as at home.
-pub fn secret_decide(mut args: DecideArgs, typed: bool) -> Result<Value> {
+/// `secret_decide` on another worker's open request, there, for `who`, whom this
+/// worker checked. What the owner typed crosses sealed to that worker, so neither
+/// the coordinator nor anything on the way reads it.
+pub fn secret_decide(mut args: DecideArgs, who: &Who) -> Result<Value> {
     let link = link().context(UNLINKED)?;
-    let (worker, request) = prompt_worker(&args.request)
-        .map(|(worker, request)| (worker.to_owned(), request.to_owned()))
-        .context("Not another worker's request")?;
-    if !typed {
-        let open = secret_requests(RequestsAnswer::default(), true);
-        ensure!(
-            !open.unanswered.contains(&worker),
-            "worker_unreachable: its worker did not answer"
-        );
-        let found = open.requests.iter().find(|open| open.id == args.request);
-        ensure!(
-            found.is_none_or(|open| !vendetta_secrets::typed(open.access)),
-            "owner_only: an ask or a confirmation is decided in the app or a terminal"
-        );
+    let (worker, request) = prompt_worker(&args.request).context("Not another worker's request")?;
+    let sealed = (args.value.take())
+        .map(|value| {
+            ensure!(
+                value.expose().len() <= vendetta_protocol::secrets::MAX_VALUE,
+                "secrets_too_large"
+            );
+            let public = super::credentials::sealing_key(worker)?;
+            vendetta_secrets::sealed::seal_answer(&public, request, &value)
+        })
+        .transpose()?;
+    let mut params = serde_json::to_value(&args)?;
+    params["passed"] = json!(passed(who, sealed)?);
+    ask_giver(&link, worker, SECRET_DECIDE, params)
+}
+
+/// What another worker is told of `who`, whom this one lets decide.
+fn passed(who: &Who, sealed: Option<SealedAnswer>) -> Result<Passed> {
+    let plugin = match who {
+        Who::Owner => None,
+        Who::Plugin {
+            name,
+            approves: true,
+            apps,
+        } => Some(PassedPlugin {
+            name: name.clone(),
+            apps: *apps,
+        }),
+        _ => bail!("owner_only: another worker's requests are the owner's to decide"),
+    };
+    Ok(Passed { plugin, sealed })
+}
+
+/// `secret_requests` or `secret_decide` for another of the owner's workers: on
+/// this one's requests, with this one's rules for whoever asks there.
+pub fn secret_passed(method: &str, mut params: Value, stop: &AtomicBool) -> Result<Value> {
+    let passed = params
+        .as_object_mut()
+        .and_then(|params| params.remove("passed"))
+        .context("Another worker says who asks")?;
+    let Passed { plugin, sealed } = serde_json::from_value(passed)?;
+    let who = plugin.map_or(Who::Owner, |plugin| Who::Plugin {
+        name: plugin.name,
+        approves: true,
+        apps: plugin.apps,
+    });
+    ensure!(params.get("value").is_none(), "A value crosses sealed");
+    if let Some(sealed) = sealed {
+        let request = params["request"].as_str().unwrap_or_default();
+        let secret = vendetta_people::identity::seal_secret()?;
+        let value = vendetta_secrets::sealed::open_answer(&secret, request, &sealed)?;
+        params["value"] = serde_json::to_value(value)?;
     }
-    ensure!(args.sealed.is_none(), "sealed is the coordinator's link's");
-    if let Some(value) = args.value.take() {
-        ensure!(
-            value.expose().len() <= vendetta_protocol::secrets::MAX_VALUE,
-            "secrets_too_large"
-        );
-        let public = super::credentials::sealing_key(&worker)?;
-        args.sealed = Some(vendetta_secrets::sealed::seal_answer(
-            &public, &request, &value,
-        )?);
-    }
-    ask_giver(&link, &worker, SECRET_DECIDE, serde_json::to_value(&args)?)
+    let secrets = vendetta_people::secrets::worker();
+    vendetta_secrets::methods::serve_as(secrets, method, params, &who, stop)
 }
 
 /// This worker's alerts with every other linked worker's: theirs keyed to
@@ -597,6 +655,13 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     local
 }
 
+/// The entries of `value`'s `list` that are objects: another worker writes them
+/// as it likes, and a field set on anything else panics.
+fn objects(value: &Value, list: &str) -> Vec<Value> {
+    let entries = value[list].as_array().cloned().unwrap_or_default();
+    entries.into_iter().filter(Value::is_object).collect()
+}
+
 /// This worker's Live Activities with every other linked worker's: an
 /// agent's named by its wrapped conversation, any other's by its worker too.
 pub fn live(mut local: Value) -> Value {
@@ -605,7 +670,7 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        for mut activity in result["activities"].as_array().cloned().unwrap_or_default() {
+        for mut activity in objects(&result, "activities") {
             let own = text(&activity, "id").to_owned();
             activity["id"] = json!(match activity["conversation_key"].as_str() {
                 Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
@@ -619,18 +684,21 @@ pub fn live(mut local: Value) -> Value {
     local
 }
 
-/// The bits of a worker's own alert numbers.
-const OWN_ALERTS: u32 = 40;
+/// Set in another worker's alert's number here, and in none of a worker's own,
+/// a clock's milliseconds times a thousand (`alerts.rs`), until 2112.
+const ELSEWHERE: u64 = 1 << 52;
+/// The low bits of its own number that one keeps: twelve days of them.
+const OWN_BITS: u32 = 40;
 
-/// Another worker's alert `id` in this worker's listing: its own numbers
-/// stay below 2^40, and each worker's land in their own range above, as
-/// apps read ids as numbers (below 2^53).
+/// Another worker's alert `id` in this worker's listing, below 2^53 as apps
+/// read ids as numbers: marked, its worker's range, and the end of its own
+/// number. That is not all of it, so the worker's listing gives it back.
 fn alert_id(worker: &str, id: u64) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in worker.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    ((hash % 0x1fff) + 1) << OWN_ALERTS | (id & ((1 << OWN_ALERTS) - 1))
+    ELSEWHERE | (hash % 0x1000) << OWN_BITS | (id & ((1 << OWN_BITS) - 1))
 }
 
 /// The full text of another worker's reply, as the coordinator marked its
@@ -695,7 +763,7 @@ vendetta_instance::instance_local! {
 
 /// Another worker's `event`, or the link's change (`None`): the answers it
 /// changes are asked again.
-fn forget_kept(event: Option<&Event>) {
+pub(crate) fn forget_kept(event: Option<&Event>) {
     let mut kept = KEPT_ANSWERS.lock().unwrap();
     for (method, events) in KEPT {
         if event.is_none_or(|event| events.contains(event)) {
@@ -1026,6 +1094,10 @@ fn theirs(entry: &mut Value, id: &str, name: &str) {
         sandbox.insert("host_pane".into(), Value::Null);
     }
     map.remove("picture");
+    // The coordinator says which worker runs the Master, never its own listing.
+    if vendetta_base::enrollment::told_master().is_none_or(|master| master.id != id) {
+        map.remove("master");
+    }
     map.insert("worker".into(), worker);
 }
 
@@ -1044,6 +1116,17 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
         })
         .filter(|key| worker_identity(key).is_some())
         .collect()
+}
+
+/// Why worker `name` gave no history: what the coordinator says of it, by its name.
+fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
+    if format!("{error:#}").starts_with("worker_unreachable: ") {
+        return error;
+    }
+    let name = if name.is_empty() { "its worker" } else { name };
+    error.context(format!(
+        "worker_unreachable: {name} did not give its history"
+    ))
 }
 
 /// `list_history` of conversations named by key: this worker's own, then
@@ -1076,7 +1159,7 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                        "params": {"conversation_keys": inner}}),
                 LISTING_TIME,
             )
-            .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            .map_err(|error| unheard(&name, error))?;
             add_recorded(&mut listing, answer["recorded"].clone());
             if answer["incomplete"] == true {
                 listing["incomplete"] = json!(true);
@@ -1396,11 +1479,8 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 format!("{name}/{own}")
             }
         };
-        for mut project in result["projects"].as_array().cloned().unwrap_or_default() {
-            let places: Vec<Value> = project["places"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+        for mut project in objects(&result, "projects") {
+            let places: Vec<Value> = objects(&project, "places")
                 .into_iter()
                 .map(|mut place| {
                     let own = text(&place, "place").to_owned();
@@ -1428,6 +1508,7 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                     // worker names them, so a launch by it goes there.
                     project["places"] = json!(places);
                     project["default_place"] = json!(theirs(text(&project, "default_place")));
+                    project["checkouts"] = json!(objects(&project, "checkouts"));
                     for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
                         checkout["place"] = json!(theirs(text(checkout, "place")));
                         checkout["worker"] = json!(id);
@@ -1759,7 +1840,10 @@ fn by_keys(
         part[*list] = json!(keys);
         let answer = match worker {
             None => control.call_inner(name, part),
-            Some(_) => forward(keys[0], &part),
+            Some(_) => forward(keys[0], &part).and_then(|answer| {
+                ensure!(answer[*list].is_array(), "its answer names no {list}");
+                Ok(answer)
+            }),
         };
         sides.add(on, list, answer);
     }
@@ -1773,7 +1857,7 @@ fn by_keys(
 pub fn master_call(method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "master_unreachable: the Master runs on another worker, and the coordinator is down"
+            "master_unreachable: the Master runs on another worker, and this one has no link to the coordinator"
         )
     })?;
     ask(
@@ -1790,7 +1874,7 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
 pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "worker_unreachable: this agent runs on another worker, and the coordinator is down"
+            "worker_unreachable: this agent runs on another worker, and this one has no link to the coordinator"
         )
     })?;
     ask(
@@ -1940,7 +2024,7 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     /// A thread is telling the coordinator of them.
-    static TELLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TELLING: AtomicBool = AtomicBool::new(false);
 }
 /// The most keys one `fleet_chats_deleted` names, as the coordinator takes.
 const TELL_CHUNK: usize = 256;
@@ -1966,7 +2050,7 @@ pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {
 pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "{}: this schedule runs on another worker, and the coordinator is down",
+            "{}: this schedule runs on another worker, and this one has no link to the coordinator",
             vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
         )
     })?;
@@ -2018,6 +2102,21 @@ pub fn changed(hooks: &Hooks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_workers_alert_number_is_never_one_of_this_workers_own() {
+        // Alerts set now, and as this century ends.
+        let own = [1_798_189_819_152_000_u64, 4_102_444_800_000_000];
+        for own in own {
+            assert_eq!(own & ELSEWHERE, 0);
+            let there = alert_id("8ce1217ea890d002", own);
+            assert_ne!(there & ELSEWHERE, 0);
+            assert!(there < 1 << 53, "apps read numbers exactly below 2^53");
+            // Another's of one worker, or one of another worker, has another number.
+            assert_ne!(there, alert_id("8ce1217ea890d002", own + 1));
+            assert_ne!(there, alert_id("9810591106d197ad", own));
+        }
+    }
 
     #[test]
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {

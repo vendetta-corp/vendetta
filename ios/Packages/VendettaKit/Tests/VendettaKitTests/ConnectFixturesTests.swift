@@ -293,7 +293,6 @@ final class SessionFallbackTests: XCTestCase {
         XCTAssertFalse(endpoints.hasWorkers())
         XCTAssertTrue(endpoints.workerUnreachable(worker: "00112233aabbccdd"))
         XCTAssertFalse(endpoints.workerUnreachable(worker: "8899aabbccddeeff"))
-        XCTAssertFalse(endpoints.coordinatorDown())
         XCTAssertTrue(endpoints.unreachableNote(name: "desk").hasPrefix("desk isn't linked to the coordinator."))
 
         factory.setDown(true)

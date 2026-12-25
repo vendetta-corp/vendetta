@@ -385,15 +385,20 @@ struct LinkText: UIViewRepresentable {
             preview(identifier)
         }
 
-        /// The link alone on a plain card, lifted from where it sits in the text.
+        /// The link alone, lifted from where it sits in the text.
         func preview(_ identifier: any NSCopying) -> UITargetedPreview? {
-            guard let view, let range = (identifier as? NSValue)?.rangeValue,
+            guard let view, view.window != nil, let range = (identifier as? NSValue)?.rangeValue,
                   NSMaxRange(range) <= view.textStorage.length
             else { return nil }
             let layout = view.layoutManager
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let rect = layout.boundingRect(forGlyphRange: glyphs, in: view.textContainer)
-            let text = NSMutableAttributedString(attributedString: view.textStorage.attributedSubstring(from: range))
+            return Self.lifted(view.textStorage.attributedSubstring(from: range), accent: accent, from: rect, in: view)
+        }
+
+        /// A link's words alone on a plain card, lifted from `rect` in `container`, which is in a window.
+        static func lifted(_ link: NSAttributedString, accent: UIColor, from rect: CGRect, in container: UIView) -> UITargetedPreview {
+            let text = NSMutableAttributedString(attributedString: link)
             let whole = NSRange(location: 0, length: text.length)
             text.removeAttribute(.link, range: whole)
             text.removeAttribute(.backgroundColor, range: whole)
@@ -401,7 +406,7 @@ struct LinkText: UIViewRepresentable {
             let label = UILabel()
             label.attributedText = text
             label.numberOfLines = 0
-            let room = (view.window?.bounds.width ?? 390) - 64
+            let room = (container.window?.bounds.width ?? 390) - 64
             let size = label.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude))
             label.frame = CGRect(x: 12, y: 8, width: min(size.width, room), height: size.height)
             let card = UIView(frame: CGRect(x: 0, y: 0, width: label.frame.width + 24, height: size.height + 16))
@@ -411,7 +416,7 @@ struct LinkText: UIViewRepresentable {
             parameters.backgroundColor = .systemBackground
             parameters.visiblePath = UIBezierPath(roundedRect: card.bounds, cornerRadius: 12)
             return UITargetedPreview(
-                view: card, parameters: parameters, target: UIPreviewTarget(container: view, center: CGPoint(x: rect.midX, y: rect.midY)))
+                view: card, parameters: parameters, target: UIPreviewTarget(container: container, center: CGPoint(x: rect.midX, y: rect.midY)))
         }
 
         static func actions(for url: URL, open: @escaping @MainActor () -> Void) -> [UIMenuElement] {

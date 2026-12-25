@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-voice-elevenlabs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Voice calls' provider for Vendetta: ElevenLabs Speech Engine hears and speaks"
 license = "AGPL-3.0-only"

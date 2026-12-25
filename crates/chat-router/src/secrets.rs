@@ -475,17 +475,16 @@ impl Router {
             minutes: (scope == Some(Scope::Project)).then_some(minutes),
             vault: picked.as_ref().map(|vault| vault.id.clone()),
             value,
-            sealed: None,
         };
         self.active()?;
         let answer = self
             .control
             .call(contract::SECRET_DECIDE, serde_json::to_value(&args)?);
         // Refused before it left: the request is as open as it was.
-        if answer
-            .as_ref()
-            .is_err_and(|error| format!("{error:#}").contains("worker_unreachable: "))
-        {
+        let away = |cause: &(dyn std::error::Error + 'static)| {
+            cause.to_string().starts_with("worker_unreachable: ")
+        };
+        if answer.as_ref().is_err_and(|error| error.chain().any(away)) {
             self.state.secret_cards.push(card);
             self.save()?;
             self.callback_refusal(update, AWAY);
@@ -517,10 +516,14 @@ impl Router {
             Err(_) if expired => {
                 self.callback_refusal(update, "This request expired. Nothing was decided.")
             }
-            Err(_) => self.callback_refusal(
-                update,
-                "The decision's outcome is unknown; check `vendetta secret requests` in a terminal.",
-            ),
+            Err(_) => {
+                // Open still, it gets a card of its own.
+                self.secrets.due = true;
+                self.callback_refusal(
+                    update,
+                    "The decision's outcome is unknown; check `vendetta secret requests` in a terminal.",
+                )
+            }
         }
         Ok(())
     }

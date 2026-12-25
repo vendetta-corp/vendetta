@@ -381,7 +381,9 @@ pub struct DeleteAgent {
     /// no agent runs: `VENDETTA_AGENT`. The agent that runs the caller wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<String>,
-    /// Only one that has exited: refused while a process runs it.
+    /// The owner's deletion of a conversation that has exited, as
+    /// `delete_history` deletes one: kept or leading a team alike, and refused
+    /// while a process runs it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exited: bool,
 }

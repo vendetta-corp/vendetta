@@ -372,17 +372,10 @@ impl ChatView {
                 .worker
                 .as_ref()
                 .map_or("Its worker", |w| w.name.as_str());
-            let why = if self
-                .model
-                .endpoints
-                .as_ref()
-                .is_some_and(|endpoints| endpoints.coordinator_down())
-            {
-                "Its messages show once the coordinator is back."
-            } else {
-                "Its messages show once it links again."
-            };
-            return Some((format!("{name} can't be reached"), why.into()));
+            return Some((
+                format!("{name} can't be reached"),
+                "Its messages show once it can be reached again.".into(),
+            ));
         }
         Some(("No messages yet".into(), "Send a prompt to start.".into()))
     }

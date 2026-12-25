@@ -6,7 +6,9 @@ installed, and a synthetic loopback model. Launched by Vendetta on opus at high
 effort, the idle agent moves to sonnet at low: its agent_info shows the new pair
 before any response, and the launch a restore repeats names them instead. While a
 turn runs, a change waits for the turn and never interrupts it; then it shows.
-A level Claude does not take is refused before anything is sent.
+A level Claude does not take is refused before anything is sent. choice_ms, which the
+apps read agent_info on, moves for a switch made in the chat, in the terminal or held
+behind a turn, once agent_info has it.
 Once a reply warmed the prompt cache, Claude asks in its terminal before a model
 switch; the one the owner picked through Vendetta goes through without that
 dialog. A dialog the Mod cannot settle (here a settings hook that asks before
@@ -69,12 +71,27 @@ def reply(text, request):
     return 'ok'
 
 
-def beside(root, call, tmux, slow):
+def newest_sonnet(env):
+    """The Sonnet this Claude lists as its newest: its id, name and levels. Claude shows a model
+    newer than itself by its bare id and runs it at a level of its own choosing."""
+    asked = subprocess.run(
+        ['claude', '-p', '--safe-mode', '--tools', '', '--no-session-persistence', '--input-format', 'stream-json',
+         '--output-format', 'stream-json', '--verbose'],
+        input=json.dumps({'type': 'control_request', 'request_id': 'models', 'request': {'subtype': 'initialize'}}) + '\n',
+        capture_output=True, text=True, env=env, timeout=60)
+    said = [json.loads(line) for line in asked.stdout.splitlines() if line.startswith('{')]
+    models = next((line['response']['response']['models'] for line in said if line.get('type') == 'control_response'), [])
+    sonnet = next((model for model in models if model['value'] == 'sonnet'), None)
+    assert sonnet, f'Claude lists no Sonnet: {models}\n{asked.stderr}'
+    return sonnet['resolvedModel'], sonnet['description'].split(' · ')[0], sonnet['supportedEffortLevels']
+
+
+def beside(root, call, tmux, slow, sonnet, sonnet_name):
     """The same switches in an agent whose background subagent works on."""
     project = root / 'beside'
     # Started here in the default mode: auto mode's check of a subagent needs Claude's own server.
     target = tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'fixtures:', '-c', str(project),
-                  'claude', '--permission-mode', 'default', '--model', 'claude-sonnet-5-6').strip()
+                  'claude', '--permission-mode', 'default', '--model', sonnet).strip()
     screen = lambda: tmux('capture-pane', '-p', '-t', target)
 
     def agent(*states):
@@ -94,9 +111,9 @@ def beside(root, call, tmux, slow):
     switched = call('send_message', {**key, 'text': '/model claude-fable-5-1'})
     assert switched.get('submitted') is True, switched
     wait(lambda: shown() == ('Fable 5.1', 'high'), lambda: f'/model did not show its effort: {shown()}\n{screen()}')
-    switched = call('set_agent_choice', {**key, 'model': 'claude-sonnet-5-6'})
+    switched = call('set_agent_choice', {**key, 'model': sonnet})
     assert switched['changed'] is True, switched
-    wait(lambda: shown() == ('Sonnet 5.6', 'low'), lambda: f'The switch did not show its effort: {shown()}\n{screen()}')
+    wait(lambda: shown() == (sonnet_name, 'low'), lambda: f'The switch did not show its effort: {shown()}\n{screen()}')
     print('PASS a switched model shows the effort it runs with before any reply')
 
     sent = call('send_message', {**key, 'text': SPAWN})
@@ -156,12 +173,6 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark',
             'projects': {str(root / 'beside'): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        catalog = config / 'cache/model-catalog'
-        catalog.mkdir(parents=True)
-        levels = ['low', 'medium', 'high', 'xhigh', 'max']
-        (catalog / 'owned.json').write_text(json.dumps({'fetchedAt': 1, 'catalog': {'config': {'models': [
-            {'id': 'claude-fable-5-1', 'name': 'Fable 5.1', 'runtime': {'default_effort': 'high', 'effort_levels': levels}},
-            {'id': 'claude-sonnet-5-6', 'name': 'Sonnet 5.6', 'runtime': {'default_effort': 'medium', 'effort_levels': levels}}]}}}))
         project = root / 'project'
         for path in (project, root / 'beside'):
             subprocess.run(['git', 'init', '-q', str(path)], check=True, env=git_env.clean())
@@ -196,6 +207,12 @@ def main():
                    XDG_STATE_HOME=str(state), XDG_CONFIG_HOME=str(root / 'xdg'),
                    VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        sonnet, sonnet_name, levels = newest_sonnet(env)
+        catalog = config / 'cache/model-catalog'
+        catalog.mkdir(parents=True, exist_ok=True)
+        (catalog / 'owned.json').write_text(json.dumps({'fetchedAt': 1, 'catalog': {'config': {'models': [
+            {'id': 'claude-fable-5-1', 'name': 'Fable 5.1', 'runtime': {'default_effort': 'high', 'effort_levels': levels}},
+            {'id': sonnet, 'name': sonnet_name, 'runtime': {'default_effort': 'medium', 'effort_levels': levels}}]}}}))
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
 
         def tmux(*args):
@@ -227,6 +244,14 @@ def main():
             name, effort = shown()
             return (name or '').split(' ')[0], effort
 
+        def told():
+            return next(a for a in call('list_agents')['agents'] if a['id'] == found['id']).get('choice_ms')
+
+        def tells(since, expected, how):
+            # The apps read agent_info once when choice_ms moves: that one read has the new pair.
+            wait(lambda: told() != since, lambda: f'{how}: choice_ms never moved from {since}: {shown()}\n{screen()}', timeout=30)
+            assert pair() == expected, f'{how}: told before agent_info knew: {shown()}\n{screen()}'
+
         def launches():
             # What a resume repeats, and what it started with where none is kept.
             return [saved.get('own') or saved['command'] for saved in
@@ -240,6 +265,15 @@ def main():
         assert any('--model=sonnet' in c and '--effort=low' in c and '--model=opus' not in c
                    and '--effort=high' not in c for c in commands), commands
         print('PASS an idle agent moves to another model and effort, shown at once and kept for restores')
+
+        since = told()
+        assert call('send_message', {'id': found['id'], 'text': '/effort medium'}).get('submitted') is True
+        tells(since, ('Sonnet', 'medium'), '/effort in the chat')
+        since = told()
+        tmux('send-keys', '-t', receipt['target'], '-l', '/effort low')
+        tmux('send-keys', '-t', receipt['target'], 'Enter')
+        tells(since, ('Sonnet', 'low'), '/effort in the terminal')
+        print('PASS choice_ms moves once agent_info has a switch made in the chat or the terminal')
 
         # Slower than the worker waits: saved once Claude runs on it, never when it was refused.
         # A second one sent meanwhile and refused leaves the first's.
@@ -282,13 +316,15 @@ def main():
         sent = call('send_message', {'id': found['id'], 'text': HELD})
         assert sent.get('submitted') is True, sent
         running = wait(lambda: agent('running'), f'The turn did not start:\n{screen()}', timeout=30)
+        since = told()
         changed = call('set_agent_choice', {'id': running['id'], 'effort': 'max'})
         assert changed['changed'] is True and changed['queued'] is True, changed
         assert agent('running') is not None, f'The change interrupted the turn:\n{screen()}'
         assert shown()[1] == 'low', shown()
+        assert told() == since, 'choice_ms moved before the held change applied'
         release.set()
         wait(lambda: REPLY in screen(), f'The turn did not finish:\n{screen()}', timeout=60)
-        wait(lambda: shown()[1] == 'max', lambda: f'The queued effort never applied: {shown()}\n{screen()}', timeout=30)
+        tells(since, ('Sonnet', 'max'), 'a change held behind a turn')
         print('PASS a change sent mid-turn waits for the turn, then shows')
 
         # The reply warmed the cache: Claude would ask before re-reading it.
@@ -323,7 +359,7 @@ def main():
         assert call('read_agent_dialog', {'id': idle['id']})['dialog'] is None
         print('PASS once answered in the terminal the switch applies and the agent takes input again')
 
-        beside(root, call, tmux, slow)
+        beside(root, call, tmux, slow, sonnet, sonnet_name)
     finally:
         release.set()
         reported.set()

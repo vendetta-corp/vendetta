@@ -310,7 +310,7 @@ pub(crate) fn decide(
             _ => {
                 return Ok(Confirm {
                     folder: file.folder.clone(),
-        worker: file.worker.clone(),
+                    worker: file.worker.clone(),
                     hash: file.hash.clone(),
                     decision: Decision::Untrust,
                     title: format!("Stop trusting {}'s vendetta.toml?", file.project),

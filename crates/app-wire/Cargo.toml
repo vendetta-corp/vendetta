@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-app-wire"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "The Vendetta app protocol's wire types"
 license = "AGPL-3.0-only"
