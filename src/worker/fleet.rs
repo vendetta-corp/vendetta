@@ -11,10 +11,10 @@
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
 use crate::control::methods::Control;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, mpsc::Receiver},
     time::Duration,
@@ -22,9 +22,10 @@ use std::{
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
-    SECTIONS, add_recorded, extend, restore_id, sort_history, sort_overview, text,
+    SECTIONS, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
-use vendetta_protocol::rpc::deletions::DeletedConversation;
+use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
+use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, deletions::DeletedConversation};
 use vendetta_protocol::{Event, worker_identity};
 
 /// What the coordinator's link needs of the control server.
@@ -58,54 +59,29 @@ pub type Handles = vendetta_people::people::remote::Handles<Target>;
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
 
-/// Calls by handle that may name another worker's agent or entry.
-const BY_ID: &[&str] = &[
-    "read_agent",
-    "agent_place",
-    "read_agent_messages",
-    "prepare_agent_messages",
-    "read_agent_progress",
-    "read_agent_tool",
-    "read_agent_todos",
-    "read_agent_question",
-    "answer_agent_question",
-    "read_agent_approval",
-    "answer_agent_approval",
-    "read_agent_dialog",
-    "answer_agent_dialog",
-    "send_message",
-    "send_image",
-    "stage_agent_file",
-    "interrupt_agent",
-    "close_agent",
-    "kill_agent",
-    "restart_agent",
-    "close_idle_agent",
-    "idle_agent_status",
-    "wait_for_agent",
-    "read_agent_history",
-    "resume_agent",
-    "agent_info",
-    "read_agent_file",
-    "read_agent_file_image",
-    "agent_commands",
-    "rename_agent",
-    "set_agent_choice",
-    "screen",
-];
+/// Why a call about another worker's agent is refused while this one is not linked.
+const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
 
-/// Of [`BY_ID`], those only the owner makes of another worker's agent.
-const OWNER_ONLY: &[&str] = &[
-    "read_agent_file",
-    "read_agent_tool",
-    "read_agent_file_image",
-    "stage_agent_file",
-    "answer_agent_approval",
-    "answer_agent_dialog",
-    "set_agent_choice",
-    "screen",
-    "resume_agent",
-];
+/// Whether `args` name another worker's agent or conversation: by a handle of
+/// this connection's, or by a wrapped key.
+fn names_elsewhere(control: &Control, args: &Value) -> bool {
+    args["id"]
+        .as_str()
+        .is_some_and(|id| control.fleet_target(id).is_some())
+        || keys_in(args, NAMES)
+            .into_iter()
+            .any(|key| worker_identity(key).is_some())
+}
+
+/// Refuses `name` by a caller that may not make it of another worker's agent,
+/// which takes it as its owner's.
+fn may_ask(control: &Control, name: &str, asker: Asker) -> Result<()> {
+    match asker {
+        Asker::Anyone => Ok(()),
+        Asker::OwnerOrWorker => control.require_owner_or_worker(name),
+        Asker::Owner => control.require_owner(name),
+    }
+}
 
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
@@ -123,12 +99,17 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         // Another worker's conversation is unknown here, never gone, while
         // this host is of the fleet.
-        anyhow::ensure!(
-            name != "list_history"
-                || named_elsewhere(args).is_empty()
-                || !vendetta_projects::projects::registry::coordinated(),
-            "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it"
-        );
+        let elsewhere = match reach(name) {
+            Some(Reach::Agent(..) | Reach::Here(_) | Reach::Gap(_)) => {
+                names_elsewhere(control, args)
+            }
+            _ => {
+                name == "list_history"
+                    && !named_elsewhere(args).is_empty()
+                    && vendetta_projects::projects::registry::coordinated()
+            }
+        };
+        ensure!(!elsewhere, "{UNLINKED}");
         return Ok(None);
     };
     match name {
@@ -167,12 +148,25 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             {
                 write_words(control, &mut args, "prompt")?;
             }
-            by_key(&link, name, &args, "agent")
+            by_keys(control, &link, name, &args, &["agent"])
         }
-        "process_gone" => by_key(&link, name, args, "process_key"),
-        "conversation_unsaved" => by_key(&link, name, args, "conversation_key"),
-        _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
-        _ => Ok(None),
+        _ => match reach(name) {
+            Some(Reach::Agent(names, asker)) if names_elsewhere(control, args) => {
+                may_ask(control, name, asker)?;
+                if names.contains(&"id") {
+                    by_id(control, &link, name, args)
+                } else {
+                    by_keys(control, &link, name, args, names)
+                }
+            }
+            Some(Reach::Here(why)) if names_elsewhere(control, args) => {
+                bail!("worker_unsupported: {name} is for this worker's own agents: {why}")
+            }
+            Some(Reach::Gap(_)) if names_elsewhere(control, args) => {
+                bail!("worker_unsupported: {name} does not reach another worker's agents yet")
+            }
+            _ => Ok(None),
+        },
     }
 }
 
@@ -1423,12 +1417,6 @@ fn by_id(
             None => return Ok(None),
         },
     };
-    if name == "resume_agent" {
-        // Also the worker's own reconciler, resuming a declared agent it placed there.
-        control.require_owner_or_worker(name)?;
-    } else if OWNER_ONLY.contains(&name) {
-        control.require_owner(name)?;
-    }
     let mut forwarded = args.clone();
     if name == "send_message" {
         // Who sends it is this worker's to say, as for its sandboxes' agents.
@@ -1448,23 +1436,95 @@ fn by_id(
     Ok(Some(result))
 }
 
-/// A call naming another worker's agent by its wrapped key in `field`,
-/// such as a new agent's first message (`deliver_first`): that worker waits
-/// for it and sends it, as it does for its own and its sandboxes' agents.
-fn by_key(link: &Arc<Link>, name: &str, args: &Value, field: &str) -> Result<Option<Value>> {
-    let Some(key) = args[field]
-        .as_str()
-        .filter(|key| worker_identity(key).is_some())
-    else {
-        return Ok(None);
+/// A call naming agents by key in the arguments `names`, on the worker that
+/// runs them. One naming a list of agents is asked of each worker that runs
+/// some, this one too, and the answers are one, or the error says what each
+/// did; any other names one worker's.
+fn by_keys(
+    control: &mut Control,
+    link: &Arc<Link>,
+    name: &str,
+    args: &Value,
+    names: &[&str],
+) -> Result<Option<Value>> {
+    let on = |key: &str| worker_identity(key).map(|(worker, _)| worker.to_owned());
+    let forward = |key: &str, params: &Value| {
+        ask(
+            link,
+            "fleet_call",
+            json!({"key": key, "history": false, "method": name, "params": params}),
+            CALL_TIME,
+        )
     };
-    ask(
-        link,
-        "fleet_call",
-        json!({"key": key, "history": false, "method": name, "params": args}),
-        CALL_TIME,
-    )
-    .map(Some)
+    let mut workers: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
+    for key in keys_in(args, names) {
+        workers.entry(on(key)).or_default().push(key);
+    }
+    if workers.keys().all(Option::is_none) {
+        return Ok(None);
+    }
+    if workers.len() == 1 {
+        let key = workers.values().next().and_then(|keys| keys.first());
+        return forward(key.context("A call names an agent")?, args).map(Some);
+    }
+    let [list] = names else {
+        bail!("worker_unsupported: a call naming agents of two workers");
+    };
+    ensure!(
+        args[*list].is_array(),
+        "worker_unsupported: a call naming agents of two workers"
+    );
+    let mut merged: Option<Value> = None;
+    let (mut unknown, mut refused, mut changed) = (Vec::new(), Vec::new(), Vec::new());
+    let known = super::coordinator::workers().workers;
+    let me = vendetta_projects::projects::registry::me();
+    for (worker, keys) in &workers {
+        let on = match worker {
+            None if me.is_empty() => "this worker",
+            None => &me,
+            Some(id) => known
+                .iter()
+                .find(|known| known.id == *id)
+                .map_or("another worker", |known| known.name.as_str()),
+        };
+        let mut part = args.clone();
+        part[*list] = json!(keys);
+        let answer = match worker {
+            None => control.call_inner(name, part),
+            Some(_) => forward(keys[0], &part),
+        };
+        match answer {
+            Ok(mut answer) => {
+                changed.push(format!("Changed on {on}"));
+                match &mut merged {
+                    Some(merged) => {
+                        let more = answer[*list].as_array_mut().map(std::mem::take);
+                        extend(merged, list, more.unwrap_or_default());
+                    }
+                    None => merged = Some(answer),
+                }
+            }
+            Err(error) if may_have_run(&error) => {
+                let why = format!("{error:#}");
+                let why = why.strip_prefix(WORKER_UNCERTAIN).unwrap_or(&why);
+                unknown.push(format!("Unknown on {on}: {}", why.trim_start_matches(": ")));
+            }
+            Err(error) => refused.push(format!("Refused on {on}: {error:#}")),
+        }
+    }
+    // Each part sets a state, so asking again for all of them is safe.
+    let lead = match (unknown.is_empty(), refused.is_empty()) {
+        (true, true) => return Ok(merged),
+        (true, false) => String::new(),
+        (false, _) => format!("{WORKER_UNCERTAIN}: "),
+    };
+    bail!("{lead}{}", [unknown, refused, changed].concat().join(". "))
+}
+
+/// Whether a call that failed with `error` may have run all the same: a link on
+/// its way ended, or no answer came in time.
+fn may_have_run(error: &anyhow::Error) -> bool {
+    vendetta_protocol_rt::uncertain(error) || error.to_string().starts_with(WORKER_UNCERTAIN)
 }
 
 /// A call for the Master, on the worker that runs it (`MasterPlace::Elsewhere`):

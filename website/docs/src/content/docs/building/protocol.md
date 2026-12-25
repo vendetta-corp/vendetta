@@ -2482,11 +2482,17 @@ A call by such a handle, or by a wrapped `conversation_key`, goes through the
 coordinator to that worker, which runs it as its owner's call; the worker it came from
 checked its caller's rights first. `create_agent {place: "WORKER"}` (or
 `"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
-owner's only. The calls routed: `send_message`, `interrupt_agent`, `close_agent`,
-`close_idle_agent`, `read_agent*`, `answer_agent_question`, `answer_agent_approval`,
-`answer_agent_dialog`,
-`wait_for_agent`, `idle_agent_status`, `resume_agent`, `agent_info`, `agent_commands`,
-`rename_agent`, `set_agent_choice`, `agent_place`, `prepare_agent_messages`, and `screen`.
+owner's only. Every call about one agent is routed so: `send_message`, `send_image`,
+`interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`, `restart_agent`,
+`resume_agent`, `read_agent*`, `answer_agent_*`, `wait_for_agent`, `idle_agent_status`,
+`agent_info`, `agent_commands`, `rename_agent`, `set_agent_choice`, `agent_place`,
+`prepare_agent_messages`, `stage_agent_file`, `screen`, `deliver_first`, `process_gone`,
+`process_replaced`, `conversation_unsaved`, and `keep_agents` and `ephemeral_agents`, which
+run on each worker whose agents they name, their error saying what each did: unknown, refused,
+or changed. While this worker's link or that worker's is down
+they are refused `worker_unreachable`; one that reached the other worker, whose answer did not
+come, fails `worker_uncertain`: it may have run. A call that is only for a worker's own agents, such as
+`focus_agent`, is refused `worker_unsupported` with why.
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the

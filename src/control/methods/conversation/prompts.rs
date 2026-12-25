@@ -577,10 +577,6 @@ pub(super) fn set_agent_choice(
         (Some(id), None) => id,
         (None, Some(key)) => match control.live_agent(&key)? {
             Some((id, _)) => id,
-            // Another worker's reaches here only while this one is not linked.
-            None if vendetta_protocol::worker_identity(&key).is_some() => bail!(
-                "worker_unreachable: The agent's worker is reached through the coordinator, which this host is not linked to."
-            ),
             None => bail!("The agent isn't running."),
         },
         _ => bail!("Give either id or conversation_key"),

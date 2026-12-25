@@ -37,6 +37,7 @@ mod sandbox_declared_recreate;
 mod sandbox_host_agents;
 mod sandbox_link;
 mod sandbox_project_file;
+mod sandbox_reach;
 mod sandbox_recreate;
 mod sandbox_schedules;
 mod sandbox_stopped;

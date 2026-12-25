@@ -20,6 +20,8 @@ pub const LINK_PROTOCOL: u32 = 7;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
+/// A call that reached another worker, whose answer did not come: it may have run.
+pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
 /// A coordinator's method called on a worker.
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
