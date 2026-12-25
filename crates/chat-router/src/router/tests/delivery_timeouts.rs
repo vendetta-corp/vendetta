@@ -276,6 +276,15 @@ fn rate_limited_reply_waits_then_sends_without_uncertainty() {
 }
 
 #[test]
+fn a_reply_told_to_wait_longer_than_the_clock_counts_waits() {
+    let (_directory, harness, mut router) = refused_delivery_fixture(Some(Duration::MAX));
+    for _ in 0..2 {
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["first"]);
+    }
+}
+
+#[test]
 fn reply_a_stop_left_unsent_is_sent_once_by_the_next_run() {
     for discord in [false, true] {
         let (directory, harness, mut router) = refused_delivery_fixture(Some(Duration::ZERO));

@@ -407,3 +407,36 @@ fn reply_deduplicates_parent_directory_segments_and_refuses_mismatched_remote_fi
         "{texts:?}"
     );
 }
+
+#[test]
+fn a_stop_before_a_replys_linked_file_keeps_the_chat_and_sends_the_file_next() {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let pdf = directory.path().join("plan.pdf");
+    fs::write(&pdf, b"%PDF-1.7 plan").unwrap();
+    let text = format!("Done: [plan]({}).", pdf.display());
+    {
+        let mut h = harness.lock();
+        h.takes_files = true;
+        h.batches.insert(
+            Some("baseline".into()),
+            batch(
+                "finished",
+                &[("reply", text.as_str()), ("later", "NEXT REPLY")],
+                false,
+            ),
+        );
+        h.stop_after_send = Some(router.stop.clone());
+    }
+    let chat = router.state.topics[0].destination.clone();
+    assert!(router.tick().is_err());
+    assert!(harness.lock().sent_files.is_empty());
+    harness.lock().stop_after_send = None;
+    drop(router);
+    let mut resumed = reopen(&directory, &harness);
+    assert_eq!(resumed.state.topics.len(), 1);
+    resumed.tick().unwrap();
+    assert_eq!(resumed.state.topics[0].destination, chat);
+    assert_eq!(harness.lock().sent_files.len(), 1);
+    assert_eq!(replies(&harness), [text.as_str(), "NEXT REPLY"]);
+}

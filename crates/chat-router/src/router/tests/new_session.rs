@@ -538,6 +538,7 @@ fn master_reset_retains_owner_cursor_but_invalidates_old_controls_and_delivery_s
             chunks: 1,
             total_chunks: 2,
             fingerprint: "a".repeat(64),
+            footer: String::new(),
         });
         topic.question_menus.push("old-question".into());
     }

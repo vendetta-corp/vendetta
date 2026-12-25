@@ -224,7 +224,11 @@ pub(super) struct Progress {
     pub(super) message_id: String,
     pub(super) chunks: usize,
     pub(super) total_chunks: usize,
+    /// Of the reply itself, without the task list the Master's chat adds.
     pub(super) fingerprint: String,
+    /// Of that task list, which may change before a reply cut part-way goes on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) footer: String,
 }
 
 #[derive(Deserialize, Serialize)]

@@ -284,6 +284,8 @@ pub(super) fn private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A reply's checksum with the ids of the files it links.
+const MAX_FINGERPRINT: usize = 8192;
 pub(super) fn bounded(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
@@ -738,11 +740,8 @@ impl State {
                         && messages.insert(&progress.message_id)
                         && progress.chunks <= progress.total_chunks
                         && progress.total_chunks <= 65536
-                        && matches!(progress.fingerprint.len(), 16 | 64)
-                        && progress
-                            .fingerprint
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit()),
+                        && bounded(&progress.fingerprint, MAX_FINGERPRINT)
+                        && progress.footer.len() <= MAX_FINGERPRINT,
                     "Invalid reply chunk progress"
                 );
             }
