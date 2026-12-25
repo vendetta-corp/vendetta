@@ -6,7 +6,7 @@ use super::connection::{Shared, Writer};
 use super::dispatch;
 use super::hub::{
     EVENTS_BEFORE_ANSWER, Hub, agent_key, alert, cancel_alert, dictation_state, hold_alerts,
-    live_end, live_set, report_dictation, report_health, report_shown, set_actions,
+    live_end, live_set, prompts, report_dictation, report_health, report_shown, set_actions,
     subscribe_events,
 };
 use super::{CONNECTIONS, UnderWay};
@@ -292,7 +292,14 @@ impl Session {
                     })(),
                     "alert" => alert(hub, &mut *control, peer, params),
                     "agent_key" => agent_key(&mut *control, params),
-                    "cancel_alert" => cancel_alert(hub, params),
+                    "cancel_alert" => (|| {
+                        // Over the coordinator's link, one of this worker's own.
+                        let elsewhere = match coordinator {
+                            true => None,
+                            false => crate::worker::fleet::cancel_alert(control, &params)?,
+                        };
+                        elsewhere.map_or_else(|| cancel_alert(hub, params), Ok)
+                    })(),
                     "alerts" => (|| -> Result<Value> {
                         let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;
                         let local = serde_json::to_value(vendetta_protocol::rpc::alerts::Alerts {
@@ -347,20 +354,12 @@ impl Session {
                     })(),
                     "prompts" => (|| -> Result<Value> {
                         let args: rpc_plugins::ListPrompts = arguments(params)?;
-                        let prompts = hub.lock().unwrap().prompts.clone();
-                        let conversation = args.conversation_key.as_deref();
-                        let mut listed = match conversation {
-                            Some(key) => prompts.lock().unwrap().list_for(key),
-                            None => prompts.lock().unwrap().list(),
-                        };
-                        listed.extend(
-                            vendetta_people::people::sandboxes::route::sandbox_prompts()
-                                .into_iter()
-                                .filter(|prompt| {
-                                    conversation.is_none_or(|key| prompt.conversation_key == key)
-                                }),
-                        );
-                        answer(rpc_plugins::Prompts { prompts: listed })
+                        // The coordinator's link asks for this worker's own alone.
+                        answer(if coordinator {
+                            prompts(hub, &args)
+                        } else {
+                            crate::worker::fleet::prompts(args, |args| prompts(hub, args))?
+                        })
                     })(),
                     // Any caller: it says only where the caller itself shows.
                     "chooser_shown" => (|| {

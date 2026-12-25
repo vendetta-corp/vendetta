@@ -48,6 +48,9 @@ pub type Handles = crate::people::remote::Handles<Target>;
 /// How a person's worker's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
     key: peer_key,
+    // A person's prompts are theirs: `prompts` lists none of them here.
+    prompt: |_, id| id.to_owned(),
+    prompt_of: |_| None,
     marker: "peer",
     removed: &["image_refs", "local_root", "cwd", "share", "shares"],
     emptied: &[],

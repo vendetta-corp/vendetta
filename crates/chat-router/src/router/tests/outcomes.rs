@@ -50,6 +50,46 @@ fn a_dropped_prompt_is_marked_on_telegram_once_and_never_sent_again() {
     );
 }
 
+/// Another worker's agent: while that worker does not answer, its prompt still
+/// waits, and its fate shows once it answers again.
+#[test]
+fn a_prompt_whose_worker_does_not_answer_still_waits() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    harness.lock().holds_behind_questions = true;
+    router.tick().unwrap();
+    let id = "00112233aabbccdd/5f-1";
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":id,"delivery":"waiting"}));
+    harness.lock().unanswered = vec![id];
+    update(&mut router, &harness, 42, "held prompt", false);
+    router.tick().unwrap();
+    router.receipts.due = true;
+    router.tick().unwrap();
+    let shown = |harness: &Arc<Mutex<Harness>>| harness.lock().input_deliveries.clone();
+    let waiting = Some(crate::app_wire::Receipt::Waiting);
+    assert_eq!(shown(&harness), [("owner-message-42".into(), waiting)]);
+    // It asks for what it follows, no more.
+    let asked = |harness: &Arc<Mutex<Harness>>| {
+        let calls = &harness.lock().calls;
+        let asked = calls.iter().filter(|(name, _)| name == "prompts");
+        asked.map(|(_, args)| args.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(asked(&harness).last(), Some(&json!({"prompts": [id]})));
+    // Not on every tick while nothing says it is back.
+    let times = asked(&harness).len();
+    router.tick().unwrap();
+    assert_eq!(asked(&harness).len(), times);
+    harness.lock().unanswered.clear();
+    harness.lock().prompts = vec![json!({"prompt":id,"delivery":"read"})];
+    router.receipts.due = true;
+    router.tick().unwrap();
+    let read = Some(crate::app_wire::Receipt::Read);
+    assert_eq!(
+        shown(&harness).last(),
+        Some(&("owner-message-42".into(), read))
+    );
+}
+
 #[test]
 fn rejected_input_display_failure_never_replays_or_blocks_later_acceptance_and_final() {
     let (directory, harness, mut router) = platform_fixture("idle", true);

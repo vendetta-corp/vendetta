@@ -26,7 +26,8 @@ use vendetta_people::people::remote::{
 };
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
-use vendetta_protocol::{Event, worker_identity};
+use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
+use vendetta_protocol::{Event, prompt_worker, worker_identity};
 
 /// What the coordinator's link needs of the control server.
 pub struct Hooks {
@@ -103,6 +104,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Some(Reach::Agent(..) | Reach::Here(_) | Reach::Gap(_)) => {
                 names_elsewhere(control, args)
             }
+            Some(Reach::Given(_)) => giver(args).is_some(),
             _ => {
                 name == "list_history"
                     && !named_elsewhere(args).is_empty()
@@ -159,6 +161,13 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                     by_keys(control, &link, name, args, names)
                 }
             }
+            Some(Reach::Given(asker)) => match giver(args) {
+                Some(worker) => {
+                    may_ask(control, name, asker)?;
+                    ask_giver(&link, worker, name, args.clone()).map(Some)
+                }
+                None => Ok(None),
+            },
             Some(Reach::Here(why)) if names_elsewhere(control, args) => {
                 bail!("worker_unsupported: {name} is for this worker's own agents: {why}")
             }
@@ -168,6 +177,107 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             _ => Ok(None),
         },
     }
+}
+
+/// The worker that gave the id of the prompt `args` name, when not this one.
+fn giver(args: &Value) -> Option<&str> {
+    Some(prompt_worker(args["prompt"].as_str()?)?.0)
+}
+
+/// `method` on `worker`, about what that worker itself gave an id.
+fn ask_giver(link: &Arc<Link>, worker: &str, method: &str, args: Value) -> Result<Value> {
+    ask(
+        link,
+        "fleet_call",
+        json!({"worker": worker, "method": method, "params": args}),
+        match method {
+            "prompts" => LISTING_TIME,
+            _ => CALL_TIME,
+        },
+    )
+}
+
+/// `prompts`: a conversation's of the worker that runs it, those named by id
+/// each of the worker it was sent to, and otherwise this worker's own, which
+/// `local` lists. One whose worker cannot be asked is `unanswered`, never left
+/// out as though that worker had forgotten it.
+pub fn prompts(
+    mut args: ListPrompts,
+    local: impl FnOnce(&ListPrompts) -> Prompts,
+) -> Result<Prompts> {
+    if let Some((worker, _)) = args.conversation_key.as_deref().and_then(worker_identity) {
+        let link = link().context(UNLINKED)?;
+        let answer = ask_giver(&link, worker, "prompts", serde_json::to_value(&args)?)?;
+        return Ok(serde_json::from_value(answer)?);
+    }
+    let mut elsewhere: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if let Some(ids) = &mut args.prompts {
+        ids.retain(|id| match prompt_worker(id) {
+            Some((worker, _)) => {
+                let theirs = elsewhere.entry(worker.to_owned()).or_default();
+                theirs.push(id.clone());
+                false
+            }
+            None => true,
+        });
+    }
+    let mut listed = local(&args);
+    let link = link();
+    let answers: Vec<(Vec<String>, Result<Prompts>)> = std::thread::scope(|scope| {
+        let asked: Vec<_> = elsewhere
+            .into_iter()
+            .map(|(worker, ids)| {
+                let link = link.clone();
+                vendetta_instance::scoped(scope, move || {
+                    let answer = link.context(UNLINKED).and_then(|link| {
+                        let answer = ask_giver(&link, &worker, "prompts", json!({"prompts": ids}))?;
+                        Ok(serde_json::from_value(answer)?)
+                    });
+                    (ids, answer)
+                })
+            })
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|ask| ask.join().ok())
+            .collect()
+    });
+    for (ids, answer) in answers {
+        match answer {
+            Ok(theirs) => {
+                listed.prompts.extend(theirs.prompts);
+                listed.unanswered.extend(theirs.unanswered);
+            }
+            // Never to be answered: this worker may not follow it.
+            Err(error) if format!("{error:#}").contains("owner_only:") => {}
+            Err(_) => listed.unanswered.extend(ids),
+        }
+    }
+    Ok(listed)
+}
+
+/// Cancels the alert `args` name on the worker that set it, or `None` for
+/// this worker's own: another's has the number this worker's listing gave it.
+pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
+    let Some(id) = args["id"].as_u64().filter(|id| id >> OWN_ALERTS != 0) else {
+        return Ok(None);
+    };
+    let known = super::coordinator::workers().workers;
+    let mut workers = known.iter().filter(|worker| alert_id(&worker.id, id) == id);
+    let Some(worker) = workers.next() else {
+        return Ok(None);
+    };
+    ensure!(
+        workers.next().is_none(),
+        "Another worker's alerts are numbered as {}'s are; cancel it there",
+        worker.name
+    );
+    may_ask(control, "cancel_alert", Asker::OwnerOrWorker)?;
+    let link = link().context(UNLINKED)?;
+    let own = id & ((1 << OWN_ALERTS) - 1);
+    let mut cancelled = ask_giver(&link, &worker.id, "cancel_alert", json!({"id": own}))?;
+    cancelled["id"] = json!(id);
+    Ok(Some(cancelled))
 }
 
 /// This worker's alerts with every other linked worker's: theirs keyed to
@@ -287,6 +397,9 @@ pub fn live(mut local: Value) -> Value {
     local
 }
 
+/// The bits of a worker's own alert numbers.
+const OWN_ALERTS: u32 = 40;
+
 /// Another worker's alert `id` in this worker's listing: its own numbers
 /// stay below 2^40, and each worker's land in their own range above, as
 /// apps read ids as numbers (below 2^53).
@@ -295,7 +408,7 @@ fn alert_id(worker: &str, id: u64) -> u64 {
     for byte in worker.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    ((hash % 0x1fff) + 1) << 40 | (id & ((1 << 40) - 1))
+    ((hash % 0x1fff) + 1) << OWN_ALERTS | (id & ((1 << OWN_ALERTS) - 1))
 }
 
 /// The full text of another worker's reply, as the coordinator marked its
@@ -1665,6 +1778,7 @@ pub fn changed(hooks: &Hooks) {
         Event::Sandboxes,
         Event::Projects,
         Event::Notes,
+        Event::Prompts,
     ] {
         (hooks.deliver)(&event);
     }

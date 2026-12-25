@@ -163,6 +163,7 @@ impl Session {
             Event::History,
             Event::Sandboxes,
             Event::Notes,
+            Event::Prompts,
         ] {
             coordinator.router.event(id, event);
         }

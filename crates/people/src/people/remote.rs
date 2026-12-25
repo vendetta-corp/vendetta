@@ -69,11 +69,23 @@ const KEY_FIELDS: [&str; 5] = [
     "current",
 ];
 
+/// The arguments that name prompts by the ids `prompts` gives, by method.
+const PROMPT_ARGS: [(&str, &str); 3] = [
+    ("cancel_prompt", "prompt"),
+    ("interrupt_agent", "held"),
+    ("prompts", "prompts"),
+];
+
 /// How one kind of remote worker's answers are made safe to hand on.
 pub struct Wrapping {
     /// Wraps one of the remote's keys with its name; `None` for one that
     /// is not its own.
     pub key: fn(&str, &str) -> Option<String>,
+    /// Names one of the remote's prompts here, by the remote's name and its
+    /// own id for it.
+    pub prompt: fn(&str, &str) -> String,
+    /// The remote and its own id, for a prompt so named.
+    pub prompt_of: fn(&str) -> Option<(&str, &str)>,
     /// The field marking a final reference as the remote's.
     pub marker: &'static str,
     /// Fields removed wherever they appear.
@@ -129,6 +141,55 @@ impl Wrapping {
                 }
             }
             Value::Array(items) => items.iter_mut().for_each(|item| self.wrap(name, item)),
+            _ => {}
+        }
+    }
+
+    /// [`Self::wrap`] for what `method` answered: the prompts it names are
+    /// the remote's too.
+    pub fn wrap_answer(&self, name: &str, method: &str, value: &mut Value) {
+        self.wrap(name, value);
+        let named = |entry: &mut Value| {
+            if let Some(Value::String(id)) = entry.get_mut("prompt") {
+                *id = (self.prompt)(name, id);
+            }
+        };
+        match method {
+            "send_message" | "send_image" | "cancel_prompt" => named(value),
+            "prompts" => {
+                let mut each = |field: &str, change: &dyn Fn(&mut Value)| {
+                    let entries = value.get_mut(field).and_then(Value::as_array_mut);
+                    entries.into_iter().flatten().for_each(change);
+                };
+                each("prompts", &named);
+                each("unanswered", &|id| {
+                    if let Value::String(id) = id {
+                        *id = (self.prompt)(name, id);
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The prompts of the remote `name` that `method`'s `args` name, by its
+    /// own ids again.
+    pub fn unwrap_prompts(&self, name: &str, method: &str, args: &mut Value) {
+        let own = |id: &mut String| {
+            if let Some((_, inner)) = (self.prompt_of)(id).filter(|(remote, _)| *remote == name) {
+                *id = inner.to_owned();
+            }
+        };
+        let field = PROMPT_ARGS.iter().find(|(named, _)| *named == method);
+        match field.and_then(|(_, field)| args.get_mut(*field)) {
+            Some(Value::String(id)) => own(id),
+            Some(Value::Array(ids)) => {
+                for id in ids {
+                    if let Value::String(id) = id {
+                        own(id);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -329,6 +390,72 @@ mod tests {
         assert_eq!(
             bounds.timeout("read_agent", &json!({})),
             Duration::from_secs(70)
+        );
+    }
+
+    /// A prompt goes by the remote's name wherever an answer names it, and
+    /// back to the remote by the remote's own id; another remote's stays as it is.
+    #[test]
+    fn a_remotes_prompts_are_named_as_its_own() {
+        let wrapping = Wrapping {
+            key: |_, _| None,
+            prompt: vendetta_protocol::sandbox_prompt,
+            prompt_of: vendetta_protocol::prompt_sandbox,
+            marker: "sandbox",
+            removed: &[],
+            emptied: &[],
+        };
+        let answered = |method: &str, mut value: Value| {
+            wrapping.wrap_answer("shop", method, &mut value);
+            value
+        };
+        for method in ["send_message", "send_image", "cancel_prompt"] {
+            assert_eq!(
+                answered(method, json!({"prompt": "5f-1"})),
+                json!({"prompt": "shop:5f-1"}),
+                "{method}"
+            );
+        }
+        // Not followed: it has no prompt to name.
+        assert_eq!(
+            answered("send_message", json!({"id": "a"})),
+            json!({"id": "a"})
+        );
+        assert_eq!(
+            answered(
+                "prompts",
+                json!({"prompts": [{"prompt": "5f-1"}], "unanswered": ["5f-2"]})
+            ),
+            json!({"prompts": [{"prompt": "shop:5f-1"}], "unanswered": ["shop:5f-2"]})
+        );
+        // A question's text is not a prompt's id.
+        assert_eq!(
+            answered("read_agent", json!({"prompt": "Which one?"})),
+            json!({"prompt": "Which one?"})
+        );
+
+        let asked = |method: &str, mut args: Value| {
+            wrapping.unwrap_prompts("shop", method, &mut args);
+            args
+        };
+        assert_eq!(
+            asked("cancel_prompt", json!({"prompt": "shop:5f-1"})),
+            json!({"prompt": "5f-1"})
+        );
+        assert_eq!(
+            asked("interrupt_agent", json!({"id": "a", "held": "shop:5f-1"})),
+            json!({"id": "a", "held": "5f-1"})
+        );
+        assert_eq!(
+            asked(
+                "prompts",
+                json!({"prompts": ["shop:5f-1", "other:5f-1", "5f-1"]})
+            ),
+            json!({"prompts": ["5f-1", "other:5f-1", "5f-1"]})
+        );
+        assert_eq!(
+            asked("create_agent", json!({"prompt": "shop:5f-1"})),
+            json!({"prompt": "shop:5f-1"})
         );
     }
 

@@ -24,6 +24,7 @@ mod notes;
 mod partial_history;
 mod proxies;
 mod reach;
+mod receipts;
 mod schedules;
 mod tool_detail;
 mod workers;

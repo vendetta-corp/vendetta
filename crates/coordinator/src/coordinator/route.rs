@@ -19,7 +19,7 @@ use std::{
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::reach::{Asker, Reach, reach};
-use vendetta_protocol::{Event, worker_identity, worker_key};
+use vendetta_protocol::{Event, prompt_worker, worker_identity, worker_key, worker_prompt};
 
 /// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
@@ -62,6 +62,8 @@ const BOUNDS: Bounds = Bounds {
 /// with its id, paths on its side that another could open removed.
 pub const WRAPPING: Wrapping = Wrapping {
     key: worker_key,
+    prompt: worker_prompt,
+    prompt_of: prompt_worker,
     marker: "worker",
     removed: &["image_refs", "local_root"],
     emptied: &[],
@@ -259,14 +261,27 @@ impl Router {
     }
 
     /// A call about one worker's agent or entry, named by its wrapped `key`:
-    /// a handle in its arguments is that worker's own for it again.
+    /// a handle in its arguments is that worker's own for it again. Or one
+    /// about what a worker gave an id itself, named by `worker`.
     fn call(&self, owner_caller: bool, params: Value) -> Result<Value> {
-        let key = params["key"].as_str().context("fleet_call names a key")?;
-        let (id, inner) =
-            worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
         let method = params["method"]
             .as_str()
             .context("fleet_call names a method")?;
+        let (id, agent) = match params["worker"].as_str() {
+            Some(worker) => {
+                anyhow::ensure!(
+                    matches!(reach(method), Some(Reach::Given(_))),
+                    "Not a call for a worker itself: {method}"
+                );
+                (worker, None)
+            }
+            None => {
+                let key = params["key"].as_str().context("fleet_call names a key")?;
+                let (id, inner) =
+                    worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
+                (id, Some(inner))
+            }
+        };
         anyhow::ensure!(
             method != "hello" && !method.starts_with("fleet_") && method != "proxy_call",
             "Not a call for an agent: {method}"
@@ -275,9 +290,12 @@ impl Router {
         let history = params["history"] == true;
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
+        WRAPPING.unwrap_prompts(id, method, &mut args);
         let link = self.link(id)?;
         let mut lease = link.lease_for_caller(owner_caller)?;
-        if args.get("id").is_some() {
+        if let Some(inner) = agent
+            && args.get("id").is_some()
+        {
             let id = vendetta_people::people::remote::inner_handle(
                 |method, params| lease.call(method, params, Duration::from_secs(30)),
                 inner,
@@ -285,9 +303,13 @@ impl Router {
             )?;
             args["id"] = json!(id);
         }
-        let timeout = BOUNDS.timeout(method, &args);
+        // Asked by a router between its chats' messages.
+        let timeout = match method {
+            "prompts" => LISTING_TIME,
+            _ => BOUNDS.timeout(method, &args),
+        };
         let mut result = lease.call(method, args, timeout)?;
-        WRAPPING.wrap(id, &mut result);
+        WRAPPING.wrap_answer(id, method, &mut result);
         Ok(result)
     }
 
@@ -424,7 +446,9 @@ enum CallerPolicy {
 
 fn call_policy(method: &str) -> CallerPolicy {
     match reach(method) {
-        Some(Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker)) => CallerPolicy::OwnerWorkerOnly,
+        Some(Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker) | Reach::Given(_)) => {
+            CallerPolicy::OwnerWorkerOnly
+        }
         _ if matches!(method, "quiet_schedule" | "service_call") => CallerPolicy::OwnerWorkerOnly,
         _ => CallerPolicy::AnyWorker,
     }
@@ -549,6 +573,27 @@ mod tests {
         assert!(
             format!("{choice:#}").starts_with("owner_only:"),
             "{choice:#}"
+        );
+        // What a worker gave an id is the owner's to ask of it, and no agent's call is.
+        let of_worker = |owner, method, params| {
+            let call = json!({"worker": "00112233aabbccdd", "method": method, "params": params});
+            let error = router.handle("vm", owner, "fleet_call", call).unwrap_err();
+            format!("{error:#}")
+        };
+        for (method, params) in [
+            ("prompts", json!({"prompts": ["5f-1"]})),
+            ("cancel_prompt", json!({"prompt": "5f-1"})),
+            ("cancel_alert", json!({"id": 3})),
+        ] {
+            let refused = of_worker(false, method, params.clone());
+            assert!(refused.starts_with("owner_only:"), "{refused}");
+            let unlinked = of_worker(true, method, params);
+            assert!(unlinked.starts_with("worker_unreachable:"), "{unlinked}");
+        }
+        let agents = of_worker(true, "send_message", json!({"id": "a", "text": "x"}));
+        assert!(
+            agents.starts_with("Not a call for a worker itself"),
+            "{agents}"
         );
         // Non-owner worker still fails at lookup rather than policy for AnyWorker methods.
         let unlinked = router

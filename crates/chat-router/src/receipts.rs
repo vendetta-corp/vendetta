@@ -9,7 +9,10 @@ use crate::app_wire::Receipt;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 use vendetta_protocol::Destination;
 
 /// Owner prompts followed at once; the oldest past this is forgotten.
@@ -18,6 +21,9 @@ const MAX_TRACKED: usize = 256;
 const MAX_JOINED: usize = 16;
 /// Blank lines past which a turn is not looked through for joined prompts.
 const MAX_BLANKS: usize = 128;
+/// How long until a worker or sandbox that did not answer is asked again, when
+/// nothing says sooner that it is back.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 pub const DROPPED: &str = "Not delivered: the agent dropped it. Send it again to retry.";
 
 #[derive(Default)]
@@ -31,6 +37,8 @@ pub struct Receipts {
     pub due: bool,
     #[cfg(not(feature = "testing"))]
     pub(crate) due: bool,
+    /// When a worker or sandbox last did not say what became of a prompt.
+    unanswered: Option<Instant>,
     /// This person's display name, as `people` last said, and when.
     me: Option<(String, std::time::Instant)>,
 }
@@ -329,27 +337,40 @@ impl Router {
         self.receipts.due = true;
     }
 
-    /// Rereads the worker's prompts after it reports a change and shows each
-    /// waiting prompt's fate once. A prompt it no longer lists (it restarted)
-    /// reads unknown, never read. A dropped one is marked on the owner's
-    /// message; a transport that shows no delivery says so in its chat
-    /// instead. A failed read is retried on the next tick; a display never is.
+    /// Rereads the prompts followed after a worker reports a change and shows
+    /// each waiting prompt's fate once. A prompt no longer listed (its worker
+    /// restarted) reads unknown, never read; one whose worker did not answer
+    /// waits on. A dropped one is marked on the owner's message; a transport
+    /// that shows no delivery says so in its chat instead. A failed read is
+    /// retried on the next tick; a display never is.
     pub(super) fn deliver_receipts(&mut self) {
-        if self.receipts.tracked.is_empty() || !self.receipts.due {
+        let again = self
+            .receipts
+            .unanswered
+            .is_some_and(|at| at.elapsed() >= vendetta_protocol::deadline("ASK_AGAIN", ASK_AGAIN));
+        if self.receipts.tracked.is_empty() || !(self.receipts.due || again) {
             return;
         }
         self.receipts.due = false;
-        let listed = match self.call("prompts", json!({})).and_then(|value| {
-            Ok(serde_json::from_value::<Vec<Listed>>(
-                value["prompts"].clone(),
-            )?)
-        }) {
-            Ok(listed) => listed,
+        self.receipts.unanswered = None;
+        let followed: Vec<&String> = self.receipts.tracked.keys().collect();
+        let asked = json!({"prompts": followed});
+        let answer = self.call("prompts", asked).and_then(|value| {
+            Ok((
+                serde_json::from_value::<Vec<Listed>>(value["prompts"].clone())?,
+                serde_json::from_value::<Option<HashSet<String>>>(value["unanswered"].clone())?,
+            ))
+        });
+        let (listed, unanswered) = match answer {
+            Ok((listed, unanswered)) => (listed, unanswered.unwrap_or_default()),
             Err(_) => {
                 self.receipts.due = true;
                 return;
             }
         };
+        if !unanswered.is_empty() {
+            self.receipts.unanswered = Some(Instant::now());
+        }
         let deliveries: HashMap<&str, Receipt> = listed
             .iter()
             .filter_map(|listed| Some((listed.prompt.as_str(), listed.delivery?)))
@@ -378,6 +399,7 @@ impl Router {
             .receipts
             .tracked
             .iter()
+            .filter(|(prompt, _)| !unanswered.contains(*prompt))
             .filter_map(|(prompt, tracked)| match deliveries.get(prompt.as_str()) {
                 Some(Receipt::Waiting) => None,
                 delivery => Some((tracked.sent, prompt.clone(), delivery.copied())),

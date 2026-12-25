@@ -2,7 +2,7 @@
 //! `teams`, `overview`, prompts) and the host's history metadata cache.
 
 use super::attach::attach_pane;
-use super::{Handle, Target, link, one_moment, state_name, wrap};
+use super::{Handle, Target, WRAPPING, link, one_moment, state_name, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
 use crate::people::sandboxes::{
@@ -12,7 +12,13 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
+use vendetta_protocol::rpc::plugins::PromptState;
+use vendetta_protocol::{
+    SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key,
+};
+
+/// How long a sandbox may take to say what became of its prompts.
+const PROMPTS_TIME: Duration = Duration::from_secs(10);
 
 /// The sandboxes as `list_sandboxes` answers.
 pub(in crate::people::sandboxes) fn sandbox_listing(links: &Links) -> Result<wire::SandboxList> {
@@ -676,7 +682,7 @@ pub(super) fn teams(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) 
 /// Every linked sandbox's prompts, as the worker's `prompts` lists them
 /// after its own: keys wrapped, ids `NAME:<id>`. Who sent one is the
 /// sandbox's to say, so a sender's conversation is left out.
-pub fn sandbox_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
+pub fn sandbox_prompts() -> Vec<PromptState> {
     let Some(links) = crate::people::sandboxes::link::links() else {
         return Vec::new();
     };
@@ -685,24 +691,66 @@ pub fn sandbox_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
         if link.known().state != Some(SandboxState::Running) {
             continue;
         }
-        let name = link.sandbox.name.clone();
-        for mut prompt in link.snapshot().prompts {
-            if let Some(origin) = prompt.get_mut("origin").and_then(Value::as_object_mut) {
-                origin.remove("conversation_key");
-            }
-            wrap(&name, &mut prompt);
-            let id = match &prompt["prompt"] {
-                Value::String(id) => id.clone(),
-                Value::Number(id) => id.to_string(),
-                _ => continue,
-            };
-            prompt["prompt"] = json!(format!("{name}:{id}"));
-            if let Ok(prompt) = serde_json::from_value(prompt) {
-                all.push(prompt);
-            }
-        }
+        all.extend(theirs(&link.sandbox.name, link.snapshot().prompts));
     }
     all
+}
+
+/// Sandbox `name`'s prompts as it lists them, as the worker's own.
+fn theirs(name: &str, prompts: Vec<Value>) -> Vec<PromptState> {
+    let mut listed = json!({"prompts": prompts});
+    for prompt in listed["prompts"].as_array_mut().into_iter().flatten() {
+        if let Some(origin) = prompt.get_mut("origin").and_then(Value::as_object_mut) {
+            origin.remove("conversation_key");
+        }
+    }
+    WRAPPING.wrap_answer(name, "prompts", &mut listed);
+    let Value::Array(prompts) = listed["prompts"].take() else {
+        return Vec::new();
+    };
+    prompts
+        .into_iter()
+        .filter_map(|prompt| serde_json::from_value(prompt).ok())
+        .collect()
+}
+
+/// The sandbox prompts among `ids`, asked of each sandbox now: its last listing
+/// may be older than the prompt. And the ids of a sandbox that runs and did not
+/// answer.
+pub fn prompts_by_id(ids: &[String]) -> (Vec<PromptState>, Vec<String>) {
+    let (mut listed, mut unanswered) = (Vec::new(), Vec::new());
+    let Some(links) = crate::people::sandboxes::link::links() else {
+        return (listed, unanswered);
+    };
+    let mut asked: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
+    for id in ids {
+        if let Some((name, _)) = prompt_sandbox(id) {
+            asked.entry(name).or_default().push(id);
+        }
+    }
+    for (name, ids) in asked {
+        let Some(link) = links.get(name) else {
+            continue;
+        };
+        if !matches!(
+            link.known().state,
+            Some(SandboxState::Running | SandboxState::Unreachable | SandboxState::Updating)
+        ) {
+            continue;
+        }
+        match link.call("prompts", json!({}), PROMPTS_TIME) {
+            Ok(mut answer) => {
+                let prompts = answer["prompts"].as_array_mut().map(std::mem::take);
+                listed.extend(
+                    theirs(name, prompts.unwrap_or_default())
+                        .into_iter()
+                        .filter(|prompt| ids.contains(&&prompt.prompt)),
+                );
+            }
+            Err(_) => unanswered.extend(ids.into_iter().cloned()),
+        }
+    }
+    (listed, unanswered)
 }
 
 pub(super) fn overview(

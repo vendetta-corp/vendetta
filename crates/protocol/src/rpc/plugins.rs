@@ -621,6 +621,10 @@ pub struct ConfigReloaded {
 pub struct ListPrompts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
+    /// These alone, by the ids `send_message` gave, each asked of the worker or
+    /// sandbox it was sent to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<Vec<String>>,
 }
 
 request!(ListPrompts = "prompts" => Prompts);
@@ -629,6 +633,9 @@ request!(ListPrompts = "prompts" => Prompts);
 pub struct Prompts {
     #[serde(default)]
     pub prompts: Vec<PromptState>,
+    /// Those asked for by id whose worker or sandbox did not answer: ask again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered: Vec<String>,
 }
 
 /// A prompt and what became of it.

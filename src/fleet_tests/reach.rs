@@ -214,6 +214,10 @@ fn a_call_naming_agents_of_several_workers_runs_on_each() {
         || "A lists its own agent and B's".into(),
         || Some((kept(&a, None)?.0, kept(&a, Some(&b_id))?.0)),
     );
+    // Deleted as an exited conversation, one that runs is left as it is.
+    let refused = a.owner("delete_agent", json!({"agent": wrapped, "exited": true}));
+    assert_eq!(refused["rejected"], true, "{refused}");
+    assert_eq!(refused["reason"], "It runs again", "{refused}");
     let done = a.owner(
         "keep_agents",
         json!({"agents": [mine, wrapped], "kept": true}),

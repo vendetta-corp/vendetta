@@ -392,7 +392,9 @@ pub(crate) fn list_order_of(
 
 fn delete_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: DeleteAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(control.delete_agent(&args.agent)?)?)
+    Ok(serde_json::to_value(
+        control.delete_agent(&args.agent, args.exited)?,
+    )?)
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

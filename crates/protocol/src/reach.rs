@@ -25,6 +25,9 @@ pub enum Reach {
     /// listings, changes a record the coordinator shares, or asks the worker
     /// concerned itself.
     Fleet,
+    /// It runs on the worker that gave the id it names, of a prompt or an
+    /// alert, which these may ask of another's.
+    Given(Asker),
     /// It runs on the worker an argument names (`at`), else on this one.
     At,
     /// It is this worker's alone, and why.
@@ -52,7 +55,7 @@ pub const NAMES: &[&str] = &[
 const FLEET_GAPS: u32 = 949;
 
 use Asker::{Anyone, Owner, OwnerOrWorker};
-use Reach::{Agent, At, Fleet, Gap, Here};
+use Reach::{Agent, At, Fleet, Gap, Given, Here};
 
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
@@ -118,6 +121,8 @@ const TABLE: &[(Reach, &[&str])] = &[
         Agent(&["conversation_key", "process_key"], Anyone),
         &["conversation_unsaved"],
     ),
+    (Given(Anyone), &["prompts"]),
+    (Given(OwnerOrWorker), &["cancel_alert", "cancel_prompt"]),
     // Listings merged across the workers.
     (
         Fleet,
@@ -221,14 +226,9 @@ const TABLE: &[(Reach, &[&str])] = &[
             "adopt_declared",
             "agent_instructions",
             "approve_project_item",
-            "cancel_alert",
-            "cancel_prompt",
             "chat_people",
-            "delete_history",
             "person_notes",
-            "plan_history_deletion",
             "project_files",
-            "prompts",
             "sandbox_fetch",
             "sandbox_project_create",
             "sandbox_project_finish",
@@ -269,6 +269,10 @@ const TABLE: &[(Reach, &[&str])] = &[
             "previous_agent",
             "window_viewports",
         ],
+    ),
+    (
+        Here("`delete_agent` deletes another worker's conversation"),
+        &["delete_history", "plan_history_deletion"],
     ),
     (
         Here("an agent asks it about itself, on its own worker"),

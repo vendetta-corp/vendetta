@@ -217,7 +217,7 @@ pub fn open_with(
             "person_notes" if args["conversation_key"] == "conversation-a" => {
                 Ok(json!({"notes":harness.person_notes}))
             }
-            "prompts" => Ok(json!({"prompts":harness.prompts})),
+            "prompts" => Ok(json!({"prompts":harness.prompts, "unanswered":harness.unanswered})),
             "secret_requests" => {
                 ensure!(
                     !harness.secret_approvals_off,
@@ -398,6 +398,19 @@ pub fn open_with(
                     gone["ended"] = json!(ended);
                 }
                 Ok(gone)
+            }
+            // Another worker's conversation, deleted there.
+            "delete_agent" => {
+                assert_eq!(args["exited"], true, "one that runs again is left running");
+                if let Some(why) = harness.refuse_delete_agent {
+                    return Ok(json!({"agent": args["agent"], "deleted": false,
+                        "rejected": true, "reason": why}));
+                }
+                harness.lifecycle.push("conversation deleted");
+                harness
+                    .history
+                    .retain(|entry| entry["conversation_key"] != args["agent"]);
+                Ok(json!({"agent": args["agent"], "deleted": true}))
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");

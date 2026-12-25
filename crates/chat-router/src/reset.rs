@@ -833,24 +833,30 @@ impl Router {
         match self.delete_conversation(index, sequence)? {
             Conversation::Deleted => Ok(()),
             Conversation::Runs => self.kept_running(index),
+            Conversation::Refused(why) => self.kept(index, &format!("{why}. Nothing was deleted.")),
             Conversation::Unrecorded => self.delete_bound_topic(index, sequence),
         }
     }
 
     /// Ends a deletion whose conversation another process runs now: both stay.
     pub(super) fn kept_running(&mut self, index: usize) -> Result<()> {
+        self.kept(index, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
+    }
+
+    /// Ends a deletion that deleted nothing, saying why in its chat.
+    fn kept(&mut self, index: usize, why: &str) -> Result<()> {
         self.state.topics[index].pending = None;
         self.save()?;
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        self.notice(&destination, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
+        self.notice(&destination, why)
     }
 
-    /// Deletes the topic's exited conversation through the worker's own
-    /// confirmed history deletion, unless another process runs it now. A
-    /// failed deletion is never retried.
+    /// Deletes the topic's exited conversation, unless another process runs it
+    /// now: through the worker's own confirmed history deletion, or, another
+    /// worker's, through that worker's. A failed deletion is never retried.
     fn delete_conversation(&mut self, index: usize, sequence: i64) -> Result<Conversation> {
         let topic = &self.state.topics[index];
         let (key, process_key) = (topic.conversation_key.clone(), topic.process_key.clone());
@@ -881,12 +887,17 @@ impl Router {
         let Some(id) = id else {
             return Ok(Conversation::Unrecorded);
         };
-        let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
-            return Ok(if self.resumed_meanwhile(&key, &process_key)? {
-                Conversation::Runs
-            } else {
-                Conversation::Unrecorded
-            });
+        let (method, args) = if vendetta_protocol::worker_identity(&key).is_some() {
+            ("delete_agent", json!({"agent": key, "exited": true}))
+        } else {
+            let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
+                return Ok(if self.resumed_meanwhile(&key, &process_key)? {
+                    Conversation::Runs
+                } else {
+                    Conversation::Unrecorded
+                });
+            };
+            ("delete_history", json!({"plan": planned["plan"]}))
         };
         // A late deletion's intent ends here; the claim explains an
         // interruption from now on, as it does for a direct /delete.
@@ -903,8 +914,13 @@ impl Router {
             });
             self.save()?;
         }
-        match self.call("delete_history", json!({"plan": planned["plan"]})) {
-            Ok(_) => Ok(Conversation::Deleted),
+        match self.call(method, args) {
+            Ok(reply) if reply["rejected"] != true => Ok(Conversation::Deleted),
+            Ok(reply) => Ok(if self.resumed_meanwhile(&key, &process_key)? {
+                Conversation::Runs
+            } else {
+                Conversation::Refused(reply["reason"].as_str().unwrap_or("Refused").to_owned())
+            }),
             Err(_) if matches!(self.resumed_meanwhile(&key, &process_key), Ok(true)) => {
                 Ok(Conversation::Runs)
             }
@@ -960,6 +976,8 @@ enum Conversation {
     Deleted,
     /// Another process runs it: nothing was deleted.
     Runs,
+    /// Its worker deleted nothing, and why.
+    Refused(String),
     /// The history has no exit of it, or no plan to delete it: the topic
     /// goes alone.
     Unrecorded,

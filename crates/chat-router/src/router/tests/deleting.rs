@@ -633,6 +633,43 @@ fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_h
     assert!(at("plan_history_deletion") < at("delete_history"));
 }
 
+/// Another worker's conversation is deleted by that worker, which then has its
+/// chats deleted; one it refuses to delete keeps its chat, told why.
+#[test]
+fn delete_deletes_another_workers_conversation_on_its_worker() {
+    for refused in [None, Some("It is kept; stop keeping it first")] {
+        let (_directory, harness, mut router) = fixture("running");
+        let wrapped = |key: &str| vendetta_protocol::worker_key("00112233aabbccdd", key).unwrap();
+        let key = wrapped("vendetta:conversation:v1/3:omp/3:abc");
+        let process = wrapped(&vendetta_protocol::process_key("boot", "omp", 7, "11"));
+        harness.lock().agents[0]["conversation_key"] = json!(key);
+        harness.lock().agents[0]["process_key"] = json!(process);
+        router.tick().unwrap();
+        harness.lock().refuse_delete_agent = refused;
+        harness.lock().history = vec![json!({"id": "history-1", "conversation_key": key,
+            "process_key": process, "provider": "omp", "exited": true})];
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        router.handle(&delete_click(&router, true)).unwrap();
+        let deletes: Vec<_> = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name.contains("delet"))
+            .map(|(name, args)| (name.clone(), args["agent"].clone()))
+            .filter(|(name, _)| name != "deletions_list")
+            .collect();
+        assert_eq!(deletes, [("delete_agent".to_owned(), json!(key))]);
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert_eq!(harness.lock().history.is_empty(), refused.is_none());
+        let told = sent_texts(&harness)
+            .iter()
+            .any(|text| text.contains("It is kept; stop keeping it first. Nothing was deleted."));
+        assert_eq!(told, refused.is_some());
+        assert!(router.state.topics[0].pending.is_none());
+    }
+}
+
 #[test]
 fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
     let (directory, harness, mut router) = fixture("running");

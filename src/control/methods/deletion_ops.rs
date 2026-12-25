@@ -73,10 +73,12 @@ impl Control {
     /// once confirmed idle, then deletes the exited conversation, its chats
     /// and topics, as the owner's deletion does. Its conversation files stay.
     /// Refuses, changing nothing, a kept one, a live one not idle, a manager
-    /// whose team still has members, and, for a manager, any other agent.
+    /// whose team still has members, and, for a manager, any other agent; and,
+    /// with `exited`, one a process runs.
     pub(super) fn delete_agent(
         &mut self,
         key: &str,
+        exited: bool,
     ) -> Result<vendetta_protocol::rpc::teams::AgentDeleted> {
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
@@ -108,9 +110,16 @@ impl Control {
                     ));
                 }
             }
-            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = serde_json::from_value(
-                crate::worker::fleet::agent_call(key, "delete_agent", json!({"agent": key}))?,
-            )?;
+            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted =
+                serde_json::from_value(crate::worker::fleet::agent_call(
+                    key,
+                    "delete_agent",
+                    serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
+                        agent: key.to_owned(),
+                        caller: None,
+                        exited,
+                    })?,
+                )?)?;
             if deleted.deleted {
                 crate::worker::fleet::deleted_elsewhere();
             }
@@ -197,6 +206,9 @@ impl Control {
             .filter(|agent| agent["conversation_key"] == conversation.as_str())
             .cloned()
             .collect();
+        if exited && !running.is_empty() {
+            return Ok(rejected("It runs again"));
+        }
         let (topics, continues) = match self.stop_and_delete(&conversation, &running, true)? {
             Ok(deleted) => deleted,
             Err(reason) => return Ok(rejected(reason)),
