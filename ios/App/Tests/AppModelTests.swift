@@ -1542,6 +1542,11 @@ final class AppModelTests: XCTestCase {
     /// The owner's sends with this client ID that reached the mock, in order.
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
 
+    /// The model's own newest connection.
+    func connection(of model: AppModel) throws -> MockSocket {
+        try XCTUnwrap((model.factory as? MockServer)?.live)
+    }
+
     func owned(_ model: AppModel, _ client: String?, in topic: String = "t-running") -> [Message] {
         model.state.messages[topic]?.filter { $0.from == .owner && $0.clientId == client } ?? []
     }
@@ -4109,7 +4114,7 @@ extension AppModelTests {
         // Desk names this chat by another id than the coordinator will, as on a real fleet.
         let aside = "t-desk-plan"
         guard case .object(var topic) = MockSocket.topic(aside, "Plan", "idle", group: "g-mux") else { return XCTFail("a topic") }
-        try XCTUnwrap(MockSocket.live).event(["type": "topic", "topic": .object(topic)])
+        try connection(of: model).event(["type": "topic", "topic": .object(topic)])
         let listed = await wait { model.state.topics[aside]?.fleetKey == "fleet-\(aside)" }
         XCTAssertTrue(listed)
         MockFleet.setDown(false)
@@ -4121,10 +4126,10 @@ extension AppModelTests {
         XCTAssertNil(model.state.messages[aside], "set aside")
         topic["id"] = "t-named-late"
         topic["fleet_key"] = .string("fleet-\(aside)")
-        try XCTUnwrap(MockSocket.live).event(["type": "topic", "topic": .object(topic)])
-        let named = await wait { !self.owned(model, client, in: "t-named-late").isEmpty }
-        XCTAssertTrue(named)
-        let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first)
+        try connection(of: model).event(["type": "topic", "topic": .object(topic)])
+        let named = await wait { model.state.topics["t-named-late"] != nil }
+        XCTAssertTrue(named, "the coordinator's event reached this model")
+        let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first, "the chat took back what was set aside")
         XCTAssertEqual(message.delivery, .failed)
         XCTAssertEqual(message.error, ChatState.unconfirmed)
         XCTAssertTrue(model.mayRunTwice(message))
