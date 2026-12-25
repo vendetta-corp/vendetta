@@ -8,13 +8,13 @@ use crate::{
     cli::Exec,
     machine::{self, Disk, HOME_SERIAL, Kind, Machine},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
 use vendetta_provision::vm_settings::bytes;
 use vendetta_provision::{
     Argv, Status,
-    host::{HostInfo, HostRequest, HostSpec, Hosts},
+    host::{HostInfo, HostRequest, HostSpec, Hosts, NOT_SUPPORTED},
 };
 use vendetta_vm::{
     disk,
@@ -33,6 +33,8 @@ impl Vms<'_> {
                 &self.layout,
                 &self.budget,
             )?,
+            // A run kind is asked this; a VM is none.
+            HostRequest::Check { .. } => bail!("{NOT_SUPPORTED}: check"),
             HostRequest::Hosts => json!(self.hosts()?),
             HostRequest::Create { spec } => {
                 self.create_host(spec)?;
