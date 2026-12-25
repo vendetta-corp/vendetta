@@ -23,6 +23,7 @@ mod master;
 mod model_choice;
 mod notes;
 mod partial_history;
+mod person_notes;
 mod proxies;
 mod reach;
 mod receipts;
@@ -592,7 +593,10 @@ impl StandIn {
                 Ok(near)
             }
         });
-        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        let events: Arc<Mutex<Vec<vendetta_protocol::Event>>> = Arc::default();
+        let told = events.clone();
+        let on_event = Box::new(move |event| told.lock().unwrap().push(event));
+        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, on_event);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         {
@@ -621,6 +625,7 @@ impl StandIn {
         }
         Linked {
             link,
+            events,
             heard,
             stop,
             calls,
@@ -632,6 +637,8 @@ impl StandIn {
 /// A stand-in's live link.
 pub(crate) struct Linked {
     pub link: Arc<Link>,
+    /// The fleet's events it was told.
+    pub events: Arc<Mutex<Vec<vendetta_protocol::Event>>>,
     instance: Arc<Instance>,
     heard: Arc<(Mutex<Vec<Own>>, Condvar)>,
     stop: Arc<AtomicBool>,

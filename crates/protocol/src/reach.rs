@@ -28,12 +28,14 @@ pub enum Reach {
     /// It runs on the worker that gave the id it names, of a prompt, an alert,
     /// or a secret request, which these may ask of another's.
     Given(Asker),
+    /// It runs on the worker whose conversation `conversation_key` names, which
+    /// keeps what it is about and never passes it into a sandbox. For a plugin
+    /// the asked worker supervises alone, such as the app.
+    Kept,
     /// It runs on the worker `at` names, for the owner only, else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
-    /// It should reach further and does not yet: the issue that says so.
-    Gap(u32),
 }
 
 /// The arguments that name agents, in any method.
@@ -51,11 +53,8 @@ pub const NAMES: &[&str] = &[
     "current",
 ];
 
-/// The tracking issue of the calls that do not reach the whole fleet.
-const FLEET_GAPS: u32 = 949;
-
 use Asker::{Anyone, Owner, OwnerOrWorker};
-use Reach::{Agent, At, Fleet, Gap, Given, Here};
+use Reach::{Agent, At, Fleet, Given, Here, Kept};
 
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
@@ -244,10 +243,8 @@ const TABLE: &[(Reach, &[&str])] = &[
             "trust_project",
         ],
     ),
-    (
-        Gap(FLEET_GAPS),
-        &["add_person_note", "chat_people", "person_notes"],
-    ),
+    // Notes between people.
+    (Kept, &["add_person_note", "chat_people", "person_notes"]),
     (
         Here("it acts on this machine's own terminals and windows"),
         &[
@@ -562,7 +559,7 @@ mod tests {
     /// [`Agent`] row, each looked at: nothing else sends such a call to the
     /// agent's worker.
     const REVIEWED: &[&[&str]] = &[
-        // An agent's, and this worker's alone or a gap, as its row says.
+        // An agent's, and this worker's alone or kept by its worker, as its row says.
         &[
             "add_person_note",
             "adopt_declared",

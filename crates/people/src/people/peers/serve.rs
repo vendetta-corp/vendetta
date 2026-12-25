@@ -636,34 +636,17 @@ impl Session {
                     &self.person.name,
                 )?)
             }
-            // Notes between the people of a shared chat, written as the
+            // Notes between the people of a shared chat, read and written as the
             // person this socket names.
             "chat_people" | "person_notes" | "add_person_note" => {
-                let note: Option<wire::AddPersonNote> = match method {
-                    "add_person_note" => Some(serde_json::from_value(params.clone())?),
-                    _ => None,
-                };
-                let key = match &note {
-                    Some(note) => note.conversation_key.clone(),
-                    None if method == "chat_people" => {
-                        serde_json::from_value::<wire::ChatPeople>(params)?.conversation_key
-                    }
-                    None => serde_json::from_value::<wire::PersonNotes>(params)?.conversation_key,
-                };
+                let ask = super::notes::Ask::read(method, &params)?;
                 ensure!(
-                    self.shares().covering(&self.person.name, &[&key]).is_some(),
+                    self.shares()
+                        .covering(&self.person.name, &[ask.key()])
+                        .is_some(),
                     "share_none: this is not shared with you, or no longer"
                 );
-                match &note {
-                    None if method == "chat_people" => answer(super::notes::people(&key)?),
-                    None => answer(super::notes::list(&key)?),
-                    Some(note) => answer(super::notes::add(
-                        &key,
-                        &self.person.name,
-                        &note.text,
-                        &note.mentions,
-                    )?),
-                }
+                ask.answer(&self.person.name)
             }
             "admin_services" | "admin_service_call" => {
                 ensure!(

@@ -39,7 +39,8 @@ These rules are the owner's: change them only when asked.
   a call the worker makes while serving another stays its own.
 - The coordinator's channels into a worker (`Server::fleet_hooks`) have owner rights but
   no fleet route and no people: a worker answers with its own entries and sandboxes only and
-  never passes on what the coordinator gave it. Fleet events reach only subscribers
+  never passes on what the coordinator gave it. The owner's workers alone also hear who sees
+  its shared chats, and their notes (`peers::route::owners_worker`). Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
 - Where a method runs when what it names is another worker's or a sandbox's is one table,
   `vendetta_protocol::reach`, which the fleet and sandbox routes and the coordinator's policy

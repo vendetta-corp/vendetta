@@ -10,7 +10,7 @@
 use super::{
     Peers,
     link::{self, Link, State},
-    serve,
+    notes, serve,
     shares::{self, Share},
 };
 use crate::people::handle::write_words;
@@ -204,30 +204,9 @@ fn person_notes(control: &mut dyn Handle, method: &str, args: &Value) -> Result<
         control.supervised_caller(),
         "{method} is for Vendetta's apps, not agents"
     );
-    let (key, note) = match method {
-        "chat_people" => {
-            let wire::ChatPeople { conversation_key } = serde_json::from_value(args.clone())?;
-            (conversation_key, None)
-        }
-        "person_notes" => {
-            let wire::PersonNotes { conversation_key } = serde_json::from_value(args.clone())?;
-            (conversation_key, None)
-        }
-        _ => {
-            let note: wire::AddPersonNote = serde_json::from_value(args.clone())?;
-            (note.conversation_key.clone(), Some(note))
-        }
-    };
-    ensure!(!key.is_empty(), "Missing conversation_key");
-    let Some((person, inner)) = peer_identity(&key) else {
-        let me = super::peers()
-            .map(|peers| peers.directory().me.name)
-            .context("not_shared: only a shared chat has notes between people")?;
-        return match note {
-            None if method == "chat_people" => answer(super::notes::people(&key)?),
-            None => answer(super::notes::list(&key)?),
-            Some(note) => answer(super::notes::add(&key, &me, &note.text, &note.mentions)?),
-        };
+    let ask = notes::Ask::read(method, args)?;
+    let Some((person, inner)) = peer_identity(ask.key()) else {
+        return own_notes(&ask);
     };
     let peers = super::peers().context("share_none: this is not shared with you, or no longer")?;
     ensure!(
@@ -235,30 +214,44 @@ fn person_notes(control: &mut dyn Handle, method: &str, args: &Value) -> Result<
         "share_none: this is not shared with you, or no longer"
     );
     let link = link_of(&peers, person)?;
-    let result = match note {
-        None => {
-            let forwarded = json!({"conversation_key": inner});
-            let result = link.call(&peers, method, forwarded, timeout(method, args))?;
-            match method {
-                "chat_people" => answer(serde_json::from_value::<wire::ChatPeopleList>(result)?)?,
-                _ => answer(serde_json::from_value::<wire::NoteList>(result)?)?,
-            }
+    let mut forwarded = args.clone();
+    forwarded["conversation_key"] = json!(inner);
+    let result = link.call(&peers, method, forwarded, timeout(method, args))?;
+    match ask {
+        notes::Ask::People(_) => answer(serde_json::from_value::<wire::ChatPeopleList>(result)?),
+        notes::Ask::List(_) => answer(serde_json::from_value::<wire::NoteList>(result)?),
+        notes::Ask::Add(_) => answer(serde_json::from_value::<wire::NoteAdded>(result)?),
+    }
+}
+
+/// The notes of one of this worker's own chats, read and written as its person.
+fn own_notes(ask: &notes::Ask) -> Result<Value> {
+    ensure!(!ask.key().is_empty(), "Missing conversation_key");
+    let me = super::peers()
+        .map(|peers| peers.directory().me.name)
+        .context("not_shared: only a shared chat has notes between people")?;
+    ask.answer(&me)
+}
+
+/// What another of the owner's workers is told of this one's people, over the
+/// coordinator's link: who sees each of this worker's own chats, and those
+/// chats' notes. The rest of its people stay here.
+pub fn owners_worker(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
+    let sections: &[&str] = match name {
+        "chat_people" | "person_notes" | "add_person_note" => {
+            return own_notes(&notes::Ask::read(name, args)?).map(Some);
         }
-        Some(note) => {
-            let forwarded = wire::AddPersonNote {
-                conversation_key: inner.to_owned(),
-                ..note
-            };
-            let result = link.call(
-                &peers,
-                method,
-                serde_json::to_value(forwarded)?,
-                timeout(method, args),
-            )?;
-            answer(serde_json::from_value::<wire::NoteAdded>(result)?)?
-        }
+        "list_agents" => &["agents"],
+        "list_history" => &["entries"],
+        "overview" => &crate::people::remote::SECTIONS,
+        _ => return Ok(None),
     };
-    Ok(result)
+    if shares::current().shares.is_empty() {
+        return Ok(None);
+    }
+    let mut listing = control.call_local(name, args.clone())?;
+    annotate_lists(&mut listing, sections);
+    Ok(Some(listing))
 }
 
 fn answer(answer: impl serde::Serialize) -> Result<Value> {
@@ -505,6 +498,15 @@ fn annotate_given(entries: &mut [Value]) {
     }
 }
 
+/// [`annotate_given`] on each of `listing`'s `lists`.
+fn annotate_lists(listing: &mut Value, lists: &[&str]) {
+    for list in lists {
+        if let Some(entries) = listing[*list].as_array_mut() {
+            annotate_given(entries);
+        }
+    }
+}
+
 fn listing(
     control: &mut dyn Handle,
     name: &str,
@@ -513,9 +515,7 @@ fn listing(
     history: bool,
 ) -> Result<Value> {
     let mut listing = control.call_local(name, args.clone())?;
-    if let Some(entries) = listing[list].as_array_mut() {
-        annotate_given(entries);
-    }
+    annotate_lists(&mut listing, &[list]);
     let mut added = shared_entries(control, history);
     if let Some(key) = args["conversation_key"].as_str() {
         added.retain(|entry| entry["conversation_key"] == key);
@@ -609,11 +609,7 @@ fn merge_teams(listing: &mut Value, person: &str, theirs: &Value) {
 
 fn overview(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let mut board = control.call_local("overview", args.clone())?;
-    for section in crate::people::remote::SECTIONS {
-        if let Some(entries) = board[section].as_array_mut() {
-            annotate_given(entries);
-        }
-    }
+    annotate_lists(&mut board, &crate::people::remote::SECTIONS);
     let Some(peers) = super::peers() else {
         return Ok(board);
     };

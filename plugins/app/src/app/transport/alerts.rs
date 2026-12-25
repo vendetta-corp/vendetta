@@ -104,7 +104,6 @@ impl App {
         destination: &Destination,
         note: &crate::PersonNote,
         live: bool,
-        me: &str,
     ) -> Result<()> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
@@ -124,16 +123,12 @@ impl App {
             note.text.clone(),
         );
         message.history = !live;
-        let person = |person: &wire::NotePerson| wire::NotePerson {
-            me: person.name == me,
-            ..person.clone()
-        };
         message.note = Some(wire::Note {
-            by: person(&note.from),
-            mentions: note.mentions.iter().map(person).collect(),
+            by: note.from.clone(),
+            mentions: note.mentions.clone(),
         });
         message.same = vec![format!("note:{}", note.id)];
-        if live && note.for_me(me) {
+        if live && note.for_me() {
             notify_note(&mut state, &message, &note.from.display_name);
         }
         state.push_message(message);

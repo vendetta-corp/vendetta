@@ -80,7 +80,7 @@ fn notes_between_people_reach_the_chat_and_push_only_for_this_person() {
                 }
                 "chat_people" => {
                     assert_eq!(params, &json!({ "conversation_key": key }));
-                    json!({"people": [ana(), bob()]})
+                    json!({"people": [with_me(ana()), bob()]})
                 }
                 "person_notes" if params["conversation_key"] != json!(key) => {
                     return Some(Reply::Err(
@@ -94,13 +94,13 @@ fn notes_between_people_reach_the_chat_and_push_only_for_this_person() {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .map(|name| if name == "bob" { bob() } else { ana() })
+                        .map(|name| if name == "bob" { bob() } else { with_me(ana()) })
                         .collect();
                     let text = params["text"].as_str().unwrap();
                     let note = note(
                         &held,
                         cell.get().map(|w| &**w),
-                        ana(),
+                        with_me(ana()),
                         text,
                         json!(mentions),
                     );
@@ -174,7 +174,13 @@ fn notes_between_people_reach_the_chat_and_push_only_for_this_person() {
     );
     assert!(worker.called("send_message").is_empty());
 
-    note(&notes, Some(&worker), bob(), "Got it @Ana", json!([ana()]));
+    note(
+        &notes,
+        Some(&worker),
+        bob(),
+        "Got it @Ana",
+        json!([with_me(ana())]),
+    );
     let theirs = socket.until(&mut seen, "Bob's note", |f| {
         f["type"] == "message" && f["message"]["text"] == "Got it @Ana"
     })["message"]
@@ -227,7 +233,13 @@ fn notes_between_people_reach_the_chat_and_push_only_for_this_person() {
     // Frames from before muting say it unmuted: only one after the next
     // change tells the server unmuted it again.
     seen.retain(|f| !(f["type"] == "topic" && f["topic"]["id"] == json!(chat)));
-    note(&notes, Some(&worker), bob(), "Muted @Ana", json!([ana()]));
+    note(
+        &notes,
+        Some(&worker),
+        bob(),
+        "Muted @Ana",
+        json!([with_me(ana())]),
+    );
     socket.until(&mut seen, "the muted note", |f| {
         f["type"] == "message" && f["message"]["text"] == "Muted @Ana"
     });
@@ -237,7 +249,13 @@ fn notes_between_people_reach_the_chat_and_push_only_for_this_person() {
     socket.until(&mut seen, "the unmuted chat", |f| {
         f["type"] == "topic" && f["topic"]["id"] == json!(chat) && f["topic"]["muted"] != true
     });
-    note(&notes, Some(&worker), bob(), "Back @Ana", json!([ana()]));
+    note(
+        &notes,
+        Some(&worker),
+        bob(),
+        "Back @Ana",
+        json!([with_me(ana())]),
+    );
     let (_, body) = pushes.recv_timeout(PATIENCE).unwrap();
     let notice: Value =
         serde_json::from_slice(&crate::web_push::tests::decrypt(second, &body)).unwrap();

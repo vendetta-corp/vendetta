@@ -1,7 +1,7 @@
 //! Notes between the people of a shared chat from the app (docs/app-protocol.md,
 //! "Notes between people"): `people` lists who else sees a chat, for the
 //! composer's `@`; `add` writes a note through this person's own worker, which
-//! passes it to the sharer's. A note never reaches the agent.
+//! passes it to the worker that keeps the chat's. A note never reaches the agent.
 
 use super::{CALL_TIMEOUT, Shared, chat_binding, client, spawn_request};
 use crate::app_wire as wire;
@@ -48,16 +48,12 @@ pub(super) fn request(
             if call.0 != "chat_people" {
                 return Ok(json!({"topic": topic}));
             }
-            let me = client.call_timeout("people", json!({}), CALL_TIMEOUT)?["me"]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
             let people: Vec<wire::NotePerson> =
                 serde_json::from_value::<Vec<wire::NotePerson>>(value["people"].clone())
                     .context("Invalid people")?
                     .into_iter()
                     .filter(|person| {
-                        person.name != me
+                        !person.me
                             && vendetta_protocol::valid_person_name(&person.name)
                             && vendetta_protocol::sharing::valid_display_name(&person.display_name)
                     })

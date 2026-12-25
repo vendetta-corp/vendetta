@@ -1241,9 +1241,8 @@ impl Transport for App {
         destination: &Destination,
         note: &crate::PersonNote,
         live: bool,
-        me: &str,
     ) -> Result<()> {
-        self.show_person_note(destination, note, live, me)
+        self.show_person_note(destination, note, live)
     }
 
     fn timer_cancelled(&mut self, _destination: Option<&Destination>, id: u64) -> Result<()> {

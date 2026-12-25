@@ -313,7 +313,7 @@ for path in {paths!r}:
         assert 'not agents' in refused, refused
         people_seen = ana_app.call('chat_people', {'conversation_key': shared_key})['people']
         assert people_seen == [{'name': ADMIN, 'display_name': 'Georgi'},
-                               {'name': 'ana', 'display_name': 'Ana'}], people_seen
+                               {'name': 'ana', 'display_name': 'Ana', 'me': True}], people_seen
         refused = ana_app.call('add_person_note', {'conversation_key': shared_key,
                                                    'text': 'hi @Carol', 'mentions': ['carol']},
                                error=True)
@@ -325,10 +325,10 @@ for path in {paths!r}:
         added = ana_app.call('add_person_note', {'conversation_key': shared_key,
                                                  'text': 'Check the dough first @Georgi',
                                                  'mentions': [ADMIN]})['note']
-        assert added['from'] == {'name': 'ana', 'display_name': 'Ana'}, added
+        assert added['from'] == {'name': 'ana', 'display_name': 'Ana', 'me': True}, added
         notes_here = owner.call('person_notes', {'conversation_key': mine['conversation_key']})['notes']
         assert [n['text'] for n in notes_here] == ['Check the dough first @Georgi'], notes_here
-        assert notes_here[0]['mentions'] == [{'name': ADMIN, 'display_name': 'Georgi'}], notes_here
+        assert notes_here[0]['mentions'] == [{'name': ADMIN, 'display_name': 'Georgi', 'me': True}], notes_here
         owner.call('add_person_note', {'conversation_key': mine['conversation_key'],
                                        'text': 'Done @Ana', 'mentions': ['ana']})
 

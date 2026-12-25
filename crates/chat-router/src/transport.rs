@@ -777,9 +777,9 @@ impl PersonNote {
             && self.mentions.iter().all(person)
     }
 
-    /// Whether it mentions `me`, written by someone else.
-    pub fn for_me(&self, me: &str) -> bool {
-        self.from.name != me && self.mentions.iter().any(|person| person.name == me)
+    /// Whether it mentions this person, written by someone else.
+    pub fn for_me(&self) -> bool {
+        !self.from.me && self.mentions.iter().any(|person| person.me)
     }
 
     /// The note as one plain line for chat platforms.
@@ -1341,14 +1341,13 @@ pub trait Transport: Send {
         None
     }
     /// A note between the people of a shared chat (`live` when written since
-    /// this plugin started, else read back). `me` is this person's name. Chat
-    /// platforms post a live one as plain text; nothing reaches the agent.
+    /// this plugin started, else read back). Chat platforms post a live one as
+    /// plain text; nothing reaches the agent.
     fn show_person_note(
         &mut self,
         destination: &Destination,
         note: &PersonNote,
         live: bool,
-        _me: &str,
     ) -> Result<()> {
         if !live {
             return Ok(());

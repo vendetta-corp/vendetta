@@ -90,6 +90,8 @@ const KEY_ARGS: &[&str] = &[
 
 struct Session {
     name: String,
+    /// Whether it is one of the owner's workers, not on a host one made.
+    owners: bool,
     link: Arc<Link>,
 }
 
@@ -112,7 +114,7 @@ impl Router {
 
     /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
-    pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+    pub fn add(&self, id: &str, name: &str, owners: bool, link: Arc<Link>) {
         self.names
             .lock()
             .unwrap()
@@ -121,6 +123,7 @@ impl Router {
             id.to_owned(),
             Session {
                 name: name.to_owned(),
+                owners,
                 link: link.clone(),
             },
         );
@@ -175,12 +178,17 @@ impl Router {
         others
     }
 
-    /// Worker `from`'s event, told to every other worker: a transcript's
-    /// key wrapped as `from`'s.
+    /// Worker `from`'s event, told to every other worker, a key in it wrapped
+    /// as `from`'s. A note between people is told to the owner's workers alone.
     pub fn event(&self, from: &str, event: Event) {
+        let private = matches!(event, Event::PersonNotes { .. });
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
+                None => return,
+            },
+            Event::PersonNotes { conversation_key } => match worker_key(from, &conversation_key) {
+                Some(conversation_key) => Event::PersonNotes { conversation_key },
                 None => return,
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).
@@ -192,7 +200,15 @@ impl Router {
             event if vendetta_base::link::wire::passed_on(&event) => event,
             _ => return,
         };
-        for (_, _, link) in self.others(from) {
+        let told: Vec<Arc<Link>> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, session)| *id != from && (session.owners || !private))
+            .map(|(_, session)| session.link.clone())
+            .collect();
+        for link in told {
             link.event(&event);
         }
     }
@@ -318,7 +334,7 @@ impl Router {
         }
         // Asked by a router between its chats' messages.
         let timeout = match method {
-            "prompts" => LISTING_TIME,
+            "prompts" | "chat_people" | "person_notes" => LISTING_TIME,
             _ => BOUNDS.timeout(method, &args),
         };
         let mut result = lease.call(method, args, timeout).map_err(|error| {
@@ -494,7 +510,10 @@ enum CallerPolicy {
 fn call_policy(method: &str) -> CallerPolicy {
     match reach(method) {
         Some(
-            Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker) | Reach::Given(_) | Reach::At,
+            Reach::Agent(_, Asker::Owner | Asker::OwnerOrWorker)
+            | Reach::Given(_)
+            | Reach::Kept
+            | Reach::At,
         ) => CallerPolicy::OwnerWorkerOnly,
         _ if matches!(
             method,
