@@ -6,6 +6,7 @@
 
 use super::*;
 use base64::Engine;
+use std::os::unix::fs::PermissionsExt;
 use vendetta_coordinator::coordinator::policy::{CALLS, For};
 use vendetta_protocol::{
     Event,
@@ -807,6 +808,33 @@ fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
     assert!(!adds(&link, &coordinator, "after"));
 }
 
+/// `made`, real, joined as the host `name` that `maker` made: its id.
+fn enrolled_made(
+    coordinator: &Coordinator,
+    maker: &Worker,
+    maker_id: &str,
+    made: &Worker,
+    name: &str,
+) -> String {
+    let beside = StandIn::of(maker, "maker");
+    let code = coordinator.world.run(|| {
+        // Its own link stays: the invite goes over one beside it.
+        let link = beside.link(coordinator, refuse_all());
+        link.call(
+            "coordinator_invite_for",
+            json!({"name": name, "provisioned_by": maker_id}),
+        )
+        .unwrap()["code"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    });
+    made.0
+        .enroll(&coordinator.url, &code, Some(name), &[])
+        .unwrap();
+    made.0.linked_to(&coordinator.world, name)
+}
+
 /// Worker `box`, real, on a host `a` made: `a` works with its agents as with
 /// any worker's, and it runs a team of its own.
 #[test]
@@ -838,23 +866,7 @@ fn a_contained_workers_agents_are_the_fleets_and_the_fleets_are_not_its() {
     let home = made.0.agents_dir().join("fixture-home");
     a.0.instance.set_var("FIXTURE_AGENT_DIR", &home);
     let a_id = a.join(&coordinator, "a");
-    let maker = StandIn::of(&a, "maker");
-    let code = coordinator.world.run(|| {
-        // Its own link stays: the invite goes over one beside it.
-        let link = maker.link(&coordinator, refuse_all());
-        link.call(
-            "coordinator_invite_for",
-            json!({"name": "box", "provisioned_by": a_id}),
-        )
-        .unwrap()["code"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    });
-    made.0
-        .enroll(&coordinator.url, &code, Some("box"), &[])
-        .unwrap();
-    let made_id = made.0.linked_to(&coordinator.world, "box");
+    let made_id = enrolled_made(&coordinator, &a, &a_id, &made, "box");
     let folder = |worker: &Worker| {
         let folder = worker.0.dir.join("work");
         std::fs::create_dir_all(folder.join(".git")).unwrap();
@@ -1253,10 +1265,10 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
     assert_eq!(contained, [Event::Projects]);
 }
 
-/// An agent that a project file placed on another worker is one of the owner's
-/// own workers' to name: a made host's files name its own agents alone.
+/// Whatever a made host lists of project files, no other worker is offered
+/// one to trust; an owner's worker's name the agents it placed elsewhere.
 #[test]
-fn a_contained_workers_project_files_name_no_other_workers_agent() {
+fn a_contained_workers_project_files_are_offered_nowhere() {
     let coordinator = Coordinator::start("");
     let a = StandIn::join(&coordinator, "a");
     let asker = StandIn::join(&coordinator, "asker");
@@ -1272,14 +1284,136 @@ fn a_contained_workers_project_files_name_no_other_workers_agent() {
     let asks = asker.link(&coordinator, refuse_all());
     let listing = json!({"method": "project_files", "params": {}});
     let listed = asks.call("fleet_list", listing).unwrap();
-    let named = |worker: &StandIn| {
+    let of = |worker: &StandIn| {
         let workers = listed["workers"].as_array().unwrap();
         let one = workers.iter().find(|one| one["id"] == worker.id).unwrap();
-        let agents = &one["result"]["files"][0]["agents"];
-        [0, 1].map(|at: usize| agents[at]["conversation_key"].clone())
+        one["result"]["files"].clone()
     };
-    assert_eq!(named(&a), [json!(key(&a.id, "own")), json!(placed)]);
-    assert_eq!(named(&lab), [json!(key(&lab.id, "own")), Value::Null]);
+    let named = [0, 1].map(|at: usize| of(&a)[0]["agents"][at]["conversation_key"].clone());
+    assert_eq!(named, [json!(key(&a.id, "own")), json!(placed)]);
+    assert_eq!(of(&lab), json!([]));
+}
+
+/// Its agents can't run what a project file declares: the file that a worker
+/// alone offered is offered no more once its host is a made one, and what
+/// would trust or run it is refused with nothing kept there.
+#[test]
+fn a_made_host_trusts_and_runs_no_project_file() {
+    timers(&[
+        ("COORDINATOR_POLL", "100"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "250"),
+    ]);
+    let forge = Forge::new();
+    let text = "[agents.helper]\nprovider = \"fixture\"\n";
+    let url = forge.repo("team/shop", &[("vendetta.toml", text)]);
+    let coordinator = Coordinator::start("");
+    let (a, made) = thread::scope(|scope| {
+        let start = |name: &'static str| {
+            let forge = &forge;
+            scope.spawn(move || Worker::with_tmux(name, Some(forge), |_| String::new()))
+        };
+        let (a, made) = (start("a"), start("box"));
+        (a.join().unwrap(), made.join().unwrap())
+    });
+    let folder = made.0.dir.join("shop");
+    forge.clone(&url, &folder);
+    let agent = made.0.start_agent(&folder, "runs");
+    let files = |worker: &Worker| {
+        let listing = worker.call("project_files", json!({}));
+        listing["files"].as_array().unwrap().clone()
+    };
+    let offered = wait(
+        || "box alone does not offer its file".into(),
+        || files(&made).pop(),
+    );
+    assert_eq!(offered["state"], "untrusted", "{offered}");
+    let a_id = a.join(&coordinator, "a");
+    enrolled_made(&coordinator, &a, &a_id, &made, "box");
+    wait(
+        || format!("box still offers its file: {:?}", files(&made)),
+        || files(&made).is_empty().then_some(()),
+    );
+    let runs = wait(
+        || "a does not list box's agent".into(),
+        || {
+            a.call("list_agents", json!({}))["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|listed| listed["worker"]["pid"] == agent.pid && listed["session_id"] != "")
+                .cloned()
+        },
+    );
+    assert_eq!(files(&a), Vec::<Value>::new());
+
+    let kept = || {
+        let read = |name: &str| std::fs::read_to_string(made.state().join(name)).ok();
+        (read("projects-trust.json"), read("project-agents.json"))
+    };
+    let trusts = |(trust, _): &(Option<String>, Option<String>)| {
+        trust.as_ref().is_some_and(|trust| trust.contains("shop"))
+    };
+    let before = kept();
+    assert!(!trusts(&before), "{before:?}");
+    let hash = &offered["hash"];
+    let trust = json!({"folder": folder, "trusted": true, "hash": hash});
+    let calls = [
+        ("trust_project", trust.clone()),
+        (
+            "approve_project_item",
+            json!({"folder": folder, "kind": "agent", "id": "helper", "hash": hash}),
+        ),
+        ("start_declared", json!({"folder": folder, "id": "helper"})),
+        (
+            "adopt_declared",
+            json!({"folder": folder, "id": "helper", "hash": hash}),
+        ),
+    ];
+    let own = vendetta_protocol::worker_identity(runs["conversation_key"].as_str().unwrap());
+    for (method, params) in &calls {
+        for (caller, at) in [(&a, Some("box")), (&made, None)] {
+            let mut params = params.clone();
+            if let Some(at) = at {
+                params["at"] = json!(at);
+            }
+            if *method == "adopt_declared" {
+                params["agent"] = match at {
+                    Some(_) => runs["conversation_key"].clone(),
+                    None => json!(own.unwrap().1),
+                };
+            }
+            let refused = format!("{:#}", caller.try_owner(method, params).unwrap_err());
+            assert!(
+                refused.starts_with("provisioned_host: this host was made by another worker"),
+                "{method}: {refused}"
+            );
+            assert_eq!(kept(), before, "{method}");
+        }
+    }
+    // Nor by one not told yet that its host is a made one: the coordinator is
+    // asked first, and refuses it.
+    let saved = made.state().join("projects.json");
+    let mut projects: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(projects["contained"], true, "{projects}");
+    projects.as_object_mut().unwrap().remove("contained");
+    std::fs::write(&saved, projects.to_string()).unwrap();
+    let refused = format!("{:#}", made.try_owner("trust_project", trust).unwrap_err());
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    assert!(!trusts(&kept()), "{:?}", kept());
+    // Trust it kept from before is taken back there all the same.
+    projects["contained"] = json!(true);
+    std::fs::write(&saved, projects.to_string()).unwrap();
+    let trust = json!({"projects": {offered["id"].as_str().unwrap(): {"trusted_ms": 1}}});
+    let kept_trust = made.state().join("projects-trust.json");
+    std::fs::write(&kept_trust, trust.to_string()).unwrap();
+    std::fs::set_permissions(&kept_trust, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let untrusted = a.owner(
+        "trust_project",
+        json!({"folder": folder, "at": "box", "trusted": false}),
+    );
+    assert_eq!(untrusted["trusted"], false, "{untrusted}");
+    assert!(!trusts(&kept()), "{:?}", kept());
 }
 
 /// Asked of its own agents by an owner's worker, it is told of no others,

@@ -561,6 +561,10 @@ pub struct ProjectsSyncReply {
     /// worker that runs its file last sent them ([`ProjectsWorkflows`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub workflows: std::collections::BTreeMap<String, Vec<String>>,
+    /// The caller is on a host another worker made, where nothing a project
+    /// file declares runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contained: bool,
 }
 
 /// The bindings of a project's declared agents, from the worker that runs

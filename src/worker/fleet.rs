@@ -285,7 +285,11 @@ fn files_elsewhere(link: &Arc<Link>) -> Vec<FileStatus> {
             continue;
         };
         for mut file in listed.files {
-            for agent in &mut file.agents {
+            let pending = file
+                .pending
+                .iter_mut()
+                .filter_map(|item| item.agent.as_mut());
+            for agent in file.agents.iter_mut().chain(pending) {
                 if let Some(key) = &mut agent.conversation_key
                     && let Some((id, own)) = worker_identity(key)
                     && Some(id) == me.as_deref()

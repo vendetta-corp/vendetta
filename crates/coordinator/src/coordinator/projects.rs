@@ -208,6 +208,7 @@ impl Projects {
                 if contained {
                     reply.trust.clear();
                     reply.bindings.clear();
+                    reply.contained = true;
                 }
                 serde_json::to_value(reply)?
             }
@@ -505,6 +506,7 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
         trust: file.trust.clone(),
         bindings: file.bindings.clone(),
         workflows: file.workflows.clone(),
+        contained: false,
     }
 }
 

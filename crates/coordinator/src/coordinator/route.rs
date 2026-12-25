@@ -537,40 +537,34 @@ impl Router {
     }
 }
 
-/// Where a listing of project files names its declared agents, each a pointer
-/// into it.
-fn declared(listing: &Value) -> Vec<String> {
-    let files = listing["files"].as_array().map_or(0, Vec::len);
-    (0..files)
-        .flat_map(|file| {
-            let agents = listing["files"][file]["agents"].as_array();
-            let agents = agents.map_or(0, Vec::len);
-            (0..agents).map(move |agent| format!("/files/{file}/agents/{agent}/conversation_key"))
-        })
-        .collect()
-}
-
-/// Worker `id`'s answer to a listing, its keys wrapped as its. Its project
-/// files may name agents they placed on another worker, whose keys only
-/// one of the owner's workers (`owners`) is believed on: from a made host such
-/// a key is dropped, as wrapping drops any not its own.
+/// Worker `id`'s answer to a listing, its keys wrapped as its. Of a project
+/// file only its agents' conversations are keys (a `manager` there is an id in
+/// the file), and one placed on another worker is that worker's already. A
+/// made host (none of the `owners`) runs no project file, so it lists none.
 fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
-    let placed: Vec<_> = if owners && method == "project_files" {
-        (declared(&listing).into_iter())
-            .filter_map(|at| {
-                let key = listing.pointer(&at)?;
-                worker_identity(key.as_str()?)?;
-                Some((at, key.clone()))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    WRAPPING.wrap_answer(id, method, &mut listing);
-    for (at, key) in placed {
-        if let Some(named) = listing.pointer_mut(&at) {
-            *named = key;
+    if method != "project_files" {
+        WRAPPING.wrap_answer(id, method, &mut listing);
+        return listing;
+    }
+    if !owners {
+        return json!({"files": []});
+    }
+    fn each<'a>(value: &'a mut Value, field: &str) -> impl Iterator<Item = &'a mut Value> {
+        let entries = value.get_mut(field).and_then(Value::as_array_mut);
+        entries.into_iter().flatten()
+    }
+    let wrap = |agent: &mut Value| {
+        if let Some(Value::String(key)) = agent.get_mut("conversation_key")
+            && worker_identity(key).is_none()
+        {
+            agent["conversation_key"] = json!(worker_key(id, key));
         }
+    };
+    for file in each(&mut listing, "files") {
+        each(file, "agents").for_each(wrap);
+        each(file, "pending")
+            .filter_map(|item| item.get_mut("agent"))
+            .for_each(wrap);
     }
     listing
 }
@@ -675,26 +669,25 @@ mod tests {
     #[test]
     fn a_project_file_names_the_agents_it_placed_on_another_worker() {
         let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let own = worker_key("00112233aabbccdd", &inner).unwrap();
         let elsewhere = worker_key("ffeeddccbbaa9988", &inner).unwrap();
         let agents = json!([{"id": "own", "conversation_key": inner},
-            {"id": "placed", "conversation_key": elsewhere}, {"id": "none"}]);
-        let listing = json!({"files": [{"folder": "/none"}, {"agents": agents}]});
-        let wrapped = |owners, method| {
-            let listing = listed("00112233aabbccdd", owners, method, listing.clone());
-            listing["files"][1]["agents"].clone()
-        };
-        let files = wrapped(true, "project_files");
-        assert_eq!(
-            files[0]["conversation_key"],
-            json!(worker_key("00112233aabbccdd", &inner).unwrap())
-        );
-        assert_eq!(files[1]["conversation_key"], json!(elsewhere));
+            {"id": "placed", "conversation_key": elsewhere}, {"id": "none", "manager": "own"}]);
+        let pending = json!([{"kind": "agent", "id": "added",
+            "agent": {"id": "added", "conversation_key": inner, "manager": "own"}}]);
+        let listing = json!({"files": [{"folder": "/none"},
+            {"agents": agents, "pending": pending}]});
+        let wrapped = |owners, method| listed("00112233aabbccdd", owners, method, listing.clone());
+        // Every other word of the file is as it was written.
+        let mut expected = listing.clone();
+        expected["files"][1]["agents"][0]["conversation_key"] = json!(own);
+        expected["files"][1]["pending"][0]["agent"]["conversation_key"] = json!(own);
+        assert_eq!(wrapped(true, "project_files"), expected);
         // Any other listing names a worker's own alone.
-        assert!(wrapped(true, "list_agents")[1]["conversation_key"].is_null());
-        // A made host places none on another worker.
-        let made = wrapped(false, "project_files");
-        assert_eq!(made[0], files[0]);
-        assert!(made[1]["conversation_key"].is_null());
+        let other = &wrapped(true, "list_agents")["files"][1]["agents"];
+        assert!(other[1]["conversation_key"].is_null());
+        // A made host runs no project file.
+        assert_eq!(wrapped(false, "project_files"), json!({"files": []}));
     }
 
     /// A worker's link that ends with a channel said hello on, and nothing

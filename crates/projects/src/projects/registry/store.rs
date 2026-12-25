@@ -251,6 +251,13 @@ pub fn me() -> String {
         .unwrap_or_default()
 }
 
+/// Whether this worker is on a host another one made, as the coordinator last
+/// said: nothing a project file declares runs there.
+pub fn contained() -> bool {
+    coordinated()
+        && read(&vendetta_protocol_rt::state_directory()).is_ok_and(|saved| saved.contained)
+}
+
 /// Sends project `id`'s bindings to the coordinator, and keeps them as sent.
 pub(crate) fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
     let request = vendetta_protocol::rpc::coordinator::ProjectsBindings {
@@ -392,6 +399,7 @@ pub(super) fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
         saved.places = reply.places;
         saved.bindings = reply.bindings;
         saved.workflows = reply.workflows;
+        saved.contained = reply.contained;
         changed = *saved != before;
         changed
     })?;

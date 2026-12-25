@@ -127,6 +127,18 @@ fn refuse_inside() -> Result<()> {
     Ok(())
 }
 
+/// Nothing of a project file is trusted or run here: in a sandbox, or on a
+/// host another worker made.
+fn refuse_elsewhere() -> Result<()> {
+    refuse_inside()?;
+    ensure!(
+        !super::registry::contained(),
+        "{}: this host was made by another worker, and nothing a project's vendetta.toml declares runs on it",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+    );
+    Ok(())
+}
+
 /// The root of the project `cwd` is in: its repository's main checkout,
 /// whichever worktree `cwd` is in. A folder in no repository has none.
 pub(in crate::projects) fn root_of(cwd: &Path) -> Option<PathBuf> {

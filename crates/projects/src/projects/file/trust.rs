@@ -5,8 +5,9 @@ use super::check::{Agent, check, check_id};
 use super::workflows::from_workflow;
 use super::{
     MAX_AGENTS, MAX_SCHEDULES, MAX_TRUSTED, MAX_WORKFLOWS, TRUST, TRUST_LOCK, files, project_key,
-    read_folder, refuse_inside,
+    read_folder, refuse_elsewhere, refuse_inside,
 };
+use crate::projects::registry;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +15,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
+    sync::Mutex,
 };
 use vendetta_agents::agents::bindings::{
     Declared, MAX_DECLARED, RESTARTS, bump, directory, load, update, update_in,
@@ -170,42 +172,65 @@ pub(in crate::projects) fn adopt_trust(shared: serde_json::Map<String, Value>) -
     })
 }
 
-/// Changes project `key`'s trust here, then, while coordinated, at the
-/// coordinator, which tells the other workers. An owner's change is refused
-/// while it cannot be reached; the worker's own (approvals kept with the
-/// file) stays here until the next sync brings the coordinator's back.
-fn change_trust<T>(
-    key: &str,
-    owner: bool,
-    change: impl FnOnce(&mut Trust) -> Result<T>,
-) -> Result<T> {
-    let store = crate::projects::registry::store();
-    if owner {
-        store.writable()?;
-    }
-    let mut before = None;
-    let mut after = None;
-    let result = update_in(&directory(), TRUST, TRUST_LOCK, |trust: &mut Trust| {
-        before = trust.projects.get(key).cloned();
-        let result = change(trust)?;
-        after = trust.projects.get(key).cloned();
-        Ok(result)
-    })?;
-    if before != after && vendetta_base::enrollment::enrolled() {
-        let request = vendetta_protocol::rpc::coordinator::ProjectsTrust {
-            id: key.to_owned(),
-            trusted: after.map(serde_json::to_value).transpose()?,
-        };
-        match vendetta_base::link::coordinator_call(
-            "projects_trust",
-            serde_json::to_value(request)?,
-        ) {
-            Ok(_) => {}
-            Err(error) if owner => return Err(error),
-            Err(error) => eprintln!("Project files: trust of {key} not sent: {error:#}"),
+vendetta_instance::instance_local! {
+    /// Held for an owner's whole change, so that two at once reach the
+    /// coordinator in the order they are kept here.
+    static CHANGING: Mutex<()> = Mutex::new(());
+}
+
+/// Changes project `key`'s trust: an owner's, while coordinated, at the
+/// coordinator first, which tells the other workers, so that one it refuses
+/// or cannot be asked changes nothing here. The worker's own (approvals kept
+/// with the file) is made here and then sent; the next sync brings the
+/// coordinator's back. A made host's trust is its own ([`refuse_elsewhere`]
+/// leaves only its removal).
+fn change_trust<T>(key: &str, owner: bool, change: impl Fn(&mut Trust) -> Result<T>) -> Result<T> {
+    let coordinated = registry::coordinated() && !registry::contained();
+    let _changing = owner.then(|| {
+        CHANGING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    });
+    if owner && coordinated {
+        registry::store().writable()?;
+        let mut asked = trust()?;
+        let (before, _, after) = changed(&mut asked, key, &change)?;
+        if before != after {
+            send_trust(key, after)?;
         }
     }
+    let (before, result, after) =
+        update_in(&directory(), TRUST, TRUST_LOCK, |trust: &mut Trust| {
+            changed(trust, key, &change)
+        })?;
+    if !owner
+        && coordinated
+        && before != after
+        && let Err(error) = send_trust(key, after)
+    {
+        eprintln!("Project files: trust of {key} not sent: {error:#}");
+    }
     Ok(result)
+}
+
+/// `change` made to `trust`: project `key`'s entry before it and after.
+fn changed<T>(
+    trust: &mut Trust,
+    key: &str,
+    change: impl Fn(&mut Trust) -> Result<T>,
+) -> Result<(Option<Trusted>, T, Option<Trusted>)> {
+    let before = trust.projects.get(key).cloned();
+    let result = change(trust)?;
+    Ok((before, result, trust.projects.get(key).cloned()))
+}
+
+fn send_trust(key: &str, trusted: Option<Trusted>) -> Result<()> {
+    let request = vendetta_protocol::rpc::coordinator::ProjectsTrust {
+        id: key.to_owned(),
+        trusted: trusted.map(serde_json::to_value).transpose()?,
+    };
+    vendetta_base::link::coordinator_call("projects_trust", serde_json::to_value(request)?)?;
+    Ok(())
 }
 
 /// The canonical folder a path names.
@@ -307,11 +332,13 @@ pub fn set_trust(
             trusted: false,
         });
     }
+    refuse_elsewhere()?;
     // What trusting approves is the file the owner was shown.
     let shown = shown.context("Trusting a project takes the hash of the file you were shown")?;
     let text = as_shown(&folder, shown, master)?;
     let approved = text.as_deref().map(items_in).unwrap_or_default();
     let versions = text.as_deref().map(versions_in).unwrap_or_default();
+    let trusted_ms = chrono::Utc::now().timestamp_millis();
     change_trust(&key, true, |store: &mut Trust| {
         if store.projects.contains_key(&key) {
             return Ok(());
@@ -323,7 +350,7 @@ pub fn set_trust(
         store.projects.insert(
             key.clone(),
             Trusted {
-                trusted_ms: chrono::Utc::now().timestamp_millis(),
+                trusted_ms,
                 approved: approved.clone(),
                 versions: versions.clone(),
             },
@@ -353,7 +380,7 @@ pub fn approve(
     shown: &str,
     master: Option<&str>,
 ) -> Result<Approved> {
-    refuse_inside()?;
+    refuse_elsewhere()?;
     ensure!(
         matches!(kind, "agent" | "schedule" | "workflow"),
         "Approve an agent, a schedule, or a workflow"
@@ -446,7 +473,7 @@ pub(in crate::projects) fn recorded(declared: &Declared) -> Option<(Agent, Strin
 
 /// The owner starts a paused or failed agent.
 pub fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
-    refuse_inside()?;
+    refuse_elsewhere()?;
     let folder = canonical(folder)?;
     update(|store| {
         let agent = store
@@ -490,7 +517,7 @@ pub fn adopt(
     master: Option<&str>,
     listed: &Value,
 ) -> Result<Adopted> {
-    refuse_inside()?;
+    refuse_elsewhere()?;
     let folder = canonical(folder)?;
     let text = as_shown(&folder, shown, master)?
         .with_context(|| format!("{folder} has no vendetta.toml"))?;

@@ -485,6 +485,7 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        contained: false,
     };
     assert!(adopt_in(&state, reply.clone()).unwrap());
     assert!(!adopt_in(&state, reply).unwrap());
@@ -667,6 +668,7 @@ fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        contained: false,
     };
     assert!(adopt_in(&state, reply).unwrap());
     // Its own, not yet filed, stays for the next sync to file.
