@@ -1224,6 +1224,9 @@ pub struct HostCallList {
     /// The ones taken and not answered: the host ends its work for any other.
     #[serde(default)]
     pub taken: Vec<u64>,
+    /// The last ones answered: a host whose link ended as it answered finds its call here.
+    #[serde(default)]
+    pub answered: Vec<u64>,
 }
 
 /// In a sandbox: reads a call held for the host, once. Its host's link only.
