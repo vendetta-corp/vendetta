@@ -169,6 +169,7 @@ export function useAgentInfo(topic: string) {
   const [asked, setAsked] = useState(false);
   const [now, setNow] = useState(Date.now);
   const alive = useRef(true);
+  const choice = useApp((s) => s.state.topics[topic]?.choiceMs);
   /** The read that is out, which another joins rather than doubles. */
   const reading = useRef<Promise<void>>(undefined);
 
@@ -189,6 +190,14 @@ export function useAgentInfo(topic: string) {
     })();
     return reading.current;
   }, [topic]);
+
+  // Its model or effort changed: a read already out may be from before that.
+  const seen = useRef(choice);
+  useEffect(() => {
+    if (seen.current === choice) return;
+    seen.current = choice;
+    void Promise.resolve(reading.current).then(read);
+  }, [choice, read]);
 
   const refresh = useCallback(async () => {
     const started = Date.now();

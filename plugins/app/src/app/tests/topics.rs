@@ -528,6 +528,7 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
                             state: *state,
                             turn_started_ms: None,
                             permission_mode: None,
+                            choice_ms: None,
                         },
                     )
                 })
@@ -582,6 +583,7 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
             state: TopicState::Idle,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         };
         state.set_live_states(
             &process
@@ -648,6 +650,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         state: TopicState::Idle,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     emitted(&mut state, idle);
     // Running before the router's bindings bring the turn start: the
@@ -656,6 +659,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         state: TopicState::Running,
         turn_started_ms: Some(1_000),
         permission_mode: None,
+        choice_ms: None,
     };
     let topics = emitted(&mut state, running.clone());
     assert_eq!(topics.len(), 1);
@@ -667,6 +671,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         crate::app::Live {
             turn_started_ms: Some(2_000),
             permission_mode: None,
+            choice_ms: None,
             ..running
         },
     );
@@ -677,11 +682,36 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
             crate::app::Live {
                 turn_started_ms: Some(2_000),
                 permission_mode: None,
+                choice_ms: None,
                 ..running
             }
         )
         .is_empty()
     );
+    // So are a model or effort switch and a permission mode, while nothing else changes.
+    let switched = crate::app::Live {
+        state: TopicState::Idle,
+        turn_started_ms: None,
+        permission_mode: None,
+        choice_ms: Some(3_000),
+    };
+    let topics = emitted(&mut state, switched.clone());
+    assert_eq!(topics[0]["choice_ms"], 3_000);
+    let again = crate::app::Live {
+        choice_ms: Some(4_000),
+        ..switched
+    };
+    let topics = emitted(&mut state, again.clone());
+    assert_eq!(topics.len(), 1);
+    assert_eq!(topics[0]["choice_ms"], 4_000);
+    let topics = emitted(
+        &mut state,
+        crate::app::Live {
+            permission_mode: Some("plan".into()),
+            ..again.clone()
+        },
+    );
+    assert_eq!(topics[0]["permission_mode"], "plan");
 }
 
 /// A chat the router opens for an agent a manager started shows under that

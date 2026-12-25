@@ -570,3 +570,38 @@ test("opens the chat a notification names by conversation hash", async () => {
   expect(asked).toHaveLength(before + 1);
   expect(location.hash).toBe("#/topic/t1");
 });
+
+const setting = () => document.querySelector(".composer__setting");
+
+test("a model or effort switched by a message shows in the composer by itself", async () => {
+  // Too narrow for the inspector, whose own reads would show it too.
+  const { user } = await openApp("#/topic/master", { width: 900 });
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Opus 5\.5 · xhigh/));
+  const reads = () => sentFrames(["agents"]).filter((frame) => frame.action === "info").length;
+  const before = reads();
+  await fill(user, "/model claude-sonnet-5-5");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Sonnet 5\.5 · xhigh/));
+  await fill(user, "/effort low");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Sonnet 5\.5 · low/));
+  // Once for each switch.
+  expect(reads()).toBe(before + 2);
+});
+
+test("a read out as the model changes is not the one that shows", async () => {
+  const { store } = await openApp("#/topic/master", { width: 900 });
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Opus 5\.5/));
+  const real = store.agentInfo.bind(store);
+  const { info } = (await real("master")) as Extract<Awaited<ReturnType<typeof real>>, { info: unknown }>;
+  const answers: ((name: string) => void)[] = [];
+  store.agentInfo = () => new Promise((done) => answers.push((name) => done({ info: { ...info, model: { ...info.model!, name } } })));
+  await mock("/choice?topic=master");
+  await waitFor(() => expect(answers).toHaveLength(1));
+  await mock("/choice?topic=master");
+  await waitFor(() => expect(answers).toHaveLength(2));
+  await act(async () => answers[1]("After"));
+  await waitFor(() => expect(setting()).toHaveTextContent(/^After/));
+  await act(async () => answers[0]("Before"));
+  expect(setting()).toHaveTextContent(/^After/);
+});

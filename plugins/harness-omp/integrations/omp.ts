@@ -1,5 +1,5 @@
 // Vendetta observer and private native input bridge. Journals contain metadata only.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { type FSWatcher, mkdirSync, readFileSync, renameSync, watch, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
@@ -69,6 +69,11 @@ export function loginExpired(cause: unknown): boolean {
 export function modelFlag(argv: readonly string[]): boolean {
   return argv.some((arg) => /^--(?:model|models|provider)(?:=|$)/.test(arg));
 }
+// omp's own list of async jobs, which alone names a job's processes: its snapshot for extensions does
+// not. A release without it names none, and every job counts as work.
+type Jobs = { instance?(): { getJob?(id: string): { process?: { pids?(): readonly number[] } } | undefined } | undefined };
+const ompJobs = async () => (await import("@oh-my-pi/pi-coding-agent/async") as { AsyncJobManager?: Jobs }).AsyncJobManager;
+
 type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
   state: string; activity: Activity; detail: string; updated_ms: number;
@@ -945,6 +950,34 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   let moved: (ModelMoved & { login_expired: boolean; at_ms: number }) | undefined;
   let moveChecked = false;
   let historyLast = "";
+  // The model and effort the session last ran with, and when either last changed:
+  // omp tells extensions of neither, but writes both to its session file.
+  let choice = "";
+  let choiceMs: number | undefined;
+  let choiceWatch: { path: string; watcher: FSWatcher } | undefined;
+  function readChoice(): string {
+    try { return `${context?.model?.provider}/${context?.model?.id} ${pi.getThinkingLevel?.() ?? ""}`; } catch { return choice; }
+  }
+  /** Looks at each write of the session file, in memory alone; again after omp replaced it. */
+  function watchChoice() {
+    if (choiceWatch?.path === sessionFile) return;
+    choiceWatch?.watcher.close();
+    choiceWatch = undefined;
+    if (!sessionFile) return;
+    try {
+      const watcher = watch(sessionFile, (event) => {
+        if (event === "rename") { watcher.close(); if (choiceWatch?.watcher === watcher) { choiceWatch = undefined; watchChoice(); } }
+        const now = readChoice();
+        if (now === choice || !session) return;
+        choice = now;
+        choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
+        publish();
+      });
+      watcher.on("error", () => { watcher.close(); if (choiceWatch?.watcher === watcher) choiceWatch = undefined; });
+      watcher.unref?.();
+      choiceWatch = { path: sessionFile, watcher };
+    } catch { /* Not written yet: looked for again at the next turn. */ }
+  }
   const questions = new Set<string>();
   const approvals = new Set<string>();
   // The root session's calls' inputs, by call, while they may ask; its approvals
@@ -1382,27 +1415,46 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
 
   // The async jobs omp runs for this session, each of which keeps a finished
   // turn working until it ends (vendetta_harness::status::Background): a task
-  // is a subagent, a bash or eval job a shell, any other job a task.
-  function background(): Array<{ id: string; kind: "subagent" | "shell" | "task" }> {
+  // is a subagent, a bash or eval job a shell, any other job a task. A shell names the commands it
+  // runs, by which the worker judges whether it is a server, left out (vendetta_harness::serving).
+  // omp makes a job's id of its command, arguments and all: only its hash is written.
+  type Work = { id: string; kind: "subagent" | "shell" | "task"; commands?: number[] };
+  function background(): Work[] {
     let snapshot;
     try { snapshot = context?.getAsyncJobSnapshot?.(); } catch { return []; }
     return (snapshot?.running ?? []).filter(job => job.status === "running" && typeof job.id === "string" && job.id)
-      .slice(0, 64).map(job => ({ id: job.id.slice(0, 128),
-        kind: job.type === "task" ? "subagent" as const : job.type === "bash" || job.type === "eval" ? "shell" as const : "task" as const }));
+      .slice(0, 64).map(job => {
+        const id = createHash("sha256").update(`${session}\0${job.id}`).digest("hex").slice(0, 32);
+        if (job.type !== "bash" && job.type !== "eval") return { id, kind: job.type === "task" ? "subagent" as const : "task" as const };
+        const running = commands(job.id);
+        return { id, kind: "shell" as const, ...(running.length ? { commands: running } : {}) };
+      });
+  }
+  let jobs: Jobs | undefined, jobsAsked = false;
+  function commands(id: string): number[] {
+    // Asked for with the first shell; the watch below publishes what it then names.
+    if (!jobsAsked) { jobsAsked = true; void ompJobs().then(found => { jobs = found; }, () => { /* None named. */ }); }
+    try {
+      return [...jobs?.instance?.()?.getJob?.(id)?.process?.pids?.() ?? []]
+        .filter(pid => Number.isSafeInteger(pid) && pid > 0).slice(0, 64);
+    } catch { return []; }
   }
 
-  // While jobs run, their ends are published: one may end without waking the session.
+  // While jobs run, their ends are published: one may end without waking the session. So are the
+  // commands of one that go and come. Neither is news of the agent: the record keeps its time, by
+  // which the worker tells one turn's end from another's.
   let backgroundKey = "[]";
+  let published = 0;
   let backgroundTimer: ReturnType<typeof setInterval> | undefined;
   function watchBackground() {
     if (backgroundTimer || backgroundKey === "[]") return;
     backgroundTimer = setInterval(() => {
-      if (JSON.stringify(background()) !== backgroundKey) publish();
+      if (JSON.stringify(background()) !== backgroundKey) publish(published);
       if (backgroundKey === "[]") { clearInterval(backgroundTimer); backgroundTimer = undefined; }
     }, 2000);
     backgroundTimer.unref?.();
   }
-  function publish() {
+  function publish(at = Date.now()) {
     if (!session) return;
     try {
       const process_start = processStart || ownStart();
@@ -1418,17 +1470,20 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       const work = background();
       backgroundKey = JSON.stringify(work);
       const signal = { provider: "omp", pid: process.pid, process_start,
-      session_id: session, state, activity, question_pending: asking, detail: message, updated_ms: Date.now(),
+      session_id: session, state, activity, question_pending: asking, detail: message, updated_ms: at,
       ...(turn ? { turn } : {}),
       ...(work.length ? { background: work } : {}),
       ...(moved ? { model_moved: moved } : {}),
+      ...(choiceMs ? { choice_ms: choiceMs } : {}),
       ...(state === "limited" && resets ? { limit_resets_ms: resets } : {}),
       // omp reads its stored login again for each request: signing in again
       // needs no new process, so the login never reads renewed.
       ...(refused && !active && (state === "input" || state === "idle") ? { auth_failed: { login_renewed: false } } : {}) };
       writeFileSync(temporary, JSON.stringify(signal), { mode: 0o600 });
       renameSync(temporary, destination);
-      journal(signal);
+      published = at;
+      // The history keeps no pids of what will have ended.
+      journal(work.length ? { ...signal, background: work.map(({ commands: _, ...job }) => job) } as Signal : signal);
       watchBackground();
     } catch { /* Observability must never interrupt the agent. */ }
   }
@@ -1485,6 +1540,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     refused = false;
     resets = undefined;
     detail = active ? "Working" : "Ready for a prompt";
+    choice = readChoice();
+    watchChoice();
     questions.clear(); approvals.clear(); publish();
     registerAsk();
     startBridge();
@@ -1616,11 +1673,15 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     // Retries and async wakeups end a loop without settling the root session.
     // isIdle() can still be false during terminal event cleanup; use the
     // lifecycle's explicit continuation decision rather than that live getter.
-    if (event.willContinue) {
+    // Awaiting only background work the turn is over, and that work, published
+    // with it, says whether the agent still works.
+    const waits = (event as { awaitingAsyncWork?: boolean }).awaitingAsyncWork === true && background().length > 0;
+    if (event.willContinue && !waits) {
       active = true; phase = "working"; detail = "Working"; publish();
       return;
     }
     invalidate();
+    watchChoice();
     imageReserved = false;
     active = false;
     questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined;
@@ -1716,6 +1777,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     invalidate();
     bridge?.close(); bridge = undefined;
+    choiceWatch?.watcher.close(); choiceWatch = undefined;
     context = undefined;
     active = false; phase = "stopped"; detail = "Session ended";
     questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined; review = undefined;

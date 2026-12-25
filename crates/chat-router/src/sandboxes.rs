@@ -239,6 +239,16 @@ pub(super) fn shared_page(person: &str, sandbox: &str, page: &str) -> String {
     format!("{person}--{sandbox}--{page}")
 }
 
+/// The file name `copy`, of an agent under `key`, takes here: one of another
+/// worker's agent begins with that worker's id, so its sandbox, whatever it
+/// says it is named, takes the place of no other's page.
+fn workers_page(key: &str, copy: String) -> String {
+    match vendetta_protocol::worker_identity(key) {
+        Some((worker, _)) => format!("{worker}--{copy}"),
+        None => copy,
+    }
+}
+
 /// Writes a page into the pages folder, privately and whole.
 fn write_page(directory: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf> {
     std::fs::create_dir_all(directory)?;
@@ -264,7 +274,8 @@ fn write_page(directory: &Path, name: &str, bytes: &[u8]) -> Result<std::path::P
 
 impl Router {
     /// A sandbox agent's reply with each page it links copied from the
-    /// sandbox into this host's pages folder as `NAME--page`, and the
+    /// sandbox into this host's pages folder as `NAME--page`, another
+    /// worker's as `WORKER--NAME--page`, and the
     /// link pointed there. A page that cannot be copied keeps only its
     /// label, so no link of a sandbox's reply ever names a file here.
     pub(super) fn sandbox_pages(&mut self, agent: &Agent, text: &str) -> String {
@@ -341,6 +352,7 @@ impl Router {
             Some(shared) => shared_page(&shared.person, sandbox, page),
             None => host_page(sandbox, page),
         };
+        let name = workers_page(&agent.conversation_key, name);
         write_page(directory, &name, &bytes)
     }
 

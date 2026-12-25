@@ -704,6 +704,10 @@ pub struct Described {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its next prompt runs with last changed, as its
+    /// harness says: `agent_info` names them, read again when this moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
     /// When its conversation was created: the first time its worker saw it,
@@ -775,6 +779,14 @@ pub struct HistoryListing {
     pub named: bool,
     pub conversation_key: String,
     pub process_key: String,
+    /// The process keys its conversation was listed by before it had a
+    /// session, oldest first: links made then name it by one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first, or may name either
+    /// of two: links by it don't open this one.
+    #[serde(default, skip_serializing_if = "off")]
+    pub process_key_spent: bool,
     #[serde(default, skip_serializing_if = "off")]
     pub master: bool,
     pub manager: bool,

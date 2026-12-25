@@ -243,7 +243,8 @@ pub enum Refusal {
     /// Making a host on a worker joined to no coordinator.
     #[serde(rename = "host_needs_coordinator")]
     HostNeedsCoordinator,
-    /// Another worker's chat, on a worker's own app: read-only there.
+    /// Another worker's chat or agent, while that worker, or the one serving
+    /// the app, has no link to the coordinator.
     #[serde(rename = "worker_unreachable")]
     WorkerUnreachable,
     /// What only the coordinator does, while this worker's link is down.

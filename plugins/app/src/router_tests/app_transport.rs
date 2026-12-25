@@ -441,6 +441,70 @@ fn each_open_approvals_card_comes_back_after_the_app_restarts_and_is_answered_th
     assert!(shown[0]["approval"].get("decision").is_none());
 }
 
+/// On a worker's own app, a question and an approval of another worker's agent
+/// are answered in its chat, naming that agent.
+#[test]
+fn another_workers_question_and_approval_are_answered_on_a_workers_own_app() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (desk, vm) = ("00112233aabbccdd", "8899aabbccddeeff");
+    {
+        let mut harness = harness.lock();
+        let agent = &mut harness.agents[0];
+        agent["id"] = json!("live-a");
+        for (field, inner) in [
+            (
+                "process_key",
+                vendetta_protocol::process_key("boot", "claude", 7, "11"),
+            ),
+            (
+                "conversation_key",
+                vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a"),
+            ),
+        ] {
+            agent[field] = json!(vendetta_protocol::worker_key(vm, &inner).unwrap());
+        }
+        agent["worker"] = json!({"id": vm, "name": "vm"});
+    }
+    hub.lock().set_worker_id(Some(desk.into()));
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    assert!(hub.lock().elsewhere(&topic));
+    pending_question(&harness);
+    router.tick().unwrap();
+    for label in ["1", "Submit", "Send", "Done"] {
+        if app_press(&hub, &topic, label) {
+            router.tick().unwrap();
+        }
+    }
+    let called = |method: &str| -> Vec<Value> {
+        let harness = harness.lock();
+        let calls = harness.calls.iter().filter(|(name, _)| name == method);
+        calls.map(|(_, params)| params.clone()).collect()
+    };
+    let answered = called("answer_agent_question");
+    assert_eq!(answered.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(answered[0]["id"], "live-a");
+    {
+        let mut harness = harness.lock();
+        harness.questions.clear();
+        harness.agents[0]["question_pending"] = json!(false);
+        harness.agents[0]["state"] = json!("approval");
+        harness.approvals = vec![json!({"id": "a".repeat(32), "tool": "Bash",
+            "input": {"command": "make"}, "full": {"command": "make"}, "whole": true, "reason": null})];
+    }
+    router.tick().unwrap();
+    assert!(
+        app_press(&hub, &topic, "Allow once"),
+        "{:?}",
+        app_messages(&hub)
+    );
+    router.tick().unwrap();
+    let allowed = called("answer_agent_approval");
+    assert_eq!(allowed.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(allowed[0]["id"], "live-a");
+    assert_eq!(allowed[0]["approval_id"], "a".repeat(32));
+}
+
 /// Each open dialog has its card: a subagent's says who asks, and is answered as the agent's own.
 /// One only the terminal answers offers no buttons until it can be answered here.
 #[test]
@@ -4350,13 +4414,13 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     let id = vendetta_protocol::worker_prompt(WORKER, "r8");
     let mut request = secret_request(&id, false);
     request["requester"]["worker"] = json!("studio");
-    let mut reread = || {
+    let reread = |router: &mut Router| {
         inbox.push(secrets_changed());
         router.tick().unwrap();
         secret_cards(&hub)
     };
     harness.lock().secret_requests = vec![request.clone(), secret_request("r9", false)];
-    let cards = reread();
+    let cards = reread(&mut router);
     assert_eq!(cards.len(), 2);
     let text = cards[0]["text"].as_str().unwrap();
     assert!(
@@ -4368,12 +4432,12 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     // Its worker does not answer: its card waits, and this worker's own, gone, is settled.
     harness.lock().secret_requests.clear();
     harness.lock().secrets_unanswered = vec![WORKER.into()];
-    let cards = reread();
+    let cards = reread(&mut router);
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
     assert_eq!(cards[1]["secret"]["decision"], json!({"state": "closed"}));
     // A press decides nothing, and leaves the card as it is.
     assert!(app_press(&hub, &topic, "Once"));
-    let cards = reread();
+    let cards = reread(&mut router);
     assert!(harness.lock().secret_decisions.is_empty());
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
 
@@ -4383,22 +4447,50 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     harness.lock().refuse_secret_decide =
         Some("worker_unreachable: studio is not linked to the coordinator now".into());
     assert!(app_press(&hub, &topic, "Once"));
-    let cards = reread();
+    let cards = reread(&mut router);
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
 
-    // Back: decided once.
-    harness.lock().refuse_secret_decide = None;
+    // The link ends with the decision on its way: whether it was made is unknown.
+    // Open there still, the request gets a new card, and a late tap on the first
+    // one decides nothing.
+    harness.lock().refuse_secret_decide =
+        Some("worker_uncertain: worker_unreachable: the link ended; it may have run".into());
+    let first = reread(&mut router).remove(0);
     assert!(app_press(&hub, &topic, "Once"));
-    let cards = reread();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards[0]["secret"]["decision"], json!({"state": "closed"}));
+    assert_eq!(cards.len(), 3);
+    harness.lock().refuse_secret_decide = None;
+    let once = first["buttons"][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|button| button["text"] == "Once")
+        .unwrap();
+    let (message, data) = (
+        first["id"].as_str().unwrap(),
+        once["data"].as_str().unwrap(),
+    );
+    let late = hub.press(7, Some(topic.clone()), message, data, None, None);
+    assert!(late.is_err());
+    reread(&mut router);
+    assert!(harness.lock().secret_decisions.is_empty());
+
+    // Decided once, however often it is tapped.
+    assert!(app_press(&hub, &topic, "Once"));
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread(&mut router);
     assert_eq!(
         harness.lock().secret_decisions,
         [json!({"request": id, "allow": true, "scope": "once"})]
     );
     assert_eq!(
-        cards[0]["secret"]["decision"],
+        cards[2]["secret"]["decision"],
         json!({"state": "allowed", "scope": "once"})
     );
-    assert_eq!(cards.len(), 2);
+    assert_eq!(cards.len(), 3);
 }
 
 #[test]

@@ -121,6 +121,8 @@ mod tests {
 
     fn agent(pane: &str, window: &str, index: u32, title: &str) -> AgentInfo {
         AgentInfo {
+            early_keys: Vec::new(),
+            process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: title.into(),
             state: State::Running,
@@ -176,6 +178,7 @@ mod tests {
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }
     }
 

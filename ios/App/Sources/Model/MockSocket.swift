@@ -66,6 +66,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
     /// How many of a chat's next info reads fail, as before a new agent is bound to it.
     nonisolated(unsafe) static var unbound: [String: Int] = [:]
+    /// How many of a chat's next info reads are never answered, as one the connection drops under.
+    nonisolated(unsafe) static var unanswered: [String: Int] = [:]
     /// `MUX_START_QUEUED=1`: a message waits behind a starting agent's first.
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = ProcessInfo.processInfo.environment["MUX_START_QUEUED"] == nil
         ? runningQueue : runningQueue.merging(["t-starting": [["id": "s1", "text": "Then compare the sizes before and after"]]]) { $1 }
@@ -393,6 +395,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The model and effort each chat's agent runs on, as its records read once
     /// `set_choice` moved it; others read Opus 5.5 at xhigh.
     nonisolated(unsafe) static var agentChoices: [String: (name: String, effort: String)] = [:]
+    /// When each of those last changed, as the chat's topic says.
+    nonisolated(unsafe) static var choiceMs: [String: Double] = [:]
     /// The last create action's arguments.
     nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.

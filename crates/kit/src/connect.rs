@@ -316,16 +316,15 @@ impl Endpoints {
         worker.is_some_and(|worker| self.serving_worker() != Some(worker) && self.unlinked(worker))
     }
 
-    /// Whether the worker serving the app has lost the coordinator, by which
-    /// it reaches every other.
-    pub fn coordinator_down(&self) -> bool {
-        self.serving_worker()
-            .is_some_and(|serving| self.unlinked(serving))
-    }
-
-    /// The note in an out-of-reach chat's composer's place, naming its worker.
+    /// The note in an out-of-reach chat's composer's place, naming its worker,
+    /// and the one serving the app while that has no link to the coordinator,
+    /// by which it reaches every other.
     pub fn unreachable_note(&self, name: &str) -> String {
-        worker_unreachable_note(name, self.coordinator_down())
+        let cut_off = self
+            .serving_worker()
+            .filter(|serving| self.unlinked(serving))
+            .and_then(|serving| self.worker(serving));
+        worker_unreachable_note(name, cut_off.map(|worker| worker.name.clone()))
     }
 
     /// Whether the paired server is a coordinator with workers to fall back to.
@@ -391,19 +390,18 @@ impl Backoff {
 }
 
 /// The chat's note in the composer's place while its worker is out of reach:
-/// `coordinator_down`, because the worker serving the app has lost the
-/// coordinator; else, because the coordinator does not hear that worker.
+/// because `cut_off`, the worker serving the app, has no link to the
+/// coordinator, whatever ended it; else, because the chat's own has none.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable_note"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachableNote))]
-pub fn worker_unreachable_note(name: &str, coordinator_down: bool) -> String {
-    if coordinator_down {
-        format!(
-            "{name} can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
-        )
-    } else {
-        format!(
+pub fn worker_unreachable_note(name: &str, cut_off: Option<String>) -> String {
+    match cut_off {
+        Some(serving) => format!(
+            "{name} can't be reached: {serving} isn't linked to the coordinator. What shows is the last {name} sent; send again once {serving} is linked."
+        ),
+        None => format!(
             "{name} isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
-        )
+        ),
     }
 }
 
@@ -421,11 +419,11 @@ mod tests {
     #[test]
     fn the_unreachable_note_names_the_worker_and_why() {
         assert_eq!(
-            worker_unreachable_note("box", true),
-            "box can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
+            worker_unreachable_note("box", Some("desk".into())),
+            "box can't be reached: desk isn't linked to the coordinator. What shows is the last box sent; send again once desk is linked."
         );
         assert_eq!(
-            worker_unreachable_note("box", false),
+            worker_unreachable_note("box", None),
             "box isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
         );
         assert_eq!(
@@ -570,11 +568,6 @@ mod web {
         }
 
         /// The note in an out-of-reach chat's composer's place.
-        #[wasm_bindgen(js_name = coordinatorDown)]
-        pub fn coordinator_down(&self) -> bool {
-            self.0.coordinator_down()
-        }
-
         #[wasm_bindgen(js_name = unreachableNote)]
         pub fn unreachable_note(&self, name: &str) -> String {
             self.0.unreachable_note(name)
@@ -717,11 +710,6 @@ mod ffi {
         /// Whether a chat on `worker` (its `worker` id) is out of reach.
         pub fn worker_unreachable(&self, worker: Option<String>) -> bool {
             self.with(|endpoints| endpoints.worker_unreachable(worker.as_deref()))
-        }
-
-        /// Whether the worker serving the app has lost the coordinator.
-        pub fn coordinator_down(&self) -> bool {
-            self.with(|endpoints| endpoints.coordinator_down())
         }
 
         /// `self_worker` as `welcome` and `snapshot` carry it.

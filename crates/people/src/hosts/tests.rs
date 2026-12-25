@@ -214,7 +214,8 @@ fn destroy_is_refused_naming_the_running_agents() {
         .to_string();
     assert_eq!(
         refused,
-        "host_busy: agents run on lab: fix the build, claude. Stop them first"
+        "host_busy: agents run on lab: fix the build, claude. Stop them first, or the \
+         whole host: `vendetta host stop lab`"
     );
     refuse_busy_with("lab", &[]).unwrap();
 }
