@@ -37,7 +37,7 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 - Common chat rows (text, Markdown, owner prompts, working lines, cards, Progress) are drawn by UIKit in `Views/ChatBubble.swift`, laid out once for measuring and drawing; the rest stay SwiftUI (`MessageRow`). A look change to a row both draw goes in both, checked side by side in light and dark.
 - While a chat covers the home list (`AppModel.homeCovered`) the list holds still; home views never read `model.state`.
 - Harness logos are the SVGs in each provider crate's `logo/`, fetched as blobs; missing or loading shows the generic `cpu` icon. They are their owners' trademarks, shown only to name the harness: never redraw them. Sources: Claude claude.ai/favicon.svg (#D97757); Codex OpenAI's mark (path: Simple Icons, CC0); OMP oh-my-pi `assets/icon.svg` (MIT); OpenCode opencode.ai/favicon-v3.svg without its tile (MIT).
-- A run's mark (`RunKind.svg`) comes from a plugin: web draws it only as a CSS mask from a `data:` URL (`RunMark`), never as markup, so nothing in it runs or loads; iOS draws no SVG and tints the PNG beside it (`RunKind.png`), read only at a mark's size. What a new run's place, name and steps say is the kit's (`launch.rs`, `new_agent.rs`, `start.rs`), and names no provider.
+- A run's mark (`RunKind.svg`) comes from a plugin: web draws it only as a CSS mask from a `data:` URL (`RunMark`), so nothing in it runs or loads; iOS tints the PNG beside it (`RunKind.png`), read only at a mark's size. What a new run's place, name and steps say is the kit's, and names no provider.
 - Web mock: `web/mock/server.ts`, state in `mock/world.ts`, one file per request area. iOS mock knobs are `MUX_*` environment variables.
 
 ## Validation
