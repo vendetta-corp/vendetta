@@ -244,7 +244,8 @@ fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_bytes(path, &serde_json::to_vec_pretty(value)?)
 }
 
-/// Replaces `path` whole with a 0600 file.
+/// Replaces `path` whole with a 0600 file, on disk for good once this returns: a grant
+/// used up stays so after a power cut.
 fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
     let mut file = OpenOptions::new()
@@ -256,6 +257,8 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     fs::rename(&temporary, path)?;
+    let folder = path.parent().context("A store file has a folder")?;
+    fs::File::open(folder)?.sync_all()?;
     Ok(())
 }
 
