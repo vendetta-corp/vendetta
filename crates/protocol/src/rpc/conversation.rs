@@ -332,7 +332,10 @@ pub enum SendRefusal {
 /// What [`SetAgentChoice`] did.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChoiceSet {
-    pub id: String,
+    /// The agent's handle; null for another worker's or a sandbox's asked by
+    /// its conversation key.
+    #[serde(default)]
+    pub id: Option<String>,
     pub changed: bool,
     /// Not finished: it may yet change, ask, or be refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

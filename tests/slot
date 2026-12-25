@@ -32,11 +32,16 @@
 # E2E_WEB_PORT and E2E_WEBKIT_PORT unless they are set.
 #
 # This becomes the command, so it ends as that does. The slot is held a moment longer, until what a
-# check or a build left running is ended and named, but daemons other checkouts share and
-# containers: those are for who started them to remove.
+# check or a build left running is ended, but daemons other checkouts share and containers: those
+# are for who started them to remove. What was ended is named once the slot is free.
 # Any other command, such as a script that starts a server, may leave what it likes; nothing left
 # keeps the slot. In a check, `env -u VENDETTA_TEST_RUN` starts what is to stay.
 set -u
+# A stream the caller closed is /dev/null from here on, for the command too: the next file opened,
+# such as a slot's lock, would take its number and be replaced or written to as that stream.
+: 3>&2 || exec 2>/dev/null
+{ : 3<&0; } 2>/dev/null || exec 0</dev/null
+{ : 3>&1; } 2>/dev/null || exec 1>/dev/null
 # Every check runs in the user's vendetta_tests.slice at idle CPU priority (it gets only CPU
 # nothing else wants), the lowest IO weight, and never more than a quarter of the cores in all,
 # so a host full of tests never loads the owner's desktop or games, and a runaway test meets the

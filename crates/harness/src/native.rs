@@ -195,6 +195,22 @@ impl Usage {
                 .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
     }
 }
+/// The model a session's next prompt runs on, as its harness shows it, and the
+/// effort; none where the harness sends none or does not tell.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Running {
+    pub model: String,
+    pub effort: Option<String>,
+}
+impl Running {
+    /// Completes what the session's records say, which name no effort between a
+    /// switch and the reply after it. A record's own effort stands.
+    pub fn complete(self, model: &mut crate::usage::Model) {
+        if model.effort.is_none() && model.name == self.model {
+            model.effort = self.effort;
+        }
+    }
+}
 /// The most subagents a session's state lists.
 pub const MAX_SUBAGENTS: usize = 16;
 /// How a prompt names its session: not at all (a manager's brief or team
@@ -475,6 +491,24 @@ pub fn check_links() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_runs_completes_only_the_same_model_without_an_effort() {
+        let shown = |name: &str, effort: Option<&str>| {
+            let mut model = crate::usage::model("claude-sonnet-5-6", None);
+            model.name = name.into();
+            model.effort = effort.map(Into::into);
+            let running = Running {
+                model: "Sonnet 5.6".into(),
+                effort: Some("high".into()),
+            };
+            running.complete(&mut model);
+            model.effort
+        };
+        assert_eq!(shown("Sonnet 5.6", None).as_deref(), Some("high"));
+        assert_eq!(shown("Sonnet 5.6", Some("low")).as_deref(), Some("low"));
+        assert_eq!(shown("Opus 5.6", None), None);
+    }
 
     #[test]
     fn a_state_folder_too_long_for_the_longest_socket_is_refused_naming_the_limit() {

@@ -50,7 +50,8 @@ pub(super) fn by_id(
     method: &str,
     args: &Value,
 ) -> Result<Option<Value>> {
-    // agent_info, agent_commands, and rename_agent may name a conversation instead.
+    // agent_info, agent_commands, rename_agent, and set_agent_choice may name a
+    // conversation instead.
     if args.get("id").is_none()
         && let Some(key) = args["conversation_key"].as_str()
         && let Some((name, inner)) = sandbox_identity(key)
@@ -64,6 +65,8 @@ pub(super) fn by_id(
         let link = link(links, name)?;
         let mut result = link.call(method, args, Duration::from_secs(60))?;
         wrap(name, &mut result);
+        // The sandbox's own handle names nothing here.
+        crate::people::remote::restore_id(&mut result, Value::Null);
         return Ok(Some(result));
     }
     let Some(target) = id_target(control, args)? else {

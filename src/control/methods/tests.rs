@@ -983,13 +983,16 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
     let identity = Control::identity(Some(&before), &before.agents[0]);
     let id = control.handle(identity.clone());
     shown(&mut control, "before");
-    assert_eq!(control.live_agent(&key(&identity)), Some((id, pid)));
+    assert_eq!(
+        control.live_agent(&key(&identity)).unwrap(),
+        Some((id, pid))
+    );
     // /clear: the same process, its pane, and its executable, another session.
     shown(&mut control, "after");
-    assert_eq!(control.live_agent(&key(&identity)), None);
+    assert_eq!(control.live_agent(&key(&identity)).unwrap(), None);
     let after = pane("after");
     let now = Control::identity(Some(&after), &after.agents[0]);
-    let found = control.live_agent(&key(&now)).unwrap();
+    let found = control.live_agent(&key(&now)).unwrap().unwrap();
     assert!(
         control.agents[&found.0] == now,
         "the fresh handle is the new session's"

@@ -11,6 +11,8 @@ mod titles;
 mod tools;
 mod usage;
 
+pub use usage::{EFFORTS, effort_of};
+
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
 use anyhow::{Context, Result, ensure};
@@ -180,7 +182,7 @@ impl Plugin for Claude {
                 shared_server: None,
                 services: None,
             },
-            efforts: owned(&["low", "medium", "high", "xhigh", "max"]),
+            efforts: owned(&EFFORTS),
             short_flags: Default::default(),
             profile_tools: owned(PROFILE_TOOLS),
             refusals: Refusals {

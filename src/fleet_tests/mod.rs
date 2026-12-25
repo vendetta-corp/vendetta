@@ -19,6 +19,7 @@ mod hosts;
 mod leases;
 mod links;
 mod master;
+mod model_choice;
 mod notes;
 mod partial_history;
 mod proxies;

@@ -90,6 +90,7 @@ const BY_ID: &[&str] = &[
     "read_agent_file_image",
     "agent_commands",
     "rename_agent",
+    "set_agent_choice",
     "screen",
 ];
 
@@ -101,6 +102,7 @@ const OWNER_ONLY: &[&str] = &[
     "stage_agent_file",
     "answer_agent_approval",
     "answer_agent_dialog",
+    "set_agent_choice",
     "screen",
     "resume_agent",
 ];

@@ -199,8 +199,8 @@ pub fn agent_toast(
             },
             "error",
         ),
-        // A start's and a restart's refusal codes are the server's, not the owner's.
-        Outcome::Failed if matches!(action, "create" | "restart") => {
+        // These refusals' codes are the server's, not the owner's.
+        Outcome::Failed if matches!(action, "create" | "restart" | "set_choice") => {
             toast(refusal_words(message), "error")
         }
         Outcome::Uncertain if action == "restart" => toast(refusal_words(message), "error"),

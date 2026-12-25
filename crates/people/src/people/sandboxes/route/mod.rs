@@ -195,7 +195,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             crate::people::handle::ask_tool(|| control.require_linked_owner(name), name, args)?;
             return forward::by_id(control, &links, name, args);
         }
-        "answer_agent_approval" | "answer_agent_dialog" => {
+        "answer_agent_approval" | "answer_agent_dialog" | "set_agent_choice" => {
             if needs_sandbox(control, args) {
                 control.require_owner(name)?;
             }
@@ -333,6 +333,10 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
 
 pub(super) fn needs_sandbox(control: &dyn Handle, args: &Value) -> bool {
     id_target(control, args).ok().flatten().is_some()
+        || args["conversation_key"]
+            .as_str()
+            .and_then(sandbox_identity)
+            .is_some()
         || args["agents"].as_array().is_some_and(|keys| {
             keys.iter()
                 .any(|key| key.as_str().and_then(sandbox_identity).is_some())

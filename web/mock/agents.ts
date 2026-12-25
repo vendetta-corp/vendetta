@@ -917,7 +917,7 @@ export function handleAgents(ws: any, frame: J) {
       const args = frame.args ?? {};
       const topic = topics[args.topic];
       if (!topic) return fail("That chat has no conversation");
-      if (topic.state === "exited") return fail("The agent isn't working on a turn.");
+      if (topic.state === "exited") return fail("The agent isn't running.");
       const provider = providers[topic.id] ?? "claude";
       if (!HARNESSES.find((h) => h.id === provider)?.capabilities.includes("changes_model_live")) return fail(`${provider} cannot change a running agent's model or effort`);
       const choice: J = { ...(args.model !== undefined ? { model: args.model } : {}), ...(args.effort !== undefined ? { effort: args.effort } : {}) };

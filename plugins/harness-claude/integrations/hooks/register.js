@@ -34,6 +34,7 @@ function nativeApi($) {
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    effortLevel: () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'),
     skipsRemovalPrompts: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
     fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
@@ -179,8 +180,14 @@ export const register = on => {
       }
       return result;
     } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
-    // Submittable again once no prompt is entering: told now, not at the next heartbeat.
-    finally { bridge.activePrompts--; void bridge.publish(api); }
+    // What was sent meanwhile is held: it goes now, unless a turn took it over or
+    // the session is still being named from it. Never awaited: Claude takes no
+    // prompt of the Mod's until this hook is over.
+    finally {
+      bridge.activePrompts--;
+      if (!bridge.naming) void bridge.flushHeld(api);
+      void bridge.publish(api);
+    }
   });
   on('turn.start', async ($, e, next) => {
     // A subagent's run is not the main loop's turn, which its end must close;
@@ -198,6 +205,9 @@ export const register = on => {
     bridge.limit = null;
     bridge.authFailed = false;
     bridge.state = 'running';
+    // Before any wait: the prompt that starts it may be in meanwhile, and what
+    // was held behind that one is this turn's.
+    bridge.currentTurn = e.turnId;
     await bind(api);
     await bridge.readMode(api);
     turn = e.turnId;
@@ -423,6 +433,11 @@ export const register = on => {
       }, error => { entry.race.claim('local'); entry.visible = false; throw error; });
       return await Promise.race([local, entry.race.remote]);
     } finally { next.signal.removeEventListener('abort', abort); }
+  });
+  // Observed: the header names the model and effort the next prompt runs with.
+  on('ui.render', { component: 'Welcome' }, ($, e, next) => {
+    void bridge.header(nativeApi($), e.props);
+    return next(e);
   });
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const api = nativeApi($);
