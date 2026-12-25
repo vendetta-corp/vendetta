@@ -71,6 +71,9 @@ public actor Session {
     var retrier: Task<Void, Never>?
     /// A connection trying the coordinator, while a worker serves.
     var trial: SocketConnection?
+    /// The try under way, one at a time; nil once it ended or was given up.
+    private var trying: Int?
+    private var tries = 0
     var socket: SocketConnection?
     /// The worker `socket` goes to; nil on the paired server.
     var server: String?
@@ -84,6 +87,9 @@ public actor Session {
     var lastFrame = Date()
     /// Counts connections that reached the server, so a wait can tell a fresh one.
     var connections = 0
+    /// When the last one was welcomed, and how many pings were answered.
+    private var welcomedAt = Date.distantPast
+    private var pongs = 0
     public private(set) var state: LinkState = .idle
 
     public init(
@@ -115,8 +121,11 @@ public actor Session {
         if endpoints != nil {
             retrier = Task {
                 while !Task.isCancelled {
+                    // A second told late was time suspended, which is no silence of the coordinator's.
+                    endpoints?.alive(nowMs: Self.now())
+                    // Never waited for: one that hangs would hold back the next second.
+                    Task { await self.tryCoordinator() }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    await self.tryCoordinator()
                 }
             }
         }
@@ -127,8 +136,7 @@ public actor Session {
         task = nil
         retrier?.cancel()
         retrier = nil
-        trial?.close()
-        trial = nil
+        dropTrial()
         socket?.close()
         socket = nil
         wake?.resume()
@@ -146,16 +154,50 @@ public actor Session {
     }
 
     /// Replace the connection at once, as when the app returns from the
-    /// background: a link left while suspended is often dead without knowing
-    /// it, and would hold back the latest messages until it failed.
+    /// background or the network does: a link left while suspended is often dead
+    /// without knowing it, and would hold back the latest messages until it failed.
+    /// The coordinator's silence starts over, and while a worker serves it is tried
+    /// beside it, on a new connection: one begun before is as dead as the link.
     public func reconnect() {
         link.nudged()
+        if let endpoints {
+            endpoints.resumed(nowMs: Self.now())
+            dropTrial()
+            Task { await tryCoordinator() }
+        }
         if let socket {
             replacing = true
             socket.close()
         } else {
             nudge()
         }
+    }
+
+    /// The app is back on screen after time away: its link is replaced, as [`reconnect`] says. One `inUse`,
+    /// by a call that would end with it, or welcomed within `fresh` seconds is pinged instead, and replaced only
+    /// if that goes unanswered. True when the link stayed.
+    public func back(inUse: Bool, fresh: Double = 5, pingWait: Double = LinkHealth.pingWait) async -> Bool {
+        guard state == .online, let socket, inUse || Date().timeIntervalSince(welcomedAt) < fresh else {
+            reconnect()
+            return false
+        }
+        let before = pongs
+        Task { try? await socket.send(#"{"type":"ping"}"#) }
+        // A pong, not any frame: one that came before the link died may be read only now.
+        let settled = await wait(pingWait, until: { $0.socket !== socket || $0.pongs > before })
+        guard self.socket === socket else { return false }
+        guard settled else {
+            reconnect()
+            return false
+        }
+        endpoints?.answered(nowMs: Self.now())
+        return true
+    }
+
+    private func dropTrial() {
+        trial?.close()
+        trial = nil
+        trying = nil
     }
 
     /// Reconnect for the full state, as when the app may have missed
@@ -306,6 +348,14 @@ public actor Session {
         let socket = try await factory.connect(to)
         self.socket = socket
         server = worker
+        // A server that never opens the connection, or accepts but never welcomes, is tried again,
+        // and a coordinator so counts as down, so a worker serves on time.
+        let before = connections
+        let welcomeWait = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(LinkHealth.connectTimeout * 1_000_000_000))
+            if !Task.isCancelled, await self?.connections == before { socket.close() }
+        }
+        defer { welcomeWait.cancel() }
         let hello = link.token() != nil
         let point = hello && !link.fresh() ? await resume() : (epoch: "", seq: UInt64(0))
         let known = hello ? await self.known() : []
@@ -324,24 +374,17 @@ public actor Session {
                 try? await socket.send(#"{"type":"ping"}"#)
             }
         }
-        // A server that accepts but never welcomes is tried again, and a coordinator so counts
-        // as down, so a worker serves on time.
-        let before = connections
-        let welcomeWait = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(LinkHealth.connectTimeout * 1_000_000_000))
-            if !Task.isCancelled, await self?.connections == before { socket.close() }
-        }
-        defer {
-            pinger.cancel()
-            welcomeWait.cancel()
-        }
+        defer { pinger.cancel() }
         while !Task.isCancelled {
             let text = try await socket.receive()
             lastFrame = Date()
             guard let frame = try? JSON.parse(text) else { continue }
             let type = frame["type"].string
             // The answer to a ping only says the link lives: the app has nothing to do for it.
-            if type == "pong" { continue }
+            if type == "pong" {
+                pongs += 1
+                continue
+            }
             let welcomedBefore = link.welcomed()
             var heard: Heard?
             if let type, ["error", "paired", "welcome", "snapshot"].contains(type) {
@@ -372,6 +415,7 @@ public actor Session {
             if let heard, heard.welcomed {
                 if socket.streams, heard.stream { socket.startStream() }
                 connections += 1
+                welcomedAt = Date()
                 await set(.online)
             }
             await onFrame(frame, text)
@@ -410,10 +454,15 @@ public actor Session {
 
     /// While a worker serves: once due, a connection to the coordinator, and back to it if it answers.
     func tryCoordinator() async {
-        guard let endpoints, task != nil, trial == nil, let hello = link.trialHello(),
+        guard let endpoints, task != nil, trying == nil, let hello = link.trialHello(),
             let due = endpoints.retryDue(nowMs: Self.now()), let url = URL(string: due)
         else { return }
+        tries += 1
+        let this = tries
+        trying = this
+        defer { if trying == this { trying = nil } }
         guard let trial = try? await factory.connect(url) else { return }
+        guard trying == this else { return trial.close() }
         self.trial = trial
         let answered = await withTaskGroup(of: Bool.self) { group in
             group.addTask {

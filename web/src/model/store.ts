@@ -486,11 +486,7 @@ export class AppStore {
       // dead without knowing it: replace it at once rather than wait for it to fail.
       const away = hiddenAt ? Date.now() - hiddenAt : 0;
       hiddenAt = 0;
-      if (away > FOREGROUND_RECONNECT * 1000 && this.session) {
-        // The coordinator was not tried while away: that is no silence to fall back on.
-        this.endpoints?.resumed(Date.now());
-        this.session.reconnect();
-      }
+      if (away > FOREGROUND_RECONNECT * 1000 && this.session) this.session.reconnect();
       else this.reconnectNow();
       this.startAsked();
     });

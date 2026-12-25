@@ -5213,6 +5213,68 @@ extension AppModelTests {
         model.setForeground(false)
     }
 
+    /// The scene passes inactive on its way back from the background: the time away still counts, and the link left
+    /// is replaced. A look at the notifications, inactive alone, leaves the link as it is.
+    func testBackFromTheBackgroundTheLinkIsReplaced() async throws {
+        let fresh = AppModel.freshLink
+        AppModel.freshLink = 0
+        defer { AppModel.freshLink = fresh }
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        XCTAssertNil(model.backgrounded)
+        model.sceneChanged(.active)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        XCTAssertNotNil(model.backgrounded)
+        XCTAssertEqual(model.onlineCount, before)
+        let left = Date().addingTimeInterval(-60)
+        model.backgrounded = left
+        model.sceneChanged(.inactive)
+        XCTAssertEqual(model.backgrounded, left)
+        model.sceneChanged(.active)
+        XCTAssertNil(model.backgrounded)
+        let replaced = await wait { model.onlineCount == before + 1 && model.isOnline }
+        XCTAssertTrue(replaced)
+        model.setForeground(false)
+    }
+
+    /// A call goes on while the phone is locked, on the app's own link: back on screen the link answers a ping
+    /// and stays, and the call with it.
+    func testBackDuringACallTheLinkAndTheCallStay() async throws {
+        MockVoiceCall.on = true
+        let fresh = AppModel.freshLink
+        AppModel.freshLink = 0
+        defer {
+            MockVoiceCall.on = false
+            AppModel.freshLink = fresh
+        }
+        let model = model()
+        model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
+        model.openVoice(topic: "t-coach")
+        model.start()
+        let talks = await wait { model.voiceCall != nil && model.isOnline && model.offersKnown }
+        XCTAssertTrue(talks)
+        let call = try XCTUnwrap(model.voiceCall)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        model.backgrounded = Date().addingTimeInterval(-60)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.active)
+        XCTAssertFalse(model.offersKnown)
+        let checked = await wait { model.offersKnown }
+        XCTAssertTrue(checked)
+        XCTAssertEqual(model.onlineCount, before)
+        XCTAssertTrue(model.voiceCall === call)
+        model.endVoiceMode()
+        model.endVoiceCall()
+        model.setForeground(false)
+    }
+
     func testColdLaunchStartsPresenceRenewalWhenOnline() async throws {
         let model = model()
         model.presenceRenewalInterval = .milliseconds(50)
