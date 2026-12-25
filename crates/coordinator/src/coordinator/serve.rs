@@ -124,7 +124,7 @@ fn coordinator_handover_path() -> PathBuf {
 }
 
 pub struct Coordinator {
-    pub registry: Registry,
+    pub registry: Arc<Registry>,
     pub invites: Invites,
     pub leases: Leases,
     pub credentials: super::credentials::Credentials,
@@ -224,27 +224,21 @@ pub fn serve() -> Result<()> {
     });
     let pools = Pools::new(CALLS);
     let calls = Calls::start("coord-poll-fleet", pools.links.clone(), pools.calls.clone())?;
-    let registry = Registry::open(
+    let registry = Arc::new(Registry::open(
         state.join("workers.json"),
         vendetta_people::people::sharing::build_info(),
         {
             let subscribers = subscribers.clone();
             Box::new(move |event| subscribers.publish(event))
         },
-    )?;
-    let router = super::route::Router::knowing(
-        registry
-            .records()
-            .iter()
-            .map(|record| (record.id.clone(), record.name.clone())),
-    );
+    )?);
     let coordinator = Arc::new(Coordinator {
+        router: super::route::Router::new(registry.clone()),
         registry,
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
-        router,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
         master: super::master::Master::new(
             super::config_path(),
@@ -929,13 +923,7 @@ fn handshake<C: tungstenite::handshake::server::Callback>(
 }
 
 fn hello_name(coordinator: &Coordinator, id: &str) -> String {
-    coordinator
-        .registry
-        .list()
-        .into_iter()
-        .find(|worker| worker.id == id)
-        .map(|worker| worker.name)
-        .unwrap_or_default()
+    coordinator.registry.name(id).unwrap_or_default()
 }
 
 /// A call from worker `id` on a channel it opened: the fleet's (`route.rs`),

@@ -705,6 +705,51 @@ fn a_contained_worker_tells_a_manager_of_its_agents_team_updates_alone_and_quote
     }
 }
 
+/// The owner put its agents in teams led on workers that are away: it learns
+/// neither their names nor which of them the coordinator knows.
+#[test]
+fn a_contained_worker_is_told_nothing_of_a_managers_worker_that_is_away() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let link = lab.link(&coordinator, refuse_all());
+    let [left, removed, never] =
+        ["left-one", "removed-one", "never-one"].map(|name| StandIn::join(&coordinator, name));
+    for worker in [&left, &removed] {
+        drop(worker.link(&coordinator, refuse_all()));
+    }
+    coordinator.call("coordinator_remove", json!({"id": removed.id}));
+    let gone = "is not one of the coordinator's";
+    let away = |name: &str| format!("{name} is not linked to the coordinator now");
+    let ids = [
+        (left.id.as_str(), away("left-one")),
+        (never.id.as_str(), away("never-one")),
+        (removed.id.as_str(), gone.into()),
+        ("0123456789abcdef", gone.into()),
+    ];
+    for (at, (id, why)) in ids.iter().enumerate() {
+        let lead = key(id, "lead");
+        let call = json!({"key": lead, "history": false, "method": "team_update",
+            "params": {"manager": lead, "text": "x", "update": true, "name": "Team update"}});
+        let refused =
+            |link: &Linked| format!("{:#}", link.call("fleet_call", call.clone()).unwrap_err());
+        // The owner's own worker is told which it is.
+        wait(
+            || format!("{why}: {}", refused(&link_a)),
+            || refused(&link_a).contains(why.as_str()).then_some(()),
+        );
+        assert!(refused(&link).starts_with("provisioned_host: "));
+        let member = key(&lab.id, &format!("own-{at}"));
+        put(&coordinator, &link_a, &lead, &member);
+        assert_eq!(
+            refused(&link),
+            "worker_unreachable: its worker can't be reached through the coordinator now"
+        );
+    }
+}
+
 #[test]
 fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
     timers(&[("COORDINATOR_POLL", "100")]);
