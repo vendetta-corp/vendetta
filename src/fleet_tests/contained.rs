@@ -895,6 +895,31 @@ fn a_contained_workers_agents_are_the_fleets_and_the_fleets_are_not_its() {
         json!({"conversation_key": wrapped, "text": "from box"}),
     )
     .expect_err("box prompted a's agent");
+    // Nor follows, withdraws or deletes what is `a`'s, and waits for no word of it.
+    let sent = a.owner(
+        "send_message",
+        json!({"id": lead_key, "text": "from the owner"}),
+    );
+    let prompt = sent["prompt"].as_str().unwrap();
+    let theirs = vendetta_protocol::worker_prompt(&a_id, prompt);
+    assert_eq!(
+        made.owner("prompts", json!({"prompts": [theirs]})),
+        json!({"prompts": []})
+    );
+    for (method, args) in [
+        ("prompts", json!({"conversation_key": wrapped})),
+        ("cancel_prompt", json!({"prompt": theirs})),
+        ("delete_agent", json!({"agent": wrapped, "exited": true})),
+    ] {
+        let refused = format!("{:#}", made.try_owner(method, args).unwrap_err());
+        assert!(
+            refused.contains("provisioned_host: "),
+            "{method}: {refused}"
+        );
+    }
+    // An agent it was never listed has no handle there to send now to.
+    let held = made.owner("interrupt_agent", json!({"id": wrapped, "held": theirs}));
+    assert_eq!(held["rejected"], true, "{held}");
 
     // A team of its own: an agent its agent starts there.
     let own_key = own["conversation_key"].as_str().unwrap();
@@ -1123,18 +1148,29 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     let link = lab.link(&coordinator, refuse_all());
     let lead = key(&a.id, "lead");
     put(&coordinator, &link_a, &lead, &key(&lab.id, "own"));
+    let params = json!({"manager": lead, "text": "x", "update": true, "name": "Team update"});
     let ask = |method: &str| {
-        let params = json!({"manager": lead, "text": "x", "update": true, "name": "Team update"});
         link.call(
             "fleet_call",
             json!({"key": lead, "history": false, "method": method, "params": params}),
         )
     };
+    // Named by the worker, as what it gave an id is.
+    let ask_worker = |method: &str| {
+        link.call(
+            "fleet_call",
+            json!({"worker": a.id, "method": method, "params": params}),
+        )
+    };
     let methods = vendetta_protocol::schema::methods();
     assert!(methods.iter().all(|method| reach(method).is_some()));
-    let refused = |method: &&str| match ask(method) {
+    let refusal = |asked: Result<Value>| match asked {
         Err(error) if format!("{error:#}").starts_with("provisioned_host: ") => None,
-        other => Some(format!("{method}: {other:?}")),
+        other => Some(format!("{other:?}")),
+    };
+    let refused = |method: &&str| {
+        let answers = refusal(ask(method)).or_else(|| refusal(ask_worker(method)))?;
+        Some(format!("{method}: {answers}"))
     };
     let others: Vec<&str> = (methods.into_iter())
         .filter(|method| *method != "team_update")
@@ -1149,6 +1185,7 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
             .collect()
     });
     assert!(through.is_empty(), "not refused:\n{}", through.join("\n"));
+    assert_eq!(refusal(ask_worker("team_update")), None);
     assert_eq!(heard.lock().unwrap().len(), 0);
     ask("team_update").unwrap();
     assert_eq!(*heard.lock().unwrap(), ["team_update"]);

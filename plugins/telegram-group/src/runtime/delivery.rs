@@ -367,6 +367,7 @@ pub(super) fn sent_hash(
             client,
             &ListPrompts {
                 conversation_key: Some(key.to_owned()),
+                prompts: None,
             },
             RPC_TIMEOUT,
         )
@@ -448,9 +449,11 @@ fn shown_hash(entry: &HistoryMessage) -> String {
     vendetta_protocol::reference::prompt_hash(text)
 }
 
-/// A `prompts` id's place in the order the worker took prompts: its start, then its count.
-fn listed_order(id: &str) -> Option<(u64, u64)> {
-    let (epoch, count) = id.split_once('-')?;
+/// A `prompts` id's place in the order the worker took prompts: its start, then its count. Another
+/// worker's or a sandbox's names it before its own; one conversation's are all of one.
+pub(super) fn listed_order(id: &str) -> Option<(u64, u64)> {
+    let own = id.rsplit(['/', ':']).next()?;
+    let (epoch, count) = own.split_once('-')?;
     Some((u64::from_str_radix(epoch, 16).ok()?, count.parse().ok()?))
 }
 
@@ -461,6 +464,7 @@ pub(super) fn listed_before(client: &dyn WorkerClient, key: &str) -> Option<List
         client,
         &ListPrompts {
             conversation_key: Some(key.to_owned()),
+            prompts: None,
         },
         RPC_TIMEOUT,
     )
@@ -490,6 +494,7 @@ fn listed_around(
         feed,
         &ListPrompts {
             conversation_key: Some(key.to_owned()),
+            prompts: None,
         },
         RPC_TIMEOUT,
     )?;

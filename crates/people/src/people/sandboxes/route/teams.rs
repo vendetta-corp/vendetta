@@ -205,11 +205,21 @@ fn delete_member(
         && deleted["deleted"] == true
     {
         // The sandbox deleted it: what the host cannot settle never says otherwise.
-        let settled = entry.map(|entry| {
-            let plan = vendetta_agents::agents::deletion::exited(&control.server_key()?, entry)?;
+        let settle = || {
+            // One quiet for longer than its listings go back is known here by its chats.
+            let entries = match entry {
+                Some(entry) => vec![entry],
+                None => vendetta_agents::agents::lifecycle::orphaned(&key)?,
+            };
+            if entries.is_empty() {
+                return Ok(());
+            }
+            let server = control.server_key()?;
+            let plan =
+                vendetta_agents::agents::deletion::planned(&server, Vec::new(), &[], entries)?;
             control.carry_out_deletion(&plan)
-        });
-        if let Some(Err(error)) = settled {
+        };
+        if let Err(error) = settle() {
             eprintln!("Deleting the chats of {key}: {error:#}");
         }
         let gone = |stored: &str| stored == key;

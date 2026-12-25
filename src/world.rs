@@ -1144,7 +1144,8 @@ fn answer_calls(dir: &Path, pid: u32) {
                             .map(str::to_owned)
                             && history
                         {
-                            let history = client.call("list_history", json!({}))?;
+                            let history =
+                                client.call("list_history", json!({"conversation_key": key}))?;
                             if let Some(found) = history["entries"]
                                 .as_array()
                                 .into_iter()

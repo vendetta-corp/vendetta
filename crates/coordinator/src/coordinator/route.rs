@@ -18,9 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
+use vendetta_protocol::reach::{Reach, reach};
 use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 use vendetta_protocol::{
-    Event, prompt_lines::Own, rpc::control::TeamUpdate, worker_identity, worker_key,
+    Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
+    worker_prompt,
 };
 
 /// The listings a worker may ask the fleet's of.
@@ -64,6 +66,8 @@ const BOUNDS: Bounds = Bounds {
 /// with its id, paths on its side that another could open removed.
 pub const WRAPPING: Wrapping = Wrapping {
     key: worker_key,
+    prompt: worker_prompt,
+    prompt_of: prompt_worker,
     marker: "worker",
     removed: &["image_refs", "local_root"],
     emptied: &[],
@@ -261,14 +265,27 @@ impl Router {
     }
 
     /// A call about one worker's agent or entry, named by its wrapped `key`:
-    /// a handle in its arguments is that worker's own for it again.
+    /// a handle in its arguments is that worker's own for it again. Or one
+    /// about what a worker gave an id itself, named by `worker`.
     fn call(&self, owner_caller: bool, params: Value) -> Result<Value> {
-        let key = params["key"].as_str().context("fleet_call names a key")?;
-        let (id, inner) =
-            worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
         let method = params["method"]
             .as_str()
             .context("fleet_call names a method")?;
+        let (id, agent) = match params["worker"].as_str() {
+            Some(worker) => {
+                anyhow::ensure!(
+                    matches!(reach(method), Some(Reach::Given(_))),
+                    "Not a call for a worker itself: {method}"
+                );
+                (worker, None)
+            }
+            None => {
+                let key = params["key"].as_str().context("fleet_call names a key")?;
+                let (id, inner) =
+                    worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
+                (id, Some(inner))
+            }
+        };
         anyhow::ensure!(
             method != "hello" && !method.starts_with("fleet_") && method != "proxy_call",
             "Not a call for an agent: {method}"
@@ -276,6 +293,7 @@ impl Router {
         let history = params["history"] == true;
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
+        WRAPPING.unwrap_prompts(id, method, &mut args);
         let lease = self
             .link(id)
             .and_then(|link| link.lease_for_caller(owner_caller));
@@ -286,7 +304,9 @@ impl Router {
             }
             lease => lease?,
         };
-        if args.get("id").is_some() {
+        if let Some(inner) = agent
+            && args.get("id").is_some()
+        {
             let id = vendetta_people::people::remote::inner_handle(
                 |method, params| lease.call(method, params, Duration::from_secs(30)),
                 inner,
@@ -294,7 +314,11 @@ impl Router {
             )?;
             args["id"] = json!(id);
         }
-        let timeout = BOUNDS.timeout(method, &args);
+        // Asked by a router between its chats' messages.
+        let timeout = match method {
+            "prompts" => LISTING_TIME,
+            _ => BOUNDS.timeout(method, &args),
+        };
         let mut result = lease.call(method, args, timeout).map_err(|error| {
             // Said in the error's words, all of it that crosses to the asking worker.
             if vendetta_protocol_rt::uncertain(&error) {
@@ -303,7 +327,7 @@ impl Router {
                 error
             }
         })?;
-        WRAPPING.wrap(id, &mut result);
+        WRAPPING.wrap_answer(id, method, &mut result);
         Ok(result)
     }
 
@@ -559,5 +583,34 @@ mod tests {
         );
         assert!(entry.get("image_refs").is_none());
         assert_eq!(entry["cwd"], json!("/w"));
+    }
+
+    #[test]
+    fn a_call_that_names_a_worker_is_about_what_that_worker_gave_an_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            vendetta_protocol::BuildInfo::default(),
+            Box::new(|_| {}),
+        );
+        let router = Router::new(Arc::new(registry.unwrap()));
+        let of_worker = |method, params| {
+            let call = json!({"worker": "00112233aabbccdd", "method": method, "params": params});
+            let error = router.handle("mac", true, "fleet_call", call).unwrap_err();
+            format!("{error:#}")
+        };
+        for (method, params) in [
+            ("prompts", json!({"prompts": ["5f-1"]})),
+            ("cancel_prompt", json!({"prompt": "5f-1"})),
+            ("cancel_alert", json!({"id": 3})),
+        ] {
+            let unlinked = of_worker(method, params);
+            assert!(unlinked.starts_with("worker_unreachable:"), "{unlinked}");
+        }
+        let agents = of_worker("send_message", json!({"id": "a", "text": "x"}));
+        assert!(
+            agents.starts_with("Not a call for a worker itself"),
+            "{agents}"
+        );
     }
 }
