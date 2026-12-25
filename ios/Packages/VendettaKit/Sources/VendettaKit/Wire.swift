@@ -1769,6 +1769,29 @@ public enum WireStartPhase: String, Codable, Equatable, Sendable {
 	case failed
 }
 
+/// A kind of run: a machine a plugin starts at a service for the agents on
+/// it, gone with the last of them. Its words and mark are the plugin's.
+public struct WireRunKind: Codable, Equatable, Sendable {
+	/// What its places are named after: `KIND`, and `KIND-NAME` for one run.
+	public let kind: String
+	/// "Acme run": a new one is a "New Acme run".
+	public let name: String
+	/// Its mark in a terminal: one Nerd Font glyph.
+	public let glyph: String
+	/// Its mark elsewhere, in one colour, drawn in the text's: an SVG.
+	public let svg: String
+	/// The same as a 96×96 PNG, base64.
+	public let png: String
+
+	public init(kind: String, name: String, glyph: String, svg: String, png: String) {
+		self.kind = kind
+		self.name = name
+		self.glyph = glyph
+		self.svg = svg
+		self.png = png
+	}
+}
+
 /// A new agent's start, on its chat until the agent is ready.
 public struct WireStart: Codable, Equatable, Sendable {
 	public let phase: WireStartPhase
@@ -1780,17 +1803,25 @@ public struct WireStart: Codable, Equatable, Sendable {
 	/// on, one of `steps` (docs/protocol.md, "Jobs").
 	public let step: String?
 	public let steps: [String]?
+	/// Where the agent will run, as its chat will name it: a worker, a
+	/// sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+	/// it has a name; none for this computer's own. It stays once failed.
+	public let place: String?
+	/// The kind of the run made for it.
+	public let run: WireRunKind?
 	/// `agents retry {topic}` runs the start again; only while failed.
 	public let retry: Bool?
 	/// A manager's start, which reports no `waiting` or `needs_you`.
 	public let manager: Bool?
 
-	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, step: String?, steps: [String]?, retry: Bool?, manager: Bool?) {
+	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, step: String?, steps: [String]?, place: String?, run: WireRunKind?, retry: Bool?, manager: Bool?) {
 		self.phase = phase
 		self.reason = reason
 		self.since_ms = since_ms
 		self.step = step
 		self.steps = steps
+		self.place = place
+		self.run = run
 		self.retry = retry
 		self.manager = manager
 	}
@@ -2461,29 +2492,6 @@ public struct WireHarnesses: Codable, Equatable, Sendable {
 	}
 }
 
-/// A kind of run: a machine a plugin starts at a service for the agents on
-/// it, gone with the last of them. Its words and mark are the plugin's.
-public struct WireRunKind: Codable, Equatable, Sendable {
-	/// What its places are named after: `KIND`, and `KIND-NAME` for one run.
-	public let kind: String
-	/// "Acme run": a new one is a "New Acme run".
-	public let name: String
-	/// Its mark in a terminal: one Nerd Font glyph.
-	public let glyph: String
-	/// Its mark elsewhere, in one colour, drawn in the text's: an SVG.
-	public let svg: String
-	/// The same as a 96×96 PNG, base64.
-	public let png: String
-
-	public init(kind: String, name: String, glyph: String, svg: String, png: String) {
-		self.kind = kind
-		self.name = name
-		self.glyph = glyph
-		self.svg = svg
-		self.png = png
-	}
-}
-
 /// Whether the coordinator hears a worker, as its registry says.
 public enum WireWorkerState: String, Codable, Equatable, Sendable {
 	case linked
@@ -2815,7 +2823,7 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 /// A place a new agent could start on: `host`, this host, or a project
 /// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
-/// A `run` place makes a new run named after the agent, and with `-NAME`
+/// A `run` place makes a new run named after the project, and with `-NAME`
 /// added to it, the run of that name.
 public struct WireProjectPlace: Codable, Equatable, Sendable {
 	public let place: String

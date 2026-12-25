@@ -378,6 +378,8 @@ fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
                 manager: false,
                 step: None,
                 steps: Vec::new(),
+                place: None,
+                run: None,
                 choices: json!({}),
             },
             crate::app::LaunchRecord {
@@ -682,6 +684,8 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
         manager: false,
         step: None,
         steps: Vec::new(),
+        place: None,
+        run: None,
         choices: json!({"provider": "claude", "project": "p", "cwd": "/tmp"}),
     };
     let topic = fixture
@@ -736,6 +740,8 @@ fn an_exited_chat_that_cannot_continue_says_why() {
         manager: false,
         step: None,
         steps: Vec::new(),
+        place: None,
+        run: None,
         choices: json!({"provider": "claude", "project": "p", "cwd": "/tmp"}),
     };
     let topic = fixture
@@ -1347,10 +1353,19 @@ fn a_retry_starts_its_agent_on_the_run_already_made() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let refused = Arc::new(AtomicBool::new(false));
+    let kind = json!({"kind":"svc","name":"Service run","glyph":"S","svg":"<svg/>","png":""});
+    let run = kind.clone();
+    let asked = Gate::default();
+    let made = asked.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
-        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
-        "create_agent" if params["place"] == "svc" => Some(Ok(json!({"place":"svc-hello",
-            "job":{"id":"j-1","state":"running"}}))),
+        "create_agent" if params["check_only"] == true => {
+            Some(Ok(json!({"checked":true,"place":"svc","run":run})))
+        }
+        "create_agent" if params["place"] == "svc" => {
+            made.pass();
+            Some(Ok(json!({"place":"svc-hello","run":run,
+                "job":{"id":"j-1","state":"running"}})))
+        }
         // The run is up; its first agent does not start.
         "create_agent" if !refused.swap(true, Ordering::SeqCst) => {
             Some(Err("The harness is not logged in".into()))
@@ -1371,9 +1386,19 @@ fn a_retry_starts_its_agent_on_the_run_already_made() {
     );
     let topic = next_of(&mut socket, "agents_result")["value"]["topic"].take();
     let topic = topic.as_str().unwrap();
+    // Its kind is known at once, its name once its job has one.
+    let shown = start(&fixture, topic).unwrap();
+    assert_eq!((&shown["place"], &shown["run"]), (&Value::Null, &kind));
+    asked.open();
     wait_until("the failed start", || {
         start(&fixture, topic).is_some_and(|start| start["retry"] == true)
     });
+    let on_run = |start: &Value| (&start["place"], &start["run"]) == (&json!("svc-hello"), &kind);
+    let shown = start(&fixture, topic).unwrap();
+    assert!(on_run(&shown), "{shown}");
+    let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
+    let kept = json!(hub.lock().start_of(topic).unwrap().wire());
+    assert!(on_run(&kept), "after a restart: {kept}");
     write(
         &mut socket,
         json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
@@ -1382,6 +1407,46 @@ fn a_retry_starts_its_agent_on_the_run_already_made() {
     wait_until("the start's end", || start(&fixture, topic).is_none());
     let places: Vec<Value> = creates(&calls).iter().map(|c| c["place"].clone()).collect();
     assert_eq!(places, ["svc", "svc-hello", "svc-hello"]);
+}
+
+/// What a start says of its place for each answer of the worker's, as the
+/// chats there name it: nothing for this computer's own.
+#[test]
+fn a_start_names_every_place_but_this_computers_own() {
+    let fixture = fixture_with(None);
+    let mut state = fixture.hub.lock();
+    let run = json!({"kind":"svc","name":"Service run","glyph":"S","svg":"","png":""});
+    let named = |state: &crate::app::State, answer: Value| state.start_place(&answer).0;
+    assert_eq!(named(&state, json!({"place":"host"})), None);
+    assert_eq!(named(&state, json!({"checked":true})), None);
+    assert_eq!(named(&state, json!({"place":"shop"})).unwrap(), "shop");
+    // A launch by a sandbox's project alone is answered no place.
+    assert_eq!(named(&state, json!({"sandbox":"shop"})).unwrap(), "shop");
+
+    let worker = |name: &str| wire::TopicWorker {
+        id: name.into(),
+        name: name.into(),
+    };
+    state.set_worker_names(
+        vec!["a".into(), "b".into()],
+        vec!["desk".into(), "vm".into()],
+    );
+    state.set_self_worker(Some(worker("desk")));
+    for (place, shown) in [("vm", "vm"), ("vm/shop", "vm/shop"), ("shop", "desk/shop")] {
+        assert_eq!(named(&state, json!({"place":place})).unwrap(), shown);
+    }
+    assert_eq!(named(&state, json!({"place":"host"})), None);
+    // A run goes by its own name, whichever worker makes it.
+    for (place, shown) in [
+        ("svc", None),
+        ("vm/svc", None),
+        ("svc-fix", Some("svc-fix")),
+        ("vm/svc-fix", Some("svc-fix")),
+    ] {
+        let (name, kind) = state.start_place(&json!({"place":place,"run":run}));
+        assert_eq!(name.as_deref(), shown, "{place}");
+        assert_eq!(json!(kind), run);
+    }
 }
 
 #[test]

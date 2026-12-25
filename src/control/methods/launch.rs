@@ -454,6 +454,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             sandbox: None,
+            place: None,
+            run: None,
         }))?);
     }
     if args.placement == Placement::Terminal {

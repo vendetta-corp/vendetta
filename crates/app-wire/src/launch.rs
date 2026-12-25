@@ -79,7 +79,7 @@ pub struct ProjectChoice {
 /// A place a new agent could start on: `host`, this host, or a project
 /// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
-/// A `run` place makes a new run named after the agent, and with `-NAME`
+/// A `run` place makes a new run named after the project, and with `-NAME`
 /// added to it, the run of that name.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -397,6 +397,14 @@ pub struct Start {
     pub step: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
+    /// Where the agent will run, as its chat will name it: a worker, a
+    /// sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+    /// it has a name; none for this computer's own. It stays once failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// The kind of the run made for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunKind>,
     /// `agents retry {topic}` runs the start again; only while failed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retry: bool,

@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -259,7 +259,7 @@ Events (`type`):
   show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
   agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
-  `start` `{phase,reason?,since_ms,retry?,manager?}`, only on a new agent's chat until the
+  `start` `{phase,reason?,since_ms,step?,steps?,place?,run?,retry?,manager?}`, only on a new agent's chat until the
   agent is ready (see [A new agent's start](#a-new-agents-start)).
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
@@ -1661,7 +1661,7 @@ coordinator's that does not answer now) and `reason` in words; `checkouts` its c
 worktrees, `gone` once its folder is; a `run` place is a machine a plugin starts for the agent: `runs` has its
 kind, the last part of `place`, in words (`name`, "Acme run": offer a "New Acme run") with its mark,
 one colour to tint as text, `svg` or `png` (96×96, base64); `create` takes the `place` for a run
-named after the agent, or the `place` with `-NAME` added (`a-z 0-9 -`, at most 63 in all) for the run of
+named after the project, or the `place` with `-NAME` added (`a-z 0-9 -`, at most 63 in all) for the run of
 that name; not `clonable`, `reason` says why), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
@@ -1725,6 +1725,12 @@ the chat's `topic` carries `start` until it is ready:
   the folder or a setup question; `reason` is the sentence to show. `state` is `starting`.
 - `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
   is `exited`.
+
+`place` is where the agent will run, on every phase, a failed one and its Retry too: another
+worker by its name, a sandbox as its chat's place reads (`WORKER/SANDBOX`, or `SANDBOX` off a
+coordinator), a run by its name once its job has one. It is absent on this computer's own. For a run
+made for the agent `run` is its kind, as `projects` has it in `runs`: draw its mark from it
+until `workers` lists the run.
 
 `since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
 its first message went, `start` is gone and the chat shows the agent's own state

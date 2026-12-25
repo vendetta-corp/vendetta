@@ -1082,6 +1082,23 @@ export interface TopicCheckout {
 /** Where a new agent's start is. */
 export type StartPhase = "launching" | "waiting" | "needs_you" | "failed";
 
+/**
+ * A kind of run: a machine a plugin starts at a service for the agents on
+ * it, gone with the last of them. Its words and mark are the plugin's.
+ */
+export interface RunKind {
+	/** What its places are named after: `KIND`, and `KIND-NAME` for one run. */
+	kind: string;
+	/** "Acme run": a new one is a "New Acme run". */
+	name: string;
+	/** Its mark in a terminal: one Nerd Font glyph. */
+	glyph: string;
+	/** Its mark elsewhere, in one colour, drawn in the text's: an SVG. */
+	svg: string;
+	/** The same as a 96×96 PNG, base64. */
+	png: string;
+}
+
 /** A new agent's start, on its chat until the agent is ready. */
 export interface Start {
 	phase: StartPhase;
@@ -1095,6 +1112,14 @@ export interface Start {
 	 */
 	step?: string;
 	steps?: string[];
+	/**
+	 * Where the agent will run, as its chat will name it: a worker, a
+	 * sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+	 * it has a name; none for this computer's own. It stays once failed.
+	 */
+	place?: string;
+	/** The kind of the run made for it. */
+	run?: RunKind;
 	/** `agents retry {topic}` runs the start again; only while failed. */
 	retry?: boolean;
 	/** A manager's start, which reports no `waiting` or `needs_you`. */
@@ -1573,23 +1598,6 @@ export interface Harnesses {
 	harnesses: Harness[];
 }
 
-/**
- * A kind of run: a machine a plugin starts at a service for the agents on
- * it, gone with the last of them. Its words and mark are the plugin's.
- */
-export interface RunKind {
-	/** What its places are named after: `KIND`, and `KIND-NAME` for one run. */
-	kind: string;
-	/** "Acme run": a new one is a "New Acme run". */
-	name: string;
-	/** Its mark in a terminal: one Nerd Font glyph. */
-	glyph: string;
-	/** Its mark elsewhere, in one colour, drawn in the text's: an SVG. */
-	svg: string;
-	/** The same as a 96×96 PNG, base64. */
-	png: string;
-}
-
 /** Whether the coordinator hears a worker, as its registry says. */
 export type WorkerState = "linked" | "unreachable";
 
@@ -1818,7 +1826,7 @@ export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_c
  * A place a new agent could start on: `host`, this host, or a project
  * sandbox's name. It starts in its `checkout`, or with none, in a clone
  * when `clonable`; else it is refused, as `refused` and `reason` say.
- * A `run` place makes a new run named after the agent, and with `-NAME`
+ * A `run` place makes a new run named after the project, and with `-NAME`
  * added to it, the run of that name.
  */
 export interface ProjectPlace {

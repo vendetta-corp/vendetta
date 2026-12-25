@@ -105,13 +105,17 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     let checked = worker_call(shared, "create_agent", check, CALL_TIMEOUT).and_then(|checked| {
         match checked["refused"].as_str() {
             Some(refused) => bail!("{refused}"),
-            None => Ok(()),
+            None => Ok(checked),
         }
     });
-    if let Err(error) = checked {
-        forget_files(&prepared.written);
-        return Err(error);
-    }
+    let checked = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            forget_files(&prepared.written);
+            return Err(error);
+        }
+    };
+    let (place, run) = shared.hub.lock().start_place(&checked);
     let mut choices = arguments.clone();
     if let Some(fields) = choices.as_object_mut() {
         for field in FIRST_FIELDS {
@@ -126,6 +130,8 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         manager,
         step: None,
         steps: Vec::new(),
+        place,
+        run,
         choices,
     };
     let launch = LaunchRecord {
@@ -569,7 +575,12 @@ fn launch(
                 let place = arguments["place"].clone();
                 let _ = shared.hub.lock().set_place(topic, place);
             }
-            worker_call(shared, method, arguments, RUN_TIMEOUT)
+            let answer = worker_call(shared, method, arguments, RUN_TIMEOUT)?;
+            if answer["job"].is_object() {
+                let _ = shared.hub.lock().set_start_place(topic, &answer);
+                shared.hub.changed.notify_all();
+            }
+            Ok(answer)
         },
         arguments,
         vendetta_protocol::timer("PLACE_POLL", PLACE_POLL),

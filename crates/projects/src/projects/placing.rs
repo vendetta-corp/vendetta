@@ -666,7 +666,9 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             repository,
         } => {
             if check {
-                return Ok(Placed::Answer(json!({"checked": true, "place": place})));
+                return Ok(Placed::Answer(
+                    json!({"checked": true, "place": place, "run": kind}),
+                ));
             }
             let agent = args["name"].as_str().filter(|name| !name.trim().is_empty());
             let job = runs::make(runs::New {
@@ -676,7 +678,9 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 repository,
                 project: Some(record.id.clone()),
             })?;
-            Ok(Placed::Answer(json!({"place": job.target, "job": job})))
+            Ok(Placed::Answer(
+                json!({"place": job.target, "job": job, "run": kind}),
+            ))
         }
         Decision::CreateContainer { url, name } => {
             let clone = match &on_host {

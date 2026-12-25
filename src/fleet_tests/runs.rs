@@ -300,7 +300,10 @@ fn a_kind_makes_a_run_named_after_its_agent_and_its_name_is_that_run() {
         "create_agent",
         json!({"provider": "fixture", "project_id": ID, "place": KIND, "check_only": true}),
     );
-    assert_eq!(checked, json!({"checked": true, "place": KIND}));
+    assert_eq!(
+        checked,
+        json!({"checked": true, "place": KIND, "run": kinds[0]})
+    );
     assert!(fleet.service.specs.lock().unwrap().is_empty());
 
     let (started, steps) = fleet.launch(
@@ -355,7 +358,12 @@ fn runs_are_made_at_once_and_a_second_agent_waits_for_its_own() {
     *fleet.service.create.lock().unwrap() = Create::Queued;
     let one = fleet.ask("svc-one").unwrap()["job"].take();
     let two = fleet.ask("svc-two").unwrap()["job"].take();
-    let third = fleet.ask(KIND).unwrap()["job"].take();
+    let mut third = fleet.ask(KIND).unwrap();
+    assert_eq!(
+        (&third["place"], &third["run"]["kind"]),
+        (&json!("svc-shop"), &json!(KIND))
+    );
+    let third = third["job"].take();
     assert_eq!(
         (&one["target"], &two["target"], &third["target"]),
         (&json!("svc-one"), &json!("svc-two"), &json!("svc-shop"))
@@ -400,6 +408,15 @@ fn a_manager_makes_a_run_on_another_worker_and_names_it_through_either() {
     wait(
         || format!("b offers a run: {}", fleet.projects()),
         || fleet.place("b/svc"),
+    );
+    // Checked through a, it says what b would make.
+    let checked = fleet.a.owner(
+        "create_agent",
+        json!({"provider": "fixture", "project_id": ID, "place": "b/svc", "check_only": true}),
+    );
+    assert_eq!(
+        (&checked["place"], &checked["run"]["kind"]),
+        (&json!("b/svc"), &json!(KIND))
     );
     let lead = fleet.a.0.start_agent(&fleet.a.0.dir.join("shop"), "lead");
     let (started, steps) = fleet.launch(

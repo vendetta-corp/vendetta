@@ -852,8 +852,8 @@ clone` of its origin into `[sandboxes] checkouts`/NAME with your own git; on its
 place, a new sandbox project from its origin (as `sandbox_project_create --clone`),
 on `host` when given (one of `[hosts.NAME]`, else `place_unknown`), else this host,
 its git inside through the git proxy or providers; `clone` then has `host` too. `url` has
-no user info. On a run's place the worker makes the run and answers `{job, place}` with no
-`clone`: `KIND` makes a new one, named `KIND-` and the launch's `name`, else the project's,
+no user info. On a run's place the worker makes the run and answers `{job, place, run}` with no
+`clone`, `run` its kind as `list_projects` has it in `runs`: `KIND` makes a new one, named `KIND-` and the launch's `name`, else the project's,
 and `KIND-NAME` the one of that name, unless a worker is called that, which then is the
 place; `place` is its name either way, and the launch to ask again once the job is `done`
 names it. A worker makes several at once. `WORKER/KIND` and `WORKER/KIND-NAME` are made by that
@@ -866,7 +866,7 @@ launch starts in the new checkout. It refuses before anything starts with
 elsewhere, another project's sandbox, or a folder already where the clone would go), or
 `project_unreachable` (its remote does not answer `ls-remote` within 10 s, or no git proxy
 or provider serves its git host for a sandbox). `check_only` answers `{checked, place,
-checkout, cwd, project}`, `{checked, place, clone: {url, into?}}`, `{checked, place}` for a run to make, or
+checkout, cwd, project}`, `{checked, place, clone: {url, into?}}`, `{checked, place, run}` for a run to make, or
 `{checked, place, refused}`.
 
 ## Project files
