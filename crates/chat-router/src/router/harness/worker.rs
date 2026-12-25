@@ -223,8 +223,14 @@ pub fn open_with(
                     !harness.secret_approvals_off,
                     "owner_only: this platform's secret approvals are off"
                 );
-                Ok(json!({"requests": harness.secret_requests,
-                          "unanswered": harness.secrets_unanswered}))
+                harness.secret_reads.push(args.clone());
+                let only = |request: &&Value| {
+                    args["request"].is_null() || request["id"] == args["request"]
+                };
+                let requests: Vec<_> = harness.secret_requests.iter().filter(only).collect();
+                let silent = |id| json!({"id": id, "name": "studio", "why": "Did not answer"});
+                let unanswered = harness.secrets_unanswered.iter().map(silent);
+                Ok(json!({"requests": requests, "unanswered": unanswered.collect::<Vec<_>>()}))
             }
             "secret_decide" => {
                 if let Some(why) = &harness.refuse_secret_decide {

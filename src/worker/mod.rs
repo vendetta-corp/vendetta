@@ -4,6 +4,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod alerts;
+pub(crate) mod cards;
 pub(crate) mod config_check;
 pub(crate) mod config_edit;
 pub(crate) mod config_reload;

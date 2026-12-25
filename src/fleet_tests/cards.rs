@@ -12,14 +12,21 @@ use vendetta_secrets::Who;
 const CODE: &str = "fixture-code-4821";
 
 /// The cards `worker`'s owner sees, and the workers that did not answer.
-fn cards(worker: &Worker) -> (Vec<Value>, Value) {
+fn cards(worker: &Worker) -> (Vec<Value>, Vec<String>) {
     let listed = worker.owner("secret_requests", json!({}));
-    let cards = listed["requests"].as_array().unwrap().clone();
-    (cards, listed["unanswered"].clone())
+    let listed: RequestsAnswer = serde_json::from_value(listed).unwrap();
+    let cards = listed.requests.iter().map(|card| json!(card));
+    let silent = listed.unanswered.into_iter().map(|silent| silent.name);
+    (cards.collect(), silent.collect())
+}
+
+/// The id a worker gives its request `number`.
+fn id(number: u64) -> String {
+    format!("r-{number:016x}")
 }
 
 /// The key of the agent `worker` runs as `pid`, once it lists it.
-fn listed(worker: &Worker, pid: u32) -> String {
+fn listed_agent(worker: &Worker, pid: u32) -> String {
     wait(
         || format!("the worker lists agent {pid}"),
         || {
@@ -75,7 +82,7 @@ fn an_agents_ask_is_answered_from_another_worker() {
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     let agent = b.0.start_agent(&b.0.dir, "asks");
-    let key = listed(&b, agent.pid);
+    let key = listed_agent(&b, agent.pid);
     let ask = |args: Value| b.0.as_agent(&agent, "secret_ask", args);
     let router = a.0.subscribed(&[Topic::Secrets]);
     let pending = ask(json!({"label": "GitHub 2FA code", "wait_ms": 0})).unwrap_err();
@@ -98,7 +105,7 @@ fn an_agents_ask_is_answered_from_another_worker() {
         },
     );
     let (listed, unanswered) = cards(&a);
-    assert_eq!((listed.len(), unanswered), (1, Value::Null), "{listed:?}");
+    assert_eq!((listed.len(), unanswered), (1, vec![]), "{listed:?}");
     let card = &listed[0];
     let id = vendetta_protocol::worker_prompt(&b_id, &request);
     assert_eq!(card["id"], id.as_str(), "{card}");
@@ -152,7 +159,7 @@ fn cards_answered_from_another_worker_keep_their_limits_and_their_calls() {
     a.join(&coordinator, "a");
     b.join(&coordinator, "b");
     let agent = b.0.start_agent(&b.0.dir, "asks");
-    listed(&b, agent.pid);
+    listed_agent(&b, agent.pid);
     let ask = |label: &str, wait_ms: u64| {
         b.0.as_agent(
             &agent,
@@ -208,7 +215,7 @@ fn cards_answered_from_another_worker_keep_their_limits_and_their_calls() {
     assert_eq!(shown(16), full);
     // B's agent takes no place of A's, and one denied on A makes room on B.
     let other = a.0.start_agent(&a.0.dir, "asks-too");
-    listed(&a, other.pid);
+    listed_agent(&a, other.pid);
     let theirs = json!({"label": "Of A", "wait_ms": 0});
     let own = a.0.as_agent(&other, "secret_ask", theirs).unwrap_err();
     assert!(format!("{own:#}").contains("request "), "{own:#}");
@@ -226,8 +233,12 @@ fn a_decision_crosses_sealed_and_a_worker_out_of_reach_is_never_read_as_done() {
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");
     let other = StandIn::join(&coordinator, "other");
-    // One this worker cannot read hides none of the others.
-    let open = json!([request("8c", "read"), {"id": "7c"}, request("9c", "ask")]);
+    // One this worker cannot read hides none of the others, nor is one shown by an
+    // id no worker gives; what the agent wrote is no terminal's to obey.
+    let mut worded = request(&id(8), "read");
+    worded["reason"] = json!("clear\u{1b}[2J \u{202e}this\n");
+    let open =
+        json!([worded, {"id": id(7)}, request("8c --allow", "read"), request(&id(9), "ask")]);
     let decided: Arc<Mutex<Vec<Value>>> = Arc::default();
     let heard = decided.clone();
     let linked = other.link(
@@ -237,25 +248,26 @@ fn a_decision_crosses_sealed_and_a_worker_out_of_reach_is_never_read_as_done() {
             Ok(json!({"grant": "g1"}))
         }),
     );
-    let id = |own: &str| vendetta_protocol::worker_prompt(&other.id, own);
-    assert_eq!(shown(&a, 2), [id("8c"), id("9c")]);
+    let theirs = |number| vendetta_protocol::worker_prompt(&other.id, &id(number));
+    assert_eq!(shown(&a, 2), [theirs(8), theirs(9)]);
+    assert_eq!(cards(&a).0[0]["reason"], "clear [2J this ");
 
-    let allow = json!({"request": id("8c"), "allow": true, "scope": "once"});
+    let allow = json!({"request": theirs(8), "allow": true, "scope": "once"});
     assert_eq!(
         a.owner("secret_decide", allow.clone()),
         json!({"grant": "g1"})
     );
     a.owner(
         "secret_decide",
-        json!({"request": id("9c"), "allow": true, "value": CODE}),
+        json!({"request": theirs(9), "allow": true, "value": CODE}),
     );
     let sent = decided.lock().unwrap().clone();
     assert_eq!(
         sent[0],
-        json!({"request": "8c", "allow": true, "scope": "once", "passed": {}})
+        json!({"request": id(8), "allow": true, "scope": "once", "passed": {}})
     );
     // What was typed is in nothing that crossed.
-    assert_eq!(sent[1]["request"], "9c", "{}", sent[1]);
+    assert_eq!(sent[1]["request"], id(9), "{}", sent[1]);
     assert!(sent[1].get("value").is_none(), "{}", sent[1]);
     let sealed = &sent[1]["passed"]["sealed"];
     assert!(sealed["key"].is_string(), "{}", sent[1]);
@@ -265,7 +277,7 @@ fn a_decision_crosses_sealed_and_a_worker_out_of_reach_is_never_read_as_done() {
     drop(linked);
     wait(
         || format!("the other worker is unanswered: {:?}", cards(&a)),
-        || (cards(&a) == (Vec::new(), json!([other.id]))).then_some(()),
+        || (cards(&a) == (Vec::new(), vec!["other".into()])).then_some(()),
     );
     let refused = |args: Value| format!("{:#}", a.try_owner("secret_decide", args).unwrap_err());
     let error = refused(allow.clone());
@@ -278,7 +290,7 @@ fn a_decision_crosses_sealed_and_a_worker_out_of_reach_is_never_read_as_done() {
         || "A is not linked".into(),
         || (a.status()["state"] != "linked").then_some(()),
     );
-    assert_eq!(cards(&a), (Vec::new(), json!([other.id])));
+    assert_eq!(cards(&a), (Vec::new(), vec!["other".into()]));
     let error = refused(allow);
     assert!(error.contains("worker_unreachable: "), "{error}");
     assert_eq!(decided.lock().unwrap().len(), 2);
@@ -300,7 +312,7 @@ fn a_decision_whose_link_ends_is_unknown_and_never_sent_again() {
     let (heard, ended) = (decided.clone(), gone.clone());
     let ends = other.link(
         &coordinator,
-        asking(json!([request("8c", "read")]), move |decision| {
+        asking(json!([request(&id(8), "read")]), move |decision| {
             heard.lock().unwrap().push(decision);
             while !ended.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_millis(5));
@@ -337,24 +349,178 @@ fn a_decision_whose_link_ends_is_unknown_and_never_sent_again() {
     );
     wait(
         || format!("the other worker answers again: {:?}", cards(&a)),
-        || (cards(&a) == (Vec::new(), Value::Null)).then_some(()),
+        || (cards(&a) == (Vec::new(), vec![])).then_some(()),
     );
     assert_eq!(decided.lock().unwrap().len(), 1, "it was sent again");
     let said = tap();
     assert!(said.contains("secrets_expired"), "{said}");
 }
 
+/// As above, the link that ends being the one of the worker the owner is at.
+#[test]
+fn a_decision_is_unknown_when_this_workers_own_link_ends_with_it_on_its_way() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let (reached, gone) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (hears, ended) = (reached.clone(), gone.clone());
+    let _link = other.link(
+        &coordinator,
+        asking(json!([request(&id(8), "read")]), move |_| {
+            hears.store(true, Ordering::Release);
+            while !ended.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(json!({}))
+        }),
+    );
+    let card = shown(&a, 1).remove(0);
+    let said = thread::scope(|scope| {
+        let tapped =
+            scope.spawn(|| a.try_owner("secret_decide", json!({"request": card, "allow": true})));
+        wait(
+            || "the decision reaches the worker".into(),
+            || reached.load(Ordering::Acquire).then_some(()),
+        );
+        coordinator.cut();
+        let said = format!("{:#}", tapped.join().unwrap().unwrap_err());
+        gone.store(true, Ordering::Release);
+        said
+    });
+    assert!(said.starts_with("worker_uncertain: "), "{said}");
+}
+
+/// A worker that is linked and does not answer is left out soon, and named; the
+/// others' cards show meanwhile, and one of this worker's own waits for nobody.
+#[test]
+fn a_slow_workers_cards_are_left_out_soon_and_this_workers_own_wait_for_none() {
+    timers(&[("SECRET_CARDS", "300")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let quick = StandIn::join(&coordinator, "quick");
+    let open = json!([request(&id(8), "read")]);
+    let _quick = quick.link(&coordinator, asking(open, |_| Ok(json!({}))));
+    let slow = StandIn::join(&coordinator, "slow");
+    let (asked, answers) = (
+        Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (counted, held) = (asked.clone(), answers.clone());
+    let _slow = slow.link(
+        &coordinator,
+        Arc::new(move |method, _| {
+            if method == "secret_requests" {
+                counted.fetch_add(1, Ordering::AcqRel);
+                while !held.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Ok(json!({"requests": []}))
+        }),
+    );
+    let theirs = vendetta_protocol::worker_prompt(&quick.id, &id(8));
+    let listed = a.owner("secret_requests", json!({}));
+    assert_eq!(listed["requests"][0]["id"], theirs, "{listed}");
+    assert_eq!(listed["unanswered"][0]["name"], "slow", "{listed}");
+    assert_eq!(listed["unanswered"][0]["id"], slow.id, "{listed}");
+
+    // One of its own, by its id: no other worker is asked.
+    let agent = a.0.start_agent(&a.0.dir, "asks");
+    listed_agent(&a, agent.pid);
+    let pending =
+        a.0.as_agent(&agent, "secret_ask", json!({"label": "Code", "wait_ms": 0}))
+            .unwrap_err();
+    let own = format!("{pending:#}")
+        .split("request ")
+        .nth(1)
+        .unwrap()
+        .to_owned();
+    let before = asked.load(Ordering::Acquire);
+    let one = a.owner("secret_requests", json!({"request": own}));
+    assert_eq!(one["requests"].as_array().unwrap().len(), 1, "{one}");
+    assert_eq!(one["requests"][0]["id"], own.as_str(), "{one}");
+    assert!(one["unanswered"].is_null(), "{one}");
+    assert_eq!(asked.load(Ordering::Acquire), before);
+    // Another's alone names no worker but its own.
+    let one = a.owner("secret_requests", json!({"request": theirs}));
+    assert_eq!(one["requests"].as_array().unwrap().len(), 1, "{one}");
+    assert!(one["unanswered"].is_null(), "{one}");
+    answers.store(true, Ordering::Release);
+    assert_eq!(cards(&a).1, Vec::<String>::new());
+}
+
+/// A terminal that came in over ssh has its own worker's cards alone, and is told
+/// why; one of this host's, and the apps, have the others' too.
+#[test]
+fn a_terminal_over_ssh_neither_sees_nor_decides_another_workers_cards() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let ssh = a.0.owner_over_ssh();
+    let over_ssh = |method: &str, args: Value| a.0.as_agent(&ssh, method, args);
+    // Alone, there is nothing to say.
+    let listed = over_ssh("secret_requests", json!({})).unwrap();
+    assert_eq!(listed, json!({"requests": []}));
+
+    let other = StandIn::join(&coordinator, "other");
+    let decided: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let heard = decided.clone();
+    let _link = other.link(
+        &coordinator,
+        asking(json!([request(&id(8), "read")]), move |decision| {
+            heard.lock().unwrap().push(decision);
+            Ok(json!({}))
+        }),
+    );
+    let theirs = vendetta_protocol::worker_prompt(&other.id, &id(8));
+    let agent = a.0.start_agent(&a.0.dir, "asks");
+    listed_agent(&a, agent.pid);
+    let ask = json!({"label": "Code", "wait_ms": 0});
+    a.0.as_agent(&agent, "secret_ask", ask).unwrap_err();
+    let ids = shown(&a, 2);
+    let own = ids.iter().find(|id| **id != theirs).unwrap();
+
+    let why = "this terminal came in over ssh";
+    for args in [json!({}), json!({"request": theirs})] {
+        let listed = over_ssh("secret_requests", args.clone()).unwrap();
+        let requests = listed["requests"].as_array().unwrap();
+        let expected = usize::from(args["request"].is_null());
+        assert_eq!(requests.len(), expected, "{listed}");
+        assert!(requests.iter().all(|request| request["id"] == own.as_str()));
+        let withheld = listed["withheld"].as_str().unwrap();
+        assert!(withheld.starts_with(why), "{listed}");
+    }
+    for allow in [true, false] {
+        let args = json!({"request": theirs, "allow": allow});
+        let refused = format!("{:#}", over_ssh("secret_decide", args).unwrap_err());
+        assert!(refused.starts_with("owner_only: "), "{refused}");
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert!(decided.lock().unwrap().is_empty());
+    over_ssh("secret_decide", json!({"request": own, "allow": false})).unwrap();
+    assert_eq!(shown(&a, 1), std::slice::from_ref(&theirs));
+    a.owner("secret_decide", json!({"request": theirs, "allow": false}));
+    assert_eq!(decided.lock().unwrap().len(), 1);
+}
+
 /// The worker whose agent asks applies its own rules to whoever asks on another:
-/// a platform its owner turned off there sees and decides none of its cards, and
-/// one that is on gets no ask.
+/// a platform its owner turned off there sees and decides none of its cards, a
+/// coordinator's too, and one that is on gets no ask.
 #[test]
 fn a_platforms_approvals_are_the_asking_agents_workers_to_allow() {
+    use crate::worker::cards;
+    let no_terminal = || panic!("a plugin has no terminal");
     let coordinator = Coordinator::start("");
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     let agent = b.0.start_agent(&b.0.dir, "asks");
-    listed(&b, agent.pid);
+    listed_agent(&b, agent.pid);
     let asked =
         b.0.as_agent(&agent, "secret_ask", json!({"label": "Code", "wait_ms": 0}));
     assert!(format!("{:#}", asked.unwrap_err()).contains("request "));
@@ -367,14 +533,14 @@ fn a_platforms_approvals_are_the_asking_agents_workers_to_allow() {
     };
     let sees = |who: &Who| {
         let answer =
-            a.0.run(|| crate::worker::fleet::secret_requests(RequestsAnswer::default(), who));
+            a.0.run(|| cards::requests(RequestsAnswer::default(), who, None, no_terminal));
         let ids = answer.requests.into_iter().map(|request| request.id);
         (ids.collect::<Vec<_>>(), answer.unanswered)
     };
     let decide = |who: &Who| {
         let args: DecideArgs =
             serde_json::from_value(json!({"request": ask, "allow": false})).unwrap();
-        let decided = a.0.run(|| crate::worker::fleet::secret_decide(args, who));
+        let decided = a.0.run(|| cards::decide(args, who, no_terminal));
         decided.map_err(|error| format!("{error:#}"))
     };
     let (telegram, app) = (plugin("telegram", false), plugin("app", true));
@@ -393,6 +559,18 @@ fn a_platforms_approvals_are_the_asking_agents_workers_to_allow() {
         refused.contains("telegram's secret approvals are off"),
         "{refused}"
     );
+    let relayed = plugin("coordinator-app", true);
+    assert_eq!(sees(&relayed), (vec![ask.clone()], vec![]));
+    b.owner(
+        "secret_policy_set",
+        json!({"policy": {"approvals": {"app": false}}}),
+    );
+    for off in [&app, &relayed] {
+        assert_eq!(sees(off), (vec![], vec![]), "{off:?}");
+        let refused = decide(off).unwrap_err();
+        assert!(refused.contains("secret approvals are off"), "{refused}");
+    }
+    b.owner("secret_policy_set", json!({"policy": {}}));
     // Nobody but the owner and such a plugin is passed on at all.
     for who in [
         Who::Plugin {
@@ -431,12 +609,12 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
     let decided: Arc<Mutex<Vec<Value>>> = Arc::default();
     let heard = decided.clone();
     // It names another worker, another's agent, and more cards than a worker holds.
-    let mut lying = request("1c", "read");
+    let mut lying = request(&id(1), "read");
     lying["requester"]["worker"] = json!("a");
-    let mut anothers = request("2c", "read");
+    let mut anothers = request(&id(2), "read");
     anothers["requester"]["conversation_key"] = json!(contained::key(&maker.id, "lead"));
-    let mut open = vec![request("3c", "ask"), lying, anothers];
-    open.extend((10..80).map(|id| request(&format!("{id}"), "read")));
+    let mut open = vec![request(&id(3), "ask"), lying, anothers];
+    open.extend((10..80).map(|number| request(&id(number), "read")));
     let link = lab.link(
         &coordinator,
         asking(json!(open), move |decision| {
@@ -446,8 +624,8 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
     );
 
     let ids = shown(&a, 64);
-    let id = |own: &str| vendetta_protocol::worker_prompt(&lab.id, own);
-    assert_eq!(ids[..3], [id("3c"), id("1c"), id("10")]);
+    let its = |number| vendetta_protocol::worker_prompt(&lab.id, &id(number));
+    assert_eq!(ids[..3], [its(3), its(1), its(10)]);
     let (cards, _) = cards(&a);
     assert!(
         cards
@@ -455,14 +633,14 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
             .all(|card| card["requester"]["worker"] == "lab"),
         "{cards:?}"
     );
-    a.owner("secret_decide", json!({"request": id("1c"), "allow": true}));
+    a.owner("secret_decide", json!({"request": its(1), "allow": true}));
     // No key of its is known: what the owner would type stays here.
-    let typed = json!({"request": id("3c"), "allow": true, "value": CODE});
+    let typed = json!({"request": its(3), "allow": true, "value": CODE});
     let refused = format!("{:#}", a.try_owner("secret_decide", typed).unwrap_err());
-    assert!(refused.contains("Answer it on that worker"), "{refused}");
+    assert!(refused.starts_with("secrets_unsealed: "), "{refused}");
     assert_eq!(
         *decided.lock().unwrap(),
-        [json!({"request": "1c", "allow": true, "passed": {}})]
+        [json!({"request": id(1), "allow": true, "passed": {}})]
     );
 
     // Its own calls reach no other's cards.
@@ -472,7 +650,7 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
         json!({"workers": []})
     );
     let decide = json!({"worker": maker.id, "method": "secret_decide",
-        "params": {"request": id("1c"), "allow": true, "passed": {}}});
+        "params": {"request": its(1), "allow": true, "passed": {}}});
     let refused = format!("{:#}", link.call("fleet_call", decide).unwrap_err());
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
 
