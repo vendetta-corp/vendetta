@@ -16767,6 +16767,7 @@ public struct KitTopic {
     public var backgroundSinceMs: Int64?
     public var turnStartedMs: Int64?
     public var permissionMode: String?
+    public var choiceMs: Int64?
     public var stoppingMs: Int64?
     /**
      * `wire::StaleBuild` as JSON, while its agent runs an older build.
@@ -16828,7 +16829,7 @@ public struct KitTopic {
          */generated: Bool, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, permissionMode: String?, stoppingMs: Int64?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, permissionMode: String?, choiceMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
@@ -16885,6 +16886,7 @@ public struct KitTopic {
         self.backgroundSinceMs = backgroundSinceMs
         self.turnStartedMs = turnStartedMs
         self.permissionMode = permissionMode
+        self.choiceMs = choiceMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.history = history
@@ -16992,6 +16994,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.permissionMode != rhs.permissionMode {
             return false
         }
+        if lhs.choiceMs != rhs.choiceMs {
+            return false
+        }
         if lhs.stoppingMs != rhs.stoppingMs {
             return false
         }
@@ -17079,6 +17084,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(backgroundSinceMs)
         hasher.combine(turnStartedMs)
         hasher.combine(permissionMode)
+        hasher.combine(choiceMs)
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(history)
@@ -17136,6 +17142,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 backgroundSinceMs: FfiConverterOptionInt64.read(from: &buf), 
                 turnStartedMs: FfiConverterOptionInt64.read(from: &buf), 
                 permissionMode: FfiConverterOptionString.read(from: &buf), 
+                choiceMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 history: FfiConverterOptionString.read(from: &buf), 
@@ -17185,6 +17192,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.backgroundSinceMs, into: &buf)
         FfiConverterOptionInt64.write(value.turnStartedMs, into: &buf)
         FfiConverterOptionString.write(value.permissionMode, into: &buf)
+        FfiConverterOptionInt64.write(value.choiceMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionString.write(value.history, into: &buf)
@@ -30850,14 +30858,14 @@ public func workerIcon(os: String, icon: String?) -> String  {
 }
 /**
  * The chat's note in the composer's place while its worker is out of reach:
- * `direct`, because the app is direct to another worker; else, because the
- * coordinator does not hear that worker.
+ * because `cut_off`, the worker serving the app, has no link to the
+ * coordinator, whatever ended it; else, because the chat's own has none.
  */
-public func workerUnreachableNote(name: String, direct: Bool) -> String  {
+public func workerUnreachableNote(name: String, cutOff: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_worker_unreachable_note(
         FfiConverterString.lower(name),
-        FfiConverterBool.lower(direct),$0
+        FfiConverterOptionString.lower(cutOff),$0
     )
 })
 }
@@ -31747,7 +31755,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_worker_icon() != 53937) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 37675) {
+    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 31146) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {

@@ -14,7 +14,7 @@
 //                      transcript, numbered by the worker below them, which the coordinator never sent
 //   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable`: a `workers` event says so
 //   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
-//                      and vm's chats are read-only there
+//                      and vm's chats take input through it while vm is linked
 //   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
 //   /fleet?empty       a `workers` event lists none
 //   /fleet?left        worker desk left its coordinator: no fleet, every socket closed, so the next snapshot
@@ -82,12 +82,12 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
   };
 }
 
-/** The coordinator's workers; `own`: as a worker's app names them, without endpoints. */
+/** The coordinator's workers; `own`: as a worker's app names them, without endpoints, and none linked while the coordinator is down. */
 const workers = (own = false) =>
   ([
     { ...WORKER, url: fleet.url, state: "linked" },
     { ...VM, state: fleet.vm },
-  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
+  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}), ...(own && fleet.down ? { state: "unreachable" } : {}) }));
 
 /** Whether the endpoint socket `ws` is on is worker desk's own app. */
 const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;

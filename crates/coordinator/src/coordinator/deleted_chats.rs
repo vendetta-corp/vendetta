@@ -17,6 +17,8 @@ use vendetta_protocol::rpc::deletions::DeletedConversation;
 const CHUNK: usize = 32;
 /// The most conversations kept; the oldest go past it.
 const MAX: usize = 16_384;
+/// The most bytes of them one contained worker has here (docs/dev/hosts.md).
+const CONTAINED: usize = 256 * 1024;
 /// The pauses between passes over all that wait: the first, doubled up to the
 /// last while a pass deletes nothing.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
@@ -66,6 +68,19 @@ impl DeletedChats {
         state.woken = true;
         self.changed.notify_all();
         Ok(())
+    }
+
+    /// Whether contained worker `id`'s `more` leaves room for the others'.
+    pub fn takes(&self, id: &str, more: &[DeletedConversation]) -> bool {
+        let state = self.lock();
+        let bytes = |one: &DeletedConversation| {
+            one.conversation.len() + one.processes.iter().map(String::len).sum::<usize>()
+        };
+        let waiting = (state.waiting.iter().chain(&state.trying)).filter(|one| {
+            vendetta_protocol::worker_identity(&one.conversation)
+                .is_some_and(|(worker, _)| worker == id)
+        });
+        waiting.chain(more).map(bytes).sum::<usize>() <= CONTAINED
     }
 
     /// The app may be connected again: what waits is tried now.

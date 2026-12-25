@@ -192,7 +192,12 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
         },
     );
     assert_eq!(gone["clonable"], false, "{gone}");
-    assert_eq!(gone["checkout"], into.to_str().unwrap(), "{gone}");
+    assert_eq!(
+        gone["checkout"],
+        into.to_str().unwrap(),
+        "{gone}: {:?}",
+        project(&a)
+    );
     assert_eq!(gone["os"], std::env::consts::OS, "{gone}");
     assert_eq!(gone["kind"], "host", "{gone}");
     let fleet = a.call("fleet_resources", json!({}));

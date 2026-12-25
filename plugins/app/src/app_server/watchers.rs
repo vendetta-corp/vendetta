@@ -335,6 +335,7 @@ pub(super) fn live_states(listed: &Value) -> std::collections::HashMap<String, c
                     state,
                     turn_started_ms,
                     permission_mode: agent.permission_mode,
+                    choice_ms: agent.choice_ms,
                 },
             ))
         })

@@ -527,7 +527,7 @@ fn snapshot_with(extra: Value) -> String {
 }
 
 #[test]
-fn a_pairing_here_stays_here_and_reads_other_workers_chats_read_only() {
+fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
     let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = worker.local_addr().unwrap().port();
@@ -608,10 +608,7 @@ fn a_pairing_here_stays_here_and_reads_other_workers_chats_read_only() {
         id: "w2".into(),
         name: "pi".into(),
     });
-    assert_eq!(
-        model.unreachable(&topic),
-        Some(endpoints.unreachable_note("pi"))
-    );
+    assert_eq!(model.unreachable(&topic), None);
     done.send(()).unwrap();
     let (pair, hello) = server.join().unwrap();
     drop(session);
@@ -2557,6 +2554,30 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     ] {
         assert!(screen.contains(shown), "{shown} in {screen}");
     }
+    // A model switched elsewhere, which only its topic tells: read again at once, once.
+    let reads = |view: &ChatView| {
+        let asked = view.model.outbox.iter().filter(|f| f["action"] == "info");
+        asked.count()
+    };
+    assert!(view.model.online());
+    view.poll();
+    assert_eq!(reads(&view), 1, "read just now");
+    let listed = fixture("sync.json")[0]["topics"].take();
+    let mut topics = listed.as_array().unwrap().iter();
+    let mut topic = topics.find(|t| t["id"] == "t2").unwrap().clone();
+    topic["choice_ms"] = json!(1_700_000_000_000_i64);
+    let told = json!({"type": "topic", "seq": 900, "topic": topic});
+    view.absorb(Incoming::Frame(told), &mut changed);
+    view.poll();
+    view.poll();
+    assert_eq!(reads(&view), 2);
+    let again = view.model.outbox.last().unwrap()["request"].clone();
+    let answer = json!({"type": "agents_result", "request": again, "action": "info", "ok": true,
+        "value": {"provider": "claude", "supported": true,
+            "model": {"id": "opus", "name": "Opus (latest)", "effort": "low"}}});
+    view.absorb(Incoming::Frame(answer), &mut changed);
+    let screen = drawn(&mut view, 120, 50).join("\n");
+    assert!(screen.contains("low effort"), "{screen}");
     // m, the second model, Enter: only the model goes.
     press(&mut view, KeyCode::Char('m'));
     press(&mut view, KeyCode::Down);
@@ -2751,7 +2772,7 @@ fn a_managers_menu_sets_whether_its_team_updates_alert_the_owner() {
 }
 
 #[test]
-fn another_workers_chat_on_a_worker_is_read_only() {
+fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.model.apply(Incoming::Frame(
         json!({"type": "ui", "version": 1, "contributions": [
@@ -2762,6 +2783,16 @@ fn another_workers_chat_on_a_worker_is_read_only() {
     let mut endpoints =
         vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
     endpoints.serving(Some("w1"));
+    let listed = |id: &str, name: &str, state| vendetta_kit::connect::Worker {
+        id: id.into(),
+        name: name.into(),
+        url: None,
+        state,
+    };
+    endpoints.workers(vec![
+        listed("w1", "box", vendetta_app_wire::WorkerState::Linked),
+        listed("w2", "pi", vendetta_app_wire::WorkerState::Unreachable),
+    ]);
     view.model
         .apply(Incoming::Endpoint(session::Reach(endpoints.clone())));
     view.model.chat.state.topics.get_mut("t1").unwrap().worker =

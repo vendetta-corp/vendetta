@@ -281,7 +281,7 @@ final class AppModel {
     /// between runs so icons draw before the first snapshot; empty off a coordinator.
     var workers: [WireWorkerAddress] = AppModel.savedWorkers()
     /// The worker the app is paired with, on a worker's pairing (`self_worker`): it never falls
-    /// back, and every other worker's chat is read-only.
+    /// back.
     var pairedWorker: String? {
         didSet {
             forgetReach()

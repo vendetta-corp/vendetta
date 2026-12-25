@@ -198,6 +198,7 @@ extension MockSocket {
         }
         // Checklist's Claude runs an older build than a launch starts now, until restarted.
         if let build = staleBuilds[id], restarted[id] == nil, topic["state"] != "exited" { topic["stale_build"] = build }
+        if let changed = choiceMs[id], topic["state"] != "exited" { topic["choice_ms"] = .number(changed) }
         // This one asks before nothing.
         if id == "t-running" { topic["permission_mode"] = "bypassPermissions" }
         // MUX_BACKGROUND names a running chat whose turn ended twelve minutes ago with two

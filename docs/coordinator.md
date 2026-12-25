@@ -77,7 +77,7 @@ On the coordinator:
 vendetta coordinator invite            # or: invite desk, to name the worker
 ```
 
-It prints a code that works once, for 10 minutes; five wrong tries end it. On the worker:
+It prints a code that works once, for 10 minutes. On the worker:
 
 ```sh
 vendetta coordinator join https://coordinator.example.ts.net CODE
@@ -134,10 +134,9 @@ device of its own this way; only `vendetta coordinator revoke` removes one every
 
 An app connects to the host it was paired with. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there: other workers' chats
-stay listed, marked unreachable, and read-only. You can open and read them, pin, mute,
-and mark them read, but not send, answer a question or approval, or rename, stop,
-restart, or delete them. Pair with the coordinator to work in every worker's chats.
+returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+while that worker is linked. A chat whose worker can't be reached stays listed, marked
+unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
 worker's alerts the same way.
@@ -401,7 +400,8 @@ coordinator is down. Changes wait for it: muting, assigning, or releasing then f
 alone to the coordinator's. One that leaves keeps its last copy as its own.
 
 A team managed on one worker changes only there: the coordinator refuses another worker's
-change that drops it or its members on other workers (`shared_refused`). Each worker logs
+change that drops it or its members on other workers (`shared_refused`). A team managed on a
+[host](hosts.md) one of them made, all of your own workers change. Each worker logs
 every team and mute it drops on its own and why, as when an agent's process ended before
 its provider named a conversation, and every copy from the coordinator that drops one.
 
