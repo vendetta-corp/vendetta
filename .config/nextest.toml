@@ -56,6 +56,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::model_choice::an_idle_agent_of_another_worker_takes_the_model)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::proxies::a_joined_workers_login_sockets_wait_for_the_coordinators_word)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::reach::a_call_naming_agents_of_several_workers_runs_on_each)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::reach::a_call_to_several_workers_tells_what_each_did)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::reach::every_call_about_another_workers_agent_runs_on_its_worker)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::receipts::a_prompt_sent_to_another_workers_agent_is_followed_and_withdrawn_there)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::schedules::schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator)) |

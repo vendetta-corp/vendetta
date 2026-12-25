@@ -208,7 +208,8 @@ impl Launch for Settings {
     fn program(&self, provider: &str, cwd: &Path) -> Result<Vec<String>> {
         let harness = self.harness(provider)?;
         let Some(command) = &harness.command else {
-            let found = vendetta_harness::find_executable(provider, cwd)?;
+            let found = vendetta_harness::find_executable(provider, cwd)
+                .map_err(|_| anyhow::anyhow!(not_found(provider, provider)))?;
             return Ok(vec![
                 found.to_str().context("Non-UTF8 provider path")?.to_owned(),
             ]);
@@ -344,6 +345,59 @@ pub fn configured(provider: &str) -> bool {
 pub fn resolves(provider: &str) -> bool {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     settings().program(provider, &cwd).is_ok()
+}
+
+/// The program harness `id` runs through, when a launch from the worker's folder
+/// would not find it. The harness need not have declared itself.
+pub fn unfound(id: &str) -> Option<String> {
+    let program = settings().configured_program(id).unwrap_or(id);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    (!program_resolves(program, &cwd)).then(|| program.to_owned())
+}
+
+/// That the worker does not find `program`, which harness `id` runs through, and
+/// what to set.
+fn not_found(id: &str, program: &str) -> String {
+    format!(
+        "{}: set [harnesses.{id}] command to its full path",
+        lacks(id, program)
+    )
+}
+
+/// That the worker does not find `program`, which harness `id` runs through.
+pub fn lacks(id: &str, program: &str) -> String {
+    let how = if Path::new(program).is_absolute() {
+        "is not an executable file"
+    } else {
+        "is not on the worker's PATH"
+    };
+    format!("{id}'s program {program} {how}")
+}
+
+/// Why no agent of `provider`, which names no launchable harness, starts.
+pub fn unsupported(provider: &str) -> anyhow::Error {
+    let unknown = || anyhow::anyhow!("Unsupported provider");
+    if vendetta_protocol::ProviderId::new(provider).is_err() || registry::get(provider).is_some() {
+        return unknown();
+    }
+    let Ok(config) = vendetta_base::config::load_current() else {
+        return unknown();
+    };
+    let plugin = format!("harness-{provider}");
+    if vendetta_plugins::harness_plugins_off(&config.plugins).contains(&plugin) {
+        return anyhow::anyhow!(
+            "{provider}'s plugin is off: turn it on with `vendetta plugin enable {plugin}`"
+        );
+    }
+    if !vendetta_plugins::harness_plugin_names(&config.plugins).contains(&plugin) {
+        return unknown();
+    }
+    match unfound(provider) {
+        Some(program) => anyhow::anyhow!(not_found(provider, &program)),
+        None => anyhow::anyhow!(
+            "{provider}'s plugin {plugin} has not declared it yet: try again, or see `vendetta status`"
+        ),
+    }
 }
 
 /// `program` as a launch in `cwd` runs it: an absolute path as it is, a
@@ -886,9 +940,9 @@ mod tests {
         // only its declaration says.
         parse("[harnesses.agy]\nargs = []").unwrap();
         parse("[harnesses]\ndefault = \"agy\"").unwrap();
-        // Turned off, its id names nothing.
+        // Turned off, its table stays and it is no default.
         let off = "[plugins.harness-agy]\nenabled = false\n";
-        assert!(parse(&format!("{off}[harnesses.agy]\nargs = []")).is_err());
+        parse(&format!("{off}[harnesses.agy]\nargs = []")).unwrap();
         assert!(parse(&format!("{off}[harnesses]\ndefault = \"agy\"")).is_err());
     }
 
@@ -1047,10 +1101,37 @@ mod tests {
             );
         }
         // The fixture harness uses no login: naming one is refused once it is known.
-        let error = vendetta_base::settings::harnesses::validate(&settings, &[])
+        let error = vendetta_base::settings::harnesses::validate(&settings, &[], &[])
             .unwrap_err()
             .to_string();
         assert!(error.contains("harnesses.fixture.logins"), "{error}");
+    }
+
+    #[test]
+    fn a_refused_create_says_what_its_harness_lacks() {
+        vendetta_layers_testing::serve();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[plugins.harness-omp]\nenabled = false\n[plugins.harness-agy]\n\
+             [harnesses.codex]\ncommand = ['no-such-codex']\n\
+             [harnesses.opencode]\ncommand = ['/no/opencode']\n\
+             [harnesses.agy]\ncommand = ['/bin/sh']\n",
+        )
+        .unwrap();
+        vendetta_base::config::set_running(Some(path));
+        configure(&vendetta_base::config::load_current().unwrap().harnesses);
+        let says = |id: &str| unsupported(id).to_string();
+        assert_eq!(
+            says("codex"),
+            "codex's program no-such-codex is not on the worker's PATH: \
+             set [harnesses.codex] command to its full path"
+        );
+        assert!(says("opencode").contains("/no/opencode is not an executable file"));
+        assert!(says("omp").contains("vendetta plugin enable harness-omp"));
+        assert!(says("agy").contains("has not declared it yet"));
+        assert_eq!(says("nobody"), "Unsupported provider");
     }
 
     #[test]

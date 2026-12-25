@@ -192,6 +192,7 @@ pub(super) fn rescan(
     current: &crate::worker::config_reload::Loaded,
     supervisor: &mut Supervisor,
 ) -> vendetta_plugins::Changes {
+    crate::plugins::configure_harnesses(&current.config);
     let (changes, errors) = supervisor.apply(&current.config.plugins, &current.raw, false);
     if !changes.started.is_empty() {
         eprintln!("Plugins installed: started {}", changes.started.join(", "));
@@ -246,13 +247,32 @@ pub(super) fn reload(
     if plan.launch {
         vendetta_agents::agents::terminal::configure(&new.config.launch);
     }
-    if plan.shared || plan.sections.contains("plugins") {
+    // A harness's `command` turns its plugin on, whatever `PATH` holds.
+    let plugins = plan.shared || plan.sections.contains("plugins");
+    if plugins || plan.harnesses {
         match supervisor {
             Some(supervisor) => {
                 crate::plugins::configure_harnesses(&new.config);
                 (outcome.plugins, outcome.errors) =
                     supervisor.apply(&new.config.plugins, &new.raw, plan.shared);
+                // One that has not declared itself tries again now, not after its backoff.
+                let asked: Vec<String> = vendetta_agents::agents::harness_plugins::never_declared()
+                    .into_iter()
+                    .filter(|name| {
+                        let table = |raw: &toml::Table| {
+                            raw.get("harnesses")?
+                                .get(name.strip_prefix("harness-")?)
+                                .cloned()
+                        };
+                        table(&current.raw) != table(&new.raw)
+                            && !outcome.plugins.started.contains(name)
+                            && !outcome.plugins.restarted.contains(name)
+                    })
+                    .collect();
+                supervisor.restart(&asked);
+                outcome.plugins.restarted.extend(asked);
             }
+            None if !plugins => {}
             None if vendetta_plugins::enabled_plugins(&new.config.plugins)
                 .next()
                 .is_some() =>
