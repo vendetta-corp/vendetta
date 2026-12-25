@@ -114,7 +114,7 @@ pub struct ListWorkersReply {
     pub workers: Vec<Worker>,
 }
 
-/// A single-use code a worker joins with: 10 minutes, 5 tries. Owner only,
+/// A single-use code a worker joins with, for 10 minutes. Owner only,
 /// on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

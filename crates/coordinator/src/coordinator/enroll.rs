@@ -1,7 +1,8 @@
 //! Enrollment on the coordinator: single-use invite codes, as the app's
-//! pairing has (10 minutes, 5 tries), redeemed by a worker's `join` for an id
-//! and a token: the owner's one, and one per host being made. The owner's
-//! commands reach a running coordinator through its control socket.
+//! pairing has (10 minutes), redeemed by a worker's `join` for an id and a
+//! token: the owner's one, and one per host being made. A wrong code ends none:
+//! anyone may send one, and none guesses 100 bits. The owner's commands reach a
+//! running coordinator through its control socket.
 
 use super::{
     digest, now_ms, random,
@@ -16,7 +17,6 @@ use vendetta_protocol::rpc::{
 };
 
 pub(crate) const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
-const INVITE_ATTEMPTS: u32 = 5;
 /// Unambiguous uppercase letters and digits, for codes typed by hand.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LEN: usize = 20;
@@ -27,7 +27,6 @@ struct Pending {
     /// The worker making the host this code is for.
     made: Option<Made>,
     expires_ms: i64,
-    failures: u32,
 }
 
 /// A code just redeemed: the same worker may ask again with it for a
@@ -51,7 +50,7 @@ struct Made {
 /// How long a worker may join again with a code it redeemed.
 const REJOIN: Duration = Duration::from_secs(60);
 
-/// A code that is over: it says why, and is no guess at the others.
+/// A code that is over: whoever tries it is told why.
 struct Over {
     code_sha256: String,
     why: &'static str,
@@ -169,7 +168,6 @@ impl Invites {
             name,
             made,
             expires_ms,
-            failures: 0,
         });
         Ok(Invitation { code, expires_ms })
     }
@@ -188,8 +186,7 @@ impl Invites {
     }
 
     /// Takes a pending code: the name it was made for, if any, and the
-    /// worker making its host. A wrong code, one that never was, counts
-    /// against every pending one; the fifth discards it.
+    /// worker making its host.
     fn redeem(&self, code: &str) -> Result<(Option<String>, Option<Made>)> {
         let codes = &mut *self.0.lock().unwrap();
         codes.settle();
@@ -210,10 +207,6 @@ impl Invites {
             !codes.pending.is_empty(),
             "No invite is pending: make one with `vendetta coordinator invite`"
         );
-        codes.end("Wrong codes ended the invite: make another", |invite| {
-            invite.failures += 1;
-            invite.failures >= INVITE_ATTEMPTS
-        });
         bail!("Invalid invite code")
     }
 
@@ -490,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn an_invite_is_single_use_and_five_wrong_codes_end_it() {
+    fn an_invite_is_single_use_and_no_wrong_code_ends_it() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::open(
             dir.path().join("workers.json"),
@@ -540,14 +533,12 @@ mod tests {
             .unwrap();
         assert!(invites.join(&registry, join(&code)).is_err(), "linked");
         let code = invites.invite(None).unwrap().code;
-        for _ in 0..INVITE_ATTEMPTS {
-            assert!(
-                invites
-                    .join(&registry, join("WRONGWRONGWRONGWRONG"))
-                    .is_err()
-            );
+        for _ in 0..20 {
+            let wrong = invites.join(&registry, join("WRONGWRONGWRONGWRONG"));
+            assert_eq!(wrong.unwrap_err().to_string(), "Invalid invite code");
         }
-        assert!(invites.join(&registry, join(&code)).is_err(), "discarded");
+        let after = invites.join(&registry, join(&code)).unwrap();
+        assert_eq!(after.worker_id, joined.worker_id, "its key's worker");
         // Bad keys refuse the join and spend the code.
         let code = invites.invite(None).unwrap().code;
         let mut bad = join(&code);
@@ -602,13 +593,13 @@ mod tests {
         let projects = Projects::open(dir.path().join("projects.json")).unwrap();
         let sync = serde_json::json!({"records": [], "places": [], "trust": {}});
         let nobody = std::collections::BTreeSet::new();
-        let told = projects.serve(&registry.list(), &nobody, &vm, "projects_sync", sync);
+        let told = projects.serve(&registry.list(), &nobody, &vm, true, "projects_sync", sync);
         assert_eq!(told.unwrap().0["runs"], serde_json::json!(["svc-x"]));
     }
 
     /// A machine that is late, or whose code was used, may try for long.
     #[test]
-    fn a_code_that_is_over_counts_against_no_other() {
+    fn a_code_that_is_over_says_why_and_ends_no_other() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::open(
             dir.path().join("workers.json"),
@@ -618,7 +609,7 @@ mod tests {
         .unwrap();
         let invites = Invites::default();
         let refused = |code: &str| {
-            let tries = (0..=INVITE_ATTEMPTS).map(|_| {
+            let tries = (0..2).map(|_| {
                 let refused = invites.join(&registry, join_as(code, "x", 9));
                 refused.unwrap_err().to_string()
             });
@@ -697,26 +688,17 @@ mod tests {
             assert!(invites.join(&registry, join_as(&replaced, "x", 9)).is_err());
         }
 
-        // A code that was a worker's, used or late, is no guess at another's.
+        // One late or used says so, and no wrong one ends another.
         let late = made("svc-late", "a");
         invites.0.lock().unwrap().pending[0].expires_ms = now_ms() - 1;
         let waits = made("svc-waits", "a");
         let expired = invites.join(&registry, join_as(&late, "x", 9));
         assert!(expired.unwrap_err().to_string().contains("expired"));
-        for _ in 0..INVITE_ATTEMPTS {
+        for _ in 0..20 {
+            assert!(invites.join(&registry, join_as("WRONG", "x", 9)).is_err());
             assert!(invites.join(&registry, join_as(&two, "x", 9)).is_err());
         }
         invites.join(&registry, join_as(&waits, "x", 5)).unwrap();
-        // Five guesses end every code pending as they were made, none later.
-        let guessed = made("svc-guessed", "a");
-        for _ in 0..INVITE_ATTEMPTS {
-            assert!(
-                invites
-                    .join(&registry, join_as("WRONGWRONGWRONGWRONG", "x", 9))
-                    .is_err()
-            );
-        }
-        assert!(invites.join(&registry, join_as(&guessed, "x", 6)).is_err());
         let after = made("svc-after", "a");
         invites.join(&registry, join_as(&after, "x", 6)).unwrap();
     }

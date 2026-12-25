@@ -152,12 +152,15 @@ impl Projects {
     }
 
     /// A `projects_*` call from worker `caller`: its answer, and whether the
-    /// records changed, which the other workers are then told.
+    /// records changed, which the other workers are then told. A `contained`
+    /// caller files its places alone, and is given no project's trust or
+    /// declared agents, so it runs no project's file.
     pub fn serve(
         &self,
         workers: &[Worker],
         scheduled: &BTreeSet<String>,
         caller: &str,
+        contained: bool,
         method: &str,
         params: Value,
     ) -> Result<(Value, bool)> {
@@ -177,7 +180,12 @@ impl Projects {
         };
         let answer = match method {
             "projects_sync" => {
-                let sync: ProjectsSync = serde_json::from_value(params)?;
+                let mut sync: ProjectsSync = serde_json::from_value(params)?;
+                if contained {
+                    sync.records.clear();
+                    sync.trust.clear();
+                    sync.places.retain_mut(short);
+                }
                 let view = View {
                     sandboxes: sync
                         .places
@@ -196,7 +204,12 @@ impl Projects {
                     ..
                 } = &mut *file;
                 workflows.retain(|id, _| projects.iter().any(|record| record.id == *id));
-                serde_json::to_value(reply(&file, &view))?
+                let mut reply = reply(&file, &view);
+                if contained {
+                    reply.trust.clear();
+                    reply.bindings.clear();
+                }
+                serde_json::to_value(reply)?
             }
             "projects_set" => {
                 let set: ProjectsSet = serde_json::from_value(params)?;
@@ -299,6 +312,18 @@ impl Projects {
         }
         Ok(())
     }
+}
+
+/// Keeps a contained worker's place by a name a place has, with the system
+/// and tags one may have.
+fn short(place: &mut WorkerPlace) -> bool {
+    if place.os.len() > 32 || !place.os.chars().all(|c| c.is_ascii_alphanumeric()) {
+        place.os.clear();
+    }
+    if vendetta_base::settings::sandboxes::validate_tags("tags", &place.tags).is_err() {
+        place.tags.clear();
+    }
+    place.place == HOST || vendetta_protocol::valid_sandbox_name(&place.place)
 }
 
 /// Files a worker's sync: its own checkouts in place of those held, a record
@@ -523,6 +548,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     caller,
+                    false,
                     "projects_sync",
                     sync(path),
                 )
@@ -571,7 +597,7 @@ mod tests {
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let serve = |caller: &str, method: &str, args: Value| {
             let (answer, _) = projects
-                .serve(&workers, &BTreeSet::new(), caller, method, args)
+                .serve(&workers, &BTreeSet::new(), caller, false, method, args)
                 .unwrap();
             answer
         };
@@ -620,7 +646,7 @@ mod tests {
         let projects = Projects::open(temp.path().join("projects.json")).unwrap();
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let serve = |caller: &str, method: &str, params: Value| {
-            projects.serve(&workers, &BTreeSet::new(), caller, method, params)
+            projects.serve(&workers, &BTreeSet::new(), caller, false, method, params)
         };
         serve("aaaa", "projects_sync", sync("/a/api")).unwrap();
         assert!(
@@ -683,6 +709,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                false,
                 "projects_sync",
                 sync("/a/api"),
             )
@@ -693,6 +720,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "bbbb",
+                false,
                 "projects_sync",
                 sync("/b/api"),
             )
@@ -723,6 +751,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                false,
                 "projects_trust",
                 json!({"id": "git:git.example.dev/o/api"}),
             )
@@ -732,6 +761,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                false,
                 "projects_sync",
                 sync("/a/api"),
             )
@@ -744,6 +774,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "bbbb",
+                false,
                 "projects_set",
                 json!({"id": "git:git.example.dev/o/api", "default_place": "host", "name": "web"}),
             )
@@ -755,6 +786,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                false,
                 "projects_sync",
                 sync("/a/api"),
             )
@@ -768,6 +800,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    false,
                     "projects_set",
                     json!({"id": "git:git.example.dev/o/api", "default_place": "gamma"}),
                 )
@@ -781,6 +814,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "bbbb",
+                false,
                 "projects_sync",
                 json!({"records": [], "places": []}),
             )
@@ -816,6 +850,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                false,
                 "projects_sync",
                 json!({"records": all, "places": [],
                        "trust": {"local:host:trusted": {"trusted_ms": 1}}}),
@@ -826,6 +861,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                false,
                 "projects_bindings",
                 json!({"id": "local:host:bound", "agents": [{"name": "a"}]}),
             )
@@ -837,6 +873,7 @@ mod tests {
                 &workers,
                 &scheduled,
                 "aaaa",
+                false,
                 "projects_sync",
                 json!({"records": [], "places": []}),
             )
@@ -871,6 +908,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    false,
                     "projects_bindings",
                     json!({"id": id, "agents": [{"id": agent}]}),
                 )
@@ -895,6 +933,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    false,
                     "projects_sync",
                     json!({"records": [git("/h/home"), own.clone()], "places": places,
                            "trust": trust}),
@@ -908,6 +947,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    false,
                     "projects_sync",
                     json!({"records": [own.clone()], "places": places}),
                 )

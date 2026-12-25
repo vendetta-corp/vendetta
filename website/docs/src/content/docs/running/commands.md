@@ -3961,7 +3961,7 @@ Options:
 
 ### `vendetta coordinator invite`
 
-Make a single-use code a worker joins with: 10 minutes, 5 tries
+Make a single-use code a worker joins with, for 10 minutes
 
 ```text
 vendetta coordinator invite [OPTIONS] [NAME]

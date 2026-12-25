@@ -2358,3 +2358,43 @@ fn a_coordinator_plugin_asks_whether_its_reference_is_confirmed() {
     assert_eq!(ask("tools")["confirmed"], true);
     assert_eq!(ask("ntfy")["confirmed"], true);
 }
+
+/// What the coordinator passes on runs as the owner's here, so this worker
+/// asks who is behind it: no secret is any other worker's to ask for, and
+/// its hosts are the owner's workers' alone.
+#[test]
+fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_workers() {
+    use crate::control::methods::Control;
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let link = |linked_owner: bool| {
+        Control::new(host.clone())
+            .owner(vendetta_agents::agents::owner::Owner::Always)
+            .coordinator_link(true)
+            .linked_owner(linked_owner)
+    };
+    let refused = |control: &Control, method: &str| {
+        super::auth::refuse_linked(control, method)
+            .is_err_and(|error| format!("{error:#}").starts_with("owner_only: "))
+    };
+    for method in ["secret_reveal", "secret_policy", "secret_search"] {
+        assert!(refused(&link(false), method), "{method}");
+        assert!(refused(&link(true), method), "{method}");
+    }
+    for method in [
+        "host_list",
+        "host_create",
+        "host_destroy",
+        "jobs",
+        "service_call",
+    ] {
+        assert!(refused(&link(false), method), "{method}");
+        assert!(!refused(&link(true), method), "{method}");
+    }
+    // Any other call, and one of this worker's own, is decided where it is served.
+    assert!(!refused(&link(false), "list_agents"));
+    let own = Control::new(host.clone());
+    assert!(!refused(&own, "secret_reveal") && !refused(&own, "host_list"));
+}

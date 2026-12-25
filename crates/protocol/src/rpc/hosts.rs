@@ -23,7 +23,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
 
 /// A host made while agents of its worker run.
 pub const HOST_BUSY: &str = "host_busy";
-/// A provisioned host's worker asked for a synced credential or a lease.
+/// A provisioned host's worker asked for what is only the owner's workers'.
 pub const PROVISIONED_HOST: &str = "provisioned_host";
 /// Making a host on a worker joined to no coordinator.
 pub const HOST_NEEDS_COORDINATOR: &str = "host_needs_coordinator";

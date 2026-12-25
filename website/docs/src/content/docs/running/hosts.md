@@ -41,7 +41,10 @@ there, so prefer a coordinator URL it reaches over the network. With a coordinat
 VM sandbox, reaches nothing on this machine's loopback.
 
 A made host takes Claude and git from the coordinator's [proxies](/running/coordinator/#claude-and-git-from-the-coordinator)
-over its link: nothing of your logins is copied into it. The coordinator never syncs a
+over its link: nothing of your logins is copied into it. What runs there still uses your git
+login through that proxy, so it can push wherever that login can. `push = false` under the git
+host in `coordinator.toml` (`[plugins.git-proxy.hosts."git.example.dev"]`) stops that, for
+every worker that uses the proxy. The coordinator never syncs a
 [credential](/running/coordinator/#synced-credentials) to it, never runs the Master or relays the
 coordinator's plugins on it, never gives it a job that runs once, and refuses it making hosts
 of its own or publishing [releases](/running/coordinator/#update-every-host). It takes none of your
@@ -57,6 +60,50 @@ is removed. It takes Claude from the coordinator, git from its own service,
 and is not started, stopped, or updated. `vendetta host list` shows the runs made here, and
 `vendetta host destroy` ends one. Once its plugin is not installed any more, that only removes it from
 your fleet, and it may go on at its service.
+
+## What its agents can do
+
+A made host, a VM or a run, is yours to use from every other worker, and its agents reach no other
+worker's.
+
+| Its agents can | They cannot |
+|---|---|
+| Be listed, read, prompted, managed, and stopped from any of your workers | List, read, prompt, start, or stop an agent of another worker, the Master included |
+| Run teams of the host's own agents, which you change from any of your workers | Put an agent in a team led elsewhere, or take one from elsewhere into theirs |
+| Mute, order, and pin the host's own agents | Change another worker's agents', or the pinned projects |
+| Work in checkouts there, and be launched there for any project | Rename or trust a project, change where it runs, or run the agents a project file declares |
+| Run the schedules you place on the host | See, make, change, or run another schedule |
+| Use the skills and MCP servers installed there | Use or change the coordinator's [shared ones](/using/skills-and-tools/) |
+
+Another worker's manager can start agents on a made host for its team. It hears from them in
+team updates as from any member: the update names the host, and quotes all the host sent.
+A host gets six updates a minute to one manager; what is over alerts you instead.
+
+Its teams, mutes, and order hold at most 256 of its agents each, and its pins 16. An agent
+started past that runs, but starts unmuted, so it alerts you itself, and outside its team
+once the teams are full. All of it goes when the host is destroyed. A host that changes them
+over 120 times at once waits for the rest, two a second.
+
+`vendetta` on the host itself has the same limits, for you too. Refused calls start
+`provisioned_host`; a refused change to teams, mutes, order, or pins starts `shared_refused`.
+Manage the fleet from one of your own workers.
+
+A made host is told every project's name, git address, checkout paths, default place, and workflow
+names, and your other workers' names, ids, systems, and tags.
+
+Beside its agents, everything on the host can use what the host is given:
+
+| | A VM | A run on GitHub Actions |
+|---|---|---|
+| Model logins, through the coordinator and never the logins themselves | yes | yes, while the run lasts |
+| Git | your login's, through the coordinator | the one repository, with the token you made for it |
+| Your network | what your machine reaches, but [not its loopback](#make-one) | the coordinator's port, with the Tailscale rule below |
+
+On a runner that is the agent, which asks for no permission there, the project's code, its
+dependencies, and the actions in the workflow. The token stays valid after the run, and code there
+can add machines with the runner's Tailscale tag. A copy of the runner's own login to your
+coordinator stops working once the run is removed, within about two minutes of its end while the
+worker that started it is linked and GitHub answers.
 
 ## GitHub Actions
 
@@ -140,12 +187,8 @@ page, where the checkout step says `Input required and not supplied: token`.
 
 What to know before you use it:
 
-- **Everything on the runner can use that token and your coordinator**: the agent, which asks for no
-  permission there, the project's code, its dependencies, and the actions in the workflow. While the
-  run lasts, that includes your model logins through the coordinator, though never the logins
-  themselves. A copy of the runner's own login to your coordinator stops working once the run is
-  removed, within about two minutes of its end while the worker that started it is linked and GitHub
-  answers.
+- **Everything on the runner can use that token and your model logins**:
+  [what an agent there can reach](#what-its-agents-can-do).
 - Whoever can push to the repository can write a workflow that reads its secrets.
 - **A public repository's logs are public.** Vendetta's action prints how the run is going, never
   prompts or replies, and hides the coordinator's address. The run's name shows. Never turn on debug
@@ -165,9 +208,9 @@ started, when GitHub has ended any job of it.
 |---|---|
 | `vendetta host list [--json]` | Hosts made here (kind, state, sizes, disk used, linked) and your `[hosts]` SSH hosts. |
 | `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
-| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Vendetta inside updates with the [fleet](/running/coordinator/#update-every-host). |
+| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. Vendetta inside updates with the [fleet](/running/coordinator/#update-every-host). |
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
-| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them, unless it is a run that is over at its service. |
+| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them: `vendetta host stop NAME` first gets around it. A run goes once it is over at its service, whatever runs there. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 
