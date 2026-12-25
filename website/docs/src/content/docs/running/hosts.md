@@ -166,8 +166,9 @@ Keep the setup short, and leave a long build to the agent.
 
 **Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
 coordinator's port and nothing else: code on the runner can add machines with this tag, also after the
-run is over. A rule that lets everything reach everything covers the tag too:
-narrow that one first.
+run is over. A rule that lets everything (`*`) reach everything covers the tag on both sides. Narrow
+its source, or the runner reaches all your machines; and its destination, or code on the runner reads
+all their names and addresses, and they can open its ports.
 
 ```json
 "tagOwners": { "tag:vendetta-run": ["autogroup:admin"] },
