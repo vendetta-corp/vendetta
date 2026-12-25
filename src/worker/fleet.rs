@@ -26,6 +26,7 @@ use vendetta_people::people::remote::{
 };
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
+use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
@@ -187,8 +188,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
 }
 
 /// `name` on the worker `at` names, for the owner only, or `None` for this
-/// worker, which it may name too. Its jobs this worker's agents read as well,
-/// as they do here: one that started a run there follows it.
+/// worker, which it may name too. Of its jobs this worker's agents read those
+/// a launch starts there, to follow their own; the rest are the owner's.
 fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
     let at = args["at"].as_str().unwrap_or_default();
     if at.is_empty() {
@@ -214,13 +215,25 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if let Some(params) = params.as_object_mut() {
         params.remove("at");
     }
-    ask(
+    let mut answer = ask(
         &link,
         "fleet_host",
         json!({"worker": at, "method": name, "params": params}),
         AT_TIME,
-    )
-    .map(Some)
+    )?;
+    if may_ask(control, name, Asker::Owner).is_err()
+        && let Some(jobs) = answer["jobs"].as_array_mut()
+    {
+        // A run, a clone, or a container, each for nobody else.
+        let launched = [
+            JobKind::HostCreate,
+            JobKind::ProjectClone,
+            JobKind::ProjectCreate,
+        ]
+        .map(|kind| json!(kind));
+        jobs.retain(|job| launched.contains(&job["kind"]) && text(job, "person").is_empty());
+    }
+    Ok(Some(answer))
 }
 
 /// The worker that gave the id of the prompt `args` name, when not this one.
