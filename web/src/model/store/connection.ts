@@ -15,7 +15,7 @@ import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, re
 import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
-import { FETCH_PREFIX, type LostSend, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
+import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -223,7 +223,7 @@ export class ConnectionSlice {
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       // A stop or an interrupt goes again once on the next, as a send does.
       for (const [id, pending] of [...this.requests]) if (!pending.again || pending.again.sent) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
-      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied; check the chat before sending again." });
+      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: PAGE_SEND_DROPPED });
       // Uploads resume from what Vendetta holds once a connection is back.
       this.videoUploads.dropped();
     }

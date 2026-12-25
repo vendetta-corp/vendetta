@@ -475,7 +475,7 @@ extension AppModel {
                 settle(id, .uncertain(Self.droppedReply))
             }
             for id in Array(sendWaiters.keys) where !again.contains(id) {
-                settleSend(id, .uncertain("The connection dropped before Vendetta confirmed it. Check the chat before sending again."))
+                settleSend(id, .uncertain(Self.sendDropped))
             }
         }
         switch state {
@@ -792,6 +792,7 @@ extension AppModel {
         Task(priority: .userInitiated) { [weak self] in
             let delivery = await session?.sendChecked(frame) ?? .notSent
             guard let self, let entry = unanswered[clientId] else { return }
+            if delivery != .notSent { went(clientId) }
             switch delivery {
             case .written:
                 return
@@ -805,6 +806,13 @@ extension AppModel {
                 unanswered[clientId]?.due = true
             }
         }
+    }
+
+    /// Notes the server a send was written to, the only one that knows its ID.
+    private func went(_ clientId: String) {
+        unanswered[clientId]?.server = directId
+        change(quiet: true) { $0.wentTo(clientId: clientId, server: self.directId) }
+        scheduleSave()
     }
 
     /// Sends once more, under the same IDs, what the last connection carried

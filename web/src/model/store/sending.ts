@@ -9,7 +9,7 @@ import { type SendDelivery } from "../session";
 import { keptVoice, writeLocal } from "../storage";
 import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { type LostSend, type Outgoing, PAGE_MARKS_AGAIN, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
+import { type LostSend, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
 
 export class SendingSlice {
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
@@ -90,7 +90,9 @@ export class SendingSlice {
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
-    if (delivery === "written") this.unanswered.set(clientId, { frame, again, server: this.direct?.id });
+    const server = this.direct?.id;
+    if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId, server);
+    if (delivery === "written") this.unanswered.set(clientId, { frame, again, server });
     else {
       this.unanswered.delete(clientId);
       this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
@@ -195,10 +197,16 @@ export class SendingSlice {
   }
 
   failLocal(this: AppStore, clientId: string, message: string) {
-    this.state = chat.apply(this.state, { type: "send_failed", client_id: clientId, message })[0];
-    this.settlePageSend(clientId, { kind: "failed", message });
+    this.state = chat.failLocal(this.state, clientId, message);
+    const unconfirmed = chat.findLocal(this.state, clientId)?.error === UNCONFIRMED;
+    this.settlePageSend(clientId, unconfirmed ? { kind: "uncertain", message: PAGE_SEND_DROPPED } : { kind: "failed", message });
     this.flush();
     this.changed();
+  }
+
+  /** Whether Send again may run a message twice: another server serves than the one it went to, which never confirmed it. */
+  mayRunTwice(this: AppStore, message: Message): boolean {
+    return !!message.clientId && chat.mayRunTwice(this.state, message.clientId, this.direct?.id);
   }
 
   /** Send a failed or refused message again. A failed one goes under its own

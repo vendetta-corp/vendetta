@@ -63,7 +63,8 @@ impl ChatView {
             return entries;
         }
         let again = self.model.can_send_again(message);
-        entries.extend(actions::own_entries(message, working, again));
+        let twice = self.model.may_run_twice(message);
+        entries.extend(actions::own_entries(message, working, again, twice));
         entries
     }
 

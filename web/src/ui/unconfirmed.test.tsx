@@ -3,7 +3,7 @@
 // Vendetta's copy, when it had one after all, takes the failure away. A lost send's photo
 // and a send pending across a reload: e2e/unconfirmed.spec.ts.
 import { expect, test } from "vitest";
-import { all, mock, online, openApp, screen, waitFor } from "../test/app";
+import { all, mock, online, openApp, screen, waitFor, within } from "../test/app";
 
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
 const heard = async (): Promise<string[]> => JSON.parse(await mock("/link")).heard;
@@ -37,4 +37,40 @@ test("a send Vendetta took before the connection dropped clears its failure once
   // It went again under its own ID, and Vendetta ran it once.
   const ids = await heard();
   expect(ids).toEqual([ids[0], ids[0]]);
+}, 30_000);
+
+test("Send again says a send may run twice once another server serves, from its mark and from its menu", async () => {
+  const { user, store } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&times=2");
+  await send(user, "Deploy it");
+  const mark = () => mine("Deploy it")[0].querySelector<HTMLElement>(".failed-mark")!;
+  await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  const before = (await heard()).length;
+  const menu = async () => {
+    await user.pointer({ keys: "[MouseRight]", target: mine("Deploy it")[0].querySelector(".bubble")! });
+    await user.click(await screen.findByRole("menuitem", { name: "Send again" }));
+  };
+  const asks = async (words: RegExp) => {
+    const dialog = await screen.findByRole("dialog", { name: "Send this again?" });
+    expect(dialog).toHaveTextContent(words);
+    return within(dialog);
+  };
+
+  // On the server it went to, it runs once.
+  await user.click(mark());
+  await asks(/Sending it again is safe/);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send this again?" })).toBeNull());
+
+  // On another, which never had its ID.
+  store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
+  await user.click(mark());
+  await asks(/Check the chat first: sent again, it may run twice/);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send this again?" })).toBeNull());
+  await menu();
+  const again = await asks(/Check the chat first: sent again, it may run twice/);
+  expect((await heard()).length).toBe(before);
+  await user.click(again.getByRole("button", { name: "Send again" }));
+  await waitFor(async () => expect((await heard()).length).toBe(before + 1));
 }, 30_000);

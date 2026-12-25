@@ -26,6 +26,7 @@ export {
   addOutgoing,
   discard,
   displayName,
+  failLocal,
   failUnconfirmed,
   find,
   findLocal,
@@ -33,7 +34,9 @@ export {
   knownKeys,
   referenceReply,
   referenceTopic,
+  mayRunTwice,
   removeWhere,
+  wentTo,
 } from "./chatState/messages";
 export {
   hasOlder,

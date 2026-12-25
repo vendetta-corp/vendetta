@@ -12,7 +12,7 @@ import { isReference, linkedReference } from "../kit/references";
 import { questionCard, showsButtons } from "../kit/question";
 import { outOfReach } from "../kit/rowLook";
 import { formatTime } from "../kit/time";
-import { UNCONFIRMED, store, useApp } from "../model/store";
+import { REQUESTS, UNCONFIRMED, store, useApp } from "../model/store";
 import * as chat from "../kit/chatState";
 import type { MessageLook } from "../kit/chatState";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
@@ -208,13 +208,13 @@ function RejectedMark({ message }: { message: Message }) {
 /** A send that failed: one Vendetta may already have asks before it goes again. */
 function FailedMark({ message }: { message: Message }) {
   const unconfirmed = message.error === UNCONFIRMED;
-  const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false);
   return (
     <>
       <button
         type="button"
         className="failed-mark"
-        onClick={() => (unconfirmed ? setConfirming(true) : store.resend(message))}
+        onClick={() => (unconfirmed ? setAsking(true) : store.resend(message))}
         title={unconfirmed ? "Asks to send it again or discard it" : "Send again"}
         aria-haspopup={unconfirmed ? "dialog" : undefined}
       >
@@ -222,41 +222,47 @@ function FailedMark({ message }: { message: Message }) {
         {message.error ?? "Not sent"}
         <span className="failed-mark__retry">Retry</span>
       </button>
-      {confirming && (
-        // Its clicks stay its own, not the row's or the card's it shows over.
-        <span hidden onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
-          <Dialog
-            title="Send this again?"
-            onClose={() => setConfirming(false)}
-            className="dialog--confirm"
-            footer={
-              <>
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    setConfirming(false);
-                    store.discard(message);
-                  }}
-                >
-                  Discard
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    setConfirming(false);
-                    void store.resend(message);
-                  }}
-                >
-                  Send again
-                </Button>
-              </>
-            }
-          >
-            <p className="muted">The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once.</p>
-          </Dialog>
-        </span>
-      )}
+      {asking && <SendAgain message={message} onClose={() => setAsking(false)} />}
     </>
+  );
+}
+
+/** Asks before a send nothing confirmed goes again, saying whether it may run twice. */
+function SendAgain({ message, onClose }: { message: Message; onClose: () => void }) {
+  const twice = useApp((s) => s.mayRunTwice(message));
+  return (
+    // Its clicks stay its own, not the row's or the card's it shows over.
+    <span hidden onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+      <Dialog
+        title="Send this again?"
+        onClose={onClose}
+        className="dialog--confirm"
+        footer={
+          <>
+            <Button
+              variant="danger"
+              onClick={() => {
+                onClose();
+                store.discard(message);
+              }}
+            >
+              Discard
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                onClose();
+                void store.resend(message);
+              }}
+            >
+              Send again
+            </Button>
+          </>
+        }
+      >
+        <p className="muted">{twice ? REQUESTS.againTwice : REQUESTS.againOnce}</p>
+      </Dialog>
+    </span>
   );
 }
 
@@ -697,6 +703,8 @@ export const MessageRow = memo(function MessageRow({
   const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
   const paused = useApp((s) => s.speaker.paused);
   const menu = useMenu();
+  /** Its menu's Send again asks first, as it may run twice. */
+  const [asking, setAsking] = useState(false);
   /** The row its menu stays with while replies move it. */
   const rowRef = useRef<HTMLDivElement>(null);
   // A dropped prompt is sent again, as a new message, only while the chat takes one.
@@ -769,7 +777,7 @@ export const MessageRow = memo(function MessageRow({
     ...(message.delivery === "failed" && !message.offersSendAgain
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"
-      ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
+      ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => (store.mayRunTwice(message) ? setAsking(true) : store.resend(message)) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.offersSendAgain
         ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }]
         : []),
@@ -886,6 +894,7 @@ export const MessageRow = memo(function MessageRow({
         </div>
       )}
       {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} anchor={rowRef} />}
+      {asking && <SendAgain message={message} onClose={() => setAsking(false)} />}
     </div>
   );
 });

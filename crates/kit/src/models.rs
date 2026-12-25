@@ -2,6 +2,7 @@
 //! `vendetta-app-wire` types as the iOS kit built them, with what both apps
 //! derive from them: previews, the lines a working agent shows, how a running
 //! turn is displayed, albums, folded responses, and origins.
+use crate::chat::{PAIRED, UNCONFIRMED};
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire as wire;
 
@@ -417,6 +418,10 @@ pub struct Message {
     #[serde(default)]
     pub cancellable: bool,
     pub error: Option<String>,
+    /// The server the owner's send was last written to, until it answers:
+    /// the worker that served directly, or `chat::PAIRED`; none when it never went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went_to: Option<String>,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -606,6 +611,7 @@ impl Message {
             cancellable: message.cancellable && message.receipt == Some(wire::Receipt::Waiting),
             receipt: message.receipt,
             error: None,
+            went_to: None,
             reason,
             refusal: None,
             history: message.history,
@@ -999,6 +1005,15 @@ impl Message {
     pub fn offers_send_again(&self) -> bool {
         matches!(self.delivery, Some(Delivery::Failed | Delivery::Rejected))
             && self.refusal.is_none()
+    }
+
+    /// Whether Send again may run it twice: nothing confirmed it, and
+    /// `server` (the worker serving directly now, none for the paired one) is
+    /// not the one it went to, which alone runs a send's ID once.
+    pub fn may_run_twice(&self, server: Option<&str>) -> bool {
+        self.delivery == Some(Delivery::Failed)
+            && self.error.as_deref() == Some(UNCONFIRMED)
+            && self.went_to.as_deref().unwrap_or(PAIRED) != server.unwrap_or(PAIRED)
     }
 
     /// What sending a dropped prompt again sends: its text, or a voice note's

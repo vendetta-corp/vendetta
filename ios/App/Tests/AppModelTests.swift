@@ -4066,7 +4066,60 @@ extension AppModelTests {
         XCTAssertTrue(went)
         let failed = await wait { model.direct?.name == "desk" && model.isOnline && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
         XCTAssertTrue(failed)
-        XCTAssertEqual(owned(model, client, in: "t-thinking").first?.error, ChatState.unconfirmed)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertEqual(sends(client).count, 1, "never sent to desk")
+        // Sent again it may run twice, so its mark and its menu ask first, in those words.
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(model.sendAgainNote(message), AppModel.words.againTwice)
+    }
+
+    /// The same, back on a coordinator that names no chat's `fleet_key` yet: its snapshot sets the
+    /// chat's messages aside before the send fails, and it still comes back as not confirmed.
+    func testASendSetAsideWithItsChatComesBackNotConfirmed() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.lateKeys = true
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.state.topics["t-thinking"] != nil }
+        XCTAssertTrue(direct)
+        // Desk names this chat by another id than the coordinator will, as on a real fleet.
+        let aside = "t-desk-plan"
+        guard case .object(var topic) = MockSocket.topic(aside, "Plan", "idle", group: "g-mux") else { return XCTFail("a topic") }
+        try XCTUnwrap(MockSocket.live).event(["type": "topic", "topic": .object(topic)])
+        let listed = await wait { model.state.topics[aside]?.fleetKey == "fleet-\(aside)" }
+        XCTAssertTrue(listed)
+        MockFleet.setDown(false)
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "cut as desk went", topic: aside)
+        let client = try XCTUnwrap(model.state.messages[aside]?.last { $0.text == "cut as desk went" }?.clientId)
+        let back = await wait { self.sends(client).count == 1 && model.direct == nil && model.isOnline && model.state.topics[aside] == nil }
+        XCTAssertTrue(back, "on the coordinator, which names no key yet")
+        XCTAssertNil(model.state.messages[aside], "set aside")
+        topic["id"] = "t-named-late"
+        topic["fleet_key"] = .string("fleet-\(aside)")
+        try XCTUnwrap(MockSocket.live).event(["type": "topic", "topic": .object(topic)])
+        let named = await wait { !self.owned(model, client, in: "t-named-late").isEmpty }
+        XCTAssertTrue(named)
+        let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first)
+        XCTAssertEqual(message.delivery, .failed)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(sends(client).count, 1, "never sent to the coordinator")
+    }
+
+    /// Marks sent from a page as its server went may have arrived: the page hears that, and keeps
+    /// its drafts without offering them as refused.
+    func testPageMarksAnotherServerNeverHadAreUnknownToTheirPage() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockSocket.cutSends = [.taken]
+        let client = model.postPageMarks([], shown: [], text: "Fix these", topic: "t-thinking")
+        let went = await wait { self.sends(client).count == 1 }
+        XCTAssertTrue(went)
+        MockFleet.setDown(true)
+        let outcome = await model.outcome(of: client)
+        XCTAssertEqual(outcome, .uncertain(AppModel.sendDropped))
         XCTAssertEqual(sends(client).count, 1, "never sent to desk")
     }
 

@@ -934,6 +934,8 @@ describe("the owner's sends", () => {
   const settled = () => new Promise((resolve) => setTimeout(resolve));
   const mine = (store: AppStore, clientId: string) => store.state.messages.t1.find((m) => m.clientId === clientId)!;
 
+  const desk = { id: "w1", name: "desk", url: "ws://desk", state: "linked" } as const;
+
   it("go through the checked path and wait for Vendetta once written", async () => {
     const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1")!;
@@ -999,7 +1001,7 @@ describe("the owner's sends", () => {
 
   it("read Not confirmed, and go no more, once another server serves", async () => {
     const { store, checked } = sending("written");
-    store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
+    store.direct = desk;
     const clientId = store.send("Hi", "t1")!;
     await settled();
     link(store, "connecting");
@@ -1009,6 +1011,28 @@ describe("the owner's sends", () => {
     await settled();
     expect(sends(checked)).toHaveLength(1);
     expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    // Sent again there it may run twice; on desk, which knows its ID, never.
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+    store.direct = desk;
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(false);
+  });
+
+  it("stay not confirmed when sent again while offline, as the first may have run", async () => {
+    const { store } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    Object.assign(store, { session: { send: () => false, sendChecked: async () => "notSent" } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    store.direct = desk;
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+  });
+
+  it("from a page are unknown to it when nothing confirmed them, and stay in the chat", async () => {
+    const { store } = sending("unconfirmed");
+    expect(await store.sendPageMarks("t1", "Fix these", [], [])).toMatchObject({ kind: "uncertain" });
+    expect(store.state.messages.t1.at(-1)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
   });
 
   it("go no more once Vendetta answered, sent or refused", async () => {
