@@ -1,7 +1,7 @@
 //! `vendetta sandbox project` subcommands (`add`, `remove`, `set`, `list`)
 //! and VM/container size configuration.
 
-use super::{Sandboxes, lifecycle::status_entries};
+use super::{Of, Sandboxes, lifecycle::status_entries};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::path::PathBuf;
