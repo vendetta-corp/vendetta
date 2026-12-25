@@ -791,3 +791,21 @@ fn send_again_takes_the_files_it_kept_and_names_what_a_refused_one_named() {
     model.send_again(&refused);
     assert!(sent(&mut model)[0].get("mentions").is_none());
 }
+
+/// Issue 879: the server restarted while messages waited. What nobody follows is no longer
+/// queued, what still waits keeps Cancel, and nothing goes again by itself.
+#[test]
+fn a_restart_leaves_queued_only_what_still_waits() {
+    let mut model = online(&fixture("receipts-restart.json"));
+    let queued = model.chat.queued(Some("t1"), true, true);
+    let ids: Vec<&str> = queued.cards.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids, ["401", "402"]);
+    let offers = |model: &Model, id: &str| {
+        let message = model.chat.find(Some("t1"), id).unwrap().clone();
+        (message.receipt, message.cancellable)
+    };
+    use vendetta_app_wire::Receipt;
+    assert_eq!(offers(&model, "401"), (Some(Receipt::Waiting), true));
+    assert_eq!(offers(&model, "403"), (None, false));
+    assert!(sent(&mut model).is_empty());
+}
