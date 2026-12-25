@@ -17,8 +17,8 @@ use std::{
 };
 use vendetta_protocol::secrets::{
     Actor, AuditAction, AuditEntry, AuditItem, DESCRIBE, DescribeArgs, Described, ErrorCode,
-    MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, ProviderStatus, REVEAL, RevealArgs, SAVE,
-    SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult, SecretRef, Vault,
+    GrantedBy, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, ProviderStatus, REVEAL,
+    RevealArgs, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult, SecretRef, Vault,
 };
 
 /// A person's calls under way at once, and everyone's.
@@ -372,7 +372,8 @@ fn entry(
         action,
         actor: actor(person, context.actor.clone()),
         items: vec![item],
-        granted: context.granted.clone(),
+        granted: context.granted.clone().and_then(granted),
+        also: Vec::new(),
         scope: None,
         program: context
             .program
@@ -391,6 +392,17 @@ fn entry(
                 .as_str()
                 .into(),
         },
+    }
+}
+
+/// How it was let through there, a grant's id bounded; `None` for one with no id left.
+fn granted(granted: GrantedBy) -> Option<GrantedBy> {
+    match granted {
+        GrantedBy::Grant { grant } => {
+            let grant = clean(&grant, 64);
+            (!grant.is_empty()).then(|| GrantedBy::grant(grant))
+        }
+        other => Some(other),
     }
 }
 
@@ -421,7 +433,7 @@ fn actor(person: &str, actor: Option<Actor>) -> Actor {
 mod tests {
     use super::*;
     use crate::people::sharing::What;
-    use vendetta_protocol::secrets::{AgentRef, GrantedBy, ProviderState};
+    use vendetta_protocol::secrets::{AgentRef, ProviderState};
 
     /// Team given whole, and one item of Drop.
     fn shared() -> Given {
@@ -505,7 +517,7 @@ mod tests {
                 person: Some("someone-else".into()),
                 worker: None,
             })),
-            granted: Some(GrantedBy::Grant { grant: "g1".into() }),
+            granted: Some(GrantedBy::grant("g1")),
             program: Some("/usr/bin/gh".into()),
         };
         let item = AuditItem {
@@ -537,6 +549,7 @@ mod tests {
         assert_eq!(agent.title.as_deref(), Some("Releasenow"));
         assert_eq!(agent.sandbox, None);
         assert_eq!(made.program.as_deref(), Some("gh"));
+        assert_eq!(made.granted, Some(GrantedBy::grant("g1")));
         assert_eq!(made.outcome, "ok");
         let refused = entry(
             "ana",
@@ -551,6 +564,21 @@ mod tests {
         assert_eq!(refused.reason, None);
         let text = serde_json::to_string(&made).unwrap();
         assert!(!text.contains("admin@"), "{text}");
+    }
+
+    #[test]
+    fn a_persons_grant_id_is_cleaned_and_bounded() {
+        let id = |given: &str| match granted(GrantedBy::grant(given)) {
+            Some(GrantedBy::Grant { grant }) => Some(grant),
+            other => {
+                assert_eq!(other, None);
+                None
+            }
+        };
+        assert_eq!(id("g-1\u{1b}[2J\nx").as_deref(), Some("g-1[2Jx"));
+        assert_eq!(id(&"g".repeat(500)).map(|id| id.len()), Some(64));
+        assert_eq!(id("\n\u{7}"), None);
+        assert_eq!(granted(GrantedBy::Yolo), Some(GrantedBy::Yolo));
     }
 
     #[test]

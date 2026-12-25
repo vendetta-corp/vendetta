@@ -8339,14 +8339,16 @@ public func FfiConverterTypeKitDeclaredAgent_lower(_ value: KitDeclaredAgent) ->
 public struct KitDeclaredChat {
     public var id: String
     public var folder: String?
+    public var worker: String?
     public var declared: String?
     public var depth: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, folder: String?, declared: String?, depth: UInt32) {
+    public init(id: String, folder: String?, worker: String?, declared: String?, depth: UInt32) {
         self.id = id
         self.folder = folder
+        self.worker = worker
         self.declared = declared
         self.depth = depth
     }
@@ -8365,6 +8367,9 @@ extension KitDeclaredChat: Equatable, Hashable {
         if lhs.folder != rhs.folder {
             return false
         }
+        if lhs.worker != rhs.worker {
+            return false
+        }
         if lhs.declared != rhs.declared {
             return false
         }
@@ -8377,6 +8382,7 @@ extension KitDeclaredChat: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(id)
         hasher.combine(folder)
+        hasher.combine(worker)
         hasher.combine(declared)
         hasher.combine(depth)
     }
@@ -8393,6 +8399,7 @@ public struct FfiConverterTypeKitDeclaredChat: FfiConverterRustBuffer {
             try KitDeclaredChat(
                 id: FfiConverterString.read(from: &buf), 
                 folder: FfiConverterOptionString.read(from: &buf), 
+                worker: FfiConverterOptionString.read(from: &buf), 
                 declared: FfiConverterOptionString.read(from: &buf), 
                 depth: FfiConverterUInt32.read(from: &buf)
         )
@@ -8401,6 +8408,7 @@ public struct FfiConverterTypeKitDeclaredChat: FfiConverterRustBuffer {
     public static func write(_ value: KitDeclaredChat, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterOptionString.write(value.folder, into: &buf)
+        FfiConverterOptionString.write(value.worker, into: &buf)
         FfiConverterOptionString.write(value.declared, into: &buf)
         FfiConverterUInt32.write(value.depth, into: &buf)
     }
@@ -8424,12 +8432,14 @@ public func FfiConverterTypeKitDeclaredChat_lower(_ value: KitDeclaredChat) -> R
 
 public struct KitDeclaredFile {
     public var folder: String
+    public var worker: String?
     public var agents: [KitDeclaredAgent]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(folder: String, agents: [KitDeclaredAgent]) {
+    public init(folder: String, worker: String?, agents: [KitDeclaredAgent]) {
         self.folder = folder
+        self.worker = worker
         self.agents = agents
     }
 }
@@ -8444,6 +8454,9 @@ extension KitDeclaredFile: Equatable, Hashable {
         if lhs.folder != rhs.folder {
             return false
         }
+        if lhs.worker != rhs.worker {
+            return false
+        }
         if lhs.agents != rhs.agents {
             return false
         }
@@ -8452,6 +8465,7 @@ extension KitDeclaredFile: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(folder)
+        hasher.combine(worker)
         hasher.combine(agents)
     }
 }
@@ -8466,12 +8480,14 @@ public struct FfiConverterTypeKitDeclaredFile: FfiConverterRustBuffer {
         return
             try KitDeclaredFile(
                 folder: FfiConverterString.read(from: &buf), 
+                worker: FfiConverterOptionString.read(from: &buf), 
                 agents: FfiConverterSequenceTypeKitDeclaredAgent.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitDeclaredFile, into buf: inout [UInt8]) {
         FfiConverterString.write(value.folder, into: &buf)
+        FfiConverterOptionString.write(value.worker, into: &buf)
         FfiConverterSequenceTypeKitDeclaredAgent.write(value.agents, into: &buf)
     }
 }

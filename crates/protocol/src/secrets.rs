@@ -652,6 +652,15 @@ pub enum GrantedBy {
     Config,
 }
 
+impl GrantedBy {
+    /// One grant alone.
+    pub fn grant(grant: impl Into<String>) -> Self {
+        Self::Grant {
+            grant: grant.into(),
+        }
+    }
+}
+
 /// `secret_reveal {references, ...}`: `secret_request`'s arguments; the
 /// values once granted. Only `vendetta secret exec` calls it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1217,6 +1226,10 @@ pub struct AuditEntry {
     pub items: Vec<AuditItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedBy>,
+    /// The other grants a read of several items relied on. Only this worker's audit has
+    /// them: what goes to another side names one grant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
     /// The program `exec` ran (its file name alone, never its arguments).

@@ -396,6 +396,13 @@ fn unknown_is_managed() -> bool {
 pub struct Declared {
     /// The project folder.
     pub folder: String,
+    /// The worker that runs the file, as `project_files` names it.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub worker: Option<String>,
     /// Its id in the file.
     pub id: String,
     #[serde(default, deserialize_with = "crate::rpc::lenient")]

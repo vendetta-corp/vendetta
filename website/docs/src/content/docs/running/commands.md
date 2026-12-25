@@ -1036,7 +1036,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, early_keys, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1136,7 +1136,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
+{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -2412,9 +2412,14 @@ vendetta project adopt [OPTIONS] <FOLDER> <ID> <AGENT>
 
 ```text
 Arguments:
-  <FOLDER>  The project's folder
+  <FOLDER>  The project's folder, as `vendetta project status` shows it
   <ID>      The declared agent's id in vendetta.toml
   <AGENT>   The running agent, by key
+```
+
+```text
+Options:
+      --at <WORKER>      The worker that runs the file, as `vendetta project status` names it: needed where several run one in that folder
 ```
 
 ## `vendetta schedule`

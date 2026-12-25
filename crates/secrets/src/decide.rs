@@ -169,11 +169,7 @@ impl Secrets {
                 let id = grant.id.clone();
                 store.grants.push(grant);
                 store.save_grants()?;
-                (
-                    Some(id.clone()),
-                    GrantedBy::Grant { grant: id },
-                    Changed::Grants,
-                )
+                (Some(id.clone()), GrantedBy::grant(id), Changed::Grants)
             };
             let mut entry = Self::entry(AuditAction::Allow, decider.clone(), "ok");
             entry.items = audit_items(&open.items);
@@ -269,7 +265,7 @@ impl Secrets {
         })?;
         let Some(settled) = self.requests.settle_save(
             &args.request,
-            Decision::Allowed(GrantedBy::Grant { grant: id.clone() }),
+            Decision::Allowed(GrantedBy::grant(id.clone())),
             now,
             Some(vault),
         ) else {

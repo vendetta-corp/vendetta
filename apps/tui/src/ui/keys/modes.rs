@@ -317,11 +317,11 @@ pub(super) fn handle_mode(
             }
             Some(Flow::Stay)
         }
-        Mode::FileInfo(folder) => {
-            let folder = folder.clone();
+        Mode::FileInfo(place) => {
+            let place = place.clone();
             match action {
                 Some(Action::Cancel | Action::Confirm | Action::Quit) => app.mode = Mode::Normal,
-                Some(Action::Trust) => app.decide_file(&folder),
+                Some(Action::Trust) => app.decide_file(&place),
                 Some(Action::Down) => app.scroll_help(true, 1),
                 Some(Action::Up) => app.scroll_help(false, 1),
                 Some(Action::PageDown) => app.scroll_help(true, 10),
@@ -338,13 +338,10 @@ pub(super) fn handle_mode(
                 Some(Action::Confirm) => {
                     if let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) {
                         // Sent once with the hash shown; never retried.
-                        match crate::server::shared(terminals.socket())
-                            .map_err(|error| format!("{error:#}"))
-                            .and_then(|server| crate::project_file_ui::send(&server, &confirm))
-                        {
-                            Ok(notice) => app.notice = notice,
-                            Err(error) => app.error = error,
-                        }
+                        app.notice = confirm.progress().into();
+                        app.change_file(terminals.socket(), move |server| {
+                            crate::project_file_ui::send(server, &confirm)
+                        });
                     }
                 }
                 _ => {}

@@ -170,6 +170,17 @@ fn a_send_made_offline_says_it_was_not_sent() {
     let message = model.chat.find_local(&client).unwrap();
     assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
     assert!(!model.may_run_twice(message));
+    // Back online it says so still, and goes only when it is sent again.
+    model.apply(Incoming::Link(Link::Online));
+    let sends = |model: &mut Model| {
+        let frames = sent(model).into_iter();
+        frames.filter(|frame| frame["type"] == "send").count()
+    };
+    assert_eq!(sends(&mut model), 0);
+    let message = model.chat.find_local(&client).unwrap().clone();
+    assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
+    model.send_again(&message);
+    assert_eq!(sends(&mut model), 1);
 }
 
 #[test]

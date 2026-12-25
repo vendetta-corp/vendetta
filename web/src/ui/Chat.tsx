@@ -8,6 +8,7 @@ import { terminalApproval } from "../kit/approval";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import { type RowFacts, outOfReach, rowLook } from "../kit/rowLook";
 import { sandboxDownNote } from "../kit/connect";
+import { fileKey } from "../kit/projectFiles";
 import { type ChatAction as ShareAction, allows, groupTitle, inputBlocked } from "../kit/sharing";
 import type * as Wire from "../kit/wire";
 import { type Outgoing, store, useApp, voiceModeOn } from "../model/store";
@@ -58,7 +59,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
   const starting = useApp((s) => {
     const declared = topic ? s.state.topics[topic]?.declared : undefined;
-    return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
+    return !!declared && s.fileBusy.has(`${fileKey(declared)} agent:${declared.id}`);
   });
   // What is on its way, as the kit marks it in a header; a Stop the agent outlived reads as stopping too, until it exits.
   const busyFacts = useApp((s) => {

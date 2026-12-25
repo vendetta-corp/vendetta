@@ -319,8 +319,8 @@ impl App {
     /// Opens or folds the row `key`; a project file's is remembered.
     pub(in crate::ui) fn set_expanded(&mut self, key: String, open: bool) {
         match key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
-            Some(folder) => {
-                self.file_open.insert(folder.to_owned(), open);
+            Some(place) => {
+                self.file_open.insert(place.to_owned(), open);
                 self.file_open_changed = true;
             }
             None => {
