@@ -2,7 +2,9 @@
 //! call each, their arguments, and their answers; [`Secrets`] does the
 //! work. The control server finds the caller ([`Who`]) from the kernel's peer.
 
-use crate::{Ask, Fill, SaveAsk, Secrets, Who, asks::AskValue, requests::Held};
+use crate::asks::{AskValue, Asking};
+use crate::reveal::Revealing;
+use crate::{Ask, Fill, Handing, SaveAsk, Secrets, Who, requests::Held};
 use anyhow::{Result, anyhow, bail};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -10,9 +12,9 @@ use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{
     self as wire, AgentRef, AuditAnswer, AuditArgs, CallerAnswer, ConfigSecretAnswer,
     ConfigSecretArgs, DecideAnswer, DecideArgs, DoneAnswer, GrantsAnswer, PolicyConfirmArgs,
-    PolicySetArgs, RequestsAnswer, RevokeArgs, SecretAskAnswer, SecretAskArgs, SecretConfirmArgs,
-    SecretFillAnswer, SecretFillArgs, SecretRequestAnswer, SecretRequestArgs, SecretRevealAnswer,
-    SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs, SecretSearchAnswer, SecretSearchArgs,
+    PolicySetArgs, RequestsAnswer, RevokeArgs, SecretAskArgs, SecretConfirmArgs, SecretFillAnswer,
+    SecretFillArgs, SecretRequestAnswer, SecretRequestArgs, SecretRevealArgs, SecretSaveAnswer,
+    SecretSaveArgs, SecretSearchAnswer, SecretSearchArgs,
 };
 
 /// Whether `method` is one of these.
@@ -114,6 +116,93 @@ pub fn serve_as(
     who: &Who,
     stop: &AtomicBool,
 ) -> Result<Value> {
+    match method {
+        wire::SECRET_REVEAL => {
+            let mut revealing = revealing(secrets, params, who, stop)?;
+            let answer = revealing.answer(stop)?;
+            revealing.used("ok");
+            Ok(answer)
+        }
+        wire::SECRET_ASK => {
+            let mut asking = asking(secrets, params, who, stop)?;
+            let answer = asking.answer()?;
+            asking.used("ok");
+            Ok(answer)
+        }
+        _ => serve_plain(secrets, method, params, who, stop),
+    }
+}
+
+/// [`serve_as`], its answer for a caller that may miss it.
+pub fn serve_handing<'a>(
+    secrets: &'a Secrets,
+    method: &str,
+    params: Value,
+    who: &Who,
+    stop: &AtomicBool,
+) -> Handing<'a> {
+    match method {
+        wire::SECRET_REVEAL => revealing(secrets, params, who, stop).map(Handing::reveal),
+        wire::SECRET_ASK => asking(secrets, params, who, stop).map(Handing::ask),
+        _ => {
+            serve_plain(secrets, method, params, who, stop).map(|answer| Handing::plain(Ok(answer)))
+        }
+    }
+    .unwrap_or_else(|error| Handing::plain(Err(error)))
+}
+
+fn revealing<'a>(
+    secrets: &'a Secrets,
+    params: Value,
+    who: &Who,
+    stop: &AtomicBool,
+) -> Result<Revealing<'a>> {
+    if matches!(who, Who::Plugin { .. }) {
+        return Err(refuse(wire::SECRET_REVEAL, "agents and the owner"));
+    }
+    let args: SecretRevealArgs = args(params)?;
+    if args.any_vault && !matches!(who, Who::Owner) {
+        return Err(refuse("any_vault", "the owner's terminal"));
+    }
+    let ask = Ask {
+        references: args.references,
+        reason: args.reason,
+        command: args.command,
+        wait_ms: args.wait_ms,
+        request: args.request,
+        any_vault: args.any_vault,
+    };
+    secrets.revealing(who, &ask, None, stop)
+}
+
+fn asking<'a>(
+    secrets: &'a Secrets,
+    params: Value,
+    who: &Who,
+    stop: &AtomicBool,
+) -> Result<Asking<'a>> {
+    let Who::Agent(agent) = who else {
+        return Err(refuse(wire::SECRET_ASK, "agents"));
+    };
+    let args: SecretAskArgs = args(params)?;
+    let ask = AskValue {
+        label: args.label,
+        reason: args.reason,
+        command: args.command,
+        wait_ms: args.wait_ms,
+        request: args.request,
+        origin: None,
+    };
+    secrets.asking(agent, &ask, stop)
+}
+
+fn serve_plain(
+    secrets: &Secrets,
+    method: &str,
+    params: Value,
+    who: &Who,
+    stop: &AtomicBool,
+) -> Result<Value> {
     let value = match method {
         wire::SECRET_STATUS => {
             empty(&params)?;
@@ -150,47 +239,6 @@ pub fn serve_as(
                 request: asked.request,
                 granted: asked.granted,
             })?
-        }
-        wire::SECRET_REVEAL => {
-            if matches!(who, Who::Plugin { .. }) {
-                return Err(refuse(method, "agents and the owner"));
-            }
-            let args: SecretRevealArgs = args(params)?;
-            if args.any_vault && !matches!(who, Who::Owner) {
-                return Err(refuse("any_vault", "the owner's terminal"));
-            }
-            let (values, granted) = secrets.reveal(
-                who,
-                &Ask {
-                    references: args.references,
-                    reason: args.reason,
-                    command: args.command,
-                    wait_ms: args.wait_ms,
-                    request: args.request,
-                    any_vault: args.any_vault,
-                },
-                stop,
-            )?;
-            serde_json::to_value(SecretRevealAnswer { values, granted })?
-        }
-        wire::SECRET_ASK => {
-            let Who::Agent(agent) = who else {
-                return Err(refuse(method, "agents"));
-            };
-            let args: SecretAskArgs = args(params)?;
-            let value = secrets.ask_value(
-                agent,
-                &AskValue {
-                    label: args.label,
-                    reason: args.reason,
-                    command: args.command,
-                    wait_ms: args.wait_ms,
-                    request: args.request,
-                    origin: None,
-                },
-                stop,
-            )?;
-            serde_json::to_value(SecretAskAnswer { value })?
         }
         wire::SECRET_CONFIRM => {
             let Who::Agent(agent) = who else {

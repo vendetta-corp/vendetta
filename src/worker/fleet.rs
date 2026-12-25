@@ -200,6 +200,17 @@ fn ask_giver(link: &Arc<Link>, worker: &str, method: &str, args: Value) -> Resul
     )
 }
 
+/// Whether another worker's answer says this one's caller may never ask it.
+fn not_its_to_ask(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    [
+        "owner_only",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+    ]
+    .iter()
+    .any(|code| said.contains(&format!("{code}: ")))
+}
+
 /// `prompts`: a conversation's of the worker that runs it, those named by id
 /// each of the worker it was sent to, and otherwise this worker's own, which
 /// `local` lists. One whose worker cannot be asked is `unanswered`, never left
@@ -252,7 +263,7 @@ pub fn prompts(
                 listed.unanswered.extend(theirs.unanswered);
             }
             // Never to be answered: this worker may not follow it.
-            Err(error) if format!("{error:#}").contains("owner_only:") => {}
+            Err(error) if not_its_to_ask(&error) => {}
             Err(_) => listed.unanswered.extend(ids),
         }
     }
@@ -260,25 +271,37 @@ pub fn prompts(
 }
 
 /// Cancels the alert `args` name on the worker that set it, or `None` for
-/// this worker's own: another's has the number this worker's listing gave it.
+/// this worker's own: another's has the number this worker's listing gave it,
+/// so the one that listed it says which of its own that is.
 pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
-    let Some(id) = args["id"].as_u64().filter(|id| id >> OWN_ALERTS != 0) else {
+    let Some(id) = args["id"].as_u64().filter(|id| id & ELSEWHERE != 0) else {
         return Ok(None);
     };
-    let known = super::coordinator::workers().workers;
-    let mut workers = known.iter().filter(|worker| alert_id(&worker.id, id) == id);
-    let Some(worker) = workers.next() else {
-        return Ok(None);
-    };
-    ensure!(
-        workers.next().is_none(),
-        "Another worker's alerts are numbered as {}'s are; cancel it there",
-        worker.name
-    );
     may_ask(control, "cancel_alert", Asker::OwnerOrWorker)?;
     let link = link().context(UNLINKED)?;
-    let own = id & ((1 << OWN_ALERTS) - 1);
-    let mut cancelled = ask_giver(&link, &worker.id, "cancel_alert", json!({"id": own}))?;
+    let asked = asked(&link, "alerts", &json!({}));
+    let found = asked.answered.iter().find_map(|(worker, _, listed)| {
+        let alerts = listed["alerts"].as_array()?;
+        let mut own = alerts.iter().filter_map(|alert| alert["id"].as_u64());
+        Some((worker, own.find(|own| alert_id(worker, *own) == id)?))
+    });
+    let Some((worker, own)) = found else {
+        let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
+        let known = super::coordinator::workers().workers;
+        let mut silent = known
+            .iter()
+            .filter(|worker| alert_id(&worker.id, id) == id && !answered(&worker.id));
+        let Some(worker) = silent.next() else {
+            bail!("No alert {id} is waiting");
+        };
+        let why = asked
+            .unanswered
+            .iter()
+            .find(|silent| silent.id == worker.id);
+        let why = why.map_or("Not linked to the coordinator now", |silent| &silent.why);
+        bail!("worker_unreachable: {}: {why}", worker.name);
+    };
+    let mut cancelled = ask_giver(&link, worker, "cancel_alert", json!({"id": own}))?;
     cancelled["id"] = json!(id);
     Ok(Some(cancelled))
 }
@@ -455,6 +478,13 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     local
 }
 
+/// The entries of `value`'s `list` that are objects: another worker writes them
+/// as it likes, and a field set on anything else panics.
+fn objects(value: &Value, list: &str) -> Vec<Value> {
+    let entries = value[list].as_array().cloned().unwrap_or_default();
+    entries.into_iter().filter(Value::is_object).collect()
+}
+
 /// This worker's Live Activities with every other linked worker's: an
 /// agent's named by its wrapped conversation, any other's by its worker too.
 pub fn live(mut local: Value) -> Value {
@@ -463,7 +493,7 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        for mut activity in result["activities"].as_array().cloned().unwrap_or_default() {
+        for mut activity in objects(&result, "activities") {
             let own = text(&activity, "id").to_owned();
             activity["id"] = json!(match activity["conversation_key"].as_str() {
                 Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
@@ -477,18 +507,21 @@ pub fn live(mut local: Value) -> Value {
     local
 }
 
-/// The bits of a worker's own alert numbers.
-const OWN_ALERTS: u32 = 40;
+/// Set in another worker's alert's number here, and in none of a worker's own,
+/// a clock's milliseconds times a thousand (`alerts.rs`), until 2112.
+const ELSEWHERE: u64 = 1 << 52;
+/// The low bits of its own number that one keeps: twelve days of them.
+const OWN_BITS: u32 = 40;
 
-/// Another worker's alert `id` in this worker's listing: its own numbers
-/// stay below 2^40, and each worker's land in their own range above, as
-/// apps read ids as numbers (below 2^53).
+/// Another worker's alert `id` in this worker's listing, below 2^53 as apps
+/// read ids as numbers: marked, its worker's range, and the end of its own
+/// number. That is not all of it, so the worker's listing gives it back.
 fn alert_id(worker: &str, id: u64) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in worker.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    ((hash % 0x1fff) + 1) << OWN_ALERTS | (id & ((1 << OWN_ALERTS) - 1))
+    ELSEWHERE | (hash % 0x1000) << OWN_BITS | (id & ((1 << OWN_BITS) - 1))
 }
 
 /// The full text of another worker's reply, as the coordinator marked its
@@ -552,7 +585,7 @@ vendetta_instance::instance_local! {
 
 /// Another worker's `event`, or the link's change (`None`): the answers it
 /// changes are asked again.
-fn forget_kept(event: Option<&Event>) {
+pub(crate) fn forget_kept(event: Option<&Event>) {
     let mut kept = KEPT_ANSWERS.lock().unwrap();
     for (method, events) in KEPT {
         if event.is_none_or(|event| events.contains(event)) {
@@ -883,6 +916,10 @@ fn theirs(entry: &mut Value, id: &str, name: &str) {
         sandbox.insert("host_pane".into(), Value::Null);
     }
     map.remove("picture");
+    // The coordinator says which worker runs the Master, never its own listing.
+    if vendetta_base::enrollment::told_master().is_none_or(|master| master.id != id) {
+        map.remove("master");
+    }
     map.insert("worker".into(), worker);
 }
 
@@ -901,6 +938,17 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
         })
         .filter(|key| worker_identity(key).is_some())
         .collect()
+}
+
+/// Why worker `name` gave no history: what the coordinator says of it, by its name.
+fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
+    if format!("{error:#}").starts_with("worker_unreachable: ") {
+        return error;
+    }
+    let name = if name.is_empty() { "its worker" } else { name };
+    error.context(format!(
+        "worker_unreachable: {name} did not give its history"
+    ))
 }
 
 /// `list_history` of conversations named by key: this worker's own, then
@@ -933,7 +981,7 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                        "params": {"conversation_keys": inner}}),
                 LISTING_TIME,
             )
-            .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            .map_err(|error| unheard(&name, error))?;
             add_recorded(&mut listing, answer["recorded"].clone());
             if answer["incomplete"] == true {
                 listing["incomplete"] = json!(true);
@@ -1246,11 +1294,8 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 format!("{name}/{own}")
             }
         };
-        for mut project in result["projects"].as_array().cloned().unwrap_or_default() {
-            let places: Vec<Value> = project["places"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+        for mut project in objects(&result, "projects") {
+            let places: Vec<Value> = objects(&project, "places")
                 .into_iter()
                 .map(|mut place| {
                     let own = text(&place, "place").to_owned();
@@ -1278,6 +1323,7 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                     // worker names them, so a launch by it goes there.
                     project["places"] = json!(places);
                     project["default_place"] = json!(theirs(text(&project, "default_place")));
+                    project["checkouts"] = json!(objects(&project, "checkouts"));
                     for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
                         checkout["place"] = json!(theirs(text(checkout, "place")));
                         checkout["worker"] = json!(id);
@@ -1610,7 +1656,10 @@ fn by_keys(
         part[*list] = json!(keys);
         let answer = match worker {
             None => control.call_inner(name, part),
-            Some(_) => forward(keys[0], &part),
+            Some(_) => forward(keys[0], &part).and_then(|answer| {
+                ensure!(answer[*list].is_array(), "its answer names no {list}");
+                Ok(answer)
+            }),
         };
         match answer {
             Ok(mut answer) => {
@@ -1652,7 +1701,7 @@ fn may_have_run(error: &anyhow::Error) -> bool {
 pub fn master_call(method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "master_unreachable: the Master runs on another worker, and the coordinator is down"
+            "master_unreachable: the Master runs on another worker, and this one has no link to the coordinator"
         )
     })?;
     ask(
@@ -1669,7 +1718,7 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
 pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "worker_unreachable: this agent runs on another worker, and the coordinator is down"
+            "worker_unreachable: this agent runs on another worker, and this one has no link to the coordinator"
         )
     })?;
     ask(
@@ -1845,7 +1894,7 @@ pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {
 pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value> {
     let link = link().ok_or_else(|| {
         anyhow::anyhow!(
-            "{}: this schedule runs on another worker, and the coordinator is down",
+            "{}: this schedule runs on another worker, and this one has no link to the coordinator",
             vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
         )
     })?;
@@ -1896,6 +1945,21 @@ pub fn changed(hooks: &Hooks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_workers_alert_number_is_never_one_of_this_workers_own() {
+        // Alerts set now, and as this century ends.
+        let own = [1_798_189_819_152_000_u64, 4_102_444_800_000_000];
+        for own in own {
+            assert_eq!(own & ELSEWHERE, 0);
+            let there = alert_id("8ce1217ea890d002", own);
+            assert_ne!(there & ELSEWHERE, 0);
+            assert!(there < 1 << 53, "apps read numbers exactly below 2^53");
+            // Another's of one worker, or one of another worker, has another number.
+            assert_ne!(there, alert_id("8ce1217ea890d002", own + 1));
+            assert_ne!(there, alert_id("9810591106d197ad", own));
+        }
+    }
 
     #[test]
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {

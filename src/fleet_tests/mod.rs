@@ -8,20 +8,25 @@
 
 mod app_delete;
 mod cards;
+mod contained;
+mod contained_limits;
 mod coordinator;
 mod credentials;
 mod declared_resume;
+mod delete_elsewhere;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
 mod held_replies;
 mod host_devices;
 mod hosts;
+mod joins;
 mod leases;
 mod links;
 mod master;
 mod model_choice;
 mod notes;
+mod odd_answers;
 mod partial_history;
 mod proxies;
 mod reach;
@@ -541,24 +546,29 @@ impl StandIn {
         }
     }
 
+    /// Its hello, of `build`.
+    pub(crate) fn hello(&self, build: &str) -> LinkHello {
+        LinkHello {
+            worker_id: self.id.clone(),
+            token: self.token.clone(),
+            protocol: LINK_PROTOCOL,
+            version: "0".into(),
+            revision: None,
+            build: build.into(),
+            app_url: None,
+            master_harness: None,
+            master_logins: None,
+            plugins_state: None,
+        }
+    }
+
     /// Links it, answering the coordinator's channels with `answer`.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
         let _entered = self.instance.enter();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
             &mut socket,
-            &Line::Other(Own::Hello(LinkHello {
-                worker_id: self.id.clone(),
-                token: self.token.clone(),
-                protocol: LINK_PROTOCOL,
-                version: "0".into(),
-                revision: None,
-                build: "stand-in".into(),
-                app_url: None,
-                master_harness: None,
-                master_logins: None,
-                plugins_state: None,
-            })),
+            &Line::Other(Own::Hello(self.hello("stand-in"))),
         )
         .unwrap();
         client::tick(&socket, Duration::from_millis(100)).unwrap();
@@ -592,7 +602,10 @@ impl StandIn {
                 Ok(near)
             }
         });
-        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        let events: Arc<Mutex<Vec<vendetta_protocol::Event>>> = Arc::default();
+        let told = events.clone();
+        let on_event = Box::new(move |event| told.lock().unwrap().push(event));
+        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, on_event);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         {
@@ -621,6 +634,7 @@ impl StandIn {
         }
         Linked {
             link,
+            events,
             heard,
             stop,
             calls,
@@ -632,6 +646,8 @@ impl StandIn {
 /// A stand-in's live link.
 pub(crate) struct Linked {
     pub link: Arc<Link>,
+    /// The fleet's events it was told.
+    pub events: Arc<Mutex<Vec<vendetta_protocol::Event>>>,
     instance: Arc<Instance>,
     heard: Arc<(Mutex<Vec<Own>>, Condvar)>,
     stop: Arc<AtomicBool>,

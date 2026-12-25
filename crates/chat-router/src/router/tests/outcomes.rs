@@ -680,6 +680,54 @@ fn cancel_too_late_leaves_the_prompt_as_it_went() {
     );
 }
 
+#[test]
+fn a_cancel_that_did_nothing_says_what_became_of_the_prompt() {
+    let cases = [
+        (
+            json!({"reason": "delivered"}),
+            "It already went to the agent.",
+        ),
+        (json!({"reason": "cancelled"}), "It was already cancelled."),
+        (json!({"reason": "dropped"}), "the agent dropped it"),
+        (
+            json!({"reason": "gone"}),
+            "The agent it waited for has ended.",
+        ),
+        (
+            json!({"reason": "not_cancellable"}),
+            "Vendetta can't take it back",
+        ),
+        (
+            json!({"reason": "unknown"}),
+            "no longer knows what became of it",
+        ),
+        (json!({}), "no longer knows what became of it"),
+    ];
+    for (mut reply, said) in cases {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        harness.lock().holds_behind_questions = true;
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().input_receipt =
+            Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+        harness.lock().prompts =
+            vec![json!({"prompt":"p1","delivery":"waiting","cancellable":true})];
+        update(&mut router, &harness, 42, "waiting prompt", false);
+        router.tick().unwrap();
+        reply["prompt"] = json!("p1");
+        reply["cancelled"] = json!(false);
+        harness.lock().cancel_reply = Some(reply);
+        cancel(&harness, 43, destination, "owner-message-42");
+        router.tick().unwrap();
+        assert!(
+            told(&harness, said),
+            "{said}: {:?}",
+            harness.lock().callbacks
+        );
+        assert!(!told(&harness, "It will not be sent"));
+    }
+}
+
 fn interrupts(harness: &Arc<Mutex<Harness>>) -> usize {
     harness
         .lock()

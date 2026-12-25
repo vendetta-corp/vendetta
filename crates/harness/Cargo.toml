@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-harness"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "The contract between the Vendetta worker and each harness: what it calls, and the socket it calls over"
 license = "AGPL-3.0-only"

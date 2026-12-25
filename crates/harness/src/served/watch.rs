@@ -120,6 +120,7 @@ impl Reader {
             background_since_ms: None,
             policy_wait: false,
             permission_mode: None,
+            choice_ms: None,
             turn: status.turn.clone(),
             unseen: None,
             model_moved: None,

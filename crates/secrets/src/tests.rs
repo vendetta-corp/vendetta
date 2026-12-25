@@ -10,7 +10,7 @@ pub(crate) const VALUE: &str = "fixture-value-0123";
 pub(crate) struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
-    reveal: usize,
+    pub(crate) reveal: usize,
     /// Each save's vault id and title.
     pub(crate) saved: Vec<(String, String)>,
 }
@@ -166,6 +166,9 @@ impl Providers for Fixture {
         if self.slow.load(Ordering::Acquire) {
             // sleep-ok: the stand-in provider is slow by design, so two reads overlap.
             std::thread::sleep(Duration::from_millis(100));
+        }
+        if *self.state.lock().unwrap() == ProviderState::Locked {
+            return Err(error(ErrorCode::Locked, ""));
         }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))

@@ -270,6 +270,10 @@ pub struct TeamUpdate {
     /// The owner's request in a new manager's brief, which names its conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The made host it is from, set by the coordinator: the manager gets the
+    /// text quoted, as that host's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 request!(TeamUpdate = "team_update" => Told);

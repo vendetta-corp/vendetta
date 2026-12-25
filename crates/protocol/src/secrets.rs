@@ -1166,11 +1166,12 @@ pub struct AuditEntry {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// `ok`, or the error's code.
     /// The person whose call used a vault the admin shares, on the admin's
     /// audit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// `ok`, or the error's code; `sent` for an answer on its way to a sandbox, whose
+    /// outcome is an entry of its own.
     pub outcome: String,
 }
 

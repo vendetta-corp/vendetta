@@ -58,7 +58,7 @@ impl Remote {
 }
 
 /// `method`'s arguments with `key` in each of `names`, and what it needs beside.
-fn naming(method: &str, names: &[&str], key: &str) -> Value {
+pub(super) fn naming(method: &str, names: &[&str], key: &str) -> Value {
     let mut args = match method {
         // Checked whole before it is routed.
         "send_image" => json!({"text": "", "images": [{"mime_type": "image/png",

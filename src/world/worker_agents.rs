@@ -27,6 +27,21 @@ impl Worker {
         launcher(&self.instance, &self.dir, owner)
     }
 
+    /// The process of a fixture agent the owner started outside tmux, in `cwd`,
+    /// which names its conversation `session` once the test takes its `starting`
+    /// file away ([`Self::agent_at`]).
+    pub(crate) fn start_unnamed_agent(&self, cwd: &Path, session: &str) -> u32 {
+        let (master, slave) = pty();
+        // Its terminal stays while the test runs.
+        std::mem::forget(master);
+        detached(
+            &self.launcher(false),
+            cwd,
+            &[(AGENT_SESSION, std::ffi::OsStr::new(session))],
+            slave,
+        )
+    }
+
     /// A fixture agent the owner started outside tmux, in `cwd`, with
     /// conversation `session`, once it reported to this worker.
     pub(crate) fn start_agent(&self, cwd: &Path, session: &str) -> Agent {
@@ -215,17 +230,37 @@ impl Worker {
     /// Waits until its notifications saw `agent` running, as the running
     /// turns they keep say: its next state is a change they tell.
     pub(crate) fn seen_running(&self, agent: &Agent) {
-        self.seen_kept(agent, true, "its notifications see the agent run");
+        self.seen_kept(
+            agent,
+            "processes",
+            true,
+            "its notifications see the agent run",
+        );
     }
 
     /// Waits until its notifications saw `agent`'s turn end, as the running
     /// turns they keep, no longer naming it, say.
     pub(crate) fn seen_ended(&self, agent: &Agent) {
-        self.seen_kept(agent, false, "its notifications see the turn end");
+        self.seen_kept(
+            agent,
+            "processes",
+            false,
+            "its notifications see the turn end",
+        );
     }
 
-    /// Waits until the running turns its notifications keep name `agent`, or not.
-    fn seen_kept(&self, agent: &Agent, running: bool, what: &str) {
+    /// Waits until its notifications keep nothing of `agent` still to tell.
+    pub(crate) fn seen_told(&self, agent: &Agent) {
+        self.seen_kept(agent, "untold", false, "its turn's end is told");
+    }
+
+    /// Waits until what its notifications keep says managers wait for `agent`'s event.
+    pub(crate) fn seen_owed(&self, agent: &Agent) {
+        self.seen_kept(agent, "owed", true, "its managers are owed its event");
+    }
+
+    /// Waits until `list` of what its notifications keep names `agent`, or not.
+    fn seen_kept(&self, agent: &Agent, list: &str, running: bool, what: &str) {
         let (dir, process) = self.run(|| {
             (
                 vendetta_base::worker_state::Paths::new().unwrap().dir,
@@ -242,10 +277,10 @@ impl Worker {
             std::fs::read(&path)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|kept| {
-                    kept["processes"]
-                        .as_array()
-                        .map(|kept| kept.iter().any(|key| *key == process.as_str()))
+                .and_then(|kept| match &kept[list] {
+                    Value::Array(keys) => Some(keys.iter().any(|key| *key == process.as_str())),
+                    Value::Object(kept) => Some(kept.contains_key(&process)),
+                    _ => None,
                 })
                 .is_some_and(|listed| listed == running)
         });

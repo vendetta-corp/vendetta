@@ -20,6 +20,7 @@ pub(crate) mod coordinator;
 mod create_photos;
 mod ephemeral;
 mod held_restart;
+mod late_session;
 mod owner_agents;
 mod owner_run;
 mod peer_team_updates;
@@ -35,6 +36,7 @@ pub(crate) mod sandbox;
 mod sandbox_agents;
 mod sandbox_declared_recreate;
 mod sandbox_host_agents;
+mod sandbox_host_calls;
 mod sandbox_link;
 mod sandbox_project_file;
 mod sandbox_reach;
@@ -1157,7 +1159,7 @@ fn answer_call(text: &str, answer: &Path) {
                 .map(str::to_owned)
                 && history
             {
-                let history = client.call("list_history", json!({}))?;
+                let history = client.call("list_history", json!({"conversation_key": key}))?;
                 if let Some(found) = history["entries"]
                     .as_array()
                     .into_iter()

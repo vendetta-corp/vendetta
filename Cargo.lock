@@ -4545,7 +4545,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vendetta"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4597,7 +4597,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-agents"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4630,7 +4630,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4664,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-app-wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4678,7 +4678,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-apps"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4698,7 +4698,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-base"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4725,7 +4725,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-chat-router"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-child"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4762,7 +4762,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-claude-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4781,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-coordinator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4811,7 +4811,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-credentials"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4826,7 +4826,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-dashboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -4841,7 +4841,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-desktop-alerts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4855,7 +4855,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-dictation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4874,7 +4874,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-dictation-hyprland"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4889,7 +4889,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-dictation-plugin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4908,7 +4908,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-diff"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4926,7 +4926,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-discord"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4947,7 +4947,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-forge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4957,7 +4957,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-forges"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4977,7 +4977,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-git-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4993,7 +4993,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-git-proxy-plugin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5012,7 +5012,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-github"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5030,7 +5030,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-handover"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5042,7 +5042,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-harness"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5064,7 +5064,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-harness-agy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5081,7 +5081,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-harness-claude"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5100,7 +5100,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-harness-codex"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5120,7 +5120,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-harness-omp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5140,7 +5140,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-harness-opencode"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -5154,14 +5154,15 @@ dependencies = [
 
 [[package]]
 name = "vendetta-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ureq",
+ "vendetta-instance",
 ]
 
 [[package]]
 name = "vendetta-hud"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5184,7 +5185,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-hud-kitty"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5203,7 +5204,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-hyprland-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "gtk4",
@@ -5218,11 +5219,11 @@ dependencies = [
 
 [[package]]
 name = "vendetta-instance"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "vendetta-kit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "serde",
@@ -5237,7 +5238,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-layers-testing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5252,7 +5253,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-library"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5271,7 +5272,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-link"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5287,14 +5288,14 @@ dependencies = [
 
 [[package]]
 name = "vendetta-list-order"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "vendetta-local-secrets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5311,7 +5312,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5329,7 +5330,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-ntfy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -5345,7 +5346,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-omp-records"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "vendetta-harness",
@@ -5353,7 +5354,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-people"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5388,7 +5389,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-personal-hub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5405,7 +5406,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-pictures"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5420,7 +5421,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-plugin-rt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5434,7 +5435,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-plugin-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5443,7 +5444,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-plugins"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5461,7 +5462,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-projects"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5488,7 +5489,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "icu_normalizer",
@@ -5507,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-protocol-rt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5526,7 +5527,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-proton-pass"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5543,7 +5544,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-provision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5557,14 +5558,14 @@ dependencies = [
 
 [[package]]
 name = "vendetta-provision-docker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vendetta-provision",
 ]
 
 [[package]]
 name = "vendetta-provision-fake"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5575,7 +5576,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-provision-microvm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5588,14 +5589,14 @@ dependencies = [
 
 [[package]]
 name = "vendetta-provision-podman"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vendetta-provision",
 ]
 
 [[package]]
 name = "vendetta-provision-ssh"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5604,7 +5605,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-provision-vm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5618,7 +5619,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-resources"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5634,7 +5635,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-safe-fs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -5642,7 +5643,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-schedule"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5655,7 +5656,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-scheduler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5675,7 +5676,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-scopes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5689,7 +5690,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-secret-exec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -5701,7 +5702,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-secrets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5726,7 +5727,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-shortcuts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -5742,7 +5743,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-socket-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "httparse",
@@ -5759,7 +5760,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-speech"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5777,7 +5778,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-tailscale"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -5790,7 +5791,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-telegram"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5811,7 +5812,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-telegram-bot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "pulldown-cmark",
@@ -5824,7 +5825,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-telegram-group"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5845,7 +5846,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-terminal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5860,7 +5861,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-terminal-kitty"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5877,7 +5878,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-terminal-tmux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5897,7 +5898,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-tmux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -5911,7 +5912,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5937,7 +5938,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-transcription"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5956,7 +5957,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -5995,7 +5996,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-ui-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6013,7 +6014,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-usage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6028,7 +6029,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-vm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -6042,7 +6043,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-voice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -6060,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-voice-brain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -6074,7 +6075,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-voice-elevenlabs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6095,7 +6096,7 @@ dependencies = [
 
 [[package]]
 name = "vendetta-webhooks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",

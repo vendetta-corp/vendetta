@@ -261,9 +261,7 @@ pub(super) fn try_handle(
             if method == "host_calls" {
                 let _: vendetta_protocol::rpc::ui::HostCalls = serde_json::from_value(params)?;
                 return Ok(serde_json::to_value(
-                    vendetta_protocol::rpc::ui::HostCallList {
-                        calls: vendetta_people::people::sandboxes::host_calls::untaken(),
-                    },
+                    vendetta_people::people::sandboxes::host_calls::held(),
                 )?);
             }
             if method == "host_take" {

@@ -287,6 +287,7 @@ pub(super) type Said = Option<(
     String,
     String,
     i64,
+    Option<i64>,
 )>;
 pub(super) type Stamp = (u64, u64, i64, i64);
 /// The records as last read, by path.
@@ -345,6 +346,7 @@ pub(super) fn statuses_read(
                     record.session_id,
                     record.detail,
                     record.updated_ms,
+                    record.choice_ms,
                 )
             });
         read.insert(file, (stamp, said));
@@ -356,7 +358,7 @@ pub(super) fn statuses_read(
         .iter()
         .filter_map(|(file, (_, said))| {
             let said = said.as_ref()?;
-            Some((file, &said.0, said.1, &said.2, &said.3, said.4))
+            Some((file, &said.0, said.1, &said.2, &said.3, said.4, said.5))
         })
         .collect();
     fingerprint(&entries)

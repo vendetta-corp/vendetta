@@ -343,6 +343,11 @@ pub fn open_with(
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
             "list_history" => {
+                if let Some(refused) = harness.history_refused_once_stopped
+                    && !harness.lifecycle.is_empty()
+                {
+                    anyhow::bail!(refused);
+                }
                 if let Some(left) = &mut harness.history_answers {
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
@@ -406,9 +411,8 @@ pub fn open_with(
             // Another worker's conversation, deleted there.
             "delete_agent" => {
                 assert_eq!(args["exited"], true, "one that runs again is left running");
-                if let Some(why) = harness.refuse_delete_agent {
-                    return Ok(json!({"agent": args["agent"], "deleted": false,
-                        "rejected": true, "reason": why}));
+                if let Some(reply) = harness.delete_agent_reply.clone() {
+                    return reply.map_err(anyhow::Error::msg);
                 }
                 harness.lifecycle.push("conversation deleted");
                 harness

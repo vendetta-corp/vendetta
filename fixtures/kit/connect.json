@@ -116,7 +116,7 @@
         {"at": 12000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
         {"at": 12000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
         {"at": 12000, "do": "unreachable", "worker": null, "expect": false},
-        {"at": 12000, "do": "note", "name": "lab", "expect": "lab can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."}
+        {"at": 12000, "do": "note", "name": "lab", "expect": "lab can't be reached: desk isn't linked to the coordinator. What shows is the last lab sent; send again once desk is linked."}
       ]
     },
     {
@@ -165,7 +165,7 @@
         ]},
         {"at": 70000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
         {"at": 70000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
-        {"at": 70000, "do": "note", "name": "lab", "expect": "lab can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."}
+        {"at": 70000, "do": "note", "name": "lab", "expect": "lab can't be reached: desk isn't linked to the coordinator. What shows is the last lab sent; send again once desk is linked."}
       ]
     },
     {

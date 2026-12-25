@@ -37,6 +37,13 @@ fn a_call_ended_in_the_sandbox_ends_here() {
     assert!(!ended(&again));
     serving.end(7);
     assert!(!ended(&again) && !ended(&two));
+    // Gone with the sandbox's worker, a save is still done; its caller gone, it is not.
+    two.finishes();
+    serving.lost(1);
+    serving.lost(2);
+    assert!(ended(&again) && !ended(&two));
+    serving.end(2);
+    assert!(ended(&two));
 }
 
 /// Every field of what changed wakes the refresh, notes too.

@@ -78,7 +78,7 @@ fn load_paths(
     let mut observed = Vec::new();
     let mut native: HashMap<(u32, String), (HookRecord, bool)> = HashMap::new();
     for (path, native_folder) in paths {
-        let Some(hook) = parsed(&path) else {
+        let Some(hook) = shown_record(&path) else {
             continue;
         };
         // Only absence proves death: permissions and transient read failures
@@ -123,6 +123,7 @@ fn load_paths(
         }
         hooks.entry(hook.pid).or_default().push(hook);
     }
+    super::servers::listed();
     for ((pid, _), (mut hook, fresh)) in native {
         let records = hooks.entry(pid).or_default();
         if !fresh {
@@ -176,12 +177,57 @@ pub(super) fn of_conversation(session_id: &str) -> Vec<HookRecord> {
     vendetta_base::listing::list(&directory(), named)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(path, _)| parsed(&path))
+        .filter_map(|(path, _)| shown_record(&path))
         .filter(|hook| {
             !hook.shared
                 && hook.session_id == session_id
                 && vendetta_protocol_rt::process::process_start(hook.pid) == hook.process_start
         })
+        .collect()
+}
+
+/// The record at `path` as shown: background work keeps a finished turn
+/// working, whichever harness reports it, but for a shell that serves.
+fn shown_record(path: &std::path::Path) -> Option<HookRecord> {
+    let mut record = parsed(path)?;
+    super::servers::judge(&mut record);
+    Some(record.background_shown())
+}
+
+/// The sessions the process's own status records are of, a native one's
+/// first among them.
+pub(super) fn sessions_of(
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let own = pid.to_string();
+    let named = |path: &std::path::Path| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+            && path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.split('-').next() == Some(own.as_str()))
+    };
+    directories()
+        .iter()
+        .flat_map(|directory| vendetta_base::listing::list(directory, named).unwrap_or_default())
+        .filter_map(|(path, _)| parsed(&path))
+        .filter(|hook| {
+            !hook.shared
+                && hook.provider == provider
+                && hook.pid == pid
+                && hook.process_start == process_start
+                && !hook.session_id.is_empty()
+        })
+        .map(|hook| hook.session_id)
+        .chain(vendetta_harness::native::sessions_of(
+            &vendetta_protocol_rt::records_directory(),
+            provider,
+            pid,
+            process_start,
+        ))
         .collect()
 }
 
@@ -208,9 +254,7 @@ fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     }
     let record = fs::read(path)
         .ok()
-        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok())
-        // Background work keeps a finished turn working, whichever harness reports it.
-        .map(HookRecord::background_shown);
+        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok());
     // Bounded: a path no longer listed goes once the cache outgrows the folder.
     if cache.len() > 4096 {
         cache.retain(|path, _| path.exists());

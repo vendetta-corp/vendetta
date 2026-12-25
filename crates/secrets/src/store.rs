@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::secrets::{
-    AUDIT_KEPT, AuditEntry, ConfigReference, Grant, Policy, ProviderClaim, Subject,
+    AUDIT_KEPT, AuditEntry, ConfigReference, Grant, Policy, ProviderClaim, Scope, Subject,
 };
 
 const GRANTS: &str = "grants.json";
@@ -49,6 +49,9 @@ struct GrantsFile {
 pub(crate) struct Store {
     dir: PathBuf,
     pub grants: Vec<Grant>,
+    /// The once grants a read has claimed: covering nothing else, and not on disk, but
+    /// still here to be revoked, or given back when nobody gets the values.
+    claimed: Vec<String>,
     pub app: Policy,
     pub confirmed: Confirmed,
     /// The next audit entry's `seq`.
@@ -73,6 +76,7 @@ impl Store {
         Ok(Self {
             dir: dir.to_owned(),
             grants,
+            claimed: Vec::new(),
             app,
             confirmed,
             next_seq: entries.last().map_or(1, |entry| entry.seq + 1),
@@ -84,9 +88,43 @@ impl Store {
         write(
             &self.dir.join(GRANTS),
             &GrantsFile {
-                grants: self.grants.clone(),
+                grants: self.free_for(None).cloned().collect(),
             },
         )
+    }
+
+    /// The grants a read may use: not one another read claimed, `own` its own claim.
+    pub(crate) fn free_for(&self, own: Option<&str>) -> impl Iterator<Item = &Grant> {
+        self.grants.iter().filter(move |grant| {
+            own == Some(grant.id.as_str()) || !self.claimed.contains(&grant.id)
+        })
+    }
+
+    /// Claims grant `id` for one read, if it is a once grant: whether it is.
+    pub(crate) fn claim(&mut self, id: &str) -> Result<bool> {
+        let once = |grant: &Grant| grant.id == id && grant.scope == Scope::Once;
+        if !self.grants.iter().any(once) {
+            return Ok(false);
+        }
+        self.claimed.push(id.to_owned());
+        self.save_grants()?;
+        Ok(true)
+    }
+
+    /// Whether grant `id`, claimed for a read, was neither revoked nor ended since.
+    pub(crate) fn still_claimed(&self, id: &str, now_ms: u64) -> bool {
+        self.grants
+            .iter()
+            .any(|grant| grant.id == id && grant.expires_ms.is_none_or(|end| end > now_ms))
+    }
+
+    /// The read that claimed `id` ended: the grant is `used`, or as it was before.
+    pub(crate) fn unclaim(&mut self, id: &str, used: bool) -> Result<()> {
+        self.claimed.retain(|claimed| claimed != id);
+        if used {
+            self.grants.retain(|grant| grant.id != id);
+        }
+        self.save_grants()
     }
 
     pub(crate) fn save_app(&self) -> Result<()> {

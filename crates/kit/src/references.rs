@@ -93,7 +93,8 @@ pub fn clean(refs: Vec<wire::Ref>) -> Option<Vec<wire::Ref>> {
 /// message's refs give, newest first. Of a session's copies the live one
 /// opens, then the one in the fewest places around it, then the first, as the
 /// server chooses (`vendetta_app_wire::conversation::opened`); the copy in the
-/// place the link was written in is the server's to say, in `linked`.
+/// place the link was written in is the server's to say, in `linked`. A chat
+/// with no `conversation` is one links don't name, or not yet: the server says.
 pub fn topic_of(state: &State, hash: &str, linked: &[wire::Ref]) -> Option<String> {
     let hash = hash.to_ascii_lowercase();
     let held = |name: fn(&Topic) -> Option<&String>| {
@@ -116,7 +117,7 @@ pub fn topic_of(state: &State, hash: &str, linked: &[wire::Ref]) -> Option<Strin
             })
             .and_then(|r| r.topic.clone())
     };
-    if let Some(topic) = held(|t| t.fleet_key.as_ref())
+    if let Some(topic) = held(|t| t.conversation.as_ref().and(t.fleet_key.as_ref()))
         .or_else(|| named(linked))
         .or_else(|| held(|t| t.conversation.as_ref()))
     {
@@ -339,5 +340,20 @@ mod tests {
         }];
         assert_eq!(topic_of(&state, &boxed, &linked).as_deref(), Some("t2"));
         assert_eq!(open(&"c".repeat(32)), None);
+    }
+
+    /// A chat links don't name, as one whose process key named another
+    /// conversation first, is opened by none.
+    #[test]
+    fn a_chat_without_a_conversation_is_opened_by_no_link() {
+        let state = state(&[
+            json!({"type": "snapshot", "epoch": "e", "seq": 1, "device": "d1",
+            "features": {}, "groups": [], "root_read": "0", "queues": [], "older": [],
+            "topics": [{"id": "t1", "title": "t1", "state": "idle", "group": "g", "master": false,
+                "manager": false, "read": "0", "created_ms": 1, "muted": false, "kept": false,
+                "ephemeral": false, "reload_pending": false, "fleet_key": HASH}],
+            "messages": []}),
+        ]);
+        assert_eq!(topic_of(&state, HASH, &[]), None);
     }
 }

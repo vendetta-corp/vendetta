@@ -694,6 +694,12 @@ pub fn project_title(agent: &crate::router::Agent) -> &str {
 pub struct Chat {
     pub destination: Destination,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     /// The worker's muted flag for its agent: messages into the chat notify
     /// no one, but for the agent's alerts.
     pub muted: bool,
