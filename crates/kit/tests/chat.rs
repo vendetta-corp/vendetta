@@ -395,11 +395,37 @@ fn a_send_may_run_twice_only_where_nothing_confirmed_it_and_another_server_serve
     };
     assert_eq!(again(&mut chat), "Not confirmed");
     assert!(twice(&chat, None) && !twice(&chat, Some("desk")));
+    // Sent again on the paired server, which refuses it: desk's may still have run.
+    let refused = json!({"type": "send_failed", "client_id": "c1", "message": "Unknown topic"});
+    chat.went_to("c1", None);
+    assert!(twice(&chat, None) && twice(&chat, Some("desk")));
+    chat.apply(&refused);
+    assert!(twice(&chat, None) && !twice(&chat, Some("desk")));
+    assert_eq!(again(&mut chat), "Not confirmed");
     // A server's refusal ran nothing; one sent again after it never went anywhere.
-    chat.apply(&json!({"type": "send_failed", "client_id": "c1", "message": "Unknown topic"}));
+    chat.apply(&refused);
     assert!(!twice(&chat, None));
     assert_eq!(again(&mut chat), "Offline. Not sent.");
     assert!(!twice(&chat, None));
+}
+
+/// A send waits for its link, reads as not confirmed as the app reconnects, and
+/// is only then written: its server is noted all the same.
+#[test]
+fn a_send_written_after_it_reads_not_confirmed_keeps_where_it_went() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("a", 100..101, false));
+    chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
+    chat.fail_unconfirmed_except(&[]);
+    chat.went_to("c1", Some("desk"));
+    let sent = |chat: &Chat| chat.find_local("c1").unwrap().clone();
+    assert!(sent(&chat).may_run_twice(None) && !sent(&chat).may_run_twice(Some("desk")));
+    chat.fail_local("c1", "Offline. Not sent.");
+    assert_eq!(sent(&chat).error.as_deref(), Some("Not confirmed"));
+    // One a server answered went nowhere it could run twice.
+    chat.apply(&json!({"type": "sent", "client_id": "c1", "id": "7"}));
+    chat.went_to("c1", Some("desk"));
+    assert!(sent(&chat).went_to.is_empty());
 }
 
 #[test]

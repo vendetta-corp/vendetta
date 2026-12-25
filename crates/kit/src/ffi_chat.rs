@@ -1516,7 +1516,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         client_id: m.client_id,
         edited: m.edited,
         error: m.error,
-        went_to: None,
+        went_to: Vec::new(),
         reason: m.reason,
         history: m.history,
         transcript: m.transcript,

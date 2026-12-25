@@ -1017,6 +1017,43 @@ describe("the owner's sends", () => {
     expect(store.mayRunTwice(mine(store, clientId))).toBe(false);
   });
 
+  it("keep the server they went to when they waited for the link and read Not confirmed by then", async () => {
+    const { store } = sending("written");
+    let written = (_: string) => {};
+    Object.assign(store, { session: { send: () => true, sendChecked: () => new Promise<string>((resolve) => (written = resolve)) } });
+    const clientId = store.send("Hi", "t1")!;
+    link(store, "connecting");
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    // The link comes up on desk, takes it there, and drops before desk answers.
+    store.direct = desk;
+    link(store, "online");
+    written("written");
+    await settled();
+    link(store, "connecting");
+    store.direct = null;
+    link(store, "online");
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+    // Sent again while offline, desk's may still have run.
+    Object.assign(store, { session: { send: () => false, sendChecked: async () => "notSent" } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+  });
+
+  it("may still run twice once another server refused them", async () => {
+    const { store } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    store.direct = desk;
+    Object.assign(store, { session: { send: () => true, sendChecked: async () => "written" } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    receive(store, { type: "send_failed", client_id: clientId, message: "Unknown chat" });
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Unknown chat" });
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+  });
+
   it("stay not confirmed when sent again while offline, as the first may have run", async () => {
     const { store } = sending("unconfirmed");
     const clientId = store.send("Hi", "t1")!;

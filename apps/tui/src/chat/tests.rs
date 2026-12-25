@@ -1916,7 +1916,7 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     let mut elsewhere = failed.clone();
     elsewhere.error = Some(vendetta_kit::chat::UNCONFIRMED.into());
     assert_eq!(labels(&elsewhere, false), ["Send again", "Discard"]);
-    elsewhere.went_to = Some("w1".into());
+    elsewhere.went_to = vec!["w1".into()];
     assert_eq!(
         labels(&elsewhere, false),
         [

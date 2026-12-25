@@ -4074,6 +4074,29 @@ extension AppModelTests {
         XCTAssertEqual(model.sendAgainNote(message), AppModel.words.againTwice)
     }
 
+    /// A message that waits for a link reads as not confirmed once the app moves to desk, and is only
+    /// then written there. Back on the coordinator, which never had it, it may run twice.
+    func testASendThatWaitedForItsLinkKeepsTheServerItWentTo() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.setDown(true)
+        let offline = await wait { !model.isOnline }
+        XCTAssertTrue(offline)
+        // Twice: written before the move is seen, it goes once more to desk.
+        MockSocket.cutSends = [.unheard, .unheard]
+        model.send(text: "waited for a link", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "waited for a link" }?.clientId)
+        let went = await wait { !self.sends(client).isEmpty && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(went, "written to desk, which never answers")
+        MockSocket.cutSends = []
+        MockFleet.setDown(false)
+        let back = await wait { model.direct == nil && model.isOnline }
+        XCTAssertTrue(back)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+    }
+
     /// The same, back on a coordinator that names no chat's `fleet_key` yet: its snapshot sets the
     /// chat's messages aside before the send fails, and it still comes back as not confirmed.
     func testASendSetAsideWithItsChatComesBackNotConfirmed() async throws {

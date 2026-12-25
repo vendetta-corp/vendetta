@@ -282,14 +282,20 @@ impl Chat {
     }
 
     /// Notes the server a send is written to (`server`: the worker serving
-    /// directly, none for the paired one), the only one that knows its ID.
+    /// directly, none for the paired one), the only one that knows its ID. One
+    /// that waited for its link may read as not confirmed by then.
     pub fn went_to(&mut self, client_id: &str, server: Option<&str>) {
         let server = server.unwrap_or(PAIRED);
         let noted = |m: &Message| {
-            m.delivery != Some(Delivery::Sending) || m.went_to.as_deref() == Some(server)
+            let on_its_way = m.delivery == Some(Delivery::Sending)
+                || m.delivery == Some(Delivery::Failed) && m.error.as_deref() == Some(UNCONFIRMED);
+            !on_its_way || m.went_to.last().is_some_and(|last| last == server)
         };
         if !self.find_local(client_id).is_some_and(noted) {
-            self.update_local(client_id, |m| m.went_to = Some(server.to_owned()));
+            self.update_local(client_id, |m| {
+                m.went_to.retain(|to| to != server);
+                m.went_to.push(server.to_owned());
+            });
         }
     }
 
@@ -298,7 +304,11 @@ impl Chat {
     /// confirmed.
     pub fn fail_local(&mut self, client_id: &str, why: &str) {
         self.update_local(client_id, |m| {
-            let why = m.went_to.as_ref().map_or(why, |_| UNCONFIRMED);
+            let why = if m.went_to.is_empty() {
+                why
+            } else {
+                UNCONFIRMED
+            };
             m.delivery = Some(Delivery::Failed);
             m.error = Some(why.to_owned());
             m.refusal = None;
@@ -308,7 +318,9 @@ impl Chat {
     /// Keeps where these unanswered sends went, as they leave the chat to go again.
     fn keep_unanswered(&mut self, gone: impl Fn(&Message) -> bool) {
         let gone = self.state.messages.values().flatten().filter(|m| gone(m));
-        let went = gone.filter_map(|m| Some((m.client_id.clone()?, m.went_to.clone()?)));
+        let went = gone
+            .filter(|m| !m.went_to.is_empty())
+            .filter_map(|m| Some((m.client_id.clone()?, m.went_to.clone())));
         self.unanswered.extend(went);
     }
 
@@ -473,7 +485,7 @@ impl Chat {
             return false;
         };
         message.delivery = Some(Delivery::Sending);
-        message.went_to = self.unanswered.remove(client_id);
+        message.went_to = self.unanswered.remove(client_id).unwrap_or_default();
         self.upsert_all(vec![message]);
         true
     }
@@ -713,7 +725,7 @@ fn taken(message: &mut Message, id: &str) {
     if message.id.starts_with("local-") {
         message.id = id.to_owned();
     }
-    message.went_to = None;
+    message.went_to.clear();
     if message.delivery == Some(Delivery::Failed) {
         message.delivery = Some(Delivery::Queued);
         message.error = None;

@@ -75,6 +75,28 @@ test("Send again says a send may run twice once another server serves, from its 
   await waitFor(async () => expect((await heard()).length).toBe(before + 1));
 }, 30_000);
 
+test("one a second server refused still asks before it goes again, as the first may have run it", async () => {
+  const { user, store } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&times=2");
+  await send(user, "Deploy it once");
+  const mark = () => mine("Deploy it once")[0].querySelector<HTMLElement>(".failed-mark")!;
+  await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  // Up again, which says who serves: from here the test does.
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).open).toBe(1));
+  await online();
+  store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
+  await mock("/fail?request=send&message=Unknown%20chat");
+  const again = async () => {
+    await user.click(mark());
+    const dialog = await screen.findByRole("dialog", { name: "Send this again?" });
+    expect(dialog).toHaveTextContent(/Check the chat first: sent again, it may run twice/);
+    return within(dialog);
+  };
+  await user.click((await again()).getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(mark()).toHaveTextContent("Unknown chat"));
+  await again();
+}, 30_000);
+
 test("what was on its way when the owner unpaired never goes to the next server paired", async () => {
   const { user, store } = await openApp("#/topic/t4", { delays: { "agents.stop": 60_000 } });
   const stopped = store.stopAgent("t4");

@@ -418,10 +418,10 @@ pub struct Message {
     #[serde(default)]
     pub cancellable: bool,
     pub error: Option<String>,
-    /// The server the owner's send was last written to, until it answers:
-    /// the worker that served directly, or `chat::PAIRED`; none when it never went.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub went_to: Option<String>,
+    /// The servers the owner's send was written to that have not answered it,
+    /// the last one last: a worker that served directly, or `chat::PAIRED`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub went_to: Vec<String>,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -611,7 +611,7 @@ impl Message {
             cancellable: message.cancellable && message.receipt == Some(wire::Receipt::Waiting),
             receipt: message.receipt,
             error: None,
-            went_to: None,
+            went_to: Vec::new(),
             reason,
             refusal: None,
             history: message.history,
@@ -1007,13 +1007,16 @@ impl Message {
             && self.refusal.is_none()
     }
 
-    /// Whether Send again may run it twice: nothing confirmed it, and
-    /// `server` (the worker serving directly now, none for the paired one) is
-    /// not the one it went to, which alone runs a send's ID once.
+    /// Whether Send again may run it twice: another server than `server` (the
+    /// worker serving directly now, none for the paired one) has it and never
+    /// confirmed it. Only a server it went to runs its ID once.
     pub fn may_run_twice(&self, server: Option<&str>) -> bool {
-        self.delivery == Some(Delivery::Failed)
-            && self.error.as_deref() == Some(UNCONFIRMED)
-            && self.went_to.as_deref().unwrap_or(PAIRED) != server.unwrap_or(PAIRED)
+        let server = server.unwrap_or(PAIRED);
+        let elsewhere = match self.went_to.as_slice() {
+            [] => self.error.as_deref() == Some(UNCONFIRMED) && server != PAIRED,
+            went => went.iter().any(|to| to != server),
+        };
+        self.delivery == Some(Delivery::Failed) && elsewhere
     }
 
     /// What sending a dropped prompt again sends: its text, or a voice note's

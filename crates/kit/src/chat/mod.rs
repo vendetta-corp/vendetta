@@ -30,7 +30,7 @@ pub struct Chat {
     pub(super) changes: Changes,
     /// Where each send taken out unconfirmed went, by client ID: one going
     /// again under its ID may still have run there.
-    pub(super) unanswered: HashMap<String, String>,
+    pub(super) unanswered: HashMap<String, Vec<String>>,
 }
 
 impl Chat {
@@ -161,8 +161,8 @@ impl Chat {
                     m.delivery = Some(Delivery::Failed);
                     m.error = Some(message.clone());
                     m.refusal = refusal;
-                    // Its server ran nothing.
-                    m.went_to = None;
+                    // The server it went to last ran nothing.
+                    m.went_to.pop();
                 });
                 let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
                 vec![Effect::SendFailed {

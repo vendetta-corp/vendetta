@@ -205,18 +205,19 @@ function RejectedMark({ message }: { message: Message }) {
   );
 }
 
-/** A send that failed: one Vendetta may already have asks before it goes again. */
+/** A send that failed: one Vendetta may already have, here or on another server, asks before it goes again. */
 function FailedMark({ message }: { message: Message }) {
-  const unconfirmed = message.error === UNCONFIRMED;
+  const twice = useApp((s) => s.mayRunTwice(message));
+  const asks = twice || message.error === UNCONFIRMED;
   const [asking, setAsking] = useState(false);
   return (
     <>
       <button
         type="button"
         className="failed-mark"
-        onClick={() => (unconfirmed ? setAsking(true) : store.resend(message))}
-        title={unconfirmed ? "Asks to send it again or discard it" : "Send again"}
-        aria-haspopup={unconfirmed ? "dialog" : undefined}
+        onClick={() => (asks ? setAsking(true) : store.resend(message))}
+        title={asks ? "Asks to send it again or discard it" : "Send again"}
+        aria-haspopup={asks ? "dialog" : undefined}
       >
         <AlertCircle size={13} aria-hidden />
         {message.error ?? "Not sent"}

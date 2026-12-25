@@ -275,15 +275,16 @@ struct DeliveryMark: View {
                 .foregroundStyle(Quiet.alarmInk)
                 .accessibilityIdentifier("delivery-refused")
         case .failed:
-            let unconfirmed = message.error == ChatState.unconfirmed
+            // One Vendetta may already have, here or on another server.
+            let asks = message.error == ChatState.unconfirmed || model.mayRunTwice(message)
             Button {
-                if unconfirmed { asking = model.sendAgainNote(message) } else { model.resend(message) }
+                if asks { asking = model.sendAgainNote(message) } else { model.resend(message) }
             } label: {
                 Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle")
                     .foregroundStyle(Quiet.alarmInk)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(unconfirmed ? "Asks to send it again or discard it" : "Sends it again")
+            .accessibilityHint(asks ? "Asks to send it again or discard it" : "Sends it again")
             .accessibilityIdentifier("delivery-failed")
             .confirmationDialog(
                 "Send this again?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
