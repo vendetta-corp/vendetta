@@ -103,14 +103,16 @@ make compost
 
 # An omp stand-in: answers each message in its transcript at once ("Answered:
 # TEXT", or MARKDOWN when the text asks for markdown), and writes a reply of its
-# own when the test leaves one in `say-PID`.
+# own when the test leaves one in `say-PID`. `--resume SESSION` goes on with that one.
 FAKE = '''#!{python}
 import ctypes, datetime, json, os, pathlib, sys, threading, time, tty
 ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 temp = pathlib.Path({temp!r})
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
-session = "fake-" + str(pid)
+# Resumed, as `omp --resume SESSION` is, it goes on with that conversation.
+resumed = "--resume" in sys.argv
+session = sys.argv[sys.argv.index("--resume") + 1] if resumed else "fake-" + str(pid)
 # Raw before it says it is ready: going raw drops whatever was typed before it.
 tty.setraw(0)
 hook_path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
@@ -122,7 +124,7 @@ folder = pathlib.Path({sessions!r}) / "sessions" / "fake"
 folder.mkdir(parents=True, exist_ok=True)
 transcript = folder / ("2026-01-01T00-00-00_" + session + ".jsonl")
 lock = threading.Lock()
-turns = [0]
+turns = [len(transcript.read_text().splitlines()) if transcript.exists() else 0]
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 def append(record):

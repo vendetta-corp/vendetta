@@ -249,7 +249,7 @@ run = "python3 tests/tmux_chats_fleet.py"
 tier = "nightly"
 paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/naming.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
-note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser paired with A itself sends to B's agent through A, once, and with the coordinator down says why it can't. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
+note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser paired with A itself sends to B's agent through A, once; its open chat turns read-only as B's link is cut and takes a message once B is back; with the coordinator down it says why it can't. A device paired with A renames, restarts, stops, and deletes B's agents. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
 
 [[test]]
 run = "python3 tests/tmux_input.py"
