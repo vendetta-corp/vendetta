@@ -284,7 +284,7 @@ pub(super) fn private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A reply's checksum with the ids of the files it links.
+/// Past any checksum of a reply: one not known only gives the reply up, and keeps its chat.
 const MAX_FINGERPRINT: usize = 8192;
 pub(super) fn bounded(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
@@ -741,6 +741,7 @@ impl State {
                         && progress.chunks <= progress.total_chunks
                         && progress.total_chunks <= 65536
                         && bounded(&progress.fingerprint, MAX_FINGERPRINT)
+                        && progress.listed <= progress.chunks
                         && progress.footer.len() <= MAX_FINGERPRINT,
                     "Invalid reply chunk progress"
                 );

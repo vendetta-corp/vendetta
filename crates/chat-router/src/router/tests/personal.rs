@@ -1,6 +1,7 @@
 //! The Personal Hub's tasks in the Master's chat: projections, pagination, reminders, and their receipts.
 
 use super::*;
+use crate::router::running::UNSENT_REST;
 
 #[test]
 fn personal_projection_is_complete_sorted_and_never_an_empty_error() {
@@ -501,7 +502,7 @@ fn told(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
             } else if text.contains("unavailable") {
                 Some("no tasks".to_owned())
             } else {
-                ["first", "second", "changed", "NEXT REPLY"]
+                ["first", "second", "changed", "NEXT REPLY", UNSENT_REST]
                     .contains(&text.as_str())
                     .then_some(text)
             }
@@ -632,33 +633,96 @@ fn a_reply_cut_within_a_task_list_that_changed_leaves_out_its_rest() {
     reply_cut_within_its_list(true);
 }
 
-#[test]
-fn a_reply_that_changed_since_a_stop_cut_it_is_given_up_unless_nothing_was_sent() {
-    for (sent, then) in [
-        (0, &["first", "changed", "tasks", "NEXT REPLY", "tasks"][..]),
-        (1, &["first", "NEXT REPLY", "tasks"][..]),
-    ] {
-        let (directory, harness, mut router) = master_replies();
-        {
-            let mut h = harness.lock();
-            let attempt = h.send_attempts + 1 + sent;
-            h.refuse_send_at = Some((attempt, Some(Duration::ZERO)));
-        }
-        router.tick().unwrap();
-        harness.lock().batches.insert(
-            Some("baseline".into()),
-            batch(
-                "finished",
-                &[("reply", "first|changed"), ("later", "NEXT REPLY")],
-                false,
-            ),
-        );
-        let mut resumed = next_run(&directory, &harness, router);
-        for _ in 0..3 {
-            resumed.tick().unwrap();
-        }
-        assert_eq!(told(&harness), then);
+/// A reply cut after `sent` parts, `parts` as the next run finds it: what the chat gets in all.
+fn reply_found_changed(sent: usize, parts: &str) -> Vec<String> {
+    let (directory, harness, mut router) = master_replies();
+    {
+        let mut h = harness.lock();
+        let attempt = h.send_attempts + 1 + sent;
+        h.refuse_send_at = Some((attempt, Some(Duration::ZERO)));
     }
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("reply", parts), ("later", "NEXT REPLY")],
+            false,
+        ),
+    );
+    let mut resumed = next_run(&directory, &harness, router);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    told(&harness)
+}
+
+#[test]
+fn a_cut_reply_goes_on_as_it_is_now_if_what_was_sent_is_unchanged() {
+    let whole = ["first", "changed", "tasks", "NEXT REPLY", "tasks"];
+    assert_eq!(reply_found_changed(0, "first|changed"), whole);
+    assert_eq!(reply_found_changed(1, "first|changed"), whole);
+}
+
+#[test]
+fn a_cut_reply_whose_sent_part_changed_is_given_up_and_the_chat_told() {
+    assert_eq!(
+        reply_found_changed(1, "changed|second"),
+        ["first", UNSENT_REST, "NEXT REPLY", "tasks"]
+    );
+}
+
+#[test]
+fn a_cut_reply_saved_without_what_was_sent_is_given_up_and_the_chat_told() {
+    let (directory, harness, mut router) = master_replies();
+    {
+        let mut h = harness.lock();
+        h.refuse_send_at = Some((h.send_attempts + 2, Some(Duration::ZERO)));
+    }
+    router.tick().unwrap();
+    // A checksum of the whole reply with its linked files' ids, as an earlier version saved.
+    router.state.topics[0].progress[0].fingerprint =
+        format!("{}+{}", "a".repeat(16), "b".repeat(64));
+    router.persist().unwrap();
+    let mut resumed = next_run(&directory, &harness, router);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    assert_eq!(
+        told(&harness),
+        ["first", UNSENT_REST, "NEXT REPLY", "tasks"]
+    );
+}
+
+#[test]
+fn a_stop_before_the_line_that_a_reply_was_given_up_leaves_it_to_the_next_run() {
+    let (directory, harness, mut router) = master_replies();
+    let refuse = |after: usize| {
+        let mut h = harness.lock();
+        h.refuse_send_at = Some((h.send_attempts + 1 + after, Some(Duration::ZERO)));
+    };
+    refuse(1);
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("reply", "changed|second"), ("later", "NEXT REPLY")],
+            false,
+        ),
+    );
+    let mut router = next_run(&directory, &harness, router);
+    refuse(0);
+    router.tick().unwrap();
+    assert_eq!(told(&harness), ["first"]);
+    let mut resumed = next_run(&directory, &harness, router);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    assert_eq!(
+        told(&harness),
+        ["first", UNSENT_REST, "NEXT REPLY", "tasks"]
+    );
 }
 
 #[test]
