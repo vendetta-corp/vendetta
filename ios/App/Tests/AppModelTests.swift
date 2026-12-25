@@ -4134,16 +4134,20 @@ extension AppModelTests {
     /// Marks sent from a page as its server went may have arrived: the page hears that, and keeps
     /// its drafts without offering them as refused.
     func testPageMarksAnotherServerNeverHadAreUnknownToTheirPage() async throws {
-        defer { MockSocket.cutSends = [] }
+        defer { MockSocket.diffThreads = [:] }
         let model = await fleetModel()
-        MockSocket.cutSends = [.taken]
-        let client = model.postPageMarks([], shown: [], text: "Fix these", topic: "t-thinking")
-        let went = await wait { self.sends(client).count == 1 }
+        // The coordinator takes them, and its answer goes nowhere: this connection says no more.
+        MockSocket.generation += 1
+        let mark = WirePageMark(
+            number: 1, plugin: "diff", page: "change-\(MockSocket.diffChange)", node: "f:0", line: nil, end_line: nil, note: "Cap it at 30 s")
+        let client = model.postPageMarks([mark], shown: [], text: "Fix these", topic: "t-thinking")
+        let taken = { MockSocket.pageMarkSends.filter { $0["client_id"].string == client }.count }
+        let went = await wait { taken() == 1 }
         XCTAssertTrue(went)
         MockFleet.setDown(true)
         let outcome = await model.outcome(of: client)
         XCTAssertEqual(outcome, .uncertain(AppModel.sendDropped))
-        XCTAssertEqual(sends(client).count, 1, "never sent to desk")
+        XCTAssertEqual(taken(), 1, "never sent to desk")
     }
 
     /// What was on its way as the owner unpaired never goes to the next server paired.
