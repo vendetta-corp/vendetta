@@ -45,8 +45,12 @@ impl Remote {
                 "list_projects" => json!({"projects": []}),
                 _ => {
                     let agents = params["agents"].clone();
+                    let mut answer = json!({"id": "theirs", "agents": agents});
+                    if method == "adopt_declared" {
+                        answer["conversation_key"] = params["agent"].clone();
+                    }
                     heard.lock().unwrap().push((method.to_owned(), params));
-                    json!({"id": "theirs", "agents": agents})
+                    answer
                 }
             })
         })
@@ -308,7 +312,11 @@ fn every_call_that_names_a_worker_runs_on_it() {
             before,
             "{method} was asked for an agent"
         );
-        a.owner(method, args);
+        let answer = a.owner(method, args);
+        // The agent it bound is named as this worker lists it.
+        if method == "adopt_declared" {
+            assert_eq!(answer["conversation_key"], wrapped.as_str(), "{answer}");
+        }
         // Once, and as its own: no worker is named to it.
         assert_eq!(remote.heard.lock().unwrap().len(), before + 1, "{method}");
         assert_eq!(remote.last().unwrap(), (method.to_owned(), told));

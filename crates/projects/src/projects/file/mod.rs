@@ -207,9 +207,14 @@ pub(super) fn files() -> Vec<FileStatus> {
     STATUS.lock().unwrap().clone()
 }
 
-/// `project_files`.
+/// `project_files`: each file with this worker's name, once it has one.
 pub fn listing() -> Listing {
-    Listing { files: files() }
+    let worker = super::registry::name();
+    let mut files = files();
+    for file in &mut files {
+        file.worker.clone_from(&worker);
+    }
+    Listing { files }
 }
 
 /// Each project file's project and folder.
@@ -222,7 +227,7 @@ pub fn folders() -> Vec<(String, String)> {
 
 /// The untrusted and invalid files, for the overview.
 pub fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
-    waiting(files())
+    waiting(listing().files)
 }
 
 /// Those of `files` the overview shows.

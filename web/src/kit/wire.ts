@@ -877,6 +877,8 @@ export interface PlacementVerdict {
 export interface Declared {
 	/** The project folder. */
 	folder: string;
+	/** The worker that runs the file: `start_declared` takes it as `at`. */
+	worker?: string;
 	/** Its id in the file. */
 	id: string;
 	paused: boolean;
@@ -930,9 +932,9 @@ export interface FileSchedule {
 	cwd?: string;
 }
 
-/** An agent or schedule a trusted project file added, waiting for approval. */
+/** An agent, schedule, or workflow a trusted project file added, waiting for approval. */
 export interface PendingItem {
-	/** `agent` or `schedule`. */
+	/** `agent`, `schedule`, or `workflow`. */
 	kind: string;
 	id: string;
 	/** What approving it starts: the agent, or the schedule. */
@@ -944,7 +946,7 @@ export interface PendingItem {
 export interface ProjectFile {
 	folder: string;
 	/**
-	 * The other worker that runs it, whose folder that is: `trust_project`,
+	 * The worker that runs it, whose folder that is: `trust_project`,
 	 * `approve_project_item`, and `start_declared` take it back as `at`.
 	 */
 	worker?: string;
@@ -972,9 +974,11 @@ export interface ProjectFile {
 	 * those in effect.
 	 */
 	schedules?: FileSchedule[];
+	/** The owner's installed workflows it applies to its agents, by name. */
+	workflows?: string[];
 	/**
-	 * Agents and schedules added to the trusted file since it was trusted:
-	 * none runs until the owner approves it (`approve_project_item`).
+	 * Agents, schedules, and workflows added to the trusted file since it was
+	 * trusted: none runs until the owner approves it (`approve_project_item`).
 	 */
 	pending?: PendingItem[];
 }

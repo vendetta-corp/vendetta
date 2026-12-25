@@ -251,6 +251,11 @@ pub fn me() -> String {
         .unwrap_or_default()
 }
 
+/// This worker's name among a coordinator's, once it was told it.
+pub fn name() -> Option<String> {
+    coordinated().then(me).filter(|me| !me.is_empty())
+}
+
 /// Whether this worker is on a host another one made, as the coordinator last
 /// said: nothing a project file declares runs there.
 pub fn contained() -> bool {

@@ -321,8 +321,13 @@ impl Connection for Session {
         coordinator.pipe_ready.notify_all();
         coordinator.router.remove(&id, &link);
         coordinator.proxy_targets.changed();
-        // And again: its agents left the fleet.
-        for event in [Event::Agents, Event::History, Event::Sandboxes] {
+        // And again: its agents and project files left the fleet.
+        for event in [
+            Event::Agents,
+            Event::History,
+            Event::Sandboxes,
+            Event::ProjectFiles,
+        ] {
             coordinator.router.event(&id, event);
         }
         {

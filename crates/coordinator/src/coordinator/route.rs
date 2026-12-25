@@ -524,16 +524,21 @@ impl Router {
             reach(method) == Some(Reach::At),
             "Not a call for a worker by its name: {method}"
         );
-        let link = self
+        let (id, link) = self
             .sessions
             .lock()
             .unwrap()
-            .values()
-            .find(|session| session.name == name)
-            .map(|session| session.link.clone())
+            .iter()
+            .find(|(_, session)| session.name == name)
+            .map(|(id, session)| (id.clone(), session.link.clone()))
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        passed(&mut leased(&link, owner_caller)?, method, args, host_time())
+        let mut answer = passed(&mut leased(&link, owner_caller)?, method, args, host_time())?;
+        // The one of these calls that answers with a key.
+        if method == "adopt_declared" {
+            WRAPPING.wrap_answer(&id, method, &mut answer);
+        }
+        Ok(answer)
     }
 }
 

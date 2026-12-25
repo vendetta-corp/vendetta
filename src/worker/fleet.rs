@@ -30,6 +30,7 @@ use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
+use vendetta_protocol_rt::deadline;
 
 /// What the coordinator's link needs of the control server.
 pub struct Hooks {
@@ -149,7 +150,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "overview" => overview(control, &link, args).map(Some),
         "project_files" => {
             let mut listing = control.call_inner(name, args.clone())?;
-            let added = files_elsewhere(&link).into_iter();
+            let added = files_elsewhere(fleet(&link, name, &json!({}))).into_iter();
             let added = added.map(serde_json::to_value).collect::<Result<_, _>>()?;
             extend(&mut listing, "files", added);
             Ok(Some(listing))
@@ -243,52 +244,74 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
 }
 
 /// `args` of a project file's call that names no worker, with the other worker
-/// that lists a file of its folder when this one does not; else `None`.
+/// that alone runs a file of its folder; `None` when this one does, or nobody.
+/// Refused when several do, and when a worker that does not answer may.
 fn file_worker(name: &str, args: &Value) -> Result<Option<Value>> {
+    use vendetta_projects::projects::{file, registry};
     let folder = text(args, "folder");
     if !matches!(
         name,
         "adopt_declared" | "approve_project_item" | "start_declared" | "trust_project"
     ) || folder.is_empty()
         || !text(args, "at").is_empty()
+        || !registry::coordinated()
+        || registry::contained()
     {
         return Ok(None);
     }
-    let own = vendetta_projects::projects::file::listing().files;
-    let Some(link) = link().filter(|_| own.iter().all(|file| file.folder != folder)) else {
-        return Ok(None);
+    let (mut files, mut silent) = match link() {
+        Some(link) => {
+            let asked = asked(&link, "project_files", &json!({}));
+            let silent = asked.unanswered.into_iter().map(|worker| worker.name);
+            (files_elsewhere(asked.answered), silent.collect::<Vec<_>>())
+        }
+        None => (
+            Vec::new(),
+            enrolled().into_iter().map(|(_, name)| name).collect(),
+        ),
     };
-    let mut found = files_elsewhere(&link);
-    found.retain(|file| file.folder == folder);
+    files.extend(file::listing().files);
+    files.retain(|file| file.folder == folder);
+    // One of this worker's own is still unnamed before its first sync.
+    let mut run: Vec<String> = files
+        .into_iter()
+        .map(|file| file.worker.unwrap_or_default())
+        .collect();
+    run.sort();
+    silent.sort();
     ensure!(
-        found.len() < 2,
-        "ambiguous: several workers run a vendetta.toml in {folder}; name one as at"
+        run.len() < 2,
+        "ambiguous: {} each run a vendetta.toml in {folder}; name one as at",
+        run.join(" and ")
     );
-    Ok(found.pop().map(|file| {
+    ensure!(
+        silent.is_empty(),
+        "worker_unreachable: {} did not answer, and may run a vendetta.toml in {folder}; name the file's worker as at",
+        silent.join(" and ")
+    );
+    Ok(run.into_iter().next().map(|worker| {
         let mut args = args.clone();
-        args["at"] = json!(file.worker);
+        args["at"] = json!(worker);
         args
     }))
 }
 
-/// The project files the other workers run, each with its worker and its
-/// agents' keys and places as this worker names them. One worker runs a
-/// project's, so none is this worker's too.
-fn files_elsewhere(link: &Arc<Link>) -> Vec<FileStatus> {
+/// The project files the other workers `answered` with, each with its worker
+/// and its agents' keys and places as this worker names them. One worker runs
+/// a project's, so none is this worker's too.
+fn files_elsewhere(answered: Vec<(String, String, Value)>) -> Vec<FileStatus> {
     let me = vendetta_base::enrollment::worker_id();
     let known = super::coordinator::workers().workers;
     let names: Vec<String> = known.into_iter().map(|worker| worker.name).collect();
     let own_name = vendetta_projects::projects::registry::me();
     let mut files = Vec::new();
-    for (_, worker, result) in fleet(link, "project_files", &json!({})) {
+    for (_, worker, result) in answered {
         let Ok(listed) = serde_json::from_value::<Listing>(result) else {
             continue;
         };
         for mut file in listed.files {
-            let pending = file
-                .pending
-                .iter_mut()
-                .filter_map(|item| item.agent.as_mut());
+            let pending = file.pending.iter_mut();
+            let pending = pending.filter_map(|item| item.agent.as_mut());
             for agent in file.agents.iter_mut().chain(pending) {
                 if let Some(key) = &mut agent.conversation_key
                     && let Some((id, own)) = worker_identity(key)
@@ -1318,7 +1341,16 @@ fn sandboxes(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Va
 
 fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut board = control.call_inner("overview", args.clone())?;
-    for (id, name, result) in fleet(link, "overview", args) {
+    // Both asked at once, in the time of one: a caller waits for a listing no longer.
+    let by = std::time::Instant::now() + deadline::within(LISTING_TIME);
+    let (boards, listings) = std::thread::scope(|scope| {
+        let listings = vendetta_instance::scoped(scope, || {
+            deadline::by(by, || fleet(link, "project_files", &json!({})))
+        });
+        let boards = deadline::by(by, || fleet(link, "overview", args));
+        (boards, listings.join().unwrap_or_default())
+    });
+    for (id, name, result) in boards {
         for section in SECTIONS {
             let added: Vec<Value> = result[section]
                 .as_array()
@@ -1330,7 +1362,7 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
             extend(&mut board, section, added);
         }
     }
-    let files = vendetta_projects::projects::file::waiting(files_elsewhere(link));
+    let files = vendetta_projects::projects::file::waiting(files_elsewhere(listings));
     let files = files.into_iter().map(serde_json::to_value);
     extend(
         &mut board,
