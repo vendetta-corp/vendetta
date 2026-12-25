@@ -577,7 +577,12 @@ fn send_now(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destinati
     harness.lock().rich_updates.push(press);
 }
 
-fn cancel(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destination, message: &str) {
+pub(super) fn cancel(
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+    destination: Destination,
+    message: &str,
+) {
     let mut press = rich_update(sequence, destination);
     press.message_id = None;
     press.callback = Some(crate::Callback {

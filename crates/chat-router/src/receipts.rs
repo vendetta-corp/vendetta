@@ -225,7 +225,8 @@ impl Router {
         let _ = self.save();
     }
 
-    /// Whether the owner's message is being sent, or goes right after one that is.
+    /// Whether the owner's message is being sent, goes right after one that is,
+    /// or is held as a resumed agent's first prompt, which `cancel_held` leaves.
     fn on_its_way(&self, destination: &Destination, message: &str) -> bool {
         let at = |update: &Incoming| {
             update.destination == *destination && update.message_id.as_deref() == Some(message)
@@ -235,6 +236,10 @@ impl Router {
         sending
             .chain(spoken)
             .any(|(update, held)| at(update) || held.iter().any(at))
+            || self
+                .held_prompts
+                .values()
+                .any(|held| held.updates.iter().any(at))
     }
 
     /// The worker's id of the prompt the owner's message holds, while it waits.
