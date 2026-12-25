@@ -1211,3 +1211,51 @@ fn only_the_masters_worker_lists_the_master() {
         );
     }
 }
+
+/// A launch is asked again on the place a worker says it makes a run at, so a
+/// contained one says none, nor offers any.
+#[test]
+fn a_contained_worker_offers_no_run_and_sends_no_launch_elsewhere() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let answers: Answer = Arc::new(|method, params| {
+        Ok(match method {
+            "list_projects" => json!({
+                "runs": [{"kind": "svc"}],
+                "projects": [{"id": "p", "places": [{"place": "host", "kind": "host"},
+                                                    {"place": "svc", "kind": "run"}]}]}),
+            _ if params["place"] == "clone" => {
+                json!({"job": {"id": "j"}, "place": "host", "clone": {"url": "u"}})
+            }
+            _ => json!({"job": {"id": "j"}, "place": "a"}),
+        })
+    });
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let _lab = lab.link(&coordinator, answers.clone());
+    let b = StandIn::join(&coordinator, "b");
+    let _b = b.link(&coordinator, answers);
+    let listed = link_a
+        .call(
+            "fleet_list",
+            json!({"method": "list_projects", "params": {}}),
+        )
+        .unwrap();
+    let of = |name: &str| {
+        let mut workers = listed["workers"].as_array().unwrap().iter();
+        workers.find(|worker| worker["name"] == name).unwrap()["result"].clone()
+    };
+    let places = |name: &str| of(name)["projects"][0]["places"].as_array().unwrap().len();
+    assert_eq!((places("lab"), places("b")), (1, 2));
+    assert!(of("lab")["runs"].is_null() && of("b")["runs"].is_array());
+
+    let launch = |worker: &str, place: &str| {
+        let create = json!({"worker": worker, "params": {"provider": "fixture", "place": place}});
+        link_a.call("fleet_create", create)
+    };
+    let refused = launch("lab", "svc").unwrap_err().to_string();
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    launch("lab", "clone").unwrap();
+    launch("b", "svc").unwrap();
+}

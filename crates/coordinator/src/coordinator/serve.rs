@@ -976,7 +976,15 @@ pub(super) fn worker_call(
         let _joining = (method == "fleet_create")
             .then(|| joining(coordinator, &params))
             .flatten();
-        return coordinator.router.handle(id, !contained, method, params);
+        let asked = params["method"] == "list_projects";
+        let on = params["worker"].as_str().unwrap_or_default().to_owned();
+        let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
+        match method {
+            "fleet_list" if asked => leave_out_made_runs(coordinator, &mut answer),
+            "fleet_create" => refuse_made_run(coordinator, &on, &answer)?,
+            _ => {}
+        }
+        return Ok(answer);
     }
     if method.starts_with("shared_") {
         let name = hello_name(coordinator, id);
@@ -1108,6 +1116,44 @@ fn joining<'a>(coordinator: &'a Coordinator, params: &Value) -> Option<super::sh
         .into_iter()
         .find(|(_, known, _)| known == name)?;
     Some(coordinator.shared.joining(&id, manager))
+}
+
+/// Drops the runs contained workers offer in a `fleet_list` of
+/// `list_projects`: they make none.
+fn leave_out_made_runs(coordinator: &Coordinator, answer: &mut Value) {
+    let made = coordinator.registry.all_provisioned();
+    for worker in answer["workers"].as_array_mut().into_iter().flatten() {
+        if !made.iter().any(|id| worker["id"] == *id) {
+            continue;
+        }
+        let Some(listing) = worker["result"].as_object_mut() else {
+            continue;
+        };
+        listing.remove("runs");
+        let projects = listing.get_mut("projects").and_then(Value::as_array_mut);
+        for project in projects.into_iter().flatten() {
+            if let Some(places) = project["places"].as_array_mut() {
+                places.retain(|place| place["kind"] != "run");
+            }
+        }
+    }
+}
+
+/// Refuses a contained worker's answer that it makes a run for a launch: the
+/// launch is asked again on the place such an answer names, whichever it is.
+fn refuse_made_run(coordinator: &Coordinator, name: &str, answer: &Value) -> Result<()> {
+    let made = || {
+        let records = coordinator.registry.records();
+        records
+            .iter()
+            .any(|record| record.name == name && record.made())
+    };
+    ensure!(
+        answer["job"].is_null() || answer["clone"].is_object() || !made(),
+        "{}: {name} runs on a host another worker made, and makes no runs",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+    );
+    Ok(())
 }
 
 /// A worker's calls about the hosts it makes: an invite for one, its end, the
