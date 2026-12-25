@@ -565,7 +565,7 @@ pub fn sync() {
         Wanted::new()
     };
     // Claude's: at once, linked or not. A connection before the coordinator
-    // serves its target waits for it there ([`accept`]), and one it cannot
+    // serves its target waits for it there ([`Accepting`]), and one it cannot
     // serve is refused with why; a socket gone for that while gave an agent
     // started then nothing to reach (#417).
     wanted.extend(claude_sockets);
@@ -1326,7 +1326,9 @@ mod tests {
 
             // Linked, they wait for the coordinator's word on the socket.
             let (link, lines) = link_up();
-            thread::sleep(LOOK * 2);
+            wait("they are not looked at", || {
+                ACCEPTING.state.lock().unwrap().look.is_some()
+            });
             assert_eq!(awaiting(), MAX_AWAITING);
             assert!(lines.try_recv().is_none());
             with_word(|word| word.sockets.insert((HOST.into(), CLAUDE_SOCKET.into())));
