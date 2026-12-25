@@ -791,9 +791,9 @@ extension AppModel {
         guard let frame = unanswered[clientId]?.frame else { return }
         let session = session
         Task(priority: .userInitiated) { [weak self] in
-            let delivery = await session?.sendChecked(frame) ?? .notSent
+            let delivery =
+                await session?.sendChecked(frame) { [weak self] server in await self?.went(clientId, to: server) } ?? .notSent
             guard let self, let entry = unanswered[clientId] else { return }
-            if delivery != .notSent { went(clientId) }
             switch delivery {
             case .written:
                 return
@@ -809,10 +809,10 @@ extension AppModel {
         }
     }
 
-    /// Notes the server a send was written to, the only one that knows its ID.
-    private func went(_ clientId: String) {
-        unanswered[clientId]?.server = directId
-        change(quiet: true) { $0.wentTo(clientId: clientId, server: self.directId) }
+    /// Notes the server a send is written to, the only one that knows its ID.
+    private func went(_ clientId: String, to server: String?) {
+        unanswered[clientId]?.server = server
+        change(quiet: true) { $0.wentTo(clientId: clientId, server: server) }
         scheduleSave()
     }
 
