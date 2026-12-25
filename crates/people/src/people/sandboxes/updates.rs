@@ -32,12 +32,15 @@ fn test_ms(name: &str) -> Option<Duration> {
 
 /// `vendetta sandbox update-all`: started in the worker, as a job the apps
 /// show; run here when no worker answers, where running sandboxes' agents
-/// cannot be asked and wait for the next run.
-pub fn command(config: Option<std::path::PathBuf>, wait: bool) -> Result<()> {
-    let Ok(client) = worker() else {
-        return run(config, None);
+/// cannot be asked and wait for the next run. Those of the fleet's worker
+/// `at`, when named, there.
+pub fn command(config: Option<std::path::PathBuf>, wait: bool, at: Option<&str>) -> Result<()> {
+    let mut client = match worker() {
+        Ok(client) => client,
+        Err(error) if at.is_some() => return Err(error),
+        Err(_) => return run(config, None),
     };
-    let started = client.call("sandboxes_update_all", json!({}))?;
+    let started = client.call("sandboxes_update_all", json!({"at": at}))?;
     let job = &started["job"];
     let id = job["id"].as_str().context("No job")?.to_owned();
     println!("Updating sandboxes in the worker: job {id}");
@@ -46,15 +49,7 @@ pub fn command(config: Option<std::path::PathBuf>, wait: bool) -> Result<()> {
     }
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let jobs = client.call("jobs", json!({}))?;
-        let Some(job) = jobs["jobs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|job| job["id"] == id.as_str())
-        else {
-            anyhow::bail!("The job {id} is gone");
-        };
+        let job = crate::jobs::job(&mut client, &id, at)?;
         match job["state"].as_str() {
             Some("done") => return Ok(()),
             Some("failed") => anyhow::bail!(

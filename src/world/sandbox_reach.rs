@@ -17,6 +17,12 @@ const FILES: &[&str] = &[
     "stage_agent_file",
 ];
 
+/// Whether the refusal is of a sandbox that does not run. `sandbox_unsupported`
+/// is a call no sandbox takes, which none of these is.
+fn unreached(said: &str) -> bool {
+    said.contains("sandbox_unavailable") || said.contains("sandbox_unreachable")
+}
+
 #[test]
 fn every_call_about_a_sandboxes_agent_is_its_sandboxes() {
     let (temp, instance) = folders("host");
@@ -73,6 +79,25 @@ fn every_call_about_a_sandboxes_agent_is_its_sandboxes() {
             assert!(said.contains("owner_only"), "{method}: {said}");
         }
         let said = refused(&owner, args);
-        assert!(said.contains("sandbox_un"), "{method}: {said}");
+        assert!(unreached(&said), "{method}: {said}");
     }
+
+    // A list of the host's own agents and a sandbox's: each side does its part.
+    let own = vendetta_protocol::process_key(
+        vendetta_ui_common::process::boot_id(),
+        vendetta_layers_testing::fixture::ID,
+        caller.pid,
+        &caller.start,
+    );
+    let said = worker
+        .as_agent(
+            &owner,
+            "keep_agents",
+            json!({"agents": [own, key], "kept": true}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("Refused on demo: "), "{said}");
+    assert!(unreached(&said), "{said}");
+    assert!(said.ends_with(". Changed on this host"), "{said}");
 }

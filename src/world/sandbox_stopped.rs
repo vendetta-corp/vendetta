@@ -12,7 +12,7 @@
 use super::sandbox::Host;
 use super::wait;
 use serde_json::{Value, json};
-use vendetta_people::people::sandboxes::cli::Command;
+use vendetta_people::people::sandboxes::cli::{Command, Of};
 
 const NAME: &str = "demo";
 
@@ -29,7 +29,7 @@ fn entry(host: &Host, conversation: &Value) -> Option<Value> {
 fn stop(host: &Host) {
     host.sandbox(Command::Stop {
         name: NAME.into(),
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     host.wait_state(NAME, "stopped");

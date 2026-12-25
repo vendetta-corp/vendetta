@@ -994,17 +994,17 @@ mod tests {
         let listed = host.worker.call("list_sandboxes", json!({})).unwrap();
         assert_eq!(listed["sandboxes"][0]["image_current"], true, "{listed}");
         // Stopped, its worker ends; started, a new one links.
-        use vendetta_people::people::sandboxes::cli::Command;
+        use vendetta_people::people::sandboxes::cli::{Command, Of};
         host.sandbox(Command::Stop {
             name: "box".into(),
-            person: None,
+            of: Of::default(),
         })
         .unwrap();
         host.wait_state("box", "stopped");
         assert!(host.boxes.worker("world-box").is_none());
         host.sandbox(Command::Start {
             name: "box".into(),
-            person: None,
+            of: Of::default(),
         })
         .unwrap();
         host.wait_state("box", "running");
@@ -1022,9 +1022,10 @@ mod tests {
             &[("VENDETTA_TEST_WORLD_SCHEDULER_HELD", "1")],
         );
         host.create("box");
-        host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
+        use vendetta_people::people::sandboxes::cli::{Command, Of};
+        host.sandbox(Command::Stop {
             name: "box".into(),
-            person: None,
+            of: Of::default(),
         })
         .unwrap();
         host.wait_state("box", "stopped");

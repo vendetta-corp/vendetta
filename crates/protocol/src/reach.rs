@@ -28,7 +28,8 @@ pub enum Reach {
     /// It runs on the worker that gave the id it names, of a prompt, an alert,
     /// or a secret request, which these may ask of another's.
     Given(Asker),
-    /// It runs on the worker an argument names (`at`), else on this one.
+    /// It runs on the worker `at` names, for the owner only (`jobs` for this
+    /// worker's agents too), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
@@ -203,6 +204,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "plugin_prompt",
             "read_final",
             "run_schedule",
+            "service_call",
             "start_master",
             "trigger_schedule",
         ],
@@ -218,7 +220,19 @@ const TABLE: &[(Reach, &[&str])] = &[
             "host_stop",
             "host_update",
             "jobs",
-            "service_call",
+            "sandbox_fetch",
+            "sandbox_project_create",
+            "sandbox_project_finish",
+            "sandbox_project_remove",
+            "sandbox_project_remove_plan",
+            "sandbox_projects",
+            "sandbox_recreate",
+            "sandbox_runtimes",
+            "sandbox_start",
+            "sandbox_stats",
+            "sandbox_stop",
+            "sandbox_update",
+            "sandboxes_update_all",
         ],
     ),
     (
@@ -233,19 +247,6 @@ const TABLE: &[(Reach, &[&str])] = &[
             "person_notes",
             "plan_selection",
             "project_files",
-            "sandbox_fetch",
-            "sandbox_project_create",
-            "sandbox_project_finish",
-            "sandbox_project_remove",
-            "sandbox_project_remove_plan",
-            "sandbox_projects",
-            "sandbox_recreate",
-            "sandbox_runtimes",
-            "sandbox_start",
-            "sandbox_stats",
-            "sandbox_stop",
-            "sandbox_update",
-            "sandboxes_update_all",
             "schedule_history",
             "start_declared",
             "trust_project",
@@ -494,6 +495,14 @@ pub fn of_agents() -> impl Iterator<Item = (&'static str, &'static [&'static str
     })
 }
 
+/// Every method that runs on the worker `at` names.
+pub fn at_a_worker() -> impl Iterator<Item = &'static str> {
+    TABLE
+        .iter()
+        .filter(|(reach, _)| *reach == At)
+        .flat_map(|(_, methods)| methods.iter().copied())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,13 +544,16 @@ mod tests {
     }
 
     #[test]
-    fn an_agents_method_takes_the_arguments_that_name_it() {
+    fn a_method_takes_the_arguments_that_say_where_it_runs() {
         for (method, names, _) in of_agents() {
             let taken = arguments(method);
             for name in names {
                 assert!(NAMES.contains(name), "{method}: {name} is not in NAMES");
                 assert!(taken.contains(*name), "{method} takes no {name}: {taken:?}");
             }
+        }
+        for method in at_a_worker() {
+            assert!(arguments(method).contains("at"), "{method} takes no at");
         }
     }
 

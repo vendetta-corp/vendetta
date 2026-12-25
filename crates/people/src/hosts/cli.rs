@@ -114,21 +114,18 @@ fn worker() -> Result<vendetta_protocol_rt::Client> {
 
 /// Follows job `job` until it ends, printing each step: on worker `at`
 /// when named.
-fn follow(client: &vendetta_protocol_rt::Client, started: &Value, at: Option<&str>) -> Result<()> {
+fn follow(
+    client: &mut vendetta_protocol_rt::Client,
+    started: &Value,
+    at: Option<&str>,
+) -> Result<()> {
     if let Some(title) = started["job"]["title"].as_str() {
         println!("{title}");
     }
     let id = started["job"]["id"].as_str().context("No job")?.to_owned();
     let mut said: Option<String> = None;
     loop {
-        let jobs = client.call("jobs", with_at(json!({}), at))?;
-        let job = jobs["jobs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|job| job["id"] == id.as_str())
-            .cloned()
-            .with_context(|| format!("The job {id} is gone"))?;
+        let job = crate::jobs::job(client, &id, at)?;
         let step = job["step"].as_str().map(str::to_owned);
         if step != said {
             let steps: Vec<&str> = job["steps"]
@@ -183,9 +180,9 @@ fn with_at(mut args: Value, at: Option<&str>) -> Value {
 }
 
 fn job(method: &str, args: Value, at: Option<&str>) -> Result<()> {
-    let client = worker()?;
+    let mut client = worker()?;
     let started = client.call(method, with_at(args, at))?;
-    follow(&client, &started, at)
+    follow(&mut client, &started, at)
 }
 
 pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<()> {

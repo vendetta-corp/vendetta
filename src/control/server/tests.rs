@@ -2386,7 +2386,7 @@ fn a_coordinator_plugin_asks_whether_its_reference_is_confirmed() {
 
 /// What the coordinator passes on runs as the owner's here, so this worker
 /// asks who is behind it: no secret is any other worker's to ask for, and
-/// its cards and its hosts are the owner's workers' alone.
+/// its cards and what names it by `at` are the owner's workers' alone.
 #[test]
 fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_workers() {
     use crate::control::methods::Control;
@@ -2408,15 +2408,8 @@ fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_w
         assert!(refused(&link(false), method), "{method}");
         assert!(refused(&link(true), method), "{method}");
     }
-    for method in [
-        "host_list",
-        "host_create",
-        "host_destroy",
-        "jobs",
-        "secret_decide",
-        "secret_requests",
-        "service_call",
-    ] {
+    let at_a_worker = vendetta_protocol::reach::at_a_worker();
+    for method in at_a_worker.chain(["secret_decide", "secret_requests"]) {
         assert!(refused(&link(false), method), "{method}");
         assert!(!refused(&link(true), method), "{method}");
     }
