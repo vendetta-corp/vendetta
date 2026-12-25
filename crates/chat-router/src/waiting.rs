@@ -158,6 +158,27 @@ impl Router {
         held.into_iter().chain(spoken).chain(sending).collect()
     }
 
+    /// Applies a chat's new destination to every message that waits in memory:
+    /// Cancel, its receipt and its sending all find it by that.
+    pub(super) fn move_waiting(&mut self, moved: impl Fn(&mut Destination)) {
+        self.receipts.move_chats(&moved);
+        let held = self
+            .held_prompts
+            .values_mut()
+            .flat_map(|held| &mut held.updates);
+        let spoken = self
+            .spoken
+            .iter_mut()
+            .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
+        let sending = self
+            .sending
+            .iter_mut()
+            .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
+        for update in held.chain(spoken).chain(sending) {
+            moved(&mut update.destination);
+        }
+    }
+
     /// Drops all that waits in the conversation `key`, unsent, for a stop or
     /// deletion of its agent: also a voice note being transcribed. What the
     /// chat says of it, when anything waited. A send under way is not taken

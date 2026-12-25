@@ -89,6 +89,13 @@ impl Receipts {
         receipts
     }
 
+    /// Follows on what waits in chats whose destination changed.
+    pub(super) fn move_chats(&mut self, moved: impl Fn(&mut Destination)) {
+        for tracked in self.tracked.values_mut() {
+            moved(&mut tracked.destination);
+        }
+    }
+
     fn followed(&self) -> Vec<Followed> {
         let mut tracked: Vec<_> = self.tracked.iter().collect();
         tracked.sort_by_key(|(_, tracked)| tracked.sent);

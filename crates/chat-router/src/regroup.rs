@@ -177,7 +177,7 @@ impl Router {
 
     /// Moves the chats of group `from` into `into`: those in `threads`, or
     /// with none every one, and then `from` goes. Each saved destination
-    /// follows, whatever holds it. Nothing changes where the transport
+    /// follows, whatever holds it, and so do the messages waiting in memory. Nothing changes where the transport
     /// cannot move chats; a failure is tried again on a later tick.
     fn move_chats(
         &mut self,
@@ -201,6 +201,14 @@ impl Router {
         let mut value = serde_json::to_value(&self.state)?;
         regroup(&mut value, from, into, threads);
         self.state = serde_json::from_value(value).context("Regrouped messaging state")?;
+        self.move_waiting(|destination| {
+            let thread = destination.thread.as_ref();
+            let chosen =
+                threads.is_none_or(|threads| thread.is_some_and(|thread| threads.contains(thread)));
+            if chosen && destination.group.as_deref() == Some(from) {
+                destination.group = Some(into.to_owned());
+            }
+        });
         if threads.is_none() {
             self.state
                 .projects

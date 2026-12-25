@@ -375,6 +375,8 @@ pub struct Harness {
     pub holds_behind_questions: bool,
     /// Receipts shown on the owner's messages, by message.
     pub input_deliveries: Vec<(String, Option<crate::app_wire::Receipt>)>,
+    /// Where the last of them went.
+    pub delivered_to: Option<Destination>,
     /// The owner's messages Cancel was offered on.
     pub cancellables: Vec<String>,
     /// The worker's answer to `cancel_prompt`; it cancels when none.

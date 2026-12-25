@@ -478,7 +478,7 @@ impl Transport for FakeTransport {
     }
     fn input_delivery(
         &mut self,
-        _destination: &Destination,
+        destination: &Destination,
         message_id: &str,
         delivery: Option<crate::app_wire::Receipt>,
     ) -> Result<bool> {
@@ -486,6 +486,7 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        harness.delivered_to = Some(destination.clone());
         harness.input_deliveries.push((message_id.into(), delivery));
         Ok(true)
     }
