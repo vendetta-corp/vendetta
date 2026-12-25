@@ -626,9 +626,12 @@ impl Router<'_> {
             // With background work running, the turn woken when it ends is
             // another that alerts.
             if quiet && happened.background == 0 {
-                awaiting
-                    .quiet_ended
-                    .push((held_by(&happened.key), happened.updated_ms));
+                let ended = (
+                    happened.process,
+                    held_by(&happened.key),
+                    happened.updated_ms,
+                );
+                awaiting.quiet_ended.push(ended);
             }
             return !quiet;
         }
@@ -678,7 +681,8 @@ impl Router<'_> {
             (Some(()), Some(relay)) => {
                 // Only the owner answers an approval: it alerts them as well as the managers.
                 let (alert, owner) = if kind == relay::Kind::Approval {
-                    (None, alert)
+                    let heard = relay.owner_heard(&happened.process, happened.updated_ms);
+                    (None, alert.filter(|_| !heard))
                 } else if early {
                     // No manager took it: the owner hears once the work ends.
                     (None, None)

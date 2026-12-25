@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { mock, test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync, lstatSync, chmodSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1296,6 +1296,8 @@ test("omp names its running async jobs as background work while they run", async
   const handlers = new Map<string, Function>();
   const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
   let running: Array<{ id: string; type: string; status: string; label: string; startTime: number }> = [];
+  mock.module("@oh-my-pi/pi-coding-agent/async", () => ({ AsyncJobManager: { instance: () => ({
+    getJob: (id: string) => id === "bash-1" ? { process: { pids: () => [4242, 0, -1] } } : undefined }) } }));
   const ctx = { hasUI: false, cwd: dir, isIdle: () => true, getAsyncJobSnapshot: () => ({ running, recent: [], delivery: {} }),
     sessionManager: { getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl") } };
   const file = join(dir, "vendetta", `omp-${process.pid}.json`);
@@ -1310,12 +1312,41 @@ test("omp names its running async jobs as background work while they run", async
     await emit("agent_end", { messages: [] });
     // The turn ended; the worker reads both jobs as keeping it working.
     expect(state().state).toBe("input");
-    expect(state().background).toEqual([{ id: "task-1", kind: "subagent" }, { id: "bash-1", kind: "shell" }]);
-    // A job that ends without waking the session is published all the same.
+    // omp makes a job's id of its command: neither the record nor the history holds it.
+    const [task, bash] = state().background.map((job: { id: string }) => job.id);
+    expect([task, bash].every(id => /^[0-9a-f]{32}$/.test(id)) && task !== bash).toBe(true);
+    expect(state().background).toEqual([{ id: task, kind: "subagent" }, { id: bash, kind: "shell" }]);
+    // A shell names the commands it runs, once omp's own list of jobs is found. That is no news of
+    // the agent, so the record keeps its time, and the history names none.
+    const ended = state().updated_ms;
+    const until = async (met: () => boolean) => {
+      const deadline = Date.now() + 5000;
+      while (!met() && Date.now() < deadline) await delay(50);
+    };
+    await until(() => state().background[1].commands);
+    expect(state().background).toEqual([{ id: task, kind: "subagent" }, { id: bash, kind: "shell", commands: [4242] }]);
+    expect(state().updated_ms).toBe(ended);
+    const history = join(dir, "vendetta", "history");
+    const kept = readdirSync(history).map(name => readFileSync(join(history, name), "utf8")).join();
+    expect(kept).toContain(bash);
+    expect(kept).not.toMatch(/commands|bash-1|task-1/);
+    // Waiting for its jobs is an ended turn too, and with none left it goes on.
+    await emit("agent_start");
+    await emit("agent_end", { messages: [], willContinue: true, awaitingAsyncWork: true });
+    expect(state()).toMatchObject({ state: "input", activity: "completed" });
+    await emit("agent_start");
+    await emit("agent_end", { messages: [], willContinue: true });
+    expect(state()).toMatchObject({ state: "running", activity: "working" });
+    await emit("agent_end", { messages: [] });
+    // A job that ends without waking the session is published all the same, at its turn's end.
+    const turnEnded = state().updated_ms;
     running = [];
-    const deadline = Date.now() + 5000;
-    while (state().background && Date.now() < deadline) await delay(50);
+    await until(() => !state().background);
     expect(state().background).toBeUndefined();
+    expect(state().updated_ms).toBe(turnEnded);
+    await emit("agent_start");
+    await emit("agent_end", { messages: [], willContinue: true, awaitingAsyncWork: true });
+    expect(state()).toMatchObject({ state: "running", activity: "working" });
   } finally {
     await emit("session_shutdown").catch(() => {});
     global[ownerKey] = owner;

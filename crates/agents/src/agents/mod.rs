@@ -56,6 +56,7 @@ pub mod restarts;
 pub(crate) mod screen_answers;
 pub mod screen_input;
 pub mod screen_prompts;
+pub mod servers;
 pub mod session_profiles;
 pub mod shared;
 pub mod stopping;

@@ -322,6 +322,8 @@ the session's input until someone closed it there: an info-only one run bare (`/
 `/release-notes`) is answered from what the Mod reads, the receipt's `output` its answer
 and `completed: true`; any other (`/config`, `/plugin`, `/resume`, a bare `/model`, …) is
 refused, `reason: "terminal_only"` with the Mod's line in `message`.
+After Escape in Claude's terminal, over a turn or a command, Claude takes no prompt from Vendetta
+until someone types there: refused, `reason: "stopped"` with a sentence for the sender in `message`.
 
 The worker records who sent each accepted prompt other than a slash command
 (one Claude's Mod holds aside):
