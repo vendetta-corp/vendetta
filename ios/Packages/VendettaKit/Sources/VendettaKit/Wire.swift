@@ -1551,6 +1551,9 @@ public struct WirePendingItem: Codable, Equatable, Sendable {
 /// A project's `vendetta.toml`, as `project_files` lists it.
 public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let folder: String
+	/// The other worker that runs it, whose folder that is: `trust_project`,
+	/// `approve_project_item`, and `start_declared` take it back as `at`.
+	public let worker: String?
 	public let project: String
 	/// The file's content hash, which `trust_project` and
 	/// `approve_project_item` take back as what the owner was shown.
@@ -1573,8 +1576,9 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	/// none runs until the owner approves it (`approve_project_item`).
 	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
+	public init(folder: String, worker: String?, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
 		self.folder = folder
+		self.worker = worker
 		self.project = project
 		self.hash = hash
 		self.state = state

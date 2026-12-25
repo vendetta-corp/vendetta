@@ -380,8 +380,8 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
     match &confirm.decision {
         Decision::Trust | Decision::Untrust => {
             let trusted = confirm.decision == Decision::Trust;
-            let mut params =
-                json!({"folder": confirm.folder, "at": confirm.worker, "trusted": trusted});
+            let mut params = json!({"folder": confirm.folder, "trusted": trusted});
+            named(&mut params, confirm.worker.as_deref());
             if trusted {
                 params["hash"] = json!(confirm.hash);
             }
@@ -394,12 +394,11 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
         }
         Decision::Approve(items) => {
             for (done, (kind, id)) in items.iter().enumerate() {
+                let mut params = json!({"folder": confirm.folder, "kind": kind, "id": id,
+                    "hash": confirm.hash});
+                named(&mut params, confirm.worker.as_deref());
                 server
-                    .call(
-                        "approve_project_item",
-                        json!({"folder": confirm.folder, "at": confirm.worker, "kind": kind, "id": id,
-                            "hash": confirm.hash}),
-                    )
+                    .call("approve_project_item", params)
                     .map_err(|error| {
                         format!("{} approved; {kind} {id} was not: {error:#}", done)
                     })?;
@@ -420,11 +419,10 @@ pub(crate) fn start(
     worker: Option<&str>,
     id: &str,
 ) -> Result<String, String> {
+    let mut params = json!({"folder": folder, "id": id});
+    named(&mut params, worker);
     server
-        .call(
-            "start_declared",
-            json!({"folder": folder, "at": worker, "id": id}),
-        )
+        .call("start_declared", params)
         .map(|_| "Starting it on the worker's next pass.".into())
         .map_err(|error| format!("{error:#}"))
 }
@@ -463,6 +461,13 @@ fn state_note(file: &File, icons: &IconSet, trust_key: &str) -> String {
             if file.pending.len() == 1 { "s" } else { "" },
         ),
         _ => format!("Trusted. {trust_key} stops trusting it."),
+    }
+}
+
+/// Names the other worker that runs the file in a call about it.
+fn named(params: &mut serde_json::Value, worker: Option<&str>) {
+    if let Some(worker) = worker {
+        params["at"] = json!(worker);
     }
 }
 

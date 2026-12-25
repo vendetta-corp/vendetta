@@ -226,10 +226,9 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
         let named = text(args, "agent");
         let handle = control.fleet_target(named).map(|target| target.key);
         let there = worker_identity(handle.as_deref().unwrap_or(named))
-            .filter(|(worker, _)| {
-                enrolled()
-                    .iter()
-                    .any(|(id, name)| id == worker && name == at)
+            .filter(|(id, _)| {
+                let known = super::coordinator::workers().workers;
+                known.iter().any(|one| one.id == *id && one.name == at)
             })
             .with_context(|| {
                 format!("worker_unsupported: {at} runs this file, and binds only an agent it runs")
@@ -279,7 +278,8 @@ fn file_worker(name: &str, args: &Value) -> Result<Option<Value>> {
 /// project's, so none is this worker's too.
 fn files_elsewhere(link: &Arc<Link>) -> Vec<FileStatus> {
     let me = vendetta_base::enrollment::worker_id();
-    let names: Vec<String> = enrolled().into_iter().map(|(_, name)| name).collect();
+    let known = super::coordinator::workers().workers;
+    let names: Vec<String> = known.into_iter().map(|worker| worker.name).collect();
     let own_name = vendetta_projects::projects::registry::me();
     let mut files = Vec::new();
     for (_, worker, result) in fleet(link, "project_files", &json!({})) {

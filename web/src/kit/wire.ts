@@ -943,6 +943,11 @@ export interface PendingItem {
 /** A project's `vendetta.toml`, as `project_files` lists it. */
 export interface ProjectFile {
 	folder: string;
+	/**
+	 * The other worker that runs it, whose folder that is: `trust_project`,
+	 * `approve_project_item`, and `start_declared` take it back as `at`.
+	 */
+	worker?: string;
 	project: string;
 	/**
 	 * The file's content hash, which `trust_project` and
