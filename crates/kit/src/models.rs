@@ -193,6 +193,8 @@ pub struct Topic {
     /// Its harness's permission mode, shown after the effort.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// When its model or effort last changed: what shows them reads `info` again.
+    pub choice_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on.
     #[serde(default)]
     pub stopping_ms: Option<i64>,
@@ -289,6 +291,7 @@ impl Topic {
                 .turn_started_ms
                 .filter(|_| state == AgentState::Running && topic.background.is_none()),
             permission_mode: topic.permission_mode.clone(),
+            choice_ms: topic.choice_ms,
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             history: topic.history,

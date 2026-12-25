@@ -53,6 +53,52 @@ const EFFORT_SET: &str = "<local-command-stdout>Set effort level to ";
 const EFFORT_AUTO: &str = "<local-command-stdout>Effort level set to auto";
 const MODEL_SET: &str = "<local-command-stdout>Set model to `";
 
+/// What one of those outputs says.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// The model, by the name Claude shows for it.
+    Model(String),
+    /// The level chosen, or none for the model's own.
+    Effort(Option<String>),
+}
+
+fn switch(output: &str) -> Option<Switch> {
+    if let Some(rest) = output.strip_prefix(EFFORT_SET) {
+        let level = rest.split([' ', '<', ':']).next().unwrap_or_default();
+        return (!level.is_empty()
+            && level.len() <= 16
+            && level.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| Switch::Effort(Some(level.to_owned())));
+    }
+    if output.starts_with(EFFORT_AUTO) {
+        return Some(Switch::Effort(None));
+    }
+    let (name, _) = output.strip_prefix(MODEL_SET)?.split_once('`')?;
+    let name = name.strip_suffix(" (default)").unwrap_or(name).trim();
+    (!name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control))
+        .then(|| Switch::Model(name.to_owned()))
+}
+
+/// How far back from its end [`last_switch`] reads a transcript.
+const SWITCH_BYTES: u64 = 256 * 1024;
+
+/// The newest `/model` or `/effort` the end of a session's transcript records.
+pub fn last_switch(transcript: &Path, session_id: &str) -> Option<Switch> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(transcript).ok()?;
+    let from = file.metadata().ok()?.len().saturating_sub(SWITCH_BYTES);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut tail = Vec::new();
+    file.take(SWITCH_BYTES).read_to_end(&mut tail).ok()?;
+    tail.split(|byte| *byte == b'\n').rev().find_map(|line| {
+        let record: Value = serde_json::from_slice(line).ok()?;
+        (record["type"] == "user"
+            && record["isSidechain"] == false
+            && record["sessionId"] == session_id)
+            .then(|| record["message"]["content"].as_str().and_then(switch))?
+    })
+}
+
 impl UsageRecords for Usage {
     fn markers(&self) -> &'static [&'static str] {
         &[
@@ -229,36 +275,18 @@ impl Usage {
     /// response. `/model` names no effort, and Claude may change it with the model:
     /// a live session's comes from its Mod.
     fn command(&mut self, record: &Value) {
-        let Some(text) = record["message"]["content"].as_str() else {
+        let Some(switch) = record["message"]["content"].as_str().and_then(switch) else {
             return;
         };
-        if let Some(rest) = text.strip_prefix(EFFORT_SET) {
-            let level = rest.split([' ', '<', ':']).next().unwrap_or_default();
-            if !level.is_empty()
-                && level.len() <= 16
-                && level.chars().all(|c| c.is_ascii_alphanumeric())
-            {
-                self.effort = Some(level.to_owned());
-                self.turn_effort = None;
+        match switch {
+            Switch::Effort(level) => self.effort = level,
+            Switch::Model(name) => {
+                self.switched = Some(name);
+                self.effort = None;
+                self.thinking = None;
             }
-        } else if text.starts_with(EFFORT_AUTO) {
-            self.effort = None;
-            self.turn_effort = None;
-        } else if let Some(rest) = text.strip_prefix(MODEL_SET) {
-            let Some((name, _)) = rest.split_once('`') else {
-                return;
-            };
-            let name = name.strip_suffix(" (default)").unwrap_or(name).trim();
-            if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
-                return;
-            }
-            self.switched = Some(name.to_owned());
-            self.effort = None;
-            self.turn_effort = None;
-            self.thinking = None;
-        } else {
-            return;
         }
+        self.turn_effort = None;
         self.at = info::timestamp_ms(record).or(self.at);
     }
 }

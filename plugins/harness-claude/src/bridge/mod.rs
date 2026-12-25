@@ -37,6 +37,10 @@ const BEAT: Duration = Duration::from_secs(2);
 /// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
 /// a signal, reads live for this and [`FRESH`] more.
 const HOLD: Duration = Duration::from_secs(20);
+/// How long Claude's transcript may take to tell of a switch its header names, and
+/// how often it is looked at meanwhile. Claude writes it about 0.15 s after.
+const SWITCH_WAIT: Duration = Duration::from_secs(2);
+const SWITCH_LOOK: Duration = Duration::from_millis(50);
 /// How often a helper removes records its root's gone helpers left;
 /// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
@@ -144,6 +148,8 @@ pub(super) struct Observed {
     pub(super) turn: Option<String>,
     /// The permission mode last reported, kept while a snapshot omits it.
     pub(super) permission_mode: Option<String>,
+    /// When the model or effort last changed.
+    pub(super) choice_ms: Option<i64>,
     pub(super) at: i64,
 }
 
@@ -180,6 +186,7 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 approval_ms: record.hook.approval_ms,
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
+                choice_ms: record.hook.choice_ms,
                 at: record.hook.updated_ms,
             })
         })
@@ -360,6 +367,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(pending) = &host.pending {
         deadline = deadline.min(pending.deadline);
     }
+    if let Some(switching) = &host.switching {
+        deadline = deadline.min(switching.look);
+    }
     if let Some(held) = &host.held {
         deadline = deadline.min(held.deadline);
     } else if let Some(healthy) = host.healthy {
@@ -483,9 +493,13 @@ pub(crate) fn run() -> Result<()> {
         shells: Vec::new(),
         policy_wait: None,
         held: None,
+        header: None,
+        switching: None,
+        choice_ms: None,
     };
     let prior = earlier(&records, root, &start, &host.hook);
     host.observed = carried(&prior, root, &start);
+    host.choice_ms = host.observed.as_ref().and_then(|was| was.choice_ms);
     host.persist()?;
     // The state a replaced helper left reads until this one's Mod reports;
     // the next prune takes it.
@@ -575,6 +589,7 @@ pub(crate) fn run() -> Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e.into()),
         }
+        host.settle_switch()?;
         host.release();
         wait_listeners(
             &control.listener,

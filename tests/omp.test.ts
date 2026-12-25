@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, existsSync, readdirSync, lstatSync, chmodSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, existsSync, readdirSync, lstatSync, chmodSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection } from "node:net";
@@ -2212,5 +2212,40 @@ test("omp: a session resumed on another provider says so before its first turn, 
     await f.emit("before_agent_start", { systemPrompt: [] });
     await settled();
     expect(state().model_moved).toMatchObject({ to: "google/gemini-b", login_expired: false });
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("a model or effort changed between turns is told as omp writes it to its session file", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  let effort = "high";
+  const f = await interactiveFixture({ getThinkingLevel: () => effort });
+  const file = join(f.dir, "root.jsonl");
+  const told = () => JSON.parse(readFileSync(f.stateFile, "utf8")).choice_ms as number | undefined;
+  const until = async (holds: () => boolean) => {
+    for (let retry = 0; retry < 400 && !holds(); retry++) await delay(5);
+    expect(holds()).toBe(true);
+  };
+  try {
+    // The file comes with the first turn.
+    writeFileSync(file, "{}\n");
+    await f.emit("before_agent_start", { systemPrompt: [] });
+    await f.emit("agent_start");
+    await f.emit("agent_end", { messages: [] });
+    expect(told()).toBeUndefined();
+    f.ctx.model = { provider: "fixture", id: "another-model" };
+    appendFileSync(file, "{}\n");
+    await until(() => told() !== undefined);
+    const model = told()!;
+    effort = "low";
+    appendFileSync(file, "{}\n");
+    await until(() => told()! > model);
+    // Anything else it writes changes nothing.
+    const last = told();
+    appendFileSync(file, "{}\n");
+    await delay(100); // sleep-ok: nothing may be told of it
+    expect(told()).toBe(last);
   } finally { await f.close(); global[ownerKey] = owner; }
 });

@@ -393,6 +393,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The model and effort each chat's agent runs on, as its records read once
     /// `set_choice` moved it; others read Opus 5.5 at xhigh.
     nonisolated(unsafe) static var agentChoices: [String: (name: String, effort: String)] = [:]
+    /// When each of those last changed, as the chat's topic says.
+    nonisolated(unsafe) static var choiceMs: [String: Double] = [:]
     /// The last create action's arguments.
     nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.

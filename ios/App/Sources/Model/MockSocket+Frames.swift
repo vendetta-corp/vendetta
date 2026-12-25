@@ -253,6 +253,11 @@ extension MockSocket {
                 coach(after: frame["text"].string ?? "")
                 return
             }
+            let command = (frame["text"].string ?? "").split(separator: " ", maxSplits: 1).map(String.init)
+            if let chat = topic.string, command.count == 2, ["/model", "/effort"].contains(command[0]) {
+                switchChoice(chat, model: command[0] == "/model" ? command[1] : nil, effort: command[0] == "/effort" ? command[1] : nil)
+                return
+            }
             if let chat = topic.string, ["/mute", "/unmute"].contains(frame["text"].string ?? "") {
                 // As the router: the chat's topic event, then a notice.
                 let muted = frame["text"] == "/mute"

@@ -249,7 +249,8 @@ taking longer than usual; if it fails, why, with **Retry**. What you write meanw
 queued.
 
 A running Claude or omp agent switches model or effort from its chat's title: Claude waits for a
-running turn to end, omp takes it only while idle.
+running turn to end, omp takes it only while idle. However it was switched (there, by `/model` or
+`/effort` in the chat, or in the agent's own terminal), the message box shows it once it takes hold.
 
 ## Media
 

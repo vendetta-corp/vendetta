@@ -11,7 +11,7 @@ mod titles;
 mod tools;
 mod usage;
 
-pub use usage::{EFFORTS, effort_of};
+pub use usage::{EFFORTS, Switch, effort_of, last_switch};
 
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 

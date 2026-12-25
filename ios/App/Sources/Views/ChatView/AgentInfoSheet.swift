@@ -110,6 +110,7 @@ struct AgentInfoSheet: View {
         .task { await model.refreshLaunchOptions() }
         // Its host's menu offers a new agent only where its project starts one.
         .task { if !model.projectsLoaded { await model.refreshProjects() } }
+        .onChange(of: feed.topic?.choiceMs) { Task { await reader.changed(model) } }
         // At once, then every 10 seconds while the sheet shows and the app is
         // active; again on coming back to the app or back online.
         .task(id: scenePhase == .active && model.link == .online) {

@@ -5327,4 +5327,39 @@ extension AppModelTests {
         let feed = model.feed(try XCTUnwrap(working, "the mock has a chat at work").id)
         XCTAssertNotNil(ChatFacts.Progress(feed).tool)
     }
+
+    /// `/model` and `/effort` run no turn: the server's word that the choice changed reads it again.
+    func testAModelSwitchedByAMessageShowsByItself() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let topic = "t-lead"
+        addTeardownBlock { @MainActor in
+            MockSocket.agentChoices[topic] = nil
+            MockSocket.choiceMs[topic] = nil
+        }
+        func moment() -> ChatFacts.Moment { .init(topic: topic, info: model.state.topics[topic], running: false) }
+        let facts = ChatFacts()
+        facts.read(model, topic: topic)
+        let read = await wait { facts.modelName != nil }
+        XCTAssertTrue(read)
+        XCTAssertNotEqual(facts.modelName, "Sonnet 5")
+
+        // Each alone moves the moment the chips read at.
+        let first = moment()
+        model.send(text: "/model Sonnet 5", topic: topic)
+        let toldModel = await wait { moment() != first }
+        XCTAssertTrue(toldModel)
+        facts.read(model, topic: topic)
+        let newModel = await wait { facts.modelName == "Sonnet 5" }
+        XCTAssertTrue(newModel)
+
+        let second = moment()
+        model.send(text: "/effort low", topic: topic)
+        let toldEffort = await wait { moment() != second }
+        XCTAssertTrue(toldEffort)
+        facts.read(model, topic: topic)
+        let newEffort = await wait { facts.effort == "low" }
+        XCTAssertTrue(newEffort)
+    }
 }

@@ -119,4 +119,17 @@ fn an_idle_agent_of_another_worker_takes_the_model() {
         assert_eq!(changed["changed"], true, "{field}: {changed}");
         assert_eq!(changed["model"], "opus", "{field}: {changed}");
     }
+    // Its worker's word that it switched is this one's too, with nothing else changed.
+    b.0.status(&agent, json!({"state": "idle", "choice_ms": 5_000}));
+    wait(
+        || "A tells that B's agent switched".into(),
+        || {
+            a.call("list_agents", json!({}))["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|listed| listed["id"] == seen["id"] && listed["choice_ms"] == 5_000)
+                .then_some(())
+        },
+    );
 }

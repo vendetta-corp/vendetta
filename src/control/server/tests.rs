@@ -75,11 +75,17 @@ fn a_status_stamp_from_the_records_written_matches_a_full_read() {
     let running = status_stamp_of(&mut read, &paths(&[&one]));
     assert_ne!(running, idle);
     assert_eq!(status_stamp(&mut read, &folders), running);
+    // Its model or effort changed, and nothing else.
+    let mut record: Value = serde_json::from_slice(&fs::read(&one).unwrap()).unwrap();
+    record["choice_ms"] = json!(7);
+    fs::write(&one, record.to_string()).unwrap();
+    let switched = status_stamp_of(&mut read, &paths(&[&one]));
+    assert_ne!(switched, running);
     // A record removed, and one added.
     fs::remove_file(&two).unwrap();
     write(&three, "idle", 1);
     let after = status_stamp_of(&mut read, &paths(&[&two, &three]));
-    assert_ne!(after, running);
+    assert_ne!(after, switched);
     assert_eq!(status_stamp(&mut read, &folders), after);
 }
 

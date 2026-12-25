@@ -1,6 +1,6 @@
 //! Wire protocol messages, snapshots, and pending command state for the Claude Mod bridge.
 
-use super::{MAX_APPROVALS_BYTES, limit};
+use super::{MAX_APPROVALS_BYTES, SWITCH_LOOK, SWITCH_WAIT, limit};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +15,7 @@ use vendetta_harness::Reported;
 use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
 use vendetta_harness::status::Background;
 use vendetta_harness::wire::ToolCall;
-use vendetta_harness_claude::{EFFORTS, effort_of};
+use vendetta_harness_claude::{EFFORTS, Switch, effort_of, last_switch};
 use vendetta_protocol::State;
 use vendetta_protocol::plan::TodoSnapshot;
 use vendetta_protocol::{Answer, Question};
@@ -85,10 +85,12 @@ pub(super) struct WireSnapshot {
 }
 /// What Claude's header says the next prompt runs with. With no `level`, the
 /// model runs at the `wanted` one, else its default, under `cap`, lowered to one
-/// it takes.
-#[derive(Deserialize)]
+/// it takes. `unknown` where the level cannot be told.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(super) struct HeaderEffort {
     model: String,
+    #[serde(default)]
+    unknown: bool,
     #[serde(default)]
     level: Option<String>,
     #[serde(default)]
@@ -111,6 +113,9 @@ impl HeaderEffort {
         native::Running {
             model: self.model.clone(),
             effort: self.level.clone().or_else(|| {
+                if self.unknown {
+                    return None;
+                }
                 effort_of(
                     config?,
                     &self.model,
@@ -120,6 +125,75 @@ impl HeaderEffort {
             }),
         }
     }
+}
+/// A model or effort Claude's header newly names, until its transcript, which
+/// `agent_info` reads, tells of it too: Claude writes that a moment later.
+pub(super) struct Switching {
+    /// What the header named before.
+    was: Option<HeaderEffort>,
+    now: HeaderEffort,
+    pub(super) transcript: Option<PathBuf>,
+    /// The transcript's length when last read.
+    read: Option<u64>,
+    pub(super) look: Instant,
+    /// Told by then whatever the transcript says: nothing may ever be written, as
+    /// for a level the environment sets, or a subagent viewed in the terminal.
+    pub(super) until: Instant,
+}
+impl Switching {
+    pub(super) fn new(was: Option<HeaderEffort>, now: HeaderEffort) -> Self {
+        let at = Instant::now();
+        Self {
+            was,
+            now,
+            transcript: None,
+            read: None,
+            look: at,
+            until: at + SWITCH_WAIT,
+        }
+    }
+    /// Whether `agent_info` now tells of the change, or it is waited for no longer.
+    pub(super) fn over(&mut self, session_id: &str) -> bool {
+        let at = Instant::now();
+        if at >= self.until {
+            return true;
+        }
+        if at < self.look {
+            return false;
+        }
+        if self.transcript.is_none() {
+            self.transcript = transcript(session_id);
+        }
+        // Finding it reads Claude's folders; looking at it is one `stat`.
+        self.look = at + SWITCH_LOOK * if self.transcript.is_none() { 5 } else { 1 };
+        let Some(path) = &self.transcript else {
+            return false;
+        };
+        let length = fs::metadata(path).ok().map(|meta| meta.len());
+        if length.is_none() || length == self.read {
+            return false;
+        }
+        self.read = length;
+        last_switch(path, session_id).is_some_and(|recorded| self.told(&recorded))
+    }
+    fn told(&self, recorded: &Switch) -> bool {
+        let model = self
+            .was
+            .as_ref()
+            .is_none_or(|was| was.model != self.now.model);
+        match recorded {
+            Switch::Model(name) => model && *name == self.now.model,
+            Switch::Effort(level) => (!model || self.was.is_none()) && *level == self.now.level,
+        }
+    }
+}
+/// The session's transcript, where Claude keeps one yet.
+fn transcript(session_id: &str) -> Option<PathBuf> {
+    let claude = &vendetta_harness_claude::Claude;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let roots = vendetta_harness::Plugin::session_roots(claude, home.as_deref());
+    let (path, _) = vendetta_harness::served::find_session(claude, &roots, session_id).ok()??;
+    Some(path)
 }
 /// A short token the Mod names (a permission mode, a turn id), else nothing:
 /// ASCII letters, digits, and `-_.:`, at most 64. Never free text.
@@ -435,10 +509,7 @@ pub(super) struct Queued {
 }
 impl Queued {
     pub(super) fn new(session_id: &str) -> Option<Self> {
-        let claude = &vendetta_harness_claude::Claude;
-        let roots = vendetta_harness::Plugin::session_roots(claude, None);
-        let (path, _) =
-            vendetta_harness::served::find_session(claude, &roots, session_id).ok()??;
+        let path = transcript(session_id)?;
         let offset = fs::metadata(&path).ok()?.len();
         Some(Self { path, offset })
     }

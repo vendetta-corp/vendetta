@@ -87,6 +87,9 @@ fn host() -> Host {
         shells: Vec::new(),
         policy_wait: None,
         held: None,
+        header: None,
+        switching: None,
+        choice_ms: None,
     }
 }
 #[test]
@@ -978,6 +981,78 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     assert_eq!(running(&host), json!({"model":"Fable 5.1","effort":"low"}));
     host.healthy = None;
     assert_eq!(running(&host), Value::Null, "stale");
+}
+/// The record tells of a switch only once the transcript does: an app that then
+/// reads `agent_info` never gets the model or effort from before.
+#[test]
+fn a_switch_is_told_once_the_transcript_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("session.jsonl");
+    let output = |text: &str| {
+        let line = json!({"type":"user","isSidechain":false,"sessionId":"session",
+            "message":{"role":"user","content":format!("<local-command-stdout>{text}</local-command-stdout>")}});
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&transcript)
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    };
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let told = |host: &Host| -> Option<i64> {
+        serde_json::from_slice::<HookRecord>(&fs::read(&host.hook).unwrap())
+            .unwrap()
+            .choice_ms
+    };
+    let mut seq = 1;
+    let mut say = |host: &mut Host, effort: Value| {
+        seq += 1;
+        let state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        host.control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        if let Some(switching) = &mut host.switching {
+            switching.transcript = Some(transcript.clone());
+        }
+    };
+    let look = |host: &mut Host| {
+        if let Some(switching) = &mut host.switching {
+            switching.look = Instant::now();
+        }
+        host.settle_switch().unwrap();
+        told(host)
+    };
+    output("Set model to `Opus 5.6`");
+    say(&mut host, json!({"model":"Opus 5.6","level":"low"}));
+    let first = look(&mut host).expect("already recorded");
+    assert!(host.switching.is_none());
+    // The same header again is no switch.
+    say(&mut host, json!({"model":"Opus 5.6","level":"low"}));
+    assert!(host.switching.is_none());
+
+    say(&mut host, json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(look(&mut host), Some(first), "not in the transcript yet");
+    output("Set model to `Sonnet 5.6`");
+    let second = look(&mut host).unwrap();
+    assert!(second > first);
+
+    // An earlier line of the same kind is not this one.
+    output("Set effort level to high (this session only)");
+    say(&mut host, json!({"model":"Sonnet 5.6","level":"max"}));
+    assert_eq!(look(&mut host), Some(second));
+    output("Set effort level to max (this session only)");
+    let third = look(&mut host).unwrap();
+    assert!(third > second);
+
+    // One Claude never records is told all the same, and any other state keeps it.
+    say(&mut host, json!({"model":"Haiku 4.5","unknown":true}));
+    assert_eq!(look(&mut host), Some(third));
+    host.switching.as_mut().unwrap().until = Instant::now();
+    let fourth = look(&mut host).unwrap();
+    assert!(fourth > third);
+    host.healthy = None;
+    host.persist().unwrap();
+    assert_eq!(told(&host), Some(fourth));
 }
 #[test]
 fn inspection_tells_a_stop_from_the_terminal() {

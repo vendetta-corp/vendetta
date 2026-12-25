@@ -2,8 +2,8 @@
 
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, Held, Identity, MAX_OUTPUT_CHARS, Operation, Pending, Poll,
-    Queued, Settle, Settlement, Snapshot,
+    Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
+    Pending, Poll, Queued, Settle, Settlement, Snapshot, Switching,
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
@@ -55,6 +55,11 @@ pub(super) struct Host {
     pub(super) policy_wait: Option<Instant>,
     /// The Mod's poll waiting for a command: while it is open, the Mod is there.
     pub(super) held: Option<Held>,
+    /// The model and effort Claude's header last named.
+    pub(super) header: Option<HeaderEffort>,
+    pub(super) switching: Option<Switching>,
+    /// When either last changed, as the record tells it.
+    pub(super) choice_ms: Option<i64>,
 }
 
 impl Host {
@@ -239,6 +244,33 @@ impl Host {
         servers.sort();
         servers
     }
+    /// Notes a model or effort the header newly names.
+    fn note_header(&mut self) {
+        let Some(now) = self.snapshot.as_ref().and_then(|s| s.effort.clone()) else {
+            return;
+        };
+        if self.header.as_ref() == Some(&now) {
+            return;
+        }
+        // One still waited for was never told: the change is from before it.
+        let was = self.header.replace(now.clone());
+        self.switching = Some(Switching::new(was, now));
+    }
+    /// Tells of a noted change once `agent_info` answers with it.
+    pub(super) fn settle_switch(&mut self) -> Result<()> {
+        let session = &self.identity.session_id;
+        if self
+            .switching
+            .as_mut()
+            .is_some_and(|switching| switching.over(session))
+        {
+            self.switching = None;
+            let now = chrono::Utc::now().timestamp_millis();
+            self.choice_ms = Some(self.choice_ms.map_or(now, |was| now.max(was + 1)));
+            self.persist()?;
+        }
+        Ok(())
+    }
     pub(super) fn persist(&mut self) -> Result<()> {
         self.write(false)
     }
@@ -396,6 +428,7 @@ impl Host {
             background_since_ms: None,
             policy_wait: waiting,
             permission_mode,
+            choice_ms: self.choice_ms,
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
@@ -488,6 +521,7 @@ impl Host {
                 approval_ms,
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
+                choice_ms: record.hook.choice_ms,
                 at: updated_ms,
             });
         }
@@ -541,10 +575,13 @@ impl Host {
                     self.invalidate();
                     self.settled = None;
                     self.commands = None;
+                    self.header = None;
+                    self.switching = None;
                     self.identity.session_id = snapshot.session_id.clone();
                 }
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
+                self.note_header();
                 self.healthy = Some(Instant::now());
                 self.judge_servers(Instant::now());
                 self.persist()?;

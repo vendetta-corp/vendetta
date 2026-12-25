@@ -2557,6 +2557,30 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     ] {
         assert!(screen.contains(shown), "{shown} in {screen}");
     }
+    // A model switched elsewhere, which only its topic tells: read again at once, once.
+    let reads = |view: &ChatView| {
+        let asked = view.model.outbox.iter().filter(|f| f["action"] == "info");
+        asked.count()
+    };
+    assert!(view.model.online());
+    view.poll();
+    assert_eq!(reads(&view), 1, "read just now");
+    let listed = fixture("sync.json")[0]["topics"].take();
+    let mut topics = listed.as_array().unwrap().iter();
+    let mut topic = topics.find(|t| t["id"] == "t2").unwrap().clone();
+    topic["choice_ms"] = json!(1_700_000_000_000_i64);
+    let told = json!({"type": "topic", "seq": 900, "topic": topic});
+    view.absorb(Incoming::Frame(told), &mut changed);
+    view.poll();
+    view.poll();
+    assert_eq!(reads(&view), 2);
+    let again = view.model.outbox.last().unwrap()["request"].clone();
+    let answer = json!({"type": "agents_result", "request": again, "action": "info", "ok": true,
+        "value": {"provider": "claude", "supported": true,
+            "model": {"id": "opus", "name": "Opus (latest)", "effort": "low"}}});
+    view.absorb(Incoming::Frame(answer), &mut changed);
+    let screen = drawn(&mut view, 120, 50).join("\n");
+    assert!(screen.contains("low effort"), "{screen}");
     // m, the second model, Enter: only the model goes.
     press(&mut view, KeyCode::Char('m'));
     press(&mut view, KeyCode::Down);

@@ -1307,11 +1307,11 @@ test('the header tells the model and effort the next prompt runs with', { timeou
     await told('Sonnet 5.6', { model: 'Sonnet 5.6', wanted: 'low' });
     // Claude sends no level, or one it does not say.
     variables.CLAUDE_CODE_EFFORT_LEVEL = 'auto';
-    await told('Opus 5.6', undefined);
+    await told('Opus 5.6', { model: 'Opus 5.6', unknown: true });
     delete variables.CLAUDE_CODE_EFFORT_LEVEL;
     settings = { modelSettings: { 'claude-opus-5-6': { maxEffortLevel: 'low' } } };
-    await told('Fable 5.1', undefined);
-    await told('Opus 5.6 with extreme effort', undefined);
+    await told('Fable 5.1', { model: 'Fable 5.1', unknown: true });
+    await told('Opus 5.6 with extreme effort', { model: 'Opus 5.6', unknown: true });
   } finally {
     await harness.close();
   }
@@ -1326,7 +1326,7 @@ test('a header drawn while an earlier one is read wins', async () => {
   slow.resolve(undefined);
   await first;
   assert.deepEqual(bridge.snapshot().effort, { model: 'Opus 5.6', level: 'max' });
-  assert.equal(await headerEffort({ effortLevel: async () => 'unset' }, 'Fable 5.1'), null);
+  assert.deepEqual(await headerEffort({ effortLevel: async () => 'unset' }, 'Fable 5.1'), { model: 'Fable 5.1', unknown: true });
 });
 
 test('a call shows only the first line of its input\'s string fields', () => {
