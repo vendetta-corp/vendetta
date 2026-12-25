@@ -226,7 +226,8 @@ videos, or a voice note. Under it are the choices, each its own menu, in the ord
   your own, each with who shares it; a manager starts only in your own;
 - the host it starts on, by its computer's name, with its sandbox if it runs in one
   ([places](/using/projects/#starting-an-agent)). It always shows, as plain words when there is only one.
-  **New GitHub run** makes a [runner](/running/hosts/#github-actions) first, by the name you type or its agent's;
+  **New GitHub run** makes a [runner](/running/hosts/#github-actions) first, by the name you type or the project's;
+  the name of a run already going puts the agent on it;
 - the harness, and its login where it has several ("Claude on desk", "Codex on the coordinator",
   "omp's own login");
 - the model, of those the login has, and the effort.
