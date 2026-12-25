@@ -469,7 +469,7 @@ fn a_chat_has_commands_a_picture_and_pages() {
     let (mut socket, _token, snapshot) = pair(fixture);
     let mut seen = Vec::new();
     let chat = topic(&mut socket, &snapshot, &mut seen, "the chat", |t| {
-        t["title"] == "Shopping"
+        t["title"] == "Shopping" && t["conversation"].is_string()
     })["id"]
         .as_str()
         .unwrap()
