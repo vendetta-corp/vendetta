@@ -1,7 +1,7 @@
 //! Runs: hosts of a kind an installed provisioner declares (`describe`'s
 //! `run`), a service's machines with no image, disks, or sizes of ours. What
 //! a project's places offer of them (`placing.rs`), making one as a job, and
-//! removing one whose worker is gone. Nothing here names a kind.
+//! removing one that is over or whose worker is gone. Nothing here names a kind.
 
 use super::{BUSY, Context, made, vms};
 use crate::people::admin::jobs::{self, Kind as JobKind, State};
@@ -68,12 +68,13 @@ vendetta_instance::instance_local! {
     static KNOWN: Mutex<Known> = Mutex::new(Known::default());
 }
 
-/// The runs the last sweep found gone, each since when, all over one link to
-/// the coordinator: another starts over.
+/// The runs the last sweep found gone, by their worker, or over (`true`), at
+/// their service, each since when, all over one link to the coordinator:
+/// another starts over.
 #[derive(Default)]
 struct Seen {
     link: Weak<Link>,
-    since: BTreeMap<String, Instant>,
+    since: BTreeMap<(String, bool), Instant>,
 }
 
 vendetta_instance::instance_local! {
@@ -620,14 +621,26 @@ fn wait(driver: &Driver, name: &str, page: Option<&str>, step: &dyn Fn(&str)) ->
             return Ok(());
         };
         ensure!(
-            hosts
-                .get(name)
-                .is_some_and(|info| info.status != Status::Stopped),
+            !over_in(&hosts, name),
             "{name} ended before its worker linked{}",
             page.map(|page| format!(": {page}")).unwrap_or_default()
         );
         Ok(())
     })
+}
+
+/// Whether run `name` stopped, or its service has it no more.
+fn over_in(hosts: &Hosts, name: &str) -> bool {
+    hosts
+        .get(name)
+        .is_none_or(|info| info.status == Status::Stopped)
+}
+
+/// Whether the service of run `name` answers that it is over.
+pub(super) fn is_over(name: &str, kind: &str) -> bool {
+    driver(kind)
+        .and_then(|driver| call::<Hosts>(&driver, HostRequest::Hosts, vms::QUICK))
+        .is_ok_and(|hosts| over_in(&hosts, name))
 }
 
 /// Waits until worker `name` has its checkout of `project`; a launch on one
@@ -763,10 +776,11 @@ fn act(
 
 /// Settles the runs made here that no job works on: one whose worker left is
 /// forgotten, one whose worker is unlinked too long is removed as `host
-/// destroy` does. The coordinator's answer decides, so none while it is away.
-/// After an outage the runs link again up to half a minute after this worker:
-/// two sweeps a minute apart have to find one gone, the coordinator and its
-/// service answering in both.
+/// destroy` does, and so is one its service says is over, whatever its worker
+/// says: that one's token works from any machine that kept it. None while the
+/// coordinator is away. After an outage the runs link again up to half a
+/// minute after this worker: two sweeps a minute apart have to find the same,
+/// the coordinator and its service answering in both.
 pub fn tidy() -> Result<()> {
     let began = Instant::now();
     let link = vendetta_base::link::link();
@@ -803,26 +817,35 @@ pub fn tidy() -> Result<()> {
         act(name, made, workers, gone, vendetta_protocol::now_ms_i64())
     };
     let workers = super::ask_provisioned()?;
-    let mut answers: BTreeMap<String, Result<(), String>> = BTreeMap::new();
+    let mut answers: BTreeMap<String, Result<Hosts, String>> = BTreeMap::new();
     for (name, made) in runs {
         let act = now(&name, &made, &workers);
-        if act == Act::Keep {
+        let mut over = false;
+        if act == Act::Keep && made.worker_id.is_none() {
             continue;
         }
-        if act == Act::Gone {
+        if matches!(act, Act::Keep | Act::Gone) {
             let answer = answers.entry(made.kind.clone()).or_insert_with(|| {
                 driver(&made.kind)
                     .and_then(|driver| call::<Hosts>(&driver, HostRequest::Hosts, vms::QUICK))
-                    .map(drop)
                     .map_err(|error| error.to_string())
             });
-            if let Err(error) = answer {
-                failed(name, error.clone());
+            over = match answer {
+                Ok(hosts) => over_in(hosts, &name),
+                Err(error) => {
+                    if act == Act::Gone {
+                        failed(name, error.clone());
+                    }
+                    continue;
+                }
+            };
+            if act == Act::Keep && !over {
                 continue;
             }
-            let since = before.get(&name).copied().unwrap_or(began);
+            let found = (name.clone(), over);
+            let since = before.get(&found).copied().unwrap_or(began);
             if began.duration_since(since) < every {
-                SEEN.lock().unwrap().since.insert(name, since);
+                SEEN.lock().unwrap().since.insert(found, since);
                 continue;
             }
         }
@@ -835,12 +858,13 @@ pub fn tidy() -> Result<()> {
         }
         // Ending the ones before took a while: its worker may be back.
         let done = match now(&name, &made, &super::ask_provisioned()?) {
-            Act::Keep => Ok(()),
+            Act::Keep if !over => Ok(()),
             Act::Forget => forget(&context, &name),
             Act::Adopt(id) => adopt(&context, &name, id),
-            Act::Gone | Act::Remove => {
+            Act::Keep | Act::Gone | Act::Remove => {
+                let why = if over { "is over" } else { "has no worker" };
                 remove(&context, &name, &made, Some(driver(&made.kind)), &|_| {})
-                    .inspect(|()| eprintln!("Hosts: ended {name}, whose worker is gone"))
+                    .inspect(|()| eprintln!("Hosts: removed {name}, which {why}"))
             }
         };
         match done {

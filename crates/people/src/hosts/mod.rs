@@ -790,13 +790,18 @@ pub fn update(name: &str) -> Result<Job> {
 }
 
 /// `host_destroy`: refused while its worker's agents run; then it leaves
-/// the coordinator, its VM and disks go, and its record. A run whose
-/// provisioner is not installed any more is only forgotten.
+/// the coordinator, its VM and disks go, and its record. A run its service
+/// says is over is never refused: its worker may be any machine that kept the
+/// token. One whose provisioner is not installed any more is only forgotten.
 pub fn destroy(name: &str) -> Result<Job> {
     require_admin("host_destroy")?;
     refuse_busy(name)?;
     let (context, made) = record(name)?;
-    refuse_running_agents(name, &made)?;
+    if let Err(busy) = refuse_running_agents(name, &made)
+        && !(made.is_run() && runs::is_over(name, &made.kind))
+    {
+        return Err(busy);
+    }
     let orphan = made.is_run() && !runs::has(&made.kind);
     let steps = match (made.is_run(), orphan) {
         (false, _) => &DESTROY_STEPS[..],

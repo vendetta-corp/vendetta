@@ -191,7 +191,8 @@ request!(HostCreate = "host_create" => JobStarted);
 
 /// A made host, by name: `host_start`, `host_stop`, `host_update` (a new OS
 /// disk on this install's image, the home disk kept), and `host_destroy`
-/// (refused `host_busy`, naming the agents, while any of its worker runs).
+/// (refused `host_busy`, naming the agents, while any of its worker runs,
+/// unless it is a run that is over at its service).
 macro_rules! host_job {
     ($name:ident = $method:literal) => {
         #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

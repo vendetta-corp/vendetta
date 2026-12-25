@@ -78,6 +78,10 @@ struct World {
     asked: Mutex<Vec<String>>,
     specs: Mutex<Vec<HostSpec>>,
     runs: Mutex<BTreeSet<String>>,
+    /// Those of them the service lists as stopped.
+    stopped: Mutex<BTreeSet<String>>,
+    /// The workers that say an agent runs on them.
+    busy: Mutex<BTreeSet<String>>,
     workers: Mutex<Vec<ProvisionedWorker>>,
     /// `create` prints what it was given and fails, once.
     refuses: AtomicBool,
@@ -116,7 +120,14 @@ impl World {
                 self.asked.lock().unwrap().push("leave".into());
                 json!({})
             }
-            "fleet_list" => json!({"workers": []}),
+            "fleet_list" => {
+                let busy = self.busy.lock().unwrap();
+                let listed = busy.iter().map(|name| {
+                    json!({"id": format!("id-{name}"),
+                        "result": {"agents": [{"title": "fix the build"}]}})
+                });
+                json!({"workers": listed.collect::<Vec<_>>()})
+            }
             "coordinator_cancel_invite" => {
                 let cancel = format!("cancel {}", name());
                 self.asked.lock().unwrap().push(cancel);
@@ -177,10 +188,13 @@ impl Provisioner for World {
                     "no route to the service"
                 );
                 let runs = self.runs.lock().unwrap();
-                let up = runs
-                    .iter()
-                    .map(|name| (name.clone(), json!({"status": "running"})));
-                Value::Object(up.collect())
+                let stopped = self.stopped.lock().unwrap();
+                let listed = runs.iter().map(|name| {
+                    let over = stopped.contains(name);
+                    let status = if over { "stopped" } else { "running" };
+                    (name.clone(), json!({"status": status}))
+                });
+                Value::Object(listed.collect())
             }
             HostRequest::Create { spec } => {
                 let code = spec.enroll.code.clone();
@@ -585,6 +599,84 @@ fn an_outage_ends_no_run_that_comes_back() {
         tidy().unwrap();
         nothing();
         assert!(records().contains_key("svc-a"));
+    });
+}
+
+/// Makes runs whose workers stay linked, each with an agent: `svc-gone` is not
+/// at its service any more, `svc-over` stopped there, `svc-on` goes on.
+fn over_and_linked(world: &World) {
+    let names = ["svc-gone", "svc-on", "svc-over"];
+    up(world, &names);
+    world.busy.lock().unwrap().extend(names.map(str::to_owned));
+    world.runs.lock().unwrap().remove("svc-gone");
+    world.stopped.lock().unwrap().insert("svc-over".into());
+}
+
+#[test]
+fn the_sweep_ends_a_run_that_is_over_whatever_its_worker_says() {
+    linked(|world| {
+        over_and_linked(world);
+        let nothing = || assert_eq!(world.asked(), [""; 0]);
+        // Once is not enough, nor twice within a minute.
+        assert!(tidy().is_ok() && tidy().is_ok());
+        nothing();
+        // A service that does not answer ends none, and starts it over.
+        minute_later();
+        world.away.store(true, Ordering::Release);
+        tidy().unwrap();
+        world.away.store(false, Ordering::Release);
+        tidy().unwrap();
+        nothing();
+        minute_later();
+        tidy().unwrap();
+        let ended = |name: &str| [format!("cancel {name}"), format!("destroy {name}")];
+        let [gone, over] = ["svc-gone", "svc-over"].map(ended);
+        let leave = || ["leave".to_owned()];
+        assert_eq!(
+            world.asked(),
+            [&gone[..], &leave(), &over[..], &leave()].concat()
+        );
+        assert_eq!(records().into_keys().collect::<Vec<_>>(), ["svc-on"]);
+        assert_eq!(world.workers.lock().unwrap().len(), 1);
+        sweep_twice();
+        nothing();
+    });
+}
+
+#[test]
+fn a_worker_gone_once_and_a_run_over_once_end_nothing() {
+    linked(|world| {
+        up(world, &["svc-a"]);
+        world.link("svc-a", false);
+        tidy().unwrap();
+        minute_later();
+        world.link("svc-a", true);
+        world.stopped.lock().unwrap().insert("svc-a".into());
+        tidy().unwrap();
+        assert_eq!(world.asked(), [""; 0]);
+        minute_later();
+        tidy().unwrap();
+        assert!(records().is_empty());
+    });
+}
+
+#[test]
+fn the_owner_ends_a_run_that_is_over_whatever_its_worker_says() {
+    linked(|world| {
+        over_and_linked(world);
+        let refused = |name| super::super::destroy(name).unwrap_err().to_string();
+        let busy = "host_busy: agents run on svc-on: fix the build. Stop them first";
+        assert_eq!(refused("svc-on"), busy);
+        world.away.store(true, Ordering::Release);
+        assert!(refused("svc-over").starts_with("host_busy: agents run on svc-over"));
+        world.away.store(false, Ordering::Release);
+        assert_eq!(world.asked(), [""; 0]);
+        for name in ["svc-gone", "svc-over"] {
+            let job = ended(&super::super::destroy(name).unwrap());
+            assert_eq!(job.state, State::Done, "{:?}", job.error);
+        }
+        assert_eq!(records().into_keys().collect::<Vec<_>>(), ["svc-on"]);
+        assert_eq!(world.workers.lock().unwrap().len(), 1);
     });
 }
 
