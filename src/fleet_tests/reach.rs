@@ -190,6 +190,40 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
     }
 }
 
+/// Of another worker's jobs an agent reads those a launch starts there, which
+/// it follows; the owner reads them all.
+#[test]
+fn an_agent_reads_only_the_launches_among_another_workers_jobs() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let kinds = [
+        "people_add",
+        "host_create",
+        "project_create",
+        "project_clone",
+        "host_destroy",
+    ];
+    let _linked = other.link(
+        &coordinator,
+        Arc::new(move |method, _| match method {
+            "jobs" => Ok(json!({"jobs": kinds.map(|kind| json!({"id": kind, "kind": kind}))})),
+            _ => bail!("The stand-in serves no {method}"),
+        }),
+    );
+    let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    let read = |jobs: Value| -> Vec<String> {
+        let jobs = jobs["jobs"].as_array().unwrap().iter();
+        jobs.map(|job| job["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let at = json!({"at": "other"});
+    assert_eq!(read(a.owner("jobs", at.clone())), kinds);
+    let followed = a.0.as_agent(&caller, "jobs", at).unwrap();
+    assert_eq!(read(followed), ["host_create", "project_clone"]);
+}
+
 /// One worker refuses, one does it, and the link of the third ends before its
 /// answer: each is told, and what is unknown first, never lost in the refusal.
 #[test]

@@ -1579,7 +1579,7 @@ name, where it runs as a [host](#hosts)'s call does, its jobs followed with `job
 
 | Method | Notes |
 |---|---|
-| `jobs {at?}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, `sandboxes_update`, or a [host](#hosts)'s `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents; with `at`, another worker's, for the same callers ([hosts](#hosts)). |
+| `jobs {at?}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, `sandboxes_update`, or a [host](#hosts)'s `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents; with `at`, another worker's, of which agents read only what a launch starts ([hosts](#hosts)). |
 
 ### Hosts
 
@@ -1590,7 +1590,8 @@ last of their agents. The owner and supervised plugins; a person's worker makes 
 (`admin_only`). Each change is a [job](#jobs) whose `target` is the host's name.
 Each method takes `at`, another worker's name: the owner's call (refused `owner_only`
 otherwise, before it goes) runs there through the coordinator, as that worker's owner's;
-`jobs {at}` follows its jobs, for this worker's agents too. Refused `worker_unreachable` for a worker not linked, and
+`jobs {at}` follows its jobs, and answers this worker's agents those a launch starts
+(`host_create`, `project_clone`). Refused `worker_unreachable` for a worker not linked, and
 `coordinator_unreachable` while the coordinator is down.
 
 | Method | Notes |

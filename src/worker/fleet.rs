@@ -27,6 +27,7 @@ use vendetta_people::people::remote::{
 use vendetta_protocol::project_file::{FileStatus, Listing};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
+use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
@@ -93,7 +94,7 @@ fn may_ask(control: &Control, name: &str, asker: Asker) -> Result<()> {
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     if reach(name) == Some(Reach::At) {
-        let found = file_worker(name, args)?;
+        let found = file_worker(control, name, args)?;
         return at_worker(control, name, found.as_ref().unwrap_or(args));
     }
     let Some(link) = link() else {
@@ -197,8 +198,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
 }
 
 /// `name` on the worker `at` names, for the owner only, or `None` for this
-/// worker, which it may name too. Its jobs this worker's agents read as well,
-/// as they do here: one that started a run there follows it.
+/// worker, which it may name too. Of its jobs this worker's agents read those
+/// a launch starts there, to follow their own; the rest are the owner's.
 fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
     let at = args["at"].as_str().unwrap_or_default();
     if at.is_empty() {
@@ -236,19 +237,25 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
             })?;
         params["agent"] = json!(there.1);
     }
-    ask(
+    let mut answer = ask(
         &link,
         "fleet_host",
         json!({"worker": at, "method": name, "params": params}),
         AT_TIME,
-    )
-    .map(Some)
+    )?;
+    if may_ask(control, name, Asker::Owner).is_err()
+        && let Some(jobs) = answer["jobs"].as_array_mut()
+    {
+        let launched = [JobKind::HostCreate, JobKind::ProjectClone].map(|kind| json!(kind));
+        jobs.retain(|job| launched.contains(&job["kind"]));
+    }
+    Ok(Some(answer))
 }
 
 /// `args` of a project file's call that names no worker, with the other worker
 /// that alone runs a file of its folder; `None` when this one does, or nobody.
 /// Refused when several do, and when a worker that does not answer may.
-fn file_worker(name: &str, args: &Value) -> Result<Option<Value>> {
+fn file_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
     use vendetta_projects::projects::{file, registry};
     let folder = text(args, "folder");
     if !matches!(
@@ -261,6 +268,7 @@ fn file_worker(name: &str, args: &Value) -> Result<Option<Value>> {
     {
         return Ok(None);
     }
+    may_ask(control, name, Asker::Owner)?;
     let (mut files, mut silent) = match link() {
         Some(link) => {
             let asked = asked(&link, "project_files", &json!({}));
