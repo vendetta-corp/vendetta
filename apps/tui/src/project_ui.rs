@@ -366,6 +366,29 @@ mod tests {
         assert!(text.contains("lab · Linux · gpu"), "{text}");
     }
 
+    /// A sandbox reads as New agent's Place has it: with the host it is on.
+    #[test]
+    fn a_sandbox_names_the_host_it_is_on() {
+        let mut listed = project();
+        listed.record.default_place = "repo".into();
+        listed.places.push(
+            serde_json::from_value(
+                serde_json::json!({"place": "repo", "kind": "sandbox", "os": "linux",
+                    "checkout": "/src/repo"}),
+            )
+            .unwrap(),
+        );
+        let sandbox = crate::sandboxes_ui::Project {
+            name: "repo".into(),
+            on_host: Some("pi".into()),
+            ..Default::default()
+        };
+        let dialog = Dialog::new(listed, Vec::new(), &[sandbox]);
+        let text =
+            crate::test_support::screen(80, 24, |frame| dialog.draw(frame, &Keys::default()));
+        assert!(text.contains("Sandbox on pi"), "{text}");
+    }
+
     #[test]
     fn the_editor_shows_every_field_and_its_hints() {
         let dialog = Dialog::new(project(), Vec::new(), &[]);
