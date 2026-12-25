@@ -118,13 +118,11 @@ fn recipients() -> Result<Vec<(String, String, [u8; 32])>> {
         .collect()
 }
 
-/// The public sealing key of `worker`, one of the owner's own.
-pub fn sealing_key(worker: &str) -> Result<[u8; 32]> {
-    recipients()?
-        .into_iter()
-        .find(|(id, ..)| id == worker)
-        .map(|(_, _, public)| public)
-        .context("What you type cannot be sealed to that worker: a host another worker made has no key for it. Answer it on that worker")
+/// The public sealing key of `worker`: none for one the owner did not enroll.
+pub fn sealing_key(worker: &str) -> Result<Option<[u8; 32]>> {
+    let mut recipients = recipients()?.into_iter();
+    let found = recipients.find(|(id, ..)| id == worker);
+    Ok(found.map(|(_, _, public)| public))
 }
 
 /// The coordinator's record of `name`, if any.

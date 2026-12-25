@@ -148,6 +148,8 @@ pub struct Harness {
     pub secret_requests: Vec<Value>,
     /// The other workers that do not answer `secret_requests`, by id.
     pub secrets_unanswered: Vec<String>,
+    /// Each `secret_requests`' arguments, in order.
+    pub secret_reads: Vec<Value>,
     /// `secret_decide` is refused with this, as before it leaves the worker.
     pub refuse_secret_decide: Option<String>,
     /// Each `secret_decide`'s arguments, in order.

@@ -42,6 +42,7 @@ vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
+vendetta-instance = { path = "../../crates/instance" }
 vendetta-chat-router = { path = "../../crates/chat-router", features = ["testing"] }
 chrono.workspace = true
 png.workspace = true

@@ -27,12 +27,8 @@ use vendetta_people::people::remote::{
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
-use vendetta_protocol::secrets::{
-    Actor, Changed, DecideArgs, Passed, PassedPlugin, RequestsAnswer, SECRET_DECIDE,
-    SECRET_REQUESTS, SealedAnswer, SecretRequest,
-};
+use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
-use vendetta_secrets::Who;
 
 /// What the coordinator's link needs of the control server.
 pub struct Hooks {
@@ -69,7 +65,7 @@ const CALL_TIME: Duration = Duration::from_secs(660);
 const AT_TIME: Duration = Duration::from_secs(190);
 
 /// Why a call about another worker's agent is refused while this one is not linked.
-const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
+pub(super) const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
 
 /// Whether `args` name another worker's agent or conversation: by a handle of
 /// this connection's, or by a wrapped key.
@@ -346,116 +342,6 @@ pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
     let mut cancelled = ask_giver(&link, worker, "cancel_alert", json!({"id": own}))?;
     cancelled["id"] = json!(id);
     Ok(Some(cancelled))
-}
-
-/// The open requests of this worker, `local`, and of every other, as each
-/// gives them to `who`: an agent's there, by its wrapped conversation, naming
-/// its worker. A worker that did not answer is `unanswered`: what it asked for
-/// may be open still.
-pub fn secret_requests(mut local: RequestsAnswer, who: &Who) -> RequestsAnswer {
-    let me = vendetta_base::enrollment::enrollment().map(|enrolled| enrolled.worker_id);
-    let others = super::coordinator::workers().workers.into_iter();
-    let others = others
-        .map(|worker| worker.id)
-        .filter(|id| me.as_ref() != Some(id));
-    let Ok(passed) = passed(who, None) else {
-        return local;
-    };
-    let args = json!({"passed": passed});
-    let (answered, failed) = link()
-        .and_then(|link| listed(&link, SECRET_REQUESTS, &args).ok())
-        .unwrap_or_default();
-    local.unanswered.extend(others.filter(|id| {
-        // One that refuses `who`, such as a platform whose approvals are off
-        // there, has none for it.
-        let refused = |failed: &Unanswered| failed.id == *id && failed.why.contains("owner_only: ");
-        !answered.iter().any(|(answered, ..)| answered == id) && !failed.iter().any(refused)
-    }));
-    for (_, name, mut result) in answered {
-        let requests = (result.get_mut("requests"))
-            .and_then(Value::as_array_mut)
-            .map(std::mem::take);
-        // Read one by one: one this worker cannot read hides none of the others.
-        let requests = requests
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|request| serde_json::from_value::<SecretRequest>(request).ok())
-            .filter_map(|mut request| {
-                let Actor::Agent(agent) = &mut request.requester else {
-                    return None;
-                };
-                agent.worker = Some(name.clone());
-                Some(request)
-            });
-        // As many as a worker holds open: a made host's word goes no further.
-        local
-            .requests
-            .extend(requests.take(vendetta_secrets::OPEN_TOTAL));
-    }
-    local.requests.sort_by_key(|request| request.at_ms);
-    local
-}
-
-/// `secret_decide` on another worker's open request, there, for `who`, whom this
-/// worker checked. What the owner typed crosses sealed to that worker, so neither
-/// the coordinator nor anything on the way reads it.
-pub fn secret_decide(mut args: DecideArgs, who: &Who) -> Result<Value> {
-    let link = link().context(UNLINKED)?;
-    let (worker, request) = prompt_worker(&args.request).context("Not another worker's request")?;
-    let sealed = (args.value.take())
-        .map(|value| {
-            ensure!(
-                value.expose().len() <= vendetta_protocol::secrets::MAX_VALUE,
-                "secrets_too_large"
-            );
-            let public = super::credentials::sealing_key(worker)?;
-            vendetta_secrets::sealed::seal_answer(&public, request, &value)
-        })
-        .transpose()?;
-    let mut params = serde_json::to_value(&args)?;
-    params["passed"] = json!(passed(who, sealed)?);
-    ask_giver(&link, worker, SECRET_DECIDE, params)
-}
-
-/// What another worker is told of `who`, whom this one lets decide.
-fn passed(who: &Who, sealed: Option<SealedAnswer>) -> Result<Passed> {
-    let plugin = match who {
-        Who::Owner => None,
-        Who::Plugin {
-            name,
-            approves: true,
-            apps,
-        } => Some(PassedPlugin {
-            name: name.clone(),
-            apps: *apps,
-        }),
-        _ => bail!("owner_only: another worker's requests are the owner's to decide"),
-    };
-    Ok(Passed { plugin, sealed })
-}
-
-/// `secret_requests` or `secret_decide` for another of the owner's workers: on
-/// this one's requests, with this one's rules for whoever asks there.
-pub fn secret_passed(method: &str, mut params: Value, stop: &AtomicBool) -> Result<Value> {
-    let passed = params
-        .as_object_mut()
-        .and_then(|params| params.remove("passed"))
-        .context("Another worker says who asks")?;
-    let Passed { plugin, sealed } = serde_json::from_value(passed)?;
-    let who = plugin.map_or(Who::Owner, |plugin| Who::Plugin {
-        name: plugin.name,
-        approves: true,
-        apps: plugin.apps,
-    });
-    ensure!(params.get("value").is_none(), "A value crosses sealed");
-    if let Some(sealed) = sealed {
-        let request = params["request"].as_str().unwrap_or_default();
-        let secret = vendetta_people::identity::seal_secret()?;
-        let value = vendetta_secrets::sealed::open_answer(&secret, request, &sealed)?;
-        params["value"] = serde_json::to_value(value)?;
-    }
-    let secrets = vendetta_people::secrets::worker();
-    vendetta_secrets::methods::serve_as(secrets, method, params, &who, stop)
 }
 
 /// This worker's alerts with every other linked worker's: theirs keyed to
@@ -773,12 +659,12 @@ pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
 }
 
 /// Each answering worker's `(id, name, result)`, and those whose call failed.
-type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
+pub(super) type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
 
 /// The coordinator's `fleet_list`: each linked worker's answer, and those
 /// whose call failed. None while the coordinator last said this worker is
 /// alone.
-fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
+pub(super) fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
     if ALONE
         .lock()
         .unwrap()

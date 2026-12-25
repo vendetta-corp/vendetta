@@ -40,8 +40,8 @@ pub(super) fn requests_nav(count: usize) -> Nav {
 }
 
 /// Every open secret request, a card per asking agent as the overview draws
-/// it, whether or not the overview shows that agent.
-pub(super) fn requests_page(requests: &[SecretRequest]) -> Page {
+/// it, whether or not the overview shows that agent, under what is `missing`.
+pub(super) fn requests_page(requests: &[SecretRequest], missing: &[String]) -> Page {
     let mut nodes = serde_json::Map::new();
     let mut keys: Vec<String> = Vec::new();
     for request in requests {
@@ -64,8 +64,14 @@ pub(super) fn requests_page(requests: &[SecretRequest]) -> Page {
     // One lane, so its cards draw and answer as the overview's do.
     nodes.insert(
         "top".into(),
-        json!({"kind": "stack", "children": ["head", "lanes"]}),
+        json!({"kind": "stack", "children": ["head", "missing", "lanes"]}),
     );
+    if !missing.is_empty() {
+        nodes.insert(
+            "missing".into(),
+            json!({"kind": "text", "text": missing.join("\n")}),
+        );
+    }
     nodes.insert(
         "head".into(),
         json!({"kind": "header", "title": "Secret requests",
@@ -106,7 +112,7 @@ impl Screen {
             .filter(|request| !self.decided.contains_key(&request.id))
             .cloned()
             .collect();
-        requests_page(&open)
+        requests_page(&open, &self.missing)
     }
 
     /// Whether the chooser's list of secret requests shows.
