@@ -230,7 +230,8 @@ pub fn request_busy_pause(tries: u32) -> Option<f64> {
 #[wasm_bindgen(js_name = requestWords)]
 pub fn request_words() -> String {
     use crate::requests::*;
-    serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
+    serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED,
+                       "againOnce": AGAIN_ONCE, "againTwice": AGAIN_TWICE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
         .to_string()
 }
 

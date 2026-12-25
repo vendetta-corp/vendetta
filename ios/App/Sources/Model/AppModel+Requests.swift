@@ -227,7 +227,7 @@ extension AppModel {
         frame["request"] = .string(id)
         return await withCheckedContinuation { continuation in
             requests[id] = continuation
-            if resent { unansweredRequests[id] = Unanswered(frame: .object(frame), order: 0) }
+            if resent { unansweredRequests[id] = Unanswered(frame: .object(frame), server: directId, order: 0) }
             let sent = send(.object(frame))
             Task { [weak self] in
                 guard await sent.value else {

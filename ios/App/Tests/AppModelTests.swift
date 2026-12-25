@@ -1542,6 +1542,9 @@ final class AppModelTests: XCTestCase {
     /// The owner's sends with this client ID that reached the mock, in order.
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
 
+    /// The connection that serves this model, none between two.
+    func connection(of model: AppModel) -> MockSocket? { (model.factory as? MockServer)?.live }
+
     func owned(_ model: AppModel, _ client: String?, in topic: String = "t-running") -> [Message] {
         model.state.messages[topic]?.filter { $0.from == .owner && $0.clientId == client } ?? []
     }
@@ -4051,6 +4054,133 @@ extension AppModelTests {
         XCTAssertTrue(named)
         XCTAssertEqual(model.path, [.topic("t-thinking")])
         XCTAssertEqual(model.draft("t-thinking"), "Kept across the switch")
+    }
+
+    /// A send unanswered as its coordinator goes: the worker that serves next never had
+    /// it, so it is not sent there and waits as not confirmed.
+    func testASendAnotherServerNeverHadIsNotConfirmedAndNotSentAgain() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockSocket.cutSends = [.taken]
+        model.send(text: "cut as the coordinator went", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "cut as the coordinator went" }?.clientId)
+        let went = await wait { self.sends(client).count == 1 }
+        MockFleet.setDown(true)
+        XCTAssertTrue(went)
+        let failed = await wait { model.direct?.name == "desk" && model.isOnline && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(failed)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertEqual(sends(client).count, 1, "never sent to desk")
+        // Sent again it may run twice, so its mark and its menu ask first, in those words.
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(model.sendAgainNote(message), AppModel.words.againTwice)
+    }
+
+    /// A message that waits for a link reads as not confirmed once the app moves to desk, and is only
+    /// then written there. Back on the coordinator, which never had it, it may run twice.
+    func testASendThatWaitedForItsLinkKeepsTheServerItWentTo() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.setDown(true)
+        let offline = await wait { !model.isOnline }
+        XCTAssertTrue(offline)
+        // Twice: written before the move is seen, it goes once more to desk.
+        MockSocket.cutSends = [.unheard, .unheard]
+        model.send(text: "waited for a link", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "waited for a link" }?.clientId)
+        let went = await wait { !self.sends(client).isEmpty && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(went, "written to desk, which never answers")
+        MockSocket.cutSends = []
+        MockFleet.setDown(false)
+        let back = await wait { model.direct == nil && model.isOnline }
+        XCTAssertTrue(back)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+    }
+
+    /// The same, back on a coordinator that names no chat's `fleet_key` yet: its snapshot sets the
+    /// chat's messages aside before the send fails, and it still comes back as not confirmed.
+    func testASendSetAsideWithItsChatComesBackNotConfirmed() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.lateKeys = true
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.state.topics["t-thinking"] != nil }
+        XCTAssertTrue(direct)
+        // Desk names this chat by another id than the coordinator will, as on a real fleet.
+        let aside = "t-desk-plan"
+        guard case .object(var topic) = MockSocket.topic(aside, "Plan", "idle", group: "g-mux") else { return XCTFail("a topic") }
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
+        let listed = await wait { model.state.topics[aside]?.fleetKey == "fleet-\(aside)" }
+        XCTAssertTrue(listed)
+        MockFleet.setDown(false)
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "cut as desk went", topic: aside)
+        let client = try XCTUnwrap(model.state.messages[aside]?.last { $0.text == "cut as desk went" }?.clientId)
+        // By way of vm, whose snapshot leaves the chat out as well: once the coordinator answers, the
+        // app says it is back while it is still on vm, and only then connects.
+        let back = await wait {
+            self.sends(client).count == 1 && model.direct == nil && self.connection(of: model) != nil && model.isOnline
+                && model.state.topics[aside] == nil
+        }
+        XCTAssertTrue(back, "on the coordinator, which names no key yet")
+        XCTAssertNil(model.state.messages[aside], "set aside")
+        topic["id"] = "t-named-late"
+        topic["fleet_key"] = .string("fleet-\(aside)")
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
+        let named = await wait { model.state.topics["t-named-late"] != nil }
+        XCTAssertTrue(named, "the coordinator's event reached this model")
+        let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first, "the chat took back what was set aside")
+        XCTAssertEqual(message.delivery, .failed)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(sends(client).count, 1, "never sent to the coordinator")
+    }
+
+    /// Marks sent from a page as its server went may have arrived: the page hears that, and keeps
+    /// its drafts without offering them as refused.
+    func testPageMarksAnotherServerNeverHadAreUnknownToTheirPage() async throws {
+        defer { MockSocket.diffThreads = [:] }
+        let model = await fleetModel()
+        // The coordinator takes them, and its answer goes nowhere: this connection says no more.
+        MockSocket.generation += 1
+        let mark = WirePageMark(
+            number: 1, plugin: "diff", page: "change-\(MockSocket.diffChange)", node: "f:0", line: nil, end_line: nil, note: "Cap it at 30 s")
+        let client = model.postPageMarks([mark], shown: [], text: "Fix these", topic: "t-thinking")
+        let taken = { MockSocket.pageMarkSends.filter { $0["client_id"].string == client }.count }
+        let went = await wait { taken() == 1 }
+        XCTAssertTrue(went)
+        MockFleet.setDown(true)
+        let outcome = await model.outcome(of: client)
+        XCTAssertEqual(outcome, .uncertain(AppModel.sendDropped))
+        XCTAssertEqual(taken(), 1, "never sent to desk")
+    }
+
+    /// What was on its way as the owner unpaired never goes to the next server paired.
+    func testNothingOnItsWayGoesToTheNextServerPaired() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "for the first server", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the first server" }?.clientId)
+        let cut = await wait { self.sends(client).count == 1 }
+        XCTAssertTrue(cut)
+        model.unpair()
+        XCTAssertTrue(model.unanswered.isEmpty)
+        XCTAssertTrue(model.unansweredRequests.isEmpty)
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+        let paired = await wait { model.isOnline && model.state.topics["t-running"] != nil }
+        XCTAssertTrue(paired)
+        // One sent now is heard after whatever the link sent as it came up.
+        model.send(text: "for the next one", topic: "t-running")
+        let next = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the next one" }?.clientId)
+        let heard = await wait { self.sends(next).count == 1 }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(sends(client).count, 1)
     }
 
     /// The size a view draws at, as it would take it with all the room it wants.
