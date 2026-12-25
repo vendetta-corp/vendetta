@@ -172,9 +172,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "agent_instructions" if names_elsewhere(control, args) => {
             may_ask(control, name, Asker::Owner)?;
             let mut result = by_keys(control, &link, name, args, &["key"])?;
-            if let Some(result) = &mut result {
+            if let Some(result) = result.as_mut().and_then(Value::as_object_mut) {
                 // Its worker names the agent by its own key.
-                result["key"] = args["key"].clone();
+                result.insert("key".into(), args["key"].clone());
             }
             Ok(result)
         }
