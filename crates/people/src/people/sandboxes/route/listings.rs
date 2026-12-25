@@ -6,9 +6,10 @@ use super::{Handle, Target, WRAPPING, link, one_moment, state_name, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
 use crate::people::sandboxes::{
-    Sandbox, Settings, cli, is_chats, master_folder, places, provisioner, settings, ssh_hosts,
+    Sandbox, Settings, cli, configured, is_chats, master_folder, places, provisioner, settings,
+    ssh_hosts,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
@@ -17,8 +18,9 @@ use vendetta_protocol::{
     SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key,
 };
 
-/// How long a sandbox may take to say what became of its prompts.
-const PROMPTS_TIME: Duration = Duration::from_secs(10);
+/// How long a sandbox may take to say what became of its prompts: less than
+/// another worker waits for this one's answer (the coordinator's `LISTING_TIME`).
+const PROMPTS_TIME: Duration = Duration::from_secs(5);
 
 /// The sandboxes as `list_sandboxes` answers.
 pub(in crate::people::sandboxes) fn sandbox_listing(links: &Links) -> Result<wire::SandboxList> {
@@ -714,32 +716,65 @@ fn theirs(name: &str, prompts: Vec<Value>) -> Vec<PromptState> {
         .collect()
 }
 
-/// The sandbox prompts among `ids`, asked of each sandbox now: its last listing
-/// may be older than the prompt. And the ids of a sandbox that runs and did not
-/// answer.
+/// The sandbox prompts among `ids`, asked of each sandbox now, all at once: its
+/// last listing may be older than the prompt. And the ids of each that did not
+/// answer: only one known to be stopped or removed holds none any more.
 pub fn prompts_by_id(ids: &[String]) -> (Vec<PromptState>, Vec<String>) {
-    let (mut listed, mut unanswered) = (Vec::new(), Vec::new());
-    let Some(links) = crate::people::sandboxes::link::links() else {
-        return (listed, unanswered);
-    };
+    match crate::people::sandboxes::link::links() {
+        Some(links) => prompts_of(&links, ids),
+        None => (
+            Vec::new(),
+            ids.iter()
+                .filter(|id| prompt_sandbox(id).is_some())
+                .cloned()
+                .collect(),
+        ),
+    }
+}
+
+/// Why no link names sandbox `name`: it was removed, once the settings say so.
+fn unlinked(links: &Links, name: &str) -> anyhow::Error {
+    let state = vendetta_protocol_rt::state_directory();
+    match links.settings() {
+        Ok(settings) if !configured(&settings, &state).iter().any(|s| s.name == name) => {
+            anyhow!("sandbox_stopped: {name} was removed")
+        }
+        Ok(_) => anyhow!("sandbox_unreachable: {name} is not linked yet"),
+        Err(unread) => unread,
+    }
+}
+
+pub(in crate::people::sandboxes) fn prompts_of(
+    links: &Links,
+    ids: &[String],
+) -> (Vec<PromptState>, Vec<String>) {
     let mut asked: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
     for id in ids {
         if let Some((name, _)) = prompt_sandbox(id) {
             asked.entry(name).or_default().push(id);
         }
     }
-    for (name, ids) in asked {
-        let Some(link) = links.get(name) else {
-            continue;
-        };
-        if !matches!(
-            link.known().state,
-            Some(SandboxState::Running | SandboxState::Unreachable | SandboxState::Updating)
-        ) {
-            continue;
-        }
-        match link.call("prompts", json!({}), PROMPTS_TIME) {
-            Ok(mut answer) => {
+    let time = vendetta_protocol::deadline("SANDBOX_PROMPTS", PROMPTS_TIME);
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let asking: Vec<_> = asked
+            .into_iter()
+            .map(|(name, ids)| {
+                let ask = move || match links.get(name) {
+                    Some(link) => link.call("prompts", json!({}), time),
+                    None => Err(unlinked(links, name)),
+                };
+                (name, ids, vendetta_instance::scoped(scope, ask))
+            })
+            .collect();
+        asking
+            .into_iter()
+            .map(|(name, ids, ask)| (name, ids, ask.join()))
+            .collect()
+    });
+    let (mut listed, mut unanswered) = (Vec::new(), Vec::new());
+    for (name, ids, answer) in answers {
+        match answer {
+            Ok(Ok(mut answer)) => {
                 let prompts = answer["prompts"].as_array_mut().map(std::mem::take);
                 listed.extend(
                     theirs(name, prompts.unwrap_or_default())
@@ -747,7 +782,8 @@ pub fn prompts_by_id(ids: &[String]) -> (Vec<PromptState>, Vec<String>) {
                         .filter(|prompt| ids.contains(&&prompt.prompt)),
                 );
             }
-            Err(_) => unanswered.extend(ids.into_iter().cloned()),
+            Ok(Err(error)) if error.to_string().starts_with("sandbox_stopped:") => {}
+            _ => unanswered.extend(ids.into_iter().cloned()),
         }
     }
     (listed, unanswered)

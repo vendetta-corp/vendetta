@@ -623,3 +623,94 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
         });
     }
 }
+
+#[test]
+fn only_a_stopped_or_removed_sandboxs_prompts_are_gone_and_a_hung_one_hides_no_others() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in its own process; set before any thread.
+    unsafe {
+        std::env::set_var("XDG_STATE_HOME", dir.path());
+        std::env::set_var("VENDETTA_TEST_SANDBOX_PROMPTS_MS", "300");
+    }
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let prompt = json!({"prompt": "7", "conversation_key": "vendetta:conversation:v1/6:claude/1:a",
+        "changed_ms": 1, "origin": {"kind": "owner"}, "text_hash": "h"});
+    let (hung, refusing, answering) = (linked(&[]), linked(&[]), linked(&[]));
+    // Linking reads its prompts too: these answers come after.
+    for (sandbox, answer) in [
+        (&hung, Err(HELD.into())),
+        (&refusing, Err("not now".into())),
+        (&answering, Ok(json!({"prompts": [prompt]}))),
+    ] {
+        running(sandbox);
+        sandbox.sandbox.answer("prompts", answer);
+    }
+    let away = |state, read| {
+        let link = Link::new(super::tests::sandbox("m"));
+        link.known.lock().unwrap().state = state;
+        link.read.store(read, Ordering::Release);
+        Arc::new(link)
+    };
+    let links = || Links {
+        links: Mutex::new(HashMap::from([
+            ("hung".to_owned(), hung.link.clone()),
+            ("refusing".to_owned(), refusing.link.clone()),
+            ("answering".to_owned(), answering.link.clone()),
+            ("unread".to_owned(), away(None, false)),
+            (
+                "unlinked".to_owned(),
+                away(Some(SandboxState::Running), true),
+            ),
+            (
+                "updating".to_owned(),
+                away(Some(SandboxState::Updating), true),
+            ),
+            (
+                "unusable".to_owned(),
+                away(Some(SandboxState::Unavailable), true),
+            ),
+            (
+                "stopped".to_owned(),
+                away(Some(SandboxState::Stopped), true),
+            ),
+            ("unfinished".to_owned(), away(None, true)),
+        ])),
+        publish: Box::new(|_| {}),
+        config: Some(config.clone()),
+    };
+    let ids: Vec<String> = [
+        "answering",
+        "hung",
+        "refusing",
+        "removed",
+        "stopped",
+        "unfinished",
+        "unlinked",
+        "unread",
+        "unusable",
+        "updating",
+    ]
+    .map(|name| vendetta_protocol::sandbox_prompt(name, "7"))
+    .to_vec();
+    let ask = || super::super::route::prompts_of(&links(), &ids);
+    let (listed, unanswered) = ask();
+    let listed: Vec<_> = listed.into_iter().map(|prompt| prompt.prompt).collect();
+    assert_eq!(listed, ["answering:7"]);
+    let unknown = [
+        "hung:7",
+        "refusing:7",
+        "unlinked:7",
+        "unread:7",
+        "unusable:7",
+        "updating:7",
+    ];
+    assert_eq!(unanswered, unknown);
+    // While the settings cannot be read, nothing says one was removed.
+    std::fs::write(&config, "not toml").unwrap();
+    let (_, unanswered) = ask();
+    assert!(
+        unanswered.contains(&"removed:7".to_owned()),
+        "{unanswered:?}"
+    );
+}
