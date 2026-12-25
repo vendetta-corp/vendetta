@@ -9,7 +9,7 @@
 //! handles in their arguments. A listing's entries pass through as the
 //! worker wrote them, keys wrapped.
 
-use super::{link::Link, policy, shared::Stores};
+use super::{link::Link, policy, registry::Registry, shared::Stores};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -91,12 +91,10 @@ struct Session {
     link: Arc<Link>,
 }
 
-#[derive(Default)]
 pub struct Router {
+    /// Names a worker that is not linked, for a refusal.
+    registry: Arc<Registry>,
     sessions: Mutex<HashMap<String, Session>>,
-    /// Each worker's name by its id, kept while it is not linked: a refusal
-    /// names it.
-    names: Mutex<HashMap<String, String>>,
     /// When each contained worker told each manager last: `(worker, manager)`.
     updates: Mutex<HashMap<(String, String), VecDeque<Instant>>>,
 }
@@ -107,21 +105,17 @@ const UPDATES_A_MINUTE: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
 
 impl Router {
-    /// The workers enrolled before this run, `(id, name)`.
-    pub fn knowing(names: impl IntoIterator<Item = (String, String)>) -> Self {
+    pub fn new(registry: Arc<Registry>) -> Self {
         Self {
-            names: Mutex::new(names.into_iter().collect()),
-            ..Self::default()
+            registry,
+            sessions: Mutex::default(),
+            updates: Mutex::default(),
         }
     }
 
     /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
     pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
-        self.names
-            .lock()
-            .unwrap()
-            .insert(id.to_owned(), name.to_owned());
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
@@ -149,17 +143,15 @@ impl Router {
     }
 
     pub fn link(&self, id: &str) -> Result<Arc<Link>> {
-        self.sessions
-            .lock()
-            .unwrap()
-            .get(id)
-            .map(|session| session.link.clone())
-            .with_context(|| match self.names.lock().unwrap().get(id) {
-                Some(name) => {
-                    format!("worker_unreachable: {name} is not linked to the coordinator now")
-                }
-                None => "worker_unreachable: its worker is not one of the coordinator's".into(),
-            })
+        let sessions = self.sessions.lock().unwrap();
+        let link = sessions.get(id).map(|session| session.link.clone());
+        drop(sessions);
+        link.with_context(|| match self.registry.name(id) {
+            Some(name) => {
+                format!("worker_unreachable: {name} is not linked to the coordinator now")
+            }
+            None => "worker_unreachable: its worker is not one of the coordinator's".into(),
+        })
     }
 
     /// Every linked worker: `(id, name, link)`.
@@ -302,8 +294,16 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         WRAPPING.unwrap_prompts(id, method, &mut args);
-        let link = self.link(id)?;
-        let mut lease = link.lease_for_caller(owner_caller)?;
+        let lease = self
+            .link(id)
+            .and_then(|link| link.lease_for_caller(owner_caller));
+        let mut lease = match lease {
+            // A contained worker is told no other's name, nor whether it is enrolled.
+            Err(_) if !owner_caller => {
+                bail!("worker_unreachable: its worker can't be reached through the coordinator now")
+            }
+            lease => lease?,
+        };
         if let Some(inner) = agent
             && args.get("id").is_some()
         {
@@ -587,7 +587,13 @@ mod tests {
 
     #[test]
     fn a_call_that_names_a_worker_is_about_what_that_worker_gave_an_id() {
-        let router = Router::default();
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            vendetta_protocol::BuildInfo::default(),
+            Box::new(|_| {}),
+        );
+        let router = Router::new(Arc::new(registry.unwrap()));
         let of_worker = |method, params| {
             let call = json!({"worker": "00112233aabbccdd", "method": method, "params": params});
             let error = router.handle("mac", true, "fleet_call", call).unwrap_err();
