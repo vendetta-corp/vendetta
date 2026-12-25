@@ -4462,6 +4462,34 @@ fn a_worker_that_missed_a_read_is_asked_again_with_nothing_reported() {
     assert!(cards[1].get("buttons").is_some(), "{}", cards[1]);
 }
 
+/// A worker that is not linked was asked nothing: no read follows until its link's
+/// event.
+#[test]
+fn a_worker_that_is_not_linked_is_read_again_only_when_something_is_reported() {
+    const WORKER: &str = "00112233aabbccdd";
+    let instance = vendetta_instance::Instance::new("secrets unlinked");
+    let _entered = instance.enter();
+    instance.set_var("VENDETTA_TEST_SECRETS_RETRY_MS", "0");
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    harness.lock().secrets_unlinked = true;
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(harness.lock().secret_reads.len(), 1);
+
+    let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().secrets_unanswered.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(harness.lock().secret_reads.len(), 2);
+    assert_eq!(secret_cards(&hub).len(), 1);
+}
+
 /// What cannot be sealed to the agent's worker stays here: its card waits, and
 /// the owner is told why.
 #[test]
