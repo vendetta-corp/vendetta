@@ -10,14 +10,17 @@ use std::{
     collections::HashMap,
     sync::{
         Mutex, OnceLock,
-        mpsc::{self, Receiver, SyncSender},
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::plugins::HOST_COMMAND_TIME;
 
 /// Calls waiting at once, at most.
 const MAX: usize = 32;
+/// How often a waiting call looks whether its caller went.
+const POLL: Duration = Duration::from_millis(200);
 
 struct Call {
     payload: Value,
@@ -160,6 +163,37 @@ pub fn wait_for(
     }
 }
 
+/// As [`wait_for`], but once `gone` is set the call is dropped and `ended` tells the
+/// host, which may be waiting on the owner for it. A stopping worker's calls are not
+/// ended so: the host finishes them, as a save whose caller cannot send it again.
+pub fn wait_while(
+    call: u64,
+    answer: &Receiver<Result<Value, String>>,
+    time: Duration,
+    gone: &AtomicBool,
+    ended: impl FnOnce(),
+) -> Result<Value> {
+    let until = Instant::now() + time;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match answer.recv_timeout(left.min(POLL)) {
+            Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
+            Ok(result) => return result.map_err(|error| anyhow::anyhow!(error)),
+            Err(_) => return wait_for(call, answer, Duration::ZERO),
+        }
+        if gone.load(Ordering::Acquire) {
+            let dropped = {
+                let mut registry = registry().lock().unwrap();
+                registry.calls.remove(&call).is_some() && !registry.closed
+            };
+            if dropped {
+                ended();
+            }
+            anyhow::bail!("host_gone: the caller went");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +218,34 @@ mod tests {
             );
             install(Box::new(|_| {}));
             assert!(begin(json!({})).is_ok(), "started again, it takes calls");
+        });
+    }
+
+    #[test]
+    fn a_call_whose_caller_went_ends_on_the_host_too_but_a_stopping_workers_does_not() {
+        vendetta_instance::Instance::new("caller-went").run(|| {
+            let long = Duration::from_secs(60);
+            let told = AtomicBool::new(false);
+            let tell = || told.store(true, Ordering::Release);
+            let (call, answer) = begin(json!({"secret": "secret_ask"})).unwrap();
+            take(call).unwrap();
+            let error = wait_while(call, &answer, long, &AtomicBool::new(true), tell);
+            assert!(error.unwrap_err().to_string().contains("the caller went"));
+            assert!(told.swap(false, Ordering::AcqRel));
+            assert!(reply(call, Ok(json!(1))).is_err(), "nobody hears an answer");
+            // Answered while its caller is there.
+            let (call, answer) = begin(json!({})).unwrap();
+            reply(call, Ok(json!(1))).unwrap();
+            let there = AtomicBool::new(false);
+            assert_eq!(
+                wait_while(call, &answer, long, &there, tell).unwrap(),
+                json!(1)
+            );
+            // Its worker stops, which ends its caller's connection as well.
+            let (call, answer) = begin(json!({})).unwrap();
+            close();
+            assert!(wait_while(call, &answer, long, &AtomicBool::new(true), tell).is_err());
+            assert!(!told.load(Ordering::Acquire), "the host goes on");
         });
     }
 

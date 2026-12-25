@@ -23,6 +23,22 @@ fn note_numbers_that_go_back_start_afresh() {
     assert_eq!(notes_after(&mut seen, 2), Some(1));
 }
 
+/// A sandbox's caller that went ends its own call alone, whoever else serves one.
+#[test]
+fn a_call_ended_in_the_sandbox_ends_here() {
+    let serving = super::host_calls::Serving::default();
+    let ended = |served: &super::host_calls::Served| served.ended.load(Ordering::Acquire);
+    let (one, two) = (serving.begin(1), serving.begin(2));
+    serving.end(1);
+    assert!(ended(&one) && !ended(&two));
+    // The number again, from a worker started afresh.
+    drop(one);
+    let again = serving.begin(1);
+    assert!(!ended(&again));
+    serving.end(7);
+    assert!(!ended(&again) && !ended(&two));
+}
+
 /// Every field of what changed wakes the refresh, notes too.
 #[test]
 fn a_note_alone_wakes_the_refresh() {

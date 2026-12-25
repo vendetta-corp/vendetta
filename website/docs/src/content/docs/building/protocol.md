@@ -187,6 +187,7 @@ afresh.
 | `ui_call {call, plugin}` | Topic `ui_calls`: an action waits for `plugin`, which reads it with `ui_take` and answers with `ui_reply`. |
 | `ui_wanted {plugin, page}` | Topic `ui_calls`: a device opened a page `plugin` builds on request; publish it with `ui_set_page`. |
 | `host_call {call}` | Topic `host_calls`, inside a sandbox: a plugin command waits for the host, whose link reads it with `host_take` and answers with `host_reply`. |
+| `host_call_ended {call}` | Topic `host_calls`, inside a sandbox: the caller of a `secret_*` call went before its answer; the host stops waiting on the owner for it, and its card stays. |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
@@ -2038,7 +2039,12 @@ the command it runs, cut to 200 characters, in memory only. `scopes`, the first 
 `session` (the requesting conversation, across resumes, until deleted, 7 days at most), `once` (one call),
 `project` (every agent of its project, for `minutes`), `always` (an allow entry for the
 item and project, reads only). A request expires
-after 10 minutes.
+after 10 minutes. A call that would open a card showing the same as one its requester has open,
+for the same whole command (a save: with the same values), waits on that one, if no call
+waits on it now and it has 2 minutes left; calls confirming the same config share one. At most
+16 are open for one requester, a sandbox's agents together, and 64 for all agents (the owner's
+terminal's are not among those): past that a call that needs a new card is `secrets_failed`,
+saying to wait for the owner's answer.
 
 A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
 `subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant

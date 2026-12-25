@@ -12,6 +12,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
+use vendetta_protocol::Event;
 use vendetta_protocol::secrets::{
     AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_ASK, SECRET_CALLER, SECRET_GRANTS,
     SECRET_REQUEST, SECRET_REVEAL, SECRET_REVOKE, SECRET_SAVE, SECRET_SAVE_CHECK, SECRET_SEARCH,
@@ -107,20 +108,24 @@ fn payload(method: &str, params: Value, caller: &Value) -> Result<Value> {
 }
 
 /// Inside a sandbox: hands an agent's call to the host and waits for its
-/// answer. `announce` publishes the `host_call` event for the call's number.
+/// answer, or until `gone`: its caller hung up, which ends the call there too.
+/// `announce` publishes the `host_call` and `host_call_ended` events.
 pub fn forward(
     method: &str,
     params: Value,
     caller: &Value,
-    announce: impl FnOnce(u64),
+    gone: &AtomicBool,
+    announce: impl Fn(&Event),
 ) -> Result<Value> {
     let wait = wait_of(method, &params);
     let payload = payload(method, params, caller)?;
     let _waiting = Waiting::take()
         .context("host_busy: too many secret calls wait for the host; try again shortly")?;
     let (call, answer) = host_calls::begin(payload)?;
-    announce(call);
-    host_calls::wait_for(call, &answer, wait)
+    announce(&Event::HostCall { call });
+    host_calls::wait_while(call, &answer, wait, gone, || {
+        announce(&Event::HostCallEnded { call });
+    })
 }
 
 /// Whether a call the host's link took is a secret call.

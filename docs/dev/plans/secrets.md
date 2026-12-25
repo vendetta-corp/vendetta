@@ -207,7 +207,9 @@ shown as plain text and marked as its words; the command is memory only. Decisio
 owner's: `secret_decide` from the owner's terminal or a plugin whose manifest has the
 `approves_secrets` role (app, Telegram, Discord; messaging acting for a paired device);
 no other plugin decides. Telegram and Discord show cards unless their table sets
-`secret_approvals = false`. An undecided card expires in 10 minutes.
+`secret_approvals = false`. An undecided card expires in 10 minutes. One requester has at
+most 16 open and all agents have 64 (`requests.rs`); a repeat of an open request waits on its
+card, unless a live call does: what the owner gives must not go to the wrong one.
 
 With a coordinator each worker lists the others' open requests too, and passes a decision on to
 the worker that asked (`worker::fleet::secret_requests`, `secret_decide`), which keeps the policy,

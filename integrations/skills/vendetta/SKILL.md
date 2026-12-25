@@ -262,7 +262,8 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   words they will read; keep it short and free of anything secret. The call waits 90 s (`--wait SECONDS`, up to 600); unanswered,
   it prints a request id and exits 75. You get a message when they decide; then run the
   same command again with `--request ID`. If they deny it, don't ask again unless they
-  say so.
+  say so. If it says too many requests wait for the owner, ask for nothing more until they
+  answer.
 - A grant usually covers this conversation, so later commands run at once.
 - `save` makes a new item from stdin, or with `--from -- CMD` from that command's
   output, which you never see: use it for a token you mint. CMD runs only once the vault
