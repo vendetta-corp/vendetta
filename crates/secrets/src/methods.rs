@@ -76,14 +76,27 @@ fn owner_or(secrets: &Secrets, method: &str, who: &Who, role: Role) -> Result<()
     }
 }
 
-/// `who`, when it may see and decide the open requests, as [`serve`] checks for
-/// this worker's own: another worker's are for it too.
+/// `who`, when it may ask for other workers' open requests: as [`serve`] checks
+/// for this worker's own, but for a coordinator's plugin, whose platform each
+/// worker turns on or off for its own agents' alone.
 pub fn decider(secrets: &Secrets, method: &str, who: &Result<Who, String>) -> Result<Who> {
     let who = who
         .as_ref()
         .map_err(|why| anyhow!("owner_only: {method} is for the owner: {why}"))?;
-    owner_or(secrets, method, who, Role::Cards)?;
+    if !relayed(who) {
+        owner_or(secrets, method, who, Role::Cards)?;
+    }
     Ok(who.clone())
+}
+
+/// Whether `who` is a coordinator's plugin that approves secrets.
+fn relayed(who: &Who) -> bool {
+    matches!(who, Who::Plugin { name, approves: true, .. } if name.starts_with(crate::COORDINATOR_PLUGIN))
+}
+
+/// Whether `who`, a [`decider`], has this worker's own requests too.
+pub fn has_own(secrets: &Secrets, who: &Who) -> bool {
+    owner_or(secrets, wire::SECRET_REQUESTS, who, Role::Cards).is_ok()
 }
 
 /// Whether `who` may set or confirm the policy: the owner's terminal or the
@@ -255,10 +268,14 @@ fn serve_plain(
         }
         wire::SECRET_REQUESTS => {
             owner_or(secrets, method, who, Role::Cards)?;
-            empty(&params)?;
+            let args: wire::RequestsArgs = args(params)?;
+            let mut requests = secrets.requests(who);
+            if let Some(id) = args.request {
+                requests.retain(|request| request.id == id);
+            }
             serde_json::to_value(RequestsAnswer {
-                requests: secrets.requests(who),
-                unanswered: Vec::new(),
+                requests,
+                ..RequestsAnswer::default()
             })?
         }
         wire::SECRET_DECIDE => {
@@ -432,6 +449,45 @@ mod tests {
     fn refused(secrets: &Secrets, method: &str, params: Value, who: &Who) -> bool {
         serve_as(secrets, method, params, who, &AtomicBool::new(false))
             .is_err_and(|error| error.to_string().starts_with("owner_only"))
+    }
+
+    /// A platform turned off here has none of this worker's cards, a coordinator's
+    /// too, whose other workers each say for themselves.
+    #[test]
+    fn a_platform_off_here_is_off_for_this_workers_cards_whoever_relays_it() {
+        let setup = crate::tests::setup();
+        let secrets = &setup.secrets;
+        let plugin = |name: &str| Who::Plugin {
+            name: name.into(),
+            approves: true,
+            apps: true,
+        };
+        let (own, relayed) = (plugin("app"), plugin("coordinator-app"));
+        let asks = |who: &Who| decider(secrets, wire::SECRET_REQUESTS, &Ok(who.clone())).is_ok();
+        for who in [&own, &relayed] {
+            assert!(asks(who) && has_own(secrets, who), "{who:?}");
+        }
+        let off = json!({"policy": {"approvals": {"app": false}}});
+        serve_as(
+            secrets,
+            wire::SECRET_POLICY_SET,
+            off,
+            &Who::Owner,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        for who in [&own, &relayed] {
+            assert!(!has_own(secrets, who), "{who:?}");
+            assert!(refused(secrets, wire::SECRET_REQUESTS, json!({}), who));
+        }
+        assert!(asks(&relayed));
+        assert!(!asks(&own));
+        let agent = Who::Plugin {
+            name: "coordinator-other".into(),
+            approves: false,
+            apps: false,
+        };
+        assert!(!asks(&agent));
     }
 
     #[test]

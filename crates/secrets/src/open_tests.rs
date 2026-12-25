@@ -121,6 +121,11 @@ fn one_requesters_open_cards_are_few_and_a_repeat_waits_on_its_own() {
     decide(&setup, &first, false, None);
     let next = reads(&setup, &me, "0").unwrap();
     assert_ne!(next, first);
+    // Another worker shows one by an id of this form alone.
+    assert!(
+        vendetta_protocol::secrets::valid_request_id(&next),
+        "{next}"
+    );
     assert!(reads(&setup, &me, "more").is_err());
     // So does their time.
     setup.secrets.upkeep(now_ms() + REQUEST_LIFETIME_MS + 1);

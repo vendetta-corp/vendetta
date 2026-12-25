@@ -32,7 +32,7 @@ pub(crate) fn listed() -> Value {
 
 #[test]
 fn each_asking_agent_shows_its_oldest_request() {
-    let requests = parse(&listed()).unwrap();
+    let requests = parse(listed()).unwrap().requests;
     let asks = asks(&requests, &HashMap::new(), &HashSet::new());
     let one = &asks["c:one"];
     assert_eq!(one.request, "r1");
@@ -88,7 +88,7 @@ fn recorder(reply: Result<Value, String>) -> (impl Fn(&str, Value) -> Result<Val
 
 #[test]
 fn decisions_name_the_scope_and_a_saves_vault() {
-    let requests = parse(&listed()).unwrap();
+    let requests = parse(listed()).unwrap().requests;
     let (call, log) = recorder(Ok(json!({"grant": "g1"})));
     assert_eq!(
         decide(&call, &requests[0], Choice::Allow(Scope::Project), None).unwrap(),
@@ -131,7 +131,7 @@ fn decisions_name_the_scope_and_a_saves_vault() {
 
 #[test]
 fn a_refusal_is_worded_for_the_owner() {
-    let requests = parse(&listed()).unwrap();
+    let requests = parse(listed()).unwrap().requests;
     let (call, _) = recorder(Err("secrets_expired: request r1".into()));
     assert_eq!(
         decide(&call, &requests[0], Choice::Allow(Scope::Session), None).unwrap_err(),
@@ -140,8 +140,68 @@ fn a_refusal_is_worded_for_the_owner() {
 }
 
 #[test]
+fn a_decision_another_worker_may_have_taken_is_unknown_not_refused() {
+    let mut requests = parse(listed()).unwrap().requests;
+    let Actor::Agent(agent) = &mut requests[0].requester else {
+        panic!("an agent asks");
+    };
+    agent.worker = Some("studio".into());
+    let said = |error: &str| {
+        let (call, _) = recorder(Err(error.into()));
+        decide(&call, &requests[0], Choice::Deny, None).unwrap_err()
+    };
+    let unknown =
+        "Whether studio took your answer is unknown. Its card stays while the request is open.";
+    assert_eq!(
+        said("worker_uncertain: the link ended; it may have been decided"),
+        unknown
+    );
+    assert_eq!(said("Control request secret_decide failed: gone"), unknown);
+    assert_eq!(
+        said("worker_unreachable: studio is not linked to the coordinator now"),
+        "Nothing was decided: studio cannot be reached now."
+    );
+    assert_eq!(
+        said("secrets_unsealed: no key to seal it to"),
+        "Nothing was sent: no key to seal it to."
+    );
+}
+
+#[test]
+fn a_silent_workers_requests_stay_until_their_time_is_up() {
+    const STUDIO: &str = "00112233aabbccdd";
+    const LAPTOP: &str = "ddccbbaa33221100";
+    let shown = || {
+        let mut requests = parse(listed()).unwrap().requests;
+        for (request, worker) in requests.iter_mut().zip([STUDIO, LAPTOP]) {
+            request.id = vendetta_protocol::worker_prompt(worker, &request.id);
+        }
+        requests
+    };
+    let answer = || {
+        parse(json!({"requests": [], "unanswered": [
+            {"id": STUDIO, "name": "studio", "why": "Not linked to the coordinator now"}],
+            "withheld": "over ssh"}))
+        .unwrap()
+    };
+    let now = shown()[0].expires_ms;
+    let kept_at = |now| kept(answer(), shown(), now).requests;
+    // The third is this worker's own, which it no longer lists.
+    assert_eq!(kept_at(now - 1), shown()[..1]);
+    assert_eq!(kept_at(now), []);
+    assert_eq!(
+        missing(&answer()),
+        [
+            "studio did not answer; what its agents ask for may be missing. \
+             Not linked to the coordinator now",
+            "over ssh"
+        ]
+    );
+}
+
+#[test]
 fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
-    let requests = parse(&json!({"requests": [
+    let requests = parse(json!({"requests": [
         {"id": "r4", "access": "ask", "at_ms": 1000, "expires_ms": 601_000,
             "requester": {"kind": "agent", "conversation_key": "c:one", "title": "First worker"},
             "ask": {"label": "GitHub 2FA code", "origin": "https://github.com"},
@@ -159,7 +219,8 @@ fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
                 {"title": "trust_project (new)", "detail": "agents can trust a project's vendetta.toml"}]},
             "scopes": ["once"]},
     ]}))
-    .unwrap();
+    .unwrap()
+    .requests;
     let asks = asks(&requests, &HashMap::new(), &HashSet::new());
     let one = &asks["c:one"];
     assert_eq!(one.headline, "Asks you for “GitHub 2FA code”");

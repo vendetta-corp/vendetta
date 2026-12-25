@@ -152,7 +152,11 @@ vendetta secret decide ID --deny
 
 With a [coordinator](/running/coordinator/), cards of agents on every worker show in each app, chat, and
 chooser, naming the worker, and your answer goes there. While that worker is out of reach its cards
-wait, and nothing is decided.
+wait, and nothing is decided; `vendetta secret requests` and the chooser's list name it.
+
+In a terminal opened over ssh from another machine, these commands and the chooser show and decide
+only the cards of agents on the worker you are logged in to, and say so. Answer the others in an
+app, or in a terminal on the machine whose agent asks.
 
 Telegram and Discord show cards unless their table says `secret_approvals = false`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.
