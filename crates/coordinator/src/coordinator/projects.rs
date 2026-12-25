@@ -505,6 +505,12 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
         trust: file.trust.clone(),
         bindings: file.bindings.clone(),
         workflows: file.workflows.clone(),
+        runs: view
+            .workers
+            .iter()
+            .filter(|worker| worker.run.is_some())
+            .map(|worker| worker.name.clone())
+            .collect(),
     }
 }
 

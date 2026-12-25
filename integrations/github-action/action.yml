@@ -1,0 +1,21 @@
+name: Vendetta agent
+description: Makes this job a place for Vendetta's agents, until the last of them is done
+branding: { icon: terminal, color: gray-dark }
+runs:
+  using: composite
+  steps:
+    - name: Hide what Vendetta sent
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/run.sh" hide'
+    - name: Install
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+      run: '"$GITHUB_ACTION_PATH/run.sh" install'
+    - name: Agents
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/run.sh" agents'
+    - name: Leave
+      if: always()
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/run.sh" leave'

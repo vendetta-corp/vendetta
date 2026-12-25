@@ -111,7 +111,8 @@ impl Rollouts {
     }
 
     /// Starts a rollout of `revision`: refused while one runs, while a worker
-    /// is not linked, or while a platform among them has no release.
+    /// is not linked, or while a platform among them has no release. A run's
+    /// worker has no part in it: it ends with its agents.
     pub fn start(&self, registry: &Registry, revision: &str) -> Result<Rollout> {
         let mut state = self.state.lock().unwrap();
         if let Some(current) = state.as_ref() {
@@ -121,7 +122,8 @@ impl Rollouts {
                 current.revision
             );
         }
-        let records = registry.records();
+        let mut records = registry.records();
+        records.retain(|record| record.run.is_none());
         let mut platforms = vec![crate::update::layout::platform()];
         for record in &records {
             ensure!(
@@ -633,4 +635,43 @@ fn words(value: &impl serde::Serialize) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::{BuildInfo, rpc::hosts::RunKind};
+
+    #[test]
+    fn a_run_not_linked_holds_no_rollout_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let rollouts = Rollouts::open(dir.path(), "notify".into()).unwrap();
+        let release = rollouts.folder("r1", &crate::update::layout::platform());
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::write(release.join("release.json"), "{}").unwrap();
+        let enroll = |id: &str, run: Option<RunKind>| {
+            let record = super::super::registry::Record {
+                id: id.repeat(16),
+                name: id.into(),
+                identity_pub: id.into(),
+                run,
+                ..Default::default()
+            };
+            registry.enroll(record, "token").unwrap();
+        };
+        enroll("a", Some(RunKind::default()));
+        let started = rollouts.start(&registry, "r1").unwrap();
+        assert!(started.workers.is_empty(), "{started:?}");
+        // Any other worker not linked still does.
+        let rollouts = Rollouts::open(&dir.path().join("other"), "notify".into()).unwrap();
+        enroll("b", None);
+        let refused = rollouts.start(&registry, "r1").unwrap_err().to_string();
+        assert!(refused.contains("Worker b is not linked"), "{refused}");
+    }
 }

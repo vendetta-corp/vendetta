@@ -160,7 +160,7 @@ impl Projects for Coordinated {
 
 /// Of the workers with a present checkout of `id` (this one by `saved.me`),
 /// whether this one runs its declared agents: the Master's worker when it
-/// has one, else the first by name. Read from the cache, so it holds while
+/// has one, else the first by name; never a run. Read from the cache, so it holds while
 /// the coordinator is down.
 pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) -> bool {
     let Some(record) = saved.projects.iter().find(|record| record.id == id) else {
@@ -178,6 +178,11 @@ pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) ->
             }
         })
         .collect();
+    let run = |worker: &str| saved.runs.iter().any(|run| run == worker);
+    if run(&saved.me) {
+        return false;
+    }
+    workers.retain(|worker| !run(worker));
     workers.sort_unstable();
     workers.dedup();
     let mine = record
@@ -192,6 +197,16 @@ pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) ->
         Some(master) => master == saved.me,
         None => workers.first() == Some(&saved.me.as_str()),
     }
+}
+
+/// The workers that are runs, by name, as last synced.
+pub fn runs() -> Vec<String> {
+    if !coordinated() {
+        return Vec::new();
+    }
+    read(&vendetta_protocol_rt::state_directory())
+        .map(|saved| saved.runs)
+        .unwrap_or_default()
 }
 
 /// The other workers' places, as last synced: none while alone.
@@ -392,6 +407,7 @@ pub(super) fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
         saved.places = reply.places;
         saved.bindings = reply.bindings;
         saved.workflows = reply.workflows;
+        saved.runs = reply.runs;
         changed = *saved != before;
         changed
     })?;

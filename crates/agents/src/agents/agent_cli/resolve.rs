@@ -295,6 +295,16 @@ pub(super) fn checkout_here(client: &Client, name: &str) -> Result<Option<PathBu
         .and_then(|listed| listed.checkout_here().map(PathBuf::from)))
 }
 
+/// The id of the project named `name`; none for a name no record has.
+pub(super) fn project_id(client: &Client, name: &str) -> Result<Option<String>> {
+    Ok(client
+        .request(&ListProjects {})?
+        .projects
+        .into_iter()
+        .find(|listed| !listed.record.chats && listed.record.name == name)
+        .map(|listed| listed.record.id))
+}
+
 /// `[harnesses] default` as the worker reads it: this process never loads
 /// the harness settings, so its own reading falls to the first launchable.
 pub(super) fn default_provider(client: &Client) -> Result<String> {

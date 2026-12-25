@@ -282,7 +282,7 @@ final class AppModel {
     var workersAway: Set<String> = [] { didSet { if workersAway != oldValue { refreshLooks(feeds.keys) } } }
     /// The coordinator's workers with their OS and icon, as its latest list gives them, kept
     /// between runs so icons draw before the first snapshot; empty off a coordinator.
-    var workers: [WireWorkerAddress] = AppModel.savedWorkers()
+    var workers: [WireWorkerAddress] = AppModel.savedWorkers() { didSet { if workers != oldValue { refreshWords(feeds.keys) } } }
     /// The worker the app is paired with, on a worker's pairing (`self_worker`): it never falls
     /// back.
     var pairedWorker: String? {

@@ -7,6 +7,12 @@ What each release contains. `vendetta --version` names yours; `vendetta release`
 
 Vendetta makes no compatibility guarantee between releases: a release may change the config, the protocols, and the state it keeps.
 
+## Latest changes
+
+Not in a release yet.
+
+- [GitHub Actions](/running/hosts/#github-actions): an agent can run on a runner of its project's repository, `vendetta agent create --place github`.
+
 ## 0.2.0
 
 The current version.

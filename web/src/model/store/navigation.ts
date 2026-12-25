@@ -4,7 +4,7 @@ import { type CarryTopic } from "../../kit/connect";
 import { type Ref, type Reference, parseReference, withoutReferenceLink } from "../../kit/references";
 import { chatVisit, projectVisit, withVisit } from "../../kit/switcher";
 import { above, managersOf } from "../../kit/teams";
-import type { LinkedChat } from "../../kit/wire";
+import type { LinkedChat, RunKind } from "../../kit/wire";
 import { workerIcon } from "../../kit/workers";
 import * as webPush from "../push";
 import { writeLocal } from "../storage";
@@ -315,6 +315,11 @@ export class NavigationSlice {
   listedWorkerIconOf(this: AppStore, id: string): string | undefined {
     const listed = this.workerList.find((worker) => worker.id === id);
     return listed ? workerIcon(listed) : undefined;
+  }
+
+  /** The kind of run worker `id` is; none for any other computer. */
+  runOf(this: AppStore, id: string | undefined): RunKind | undefined {
+    return id ? this.workerList.find((worker) => worker.id === id)?.run : undefined;
   }
 
   /** A worker's name as a person reads it: never its id, which a server names a worker by when it has no name for it yet. */

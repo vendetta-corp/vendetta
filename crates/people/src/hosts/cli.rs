@@ -119,6 +119,9 @@ fn follow(
     started: &Value,
     at: Option<&str>,
 ) -> Result<()> {
+    if let Some(title) = started["job"]["title"].as_str() {
+        println!("{title}");
+    }
     let id = started["job"]["id"].as_str().context("No job")?.to_owned();
     let mut said: Option<String> = None;
     loop {
@@ -228,7 +231,7 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
                 ensure!(line.trim() == name, "Not destroyed");
             }
             job("host_destroy", json!({"name": name}), at.as_deref())?;
-            println!("Destroyed {name}");
+            println!("Removed {name}");
             Ok(())
         }
         Command::Options { json, at } => {

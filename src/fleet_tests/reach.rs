@@ -288,14 +288,22 @@ fn every_call_that_names_a_worker_runs_on_it() {
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
     for method in at_a_worker() {
         let args = json!({"at": "other", "name": "box"});
+        // An agent reads a worker's jobs as it does its own worker's.
+        if method == "jobs" {
+            a.0.as_agent(&caller, method, args.clone()).unwrap();
+            let asked = (method.to_owned(), json!({"name": "box"}));
+            assert_eq!(remote.last().unwrap(), asked);
+        }
         let before = remote.heard.lock().unwrap().len();
-        let refused =
-            a.0.as_agent(&caller, method, args.clone())
-                .expect_err(method);
-        assert!(
-            refused.to_string().contains("owner_only"),
-            "{method}: {refused:#}"
-        );
+        if method != "jobs" {
+            let refused =
+                a.0.as_agent(&caller, method, args.clone())
+                    .expect_err(method);
+            assert!(
+                refused.to_string().contains("owner_only"),
+                "{method}: {refused:#}"
+            );
+        }
         assert_eq!(
             remote.heard.lock().unwrap().len(),
             before,

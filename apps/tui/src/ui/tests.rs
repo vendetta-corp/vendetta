@@ -5461,6 +5461,15 @@ fn an_agent_row_leads_its_folder_with_where_it_runs_on_a_fleet() {
         app.place_of(100)
             .is_some_and(|(short, full)| short == "arch" && full == "arch")
     );
+    // A run has its mark before its name, where fonts have it.
+    let run = serde_json::json!({"kind": "github", "name": "GitHub run", "glyph": "\u{f09b}",
+        "svg": "", "png": ""});
+    app.teams
+        .run_workers
+        .insert("arch".into(), serde_json::from_value(run).unwrap());
+    assert_eq!(app.place_of(100).unwrap().0, "arch");
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Nerd);
+    assert_eq!(app.place_of(100).unwrap().0, "\u{f09b} arch");
     if let Ok(folder) = std::env::var("VENDETTA_TEST_SHOTS_DIR") {
         for (name, screen) in [("alone", &alone), ("fleet", &fleet)] {
             std::fs::write(format!("{folder}/chooser-places-{name}.txt"), screen).unwrap();

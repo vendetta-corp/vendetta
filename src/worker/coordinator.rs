@@ -136,6 +136,34 @@ impl Drop for OneAtATime {
     }
 }
 
+/// Settles the runs this worker made, each minute, on a thread of its own:
+/// one whose worker is gone is removed.
+fn tidy_runs() {
+    vendetta_instance::instance_local! {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    }
+    vendetta_instance::instance_local! {
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    }
+    let every = vendetta_protocol::timer("RUN_TIDY", Duration::from_secs(60));
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|at| at.elapsed() < every) {
+        return;
+    }
+    let Some(running) = OneAtATime::start(RUNNING.instance_value()) else {
+        return;
+    };
+    *last = Some(Instant::now());
+    let _ = vendetta_instance::Builder::new()
+        .name("runs".into())
+        .spawn(move || {
+            let _running = running;
+            if let Err(error) = vendetta_people::hosts::runs::tidy() {
+                eprintln!("Hosts: looking after the runs made here: {error:#}");
+            }
+        });
+}
+
 /// The coordinator's `workers` event: its list is asked again.
 pub(crate) fn want_workers() {
     *WANT_WORKERS.lock().unwrap() = Some(Instant::now());
@@ -220,8 +248,14 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
                     )
                 })
                 .and_then(|answer| Ok(serde_json::from_value::<ListWorkersReply>(answer)?));
+            let known = workers().workers;
             match told.and_then(|workers| remember_workers(&directory(), &workers)) {
-                Ok(true) => (hooks.deliver)(&Event::Workers),
+                Ok(true) => {
+                    (hooks.deliver)(&Event::Workers);
+                    if known.iter().any(|worker| !enrolled_with(&worker.id)) {
+                        crate::worker::fleet::left(&hooks);
+                    }
+                }
                 Ok(false) => {}
                 Err(error) => {
                     eprintln!("Coordinator link: its workers: {error:#}");
@@ -252,6 +286,11 @@ pub fn workers() -> ListWorkersReply {
         }
     }
     told
+}
+
+/// Whether worker `id` is one of the coordinator's, as it last said.
+pub(crate) fn enrolled_with(id: &str) -> bool {
+    workers().workers.iter().any(|worker| worker.id == id)
 }
 
 /// `worker_set_icon` on a worker: passed to the coordinator, which keeps it.
@@ -851,6 +890,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 sync_claims();
                 super::proxies::sync();
                 crate::tools::pipe::sync();
+                tidy_runs();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }

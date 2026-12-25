@@ -556,6 +556,7 @@ fn devices_hear_each_change_of_the_workers_and_nothing_when_none_changed() {
         name: "vm".into(),
         os: "linux".into(),
         icon: None,
+        run: None,
         url: url.map(str::to_owned),
         state,
     };

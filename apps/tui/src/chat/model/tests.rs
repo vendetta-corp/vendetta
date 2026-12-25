@@ -463,26 +463,38 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
 fn a_chats_worker_icon_is_the_kits_for_its_os_and_the_owners_pick() {
     let mut model = online(&fixture("sync.json")[..1]);
     let mut topic = model.topic("t1").unwrap().clone();
-    assert_eq!(model.worker_icon(&topic), None);
+    assert_eq!(model.worker_icon(&model.place(&topic)), None);
     topic.worker = Some(vendetta_app_wire::TopicWorker {
         id: "w2".into(),
         name: "mac".into(),
     });
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("linux"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("linux")
+    );
     model.apply(Incoming::Frame(
         json!({"type": "workers", "seq": 1000, "workers": [
             {"id": "w2", "name": "mac", "os": "macos", "state": "linked"},
             {"id": "w3", "name": "pi", "os": "linux", "icon": "🦊", "state": "linked"},
         ]}),
     ));
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("apple"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("apple")
+    );
     topic.worker.as_mut().unwrap().id = "w3".into();
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("🦊"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("🦊")
+    );
     // An empty list keeps the one known.
     model.apply(Incoming::Frame(
         json!({"type": "workers", "seq": 1001, "workers": []}),
     ));
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("🦊"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("🦊")
+    );
 }
 
 #[test]

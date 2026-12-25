@@ -279,10 +279,11 @@ pub fn socket(
         return None;
     }
     let git = is_git(socket);
+    let proxies = of(&coordinator.proxies, &coordinator.registry, worker);
     let offered = if git {
-        !coordinator.proxies.git.is_empty()
+        !proxies.git.is_empty()
     } else {
-        coordinator.proxies.claude
+        proxies.claude
     };
     (offered && coordinator.proxy_targets.may_join(worker, git, target))
         .then(|| folder(worker, target).join(socket))
@@ -359,6 +360,10 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
         .collect();
     let mut known = coordinator.proxy_targets.known.lock().unwrap();
     for (id, answer) in answers {
+        // A run is offered no git (`of`).
+        if plugin == GIT && coordinator.registry.is_run(&id) {
+            continue;
+        }
         match answer {
             Ok(answer) => {
                 known.entry(id).or_default().answered(
@@ -651,6 +656,16 @@ impl Told {
         self.folders = told;
         Some(folders)
     }
+}
+
+/// Those of `proxies` worker `id` is offered. Git's reaches every repository
+/// of its login: never a run's.
+pub(super) fn of(proxies: &Proxies, registry: &super::registry::Registry, id: &str) -> Proxies {
+    let mut proxies = proxies.clone();
+    if registry.is_run(id) {
+        proxies.git.clear();
+    }
+    proxies
 }
 
 #[cfg(test)]

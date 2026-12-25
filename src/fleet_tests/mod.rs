@@ -31,6 +31,7 @@ mod partial_history;
 mod proxies;
 mod reach;
 mod receipts;
+mod runs;
 mod schedules;
 mod tool_detail;
 mod workers;
