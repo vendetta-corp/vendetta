@@ -116,6 +116,15 @@ final class MentionLinkTests: XCTestCase {
         XCTAssertEqual(after.x, before.x - 10, accuracy: 0.5)
         XCTAssertEqual(after.y, before.y, accuracy: 0.5)
 
+        // Cut off by the table's edge, it lifts from the part that shows.
+        table.contentOffset.x = 30
+        let cut = try XCTUnwrap(lifts().links["Run 12"]).center(in: holder)
+        let edge = table.convert(table.bounds, to: holder).minX
+        // The first column starts 12 points into the table.
+        let end = before.x + (before.x - edge - 12) - 30
+        XCTAssertGreaterThan(end, edge)
+        XCTAssertEqual(cut.x, (edge + end) / 2, accuracy: 1)
+
         // The row moving within its cell while the menu is open: it closes to where the link is now.
         table.contentOffset.x = 0
         cell.show(try row("links", text, day: Date(timeIntervalSince1970: 0)), actions: nil)
@@ -123,10 +132,33 @@ final class MentionLinkTests: XCTestCase {
             interaction, configuration: short.menu, dismissalPreviewForItemWithIdentifier: short.menu.identifier))
         XCTAssertGreaterThan(moved.target.center.y, short.preview.target.center.y + 10)
 
+        // The table gone from the message: its link, no longer drawn, has nowhere to close to.
+        let gone = try XCTUnwrap(links["Run 12"]).menu
+        XCTAssertNotNil(delegate.contextMenuInteraction?(
+            interaction, configuration: gone, dismissalPreviewForItemWithIdentifier: gone.identifier))
+        cell.show(try row("links", text.components(separatedBy: "\n\n| Run")[0]), actions: nil)
+        XCTAssertNil(delegate.contextMenuInteraction?(
+            interaction, configuration: gone, dismissalPreviewForItemWithIdentifier: gone.identifier))
+
         // The cell drawing another message holds no link of the one before.
         cell.show(try row("other", text), actions: nil)
         XCTAssertNil(delegate.contextMenuInteraction?(
             interaction, configuration: short.menu, dismissalPreviewForItemWithIdentifier: short.menu.identifier))
+    }
+
+    /// A link's text off screen while its menu is open has no preview to close to: one needs a window.
+    func testALinkOffScreenHasNoPreview() {
+        let view = UITextView(usingTextLayoutManager: false)
+        view.frame = CGRect(x: 0, y: 0, width: 300, height: 40)
+        view.attributedText = NSAttributedString(string: "Notes", attributes: [.link: URL(string: "https://example.com/notes")!])
+        let coordinator = LinkText.Coordinator()
+        coordinator.attach(to: view)
+        let link = NSValue(range: NSRange(location: 0, length: 5))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.addSubview(view)
+        XCTAssertNotNil(coordinator.preview(link))
+        view.removeFromSuperview()
+        XCTAssertNil(coordinator.preview(link))
     }
 }
 

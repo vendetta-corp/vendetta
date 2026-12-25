@@ -454,7 +454,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     /// A held link alone, lifted from where it shows; nil (the whole row) for the message's own
     /// menu, and once the cell no longer draws the link.
     private func preview(_ identifier: any NSCopying) -> UITargetedPreview? {
-        guard let held = identifier as? HeldLink, held.message == row?.message.id, holder.window != nil,
+        guard let held = identifier as? HeldLink, held.message == row?.message.id, holder.window != nil, !held.clip.isHidden,
             let (words, rect) = held.tiles.drawn(held.link)
         else { return nil }
         let shown = holder.convert(rect, from: held.tiles).intersection(holder.convert(held.clip.bounds, from: held.clip))

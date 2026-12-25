@@ -387,7 +387,7 @@ struct LinkText: UIViewRepresentable {
 
         /// The link alone, lifted from where it sits in the text.
         func preview(_ identifier: any NSCopying) -> UITargetedPreview? {
-            guard let view, let range = (identifier as? NSValue)?.rangeValue,
+            guard let view, view.window != nil, let range = (identifier as? NSValue)?.rangeValue,
                   NSMaxRange(range) <= view.textStorage.length
             else { return nil }
             let layout = view.layoutManager
