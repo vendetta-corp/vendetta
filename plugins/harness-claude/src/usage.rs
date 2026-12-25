@@ -79,24 +79,39 @@ fn switch(output: &str) -> Option<Switch> {
         .then(|| Switch::Model(name.to_owned()))
 }
 
-/// How far back from its end [`last_switch`] reads a transcript.
+/// How far back from its end [`switches`] reads a transcript.
 const SWITCH_BYTES: u64 = 256 * 1024;
 
-/// The newest `/model` or `/effort` the end of a session's transcript records.
-pub fn last_switch(transcript: &Path, session_id: &str) -> Option<Switch> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = fs::File::open(transcript).ok()?;
-    let from = file.metadata().ok()?.len().saturating_sub(SWITCH_BYTES);
-    file.seek(SeekFrom::Start(from)).ok()?;
-    let mut tail = Vec::new();
-    file.take(SWITCH_BYTES).read_to_end(&mut tail).ok()?;
-    tail.split(|byte| *byte == b'\n').rev().find_map(|line| {
-        let record: Value = serde_json::from_slice(line).ok()?;
-        (record["type"] == "user"
+/// What `/model` and `/effort` lines a session's transcript records from the byte
+/// `from` and the time `since` on, oldest first, and where the last ends.
+pub fn switches(transcript: &Path, session_id: &str, from: u64, since: i64) -> (Vec<Switch>, u64) {
+    use std::io::{BufRead, Read, Seek, SeekFrom};
+    let mut found = (Vec::new(), from);
+    let Ok(mut file) = fs::File::open(transcript) else {
+        return found;
+    };
+    let length = file.metadata().map_or(0, |meta| meta.len());
+    let mut at = from.max(length.saturating_sub(SWITCH_BYTES));
+    if file.seek(SeekFrom::Start(at)).is_err() {
+        return found;
+    }
+    for line in std::io::BufReader::new(file.take(SWITCH_BYTES)).split(b'\n') {
+        let Ok(line) = line else { break };
+        at += line.len() as u64 + 1;
+        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if record["type"] == "user"
             && record["isSidechain"] == false
-            && record["sessionId"] == session_id)
-            .then(|| record["message"]["content"].as_str().and_then(switch))?
-    })
+            && record["sessionId"] == session_id
+            && info::timestamp_ms(&record).is_some_and(|written| written >= since)
+            && let Some(switch) = record["message"]["content"].as_str().and_then(switch)
+        {
+            found.0.push(switch);
+            found.1 = at;
+        }
+    }
+    found
 }
 
 impl UsageRecords for Usage {
@@ -144,13 +159,10 @@ impl UsageRecords for Usage {
         // A model `/model` switched to is named as Claude showed it; the
         // catalog gives its id.
         let switched = self.switched.as_deref().map(|name| {
-            catalog
-                .iter()
-                .find(|entry| entry.name.as_deref() == Some(name))
-                .map_or_else(
-                    || (name.to_owned(), None),
-                    |entry| (entry.id.clone(), Some(entry)),
-                )
+            catalog.iter().find(|entry| entry.name == name).map_or_else(
+                || (name.to_owned(), None),
+                |entry| (entry.id.clone(), Some(entry)),
+            )
         });
         let id = switched
             .as_ref()
@@ -163,7 +175,7 @@ impl UsageRecords for Usage {
         let model = id.map(|id| {
             let mut model = info::model(id, None);
             if let Some(name) = listed
-                .and_then(|entry| entry.name.clone())
+                .map(|entry| entry.name.clone())
                 .or_else(|| self.switched.clone())
             {
                 model.name = name;
@@ -341,7 +353,7 @@ pub fn config_root(transcript: &Path) -> Option<PathBuf> {
 /// One model of Claude Code's cached catalog.
 struct Listed {
     id: String,
-    name: Option<String>,
+    name: String,
     window: Option<u64>,
     /// Its default effort, and those it takes.
     effort: Option<String>,
@@ -376,12 +388,15 @@ fn catalog(config: &Path) -> Vec<Listed> {
         let own = (&value["catalog"]["config"], false);
         for (config, published) in configs.iter().map(|config| (config, true)).chain([own]) {
             for model in config["models"].as_array().into_iter().flatten() {
-                let Some(id) = info::label(&model["id"]) else {
+                // The account's `*.badges.json` lists its models again by id alone.
+                let (Some(id), Some(name)) =
+                    (info::label(&model["id"]), info::label(&model["name"]))
+                else {
                     continue;
                 };
-                listed.push(Listed {
+                let entry = Listed {
                     id,
-                    name: info::label(&model["name"]),
+                    name,
                     window: model["runtime"]["max_input_tokens"]
                         .as_u64()
                         .or_else(|| model["context_window"].as_u64())
@@ -395,7 +410,10 @@ fn catalog(config: &Path) -> Vec<Listed> {
                         .collect(),
                     published,
                     fetched,
-                });
+                };
+                if entry.window.is_some() || entry.effort.is_some() || !entry.efforts.is_empty() {
+                    listed.push(entry);
+                }
             }
         }
     }
@@ -416,7 +434,7 @@ pub fn effort_of(
     let name = name.strip_suffix(" (1M context)").unwrap_or(name);
     let entry = catalog(config)
         .into_iter()
-        .find(|entry| entry.name.as_deref() == Some(name))?;
+        .find(|entry| entry.name == name)?;
     let rank = |level: &str| EFFORTS.iter().position(|known| *known == level);
     let most = rank(wanted.or(entry.effort.as_deref())?)?;
     let most = cap.and_then(rank).map_or(most, |cap| most.min(cap));

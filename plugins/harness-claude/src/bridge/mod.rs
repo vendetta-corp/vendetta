@@ -41,6 +41,9 @@ const HOLD: Duration = Duration::from_secs(20);
 /// how often it is looked at meanwhile. Claude writes it about 0.15 s after.
 const SWITCH_WAIT: Duration = Duration::from_secs(2);
 const SWITCH_LOOK: Duration = Duration::from_millis(50);
+/// How long, and how often, a line that took longer is still looked for.
+const SWITCH_LATE: Duration = Duration::from_secs(60);
+const SWITCH_LATE_LOOK: Duration = Duration::from_secs(1);
 /// How often a helper removes records its root's gone helpers left;
 /// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
@@ -150,6 +153,8 @@ pub(super) struct Observed {
     pub(super) permission_mode: Option<String>,
     /// When the model or effort last changed.
     pub(super) choice_ms: Option<i64>,
+    /// When the helper that said so was last there.
+    pub(super) heard: i64,
     pub(super) at: i64,
 }
 
@@ -187,6 +192,7 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
+                heard: record.hook.heartbeat_ms,
                 at: record.hook.updated_ms,
             })
         })
@@ -495,6 +501,7 @@ pub(crate) fn run() -> Result<()> {
         held: None,
         header: None,
         switching: None,
+        switches: Default::default(),
         choice_ms: None,
     };
     let prior = earlier(&records, root, &start, &host.hook);

@@ -780,7 +780,7 @@ struct ChatDialogs: ViewModifier {
 
 /// Reads the agent's model and context at each of the chat's `ChatFacts.Moment`s, and on its
 /// `Progress` while they are not known.
-private struct FactsReader: ViewModifier {
+struct FactsReader: ViewModifier {
     @Environment(AppModel.self) private var model
     let facts: ChatFacts
     let topic: String?
@@ -790,7 +790,9 @@ private struct FactsReader: ViewModifier {
     func body(content: Content) -> some View {
         let progress = ChatFacts.Progress(topic.map { model.feed($0) })
         content
-            .task(id: ChatFacts.Moment(topic: topic, info: info, running: running)) { facts.read(model, topic: topic) }
+            .task(id: ChatFacts.Moment(topic: topic, info: info, running: running, online: model.isOnline)) {
+                if model.isOnline { facts.read(model, topic: topic) }
+            }
             .onChange(of: progress) { facts.progressed(model, topic: topic) }
     }
 }

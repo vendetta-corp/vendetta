@@ -3,7 +3,7 @@
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
     Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
-    Pending, Poll, Queued, Settle, Settlement, Snapshot, Switching,
+    Pending, Poll, Queued, Settle, Settlement, Snapshot, SwitchLines, Switching,
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
@@ -58,6 +58,7 @@ pub(super) struct Host {
     /// The model and effort Claude's header last named.
     pub(super) header: Option<HeaderEffort>,
     pub(super) switching: Option<Switching>,
+    pub(super) switches: SwitchLines,
     /// When either last changed, as the record tells it.
     pub(super) choice_ms: Option<i64>,
 }
@@ -252,19 +253,34 @@ impl Host {
         if self.header.as_ref() == Some(&now) {
             return;
         }
-        // One still waited for was never told: the change is from before it.
         let was = self.header.replace(now.clone());
-        self.switching = Some(Switching::new(was, now));
+        self.switching = match (was, self.switching.take()) {
+            (Some(was), Some(switching)) => Some(switching.then(was, now)),
+            (Some(was), None) => Some(Switching::new(was, now)),
+            // The first a helper reads is no change. One an earlier helper of the
+            // session did not live to tell has its line since that one last did.
+            (None, _) => {
+                let session = &self.identity.session_id;
+                let earlier = self.observed.as_ref().filter(|was| was.session == *session);
+                self.switches = SwitchLines::since(earlier.map_or_else(
+                    || chrono::Utc::now().timestamp_millis(),
+                    |was| was.choice_ms.map_or(was.heard, |told| told + 1),
+                ));
+                earlier.map(|_| Switching::handed_over(now))
+            }
+        };
     }
-    /// Tells of a noted change once `agent_info` answers with it.
+    /// Tells of a noted change once `agent_info` answers with it, else after
+    /// [`super::SWITCH_WAIT`] and again if its line comes later.
     pub(super) fn settle_switch(&mut self) -> Result<()> {
-        let session = &self.identity.session_id;
-        if self
-            .switching
-            .as_mut()
-            .is_some_and(|switching| switching.over(session))
-        {
+        let Some(switching) = &mut self.switching else {
+            return Ok(());
+        };
+        let (tell, over) = switching.look(&mut self.switches, &self.identity.session_id);
+        if over {
             self.switching = None;
+        }
+        if tell {
             let now = chrono::Utc::now().timestamp_millis();
             self.choice_ms = Some(self.choice_ms.map_or(now, |was| now.max(was + 1)));
             self.persist()?;
@@ -522,6 +538,7 @@ impl Host {
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
+                heard: record.hook.heartbeat_ms,
                 at: updated_ms,
             });
         }

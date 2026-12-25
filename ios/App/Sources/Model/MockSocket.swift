@@ -66,6 +66,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
     /// How many of a chat's next info reads fail, as before a new agent is bound to it.
     nonisolated(unsafe) static var unbound: [String: Int] = [:]
+    /// How many of a chat's next info reads are never answered, as one the connection drops under.
+    nonisolated(unsafe) static var unanswered: [String: Int] = [:]
     /// `MUX_START_QUEUED=1`: a message waits behind a starting agent's first.
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = ProcessInfo.processInfo.environment["MUX_START_QUEUED"] == nil
         ? runningQueue : runningQueue.merging(["t-starting": [["id": "s1", "text": "Then compare the sizes before and after"]]]) { $1 }

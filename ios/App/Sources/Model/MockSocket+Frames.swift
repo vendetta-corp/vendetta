@@ -572,6 +572,10 @@ extension MockSocket {
             case "info":
                 // As an agent's records read: model, context, session, and limits.
                 let topic = frame["args"]["topic"].string ?? ""
+                if let left = Self.unanswered[topic], left > 0 {
+                    Self.unanswered[topic] = left - 1
+                    return
+                }
                 if let left = Self.unbound[topic], left > 0 {
                     Self.unbound[topic] = left - 1
                     push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,

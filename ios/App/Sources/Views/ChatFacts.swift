@@ -19,20 +19,23 @@ final class ChatFacts {
     private var unsupported = false
 
     /// When to read: as the chat opens, its agent's start finishes, the agent is bound to the chat,
-    /// its turns begin and end, and the server says its model or effort changed.
+    /// its turns begin and end, the server says its model or effort changed, and back online: a read
+    /// the connection took with it is never sent again.
     struct Moment: Equatable {
         var topic: String?
         var conversation: String?
         var starting: Bool
         var running: Bool
         var choiceMs: Int64?
+        var online: Bool
 
-        init(topic: String?, info: Topic?, running: Bool) {
+        init(topic: String?, info: Topic?, running: Bool, online: Bool = true) {
             self.topic = topic
             conversation = info?.conversation
             starting = info?.starting == true
             self.running = running
             choiceMs = info?.choiceMs
+            self.online = online
         }
     }
 
