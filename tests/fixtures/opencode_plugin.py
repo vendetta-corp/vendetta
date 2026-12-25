@@ -21,8 +21,10 @@ def _template(opencode):
     """The installed package for this OpenCode, made once: as OpenCode writes it."""
     version = _version(opencode)
     template = CACHE / version
-    if (template / 'node_modules').is_dir():
+    if (template / 'package.json').is_file():
         return template
+    # CI's build cache keeps the folders under target/ without their files.
+    shutil.rmtree(template, ignore_errors=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     making = Path(tempfile.mkdtemp(prefix=f'{version}.', dir=CACHE))
     (making / 'package.json').write_text(
