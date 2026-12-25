@@ -398,8 +398,10 @@ pub fn command(command: Command) -> Result<()> {
                     .map(|item| format!("{} ({})", item.title, item.vault))
                     .collect();
                 let how = match &entry.granted {
-                    Some(GrantedBy::Grant { grant }) => format!(" by grant {grant}"),
-                    Some(other) => format!(" by {}", granted_word(other)),
+                    Some(by) => match by.grant_words() {
+                        Some(grants) => format!(" by {grants}"),
+                        None => format!(" by {}", granted_word(by)),
+                    },
                     None => String::new(),
                 };
                 let items = match (entry.access, &entry.label) {

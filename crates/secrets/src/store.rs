@@ -88,41 +88,48 @@ impl Store {
         write(
             &self.dir.join(GRANTS),
             &GrantsFile {
-                grants: self.free_for(None).cloned().collect(),
+                grants: self.free_for(&[]).cloned().collect(),
             },
         )
     }
 
-    /// The grants a read may use: not one another read claimed, `own` its own claim.
-    pub(crate) fn free_for(&self, own: Option<&str>) -> impl Iterator<Item = &Grant> {
+    /// The grants a read may use: not one another read claimed. A read that claimed its
+    /// `own` once grants already uses no other once grant.
+    pub(crate) fn free_for(&self, own: &[String]) -> impl Iterator<Item = &Grant> {
         self.grants.iter().filter(move |grant| {
-            own == Some(grant.id.as_str()) || !self.claimed.contains(&grant.id)
+            if own.is_empty() {
+                !self.claimed.contains(&grant.id)
+            } else {
+                grant.scope != Scope::Once || own.contains(&grant.id)
+            }
         })
     }
 
-    /// Claims grant `id` for one read, if it is a once grant: whether it is.
-    pub(crate) fn claim(&mut self, id: &str) -> Result<bool> {
-        let once = |grant: &Grant| grant.id == id && grant.scope == Scope::Once;
-        if !self.grants.iter().any(once) {
-            return Ok(false);
+    /// Claims the once grants `ids`, free now, for one read: all, or on an error none.
+    pub(crate) fn claim(&mut self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
         }
-        self.claimed.push(id.to_owned());
-        self.save_grants()?;
-        Ok(true)
+        let before = self.claimed.len();
+        self.claimed.extend_from_slice(ids);
+        self.save_grants()
+            .inspect_err(|_| self.claimed.truncate(before))
     }
 
-    /// Whether grant `id`, claimed for a read, was neither revoked nor ended since.
-    pub(crate) fn still_claimed(&self, id: &str, now_ms: u64) -> bool {
-        self.grants
-            .iter()
-            .any(|grant| grant.id == id && grant.expires_ms.is_none_or(|end| end > now_ms))
+    /// Whether every one of `ids`, claimed for a read, was neither revoked nor ended since.
+    pub(crate) fn still_claimed(&self, ids: &[String], now_ms: u64) -> bool {
+        ids.iter().all(|id| {
+            self.grants
+                .iter()
+                .any(|grant| grant.id == *id && grant.expires_ms.is_none_or(|end| end > now_ms))
+        })
     }
 
-    /// The read that claimed `id` ended: the grant is `used`, or as it was before.
-    pub(crate) fn unclaim(&mut self, id: &str, used: bool) -> Result<()> {
-        self.claimed.retain(|claimed| claimed != id);
+    /// The read that claimed `ids` ended: all are `used`, or as they were before.
+    pub(crate) fn unclaim(&mut self, ids: &[String], used: bool) -> Result<()> {
+        self.claimed.retain(|claimed| !ids.contains(claimed));
         if used {
-            self.grants.retain(|grant| grant.id != id);
+            self.grants.retain(|grant| !ids.contains(&grant.id));
         }
         self.save_grants()
     }

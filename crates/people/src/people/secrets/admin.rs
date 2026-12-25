@@ -505,7 +505,7 @@ mod tests {
                 person: Some("someone-else".into()),
                 worker: None,
             })),
-            granted: Some(GrantedBy::Grant { grant: "g1".into() }),
+            granted: Some(GrantedBy::grant("g1")),
             program: Some("/usr/bin/gh".into()),
         };
         let item = AuditItem {

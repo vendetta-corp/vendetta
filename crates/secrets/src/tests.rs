@@ -510,12 +510,7 @@ fn a_request_waits_for_the_owner_and_a_session_grant_covers_the_next() {
         )
         .unwrap();
     assert_eq!(values[0].value.expose(), VALUE);
-    assert_eq!(
-        granted,
-        GrantedBy::Grant {
-            grant: grant.clone()
-        }
-    );
+    assert_eq!(granted, GrantedBy::grant(&grant));
     let grants = setup.secrets.grants(&Who::Owner).unwrap();
     let end = grants[0].expires_ms.unwrap();
     assert!(end > now_ms() && end <= now_ms() + SESSION_MS);
@@ -939,7 +934,7 @@ fn a_grant_that_runs_out_is_audited() {
     assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
     let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
     assert_eq!(entries[0].action, AuditAction::Expire);
-    assert_eq!(entries[0].granted, Some(GrantedBy::Grant { grant }));
+    assert_eq!(entries[0].granted, Some(GrantedBy::grant(grant)));
     assert_eq!(entries[0].items[0].title, "GitHub PAT");
 }
 

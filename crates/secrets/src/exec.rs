@@ -403,7 +403,9 @@ fn lost(error: RunError) -> anyhow::Error {
 /// What let a request through, in words.
 fn granted_words(granted: Option<&GrantedBy>) -> String {
     match granted {
-        Some(GrantedBy::Grant { grant }) => format!("by grant {grant}"),
+        Some(by @ GrantedBy::Grant { .. }) => {
+            format!("by {}", by.grant_words().unwrap_or_default())
+        }
         Some(GrantedBy::Allow) => "by an allow entry".to_owned(),
         Some(GrantedBy::Yolo) => "by YOLO".to_owned(),
         Some(GrantedBy::Owner) => "as the owner".to_owned(),
@@ -735,10 +737,10 @@ mod tests {
 
     #[test]
     fn grants_are_named_without_values() {
-        let grant = GrantedBy::Grant {
-            grant: "g-1".to_owned(),
-        };
+        let grant = GrantedBy::grant("g-1");
         assert_eq!(granted_words(Some(&grant)), "by grant g-1");
+        let grants = GrantedBy::grants(["g-1".to_owned(), "g-2".to_owned()]);
+        assert_eq!(granted_words(grants.as_ref()), "by grants g-1, g-2");
         assert_eq!(granted_words(Some(&GrantedBy::Allow)), "by an allow entry");
         assert_eq!(granted_words(None), "");
     }

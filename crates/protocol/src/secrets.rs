@@ -643,6 +643,9 @@ pub enum RequestState {
 pub enum GrantedBy {
     Grant {
         grant: String,
+        /// The other grants a read of several items relied on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<String>,
     },
     Allow,
     Yolo,
@@ -650,6 +653,34 @@ pub enum GrantedBy {
     /// The owner's terminal read a vault agents do not see with `any_vault`.
     AnyVault,
     Config,
+}
+
+impl GrantedBy {
+    /// One grant alone.
+    pub fn grant(grant: impl Into<String>) -> Self {
+        Self::Grant {
+            grant: grant.into(),
+            also: Vec::new(),
+        }
+    }
+
+    /// Every one of `grants`; `None` without any.
+    pub fn grants(grants: impl IntoIterator<Item = String>) -> Option<Self> {
+        let mut grants = grants.into_iter();
+        Some(Self::Grant {
+            grant: grants.next()?,
+            also: grants.collect(),
+        })
+    }
+
+    /// The grants relied on, in words: `grant g-1`, `grants g-1, g-2`.
+    pub fn grant_words(&self) -> Option<String> {
+        match self {
+            Self::Grant { grant, also } if also.is_empty() => Some(format!("grant {grant}")),
+            Self::Grant { grant, also } => Some(format!("grants {grant}, {}", also.join(", "))),
+            _ => None,
+        }
+    }
 }
 
 /// `secret_reveal {references, ...}`: `secret_request`'s arguments; the

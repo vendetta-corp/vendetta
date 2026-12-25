@@ -10,16 +10,18 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use std::{
+    cmp::Reverse,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
     now_ms,
     secrets::{
-        Access, Actor, AgentRef, AuditAction, Changed, DEFAULT_FIELD, DEFAULT_WAIT_MS, ErrorCode,
-        Found, GrantedBy, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS, Policy,
-        ProviderState, ProviderStatus, ProviderSummary, RequestState, RevealArgs, RevealedValue,
-        Scope, SearchArgs, SecretRef, SecretValue, StatusAnswer, UrlsArgs, VaultName,
+        Access, Actor, AgentRef, AuditAction, Changed, DEFAULT_FIELD, DEFAULT_WAIT_MS, Described,
+        ErrorCode, Found, Grant, GrantedBy, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS,
+        Policy, ProviderState, ProviderStatus, ProviderSummary, RequestState, RevealArgs,
+        RevealedValue, Scope, SearchArgs, SecretRef, SecretValue, StatusAnswer, UrlsArgs,
+        VaultName,
     },
 };
 
@@ -266,45 +268,55 @@ impl Secrets {
     }
 
     /// How an agent's reads are covered without asking, if they are; `own`: the once
-    /// grant this read claimed already.
+    /// grants this read claimed already. An item takes a once grant only when nothing
+    /// lasting covers it.
     pub(crate) fn covered(
         &self,
         store: &Store,
         effective: &Policy,
         agent: &AgentRef,
         items: &[Resolved],
-        own: Option<&str>,
+        own: &[String],
         now_ms: u64,
-    ) -> Option<GrantedBy> {
+    ) -> Option<Cover> {
         let project = agent.project.as_deref().unwrap_or_default();
-        let mut grant: Option<String> = None;
-        let mut allow = false;
-        for resolved in items {
-            let item = &resolved.described.item;
-            let field = &resolved.described.field;
-            if let Some(found) = store.free_for(own).find(|grant| {
+        let (once, lasting): (Vec<&Grant>, Vec<&Grant>) = store
+            .free_for(own)
+            .filter(|grant| {
                 grant.access == Access::Read
                     && grant.expires_ms.is_none_or(|end| end > now_ms)
                     && subject_is(&grant.subject, agent)
-                    && grant.items.iter().any(|granted| {
-                        granted.scheme == resolved.scheme()
-                            && granted.vault_id == item.vault.id
-                            && granted.item_id.as_deref() == Some(item.id.as_str())
-                            && granted.field.as_deref().is_none_or(|named| named == field)
-                    })
-            }) {
-                grant.get_or_insert_with(|| found.id.clone());
-            } else if policy::allows(effective, resolved.scheme(), item, field, project) {
+            })
+            .partition(|grant| grant.scope == Scope::Once);
+        let mut used: Vec<String> = Vec::new();
+        let mut allow = false;
+        let mut left = Vec::new();
+        for resolved in items {
+            let Resolved { described, .. } = resolved;
+            if let Some(found) = lasting.iter().find(|grant| gives(grant, resolved)) {
+                if !used.contains(&found.id) {
+                    used.push(found.id.clone());
+                }
+            } else if policy::allows(
+                effective,
+                resolved.scheme(),
+                &described.item,
+                &described.field,
+                project,
+            ) {
                 allow = true;
             } else if !effective.yolo {
-                return None;
+                left.push(resolved);
             }
         }
-        Some(match (grant, allow) {
-            (Some(grant), _) => GrantedBy::Grant { grant },
-            (None, true) => GrantedBy::Allow,
-            (None, false) => GrantedBy::Yolo,
-        })
+        let once = fewest(&once, &left)?;
+        used.extend_from_slice(&once);
+        let granted = GrantedBy::grants(used).unwrap_or(if allow {
+            GrantedBy::Allow
+        } else {
+            GrantedBy::Yolo
+        });
+        Some(Cover { granted, once })
     }
 
     /// `secret_request` for an agent: a grant covering the references, or an
@@ -328,8 +340,8 @@ impl Secrets {
         )?;
         let now = now_ms();
         let covered =
-            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, None, now)))?;
-        if let Some(granted) = covered {
+            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, &[], now)))?;
+        if let Some(Cover { granted, .. }) = covered {
             return Ok(Asked {
                 state: RequestState::Granted,
                 request: None,
@@ -359,10 +371,10 @@ impl Secrets {
         let effective = self.effective()?;
         let now = now_ms();
         let covered = self.with_store(|store| {
-            Ok(self.covered(store, &effective, agent, &asked.items, None, now))
+            Ok(self.covered(store, &effective, agent, &asked.items, &[], now))
         })?;
         match covered {
-            Some(granted) => asked.granted = Some(granted),
+            Some(Cover { granted, .. }) => asked.granted = Some(granted),
             None => {
                 asked.state = RequestState::Expired;
                 asked.granted = None;
@@ -371,41 +383,41 @@ impl Secrets {
         Ok(asked)
     }
 
-    /// What covers a read now, a once grant used up in the same store edit,
-    /// before any provider call, so two calls at once never both read it.
-    /// The id of the once grant is beside it, for [`Store::unclaim`].
-    pub(crate) fn claim(
-        &self,
-        agent: &AgentRef,
-        items: &[Resolved],
-    ) -> Result<(GrantedBy, Option<String>)> {
+    /// What covers a read now, its once grants claimed together in the same store edit,
+    /// before any provider call, so two calls at once never both read by one.
+    pub(crate) fn claim(&self, agent: &AgentRef, items: &[Resolved]) -> Result<Cover> {
         let effective = self.effective()?;
         let now = now_ms();
         let claimed = self.with_store(|store| {
-            let Some(granted) = self.covered(store, &effective, agent, items, None, now) else {
-                return Ok(None);
-            };
-            let once = match &granted {
-                GrantedBy::Grant { grant } if store.claim(grant)? => Some(grant.clone()),
-                _ => None,
-            };
-            Ok(Some((granted, once)))
+            let cover = self.covered(store, &effective, agent, items, &[], now);
+            if let Some(cover) = &cover {
+                store.claim(&cover.once)?;
+            }
+            Ok(cover)
         })?;
         claimed.ok_or_else(|| error(ErrorCode::Expired, ""))
     }
 
-    /// Whether a read that claimed `once` may be made again: that grant, and what covers
-    /// its other items, must stand still.
-    fn reclaim(&self, agent: &AgentRef, items: &[Resolved], once: &str) -> Result<()> {
+    /// What covers a read that claimed `once` when it is made again: all of those, and
+    /// what covers its other items, must stand still.
+    fn reclaim(&self, agent: &AgentRef, items: &[Resolved], once: &[String]) -> Result<Cover> {
         let effective = self.effective()?;
         let now = now_ms();
-        self.with_store(|store| {
-            let covered = self.covered(store, &effective, agent, items, Some(once), now);
-            if covered.is_some() && store.still_claimed(once, now) {
-                Ok(())
-            } else {
-                Err(error(ErrorCode::Expired, ""))
-            }
+        let covered = self.with_store(|store| {
+            Ok(self
+                .covered(store, &effective, agent, items, once, now)
+                .filter(|_| store.still_claimed(once, now)))
+        })?;
+        let cover = covered.ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        // Every claimed one is named, though a newer grant may cover its item by now.
+        let mut used = once.to_vec();
+        if let GrantedBy::Grant { grant, also } = cover.granted {
+            let others = std::iter::once(grant).chain(also);
+            used.extend(others.filter(|id| !once.contains(id)));
+        }
+        Ok(Cover {
+            granted: GrantedBy::grants(used).ok_or_else(|| error(ErrorCode::Expired, ""))?,
+            once: once.to_vec(),
         })
     }
 
@@ -652,12 +664,64 @@ impl Secrets {
             program,
             origin: origin.map(str::to_owned),
             granted,
-            once: None,
+            once: Vec::new(),
             out: false,
             read: false,
             sent: false,
         })
     }
+}
+
+/// What lets a read through: every grant it relies on, and those of them it uses up.
+pub(crate) struct Cover {
+    pub(crate) granted: GrantedBy,
+    pub(crate) once: Vec<String>,
+}
+
+/// Whether one of `grant`'s items is `resolved`.
+fn gives(grant: &Grant, resolved: &Resolved) -> bool {
+    let Described { item, field } = &resolved.described;
+    grant.items.iter().any(|granted| {
+        granted.scheme == resolved.scheme()
+            && granted.vault_id == item.vault.id
+            && granted.item_id.as_deref() == Some(item.id.as_str())
+            && granted.field.as_deref().is_none_or(|named| named == field)
+    })
+}
+
+/// The ids of the `once` grants that together give `items`, none of them for nothing;
+/// `None` when an item is given by none.
+fn fewest(once: &[&Grant], items: &[&Resolved]) -> Option<Vec<String>> {
+    let mut left = items.to_vec();
+    let mut chosen: Vec<&Grant> = Vec::new();
+    while !left.is_empty() {
+        // The one giving most of what is left; among equals the one with least besides.
+        let (_, best) = once
+            .iter()
+            .map(|grant| {
+                (
+                    left.iter().filter(|item| gives(grant, item)).count(),
+                    *grant,
+                )
+            })
+            .filter(|(count, _)| *count > 0)
+            .min_by_key(|(count, grant)| (Reverse(*count), grant.items.len()))?;
+        left.retain(|item| !gives(best, item));
+        chosen.push(best);
+    }
+    // Those chosen later may give all that an earlier one was chosen for.
+    let mut at = 0;
+    while at < chosen.len() {
+        let one = chosen.remove(at);
+        if !items
+            .iter()
+            .all(|item| chosen.iter().any(|grant| gives(grant, item)))
+        {
+            chosen.insert(at, one);
+            at += 1;
+        }
+    }
+    Some(chosen.into_iter().map(|grant| grant.id.clone()).collect())
 }
 
 /// A read that is granted, its values in their provider until a call can have them.
@@ -671,8 +735,8 @@ pub(crate) struct Revealing<'a> {
     origin: Option<String>,
     /// What let it through; an agent's is claimed for each try.
     granted: Option<GrantedBy>,
-    /// The once grant this try claimed.
-    once: Option<String>,
+    /// The once grants this try claimed.
+    once: Vec<String>,
     /// The values are on their way.
     out: bool,
     /// They were read, and no audit entry says so yet.
@@ -691,20 +755,21 @@ impl Revealing<'_> {
 
     fn read(&mut self, stop: &AtomicBool) -> Result<(Vec<RevealedValue>, GrantedBy)> {
         if let Who::Agent(agent) = &self.who {
-            // A try that may have arrived keeps its once grant: nobody else reads by it.
-            let claimed = match &self.once {
-                Some(once) => self.secrets.reclaim(agent, &self.items, once),
-                None => self
-                    .secrets
-                    .claim(agent, &self.items)
-                    .map(|(granted, once)| (self.granted, self.once) = (Some(granted), once)),
+            // A try that may have arrived keeps its once grants: nobody else reads by them.
+            let claimed = if self.once.is_empty() {
+                self.secrets.claim(agent, &self.items)
+            } else {
+                self.secrets.reclaim(agent, &self.items, &self.once)
             };
-            if let Err(failed) = claimed {
-                // Read before, and nothing says yet what became of it.
-                if self.read {
-                    self.refused(ErrorCode::Expired);
+            match claimed {
+                Ok(cover) => (self.granted, self.once) = (Some(cover.granted), cover.once),
+                Err(failed) => {
+                    // Read before, and nothing says yet what became of it.
+                    if self.read {
+                        self.refused(ErrorCode::Expired);
+                    }
+                    return Err(failed);
                 }
-                return Err(failed);
             }
         }
         let granted = self
@@ -748,7 +813,7 @@ impl Revealing<'_> {
         }
     }
 
-    /// A once grant is the agent's again, until it would have ended.
+    /// Its once grants are the agent's again, until they would have ended.
     pub(crate) fn back(&mut self) {
         self.out = false;
         self.unclaim(false);
@@ -762,12 +827,13 @@ impl Revealing<'_> {
     }
 
     fn unclaim(&mut self, used: bool) {
-        let Some(once) = self.once.take() else {
+        let once = std::mem::take(&mut self.once);
+        if once.is_empty() {
             return;
-        };
+        }
         let ended = self.secrets.with_store(|store| store.unclaim(&once, used));
         if let Err(error) = ended {
-            eprintln!("Secrets: a once grant's read ended: {error:#}");
+            eprintln!("Secrets: a read by once grants ended: {error:#}");
         }
         self.secrets.changed(&[Changed::Grants]);
     }
@@ -779,7 +845,7 @@ impl Revealing<'_> {
         self.close(code.as_str());
     }
 
-    /// The grant is used, and the read audited as `outcome`.
+    /// The once grants are used, and the read audited as `outcome`.
     fn close(&mut self, outcome: &str) {
         (self.out, self.read) = (false, false);
         self.unclaim(true);

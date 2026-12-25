@@ -349,7 +349,7 @@ impl Secrets {
         };
         let recorded = self.with_store(|store| {
             // The once grant a decision gave is used up.
-            if let GrantedBy::Grant { grant } = &granted {
+            if let GrantedBy::Grant { grant, .. } = &granted {
                 store.grants.retain(|found| found.id != *grant);
                 store.save_grants()?;
             }
@@ -443,7 +443,7 @@ impl Secrets {
     /// Refuses once the save grant a decision gave is revoked, expired, or
     /// used; `using` uses it up.
     pub(crate) fn save_stands(&self, granted: &GrantedBy, using: bool) -> Result<()> {
-        let GrantedBy::Grant { grant } = granted else {
+        let GrantedBy::Grant { grant, .. } = granted else {
             return Ok(());
         };
         let now = now_ms();
