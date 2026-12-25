@@ -2,6 +2,8 @@
 //! a launch. The provisioner is this test's, in its process: a run it makes is
 //! a worker of its own that joins with the code it was given.
 
+mod contained;
+
 use super::*;
 use std::collections::BTreeMap;
 use vendetta_protocol::rpc::projects::create_after_job;
