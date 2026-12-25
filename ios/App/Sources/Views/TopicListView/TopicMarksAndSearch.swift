@@ -84,9 +84,10 @@ struct MutedMark: View {
 }
 
 /// A worker's icon, as the kit names it (`workerIcon`): a built-in one as its symbol, or
-/// the owner's emoji.
+/// the owner's emoji; a run's as its kind's own mark.
 struct WorkerGlyph: View {
     var icon: String
+    var run: WireRunKind? = nil
     var size: CGFloat = 12
 
     /// The SF Symbol of a built-in icon; nil for an emoji.
@@ -118,7 +119,9 @@ struct WorkerGlyph: View {
     }
 
     var body: some View {
-        if let symbol = Self.symbol(icon) {
+        if let run {
+            RunMark(run: run, size: size)
+        } else if let symbol = Self.symbol(icon) {
             Image(systemName: symbol).font(.system(size: size, weight: .regular))
         } else {
             Text(icon).font(.system(size: size))

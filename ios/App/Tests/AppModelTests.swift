@@ -4847,9 +4847,8 @@ extension AppModelTests {
         let edge = try XCTUnwrap(shop.place("edge"))
         XCTAssertFalse(shop.view(edge).starts)
         XCTAssertEqual(shop.view(edge).note, "edge is unreachable")
-        let groups = ProjectPlace.groups(shop.places)
-        let sandbox = try XCTUnwrap(groups.sandboxes.first)
-        XCTAssertEqual(shop.view(sandbox).note, "Makes a sandbox for shop first")
+        let sandbox = try XCTUnwrap(shop.placeViews.first(where: \.sandbox))
+        XCTAssertEqual(sandbox.note, "Makes a sandbox for shop first")
     }
 
     func testHomeListingFreezesWhileCoveredWithoutExtraRedraws() async throws {

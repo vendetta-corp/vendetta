@@ -295,7 +295,8 @@ extension AppModel {
         NewAgentForm.Known(
             projects: offeredProjects, listed: projectsLoaded,
             sandboxed: Set(listing.groups.values.filter { $0.sharedBy == nil && $0.sandbox != nil }.map(\.name)),
-            away: Set(listing.groups.values.filter { !$0.startsAgents }.map(\.id)), options: launchOptions, harnesses: harnesses, own: ownWorkerName)
+            away: Set(listing.groups.values.filter { !$0.startsAgents }.map(\.id)), options: launchOptions, harnesses: harnesses,
+            runWorkers: workers.filter { $0.run != nil }.map(\.name), own: ownWorkerName)
     }
 
     /// Starts an agent as its form says: `launch` is `NewAgentForm.create`, the project, place, harness, login, model,
