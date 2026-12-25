@@ -71,6 +71,7 @@ pub enum Request {
     Resume { target: ResumeTarget },
     LiveCommands { choice: Choice },
     Models(ModelsRequest),
+    SignedOut(ModelsRequest),
     CheckProfile { profile: Profile },
     Prepare { cwd: PathBuf },
     Commands(CommandsRequest),
@@ -124,6 +125,7 @@ impl Request {
             Self::Resume { .. } => "resume",
             Self::LiveCommands { .. } => "live_commands",
             Self::Models(_) => "models",
+            Self::SignedOut(_) => "signed_out",
             Self::CheckProfile { .. } => "check_profile",
             Self::Prepare { .. } => "prepare",
             Self::Commands(_) => "commands",
@@ -145,6 +147,7 @@ impl Request {
         };
         match self {
             Self::Hello => limits(64, 4 * KIB, 2),
+            Self::SignedOut(_) => limits(64 * KIB, KIB, 2),
             Self::Locate(_) | Self::Peek(_) => limits(8 * KIB, 256 * KIB, 2),
             Self::Unsaved(_) => limits(8 * KIB, 64, 5),
             Self::Messages(_) | Self::Progress(_) => {
@@ -412,6 +415,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::Resume { target } => json(harness.resume(&target)?),
         Request::LiveCommands { choice } => json(harness.live_commands(&choice)?),
         Request::Models(request) => json(harness.models(&request)?),
+        Request::SignedOut(request) => json(harness.signed_out(&request)?),
         Request::CheckProfile { profile } => json(harness.check_profile(&profile)?),
         Request::Prepare { cwd } => json(harness.prepare(&cwd)?),
         Request::Commands(request) => json(harness.commands(&request)?),
@@ -675,6 +679,12 @@ macro_rules! by_requests {
         }
         fn models(&self, request: &ModelsRequest) -> Result<Vec<crate::wire::OfferedModel>> {
             self.call(&Request::Models(request.clone()))
+        }
+        fn signed_out(
+            &self,
+            request: &ModelsRequest,
+        ) -> Result<Vec<vendetta_protocol::LoginProvider>> {
+            self.call(&Request::SignedOut(request.clone()))
         }
         fn check_profile(&self, profile: &Profile) -> Result<()> {
             self.call(&Request::CheckProfile {

@@ -71,6 +71,11 @@ pub const SHARED_SESSION: &str = "FIXTURE_SHARED_SESSION";
 /// not certain.
 pub static SHOWN: Mutex<BTreeMap<u32, Option<Shown>>> = Mutex::new(BTreeMap::new());
 
+/// The harness the tests of where a login comes from reach: it uses Codex's
+/// and Google's, launches where a test's config gives it a command, and has
+/// no Codex login of its own. It is made for sandboxes, and in none's image.
+pub const ROUTED: &str = "routed";
+
 /// The turns [`SHARED`]'s server was told to end, in order; one of
 /// conversation [`ENDLESS`] never does.
 pub static ENDED: Mutex<Vec<SharedTurn>> = Mutex::new(Vec::new());
@@ -101,6 +106,7 @@ pub fn serve() {
             &Screened,
             &Keyed,
             &Shared,
+            &Routed,
         ])
     });
 }
@@ -453,6 +459,36 @@ impl Plugin for Shared {
         }
         ENDED.lock().unwrap().push(turn.clone());
         Ok(())
+    }
+}
+
+struct Routed;
+
+impl Plugin for Routed {
+    fn id(&self) -> &'static str {
+        ROUTED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": ROUTED,
+            "name": "Routed",
+            "icon": {"glyph": "R", "fallback": "Routed", "color": "#89abcd"},
+            "capabilities": ["launch", "sandboxes"],
+            "detect": {"names": ["routed-agent"]},
+            "logins": ["codex", "google"],
+        }))
+        .unwrap()
+    }
+    /// No Codex login of its own; on the coordinator's it cannot tell.
+    fn signed_out(
+        &self,
+        request: &vendetta_harness::wire::ModelsRequest,
+    ) -> Vec<vendetta_protocol::LoginProvider> {
+        let routed = |entry: &String| entry.contains("codex=coordinator");
+        if request.environment.iter().any(routed) {
+            return Vec::new();
+        }
+        vec![vendetta_protocol::LoginProvider::Codex]
     }
 }
 

@@ -147,7 +147,8 @@ command = ["{sys.executable}", "{temp / 'feed.py'}", "{feed_log}"]
                 rpc = owned_worker.Control(env, 'activity-feed-test')
                 start_read = wait_for(lambda: logged('start') and logged('start')[0],
                                       lambda: f'The plugin did not start:\n{log.read_text()[-2000:]}')
-                assert start_read == {'events': [], 'lost': True, 'seq': 0}, start_read
+                began = start_read.pop('began_ms')
+                assert start_read == {'events': [], 'lost': True, 'seq': 0} and began > 0, (start_read, began)
                 print('PASS a read after an earlier worker\'s number is lost, from 0')
                 refused = rpc.call('activity', {'after': 0}, error=True)
                 assert 'supervised plugins' in refused, refused

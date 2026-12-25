@@ -647,7 +647,8 @@ pub(super) fn sandbox_failure(error: anyhow::Error) -> Failed {
 const BRIEF_TRIES: usize = 3;
 
 /// Whether a brief was refused before anything was typed because the agent
-/// moved to a new handle, naming its conversation: it is found again.
+/// moved to a new handle, in another conversation or running another
+/// program: it is found again.
 pub(super) fn moved(sent: &Result<Value>) -> bool {
     let stale = vendetta_agents::agents::listed::Stale.to_string();
     match sent {

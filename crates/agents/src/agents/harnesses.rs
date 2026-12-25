@@ -48,7 +48,8 @@ fn offered(harness: &Harness, provider: &str) -> Vec<OfferedModel> {
     if let Some(models) = &harness.models {
         return models.iter().map(OfferedModel::named_by_id).collect();
     }
-    let request = models_request(harness, provider);
+    let logins = crate::agents::logins::defaults(provider);
+    let request = models_request(harness, provider, &logins);
     // A plugin that runs only while asked for is asked for, not waited on.
     let waiting = !crate::agents::harness_plugins::running(provider)
         && crate::agents::harness_plugins::wake(provider);
@@ -136,22 +137,43 @@ impl Lists {
     }
 }
 
-/// How an agent of `provider` that names no login starts now, which says whose
+/// How an agent of `provider` on `logins` starts now, which says whose
 /// models its picker lists: its login's environment, then its configured one,
 /// which wins as in a launch.
-fn models_request(harness: &Harness, provider: &str) -> ModelsRequest {
+fn models_request(
+    harness: &Harness,
+    provider: &str,
+    logins: &vendetta_base::logins::Logins,
+) -> ModelsRequest {
     let above = crate::agents::above::above();
-    let logins = crate::agents::logins::defaults(provider);
-    let mut environment = above.models_environment(provider, &logins);
+    let mut environment = above.models_environment(provider, logins);
     environment.extend(harness.environment.iter().cloned());
     ModelsRequest {
         environment,
-        arguments: above.launch_arguments(provider, &logins),
+        arguments: above.launch_arguments(provider, logins),
         program: settings()
             .program(provider, Path::new("/"))
             .unwrap_or_default(),
         renewed: false,
     }
+}
+
+/// Whether `provider`, started on its own `login`, says it has none; not
+/// while its plugin does not run, or cannot tell.
+pub(crate) fn signed_out(provider: &str, login: vendetta_protocol::LoginProvider) -> bool {
+    let Ok(harness) = settings().harness(provider) else {
+        return false;
+    };
+    // On its own ones, whatever its defaults: the coordinator's come with a
+    // placeholder that reads as a login.
+    let own = crate::agents::logins::uses(provider)
+        .into_iter()
+        .map(|login| (login, vendetta_base::logins::Login::Own))
+        .collect();
+    let request = models_request(&harness, provider, &own);
+    harness_link::link(provider)
+        .and_then(|link| link.get().signed_out(&request))
+        .is_ok_and(|missing| missing.contains(&login))
 }
 
 /// The configuration's literal argv and environment assignments for a

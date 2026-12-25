@@ -7,7 +7,9 @@
 //! - `delete_history` takes the plan as `plan_history_deletion` gave it,
 //!   and the entry is never listed again;
 //! - `delete_agent` of one still running is in the host's journal of deletions too;
-//! - launches a sandbox cannot take are refused with their reason.
+//! - launches a sandbox cannot take are refused with their reason;
+//! - a create naming no harness is judged by those its image had when it
+//!   last ran (#490), before it starts.
 
 use super::sandbox::Host;
 use super::wait;
@@ -322,6 +324,92 @@ fn a_stopped_sandbox_is_judged_before_it_starts() {
     assert!(format!("{refused:#}").starts_with("login"), "{refused:#}");
     let listed = host.worker.call("list_sandboxes", json!({})).unwrap();
     assert_eq!(listed["sandboxes"][0]["state"], "stopped", "{listed}");
+}
+
+/// A host whose rules deny every harness the image has, and allow another
+/// one made for sandboxes that it lacks; its sandbox made, what it has kept.
+fn denied_inside() -> Host {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "[harnesses]\ndefault = \"fixture\"\n\
+         [[placement]]\ndeny = \"fixture\"\non = { kind = \"sandbox\" }\nreason = \"not in here\"\n",
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    host.create(NAME);
+    wait("the host keeps what its image has", || {
+        kept(&host)["ids"] == json!(["fixture"])
+    });
+    host
+}
+
+/// What the host keeps of the harnesses in its sandbox's image.
+fn kept(host: &Host) -> Value {
+    host.worker.run(|| {
+        std::fs::read(kept_file())
+            .map_or(Value::Null, |bytes| serde_json::from_slice(&bytes).unwrap())
+    })
+}
+
+fn kept_file() -> std::path::PathBuf {
+    vendetta_protocol_rt::state_directory().join(format!("sandboxes/{NAME}/harnesses.json"))
+}
+
+/// A create naming no harness is refused: how many times it started one.
+fn refused_after(host: &Host) -> usize {
+    let starts = host.boxes.starts();
+    let refused = host
+        .worker
+        .call(
+            "create_agent",
+            json!({"project": NAME, "cwd": host.repos[NAME]}),
+        )
+        .unwrap_err();
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.starts_with("harness_denied") && refused.ends_with("not in here"),
+        "{refused}"
+    );
+    host.boxes.starts() - starts
+}
+
+/// #490: refused before it starts, by what it last ran with.
+#[test]
+fn a_stopped_sandbox_is_judged_by_the_harnesses_it_last_ran_with() {
+    let host = denied_inside();
+    stop(&host);
+    assert_eq!(refused_after(&host), 0, "a refused create started it");
+
+    // Kept of another image, it says nothing of this one: started to see.
+    host.worker.run(|| {
+        let other = json!({"image": "sha256:0", "ids": ["fixture"]});
+        std::fs::write(kept_file(), other.to_string()).unwrap();
+    });
+    assert_eq!(refused_after(&host), 1);
+    assert_ne!(
+        kept(&host)["image"],
+        "sha256:0",
+        "this image's are kept now"
+    );
+}
+
+/// Made again on a new image while idle, nothing in its history changed:
+/// what that one has is kept.
+#[test]
+fn a_sandbox_updated_while_idle_is_judged_by_its_new_images_harnesses() {
+    let host = denied_inside();
+    let image = host.rebuild_image();
+    host.sandbox(Command::Recreate {
+        name: NAME.into(),
+        stop: true,
+        person: None,
+    })
+    .unwrap();
+    wait("the host keeps what its new image has", || {
+        kept(&host) == json!({"image": image, "ids": ["fixture"]})
+    });
+    stop(&host);
+    assert_eq!(refused_after(&host), 0, "a refused create started it");
 }
 
 /// While the list of sandbox projects cannot be read, none is linked: a

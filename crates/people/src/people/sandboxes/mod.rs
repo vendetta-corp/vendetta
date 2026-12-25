@@ -335,6 +335,11 @@ impl Sandbox {
     pub(super) fn history_cache(&self) -> PathBuf {
         self.directory.join("history.json")
     }
+
+    /// The harnesses its image had when it last ran, for when it is stopped.
+    fn harnesses_cache(&self) -> PathBuf {
+        self.directory.join("harnesses.json")
+    }
 }
 
 /// Where new and cloned projects are made: `[sandboxes] checkouts`.

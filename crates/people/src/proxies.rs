@@ -504,14 +504,30 @@ fn sandbox_bridge(provider: &str) -> Option<Bridge> {
         .flatten()
 }
 
-/// Where the agents this worker starts on its host take their Claude login.
-pub fn host_login() -> vendetta_base::logins::Login {
+/// Where the agents this worker starts on its host take `login`: from the
+/// source Sharing or `[claude] login` names, else (`auto`) the coordinator's
+/// proxy while it runs one, but for a login the coordinator said it has none
+/// of. Before it said, as just after joining, its proxy stands for it.
+pub fn host_login(login: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login {
     let store = crate::people::sharing::store::read(&vendetta_protocol_rt::state_directory())
         .unwrap_or_default();
     let items =
         crate::people::sharing::resolve::resolve_in(&store, &crate::people::sharing::To::Host);
-    crate::people::sharing::resolve::claude_source(&items)
-        .unwrap_or_else(crate::claude_proxy::default_login)
+    if let Some(named) = crate::people::sharing::resolve::claude_source(&items) {
+        return named;
+    }
+    host_default(login)
+}
+
+/// [`host_login`] while Sharing names no source.
+pub(crate) fn host_default(
+    login: vendetta_protocol::LoginProvider,
+) -> vendetta_base::logins::Login {
+    use vendetta_base::{logins::Login, settings::claude::Default};
+    match crate::claude_proxy::default_setting() {
+        Default::Auto if crate::claude_proxy::coordinator_has(login) == Some(false) => Login::Own,
+        _ => crate::claude_proxy::default_login(),
+    }
 }
 
 #[cfg(test)]

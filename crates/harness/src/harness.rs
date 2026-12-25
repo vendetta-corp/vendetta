@@ -170,6 +170,14 @@ pub trait Harness: Send + Sync {
     ) -> Result<Vec<crate::wire::OfferedModel>> {
         unsupported("models")
     }
+    /// Of the logins it declares, those an agent started as `_request` says
+    /// has none of its own for: only ones it is sure of.
+    fn signed_out(
+        &self,
+        _request: &crate::wire::ModelsRequest,
+    ) -> Result<Vec<vendetta_protocol::LoginProvider>> {
+        unsupported("signed_out")
+    }
     fn check_profile(&self, _profile: &Profile) -> Result<()> {
         unsupported("check_profile")
     }

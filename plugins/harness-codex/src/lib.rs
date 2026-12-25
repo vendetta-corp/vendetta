@@ -289,6 +289,17 @@ impl Plugin for Codex {
             .collect()
     }
 
+    fn signed_out(
+        &self,
+        request: &vendetta_harness::wire::ModelsRequest,
+    ) -> Vec<vendetta_protocol::LoginProvider> {
+        let inherited = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        models::signed_out(request, &inherited)
+            .then_some(vendetta_protocol::LoginProvider::Codex)
+            .into_iter()
+            .collect()
+    }
+
     /// `codex exec`, ephemeral, without the user's config or rules, read-only,
     /// the prompt on standard input.
     fn complete_command(

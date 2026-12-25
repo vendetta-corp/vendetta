@@ -623,3 +623,36 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
         });
     }
 }
+
+/// The owner may stop an agent as soon as its resume shows it: no listing has
+/// it then, and its project's file waited the whole time for one that did.
+#[test]
+fn a_resumed_agent_that_ended_at_once_is_not_waited_for() {
+    let entry = json!({"conversation_key": "c", "process_key": "second", "exited": true});
+    let linked = linked(&[
+        ("list_agents", Ok(json!({"agents": []}))),
+        ("list_history", Ok(json!({"entries": [entry]}))),
+    ]);
+    running(&linked);
+    let resumed =
+        |before: &str| super::super::route::resumed_process(&linked.link, "c", Some(before));
+    assert_eq!(resumed("first").as_deref(), Some("second"));
+    assert_eq!(
+        linked.sandbox.asked("list_history").last().unwrap(),
+        &json!({"conversation_key": "c"})
+    );
+    // Its history still says how it ended before: the resumed one is waited for.
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| resumed("second"));
+        let asked = linked.sandbox.asked("list_history").len();
+        wait("the history asked again", || {
+            linked.sandbox.asked("list_history").len() > asked + 1
+        });
+        assert!(!waiting.is_finished());
+        linked.sandbox.answer(
+            "list_agents",
+            Ok(json!({"agents": [{"conversation_key": "c", "process_key": "third"}]})),
+        );
+        assert_eq!(waiting.join().unwrap().as_deref(), Some("third"));
+    });
+}

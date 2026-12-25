@@ -268,13 +268,6 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                   {form.note}
                 </p>
               )}
-              {form.notes.length > 0 && (
-                <div className="placement field__help" data-testid="new-agent-placement">
-                  {form.notes.map((note) => (
-                    <p key={note}>{note}</p>
-                  ))}
-                </div>
-              )}
             </div>
           )}
           <PickField label="Harness" wide={form.logins.length < 2}>
@@ -284,6 +277,13 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             <PickField label="Login">
               <LoginMenu field form={form} onPick={pickLogin} />
             </PickField>
+          )}
+          {form.notes.length > 0 && (
+            <div className="placement field__help is-wide" data-testid="new-agent-placement">
+              {form.notes.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+            </div>
           )}
         </div>
         {choices && (

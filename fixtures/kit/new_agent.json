@@ -44,7 +44,8 @@
      {
       "provider": "codex",
       "source": "own",
-      "label": "Codex"
+      "label": "Codex",
+      "missing": true
      }
     ],
     "default_login": {
@@ -395,7 +396,10 @@
     "own": "desk"
    },
    "form": {
-    "logins": "Codex on desk",
+    "logins": "Codex on desk (not signed in)",
+    "notes": [
+     "No Codex login on desk or the coordinator: sign in on either one"
+    ],
     "said": "desk",
     "refused": "Choose a project first"
    },

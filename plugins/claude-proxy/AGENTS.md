@@ -58,7 +58,10 @@ The owner's rules: change them only when asked; add new ones here.
 
 ### Codex and Antigravity
 
-- Each follows the host's Claude login source: only while `host` takes the coordinator's login
+- Each follows the host's Claude login source, but `auto` gives an agent this worker's own of a
+  login the coordinator said it has none of (`claude_proxy::coordinator_has`, kept in
+  `coordinator/proxy-logins.json`; null in its report says nothing). The `host` target still
+  asks for all three, or a later sign-in there would never be told. Only while `host` takes the coordinator's login
   does the worker launch them on the bridge, added at launch, never kept. The bridge binds
   127.0.0.1 only and drops a connection whose first request lacks its key.
 - Codex: placeholder `CODEX_ACCESS_TOKEN` (`at-vendetta-…`, kept 0600) and `-c` base URLs. The

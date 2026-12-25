@@ -25,12 +25,13 @@ export interface Ask {
   own?: string;
 }
 
-/** One login of the row: why the place refuses it, and whether a start takes it. */
+/** One login of the row: why the place refuses it, whether a start takes it, and what is said where there is none. */
 export interface RowLogin extends Login {
   label: string;
   allowed: boolean;
   reason: string | null;
   selected: boolean;
+  missing: string | null;
 }
 
 /** The computer an agent starts on, in words, its sandbox there, and both as a screen reader says them. */

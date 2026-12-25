@@ -76,6 +76,8 @@ pub(super) struct Conn {
     /// last link's, whose agents may have died with the sandbox, so it does
     /// not read running.
     pub(super) fresh: AtomicBool,
+    /// Whether the harnesses its hello named are kept with its image.
+    pub(super) kept: AtomicBool,
     /// Connections to the proxy sockets, from inside the sandbox.
     pub(super) pipes: Arc<Pipes>,
     /// The sockets the reporter serves, by name, as last told.
@@ -132,6 +134,7 @@ impl Conn {
             closed: AtomicBool::new(false),
             hello: Mutex::new(None),
             fresh: AtomicBool::new(false),
+            kept: AtomicBool::new(false),
             pipes,
             served: Mutex::default(),
         }

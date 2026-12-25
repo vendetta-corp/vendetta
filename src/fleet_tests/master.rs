@@ -35,6 +35,34 @@ fn masters(worker: &Worker) -> Vec<Value> {
         .collect()
 }
 
+/// What the coordinator knows worker `name`'s Master starts on.
+fn starts(coordinator: &Coordinator, name: &str) -> Value {
+    let path = coordinator
+        .world
+        .run(vendetta_coordinator::coordinator::state_directory)
+        .join("workers.json");
+    let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let workers = file["workers"].as_array().unwrap();
+    let record = workers.iter().find(|record| record["name"] == name);
+    let record = record.unwrap_or_else(|| panic!("no {name}: {file}"));
+    json!({"harness": record["master_harness"], "logins": record["master_logins"]})
+}
+
+/// `worker`'s link ends and is made again, `meanwhile` run between.
+fn relink(coordinator: &Coordinator, worker: &Worker, meanwhile: impl FnOnce()) {
+    let is = |state: &str| {
+        wait(
+            || format!("not {state}: {}", worker.status()),
+            || (worker.status()["state"] == state).then_some(()),
+        );
+    };
+    coordinator.cut();
+    is("unreachable");
+    meanwhile();
+    coordinator.restore();
+    is("linked");
+}
+
 /// Its autostart's answer: why it starts none, if so.
 fn elsewhere(worker: &Worker) -> Option<String> {
     worker
@@ -248,4 +276,93 @@ fn the_master_runs_on_one_worker_and_moves_where_the_coordinator_names() {
                 .then_some(())
         },
     );
+}
+
+/// A worker whose Master starts on the harness `routed`.
+const ROUTED: &str = "[master.start]\nharness = \"routed\"\n\
+                      [harnesses.routed]\ncommand = [\"/bin/true\"]\n";
+const PROXY: &str = "[plugins.claude-proxy]\ncommand = [\"cat\"]\n";
+
+/// #473: which worker runs the Master follows what each one's Master starts
+/// on, as its logins and config change while linked.
+#[test]
+fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
+    // No Master on `a` on a Codex login of its own.
+    let coordinator = Coordinator::start(&format!(
+        "{PROXY}[[placement]]\ndeny = \"routed\"\non = {{ worker = \"a\" }}\n\
+         login = {{ codex = \"own\" }}\n"
+    ));
+    let (a, b) = (Worker::start("a", ROUTED), Worker::start("b", ROUTED));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    let runs = |name: &str, why: &str| {
+        for worker in [&a, &b] {
+            wait(
+                || format!("{why}: {name} runs the Master, not {:?}", told(worker)),
+                || (told(worker).as_deref() == Some(name)).then_some(()),
+            );
+        }
+    };
+    runs("a", "it may take the coordinator's Codex login");
+
+    let says = |codex: bool| {
+        let report =
+            json!({"source": {"present": true, "codex": {"present": codex}}, "targets": []});
+        let report = serde_json::from_value(report).unwrap();
+        a.0.run(|| vendetta_people::claude_proxy::report(&report, true))
+            .unwrap();
+    };
+    says(false);
+    runs("b", "the coordinator has no Codex login, so a's is its own");
+    says(true);
+    runs("a", "the coordinator has one again");
+    says(false);
+    runs("b", "and none again");
+
+    let saved = std::fs::read_to_string(a.0.config()).unwrap();
+    std::fs::write(
+        a.0.config(),
+        saved.replacen("harness = \"routed\"", "harness = \"fixture\"", 1),
+    )
+    .unwrap();
+    runs("a", "its Master starts on a harness no rule denies");
+}
+
+/// What a worker's Master starts on is told the same by a link's hello as
+/// after it, and over one made while its config cannot be loaded: a relink
+/// moves no Master.
+#[test]
+fn a_relink_says_the_same_of_what_the_master_starts_on() {
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
+    let coordinator = Coordinator::start(PROXY);
+    let worker = Worker::start("w", ROUTED);
+    worker.join(&coordinator, "w");
+    let codex = json!({"provider": "codex", "source": "coordinator"});
+    let known = wait(
+        || {
+            let known = starts(&coordinator, "w");
+            format!("the coordinator's login is not known: {known}")
+        },
+        || {
+            let known = starts(&coordinator, "w");
+            let offered = known["logins"]["offered"].as_array()?.contains(&codex);
+            offered.then_some(known)
+        },
+    );
+    relink(&coordinator, &worker, || {
+        let hello = worker
+            .0
+            .run(|| crate::worker::coordinator::master_start(worker.0.config()));
+        assert_eq!(serde_json::to_value(hello).unwrap(), known);
+        let saved = std::fs::read_to_string(worker.0.config()).unwrap();
+        let broken = saved.replacen("harness = \"routed\"", "harness = 7", 1);
+        assert_ne!(broken, saved);
+        std::fs::write(worker.0.config(), broken).unwrap();
+        let unreadable = worker
+            .0
+            .run(|| crate::worker::coordinator::master_start(worker.0.config()));
+        assert_eq!(unreadable, None);
+    });
+    assert_eq!(starts(&coordinator, "w"), known);
 }

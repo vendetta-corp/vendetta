@@ -2,7 +2,9 @@
 
 use super::attach::ensure_attach;
 use super::forward::{forward, forward_raw};
-use super::listings::{ENTRY_SERVER, is_master_folder, sandbox_history};
+use super::listings::{
+    ENTRY_SERVER, is_master_folder, keep_harnesses, kept_harnesses, sandbox_history,
+};
 use super::{Handle, Target, host_key, id_target, link, timeout, unwrap_key, wrap};
 use crate::people::handle::write_words;
 use crate::people::remote::text;
@@ -102,6 +104,36 @@ fn allowed(
         .ok_or(refused)
 }
 
+/// Those of `harnesses` made for sandboxes.
+fn made_for_sandboxes(harnesses: Vec<String>) -> impl Iterator<Item = String> {
+    harnesses.into_iter().filter(|id| {
+        vendetta_base::harnesses::get(id).is_some_and(|harness| {
+            harness
+                .declaration
+                .has(vendetta_protocol::Capability::Sandboxes)
+        })
+    })
+}
+
+/// Those a start naming none may take in a sandbox whose image has
+/// `harnesses`: the ones made for sandboxes, `default` first; `default` alone
+/// where none of them has a login there.
+fn startable(
+    sandbox: &crate::people::sandboxes::Sandbox,
+    harnesses: Vec<String>,
+    default: String,
+) -> Vec<String> {
+    let mut made: Vec<String> = made_for_sandboxes(harnesses).collect();
+    made.sort_by_key(|id| *id != default);
+    if !made
+        .iter()
+        .any(|id| crate::people::sandboxes::login_missing(sandbox, id).is_none())
+    {
+        made.insert(0, default);
+    }
+    made
+}
+
 pub(super) fn create(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -143,36 +175,46 @@ pub(super) fn create(
     }
     // Placement rules, also for a check, before anything starts: with the
     // harness it names, else the one a running sandbox would take; a stopped
-    // one, which says what it runs once started, while its default or any
-    // harness made for sandboxes may start there.
+    // one, while any its image had when it last ran may start there, and one
+    // that never ran on its image, while its default or any harness made for
+    // sandboxes may.
     let login: Option<vendetta_protocol::rpc::launch::LoginPick> = match &args["login"] {
         Value::Null => None,
         value => Some(serde_json::from_value(value.clone()).context("login")?),
     };
     let known = match args["provider"].as_str() {
         Some(provider) => Some(provider.to_owned()),
-        None => vendetta_agents::agents::harnesses::default_provider()
-            .ok()
-            .and_then(|default| link.sandbox_provider(default.as_ref())),
+        None => {
+            // Just after the worker starts, not read yet.
+            link.settle(Duration::from_secs(5));
+            vendetta_agents::agents::harnesses::default_provider()
+                .ok()
+                .and_then(|default| link.sandbox_provider(default.as_ref()))
+        }
     };
     match &known {
         Some(provider) => crate::people::above::above().check_start(&name, provider, login)?,
         None => {
             let default = vendetta_agents::agents::harnesses::default_provider()?.to_string();
-            let made = vendetta_base::harnesses::launchable()
-                .filter(|harness| {
-                    harness
-                        .declaration
-                        .has(vendetta_protocol::Capability::Sandboxes)
-                })
-                .map(|harness| harness.id().to_string());
-            allowed(&name, std::iter::once(default).chain(made), login)?;
+            let candidates = match kept_harnesses(&link) {
+                Some(kept) => startable(&link.sandbox, kept, default),
+                None => {
+                    let launchable = vendetta_base::harnesses::launchable()
+                        .map(|harness| harness.id().to_string())
+                        .collect();
+                    std::iter::once(default)
+                        .chain(made_for_sandboxes(launchable))
+                        .collect()
+                }
+            };
+            allowed(&name, candidates.into_iter(), login)?;
         }
     }
     if args["check_only"] == true {
         return Ok(Some(json!({"checked": true, "sandbox": name})));
     }
     let link = links.start_sandbox(&name)?;
+    keep_harnesses(&link);
     // Unnamed: the default when the image runs it in sandboxes, else the
     // image's first harness made for sandboxes, else the default.
     let fallback = || -> Result<String> {
@@ -185,13 +227,7 @@ pub(super) fn create(
         Some(provider) => provider.to_owned(),
         None if known.is_some() => fallback()?,
         None => {
-            let made = link.providers().into_iter().filter(|id| {
-                vendetta_base::harnesses::get(id).is_some_and(|harness| {
-                    harness
-                        .declaration
-                        .has(vendetta_protocol::Capability::Sandboxes)
-                })
-            });
+            let made = made_for_sandboxes(link.providers());
             allowed(&name, std::iter::once(fallback()?).chain(made), login)?
         }
     };
@@ -397,6 +433,56 @@ fn refuse_master_off(links: &Arc<Links>, target: &Target) -> Result<()> {
     Ok(())
 }
 
+/// The process a sandbox's history names last for `conversation`, one of its
+/// own keys, and whether that one exited.
+fn last_process(link: &Link, conversation: &str) -> Option<(String, bool)> {
+    let asked = json!({"conversation_key": conversation});
+    let history = link
+        .call("list_history", asked, Duration::from_secs(30))
+        .ok()?;
+    let entry = history["entries"]
+        .as_array()?
+        .iter()
+        .find(|entry| text(entry, "conversation_key") == conversation)?;
+    Some((
+        text(entry, "process_key").to_owned(),
+        entry["exited"] == true,
+    ))
+}
+
+/// The process that runs `conversation` after its resume, once the sandbox
+/// lists it, or its history has it as ended: one that ended between two
+/// listings, as one the owner stops at once does, is in none. `before` is the
+/// process that ran it until then.
+pub(in crate::people::sandboxes) fn resumed_process(
+    link: &Link,
+    conversation: &str,
+    before: Option<&str>,
+) -> Option<String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30))
+            && let Some(agent) = listing["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|agent| text(agent, "conversation_key") == conversation)
+        {
+            return Some(text(agent, "process_key").to_owned());
+        }
+        if let Some(before) = before
+            && let Some((process, true)) = last_process(link, conversation)
+            && process != before
+        {
+            return Some(process);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 pub(super) fn resume(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -413,24 +499,10 @@ pub(super) fn resume(
         crate::people::above::above().check_start(&target.sandbox, provider, None)?;
     }
     let link = links.start_sandbox(&target.sandbox)?;
+    let before = last_process(&link, &target.key).map(|(process, _)| process);
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
-    // The resumed process, once the sandbox lists it.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    let mut process = None;
-    while process.is_none() && std::time::Instant::now() < deadline {
-        if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30)) {
-            process = listing["agents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|agent| text(agent, "conversation_key") == target.key)
-                .map(|agent| text(agent, "process_key").to_owned());
-        }
-        if process.is_none() {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
+    let process = resumed_process(&link, &target.key, before.as_deref());
     host_receipt(control, links, &link, &mut receipt);
     receipt["process_key"] = match process.as_deref().and_then(|key| sandbox_key(&name, key)) {
         Some(key) => json!(key),

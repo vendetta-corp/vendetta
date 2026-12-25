@@ -159,7 +159,8 @@ key, or link; `vendetta agent info KEY` then shows its model, context, and cost,
 Each target (this worker's agents, each sandbox project, each person, Everyone) takes
 its Claude login from this worker or from the coordinator. `[claude] login` sets the
 default: `auto` (the coordinator's while joined to one that runs a Claude proxy, else
-this worker's), `own`, or `coordinator`; `vendetta share TARGET --claude-login
+this worker's; the host's agents also take this worker's own of a login the coordinator
+says it has none of), `own`, or `coordinator`; `vendetta share TARGET --claude-login
 own|coordinator|default` sets one target. `vendetta claude-proxy status` prints the
 default, both logins, and where each target's comes from. omp agents on the host follow
 the host's source for Anthropic models, and Codex and agy agents for their ChatGPT and
@@ -171,7 +172,7 @@ A harness's config can set its own: `[harnesses.omp] logins = { claude = "own", 
 "coordinator" }` (omp's Codex models then use the coordinator's Codex login). One agent can
 start on another: `vendetta agent create --login codex=coordinator` (one login; `--login
 codex` takes its configured source; `agent options` lists the logins each harness can
-start on). `vendetta agent info
+start on, `missing` where neither host has one). `vendetta agent info
 AGENT` shows where a running agent takes them.
 
 ## People and sharing

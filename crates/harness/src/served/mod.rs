@@ -370,6 +370,13 @@ impl Harness for Served {
         Ok(self.kit.models(request))
     }
 
+    fn signed_out(
+        &self,
+        request: &crate::wire::ModelsRequest,
+    ) -> Result<Vec<vendetta_protocol::LoginProvider>> {
+        Ok(self.kit.signed_out(request))
+    }
+
     fn check_profile(&self, profile: &vendetta_protocol::Profile) -> Result<()> {
         calls::check_profile(&self.kit, profile)
     }

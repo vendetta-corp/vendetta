@@ -4,7 +4,8 @@
 
 use serde::Serialize;
 use vendetta_app_wire::{
-    AgentLogin, LaunchOptions, LaunchProvider, LoginProvider, LoginSource, PlacementVerdict,
+    AgentLogin, LaunchLogin, LaunchOptions, LaunchProvider, LoginProvider, LoginSource,
+    PlacementVerdict,
 };
 
 /// One entry of the Login row.
@@ -24,6 +25,9 @@ pub struct KitLoginEntry {
     /// The one to preselect: the place's default, else the harness's, else
     /// the first allowed.
     pub selected: bool,
+    /// That there is no such login to start on, and where to sign in if that
+    /// helps: a note while it is the selected one, which still may be picked.
+    pub missing: Option<String>,
 }
 
 impl KitLoginEntry {
@@ -35,6 +39,27 @@ impl KitLoginEntry {
 
 /// The place an app passes for "no place chosen": this worker's host.
 const HOST: &str = "host";
+
+/// That there is no `login` to start on at `place`, on the computer `host`
+/// names: known of this worker's host alone, as another's own logins are not.
+fn missing(login: &LaunchLogin, place: &str, host: Option<&str>) -> Option<String> {
+    let here = place.is_empty() || place == HOST;
+    let name = login.provider.label();
+    if here && login.unserved {
+        return Some(format!(
+            "No coordinator serves a {name} login: pick another login"
+        ));
+    }
+    (here && login.missing).then(|| match login.source {
+        LoginSource::Coordinator => {
+            format!("No {name} login on the coordinator: sign in there")
+        }
+        LoginSource::Own => format!(
+            "No {name} login on {} or the coordinator: sign in on either one",
+            host.unwrap_or("this computer")
+        ),
+    })
+}
 
 pub(crate) fn verdict_of<'a>(
     options: &'a LaunchOptions,
@@ -73,7 +98,7 @@ pub fn row(
         return Vec::new();
     };
     let verdict = verdict_of(options, place, provider);
-    let denial = |login: &vendetta_app_wire::LaunchLogin| {
+    let denial = |login: &LaunchLogin| {
         verdict.and_then(|verdict| {
             verdict
                 .logins
@@ -90,18 +115,27 @@ pub fn row(
             let reason = harness_denied.clone().or_else(|| denial(login));
             let provider = login.provider.name().to_owned();
             let source = wire_name(login.source);
+            let missing = missing(login, place, host);
             KitLoginEntry {
                 // The server names the harness whose own login it is.
                 label: if login.provider == LoginProvider::Native {
                     login.label.clone()
                 } else {
-                    crate::words::login(&provider, &source, host.map(str::to_owned))
+                    let label = crate::words::login(&provider, &source, host.map(str::to_owned));
+                    if missing.is_some() && login.unserved {
+                        format!("{label} (not served)")
+                    } else if missing.is_some() {
+                        format!("{label} (not signed in)")
+                    } else {
+                        label
+                    }
                 },
                 provider,
                 source,
                 allowed: reason.is_none(),
                 reason,
                 selected: false,
+                missing,
             }
         })
         .collect();

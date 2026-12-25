@@ -326,23 +326,8 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     assert_eq!(still["process_key"], helper["process_key"]);
     assert_eq!(shop.state("helper"), "running");
 
-    // An exit inside is resumed there, in the same conversation.
-    super::project_file::kill(&json!({"pid": helper["sandbox"]["pid"]}));
-    let mut again = Value::Null;
-    wait("the helper resumed in the sandbox", || {
-        again = shop.declared("helper").unwrap_or(Value::Null);
-        !again.is_null() && again["process_key"] != helper["process_key"]
-    });
-    assert_eq!(again["conversation_key"], helper["conversation_key"]);
-
-    // The owner's stop pauses it.
-    let closed = shop.owner("close_agent", json!({"id": again["conversation_key"]}));
-    assert_eq!(closed["terminated"], true, "{closed}");
-    wait("the helper paused and gone", || {
-        shop.state("helper") == "paused" && shop.declared("helper").is_none()
-    });
-
-    // The file's schedule for the lead prompts it inside.
+    // The file's schedule for the lead prompts it inside, before any exit: the
+    // team update of one starts a turn of its own, which is no schedule's.
     let schedules = shop.schedule_ids();
     assert_eq!(
         schedules
@@ -359,7 +344,11 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
             .1
             .clone()
     };
-    shop.owner("run_schedule", json!({"id": id("ping")}));
+    let run = |name: &str| {
+        let ran = shop.owner("run_schedule", json!({"id": id(name)}));
+        assert!(ran["outcomes"][0]["error"].is_null(), "{ran}");
+    };
+    run("ping");
     wait("the schedule's prompt in the lead", || {
         shop.typed(pid).contains("PING THE LEAD")
     });
@@ -368,6 +357,40 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     wait("the lead's turn quiet, a schedule's", || {
         shop.declared("lead")
             .is_some_and(|lead| lead["quiet"] == true && lead["quiet_schedule"] == true)
+    });
+
+    // An exit inside is resumed there, in the same conversation.
+    super::project_file::kill(&json!({"pid": helper["sandbox"]["pid"]}));
+    let mut again = Value::Null;
+    wait("the helper resumed in the sandbox", || {
+        again = shop.declared("helper").unwrap_or(Value::Null);
+        !again.is_null() && again["process_key"] != helper["process_key"]
+    });
+    assert_eq!(again["conversation_key"], helper["conversation_key"]);
+
+    // The owner's stop pauses it.
+    let closed = shop.owner("close_agent", json!({"id": again["conversation_key"]}));
+    assert_eq!(closed["terminated"], true, "{closed}");
+    wait("the helper paused and gone", || {
+        shop.state("helper") == "paused" && shop.declared("helper").is_none()
+    });
+
+    // A reusing schedule prompts the conversation its first run started.
+    let reused = || -> Vec<Value> {
+        shop.agents()
+            .into_iter()
+            .filter(|agent| agent["declared"].is_null())
+            .collect()
+    };
+    assert!(reused().is_empty(), "{:?}", reused());
+    run("daily");
+    let mut first = Value::Null;
+    wait("the reusing run's agent", || {
+        first = reused()
+            .into_iter()
+            .find(|agent| agent["state"] == "idle")
+            .unwrap_or(Value::Null);
+        !first.is_null()
     });
     // Restarts are fast here: a paused one would have been started by now.
     assert!(
@@ -383,24 +406,7 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
         shop.state("helper") == "running" && shop.declared("helper").is_some()
     });
 
-    // A reusing schedule prompts the conversation its first run started.
-    let reused = || -> Vec<Value> {
-        shop.agents()
-            .into_iter()
-            .filter(|agent| agent["declared"].is_null())
-            .collect()
-    };
-    assert!(reused().is_empty(), "{:?}", reused());
-    shop.owner("run_schedule", json!({"id": id("daily")}));
-    let mut first = Value::Null;
-    wait("the reusing run's agent", || {
-        first = reused()
-            .into_iter()
-            .find(|agent| agent["state"] == "idle")
-            .unwrap_or(Value::Null);
-        !first.is_null()
-    });
-    shop.owner("run_schedule", json!({"id": id("daily")}));
+    run("daily");
     wait("the second run in the same conversation", || {
         let listed = reused();
         listed.len() == 1

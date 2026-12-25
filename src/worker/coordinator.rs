@@ -110,6 +110,9 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
 
 const WORKERS_FILE: &str = "workers.json";
 
+/// What this worker last told of its Master's start ([`last_master_start`]).
+const MASTER_START_FILE: &str = "master-start.json";
+
 vendetta_instance::instance_local! {
     /// The coordinator said its workers changed: asked again in the next pass.
     static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -482,7 +485,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut downgrade_to_6 = false;
+        let mut older = false;
         let result = linked(
             LinkContext {
                 path,
@@ -493,7 +496,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut downgrade_to_6,
+            &mut older,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -506,8 +509,10 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if downgrade_to_6 && hello_protocol > LINK_PROTOCOL_MIN {
-            hello_protocol = LINK_PROTOCOL_MIN;
+        if older && hello_protocol > LINK_PROTOCOL_MIN {
+            // The one before, until one it speaks: an older coordinator
+            // still gets what that one has.
+            hello_protocol -= 1;
             fast_retry = true;
             continue;
         }
@@ -558,7 +563,7 @@ struct LinkContext<'a> {
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) -> Result<()> {
+fn linked(ctx: LinkContext<'_>, older: &mut bool, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -571,6 +576,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     let mut socket = dial(url, Duration::from_secs(10))?;
     let build = vendetta_people::people::sharing::build_info();
     let (mut plugins_told, plugins_state) = crate::plugins::install::auto::state();
+    let mut start_told = last_master_start(path);
     serve::send(
         &mut socket,
         &Line::Other(Own::Hello(LinkHello {
@@ -581,8 +587,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             revision: build.revision,
             build: build.build,
             app_url: app_url(path),
-            master_harness: master_harness(path),
-            master_logins: master_harness(path).map(|harness| master_logins(&harness)),
+            master_harness: start_told.harness.clone(),
+            master_logins: start_told.logins.clone(),
             plugins_state: Some(plugins_state),
         })),
     )?;
@@ -604,8 +610,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             (master, negotiated)
         }
         Own::Refused { error } => {
-            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol 6") {
-                *downgrade_to_6 = true;
+            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol ") {
+                *older = true;
             }
             bail!("The coordinator refused this worker: {error}");
         }
@@ -822,6 +828,19 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }
+                // What its Master starts on, whenever the config, Sharing, or
+                // the coordinator's logins change it. Not before a harness is
+                // there: the default one would be waited for. An older
+                // coordinator reads it in the next hello.
+                if negotiated >= 8
+                    && vendetta_base::harnesses::launchable().next().is_some()
+                    && let Some(start) = master_start(path)
+                    && start != start_told
+                {
+                    link.send(&Line::Other(Own::MasterStart(start.clone())))?;
+                    keep_master_start(&start);
+                    start_told = start;
+                }
             }
             Ok(true)
         },
@@ -840,28 +859,56 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     result
 }
 
-/// This worker's app endpoint, where apps reach it while the coordinator
-/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
-/// The harness this worker's Master starts on: `[master.start] harness`,
-/// else the default harness; none when it starts by a command of its own.
-fn master_harness(path: &Path) -> Option<String> {
+/// What this worker's Master starts on: `[master.start] harness`, else the
+/// default harness, with its logins; no harness when it starts by a command
+/// of its own, or none is set to start. None while that cannot be told: the
+/// config cannot be read, or no harness is there yet.
+pub(crate) fn master_start(
+    path: &Path,
+) -> Option<vendetta_protocol::rpc::coordinator::MasterStart> {
     let config = vendetta_base::config::Config::load(Some(path.to_owned())).ok()?;
-    let start = config.master.start?;
-    if !start.command.is_empty() {
-        return None;
-    }
-    start.harness.or_else(|| {
-        vendetta_agents::agents::harnesses::default_provider()
-            .ok()
-            .map(|provider| provider.to_string())
+    let harness = match config.master.start {
+        Some(start) if start.command.is_empty() => Some(match start.harness {
+            Some(harness) => harness,
+            None => vendetta_agents::agents::harnesses::default_provider()
+                .ok()?
+                .to_string(),
+        }),
+        _ => None,
+    };
+    Some(vendetta_protocol::rpc::coordinator::MasterStart {
+        logins: harness.as_deref().map(master_logins),
+        harness,
     })
+}
+
+/// [`master_start`] as last told, over links and restarts, while it cannot
+/// be told now: a hello never takes back what the coordinator knows.
+fn last_master_start(path: &Path) -> vendetta_protocol::rpc::coordinator::MasterStart {
+    if let Some(start) = master_start(path) {
+        keep_master_start(&start);
+        return start;
+    }
+    std::fs::read(directory().join(MASTER_START_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn keep_master_start(start: &vendetta_protocol::rpc::coordinator::MasterStart) {
+    let kept = serde_json::to_vec(start)
+        .map_err(Into::into)
+        .and_then(|bytes| write_private(&directory().join(MASTER_START_FILE), &bytes));
+    if let Err(error) = kept {
+        eprintln!("Coordinator: keeping what the Master starts on: {error:#}");
+    }
 }
 
 /// What the Master's harness starts with here, and may: the coordinator
 /// judges its rules naming logins with these.
 fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLogins {
     use vendetta_agents::agents::logins;
-    let choices = vendetta_projects::rules::choices(harness);
+    let choices = vendetta_projects::rules::lasting_choices(harness);
     vendetta_protocol::rpc::coordinator::MasterLogins {
         defaults: logins::wire(&choices.defaults.logins),
         pick: choices.defaults.pick,
@@ -878,6 +925,8 @@ fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLo
     }
 }
 
+/// This worker's app endpoint, where apps reach it while the coordinator
+/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
 fn app_url(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let table: toml::Table = toml::from_str(&raw).ok()?;
@@ -1195,7 +1244,14 @@ fn join_answer(url: &str, join: &Join) -> Result<Own> {
 /// Removes what the coordinator told this worker, kept in `directory`: its Master, its app's
 /// address, its workers, and its proxies.
 fn forget_coordinator(directory: &Path) {
-    for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
+    for file in [
+        MASTER_FILE,
+        APP_FILE,
+        WORKERS_FILE,
+        MASTER_START_FILE,
+        "proxies.json",
+        vendetta_people::claude_proxy::LOGINS_FILE,
+    ] {
         let _ = std::fs::remove_file(directory.join(file));
     }
     crate::plugins::install::auto::forget();
@@ -1411,12 +1467,14 @@ mod tests {
         assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
         std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
         std::fs::write(directory.join("proxies.json"), "{}").unwrap();
+        std::fs::write(directory.join(MASTER_START_FILE), "{}").unwrap();
         std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
         forget_coordinator(directory);
         assert_eq!(told_app(directory), None);
         assert_eq!(told_workers(directory), None);
         assert!(!directory.join(MASTER_FILE).exists());
         assert!(!directory.join("proxies.json").exists());
+        assert!(!directory.join(MASTER_START_FILE).exists());
         assert!(
             directory.join("enrollment.json").exists(),
             "leave removes it itself, last"

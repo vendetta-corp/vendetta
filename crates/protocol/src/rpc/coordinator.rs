@@ -8,15 +8,16 @@ use super::request;
 use crate::BuildInfo;
 use serde::{Deserialize, Serialize};
 
-/// The worker ↔ coordinator link's protocol. Every link speaks 6 or 7:
+/// The worker ↔ coordinator link's protocol. Every link speaks 6 to 8:
 /// 2: the coordinator's proxies, as pipes (`connect`) and the welcome's
 /// `proxies`. 3: one proxy target per sandbox and host, each pipe naming
 /// its `target`, and `proxy_folders`. 5: a worker's `sandboxes`, and
 /// targets named `sandbox:`. 6: a worker's `plugins_state` and the
 /// coordinator's `installs`. 7: resumable pipes across worker and
 /// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`).
+/// 8: a worker's `master_start`.
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 7;
+pub const LINK_PROTOCOL: u32 = 8;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
@@ -280,7 +281,8 @@ pub struct LinkHello {
     pub build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
-    /// The harness its Master starts on, when it starts one by a harness:
+    /// The harness its Master starts on, when it starts one by a harness, as
+    /// `master_start` says it again on each change with its logins:
     /// the coordinator's pick of the Master's worker skips one whose
     /// placement rules deny it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,6 +425,17 @@ pub struct PluginInstallRetry {
 }
 
 request!(PluginInstallRetry = "plugin_install_retry" => FleetInstall);
+
+/// What a worker's Master starts on, as [`LinkHello`] says first and the
+/// worker says again on each change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MasterStart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logins: Option<MasterLogins>,
+}
 
 /// The logins a worker's Master harness takes and may take, by source.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

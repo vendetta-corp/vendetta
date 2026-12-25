@@ -428,6 +428,7 @@ pub fn new_agent(
             Some(cannot_use(&login.label, reason))
         }));
     }
+    notes.extend(taken.and_then(|login| login.missing.clone()));
     let blocked = project
         .and_then(|project| gone(project).or_else(|| own_only(project, ask.manager)))
         .or_else(|| {
