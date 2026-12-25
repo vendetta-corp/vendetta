@@ -133,6 +133,8 @@ which are no secrets, as the repository's variables `TS_CLIENT_ID` and `TS_AUDIE
 **The token** agents push with: a [fine-grained one](https://github.com/settings/personal-access-tokens/new)
 for this repository alone, with **Contents** and **Pull requests** set to read and write. Save it as
 the repository's secret `VENDETTA_GH_TOKEN`. Pushes made with it start your other workflows.
+Without it a new run fails with "github-NAME ended before its worker linked" and a link to the run's
+page, where the checkout step says `Input required and not supplied: token`.
 
 What to know before you use it:
 
