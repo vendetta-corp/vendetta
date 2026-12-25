@@ -212,8 +212,9 @@ agents() {
 leave() {
     command -v vendetta >/dev/null || return 0
     stop_worker
+    # Vendetta may say something else first, such as which plugins are not installed.
     case "$(vendetta coordinator leave 2>&1 || true)" in
-        'Left the coordinator'*) printf 'Left the coordinator.\n' ;;
+        *'Left the coordinator'*) printf 'Left the coordinator.\n' ;;
         *'was not told'*) printf 'The coordinator did not hear that this run left: the worker that made it sees to that.\n' ;;
     esac
 }

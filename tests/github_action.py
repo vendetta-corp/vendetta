@@ -31,7 +31,7 @@ case "$*" in
         cat >"$STAND/joined"
         [ ! -e "$STAND/join-says" ] || { cat "$STAND/join-says"; exit 1; }
         echo "Joined $3 as worker w1" ;;
-    "coordinator leave") echo "Left the coordinator; this worker works alone." ;;
+    "coordinator leave") echo "tools is not installed: it does not run"; echo "Left the coordinator; this worker works alone." ;;
     "notify start") env >"$STAND/worker-env" ;;
     "agent list") cat "$STAND/agents.json" ;;
 esac
