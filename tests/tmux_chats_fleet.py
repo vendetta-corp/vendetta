@@ -221,22 +221,21 @@ def main():
               'and Alt+v its chat')
         chooser.keys('q')
 
-        def own_chooser():
-            """A chooser paired with A itself, B's chat open; and that chat's row."""
+        def own_chooser(reached):
+            """A chooser paired with A itself, B's chat open, once its row says whether A reaches B."""
             window = subprocess.run(
                 [*a['tmux'], 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'paired',
                  shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--chats'])],
                 env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
             own = Pane(a['tmux'], window, client)
-            listed = own.until(lambda text: row_of(text, 'b-project') and row_of(text, 'a-project'),
-                               lambda: f'A\'s own chooser did not list B\'s chat: {log("a")}', 60_000)
-            row = row_of(listed, 'b-project')
-            own.keys(re.match(r'^\s*(\d)', row).group(1))
-            return own, row
+            listed = own.until(lambda text: row_of(text, 'a-project') and row_of(text, 'b-project')
+                               and ('Unreachable' not in row_of(text, 'b-project')) == reached,
+                               lambda: f'A\'s own chooser did not list B\'s chat, reached: {reached}: {log("a")}', 60_000)
+            own.keys(re.match(r'^\s*(\d)', row_of(listed, 'b-project')).group(1))
+            return own
 
         # A's own chooser pairs with A and stays there: A passes what is sent to B's chat on to B.
-        own, row = own_chooser()
-        assert 'Unreachable' not in row, row
+        own = own_chooser(reached=True)
         own.shows('Enter to write a message', description='B\'s chat on A takes no message')
         own.keys('Enter')
         own.type('hello through a')
@@ -304,8 +303,7 @@ def main():
         # Only a worker that is really out of reach makes a chat read-only.
         coordinator.terminate()
         wait(lambda: state_of('a')['state'] != 'linked', lambda: f'A still reads linked: {log("a")}', 60_000)
-        own, row = own_chooser()
-        assert 'Unreachable' in row, row
+        own = own_chooser(reached=False)
         own.shows('b can\'t be reached while the coordinator is down.',
                   description='B\'s chat on A did not say why it takes no message')
         print('PASS with the coordinator down, B\'s chat on A is read-only and says why')
