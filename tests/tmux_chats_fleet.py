@@ -247,6 +247,9 @@ def main():
         own.shows('Answered: hello through a', description='B\'s reply did not reach A\'s own chooser')
         assert inputs.read_bytes().count(b'hello through a') == 1, inputs.read_bytes()
         print('PASS a chooser paired with A sends to B\'s agent through A, once, and shows its answer')
+        # Out of the message box first, which would take the q as a draft.
+        own.keys('Escape')
+        own.shows('Enter to write a message', description='Escape did not leave the message box')
         own.keys('q')
 
         def goes_both_ways(when):
