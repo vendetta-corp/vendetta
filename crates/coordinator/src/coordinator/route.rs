@@ -9,7 +9,12 @@
 //! handles in their arguments. A listing's entries pass through as the
 //! worker wrote them, keys wrapped.
 
-use super::{link::Link, policy, registry::Registry, shared::Stores};
+use super::{
+    link::{Lease, Link},
+    policy,
+    registry::Registry,
+    shared::Stores,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +24,7 @@ use std::{
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::reach::{Reach, reach};
-use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
+use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN};
 use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
     Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
@@ -53,6 +58,12 @@ const LISTING_TIME: Duration = Duration::from_secs(10);
 /// in a test.
 fn cards_time() -> Duration {
     vendetta_protocol::deadline("SECRET_CARDS", Duration::from_secs(2))
+}
+
+/// How long a worker has for a call on what it has itself, as a sandbox's start.
+/// `VENDETTA_TEST_FLEET_HOST_MS` in a test.
+fn host_time() -> Duration {
+    vendetta_protocol::deadline("FLEET_HOST", BOUNDS.long)
 }
 
 const BOUNDS: Bounds = Bounds {
@@ -181,11 +192,9 @@ impl Router {
         others
     }
 
-    /// Worker `from`'s event, told to every other worker: a transcript's
-    /// key wrapped as `from`'s. That approval cards changed is told to the
-    /// owner's workers alone.
+    /// Worker `from`'s event, told to the others `policy::event` names: a
+    /// transcript's key wrapped as `from`'s.
     pub fn event(&self, from: &str, event: Event) {
-        let private = matches!(event, Event::Secrets { .. });
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
@@ -200,8 +209,9 @@ impl Router {
             event if vendetta_base::link::wire::passed_on(&event) => event,
             _ => return,
         };
+        let every = policy::event(&event) == policy::For::Every;
         for (id, _, link) in self.others(from) {
-            if !private || self.registry.is_owner_worker(&id) {
+            if every || self.registry.is_owner_worker(&id) {
                 link.event(&event);
             }
         }
@@ -316,9 +326,7 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         WRAPPING.unwrap_prompts(id, method, &mut args);
-        let lease = self
-            .link(id)
-            .and_then(|link| link.lease_for_caller(owner_caller));
+        let lease = self.link(id).and_then(|link| leased(&link, owner_caller));
         let mut lease = match lease {
             // A contained worker is told no other's name, nor whether it is enrolled.
             Err(_) if !owner_caller => {
@@ -330,7 +338,13 @@ impl Router {
             && args.get("id").is_some()
         {
             let id = vendetta_people::people::remote::inner_handle(
-                |method, params| lease.call(method, params, Duration::from_secs(30)),
+                |method, params| {
+                    let listing = lease.call(method, params, Duration::from_secs(30));
+                    listing.map_err(|error| match vendetta_protocol_rt::uncertain(&error) {
+                        true => unsent(&error),
+                        false => error,
+                    })
+                },
                 inner,
                 history,
             )?;
@@ -341,14 +355,7 @@ impl Router {
             "prompts" => LISTING_TIME,
             _ => BOUNDS.timeout(method, &args),
         };
-        let mut result = lease.call(method, args, timeout).map_err(|error| {
-            // Said in the error's words, all of it that crosses to the asking worker.
-            if vendetta_protocol_rt::uncertain(&error) {
-                anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
-            } else {
-                error
-            }
-        })?;
+        let mut result = passed(&mut lease, method, args, timeout)?;
         WRAPPING.wrap_answer(id, method, &mut result);
         Ok(result)
     }
@@ -436,9 +443,8 @@ impl Router {
         );
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let link = self.link(master)?;
-        let mut result = link
-            .lease()?
-            .call(method, args.clone(), BOUNDS.timeout(method, &args))?;
+        let within = BOUNDS.timeout(method, &args);
+        let mut result = passed(&mut leased(&link, false)?, method, args, within)?;
         WRAPPING.wrap(master, &mut result);
         Ok(result)
     }
@@ -467,11 +473,8 @@ impl Router {
         {
             *manager = inner.to_owned();
         }
-        let mut result = link.lease()?.call(
-            "create_agent",
-            args.clone(),
-            BOUNDS.timeout("create_agent", &args),
-        )?;
+        let within = BOUNDS.timeout("create_agent", &args);
+        let mut result = passed(&mut leased(&link, false)?, "create_agent", args, within)?;
         // The caller's own keys stay its own.
         if id != caller {
             WRAPPING.wrap(&id, &mut result);
@@ -495,25 +498,25 @@ impl Router {
         anyhow::ensure!(worker != caller, "This worker runs that schedule itself");
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let link = self.link(worker)?;
-        let mut result = link.lease()?.call(method, args, BOUNDS.long)?;
+        let mut result = passed(&mut leased(&link, false)?, method, args, BOUNDS.long)?;
         WRAPPING.wrap(worker, &mut result);
         Ok(result)
     }
 }
 
 impl Router {
-    /// A call about the hosts worker `{worker}` (its name) makes, there:
-    /// `{method, params}`, `method` one of [`HOST_CALLS`]. The asking worker
-    /// checked that its caller is the owner; the named worker runs it as
-    /// the owner's.
+    /// A call about what worker `{worker}` (its name) has, there: its hosts,
+    /// sandboxes, and jobs. `{method, params}`, `method` one that runs on the
+    /// worker it names. The asking worker checked that its caller is the owner;
+    /// the named worker runs it as the owner's.
     fn host(&self, owner_caller: bool, params: Value) -> Result<Value> {
         let name = params["worker"]
             .as_str()
             .context("fleet_host names a worker")?;
         let method = params["method"].as_str().unwrap_or_default();
         anyhow::ensure!(
-            HOST_CALLS.contains(&method),
-            "Not a call about a worker's hosts: {method}"
+            reach(method) == Some(Reach::At),
+            "Not a call for a worker by its name: {method}"
         );
         let link = self
             .sessions
@@ -524,23 +527,45 @@ impl Router {
             .map(|session| session.link.clone())
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        link.lease_for_caller(owner_caller)?
-            .call(method, args, BOUNDS.long)
+        passed(&mut leased(&link, owner_caller)?, method, args, host_time())
     }
 }
 
-/// What a worker asks of another's hosts: the owner's, checked by the asking
-/// worker.
-pub(crate) const HOST_CALLS: &[&str] = &[
-    "host_options",
-    "host_list",
-    "host_create",
-    "host_start",
-    "host_stop",
-    "host_update",
-    "host_destroy",
-    "jobs",
-];
+/// A channel into a worker for one call of another's. Without one nothing was
+/// sent, and the error says that the worker cannot be reached.
+fn leased(link: &Arc<Link>, owner_caller: bool) -> Result<Lease> {
+    link.lease_for_caller(owner_caller)
+        .map_err(|error| unsent(&error))
+}
+
+/// `error` as the asking worker is told it when it came before the call was
+/// sent: with the code it has, or `worker_unreachable`.
+fn unsent(error: &anyhow::Error) -> anyhow::Error {
+    let said = format!("{error:#}");
+    // The link's own word for its other end, which here is the worker.
+    let said = said
+        .strip_prefix(COORDINATOR_UNREACHABLE)
+        .map_or(&*said, |said| said.trim_start_matches(": "));
+    let coded = said.split_once(": ").is_some_and(|(code, _)| {
+        code.contains('_') && code.bytes().all(|b| b == b'_' || b.is_ascii_lowercase())
+    });
+    match coded {
+        true => anyhow::anyhow!("{said}"),
+        false => anyhow::anyhow!("worker_unreachable: {said}"),
+    }
+}
+
+/// Another's call, passed on over `lease`: one whose answer did not come may
+/// have run, in words, all of an error that crosses to the asking worker.
+fn passed(lease: &mut Lease, method: &str, args: Value, within: Duration) -> Result<Value> {
+    lease.call(method, args, within).map_err(|error| {
+        if vendetta_protocol_rt::uncertain(&error) {
+            anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
+        } else {
+            error
+        }
+    })
+}
 
 /// What one worker asks of another's schedule.
 pub(crate) const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];

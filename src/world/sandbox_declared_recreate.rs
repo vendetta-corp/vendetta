@@ -7,7 +7,7 @@
 use super::sandbox::Host;
 use super::wait;
 use serde_json::{Value, json};
-use vendetta_people::people::sandboxes::cli::Command;
+use vendetta_people::people::sandboxes::cli::{Command, Of};
 
 const NAME: &str = "firm";
 
@@ -109,7 +109,7 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
 
     host.sandbox(Command::Stop {
         name: NAME.into(),
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     host.wait_state(NAME, "stopped");
@@ -129,7 +129,7 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
     host.sandbox(Command::Recreate {
         name: NAME.into(),
         stop: false,
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     host.wait_state(NAME, "running");

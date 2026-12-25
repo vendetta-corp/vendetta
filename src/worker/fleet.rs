@@ -22,11 +22,11 @@ use std::{
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
-    SECTIONS, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
+    SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
+use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
-use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, deletions::DeletedConversation};
 use vendetta_protocol::secrets::Changed;
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
 
@@ -60,6 +60,9 @@ pub type Handles = vendetta_people::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
+/// How long a call on a worker named by `at` may take: past what the
+/// coordinator gives it, as a sandbox takes minutes to start or stop.
+const AT_TIME: Duration = Duration::from_secs(190);
 
 /// Why a call about another worker's agent is refused while this one is not linked.
 pub(super) const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
@@ -87,6 +90,9 @@ fn may_ask(control: &Control, name: &str, asker: Asker) -> Result<()> {
 
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    if reach(name) == Some(Reach::At) {
+        return at_worker(control, name, args);
+    }
     let Some(link) = link() else {
         // Joined but unlinked: the other workers still show where a project
         // can start, each unreachable.
@@ -178,6 +184,40 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             _ => Ok(None),
         },
     }
+}
+
+/// `name` on the worker `at` names, for the owner only, or `None` for this
+/// worker, which it may name too.
+fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    let at = args["at"].as_str().unwrap_or_default();
+    if at.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        args["person"].is_null(),
+        "worker_unsupported: people are their own worker's: {name} takes a person or a worker"
+    );
+    if at == vendetta_projects::projects::registry::me() {
+        return Ok(None);
+    }
+    may_ask(control, name, Asker::Owner)?;
+    let link = link().with_context(|| {
+        format!(
+            "{}: {at} is another worker, and the coordinator cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    let mut params = args.clone();
+    if let Some(params) = params.as_object_mut() {
+        params.remove("at");
+    }
+    ask(
+        &link,
+        "fleet_host",
+        json!({"worker": at, "method": name, "params": params}),
+        AT_TIME,
+    )
+    .map(Some)
 }
 
 /// The worker that gave the id of the prompt `args` name, when not this one.
@@ -1560,8 +1600,7 @@ fn by_keys(
         args[*list].is_array(),
         "worker_unsupported: a call naming agents of two workers"
     );
-    let mut merged: Option<Value> = None;
-    let (mut unknown, mut refused, mut changed) = (Vec::new(), Vec::new(), Vec::new());
+    let mut sides = Sides::default();
     let known = super::coordinator::workers().workers;
     let me = vendetta_projects::projects::registry::me();
     for (worker, keys) in &workers {
@@ -1577,43 +1616,12 @@ fn by_keys(
         part[*list] = json!(keys);
         let answer = match worker {
             None => control.call_inner(name, part),
-            Some(_) => forward(keys[0], &part).and_then(|answer| {
-                ensure!(answer[*list].is_array(), "its answer names no {list}");
-                Ok(answer)
-            }),
+            Some(_) => forward(keys[0], &part),
         };
-        match answer {
-            Ok(mut answer) => {
-                changed.push(format!("Changed on {on}"));
-                match &mut merged {
-                    Some(merged) => {
-                        let more = answer[*list].as_array_mut().map(std::mem::take);
-                        extend(merged, list, more.unwrap_or_default());
-                    }
-                    None => merged = Some(answer),
-                }
-            }
-            Err(error) if may_have_run(&error) => {
-                let why = format!("{error:#}");
-                let why = why.strip_prefix(WORKER_UNCERTAIN).unwrap_or(&why);
-                unknown.push(format!("Unknown on {on}: {}", why.trim_start_matches(": ")));
-            }
-            Err(error) => refused.push(format!("Refused on {on}: {error:#}")),
-        }
+        sides.add(on, list, answer);
     }
     // Each part sets a state, so asking again for all of them is safe.
-    let lead = match (unknown.is_empty(), refused.is_empty()) {
-        (true, true) => return Ok(merged),
-        (true, false) => String::new(),
-        (false, _) => format!("{WORKER_UNCERTAIN}: "),
-    };
-    bail!("{lead}{}", [unknown, refused, changed].concat().join(". "))
-}
-
-/// Whether a call that failed with `error` may have run all the same: a link on
-/// its way ended, or no answer came in time.
-fn may_have_run(error: &anyhow::Error) -> bool {
-    vendetta_protocol_rt::uncertain(error) || error.to_string().starts_with(WORKER_UNCERTAIN)
+    sides.answer()
 }
 
 /// A call for the Master, on the worker that runs it (`MasterPlace::Elsewhere`):

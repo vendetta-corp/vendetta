@@ -5,7 +5,7 @@
 //! says so.
 
 use super::*;
-use vendetta_protocol::reach::{Asker, of_agents};
+use vendetta_protocol::reach::{Asker, at_a_worker, of_agents};
 
 /// A stand-in's answer that lists one agent and notes every other call.
 struct Remote {
@@ -274,6 +274,65 @@ fn a_call_to_several_workers_tells_what_each_did() {
 }
 
 #[test]
+fn every_call_that_names_a_worker_runs_on_it() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let remote = Remote::new(7);
+    let linked = other.link(&coordinator, remote.answer());
+    wait(
+        || "A reaches the other worker by its name".into(),
+        || a.try_owner("jobs", json!({"at": "other"})).ok(),
+    );
+    let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    for method in at_a_worker() {
+        let args = json!({"at": "other", "name": "box"});
+        let before = remote.heard.lock().unwrap().len();
+        let refused =
+            a.0.as_agent(&caller, method, args.clone())
+                .expect_err(method);
+        assert!(
+            refused.to_string().contains("owner_only"),
+            "{method}: {refused:#}"
+        );
+        assert_eq!(
+            remote.heard.lock().unwrap().len(),
+            before,
+            "{method} was asked for an agent"
+        );
+        a.owner(method, args);
+        // Once, and as its own: no worker is named to it.
+        assert_eq!(remote.heard.lock().unwrap().len(), before + 1, "{method}");
+        assert_eq!(
+            remote.last().unwrap(),
+            (method.to_owned(), json!({"name": "box"}))
+        );
+    }
+    let refused = |args: Value| format!("{:#}", a.try_owner("sandbox_start", args).unwrap_err());
+    let both = refused(json!({"at": "other", "person": "ana", "name": "box"}));
+    assert!(both.contains("takes a person or a worker"), "{both}");
+    let unknown = refused(json!({"at": "nobody", "name": "box"}));
+    assert!(
+        unknown.contains("worker_unreachable: no worker nobody is linked"),
+        "{unknown}"
+    );
+    // Its own name is this worker.
+    let before = remote.heard.lock().unwrap().len();
+    assert_eq!(a.owner("jobs", json!({"at": "a"})), json!({"jobs": []}));
+    assert_eq!(remote.heard.lock().unwrap().len(), before);
+
+    drop(linked);
+    coordinator.cut();
+    wait(
+        || "A is not linked".into(),
+        || (a.status()["state"] != "linked").then_some(()),
+    );
+    let unlinked = refused(json!({"at": "other", "name": "box"}));
+    assert!(unlinked.contains("coordinator_unreachable: "), "{unlinked}");
+}
+
+#[test]
 fn a_call_naming_agents_of_several_workers_runs_on_each() {
     let coordinator = Coordinator::start("");
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
@@ -317,4 +376,147 @@ fn a_call_naming_agents_of_several_workers_runs_on_each() {
         || "A shows both kept".into(),
         || (kept(&a, None)?.1 && kept(&a, Some(&b_id))?.1).then_some(()),
     );
+}
+
+/// Each kind of call the coordinator passes on to worker `id`, named `name` and
+/// the Master's: the link's method, and what it is asked.
+fn passed_on(name: &str, id: &str) -> Vec<(&'static str, Value)> {
+    let key = contained::key(id, "theirs");
+    let request = vendetta_protocol::worker_prompt(id, "r-0011223344556677");
+    vec![
+        (
+            "fleet_host",
+            json!({"worker": name, "method": "sandbox_stop", "params": {"name": "box"}}),
+        ),
+        (
+            "fleet_call",
+            json!({"key": key, "history": false, "method": "keep_agents",
+                "params": {"agents": [key], "kept": true}}),
+        ),
+        (
+            "fleet_call",
+            json!({"worker": id, "method": "secret_decide",
+                "params": {"request": request, "allow": false, "passed": {}}}),
+        ),
+        (
+            "fleet_create",
+            json!({"worker": name, "params": {"provider": "fixture"}}),
+        ),
+        (
+            "fleet_schedule",
+            json!({"worker": id, "method": "run_schedule", "params": {"id": "review"}}),
+        ),
+        (
+            "fleet_master",
+            json!({"method": "start_master", "params": {}}),
+        ),
+    ]
+}
+
+/// A worker's link ends with a call on its way there: it may have run, whichever
+/// call it is. One that ends while an agent's handle is looked up sent nothing.
+#[test]
+fn a_call_passed_on_and_cut_off_may_have_run() {
+    let coordinator = Coordinator::start("");
+    // First enrolled, so the Master's.
+    let other = StandIn::join(&coordinator, "other");
+    let asker = StandIn::join(&coordinator, "asker");
+    let asks = asker.link(&coordinator, refuse_all());
+    // The method the worker had when its link ended, and what the asker was told.
+    let cut = |call: &str, params: Value| {
+        let (hears, reached) = std::sync::mpsc::channel();
+        let gone = Arc::new(AtomicBool::new(false));
+        let ended = gone.clone();
+        let link = other.link(
+            &coordinator,
+            Arc::new(move |method, _| {
+                let _ = hears.send(method.to_owned());
+                while !ended.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Ok(json!({}))
+            }),
+        );
+        thread::scope(|scope| {
+            let asked = scope.spawn(|| asks.call(call, params));
+            let method = reached.recv_timeout(WAIT).unwrap();
+            link.close();
+            gone.store(true, Ordering::Release);
+            (method, format!("{:#}", asked.join().unwrap().unwrap_err()))
+        })
+    };
+    for (call, params) in passed_on("other", &other.id) {
+        let asked = params["method"]
+            .as_str()
+            .unwrap_or("create_agent")
+            .to_owned();
+        let (method, said) = cut(call, params);
+        assert_eq!(method, asked);
+        assert!(said.starts_with("worker_uncertain: "), "{method}: {said}");
+        assert!(said.ends_with("; it may have run"), "{method}: {said}");
+    }
+    let inner = vendetta_protocol::process_key("boot", "claude", 7, "11");
+    let key = vendetta_protocol::worker_key(&other.id, &inner).unwrap();
+    let (method, said) = cut(
+        "fleet_call",
+        json!({"key": key, "history": false, "method": "interrupt_agent", "params": {"id": "1"}}),
+    );
+    assert_eq!(method, "list_agents");
+    assert!(said.starts_with("worker_unreachable: "), "{said}");
+}
+
+/// The coordinator stops waiting for a worker that has the call and never answers.
+#[test]
+fn a_call_its_worker_never_answers_may_have_run() {
+    timers(&[("FLEET_HOST", "300")]);
+    let coordinator = Coordinator::start("");
+    let asker = StandIn::join(&coordinator, "asker");
+    let asks = asker.link(&coordinator, refuse_all());
+    let other = StandIn::join(&coordinator, "other");
+    let gone = Arc::new(AtomicBool::new(false));
+    let ended = gone.clone();
+    let _link = other.link(
+        &coordinator,
+        Arc::new(move |_, _| {
+            while !ended.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(json!({}))
+        }),
+    );
+    let stop = json!({"worker": "other", "method": "sandbox_stop", "params": {"name": "box"}});
+    let said = format!("{:#}", asks.call("fleet_host", stop).unwrap_err());
+    gone.store(true, Ordering::Release);
+    assert!(said.starts_with("worker_uncertain: "), "{said}");
+    assert!(said.contains("did not answer in time"), "{said}");
+}
+
+/// A linked worker that opens no channel, as a frozen one, was sent nothing.
+#[test]
+fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
+    timers(&[("LINK_HELLO", "1000")]);
+    let coordinator = Coordinator::start("");
+    let b = Worker::start("b", "");
+    let b_id = b.join(&coordinator, "b");
+    let asker = StandIn::join(&coordinator, "asker");
+    let asks = asker.link(&coordinator, refuse_all());
+    coordinator.hold(true);
+    let said: Vec<(String, String)> = thread::scope(|scope| {
+        let calls: Vec<_> = (passed_on("b", &b_id).into_iter())
+            .map(|(call, params)| {
+                let asks = &asks;
+                scope.spawn(move || {
+                    let refused = asks.call(call, params.clone()).unwrap_err();
+                    (format!("{call} {params}"), format!("{refused:#}"))
+                })
+            })
+            .collect();
+        (calls.into_iter())
+            .map(|call| call.join().unwrap())
+            .collect()
+    });
+    coordinator.hold(false);
+    for (call, said) in said {
+        assert!(said.starts_with("worker_unreachable: "), "{call}: {said}");
+    }
 }
