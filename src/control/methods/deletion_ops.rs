@@ -106,9 +106,14 @@ impl Control {
         // Another worker's agent: that worker deletes it, as it deletes its
         // own, once this one checked a manager's rights on the shared teams.
         if let Some((worker, _)) = vendetta_protocol::worker_identity(key) {
-            // That worker hears the owner ask, whoever relays them here.
-            if exited && !self.decides_for_owner() && self.lists_kept(key)? {
-                return Ok(rejected(KEPT));
+            // That worker hears the owner ask, whoever relays them here: it is asked
+            // only for one it is seen not to keep.
+            if exited && !self.decides_for_owner() {
+                match self.kept_elsewhere(key)? {
+                    Some(false) => {}
+                    Some(true) => return Ok(rejected(KEPT)),
+                    None => bail!("unknown_agent: Unknown agent {key}"),
+                }
             }
             if let Some(caller) = &caller {
                 if !teams.manages(caller, key) {
@@ -376,15 +381,22 @@ impl Control {
         Ok(Some(topics))
     }
 
-    /// Whether the history of the worker that has it lists conversation `key` as
-    /// one the owner keeps.
-    fn lists_kept(&mut self, key: &str) -> Result<bool> {
-        let history = self.listed_with_fleet("list_history", json!({"conversation_key": key}))?;
-        let entries = history["entries"].as_array();
-        Ok(entries
-            .into_iter()
-            .flatten()
-            .any(|entry| entry["kept"] == true))
+    /// Whether the owner keeps the conversation of another worker that `key`, its
+    /// own or its process's, names in that worker's history; none when it names none.
+    fn kept_elsewhere(&mut self, key: &str) -> Result<Option<bool>> {
+        let mut history =
+            self.listed_with_fleet("list_history", json!({"conversation_key": key}))?;
+        if conversation_of(key, &history["entries"]).is_none() {
+            // A process's key finds nothing alone, only among those listed.
+            history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
+        }
+        let Some(conversation) = conversation_of(key, &history["entries"]).transpose()? else {
+            return Ok(None);
+        };
+        let mut entries = history["entries"].as_array().into_iter().flatten();
+        Ok(Some(entries.any(|entry| {
+            entry["conversation_key"] == conversation.as_str() && entry["kept"] == true
+        })))
     }
 
     /// Keeps or stops keeping conversations named by conversation or process

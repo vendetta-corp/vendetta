@@ -33,8 +33,8 @@ fn history(worker: &Worker, conversation: &str) -> Vec<Value> {
     listed["entries"].as_array().unwrap().clone()
 }
 
-/// Ends `agent`, and once `worker` records that, leaves it quiet for over a week.
-fn end_long_ago(worker: &Worker, agent: &crate::world::Agent, conversation: &str) {
+/// Ends `agent`, once `worker` records that.
+fn end(worker: &Worker, agent: &crate::world::Agent, conversation: &str) {
     agent.kill();
     wait(
         || "its exit is recorded".into(),
@@ -46,6 +46,10 @@ fn end_long_ago(worker: &Worker, agent: &crate::world::Agent, conversation: &str
                 .then_some(())
         },
     );
+}
+
+/// Leaves the ended `conversation` of `worker` quiet for over a week.
+fn long_ago(worker: &Worker, conversation: &str) {
     let journals = worker.0.run(vendetta_agents::agents::history::directory);
     let week = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
     for file in std::fs::read_dir(&journals).unwrap().flatten() {
@@ -104,13 +108,38 @@ fn an_old_kept_manager_is_deleted_on_another_worker_as_on_this_one() {
             "keep_agents",
             json!({"agents": [conversation], "kept": true}),
         );
-        end_long_ago(worker, &lead, &conversation);
+        end(worker, &lead, &conversation);
 
         let elsewhere = std::ptr::eq(worker, &b);
-        let known = match elsewhere {
-            true => vendetta_protocol::worker_key(&b_id, &conversation).unwrap(),
-            false => conversation.clone(),
+        let on_a = |key: &str| match elsewhere {
+            true => vendetta_protocol::worker_key(&b_id, key).unwrap(),
+            false => key.to_owned(),
         };
+        let known = on_a(&conversation);
+        // By its process's key too it is kept from a plugin, on either worker, and
+        // once no listing has it that key names nothing.
+        let process = history(worker, &conversation)[0]["process_key"].clone();
+        let by_process = json!({"agent": on_a(process.as_str().unwrap()), "exited": true});
+        let by_plugin = || a.0.plugin_call(Some(("delete_agent", by_process.clone())));
+        wait(
+            || "A lists the ended conversation".into(),
+            || {
+                let listed = a.call("list_history", json!({"limit": 2000}));
+                let mut entries = listed["entries"].as_array()?.iter();
+                let listed = |entry: &Value| {
+                    entry["conversation_key"] == known.as_str() && entry["exited"] == true
+                };
+                entries.any(listed).then_some(())
+            },
+        );
+        let kept = by_plugin().unwrap();
+        assert_eq!(kept["rejected"], true, "{kept}");
+        assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
+        long_ago(worker, &conversation);
+        let unknown = format!("{:#}", by_plugin().unwrap_err());
+        assert!(unknown.contains("unknown_agent: "), "{unknown}");
+        assert_eq!(history(worker, &conversation).len(), 1);
+
         let args = json!({"agent": known, "exited": true});
         // Only the owner's: not an agent's, nor a made host's, nor, while it is
         // kept, a plugin's of its own accord.
