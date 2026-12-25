@@ -1542,10 +1542,8 @@ final class AppModelTests: XCTestCase {
     /// The owner's sends with this client ID that reached the mock, in order.
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
 
-    /// The model's own newest connection.
-    func connection(of model: AppModel) throws -> MockSocket {
-        try XCTUnwrap((model.factory as? MockServer)?.live)
-    }
+    /// The connection that serves this model, none between two.
+    func connection(of model: AppModel) -> MockSocket? { (model.factory as? MockServer)?.live }
 
     func owned(_ model: AppModel, _ client: String?, in topic: String = "t-running") -> [Message] {
         model.state.messages[topic]?.filter { $0.from == .owner && $0.clientId == client } ?? []
@@ -4114,19 +4112,24 @@ extension AppModelTests {
         // Desk names this chat by another id than the coordinator will, as on a real fleet.
         let aside = "t-desk-plan"
         guard case .object(var topic) = MockSocket.topic(aside, "Plan", "idle", group: "g-mux") else { return XCTFail("a topic") }
-        try connection(of: model).event(["type": "topic", "topic": .object(topic)])
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
         let listed = await wait { model.state.topics[aside]?.fleetKey == "fleet-\(aside)" }
         XCTAssertTrue(listed)
         MockFleet.setDown(false)
         MockSocket.cutSends = [.unheard]
         model.send(text: "cut as desk went", topic: aside)
         let client = try XCTUnwrap(model.state.messages[aside]?.last { $0.text == "cut as desk went" }?.clientId)
-        let back = await wait { self.sends(client).count == 1 && model.direct == nil && model.isOnline && model.state.topics[aside] == nil }
+        // By way of vm, whose snapshot leaves the chat out as well: once the coordinator answers, the
+        // app says it is back while it is still on vm, and only then connects.
+        let back = await wait {
+            self.sends(client).count == 1 && model.direct == nil && self.connection(of: model) != nil && model.isOnline
+                && model.state.topics[aside] == nil
+        }
         XCTAssertTrue(back, "on the coordinator, which names no key yet")
         XCTAssertNil(model.state.messages[aside], "set aside")
         topic["id"] = "t-named-late"
         topic["fleet_key"] = .string("fleet-\(aside)")
-        try connection(of: model).event(["type": "topic", "topic": .object(topic)])
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
         let named = await wait { model.state.topics["t-named-late"] != nil }
         XCTAssertTrue(named, "the coordinator's event reached this model")
         let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first, "the chat took back what was set aside")
