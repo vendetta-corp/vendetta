@@ -274,7 +274,10 @@ fn file_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Val
     {
         return Ok(None);
     }
-    may_ask(control, name, Asker::Owner)?;
+    // Anyone else asks of this worker's own, as the call's own rule lets.
+    if may_ask(control, name, Asker::Owner).is_err() {
+        return Ok(None);
+    }
     let (mut files, mut silent) = match link() {
         Some(link) => {
             let asked = asked(&link, "project_files", &json!({}));
