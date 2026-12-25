@@ -1124,10 +1124,11 @@ export class NativeBridge {
     return sent.done;
   }
   // The state goes first: whoever is told a command settled sends its next one at
-  // once, and the state the helper holds must already take it.
+  // once, and the state the helper holds must already take it. Not a new session's:
+  // the helper drops the old one's command on it, its fate unknown.
   async settle(api, command, status, socket = this.socket, delivery = undefined, output = undefined) {
     if (!socket) return;
-    await this.publish(api);
+    if (command.session_id === this.session) await this.publish(api);
     // Never retry even if the transport loses a settlement reply.
     return this.post(api, socket, 'settle', { v: 1, id: command.id, session_id: command.session_id, status,
       ...(delivery ? { delivery } : {}), ...(output ? { output } : {}) }).catch(() => {});

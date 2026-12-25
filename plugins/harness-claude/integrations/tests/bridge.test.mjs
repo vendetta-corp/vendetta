@@ -2851,6 +2851,21 @@ test('however a message, answer or interrupt ends, the helper holds the state it
   }
 });
 
+test('a message refused as the conversation is cleared is told so before the new one is', { timeout: 2000 }, async () => {
+  const { bridge, $, calls } = fixture();
+  bridge.named = 'session';
+  $.clock = { after: () => ({ cancel() {} }) };
+  $.prompt.submit = async () => {
+    bridge.invalidate();
+    bridge.session = 'fresh';
+    return { drop: 'no' };
+  };
+  await bridge.dispatch($, submit(1, 'hello'), bridge.socket);
+  await bridge.publish($);
+  const told = calls.filter(({ url }) => /\/(state|settle)$/.test(url)).map(({ body }) => body.status ?? body.session_id);
+  assert.deepEqual(told, ['session', 'rejected', 'fresh']);
+});
+
 test('a prompt submitted while idle settles as read', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
