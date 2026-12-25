@@ -123,6 +123,9 @@ impl Provisioner for Service {
                 if let Some(after) = self.after.lock().unwrap().take() {
                     after()?;
                 }
+                if create == Create::Ends {
+                    return Ok(json!({"page": "https://me:hunter2@svc.example/runs/7"}));
+                }
                 Value::Null
             }
             HostRequest::Destroy { name } => {
@@ -615,7 +618,10 @@ fn a_run_that_does_not_start_says_why_and_leaves_nothing() {
 
     for (create, why) in [
         (Create::Refused, "no runner took CODE"),
-        (Create::Ends, "svc-x ended before its worker linked"),
+        (
+            Create::Ends,
+            "svc-x ended before its worker linked: https://svc.example/runs/7",
+        ),
     ] {
         *fleet.service.create.lock().unwrap() = create;
         let (failed, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));

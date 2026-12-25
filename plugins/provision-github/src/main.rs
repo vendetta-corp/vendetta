@@ -22,7 +22,7 @@ use std::{
 };
 use vendetta_provision::{
     Call, Provisioner,
-    host::{HostCall, HostDescription, HostRequest, HostSpec, NOT_SUPPORTED, RunShown},
+    host::{Created, HostCall, HostDescription, HostRequest, HostSpec, NOT_SUPPORTED, RunShown},
 };
 
 /// The project's workflow, on its default branch.
@@ -62,8 +62,7 @@ impl Provisioner for GitHub {
             }
             HostRequest::Hosts => self.hosts(until)?,
             HostRequest::Create { spec } => {
-                self.create(&spec, until)?;
-                Value::Null
+                json!(self.create(&spec, until)?)
             }
             HostRequest::Destroy { name } => {
                 self.destroy(&name, until)?;
@@ -90,8 +89,8 @@ fn describe() -> HostDescription {
 }
 
 impl GitHub {
-    /// Starts the project's workflow with `spec` and keeps the run's ID.
-    fn create(&self, spec: &HostSpec, until: Instant) -> Result<()> {
+    /// Starts the project's workflow with `spec` and keeps the run's ID; the run's page.
+    fn create(&self, spec: &HostSpec, until: Instant) -> Result<Created> {
         let url = spec.repository.as_deref().unwrap_or_default();
         let repository =
             Repository::parse(url).with_context(|| format!("{url} is no repository on GitHub"))?;
@@ -126,6 +125,7 @@ impl GitHub {
         let id = started["workflow_run_id"]
             .as_u64()
             .with_context(|| format!("GitHub did not say which run of {repository} it started"))?;
+        let page = format!("https://github.com/{repository}/actions/runs/{id}");
         self.kept.update(|runs| {
             let run = Run {
                 repository,
@@ -133,7 +133,8 @@ impl GitHub {
                 created: chrono::Utc::now().timestamp(),
             };
             runs.insert(spec.name.clone(), run);
-        })
+        })?;
+        Ok(Created { page: Some(page) })
     }
 
     /// The runs kept here that have not ended, one request per repository; the

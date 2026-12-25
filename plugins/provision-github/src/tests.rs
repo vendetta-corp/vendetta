@@ -156,7 +156,8 @@ fn it_makes_runs_and_no_sandboxes_or_vms() {
 fn a_run_is_started_with_its_spec_on_stdin_alone_and_kept_by_id() {
     let stand = Stand::new();
     stand.started(41);
-    assert_eq!(stand.create("github-login").unwrap(), Value::Null);
+    let page = "https://github.com/acme/shop/actions/runs/41";
+    assert_eq!(stand.create("github-login").unwrap(), json!({"page": page}));
     let sent: Value = serde_json::from_str(&stand.read("stdin")).unwrap();
     assert_eq!(sent["ref"], "trunk");
     assert_eq!(sent["return_run_details"], true);

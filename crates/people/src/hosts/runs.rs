@@ -22,7 +22,7 @@ use vendetta_protocol::rpc::{
 };
 use vendetta_provision::{
     Driver, Status, VmSupport,
-    host::{Enroll, HostDescription, HostRequest, HostSpec, Hosts, Runnable},
+    host::{Created, Enroll, HostDescription, HostRequest, HostSpec, Hosts, Runnable},
 };
 
 pub(crate) const STEPS: [&str; 3] = ["create", "enroll", "linked"];
@@ -590,17 +590,20 @@ impl Making<'_> {
             },
             ..HostSpec::default()
         };
-        driver
-            .host::<Value>(HostRequest::Create { spec }, CHANGE)
-            // What it ran may repeat what it was given.
-            .map_err(|error| anyhow!(words(&format!("{error:#}").replace(code, "CODE"))))?;
+        // What it ran may repeat what it was given.
+        let shown = |said: String| words(&said.replace(code, "CODE"));
+        let created = driver
+            .host::<Option<Created>>(HostRequest::Create { spec }, CHANGE)
+            .map_err(|error| anyhow!(shown(format!("{error:#}"))))?;
+        let page = created.and_then(|created| created.page).map(shown);
         (self.step)("enroll");
-        wait(driver, self.name, self.step)
+        wait(driver, self.name, page.as_deref(), self.step)
     }
 }
 
-/// Waits for the run's worker to link: its id. A run that ended first says so.
-fn wait(driver: &Driver, name: &str, step: &dyn Fn(&str)) -> Result<String> {
+/// Waits for the run's worker to link: its id. A run that ended first says so,
+/// with its `page`.
+fn wait(driver: &Driver, name: &str, page: Option<&str>, step: &dyn Fn(&str)) -> Result<String> {
     let every = vendetta_protocol::timer("RUN_LOOK", Duration::from_secs(10));
     let mut looked = Instant::now();
     let waiting = super::Waiting {
@@ -620,7 +623,8 @@ fn wait(driver: &Driver, name: &str, step: &dyn Fn(&str)) -> Result<String> {
             hosts
                 .get(name)
                 .is_some_and(|info| info.status != Status::Stopped),
-            "{name} ended before its worker linked"
+            "{name} ended before its worker linked{}",
+            page.map(|page| format!(": {page}")).unwrap_or_default()
         );
         Ok(())
     })

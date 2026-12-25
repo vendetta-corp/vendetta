@@ -107,7 +107,8 @@ pub enum HostRequest {
     },
     /// Every host it made: `{NAME: HostInfo}`.
     Hosts,
-    /// Makes the disks and the seed and starts the VM; `null`.
+    /// Makes the disks and the seed and starts the VM, or asks for the run;
+    /// `null`, or [`Created`].
     Create {
         spec: HostSpec,
     },
@@ -232,6 +233,14 @@ pub struct RunShown {
 /// and why not. One it makes no runs of at all, such as another service's, is
 /// left out.
 pub type Runnable = BTreeMap<String, crate::VmSupport>;
+
+/// `create`'s answer for a run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Created {
+    /// The run's page at its service, where people read why it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+}
 
 /// A host it made, as `hosts` lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
