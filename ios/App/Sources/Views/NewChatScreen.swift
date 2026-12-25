@@ -410,6 +410,8 @@ struct NewChatScreen: View {
                 if session != nil {
                     HostChoice(form: form) { pickingPlace = true }.accessibilityIdentifier("new-chat-place")
                 }
+                // As wide as the screen, so on a line of its own.
+                RunNameField(form: $form).disabled(starting)
                 ChoiceChip(
                     label: "Harness", value: form.shown.runs.isEmpty ? "Default" : model.harnessName(form.shown.runs),
                     provider: form.shown.runs, id: "new-chat-provider"
@@ -739,11 +741,18 @@ extension AppModel {
     func hostIcon(_ form: NewAgentForm) -> String {
         let own = direct?.id ?? pairedWorker
         let view = form.shown.place
+        if view?.run != nil { return "server" }
         let worker = workers.first { view?.host == nil ? $0.id == own : $0.name == view?.host }
         // A sandbox's system says nothing of its computer's.
         let os = view?.sandbox == true ? nil : form.place?.os
         return worker.map { VendettaKit.workerIcon(os: $0.os ?? "", icon: $0.icon) }
             ?? os.flatMap { $0.isEmpty ? nil : VendettaKit.workerIcon(os: $0, icon: nil) } ?? "desktop"
+    }
+
+    /// The kind of run a place makes, was, or is, by whose mark it is drawn; `runs` are its project's.
+    func runKind(_ view: PlaceView?, of runs: [WireRunKind]) -> WireRunKind? {
+        if let kind = view?.run { return runs.first { $0.kind == kind } }
+        return view?.host.flatMap { host in workers.first { $0.name == host }?.run }
     }
 
     /// The project of a chat's agent and its place there, for another agent beside it;
@@ -773,7 +782,7 @@ struct HostLabel: View {
             Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
             Text(host.host)
         } else {
-            WorkerGlyph(icon: model.hostIcon(form), size: 13).accessibilityHidden(true)
+            WorkerGlyph(icon: model.hostIcon(form), run: model.runKind(form.shown.place, of: form.runs), size: 13).accessibilityHidden(true)
             Text(host.host).layoutPriority(1)
             if let box = host.sandbox {
                 Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
@@ -805,6 +814,45 @@ struct HostChoice: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Host")
                 .accessibilityValue(form.shown.host.said)
+        }
+    }
+}
+
+/// The name of the new run the place makes, and why one typed cannot be; nothing for any other place.
+struct RunNameField: View {
+    @Binding var form: NewAgentForm
+    /// In a list, whose row is its box.
+    var row = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if let run = form.shown.run {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField(run.placeholder, text: $form.runName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .submitLabel(.done)
+                    .focused($focused)
+                    .padding(.horizontal, row ? 0 : 12)
+                    .frame(minHeight: 44)
+                    // The room around the text writes too.
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = true }
+                    .background(row ? .clear : Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                    .accessibilityLabel(run.label)
+                    .accessibilityHint(run.problem ?? "")
+                    .accessibilityIdentifier("new-agent-run-name")
+                if let problem = run.problem {
+                    Text(problem)
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(Quiet.alarmInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("new-agent-run-problem")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, row ? 0 : 4)
         }
     }
 }
@@ -873,28 +921,26 @@ struct PlacePickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if let project = form.offered {
-                    let groups = ProjectPlace.groups(project.places)
-                    let both = !groups.hosts.isEmpty && !groups.sandboxes.isEmpty
-                    // A record has a default to change.
-                    let foot = project.record == nil ? nil : NewAgentForm.words.defaultPlace
-                    if !groups.hosts.isEmpty {
-                        Section {
-                            ForEach(groups.hosts, id: \.place) { row($0, in: project) }
-                        } header: {
-                            if both { ListLabel("Hosts") }
-                        } footer: {
-                            if !both, let foot { Text(foot) }
-                        }
+                let hosts = form.places.filter { !$0.sandbox }, sandboxes = form.places.filter(\.sandbox)
+                let both = !hosts.isEmpty && !sandboxes.isEmpty
+                // A record has a default to change.
+                let foot = form.project?.record == nil ? nil : NewAgentForm.words.defaultPlace
+                if !hosts.isEmpty {
+                    Section {
+                        ForEach(hosts, id: \.place) { row($0) }
+                    } header: {
+                        if both { ListLabel("Hosts") }
+                    } footer: {
+                        if !both, let foot { Text(foot) }
                     }
-                    if !groups.sandboxes.isEmpty {
-                        Section {
-                            ForEach(groups.sandboxes, id: \.place) { row($0, in: project) }
-                        } header: {
-                            if both { ListLabel("Sandboxes").accessibilityIdentifier("new-chat-places-sandboxes") }
-                        } footer: {
-                            if let foot { Text(foot) }
-                        }
+                }
+                if !sandboxes.isEmpty {
+                    Section {
+                        ForEach(sandboxes, id: \.place) { row($0) }
+                    } header: {
+                        if both { ListLabel("Sandboxes").accessibilityIdentifier("new-chat-places-sandboxes") }
+                    } footer: {
+                        if let foot { Text(foot) }
                     }
                 }
             }
@@ -905,9 +951,9 @@ struct PlacePickerSheet: View {
         }
     }
 
-    private func row(_ option: WireProjectPlace, in project: ProjectSession) -> some View {
+    private func row(_ option: PlaceView) -> some View {
         PlaceRow(
-            view: project.view(option), isDefault: option.place == project.defaultPlace, chosen: option.place == form.shown.place?.place
+            view: option, runs: form.runs, isDefault: option.place == form.project?.defaultPlace, chosen: option.place == form.shown.place?.place
         ) {
             choose(option.place)
             dismiss()
@@ -923,6 +969,8 @@ struct PlaceRow: View {
     @Environment(AppModel.self) private var model
     /// The place as its project words it (`ProjectSession.view`).
     var view: PlaceView
+    /// The kinds of run its project's places make.
+    var runs: [WireRunKind]
     var isDefault: Bool
     var chosen: Bool
     var pick: () -> Void
@@ -934,10 +982,15 @@ struct PlaceRow: View {
             pick()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: ProjectPlace.symbol(view))
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(starts ? Quiet.ink2 : Quiet.faint)
-                    .frame(width: Quiet.Metrics.icon)
+                Group {
+                    if !view.sandbox, let run = model.runKind(view, of: runs) {
+                        RunMark(run: run, size: 16, grows: false).accessibilityHidden(true)
+                    } else {
+                        Image(systemName: ProjectPlace.symbol(view)).font(.system(size: 15, weight: .medium))
+                    }
+                }
+                .foregroundStyle(starts ? Quiet.ink2 : Quiet.faint)
+                .frame(width: Quiet.Metrics.icon)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         // A long name truncates; the badge keeps its word whole.
@@ -970,9 +1023,16 @@ struct PlaceRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlaceRowStyle())
         .disabled(!starts && !chosen)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// The plain style without its dimming of a row that is off: the row grays its name itself, and why it is off stays readable.
+private struct PlaceRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

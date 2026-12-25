@@ -230,6 +230,11 @@ extension AppModel {
         return osName(os: os)
     }
 
+    /// The kind of run that host is; nil for any other.
+    func runKind(_ topic: Topic) -> WireRunKind? {
+        namedWorker(topic).flatMap { worker in workers.first { $0.id == worker.id }?.run }
+    }
+
     /// The icon that host is drawn with.
     func hostIcon(_ topic: Topic) -> String? { namedWorker(topic).flatMap { listedWorkerIcon($0.id) } }
 

@@ -4,8 +4,8 @@ GitHub #861. Pick GitHub Actions as a new agent's place and it runs on a GitHub 
 your own machine: 4 cores and 16 GB, free for public repositories (private ones: 2 cores and 8 GB). In
 everything else it is an agent like any other. The job lives as long as it has agents.
 
-Status: the owner's answers of 2026-12-24, simplified the same day. The core, the plugin and the action
-are built; the clients follow.
+Status: the owner's answers of 2026-12-24, simplified the same day. The core, the plugin, the action
+and the clients are built.
 
 ## What the owner sees
 

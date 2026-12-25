@@ -34,7 +34,7 @@ export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
 /** A kind of run a plugin of the worker's makes, by its own mark. */
-export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", svg: readFileSync(new URL("../../plugins/provision-github/src/github.svg", import.meta.url), "utf8"), png: "" };
+export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", svg: readFileSync(new URL("../../plugins/provision-github/src/github.svg", import.meta.url), "utf8"), png: readFileSync(new URL("fixtures/github-mark.png", import.meta.url), "base64") };
 /** The run going from the start. */
 export const RUN = { id: "a1b2c3d4e5f60718", name: "github-login" };
 /** Each worker's OS. */
