@@ -253,10 +253,17 @@ fn execute_post_service(
 
     let payloads = build_post_payloads(&args)?;
     let total = payloads.len();
-    for payload in &payloads {
+    for (sent, payload) in payloads.iter().enumerate() {
         heartbeat.beat();
-        send_outbound_payload(bot, tracker, args.chat, args.topic, None, payload)
-            .with_context(|| format!("send post to chat {}", args.chat))?;
+        send_outbound_payload(bot, tracker, args.chat, args.topic, None, payload).with_context(
+            || match sent {
+                0 => format!("send post to chat {}", args.chat),
+                _ => format!(
+                    "send post to chat {}: only {sent} of its {total} messages were sent",
+                    args.chat
+                ),
+            },
+        )?;
     }
     Ok(json!({
         "ok": true,
