@@ -277,16 +277,16 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
  * takes it. It names the level wherever one was chosen, lowered as Claude does
  * (`Sonnet 5.6 with high effort`). It names none at the model's own default,
  * or where the environment asks for one (`wanted`), which Claude lowers unsaid:
- * the helper knows what each model takes. Null where the
+ * the helper knows what each model takes. `unknown` where the
  * level cannot be known: the environment has Claude send none, or a model has
  * a cap of its own. */
 export async function headerEffort(api, model) {
   const named = /^(.+) with (\S+) effort$/.exec(model);
-  if (named) return EFFORTS.includes(named[2]) ? { model: named[1], level: named[2] } : null;
+  if (named) return EFFORTS.includes(named[2]) ? { model: named[1], level: named[2] } : { model: named[1], unknown: true };
   const forced = String(await api.effortLevel() ?? '').trim().toLowerCase();
-  if (forced && !EFFORTS.includes(forced)) return null;
+  if (forced && !EFFORTS.includes(forced)) return { model, unknown: true };
   const settings = await api.settings.read();
-  if (Object.values(settings?.modelSettings ?? {}).some(own => own?.maxEffortLevel !== undefined)) return null;
+  if (Object.values(settings?.modelSettings ?? {}).some(own => own?.maxEffortLevel !== undefined)) return { model, unknown: true };
   const cap = settings?.maxEffortLevel;
   return { model, ...(forced ? { wanted: forced } : {}), ...(EFFORTS.includes(cap) ? { cap } : {}) };
 }
@@ -649,11 +649,10 @@ export class NativeBridge {
     this.headerRun = 0;
     // When the session last had a response: its limits are as of then.
     this.respondedAt = null;
-    // Escape in the terminal ended a turn: Claude drops prompts from Mods,
-    // Vendetta's too, until the person sends input there. Told, never worked
-    // around; the turn Vendetta itself aborted is not one.
+    // The person pressed Escape in the terminal over a turn or a command: Claude
+    // refuses prompts and commands from Mods, Vendetta's too, until they send
+    // input there. Told as why it refused one, never worked around.
     this.stopped = false;
-    this.aborting = null;
     // The turn Vendetta interrupts keeps its held prompts out of the refused
     // tools' results: they run as the next turn, right after it ends.
     this.keepHeld = null;
@@ -955,7 +954,7 @@ export class NativeBridge {
   async header(api, { model, isLive }) {
     if (!isLive || typeof model !== 'string' || !model || model.length > 128) return;
     const run = ++this.headerRun;
-    const effort = await headerEffort(api, model).catch(() => null);
+    const effort = await headerEffort(api, model).catch(() => ({ model, unknown: true }));
     if (run !== this.headerRun) return;
     this.effort = effort;
     await this.publish(api);
@@ -972,8 +971,6 @@ export class NativeBridge {
     try { await this.measured(api, await api.session.usage(), false); } catch {}
   }
   turnEnded(e) {
-    if (e.reason === 'aborted' && this.aborting !== e.turnId) this.stopped = true;
-    if (this.aborting === e.turnId) this.aborting = null;
     if (this.keepHeld === e.turnId) this.keepHeld = null;
   }
   // The shared skills the model has been listed are kept in the session
@@ -1008,7 +1005,11 @@ export class NativeBridge {
     } catch { /* Not told: Claude's own listing comes with a typed prompt. */ }
   }
   inputEntered(e, result) {
-    if (result?.drop === undefined && e.origin === undefined) this.stopped = false;
+    if (result?.drop === undefined) this.typed(e);
+  }
+  // A prompt or command typed at the prompt lifts a stop.
+  typed(e) {
+    if (e.origin === undefined || e.origin.kind === 'composer') this.stopped = false;
   }
   shownState() {
     if (this.suspended) return 'unknown';
@@ -1048,7 +1049,7 @@ export class NativeBridge {
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state,
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
-      subagents: this.suspended ? [] : this.subagents(), usage: this.usage, stopped: this.stopped,
+      subagents: this.suspended ? [] : this.subagents(), usage: this.usage,
       ...(this.effort ? { effort: this.effort } : {}),
       ...(approvals.length ? { approvals } : {}),
       ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}),
@@ -1447,6 +1448,7 @@ export class NativeBridge {
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
     } catch { this.state = 'unknown'; }
     if (this.pending === command) this.pending = null;
+    if (status === 'rejected' && this.stopped) status = 'stopped';
     await this.settle(api, command, status, socket, status === 'accepted' ? 'read' : undefined);
     if (submitted) await this.delivered(api, [command.id], submitted);
     void this.publish(api);
@@ -1488,7 +1490,6 @@ export class NativeBridge {
         timer.cancel();
       }
       if (!done && this.currentTurn === turnId && ![...this.tools.values()].some(entry => entry.interrupt)) {
-        this.aborting = turnId;
         await api.turn.abort({ turnId });
         done = true;
       }
@@ -1589,10 +1590,11 @@ export class NativeBridge {
           await this.hold(api, command, socket);
           return;
         }
+        const { stopped } = this;
         const started = this.startCommand(api, command.id, name, args);
         const came = await Promise.race([started.ran, started.told, running]);
         status = came === 'read' || (came === 'running' && this.command === started) ? 'accepted'
-          : came === 'terminal' ? came : 'uncertain';
+          : came === 'terminal' ? came : came === 'dropped' && stopped ? 'stopped' : 'uncertain';
       }
     } catch { /* A failed run is never retried. */ }
     finally { timer?.cancel(); }

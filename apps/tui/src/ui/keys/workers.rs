@@ -253,8 +253,9 @@ pub(super) fn mark_agents(
     })
 }
 
-/// Another worker's agents deleted there (`delete_agent`), one call each;
-/// the first refusal ends it and says why, with those deleted before it.
+/// Another worker's agents deleted there (`delete_agent`), one call each, an
+/// exited one's as the history deletes its own: kept or leading a team alike.
+/// The first refusal ends it and says why, with those deleted before it.
 pub(super) fn delete_elsewhere(
     socket: &std::path::Path,
     agents: Vec<TeamAgent>,
@@ -269,15 +270,17 @@ pub(super) fn delete_elsewhere(
             _ => format!(" Already deleted: {}.{continues}", deleted.join(", ")),
         };
         for agent in &agents {
-            let reply = server
-                .call("delete_agent", serde_json::json!({"agent": agent.key}))
-                .map_err(|error| {
-                    format!(
-                        "Deleting {} failed: {error:#}. Check the tree before trying again.{}",
-                        agent.name,
-                        before(&deleted, &continues)
-                    )
-                })?;
+            let mut args = serde_json::json!({"agent": agent.key});
+            if agent.exited {
+                args["exited"] = true.into();
+            }
+            let reply = server.call("delete_agent", args).map_err(|error| {
+                format!(
+                    "Deleting {} failed: {error:#}. Check the tree before trying again.{}",
+                    agent.name,
+                    before(&deleted, &continues)
+                )
+            })?;
             if reply["deleted"] != true {
                 let reason = reply["reason"].as_str().unwrap_or("it was refused");
                 return Err(format!(

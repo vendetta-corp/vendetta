@@ -288,7 +288,7 @@ impl InputBlockReason {
                 "This command opens a panel in the agent's terminal; run it there."
             }
             Self::Stopped => {
-                "Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there."
+                "A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent takes messages from Vendetta again once something is typed there."
             }
             Self::ConversationUnknown => {
                 "Its terminal may show another conversation than this one; look at the terminal, or try again in a moment."

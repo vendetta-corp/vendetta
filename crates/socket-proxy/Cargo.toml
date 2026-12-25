@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-socket-proxy"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Per-target Unix socket listeners (SO_PEERCRED) and HTTP/1.1 relay for proxy plugins"
 license = "AGPL-3.0-only"

@@ -679,8 +679,9 @@ impl Lease {
 }
 
 impl Drop for Lease {
+    /// Nothing of its own waits by now, and its number may be another's lease
+    /// as soon as the peer hears: it touches the channel no more.
     fn drop(&mut self) {
         let _ = self.link.send(&Line::Close { c: self.c });
-        self.link.fail_channel(self.c, "Channel closed");
     }
 }

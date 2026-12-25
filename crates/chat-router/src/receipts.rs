@@ -140,6 +140,18 @@ fn line_origin(
     })
 }
 
+/// Why Cancel did nothing, by `cancel_prompt`'s `reason`.
+fn not_withdrawn(reason: &str) -> &'static str {
+    match reason {
+        "read" | "delivered" => "It already went to the agent.",
+        "cancelled" => "It was already cancelled.",
+        "dropped" => "It is not waiting any more: the agent dropped it.",
+        "gone" => "The agent it waited for has ended.",
+        "not_cancellable" => "It waits in the agent's own input, and Vendetta can't take it back.",
+        _ => "Vendetta no longer knows what became of it, so it could not cancel it.",
+    }
+}
+
 /// How long this person's display name is kept before it is read again.
 const ME_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -274,10 +286,13 @@ impl Router {
                 );
                 self.callback_notice(update, "Cancelled. It will not be sent.");
             }
-            Ok(_) => {
+            Ok(reply) => {
                 // Its fate shows as the worker reports it.
                 self.receipts.due = true;
-                self.callback_notice(update, "It already went to the agent.");
+                self.callback_notice(
+                    update,
+                    not_withdrawn(reply["reason"].as_str().unwrap_or_default()),
+                );
             }
             Err(_) => {
                 self.receipts.due = true;

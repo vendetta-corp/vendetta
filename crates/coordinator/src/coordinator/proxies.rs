@@ -426,10 +426,11 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
 }
 
 /// The admin's people as the Master's worker has them, else the first
-/// linked worker's: the plugin names the admin by them.
+/// linked worker of the owner's own: the plugin names the admin by them.
 fn people(coordinator: &Coordinator) -> Value {
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut linked = coordinator.router.all();
+    linked.retain(|(id, _, _)| coordinator.registry.is_owner_worker(id));
     linked.sort_by_key(|(id, _, _)| master.as_ref().is_none_or(|master| &master.id != id));
     linked
         .first()

@@ -313,6 +313,8 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var turnStartedMs: Int64?
     /// Its harness's permission mode, shown after the effort; nil where it reports none.
     public var permissionMode: String?
+    /// When its model or effort last changed: what shows them reads `info` again.
+    public var choiceMs: Int64?
     /// When the owner's Stop reached the agent, while that process runs on:
     /// `stopControl` words the control from it.
     public var stoppingMs: Int64?
@@ -367,7 +369,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, history: WireTopicHistory? = nil, ended: String? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, permissionMode: String? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, history: WireTopicHistory? = nil, ended: String? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, permissionMode: String? = nil, choiceMs: Int64? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil, provider: String? = nil, snoozedUntilMs: Int64? = nil, settled: WireSettled? = nil,
         git: WireTopicGit? = nil
@@ -394,6 +396,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         self.background = state == .running ? background : nil
         self.turnStartedMs = state == .running && background == nil ? turnStartedMs : nil
         self.permissionMode = permissionMode
+        self.choiceMs = choiceMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.history = history
@@ -430,7 +433,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, history: wire.history, ended: wire.ended, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, permissionMode: wire.permission_mode, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, history: wire.history, ended: wire.ended, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, permissionMode: wire.permission_mode, choiceMs: wire.choice_ms, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key, provider: wire.provider,
             snoozedUntilMs: wire.snoozed_until_ms, settled: wire.settled, git: wire.git)
     }

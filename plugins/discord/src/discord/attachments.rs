@@ -107,68 +107,79 @@ impl Discord {
             .agent
             .get(url.as_str())
             .config()
-            .timeout_global(Some(self.timeout()));
-        let mut response = request
-            .build()
-            .call()
-            .map_err(|_| anyhow!("Discord attachment download transport failure"))?;
-        ensure!(
-            response.status().as_u16() == 200,
-            "Discord attachment download HTTP failure"
-        );
-        let mime = response
-            .headers()
-            .get("content-type")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|mime| mime.split(';').next())
-            .map(str::trim)
-            .filter(|mime| {
-                if duration.is_some() {
-                    audio_mime(mime)
-                } else {
-                    image_mime(mime)
-                }
-            })
-            .ok_or_else(|| anyhow!("Discord attachment content type is missing or unsupported"))?;
-        ensure!(
-            file.mime.as_deref().is_none_or(|expected| mime == expected),
-            "Discord attachment content type does not match verified metadata"
-        );
-        let length = response
-            .headers()
-            .get("content-length")
-            .map(|value| {
-                value
-                    .to_str()
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .filter(|length| {
-                        *length > 0
-                            && *length <= limit as u64
-                            && file.size.is_none_or(|size| *length == size)
-                    })
-                    .ok_or_else(|| {
-                        anyhow!("Discord attachment download size does not match verified metadata")
-                    })
-            })
-            .transpose()?;
-        let mime = mime.to_owned();
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(limit as u64 + 1)
-            .read_to_vec()
-            .map_err(|_| anyhow!("Discord attachment download invalid or oversized response"))?;
-        check_stop(&self.stop)?;
-        ensure!(
-            !bytes.is_empty()
-                && bytes.len() <= limit
-                && file.size.is_none_or(|size| bytes.len() as u64 == size)
-                && length.is_none_or(|size| bytes.len() as u64 == size),
-            "Discord attachment download size does not match verified metadata"
-        );
-        Ok((bytes, mime))
+            .timeout_global(Some(self.timeout()))
+            .build();
+        let (size, mime) = (file.size, file.mime.clone());
+        self.cut(move || fetch(request, limit, duration.is_some(), size, mime.as_deref()))?
     }
+}
+
+/// An attachment's bytes and type, as its verified `size` and `mime` say, `limit` bytes at most.
+fn fetch(
+    request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    limit: usize,
+    audio: bool,
+    size: Option<u64>,
+    expected: Option<&str>,
+) -> Result<(Vec<u8>, String)> {
+    let mut response = request
+        .call()
+        .map_err(|_| anyhow!("Discord attachment download transport failure"))?;
+    ensure!(
+        response.status().as_u16() == 200,
+        "Discord attachment download HTTP failure"
+    );
+    let mime = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|mime| mime.split(';').next())
+        .map(str::trim)
+        .filter(|mime| {
+            if audio {
+                audio_mime(mime)
+            } else {
+                image_mime(mime)
+            }
+        })
+        .ok_or_else(|| anyhow!("Discord attachment content type is missing or unsupported"))?;
+    ensure!(
+        expected.is_none_or(|expected| mime == expected),
+        "Discord attachment content type does not match verified metadata"
+    );
+    let length = response
+        .headers()
+        .get("content-length")
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|length| {
+                    *length > 0
+                        && *length <= limit as u64
+                        && size.is_none_or(|size| *length == size)
+                })
+                .ok_or_else(|| {
+                    anyhow!("Discord attachment download size does not match verified metadata")
+                })
+        })
+        .transpose()?;
+    let mime = mime.to_owned();
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(limit as u64 + 1)
+        .read_to_vec()
+        .map_err(|_| anyhow!("Discord attachment download invalid or oversized response"))?;
+    ensure!(
+        !bytes.is_empty()
+            && bytes.len() <= limit
+            && size.is_none_or(|size| bytes.len() as u64 == size)
+            && length.is_none_or(|size| bytes.len() as u64 == size),
+        "Discord attachment download size does not match verified metadata"
+    );
+    Ok((bytes, mime))
 }
 
 fn image_mime(value: &str) -> bool {

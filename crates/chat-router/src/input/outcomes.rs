@@ -304,6 +304,8 @@ impl Router {
         let Err(error) = result else {
             return result;
         };
+        // A stop is no failure of the input: its claim stays, and the next run tells the owner.
+        self.active()?;
         delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
         self.refuse_input(update, Refusal::Preflight)?;
         Err(error.context(PreflightRefused))

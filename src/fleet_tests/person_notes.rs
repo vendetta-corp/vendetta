@@ -56,16 +56,12 @@ fn notes_between_people_work_from_another_workers_app_and_stay_where_they_are_ke
     let b =
         crate::world::worker::Worker::start_in(instance, &path, Some(dir), config, None).unwrap();
     let b = Worker(b, std::sync::OnceLock::new(), None);
-    let a_id = a.join(&coordinator, "a");
+    a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    // A host A made: its worker is no one of the owner's own.
-    let code = {
-        let link = StandIn::of(&a, "a-again").link(&coordinator, refuse_all());
-        let invite = json!({"name": "lab", "provisioned_by": a_id});
-        let asked = link.call("coordinator_invite_for", invite).unwrap();
-        asked["code"].as_str().unwrap().to_owned()
-    };
-    let lab = StandIn::join_with(&coordinator, &code, "lab");
+    // Another of the owner's workers, and one on a host that one made.
+    let maker = StandIn::join(&coordinator, "maker");
+    let link_maker = maker.link(&coordinator, refuse_all());
+    let lab = contained::made(&coordinator, &maker, &link_maker, "lab");
     let made = lab.link(&coordinator, refuse_all());
 
     let inner = vendetta_protocol::conversation_key("inside", "claude", 7, "11", "session");
@@ -178,20 +174,23 @@ fn notes_between_people_work_from_another_workers_app_and_stay_where_they_are_ke
             );
         }
     }
-    // Nor does the worker of a host A made, which hears of none.
+    // Nor does the worker of a made host, which hears of none.
     for (method, params) in calls {
         let call = json!({"key": wrapped, "history": false, "method": method, "params": params});
         let said = refused(made.call("fleet_call", call));
-        assert!(said.contains("owner_only: "), "{method}: {said}");
+        assert!(said.starts_with("provisioned_host: "), "{method}: {said}");
     }
-    let heard = made.events.lock().unwrap().clone();
-    assert!(!heard.is_empty(), "it is told of the fleet's changes");
-    assert!(
-        !heard
-            .iter()
-            .any(|event| matches!(event, Event::PersonNotes { .. })),
-        "{heard:?}"
+    let notes = |linked: &Linked| {
+        let events = linked.events.lock().unwrap().clone();
+        let notes = (events.into_iter()).filter(|event| matches!(event, Event::PersonNotes { .. }));
+        notes.collect::<Vec<_>>()
+    };
+    // Told in the order of their names, so the made host's would be there by now.
+    wait(
+        || "the owner's other worker hears of both notes".into(),
+        || (notes(&link_maker).len() == 2).then_some(()),
     );
+    assert_eq!(notes(&made), []);
     assert_eq!(on_a("person_notes", chat.clone()).unwrap(), both);
 
     // Out of reach: said so, and nothing is written.
