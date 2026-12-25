@@ -2590,3 +2590,74 @@ fn sends_allow_only_bounded_callback_buttons_not_arbitrary_reply_markup() {
     assert_eq!(requests[1].1["chat_id"], 42);
     assert_eq!(requests[1].1["message_thread_id"], 7);
 }
+
+/// `reply`, never given: the plugin is told to stop as its request hangs.
+fn hung(stop: &Arc<AtomicBool>, reply: Reply) -> Reply {
+    Reply {
+        delay: Duration::from_secs(60),
+        stop: Some(stop.clone()),
+        ..reply
+    }
+}
+
+#[test]
+fn a_stop_cuts_a_request_that_sends_nothing() {
+    type Hung = fn(&Arc<AtomicBool>) -> Vec<Reply>;
+    let cases: [(&str, Hung); 3] = [
+        ("getMe", |stop| vec![hung(stop, identity())]),
+        ("getFile", |stop| {
+            let info = file_reply(file_info("photos/image.png"));
+            vec![identity(), hung(stop, info)]
+        }),
+        ("a download", |stop| {
+            let info = file_reply(file_info("photos/image.png"));
+            vec![identity(), info, hung(stop, octets(png()))]
+        }),
+    ];
+    for (name, replies) in cases {
+        let stop = Arc::new(AtomicBool::new(false));
+        let server = Server::new(replies(&stop));
+        let start = Instant::now();
+        let bot =
+            Telegram::connect_for_test(&settings(), stop.clone(), &server.endpoint, &test_token());
+        assert!(bot.and_then(|mut bot| bot.download(&photo())).is_err());
+        let took = start.elapsed();
+        eprintln!("{name}: the stop took {took:?}");
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(took < Duration::from_secs(2), "{name}: {took:?}");
+    }
+}
+
+#[test]
+fn a_send_the_stop_meets_ends_known_and_the_next_is_refused_unsent() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let slow = Reply {
+        delay: Duration::from_millis(300),
+        ..hung(&stop, sent())
+    };
+    let server = Server::new(vec![identity(), slow, sent()]);
+    let mut bot = server.connect(stop);
+    let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
+    bot.send(&destination(), &rendered).unwrap();
+    let error = bot.send(&destination(), &rendered).unwrap_err();
+    let refused = error.downcast_ref::<crate::Refused>();
+    assert!(refused.is_some_and(|refused| refused.retry_after.is_some()));
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn a_stop_during_a_rate_limit_leaves_the_message_refused_unsent() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut limited = reply(
+        429,
+        json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 3}}),
+    );
+    limited.stop = Some(stop.clone());
+    let server = Server::new(vec![identity(), limited, sent()]);
+    let mut bot = server.connect(stop);
+    let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
+    let error = bot.send(&destination(), &rendered).unwrap_err();
+    let refused = error.downcast_ref::<crate::Refused>();
+    assert!(refused.is_some_and(|refused| refused.retry_after.is_some()));
+    assert_eq!(server.requests().len(), 2);
+}

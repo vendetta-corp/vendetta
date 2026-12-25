@@ -5157,6 +5157,7 @@ name = "vendetta-http"
 version = "0.1.0"
 dependencies = [
  "ureq",
+ "vendetta-instance",
 ]
 
 [[package]]
