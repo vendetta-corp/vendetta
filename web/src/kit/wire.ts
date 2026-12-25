@@ -1234,6 +1234,12 @@ export interface Topic {
 	 */
 	permission_mode?: string;
 	/**
+	 * When the model or effort its agent's next prompt runs with last changed:
+	 * a client that shows them reads `info` again when this moves; live state,
+	 * never history.
+	 */
+	choice_ms?: number;
+	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once
 	 * `FORCE_STOP_AFTER_MS` passed; live state, never history.

@@ -27,7 +27,7 @@ import { fleetChats, fleetWorkers, offerRuns, projectSet, recordNamed, resetProj
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
-import { handleAgents } from "./agents";
+import { choiceChanged, handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, handleRetryHistory, historyRetry, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, releaseTurns, resetTurns, turnHold } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
@@ -445,6 +445,11 @@ const served = Bun.serve<J>({
     if (url.pathname === "/agent-choices") {
       // The `set_choice` arguments the mock took, in order.
       return Response.json(agentChoiceSets);
+    }
+    // The server says a chat's model or effort changed.
+    if (url.pathname === "/choice") {
+      choiceChanged(url.searchParams.get("topic")!);
+      return new Response("ok");
     }
     if (url.pathname === "/team-choices") {
       // The `set_team_choice` arguments the mock took, in order.

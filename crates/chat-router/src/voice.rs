@@ -139,7 +139,11 @@ impl Router {
         let mut clips = Vec::with_capacity(recordings.len());
         for (kind, label, voice) in recordings {
             self.beat();
-            let audio = match self.transport.unrecorded().download_voice(&voice) {
+            let audio = self.transport.unrecorded().download_voice(&voice);
+            if audio.is_err() {
+                self.active()?;
+            }
+            let audio = match audio {
                 Ok(audio) => audio,
                 Err(error) if marked.is_some() => {
                     return self.rejected_input(

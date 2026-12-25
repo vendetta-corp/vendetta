@@ -284,6 +284,8 @@ pub(super) fn private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Past any checksum of a reply: one not known only gives the reply up, and keeps its chat.
+const MAX_FINGERPRINT: usize = 8192;
 pub(super) fn bounded(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
@@ -738,11 +740,9 @@ impl State {
                         && messages.insert(&progress.message_id)
                         && progress.chunks <= progress.total_chunks
                         && progress.total_chunks <= 65536
-                        && matches!(progress.fingerprint.len(), 16 | 64)
-                        && progress
-                            .fingerprint
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit()),
+                        && bounded(&progress.fingerprint, MAX_FINGERPRINT)
+                        && progress.listed <= progress.chunks
+                        && progress.footer.len() <= MAX_FINGERPRINT,
                     "Invalid reply chunk progress"
                 );
             }

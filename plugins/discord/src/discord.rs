@@ -279,8 +279,18 @@ impl Discord {
 }
 
 fn check_stop(stop: &AtomicBool) -> Result<()> {
-    ensure!(!stop.load(Ordering::Relaxed), "Discord operation stopped");
+    if stop.load(Ordering::Relaxed) {
+        return Err(stopped());
+    }
     Ok(())
+}
+
+/// A stop came before the request, or left one that sends nothing: it can be made again.
+fn stopped() -> anyhow::Error {
+    let refused = crate::Refused {
+        retry_after: Some(Duration::ZERO),
+    };
+    anyhow::Error::new(refused).context("Discord operation stopped")
 }
 
 /// A Discord ID: a positive 64-bit number, no leading zero.

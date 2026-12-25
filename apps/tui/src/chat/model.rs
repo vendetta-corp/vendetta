@@ -91,6 +91,8 @@ pub(crate) struct Info {
     pub error: Option<String>,
     /// When the last read went.
     pub asked_ms: i64,
+    /// Its topic's `choice_ms` as the last read went.
+    pub choice_ms: Option<i64>,
 }
 
 struct Request {
@@ -998,7 +1000,10 @@ impl Model {
         if self.requests.values().any(|r| r.kind == asking) {
             return;
         }
-        self.infos.entry(topic.to_owned()).or_default().asked_ms = super::now_ms();
+        let choice_ms = self.topic(topic).and_then(|t| t.choice_ms);
+        let info = self.infos.entry(topic.to_owned()).or_default();
+        info.asked_ms = super::now_ms();
+        info.choice_ms = choice_ms;
         self.request(
             asking,
             json!({"type": "agents", "action": "info", "args": {"topic": topic}}),
