@@ -788,14 +788,21 @@ impl Host {
                         .filter(|_| self.fresh())
                         .and_then(|s| s.usage.as_ref())
                 );
-                response["config"] = json!(
-                    std::env::var_os("CLAUDE_CONFIG_DIR")
-                        .filter(|dir| !dir.is_empty())
-                        .map(PathBuf::from)
-                        .or_else(|| std::env::var_os("HOME")
-                            .map(|home| PathBuf::from(home).join(".claude")))
-                        .and_then(|dir| fs::canonicalize(dir).ok())
+                let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .filter(|dir| !dir.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude"))
+                    })
+                    .and_then(|dir| fs::canonicalize(dir).ok());
+                response["running"] = json!(
+                    self.snapshot
+                        .as_ref()
+                        .filter(|_| self.fresh())
+                        .and_then(|s| s.effort.as_ref())
+                        .map(|effort| effort.running(config.as_deref()))
                 );
+                response["config"] = json!(config);
                 Ok(None)
             }
             Operation::Commands => {

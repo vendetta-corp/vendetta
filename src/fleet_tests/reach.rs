@@ -185,6 +185,94 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
     }
 }
 
+/// One worker refuses, one does it, and the link of the third ends before its
+/// answer: each is told, and what is unknown first, never lost in the refusal.
+#[test]
+fn a_call_to_several_workers_tells_what_each_did() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let (does, cut) = (
+        StandIn::join(&coordinator, "does"),
+        StandIn::join(&coordinator, "cut"),
+    );
+    let (remote, reached, gone) = (
+        Remote::new(7),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let _linked = does.link(&coordinator, remote.answer());
+    let ends = cut.link(&coordinator, {
+        let (reached, gone) = (reached.clone(), gone.clone());
+        Arc::new(move |method, _| {
+            if method == "keep_agents" {
+                reached.store(true, Ordering::Release);
+                while !gone.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+            bail!("The stand-in serves no {method}")
+        })
+    });
+    let wrapped =
+        |worker: &StandIn| vendetta_protocol::worker_key(&worker.id, &remote.conversation).unwrap();
+    let unknown_here = vendetta_protocol::conversation_key("boot", "claude", 9, "12", "gone");
+    let keep = |agents: Value| {
+        a.try_owner("keep_agents", json!({"agents": agents, "kept": true}))
+            .map_err(|error| format!("{error:#}"))
+    };
+    wait(
+        || "A knows both workers' names".into(),
+        || {
+            let listed = a.owner("list_workers", json!({}));
+            let linked = |name: &str| {
+                let of = |worker: &&Value| worker["name"] == name && worker["state"] == "linked";
+                listed["workers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|worker| of(&worker))
+            };
+            (linked("does") && linked("cut")).then_some(())
+        },
+    );
+
+    // A refusal and a change: both, and nothing unknown.
+    let said = keep(json!([unknown_here, wrapped(&does)])).unwrap_err();
+    assert!(said.starts_with("Refused on a: "), "{said}");
+    assert!(said.ends_with(". Changed on does"), "{said}");
+
+    let said = thread::scope(|scope| {
+        let asked =
+            scope.spawn(|| keep(json!([unknown_here, wrapped(&does), wrapped(&cut)])).unwrap_err());
+        wait(
+            || "the call reaches the worker whose link ends".into(),
+            || reached.load(Ordering::Acquire).then_some(()),
+        );
+        ends.close();
+        gone.store(true, Ordering::Release);
+        asked.join().unwrap()
+    });
+    assert!(
+        said.starts_with("worker_uncertain: Unknown on cut: "),
+        "{said}"
+    );
+    assert!(said.contains(". Refused on a: "), "{said}");
+    assert!(said.ends_with(". Changed on does"), "{said}");
+    assert_eq!(remote.heard.lock().unwrap().len(), 2);
+
+    // Its link down before the call is sent, nothing is unknown.
+    let said = wait(
+        || "the coordinator drops the worker".into(),
+        || {
+            let said = keep(json!([wrapped(&does), wrapped(&cut)])).err()?;
+            said.contains("worker_unreachable").then_some(said)
+        },
+    );
+    assert!(said.starts_with("Refused on cut: "), "{said}");
+    assert!(said.ends_with(". Changed on does"), "{said}");
+}
+
 #[test]
 fn a_call_naming_agents_of_several_workers_runs_on_each() {
     let coordinator = Coordinator::start("");
