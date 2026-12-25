@@ -273,6 +273,7 @@ impl Host {
                         id: id.clone(),
                         kind: BackgroundKind::Shell,
                         serving: serves(id),
+                        commands: Vec::new(),
                     });
                 }
             }

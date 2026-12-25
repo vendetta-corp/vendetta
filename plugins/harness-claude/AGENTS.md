@@ -54,8 +54,8 @@ The owner's rules: change them only when asked; add new ones here.
   reloaded Mod knows no earlier turns). `vendetta_harness::status` alone judges it.
 - Servers do not count: a background shell whose command, or a process at most three levels
   below, holds a listening TCP socket (never Unix or UDP), after 5 s, and work again after 5 s
-  without. The helper judges it from `/proc` (`vendetta_harness::serving`), never command text;
-  elsewhere than Linux every shell counts. Never exempt another kind without asking the owner.
+  without. The helper judges it (`vendetta_harness::serving`, on Linux and macOS), never by command
+  text; elsewhere every shell counts. Never exempt another kind without asking the owner.
 - Subagents' calls join its tool calls as a shown line only; Claude's own forks never count;
   `subagents` are display only, never the session's state.
 - `/model` prints no effort, and Claude may change it with the model: a level chosen in the session

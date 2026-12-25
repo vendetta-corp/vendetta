@@ -126,6 +126,12 @@ pub fn update<T>(change: impl FnMut(&mut Pins) -> Result<T>) -> Result<T> {
     crate::agents::shared::update(&PINS, crate::agents::shared::PINS, change)
 }
 
+/// [`update`] for one made again later when it is not taken now: it never waits.
+pub fn update_now<T>(change: impl FnMut(&mut Pins) -> Result<T>) -> Result<T> {
+    let none = std::time::Duration::ZERO;
+    crate::agents::shared::update_within(&PINS, crate::agents::shared::PINS, none, change)
+}
+
 /// The saved pins store, as the coordinator's copy arrives.
 pub fn store() -> &'static Store<Pins> {
     &PINS

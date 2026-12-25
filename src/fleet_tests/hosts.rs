@@ -73,21 +73,7 @@ fn a_workers_host_is_its_own_and_contained() {
         json!({"name": "deeper", "provisioned_by": lab.id}),
     ));
     assert!(nested.starts_with("provisioned_host"), "{nested}");
-    // Nor sets a worker's icon, which the owner's own workers pass on from the admin's devices.
-    let icon = error(link_lab.call("worker_set_icon", json!({"id": a.id, "icon": "cloud"})));
-    assert!(icon.starts_with("admin_only"), "{icon}");
-    // Nor reads files across the coordinator from a worker's agents (`owner_only`).
-    let target_inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
-    let target_key = vendetta_protocol::worker_key(&a.id, &target_inner).unwrap();
-    let fleet_file = error(link_lab.call(
-        "fleet_call",
-        json!({
-            "key": target_key,
-            "method": "read_agent_file",
-            "params": {"id": "any", "anchor": "x", "path": "/etc/passwd"},
-        }),
-    ));
-    assert!(fleet_file.starts_with("owner_only"), "{fleet_file}");
+    // What else its link is refused: `contained.rs`.
     link_a
         .call("worker_set_icon", json!({"id": a.id, "icon": "cloud"}))
         .unwrap();

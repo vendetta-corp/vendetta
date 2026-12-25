@@ -367,7 +367,8 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
         vec![Background {
             id: "bjob".into(),
             kind: BackgroundKind::Shell,
-            serving: false
+            serving: false,
+            commands: Vec::new(),
         }]
     );
     assert_eq!(kept.background_shown().state, State::Running);
