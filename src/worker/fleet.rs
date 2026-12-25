@@ -224,8 +224,14 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if may_ask(control, name, Asker::Owner).is_err()
         && let Some(jobs) = answer["jobs"].as_array_mut()
     {
-        let launched = [JobKind::HostCreate, JobKind::ProjectClone].map(|kind| json!(kind));
-        jobs.retain(|job| launched.contains(&job["kind"]));
+        // A run, a clone, or a container, each for nobody else.
+        let launched = [
+            JobKind::HostCreate,
+            JobKind::ProjectClone,
+            JobKind::ProjectCreate,
+        ]
+        .map(|kind| json!(kind));
+        jobs.retain(|job| launched.contains(&job["kind"]) && text(job, "person").is_empty());
     }
     Ok(Some(answer))
 }
