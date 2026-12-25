@@ -310,6 +310,8 @@ fn by_reach(
             }
             if names.contains(&"id") {
                 forward::by_id(control, links, name, args)
+            } else if let ["agents"] = names {
+                teams::list_call(control, links, name, args, "agents")
             } else {
                 teams::keys_call(control, links, name, args, names)
             }

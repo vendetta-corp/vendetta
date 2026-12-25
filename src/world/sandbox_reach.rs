@@ -74,5 +74,24 @@ fn every_call_about_a_sandboxes_agent_is_its_sandboxes() {
         }
         let said = refused(&owner, args);
         assert!(said.contains("sandbox_un"), "{method}: {said}");
+        eprintln!("SAID {method}: {said}");
     }
+
+    // A list of the host's own agents and a sandbox's: each side does its part.
+    let own = vendetta_protocol::process_key(
+        &vendetta_ui_common::process::boot_id(),
+        vendetta_layers_testing::fixture::ID,
+        caller.pid,
+        &caller.start,
+    );
+    let said = worker
+        .as_agent(
+            &owner,
+            "keep_agents",
+            json!({"agents": [own, key], "kept": true}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("Refused on demo: sandbox_un"), "{said}");
+    assert!(said.ends_with(". Changed on this host"), "{said}");
 }

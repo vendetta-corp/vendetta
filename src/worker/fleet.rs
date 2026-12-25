@@ -22,11 +22,11 @@ use std::{
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
-    SECTIONS, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
+    SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
+use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
-use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, deletions::DeletedConversation};
 use vendetta_protocol::secrets::{
     Actor, Changed, DecideArgs, RequestsAnswer, SECRET_DECIDE, SECRET_REQUESTS, SecretRequest,
 };
@@ -1633,8 +1633,7 @@ fn by_keys(
         args[*list].is_array(),
         "worker_unsupported: a call naming agents of two workers"
     );
-    let mut merged: Option<Value> = None;
-    let (mut unknown, mut refused, mut changed) = (Vec::new(), Vec::new(), Vec::new());
+    let mut sides = Sides::default();
     let known = super::coordinator::workers().workers;
     let me = vendetta_projects::projects::registry::me();
     for (worker, keys) in &workers {
@@ -1652,38 +1651,10 @@ fn by_keys(
             None => control.call_inner(name, part),
             Some(_) => forward(keys[0], &part),
         };
-        match answer {
-            Ok(mut answer) => {
-                changed.push(format!("Changed on {on}"));
-                match &mut merged {
-                    Some(merged) => {
-                        let more = answer[*list].as_array_mut().map(std::mem::take);
-                        extend(merged, list, more.unwrap_or_default());
-                    }
-                    None => merged = Some(answer),
-                }
-            }
-            Err(error) if may_have_run(&error) => {
-                let why = format!("{error:#}");
-                let why = why.strip_prefix(WORKER_UNCERTAIN).unwrap_or(&why);
-                unknown.push(format!("Unknown on {on}: {}", why.trim_start_matches(": ")));
-            }
-            Err(error) => refused.push(format!("Refused on {on}: {error:#}")),
-        }
+        sides.add(on, list, answer);
     }
     // Each part sets a state, so asking again for all of them is safe.
-    let lead = match (unknown.is_empty(), refused.is_empty()) {
-        (true, true) => return Ok(merged),
-        (true, false) => String::new(),
-        (false, _) => format!("{WORKER_UNCERTAIN}: "),
-    };
-    bail!("{lead}{}", [unknown, refused, changed].concat().join(". "))
-}
-
-/// Whether a call that failed with `error` may have run all the same: a link on
-/// its way ended, or no answer came in time.
-fn may_have_run(error: &anyhow::Error) -> bool {
-    vendetta_protocol_rt::uncertain(error) || error.to_string().starts_with(WORKER_UNCERTAIN)
+    sides.answer()
 }
 
 /// A call for the Master, on the worker that runs it (`MasterPlace::Elsewhere`):
