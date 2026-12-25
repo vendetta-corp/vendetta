@@ -86,7 +86,9 @@ over 120 times at once waits for the rest, two a second.
 Manage the fleet from one of your own workers.
 
 A made host is told every project's name, git address, checkout paths, default place, and workflow
-names, and your other workers' names, ids, systems, and tags.
+names, and your other workers' names, ids, systems, and tags. It is also told the fleet's teams,
+mutes, order, and pins with their chats' ids, the shared settings, placement rules, and plugins, and
+which workers run the Master and the [jobs that run once](coordinator.md#jobs-that-run-once).
 
 Beside its agents, everything on the host can use what the host is given:
 
@@ -170,8 +172,9 @@ all their names and addresses, and they can open its ports.
 ]
 ```
 
-`COORDINATOR` is its Tailscale address, and the port the one in your `[coordinator] url`. Then add an
-OpenID Connect credential under **Trust credentials**: issuer GitHub, the scope `auth_keys` (write),
+`COORDINATOR` is its Tailscale Service, such as `svc:vendetta-coordinator`, or both its Tailscale
+addresses, IPv4 and IPv6, each an entry of its own; the port is the one in your `[coordinator] url`.
+Then add an OpenID Connect credential under **Trust credentials**: issuer GitHub, the scope `auth_keys` (write),
 the tag `tag:vendetta-run`, and as its subject the one branch that may use it,
 `repo:OWNER/NAME:ref:refs/heads/main`. For a repository made, renamed or moved after 15 July 2026 it
 has the IDs: `repo:OWNER@OWNER_ID/NAME@REPO_ID:ref:refs/heads/main`. Save its client ID and audience,

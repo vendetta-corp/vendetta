@@ -2,10 +2,10 @@
 
 use super::listings::sandbox_history;
 use super::{Handle, host_key, link, timeout, unwrap_key, wrap};
-use crate::people::sandboxes::link::Links;
-use anyhow::{Result, bail, ensure};
-use serde_json::Value;
-use std::sync::Arc;
+use crate::people::{remote::Sides, sandboxes::link::Links};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
 use vendetta_protocol::{sandbox_identity, sandbox_key};
 
 /// Calls naming agents by key, in `fields`: all of one sandbox, or none.
@@ -92,6 +92,37 @@ fn forward_keys(
     let mut result = link.call(method, args.clone(), timeout(method, &args))?;
     wrap(name, &mut result);
     Ok(Some(result))
+}
+
+/// A change of a `list` of agents that may be of the host and of sandboxes, on
+/// each side that runs some: one answer, or what each side did.
+pub(super) fn list_call(
+    control: &mut dyn Handle,
+    links: &Arc<Links>,
+    method: &str,
+    args: &Value,
+    list: &str,
+) -> Result<Option<Value>> {
+    let mut on: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
+    for key in crate::people::remote::keys_in(args, &[list]) {
+        let sandbox = sandbox_identity(key).map(|(name, _)| name);
+        on.entry(sandbox).or_default().push(key);
+    }
+    if on.len() < 2 {
+        return keys_call(control, links, method, args, &[list]);
+    }
+    let mut sides = Sides::default();
+    for (sandbox, keys) in on {
+        let mut part = args.clone();
+        part[list] = json!(keys);
+        let answer = match sandbox {
+            None => control.call_local(method, part),
+            Some(_) => keys_call(control, links, method, &part, &[list])
+                .and_then(|answer| answer.context("The sandbox answered nothing")),
+        };
+        sides.add(sandbox.unwrap_or("this host"), list, answer);
+    }
+    sides.answer()
 }
 
 /// Whether a team call is about a host manager's team, which the host keeps

@@ -6,8 +6,10 @@
 //! Who may call what, and the boundary, stay with `sandboxes::route` and
 //! `peers::route`.
 
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, hash::Hash, marker::PhantomData, time::Duration};
+use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 
 /// A remote worker's agent or entry, as a handle names it.
 pub trait Target: Clone + Eq + Hash {
@@ -310,6 +312,64 @@ pub fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
     }
 }
 
+/// What a call about a list of agents did on each side that runs some of them:
+/// one answer when all did it, else an error that says what each did.
+#[derive(Default)]
+pub struct Sides {
+    merged: Option<Value>,
+    unknown: Vec<String>,
+    refused: Vec<String>,
+    changed: Vec<String>,
+}
+
+impl Sides {
+    /// Adds what `on` answered for its part, whose agents are in `list`. An answer
+    /// without that list, which another's may be, says nothing of them was done.
+    pub fn add(&mut self, on: &str, list: &str, answer: Result<Value>) {
+        let answer = answer.and_then(|answer| {
+            ensure!(answer[list].is_array(), "its answer names no {list}");
+            Ok(answer)
+        });
+        match answer {
+            Ok(mut answer) => {
+                self.changed.push(format!("Changed on {on}"));
+                match &mut self.merged {
+                    Some(merged) => {
+                        let more = answer[list].as_array_mut().map(std::mem::take);
+                        extend(merged, list, more.unwrap_or_default());
+                    }
+                    None => self.merged = Some(answer),
+                }
+            }
+            Err(error) if may_have_run(&error) => {
+                let why = format!("{error:#}");
+                let why = why.strip_prefix(WORKER_UNCERTAIN).unwrap_or(&why);
+                let why = why.trim_start_matches(": ");
+                self.unknown.push(format!("Unknown on {on}: {why}"));
+            }
+            Err(error) => self.refused.push(format!("Refused on {on}: {error:#}")),
+        }
+    }
+
+    /// The one answer, or what each side did: what is unknown first, as it is
+    /// what the caller has to look at.
+    pub fn answer(self) -> Result<Option<Value>> {
+        let lead = match (self.unknown.is_empty(), self.refused.is_empty()) {
+            (true, true) => return Ok(self.merged),
+            (true, false) => String::new(),
+            (false, _) => format!("{WORKER_UNCERTAIN}: "),
+        };
+        let sides = [self.unknown, self.refused, self.changed].concat();
+        bail!("{lead}{}", sides.join(". "))
+    }
+}
+
+/// Whether a call that failed with `error` may have run all the same: a link on
+/// its way ended, or no answer came in time.
+fn may_have_run(error: &anyhow::Error) -> bool {
+    vendetta_protocol_rt::uncertain(error) || error.to_string().starts_with(WORKER_UNCERTAIN)
+}
+
 /// Adds `recorded`, conversations a remote still records, to a history
 /// listing's, which has the list only when it holds one.
 pub fn add_recorded(listing: &mut Value, recorded: Value) {
@@ -369,6 +429,46 @@ mod tests {
 
     impl Target for Key {
         const PREFIX: &'static str = "test";
+    }
+
+    /// An answer another gives may have any shape: one that does not name the
+    /// agents it was asked about is that side's refusal, first or last to come.
+    #[test]
+    fn a_side_whose_answer_names_no_agents_did_not_change_them() {
+        let odd = [
+            json!("agents"),
+            json!(7),
+            json!(null),
+            json!(["agents"]),
+            json!({}),
+            json!({"agents": "one"}),
+        ];
+        for odd in odd {
+            for first in [true, false] {
+                let mut sides = Sides::default();
+                let mut answers = vec![
+                    ("this host", json!({"agents": ["own"], "kept": true})),
+                    ("box", odd.clone()),
+                ];
+                if first {
+                    answers.reverse();
+                }
+                for (on, answer) in answers {
+                    sides.add(on, "agents", Ok(answer));
+                }
+                assert_eq!(
+                    sides.answer().unwrap_err().to_string(),
+                    "Refused on box: its answer names no agents. Changed on this host",
+                    "{odd}"
+                );
+            }
+        }
+        let mut sides = Sides::default();
+        for (on, agent) in [("this host", "own"), ("box", "its")] {
+            sides.add(on, "agents", Ok(json!({"agents": [agent], "kept": true})));
+        }
+        let both = json!({"agents": ["own", "its"], "kept": true});
+        assert_eq!(sides.answer().unwrap(), Some(both));
     }
 
     #[test]

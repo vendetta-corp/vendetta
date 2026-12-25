@@ -27,8 +27,8 @@ use vendetta_protocol::secrets::{
 
 /// Vaults a save's card offers at most.
 const MAX_VAULTS: usize = 10;
-/// A failed read, or one some worker did not answer, waits this long before the
-/// next, or `VENDETTA_TEST_SECRETS_RETRY_MS` in a test.
+/// A failed read, or one some worker was asked and did not answer, waits this long
+/// before the next, or `VENDETTA_TEST_SECRETS_RETRY_MS` in a test.
 fn retry() -> Duration {
     crate::timer("SECRETS_RETRY", Duration::from_secs(30))
 }
@@ -49,8 +49,8 @@ pub(super) struct Secrets {
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
     retry_at: Option<Instant>,
-    /// A worker did not answer the last read, or a decision: read again then,
-    /// though nothing is reported. A change meanwhile is read at once.
+    /// A worker asked did not answer the last read: read again then, though nothing
+    /// is reported. A change meanwhile is read at once, as is a worker linked again.
     again_at: Option<Instant>,
 }
 
@@ -116,7 +116,7 @@ impl Router {
     /// Reads the open requests after the worker reports a change, or a card
     /// passes its expiry: shows a card for each new one, and settles each card
     /// whose request ended. A failed read is retried after a while, and so is one
-    /// that some worker did not answer.
+    /// that some worker was asked and did not answer.
     pub(super) fn deliver_secrets(&mut self) {
         if !self.secrets.enabled {
             return;
@@ -147,7 +147,9 @@ impl Router {
         self.secrets.retry_at = None;
         self.secrets.read = true;
         self.secrets.read_ms = now;
-        self.secrets.again_at = (!answer.unanswered.is_empty()).then(|| Instant::now() + retry());
+        // One that is not linked is reported once it is.
+        let missed = answer.unanswered.iter().any(|silent| silent.asked);
+        self.secrets.again_at = missed.then(|| Instant::now() + retry());
         let requests = &answer.requests;
         let mut grants = None;
         // Another worker's request, while that worker does not answer: open still,
@@ -491,6 +493,8 @@ impl Router {
         let answer = self
             .control
             .call(contract::SECRET_DECIDE, serde_json::to_value(&args)?);
+        // Another worker may have taken a minute over it.
+        self.beat();
         // Refused before it left: the request is as open as it was.
         if let Some(why) = answer.as_ref().err().and_then(unsent) {
             self.state.secret_cards.push(card);

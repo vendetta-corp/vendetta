@@ -79,7 +79,12 @@ pub struct VmKind {
 /// Project's choice.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxRuntimes {}
+pub struct SandboxRuntimes {
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(SandboxRuntimes = "sandbox_runtimes" => SandboxRuntimeList);
 

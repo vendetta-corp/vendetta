@@ -179,6 +179,24 @@ fn an_agent_on_a_run_reaches_no_agent_elsewhere_and_makes_no_host() {
                 "{method} {params}: {refused}"
             );
         }
+        // Nor anything that runs on the worker it names, the sandboxes of the
+        // worker that made it or of another run among it.
+        for method in vendetta_protocol::reach::at_a_worker() {
+            for at in ["a", "svc-y"] {
+                let params = json!({"at": at, "name": "svc-y"});
+                let refused = said(run.try_owner(method, params.clone()));
+                assert!(
+                    refused.contains("provisioned_host: "),
+                    "{method}: {refused}"
+                );
+                let refused = said(run.0.as_agent(&agent, method, params));
+                let whys = ["provisioned_host: ", "owner_only"];
+                assert!(
+                    whys.iter().any(|why| refused.contains(why)),
+                    "{method}: {refused}"
+                );
+            }
+        }
         // Nor what waits for the owner elsewhere: a message, a card, a timer.
         for (method, params) in [
             ("prompts", json!({"conversation_key": elsewhere[0]})),
@@ -499,4 +517,58 @@ fn what_waits_on_a_run_is_the_owners_elsewhere_and_ends_with_the_run() {
         a.owner("prompts", json!({"prompts": [prompt]})),
         json!({"prompts": []})
     );
+}
+
+/// What the owner's worker asks of a run by its name: the run answers it, or
+/// says why not, and once it ended the call says that.
+#[test]
+fn a_run_answers_each_call_that_names_it_until_it_ends() {
+    let fleet = fleet(&[("RUN_GONE", "1500")]);
+    let (started, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
+    started.unwrap();
+    let ask = |method: &str| {
+        let mut params = json!({"at": "svc-x"});
+        match method {
+            "host_list"
+            | "host_options"
+            | "jobs"
+            | "sandbox_projects"
+            | "sandbox_runtimes"
+            | "sandbox_stats"
+            | "sandboxes_update_all" => {}
+            "host_create" => {
+                params["name"] = json!("box");
+                params["kind"] = json!(KIND);
+            }
+            "sandbox_project_create" => params["from"] = json!({"new": "box"}),
+            "sandbox_project_remove" => params["plan"] = json!("box"),
+            _ => params["name"] = json!("box"),
+        }
+        fleet.a.try_owner(method, params)
+    };
+    // It has no sandbox and makes no host.
+    for (method, listed) in [("sandbox_projects", "projects"), ("host_list", "hosts")] {
+        assert_eq!(ask(method).unwrap()[listed], json!([]), "{method}");
+    }
+    for method in vendetta_protocol::reach::at_a_worker() {
+        let answer = said(ask(method));
+        for not_the_runs in ["worker_un", "coordinator_un", " field `"] {
+            assert!(!answer.contains(not_the_runs), "{method}: {answer}");
+        }
+    }
+    {
+        let runs = fleet.service.runs.lock().unwrap();
+        runs["svc-x"].as_ref().unwrap().0.kill().unwrap();
+    }
+    wait(
+        || "the run is removed".into(),
+        || fleet.worker("svc-x").is_none().then_some(()),
+    );
+    for method in vendetta_protocol::reach::at_a_worker() {
+        let answer = said(ask(method));
+        assert!(
+            answer.contains("worker_unreachable: no worker svc-x is linked"),
+            "{method}: {answer}"
+        );
+    }
 }

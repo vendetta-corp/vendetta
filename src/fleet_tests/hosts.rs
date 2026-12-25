@@ -168,7 +168,7 @@ fn a_workers_host_is_its_own_and_contained() {
         json!({"worker": "e", "method": "list_agents", "params": {}}),
     ));
     assert!(
-        other.contains("Not a call about a worker's hosts"),
+        other.contains("Not a call for a worker by its name"),
         "{other}"
     );
 

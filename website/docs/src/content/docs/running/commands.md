@@ -3491,6 +3491,7 @@ Arguments:
 ```text
 Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox stop`
@@ -3509,6 +3510,7 @@ Arguments:
 ```text
 Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox recreate`
@@ -3528,6 +3530,7 @@ Arguments:
 Options:
       --stop             Stop it first if it runs
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox remove`
@@ -3555,6 +3558,11 @@ What a new sandbox project can run on here, as JSON: the container runtime and t
 
 ```text
 vendetta sandbox runtimes [OPTIONS]
+```
+
+```text
+Options:
+      --at <WORKER>      On another worker of the fleet, by name
 ```
 
 ### `vendetta sandbox status`
@@ -3604,6 +3612,7 @@ Arguments:
 ```text
 Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox update`
@@ -3623,6 +3632,7 @@ Arguments:
 ```text
 Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox shell`
@@ -3649,6 +3659,7 @@ vendetta sandbox update-all [OPTIONS]
 ```text
 Options:
       --wait             Wait for the job to end
+      --at <WORKER>      Those of another worker of the fleet, by name
 ```
 
 ### `vendetta sandbox project`
@@ -3684,6 +3695,7 @@ Options:
       --cpus <CPUS>        A VM's vCPUs ([vms] cpus by default)
       --disk <DISK>        A VM's OS disk, thin, as 40G ([vms] disk by default)
       --person <PERSON>    In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>        On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox project remove`
@@ -3706,6 +3718,7 @@ Options:
       --expect <PLAN>    Remove only while the plan is this one (as --plan printed it)
       --confirm <NAME>   Confirm without a terminal, as typing NAME would
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox project set`
@@ -3740,6 +3753,7 @@ vendetta sandbox project list [OPTIONS]
 ```text
 Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+      --at <WORKER>      On another worker of the fleet, by name, done there by it
 ```
 
 ### `vendetta sandbox attach`

@@ -541,34 +541,6 @@ fn create_vm(
     Ok(())
 }
 
-/// `method` on the fleet's worker `at`, through the coordinator: the
-/// caller is the owner, which the asking worker checked; `at` is dropped
-/// from what that worker is given.
-pub fn elsewhere(at: &str, method: &str, mut params: Value) -> Result<Value> {
-    if let Some(params) = params.as_object_mut() {
-        params.remove("at");
-    }
-    vendetta_base::link::ask_coordinator(
-        "fleet_host",
-        json!({"worker": at, "method": method, "params": params}),
-        FLEET_TIME,
-    )
-    .map_err(|error| {
-        if vendetta_base::link::linked() {
-            error
-        } else {
-            anyhow::anyhow!(
-                "{}: {at} is another worker, and the coordinator cannot be reached",
-                vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
-            )
-        }
-    })
-}
-
-/// How long a host call on another worker may take: each answers at once,
-/// its work a job.
-const FLEET_TIME: Duration = Duration::from_secs(60);
-
 /// How long a host's worker has to link, and where to look when it does not.
 struct Waiting {
     most: Duration,

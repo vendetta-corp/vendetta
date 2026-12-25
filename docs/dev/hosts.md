@@ -7,7 +7,7 @@ Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandbo
 - The enrollment code goes from the coordinator's answer into `HostSpec.enroll` and the provisioner's stdin only: never an argv, log, error, job step, or `made.json`.
 - A create's record is written before the provisioner runs and removed when it fails with no VM left.
 - One VM is made at a time, runs side by side, each with a code of its own at the coordinator. A link timeout (`VENDETTA_TEST_HOST_LINK_MS`) leaves the VM up.
-- A call with `at` is checked as the owner's here, then forwarded through the coordinator, which passes on `route::HOST_CALLS` only.
+- A method with `at` is `At` in the reach table: `worker::fleet::at_worker` checks the owner (`jobs` is its agents' too) and forwards it; handlers read no `at`.
 - A provisioned worker is contained: left out of `seal_keys`, skipped when choosing the Master or relaying coordinator plugins; `lease_acquire` answers it the holder, so its plugins read standby; it has no part in the app's devices (`coordinator-apps.md`, Devices).
 - A run (`hosts/runs.rs`) is a host of a kind an installed provisioner's `describe` marks with `run`: nothing outside a plugin names one. Its kind goes with the invite (`Record::run`): its maker's word, never its own worker's.
 - A listing never waits on a run's provisioner; a launch asks its `check` first.
