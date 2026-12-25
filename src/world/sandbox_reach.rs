@@ -17,6 +17,9 @@ const FILES: &[&str] = &[
     "stage_agent_file",
 ];
 
+/// The host composes what a sandbox's agents are told.
+const HOST_ANSWERS: &str = "agent_instructions";
+
 #[test]
 fn every_call_about_a_sandboxes_agent_is_its_sandboxes() {
     let (temp, instance) = folders("host");
@@ -50,7 +53,8 @@ fn every_call_about_a_sandboxes_agent_is_its_sandboxes() {
             assert!(refused.contains("owner_only"), "{method}: {refused}");
         }
     }
-    for (method, names, asker) in of_agents().filter(|(method, ..)| !FILES.contains(method)) {
+    let sandboxes = |method: &&str| !FILES.contains(method) && *method != HOST_ANSWERS;
+    for (method, names, asker) in of_agents().filter(|(method, ..)| sandboxes(method)) {
         let mut args = json!({});
         for name in names {
             args[*name] = match *name {

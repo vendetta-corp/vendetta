@@ -2,11 +2,12 @@
 //! or as `--id`, and `list`, `status`, and `history` print lines at a terminal,
 //! JSON elsewhere or with `--json`.
 
-use crate::commands::{Command, ScheduleArgs, command, request};
+use crate::commands::{Command, ScheduleArgs, command, print_json, request};
 use crate::state::absolute;
 use crate::{Agents, Outcome, Status, StatusRecord};
 use anyhow::Result;
 use chrono::{DateTime, Local};
+use serde_json::json;
 use std::path::PathBuf;
 use vendetta_protocol_rt::{person_reads, table};
 use vendetta_schedule::History;
@@ -154,8 +155,24 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
         Cli::Tick => (Command::Tick, true),
         Cli::RunNow { id } => (Command::RunNow { id: id.take() }, true),
     };
+    // Another worker's schedule runs there, and its past runs are kept there.
+    let asked = match &command_ {
+        Command::RunNow { id } => {
+            let answer = agents.ask_worker("run_schedule", json!({"id": id}))?;
+            answer.map(|answer| answer["outcomes"].clone())
+        }
+        Command::History { id } => {
+            let args = id.as_ref().map_or(json!({}), |id| json!({"id": id}));
+            let answer = agents.ask_worker("schedule_history", args)?;
+            answer.map(|answer| answer["history"].clone())
+        }
+        _ => None,
+    };
     if json {
-        return command(agents, socket, command_);
+        return match asked {
+            Some(answer) => print_json(&answer),
+            None => command(agents, socket, command_),
+        };
     }
     let socket = absolute(&agents.resolve_socket(socket)?)?;
     // The status knows each schedule's next run and its cron in words.
@@ -168,7 +185,11 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
     };
     if let Command::History { id } = &command_ {
         let id = id.clone();
-        let events: Vec<History> = serde_json::from_value(request(agents, &socket, command_)?)?;
+        let events = match asked {
+            Some(events) => events,
+            None => request(agents, &socket, command_)?,
+        };
+        let events: Vec<History> = serde_json::from_value(events)?;
         if events.is_empty() {
             println!("{}", no_runs(id.as_deref(), &status()?.schedules));
         } else {

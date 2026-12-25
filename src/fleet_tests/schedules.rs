@@ -101,7 +101,17 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     let a = Worker::start("a", "icons = \"text\"\n");
     let a_id = a.join(&coordinator, "a");
     let b = StandIn::join(&coordinator, "b");
-    let b_link = b.link(&coordinator, refuse_all());
+    let b_link = b.link(
+        &coordinator,
+        Arc::new(|method, params| {
+            ensure!(method == "schedule_history", "b serves no {method}");
+            ensure!(params["id"] == "on-b", "b ran no {params}");
+            Ok(
+                json!({"history": [{"id": "on-b", "occurrence": "manual:1", "started_ms": 5,
+                "provider": "fixture", "status": "completed"}]}),
+            )
+        }),
+    );
     wait(
         || "a did not link".into(),
         || (a.status()["state"] == "linked").then_some(()),
@@ -121,6 +131,11 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     told(&b_link, "on-b", |record| {
         record["target"]["worker"] == b.id.as_str()
     });
+
+    // Its past runs are b's, and a shows them.
+    let past = runs(&a, "on-b");
+    assert_eq!(past.len(), 1, "{past:?}");
+    assert_eq!(past[0]["occurrence"], "manual:1");
 
     // A project's with no place, made on b: the Master's worker, a, fires it.
     let (due, config) = schedule("no-place", 2, None);

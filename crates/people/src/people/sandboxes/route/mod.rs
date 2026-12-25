@@ -280,6 +280,8 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             }
             return Ok(None);
         }
+        // The host composes what a sandbox's agents get.
+        "agent_instructions" => return Ok(None),
         "read_agent_file" | "stage_agent_file" => {
             if id_target(control, args)?.is_some() {
                 bail!("sandbox_unsupported: A sandbox agent's files stay in the project sandbox");

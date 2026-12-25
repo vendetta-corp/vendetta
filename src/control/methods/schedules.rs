@@ -242,14 +242,7 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
         id,
         expected,
     } = commanded(name, arguments)?;
-    // Schedules that prompt the Master carry the owner's own
-    // matters: only the owner sees or touches them.
-    let private: std::collections::HashSet<String> = vendetta_scheduler::snapshot()?
-        .records
-        .into_iter()
-        .filter(|record| record.schedule.master)
-        .map(|record| record.schedule.id)
-        .collect();
+    let private = vendetta_scheduler::private()?;
     ensure!(
         owner || !id.as_ref().is_some_and(|id| private.contains(id)),
         "Schedule ID not found"

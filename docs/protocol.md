@@ -2477,7 +2477,7 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 `resume_agent`, `read_agent*`, `answer_agent_*`, `wait_for_agent`, `idle_agent_status`,
 `agent_info`, `agent_commands`, `rename_agent`, `set_agent_choice`, `agent_place`,
 `prepare_agent_messages`, `stage_agent_file`, `screen`, `deliver_first`, `process_gone`,
-`process_replaced`, `conversation_unsaved`, and `keep_agents` and `ephemeral_agents`, which
+`process_replaced`, `conversation_unsaved`, `agent_instructions`, and `keep_agents` and `ephemeral_agents`, which
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts` and `cancel_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and

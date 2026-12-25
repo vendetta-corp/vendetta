@@ -157,6 +157,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(Some(listing))
         }
         "list_projects" => projects(control, &link, args).map(Some),
+        "schedule_history" => past_runs(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
@@ -169,6 +170,15 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 write_words(control, &mut args, "prompt")?;
             }
             by_keys(control, &link, name, &args, &["agent"])
+        }
+        "agent_instructions" if names_elsewhere(control, args) => {
+            may_ask(control, name, Asker::Owner)?;
+            let mut result = by_keys(control, &link, name, args, &["key"])?;
+            if let Some(result) = &mut result {
+                // Its worker names the agent by its own key.
+                result["key"] = args["key"].clone();
+            }
+            Ok(result)
         }
         _ => match reach(name) {
             Some(Reach::Agent(names, asker)) if names_elsewhere(control, args) => {
@@ -1366,6 +1376,24 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     );
     sort_overview(&mut board);
     Ok(board)
+}
+
+/// Schedules' past runs, each kept by the worker that ran it, oldest first.
+fn past_runs(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    let mut listing = control.call_inner("schedule_history", args.clone())?;
+    let hidden = match control.is_owner()? {
+        true => Default::default(),
+        false => vendetta_scheduler::private()?,
+    };
+    for (_, _, result) in fleet(link, "schedule_history", args) {
+        let mut runs = result["history"].as_array().cloned().unwrap_or_default();
+        runs.retain(|run| !hidden.contains(text(run, "id")));
+        extend(&mut listing, "history", runs);
+    }
+    if let Some(runs) = listing["history"].as_array_mut() {
+        runs.sort_by_key(|run| run["started_ms"].as_i64());
+    }
+    Ok(listing)
 }
 
 /// Projects: each other worker's places join the record they share,

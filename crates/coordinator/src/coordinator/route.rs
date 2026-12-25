@@ -36,6 +36,7 @@ pub(crate) const LISTINGS: &[&str] = &[
     "notifications",
     "agent_notes",
     "project_files",
+    "schedule_history",
     "secret_requests",
 ];
 
@@ -75,6 +76,7 @@ pub const WRAPPING: Wrapping = Wrapping {
 
 /// Fields of a call's arguments that may hold keys, unwrapped on the way in.
 const KEY_ARGS: &[&str] = &[
+    "key",
     "process_key",
     "conversation_key",
     "agent",
@@ -496,7 +498,11 @@ fn call_policy(method: &str) -> CallerPolicy {
         ) => CallerPolicy::OwnerWorkerOnly,
         _ if matches!(
             method,
-            "project_files" | "quiet_schedule" | "secret_requests" | "service_call"
+            "project_files"
+                | "quiet_schedule"
+                | "schedule_history"
+                | "secret_requests"
+                | "service_call"
         ) =>
         {
             CallerPolicy::OwnerWorkerOnly
