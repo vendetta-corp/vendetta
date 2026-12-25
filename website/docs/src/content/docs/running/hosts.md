@@ -51,7 +51,9 @@ paired only with the host's own app gets no pushes while the host is linked.
 A plugin can add kinds that are not VMs: runs, machines a service starts for an agent, such as
 [GitHub's runners](#github-actions). Start an
 agent [on one](/using/projects/) and it is made with it; it leaves when it ends, and is removed once its
-worker has been gone for 10 minutes. It takes Claude from the coordinator, git from its own service,
+worker has been gone for 10 minutes. One that is over at its service is removed within about two
+minutes, even if its worker is still linked or names agents. While the service does not answer, none
+is removed. It takes Claude from the coordinator, git from its own service,
 and is not started, stopped, or updated. `vendetta host list` shows the runs made here, and
 `vendetta host destroy` ends one. Once its plugin is not installed any more, that only removes it from
 your fleet, and it may go on at its service.
@@ -141,7 +143,9 @@ What to know before you use it:
 - **Everything on the runner can use that token and your coordinator**: the agent, which asks for no
   permission there, the project's code, its dependencies, and the actions in the workflow. While the
   run lasts, that includes your model logins through the coordinator, though never the logins
-  themselves.
+  themselves. A copy of the runner's own login to your coordinator stops working once the run is
+  removed, within about two minutes of its end while the worker that started it is linked and GitHub
+  answers.
 - Whoever can push to the repository can write a workflow that reads its secrets.
 - **A public repository's logs are public.** Vendetta's action prints how the run is going, never
   prompts or replies, and hides the coordinator's address. The run's name shows. Never turn on debug
@@ -163,7 +167,7 @@ started, when GitHub has ended any job of it.
 | `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
 | `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Vendetta inside updates with the [fleet](/running/coordinator/#update-every-host). |
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
-| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them. |
+| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them, unless it is a run that is over at its service. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 

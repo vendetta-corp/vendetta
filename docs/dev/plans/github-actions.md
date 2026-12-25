@@ -93,7 +93,8 @@ jobs:
    stopped, so the job passes whatever its new process does.
 5. **A runner that died** never leaves. The worker that made it removes it once it has been unlinked for
    10 minutes and still is a minute later, as `host destroy` does; an unlinked worker would hold up
-   every rollout.
+   every rollout. A run that is over at GitHub in two sweeps a minute apart is removed too, linked or
+   not: its worker's token works from any machine that kept it.
 
 Git and pull requests use the token in the repository's secrets: a fine-grained one for that
 repository alone, with Contents and Pull requests. Its pushes start CI. The coordinator's git proxy is
@@ -124,7 +125,7 @@ Later, if wanted: choosing what a run's agents may reach, resuming a chat on a n
   installed plugins and reads `KIND` and `KIND-NAME` for any of them; it names no provider itself. A
   worker already called that wins.
 - For a run's worker: no git proxy, no part in rollouts, never the worker that runs a project's file.
-- Removing one that stays unlinked (5 above).
+- Removing one that stays unlinked, or is over at its service (5 above).
 
 ## Checked on a runner
 

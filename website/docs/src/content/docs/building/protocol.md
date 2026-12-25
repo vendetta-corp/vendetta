@@ -1577,7 +1577,7 @@ otherwise, before it goes) runs there through the coordinator, as that worker's 
 | `host_create {name, kind, size?: {cpus?, memory?, disk?}, tags?}` | `{job}`, steps `image`, `disks`, `boot`, `enroll`, `linked`: the `host` image got as the sandbox image is, a single-use code asked of the coordinator for it (handed to the provisioner's `create` on its stdin, never an argv, a log, or a step), the VM made and started, then its worker waited for until it links (3 minutes). Refused `host_needs_coordinator` on a worker joined to none or unlinked, and `host_busy` while another is being made. `name`: `a-z 0-9 -`, its VM's, hostname's, and worker's. |
 | `host_start`, `host_stop {name}` | `{job}`; a start waits for its worker to link again. These and `host_update` refuse a run (`not_supported`). |
 | `host_update {name}` | `{job}`, steps `image`, `stop`, `update`, `start`: a new OS disk on this install's `host` image, its home disk kept; a running host is stopped first and started after. Refused `host_busy` while its worker's agents run. |
-| `host_destroy {name}` | `{job}`, steps `leave`, `destroy`, `forget`: its worker removed from the coordinator, its VM and every disk of it, its record. A run's are `destroy`, `leave`, `forget`; one that fails is tried again each minute. Refused `host_busy: agents run on NAME: TITLE, …` while its worker's agents run. |
+| `host_destroy {name}` | `{job}`, steps `leave`, `destroy`, `forget`: its worker removed from the coordinator, its VM and every disk of it, its record. A run's are `destroy`, `leave`, `forget`; one that fails is tried again each minute. Refused `host_busy: agents run on NAME: TITLE, …` while its worker's agents run, unless it is a run whose service says it is over. |
 
 ### Claude login
 
