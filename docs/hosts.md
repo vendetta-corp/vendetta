@@ -79,7 +79,7 @@ names, and your other workers' names, ids, systems, and tags.
 |---|---|
 | `vendetta host list [--json]` | Hosts made here (kind, state, sizes, disk used, linked) and your `[hosts]` SSH hosts. |
 | `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
-| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. Vendetta inside updates with the [fleet](coordinator.md#update-every-host). |
+| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. This updates the Vendetta inside too, which is the image's. A [rollout](coordinator.md#update-every-host) can't: with a made host in the fleet it fails, and every worker goes back. |
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
 | `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them: `vendetta host stop NAME` first gets around it. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
