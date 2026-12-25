@@ -790,6 +790,7 @@ mod tests {
             id: "00112233aabbccdd".into(),
             name: "studio".into(),
             why: "Not linked to the coordinator now".into(),
+            asked: false,
         });
         answer.withheld = Some("this terminal came in over ssh".into());
         assert_eq!(
