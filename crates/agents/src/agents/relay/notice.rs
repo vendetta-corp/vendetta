@@ -151,7 +151,8 @@ fn quote_lines(opening: &str) -> String {
 const CUT: &str = "\n  > … (cut)";
 
 /// The team update `manager` gets of what made host `host` sent it: all of
-/// `text` quoted, whatever it says it is, under this worker's own words.
+/// `text` quoted, whatever it says it is, under this worker's own words. The
+/// line a host's relay opens with is those words, said once.
 pub fn from_host(host: &str, manager: &str, text: &str) -> String {
     let head = format!(
         "{TEAM_UPDATE}\nAll of it as the made host \"{}\" sent it:\n",
@@ -159,6 +160,9 @@ pub fn from_host(host: &str, manager: &str, text: &str) -> String {
     );
     let footer = footer(reach(&crate::agents::teams::current(), manager));
     let text: String = text
+        .strip_prefix(TEAM_UPDATE)
+        .filter(|rest| rest.starts_with('\n'))
+        .unwrap_or(text)
         .chars()
         .filter(|character| LINE_BREAKS.contains(character) || !character.is_control())
         .collect();
