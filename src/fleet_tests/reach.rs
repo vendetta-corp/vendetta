@@ -332,7 +332,13 @@ fn every_call_that_names_a_worker_runs_on_it() {
     assert_eq!(a.owner("jobs", json!({"at": "a"})), json!({"jobs": []}));
     assert_eq!(remote.heard.lock().unwrap().len(), before);
 
+    // Its own link gives the call no channel, as while the coordinator is frozen.
+    a.0.instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "1000");
+    coordinator.hold(true);
+    let silent = refused(json!({"at": "other", "name": "box"}));
+    assert!(silent.starts_with("coordinator_unreachable: "), "{silent}");
     drop(linked);
+    coordinator.hold(false);
     coordinator.cut();
     wait(
         || "A is not linked".into(),
@@ -502,6 +508,7 @@ fn a_call_its_worker_never_answers_may_have_run() {
 }
 
 /// A linked worker that opens no channel, as a frozen one, was sent nothing.
+/// The listing that leaves it out says why, and not that the coordinator did.
 #[test]
 fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
     timers(&[("LINK_HELLO", "1000")]);
@@ -511,8 +518,12 @@ fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
     let asker = StandIn::join(&coordinator, "asker");
     let asks = asker.link(&coordinator, refuse_all());
     coordinator.hold(true);
-    let said: Vec<(String, String)> = thread::scope(|scope| {
+    let (listed, said) = thread::scope(|scope| {
+        let listed = json!({"method": "list_agents", "params": {}});
+        let listed = scope.spawn(|| asks.call("fleet_list", listed).unwrap());
+        let final_text = ("fleet_final", json!({"worker": b_id, "params": {}}));
         let calls: Vec<_> = (passed_on("b", &b_id).into_iter())
+            .chain([final_text])
             .map(|(call, params)| {
                 let asks = &asks;
                 scope.spawn(move || {
@@ -521,11 +532,15 @@ fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
                 })
             })
             .collect();
-        (calls.into_iter())
+        let said: Vec<(String, String)> = (calls.into_iter())
             .map(|call| call.join().unwrap())
-            .collect()
+            .collect();
+        (listed.join().unwrap(), said)
     });
     coordinator.hold(false);
+    let listed = &listed["workers"][0];
+    assert_eq!(listed["name"], "b");
+    assert_eq!(listed["error"], "The other side did not answer in time");
     for (call, said) in said {
         assert!(said.starts_with("worker_unreachable: "), "{call}: {said}");
     }

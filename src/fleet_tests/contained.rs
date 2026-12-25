@@ -1253,6 +1253,35 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
     assert_eq!(contained, [Event::Projects]);
 }
 
+/// An agent that a project file placed on another worker is one of the owner's
+/// own workers' to name: a made host's files name its own agents alone.
+#[test]
+fn a_contained_workers_project_files_name_no_other_workers_agent() {
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let asker = StandIn::join(&coordinator, "asker");
+    let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "own");
+    let placed = key(&asker.id, "placed");
+    let agents = json!([{"id": "own", "conversation_key": own},
+        {"id": "placed", "conversation_key": placed}]);
+    let files = json!({"files": [{"folder": "/shop", "agents": agents}]});
+    let answer: Answer = Arc::new(move |_, _| Ok(files.clone()));
+    let link_a = a.link(&coordinator, answer.clone());
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let _link_lab = lab.link(&coordinator, answer);
+    let asks = asker.link(&coordinator, refuse_all());
+    let listing = json!({"method": "project_files", "params": {}});
+    let listed = asks.call("fleet_list", listing).unwrap();
+    let named = |worker: &StandIn| {
+        let workers = listed["workers"].as_array().unwrap();
+        let one = workers.iter().find(|one| one["id"] == worker.id).unwrap();
+        let agents = &one["result"]["files"][0]["agents"];
+        [0, 1].map(|at: usize| agents[at]["conversation_key"].clone())
+    };
+    assert_eq!(named(&a), [json!(key(&a.id, "own")), json!(placed)]);
+    assert_eq!(named(&lab), [json!(key(&lab.id, "own")), Value::Null]);
+}
+
 /// Asked of its own agents by an owner's worker, it is told of no others,
 /// and answers for none.
 #[test]
