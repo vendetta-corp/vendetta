@@ -55,7 +55,7 @@ The current version.
 ### Fixes
 
 - The worker on a VM host that Vendetta made could ask other workers for more than its own work needs, through the coordinator. It is now [limited to that](/running/hosts/#what-its-agents-can-do).
-- A message is never typed into a dialog or menu open in the agent's terminal: it waits, and the chat says why.
+- A message sent while a dialog or menu is open in the agent's terminal waits, and the chat says why.
 - Codex terminals that share one background server are each an agent of their own.
 - One conversation has one chat, and a link to it opens from any host or sandbox.
 - A link made before an agent has its session still opens its conversation later.
@@ -64,7 +64,7 @@ The current version.
 
 ### Updating and going back
 
-- Update the coordinator and every worker, each with [the installer](/start/install/): 0.1.0 and 0.2.0 don't link with each other, so `vendetta coordinator rollout` can't make this update.
+- Update the coordinator and every worker, each with [the installer](/start/install/), and each host you made with `vendetta host update NAME`: 0.1.0 and 0.2.0 don't link with each other, so `vendetta coordinator rollout` can't make this update.
 - An earlier release refuses the chat state 0.2.0 saves. If you go back to one, Telegram, Discord, and app chats stop until you install 0.2.0 again; the saved state stays as it is.
 
 ## 0.1.0
