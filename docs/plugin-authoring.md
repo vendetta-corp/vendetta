@@ -743,7 +743,10 @@ answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supporte
 `hosts` and `destroy` name a run by its NAME alone, and two workers may pick one name for theirs at
 the same service. Keep the service's own ID of each run `create` starts, by NAME, in a file only its
 user reads in a folder of your own (`$XDG_STATE_HOME/vendetta-provision-KIND`), written before
-`create` answers. `destroy` ends the run of that ID, never one found by its name.
+`create` answers. `destroy` ends the run of that ID, never one found by its name. Do not forget a run
+the first time the service says it ended: `hosts` lists it `stopped`, and the next `hosts` asks the
+service again. Forget it at its `destroy` or, since none comes for a run whose worker left by itself,
+some time later.
 
 What the program writes to stderr goes to the worker's log, and its error to people. Neither ever
 holds `enroll`'s `code`, nor does the command line of anything it runs, which every user of the

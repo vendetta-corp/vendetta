@@ -13,7 +13,7 @@ mod tests;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use gh::Gh;
-use kept::{JOB_LONGEST, Kept, Run, Runs};
+use kept::{JOB_LONGEST, Kept, OVER_KEPT, Run, Runs};
 use repository::Repository;
 use serde_json::{Value, json};
 use std::{
@@ -131,15 +131,17 @@ impl GitHub {
                 repository,
                 id,
                 created: chrono::Utc::now().timestamp(),
+                over: None,
             };
             runs.insert(spec.name.clone(), run);
         })?;
         Ok(Created { page: Some(page) })
     }
 
-    /// The runs kept here that have not ended, one request per repository; the
-    /// ended ones are kept no more. One GitHub does not list may be too new
-    /// for its list: it is not taken for ended.
+    /// The runs kept here, one request per repository. One that ended is
+    /// `stopped`, and kept for [`OVER_KEPT`]: GitHub is asked again, since one
+    /// wrong answer must not end a run. One GitHub does not list may be too
+    /// new for its list: it is not taken for ended.
     fn hosts(&self, until: Instant) -> Result<Value> {
         let runs = self.kept.read()?;
         let mut since: BTreeMap<&Repository, i64> = BTreeMap::new();
@@ -155,15 +157,28 @@ impl GitHub {
         for answer in answers {
             ended.extend(answer?);
         }
-        if runs.values().any(|run| ended.contains(&run.id)) {
-            self.kept
-                .update(|runs| runs.retain(|_, run| !ended.contains(&run.id)))?;
+        if runs
+            .values()
+            .any(|run| run.over.is_some() || ended.contains(&run.id))
+        {
+            let now = chrono::Utc::now().timestamp();
+            self.kept.update(|kept| {
+                kept.retain(|name, run| {
+                    // One started since was not asked about.
+                    if runs.get(name).is_none_or(|asked| asked.id != run.id) {
+                        return true;
+                    }
+                    run.over = ended.contains(&run.id).then(|| run.over.unwrap_or(now));
+                    run.over.is_none_or(|since| now - since < OVER_KEPT)
+                });
+            })?;
         }
-        let going = runs.iter().filter(|(_, run)| !ended.contains(&run.id));
-        Ok(going
-            .map(|(name, _)| (name.clone(), json!({"status": "running"})))
-            .collect::<serde_json::Map<_, _>>()
-            .into())
+        let listed = runs.iter().map(|(name, run)| {
+            let over = ended.contains(&run.id);
+            let status = if over { "stopped" } else { "running" };
+            (name.clone(), json!({"status": status}))
+        });
+        Ok(listed.collect::<serde_json::Map<_, _>>().into())
     }
 
     /// The IDs of `repository`'s runs that ended, of those started after

@@ -19,12 +19,19 @@ const LONGEST: i64 = 35 * 24 * 60 * 60;
 /// hours, and a running one after 6 hours on its own runners, 5 days on a self-hosted one.
 pub const JOB_LONGEST: i64 = 6 * 24 * 60 * 60;
 
+/// How long one that is over is kept for its `destroy`, which never comes for
+/// one whose worker left by itself: each kept is asked about in every listing.
+pub const OVER_KEPT: i64 = 60 * 60;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub repository: Repository,
     pub id: u64,
     /// When it was started, in seconds since 1970.
     pub created: i64,
+    /// Since when every listing found it over; none while it goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<i64>,
 }
 
 impl Run {
