@@ -95,7 +95,7 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
-          export VENDETTA_REVISION="$(git rev-parse HEAD)"
+          export VENDETTA_REVISION="$(git rev-parse HEAD)" VENDETTA_RELEASE_TAG="$TAG"
           export VENDETTA_IMAGE_SOURCES="$(sh integrations/sandbox/sources.sh)"
           # shellcheck disable=SC2046 # one -p PACKAGE pair per package
           cargo build --release --locked $(bash scripts/release/pack.sh packages)

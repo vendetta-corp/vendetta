@@ -309,12 +309,15 @@ pub(super) fn places_for(folder: &str) -> crate::projects::placement::Places {
         }
     }
     // With a coordinator, each other worker's checkout of it: on `WORKER`
-    // or `WORKER/SANDBOX`, its main checkout there when it has several.
+    // or `WORKER/SANDBOX`, its main checkout there when it has several;
+    // never a run, which ends with its agents.
+    let runs = crate::projects::registry::runs();
     let fleet = crate::projects::registry::fleet_places();
     let mut theirs: Vec<&vendetta_protocol::rpc::projects::Checkout> = record
         .into_iter()
         .flat_map(|record| record.checkouts.iter())
         .filter(|checkout| !checkout.worker.is_empty() && checkout.state == CheckoutState::Present)
+        .filter(|checkout| !runs.contains(&checkout.place))
         .collect();
     theirs.sort_by_key(|checkout| checkout.path.len());
     let local = candidates.len();

@@ -4,6 +4,7 @@ use super::{
     planned, restore, resume_shared, sandbox_deletion,
 };
 use crate::keys::Action;
+use crate::project_file_ui::FileShown as _;
 use crate::terminal::{TerminalRef, Terminals};
 use vendetta_protocol::State;
 use vendetta_protocol::deletion::Kind;
@@ -87,13 +88,13 @@ impl App {
             return None;
         }
         if self.focus == Focus::Tree
-            && let Some(folder) = self.rows.get(self.selected).and_then(|row| {
+            && let Some(place) = self.rows.get(self.selected).and_then(|row| {
                 row.key
                     .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)
             })
         {
             self.help_scroll = 0;
-            self.mode = Mode::FileInfo(folder.to_owned());
+            self.mode = Mode::FileInfo(place.to_owned());
             return None;
         }
         if self.focus == Focus::Tree
@@ -511,18 +512,18 @@ impl App {
             .find(|file| {
                 file.project == name && (file.state != "trusted" || !file.pending.is_empty())
             })
-            .map(|file| file.folder.clone());
+            .map(|file| file.place());
         let key = match &waiting {
-            Some(folder) => crate::project_file_ui::file_row_key(folder),
+            Some(place) => crate::project_file_ui::file_row_key(place),
             None => project,
         };
         if let Some(row) = self.rows.iter().position(|row| row.key == key) {
             self.selected = row;
             self.keep_visible();
         }
-        if let Some(folder) = waiting {
+        if let Some(place) = waiting {
             self.help_scroll = 0;
-            self.mode = Mode::FileInfo(folder);
+            self.mode = Mode::FileInfo(place);
         }
     }
 

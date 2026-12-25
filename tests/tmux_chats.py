@@ -1514,7 +1514,7 @@ def main():
                         'Esc did not close the chat')
             plugin.stdin.close()
             plugin.wait(timeout=30)
-            asker.shows('Offline', description='The chooser did not go offline with the app plugin')
+            asker.shows('Offline · trying again', description='The chooser did not go offline with the app plugin')
             open_chat('Asker')
 
             def failed_message(words):
@@ -1554,8 +1554,10 @@ def main():
             sent = len(stand_in.called('send_message'))
             plugin = subprocess.Popen([str(APP)], env=app_env, stdin=subprocess.PIPE, stdout=app_log,
                                       stderr=subprocess.STDOUT)
-            menu = asker.until(lambda text: 'Offline' not in text and 'Connecting' not in text
-                               and 'Send again' in text, 'The chooser did not connect again with the menu open')
+            # Back online the message still says why it was not sent, until it is sent again.
+            menu = asker.until(lambda text: 'Offline · ' not in text and 'Connecting' not in text
+                               and 'Offline. Not sent.' in chat_of(text) and 'Send again' in text,
+                               'The chooser did not connect again with the menu open')
             asker.keys(number(menu, 'Send again'))
             wait(lambda: len(stand_in.called('send_message')) > sent,
                  lambda: f'Send again did not reach the worker:\n{asker.screen()}')

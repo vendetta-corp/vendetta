@@ -494,6 +494,7 @@ mod tests {
             declared: if idle_stopped {
                 Some(Declared {
                     folder: "/work/vendetta".into(),
+                    worker: None,
                     id: format!("decl-{id}"),
                     paused: false,
                     idle_stopped: true,

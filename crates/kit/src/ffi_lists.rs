@@ -273,6 +273,7 @@ impl ChatEngine {
 pub struct KitDeclaredChat {
     pub id: String,
     pub folder: Option<String>,
+    pub worker: Option<String>,
     pub declared: Option<String>,
     pub depth: u32,
 }
@@ -289,6 +290,7 @@ pub struct KitDeclaredAgent {
 #[derive(uniffi::Record)]
 pub struct KitDeclaredFile {
     pub folder: String,
+    pub worker: Option<String>,
     pub agents: Vec<KitDeclaredAgent>,
 }
 
@@ -318,6 +320,7 @@ pub fn place_declared(
     let chat = |c: KitDeclaredChat| declared::Chat {
         id: c.id,
         folder: c.folder,
+        worker: c.worker,
         declared: c.declared,
         depth: c.depth,
     };
@@ -327,6 +330,7 @@ pub fn place_declared(
         .into_iter()
         .map(|f| declared::File {
             folder: f.folder,
+            worker: f.worker,
             agents: f
                 .agents
                 .into_iter()

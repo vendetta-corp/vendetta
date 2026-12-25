@@ -151,12 +151,12 @@ impl App {
     /// A project file's info: what it declares and where it stands, with
     /// what the trust key decides about it.
     pub(in crate::ui) fn draw_file_info(&mut self, frame: &mut Frame) {
-        let Mode::FileInfo(folder) = &self.mode else {
+        let Mode::FileInfo(place) = &self.mode else {
             return;
         };
         let keys = &self.config.keys;
         let trust = keys.label(Action::Trust);
-        let file = self.teams.files.iter().find(|file| &file.folder == folder);
+        let file = self.file_at(place);
         let actions = file.and_then(file_actions);
         let (title, lines) = match file {
             Some(file) => (
@@ -167,7 +167,7 @@ impl App {
                 "vendetta.toml".to_owned(),
                 vec![Line::raw(format!(
                     "The worker no longer lists {}/vendetta.toml.",
-                    folder.trim_end_matches('/')
+                    place.trim_end_matches('/')
                 ))],
             ),
         };

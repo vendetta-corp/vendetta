@@ -127,13 +127,13 @@ pub(super) fn load_hide_exited() -> bool {
     remembered("hide_exited").unwrap_or(false)
 }
 
-/// The project file rows the owner opened or folded, by folder.
+/// The project file rows the owner opened or folded, by the file's place.
 pub(super) fn load_file_open() -> HashMap<String, bool> {
     chooser_choices()["project_file_open"]
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(folder, open)| Some((folder.clone(), open.as_bool()?)))
+        .filter_map(|(place, open)| Some((place.clone(), open.as_bool()?)))
         .collect()
 }
 

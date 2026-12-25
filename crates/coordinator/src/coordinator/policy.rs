@@ -36,6 +36,7 @@ pub const CALLS: &[(&str, For)] = &[
     // Its own agents alone (`Shared::beyond`).
     ("shared_merge", For::Every),
     ("shared_set", For::Every),
+    ("coordinator_cancel_invite", For::Owners),
     ("coordinator_invite_for", For::Owners),
     ("coordinator_local_secret", For::Owners),
     ("coordinator_provisioned", For::Owners),
