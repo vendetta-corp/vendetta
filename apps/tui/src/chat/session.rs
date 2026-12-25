@@ -255,7 +255,7 @@ pub(crate) enum Incoming {
     Frame(Value),
     /// The kit's endpoints as they stand: which serves now, the paired
     /// worker, and the fleet's workers, for what is out of reach.
-    Endpoint(Reach),
+    Endpoint(Box<Reach>),
     /// The device was paired: its token is kept, or `error` says why not.
     Paired {
         error: Option<String>,
@@ -584,7 +584,7 @@ impl Connection {
         }
         let _ = self
             .reporter
-            .report(Incoming::Endpoint(Reach(self.endpoints.clone())));
+            .report(Incoming::Endpoint(Box::new(Reach(self.endpoints.clone()))));
         target.url
     }
 
@@ -741,7 +741,7 @@ impl Connection {
         }
         let _ = self
             .reporter
-            .report(Incoming::Endpoint(Reach(endpoints.clone())));
+            .report(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     }
 
     /// While a worker serves: once due, a trial connection to the
@@ -1145,8 +1145,8 @@ mod tests {
         ] {
             say(&mut served, &frame);
             reported(&session, |incoming| {
-                matches!(incoming, Incoming::Endpoint(Reach(endpoints))
-                    if endpoints.has_workers() && endpoints.worker_unreachable(Some("w2")) == away)
+                matches!(incoming, Incoming::Endpoint(reach)
+                    if reach.0.has_workers() && reach.0.worker_unreachable(Some("w2")) == away)
             });
         }
     }
