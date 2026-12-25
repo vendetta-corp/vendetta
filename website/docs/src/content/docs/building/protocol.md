@@ -372,6 +372,15 @@ at most, the earliest created dropped past it) and the same across restarts and 
 deleting the conversation forgets it. Absent when unknown, as for a conversation of an
 earlier boot without a transcript. The app takes it as a new chat's `created_ms`.
 
+They carry `early_keys`, the process keys their conversation was listed by before its
+harness named a session, oldest first and 32 at most, so a [link](/building/app-protocol/#references)
+made then still names it: across restarts and resumes, and once it exited. A process key is
+its process's first conversation's alone. `process_key_spent: true` marks an entry whose own
+process key names another conversation, or may have been given to more than one: a link by
+that key does not name the entry. The worker keeps them in the state directory's
+`early-keys.json`, keys only, 4096 at most (exited agents' oldest dropped past it); deleting
+the conversation forgets its own. Both are absent when empty or false.
+
 `list_agents` and `list_history` entries carry `annotations: {PLUGIN: {key: value}}` while a
 supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
 when none do.

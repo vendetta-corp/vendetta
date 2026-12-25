@@ -26,6 +26,9 @@ use vendetta_protocol::State;
 
 pub(super) struct Host {
     pub(super) identity: Identity,
+    /// The first session this Claude had, over every helper of it
+    /// (`NativeRecord::first_session`).
+    pub(super) first_session: String,
     pub(super) seq: u64,
     pub(super) snapshot: Option<Snapshot>,
     pub(super) healthy: Option<Instant>,
@@ -415,6 +418,7 @@ impl Host {
             hook,
             known,
             replaced,
+            first_session: self.first_session.clone(),
         };
         let missing = match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
             (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,

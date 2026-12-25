@@ -128,9 +128,10 @@ Events (`type`):
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
   person's chats. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH`
-  names it ([References](#references)), absent while the chat has no conversation bound:
+  names it ([References](#references)), absent while the chat has no conversation bound
+  or links do not name it (its `process_key_spent`, [Protocol](protocol.md)):
   only links go by it, since a session's copies in other places share it;
-  `fleet_key`, absent then too, names this chat alone, alike on every endpoint of a
+  `fleet_key`, absent with no conversation bound too, names this chat alone, alike on every endpoint of a
   coordinator's fleet ([Workers](#workers)), and changes when its worker joins or leaves
   one; `command {looking_at}` names it by that. `created_ms` is when the chat's conversation was created, as the
   worker's listings give it ([`created_ms`](protocol.md#methods)), else when the chat was made.
@@ -1928,7 +1929,9 @@ A reference link names an agent's chat or one final reply in it:
   worker of a coordinator, and for a person it is shared with. A hash of the
   key with any of those around it names the conversation too, wherever its key
   still carries them. A topic's `fleet_key` as `HASH` opens that chat alone, never a
-  copy of its session in another place: an alert's link has it.
+  copy of its session in another place: an alert's link has it. A link made before
+  the agent had a session, by its process key, opens the conversation that agent
+  then began, and no other.
 - `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.

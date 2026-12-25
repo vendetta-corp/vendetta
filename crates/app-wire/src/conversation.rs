@@ -109,6 +109,26 @@ pub fn link_hashes(key: &str) -> impl Iterator<Item = String> {
     layers(key).map(key_hash)
 }
 
+/// Whether `key`, inside every wrapper, is a process's: a conversation's
+/// before its harness names a session.
+fn of_process(key: &str) -> bool {
+    layers(key)
+        .last()
+        .is_some_and(|own| key_parts::<4>(own, "process").is_some())
+}
+
+/// The keys links name a conversation by: its own `key`, and the `early`
+/// ones it was listed by before it had a session. Not its own while it is a
+/// process key `spent` on another conversation.
+pub fn link_keys<'k>(
+    key: &'k str,
+    early: impl IntoIterator<Item = &'k str>,
+    spent: bool,
+) -> impl Iterator<Item = &'k str> {
+    let own = !key.is_empty() && !(spent && of_process(key));
+    own.then_some(key).into_iter().chain(early)
+}
+
 /// Whether a link's `hash` names the conversation `key`.
 pub fn names(key: &str, hash: &str) -> bool {
     !key.is_empty() && link_hashes(key).any(|own| own.eq_ignore_ascii_case(hash))
@@ -226,6 +246,21 @@ mod tests {
         assert_eq!(opened(both(true, false), Some(&other)), Some("own"));
         assert_eq!(opened(both(false, true), Some(own)), Some("boxed"));
         assert_eq!(opened(Vec::<((), &str, bool)>::new(), None), None);
+    }
+
+    #[test]
+    fn a_spent_process_key_names_nothing_where_it_is_wrapped_too() {
+        let process = "vendetta:process:v1/1:b/6:claude/1:7/1:1";
+        let boxed = format!("vendetta:machine:v1/4:shop/{}:{process}", process.len());
+        let session = "vendetta:conversation:v1/6:claude/1:s";
+        let keys = |key, spent| link_keys(key, ["early"], spent).collect::<Vec<_>>();
+        for key in [process, boxed.as_str(), session] {
+            assert_eq!(keys(key, false), [key, "early"]);
+        }
+        assert_eq!(keys(process, true), ["early"]);
+        assert_eq!(keys(&boxed, true), ["early"]);
+        assert_eq!(keys(session, true), [session, "early"]);
+        assert_eq!(keys("", false), ["early"]);
     }
 
     #[test]
