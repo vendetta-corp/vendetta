@@ -20,11 +20,12 @@ use std::{
 use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::reach::{Reach, reach};
 use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
-use vendetta_protocol::secrets::Changed;
+use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
     Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
     worker_prompt,
 };
+use vendetta_protocol_rt::deadline;
 
 /// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
@@ -48,6 +49,12 @@ pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
+/// How long a worker has for its approval cards, its channel's hello included:
+/// the owner's press on another waits for them. `VENDETTA_TEST_SECRET_CARDS_MS`
+/// in a test.
+fn cards_time() -> Duration {
+    vendetta_protocol::deadline("SECRET_CARDS", Duration::from_secs(2))
+}
 
 const BOUNDS: Bounds = Bounds {
     wait_max: 600,
@@ -243,15 +250,20 @@ impl Router {
         );
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let others = self.others(caller);
+        let within = match method.as_str() {
+            SECRET_REQUESTS => cards_time(),
+            _ => LISTING_TIME * 2,
+        };
         let workers: Vec<Value> = std::thread::scope(|scope| {
             let calls: Vec<_> = others
                 .iter()
                 .map(|(id, name, link)| {
                     let (method, args) = (&method, args.clone());
                     vendetta_instance::scoped(scope, move || -> Value {
-                        let answer = link
-                            .lease_for_caller(owner_caller)
-                            .and_then(|mut lease| lease.call(method, args, LISTING_TIME));
+                        let answer = deadline::by(Instant::now() + within, || {
+                            link.lease_for_caller(owner_caller)?
+                                .call(method, args, LISTING_TIME)
+                        });
                         match answer {
                             Ok(result) => {
                                 let owners = self.registry.is_owner_worker(id);

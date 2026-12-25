@@ -20,7 +20,7 @@ use std::{
 };
 use vendetta_base::peer::while_connected;
 use vendetta_plugins::Supervision;
-use vendetta_protocol::{Event, prompt_worker, rpc::plugins as rpc_plugins};
+use vendetta_protocol::{Event, rpc::plugins as rpc_plugins};
 
 pub(super) struct DispatchContext<'a> {
     pub(super) control: &'a mut Control,
@@ -334,7 +334,7 @@ pub(super) fn try_handle(
         })(),
         // Another of the owner's workers, which `refuse_linked` let through.
         method if super::auth::cards(method) && control.is_coordinator_link() => {
-            crate::worker::fleet::secret_passed(method, params, stop)
+            crate::worker::cards::for_another(method, params, stop)
         }
         vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
             let listed = super::ensure_listed();
@@ -401,33 +401,38 @@ pub(super) fn try_handle(
             })
         })(),
         method if vendetta_secrets::methods::serves(method) => (|| -> Result<Value> {
-            use vendetta_protocol::secrets::{SECRET_DECIDE, SECRET_REQUESTS};
+            use crate::worker::cards;
+            use vendetta_protocol::secrets::{self as wire, SECRET_DECIDE, SECRET_REQUESTS};
+            use vendetta_secrets::methods;
             let who = secrets_caller(&mut *control, peer, reporter)?;
             let secrets = vendetta_people::secrets::worker();
-            // The other workers' cards, for whoever has this one's.
-            let decider = super::auth::cards(method)
-                .then(|| vendetta_secrets::methods::decider(secrets, method, &who));
-            if method == SECRET_DECIDE
-                && params["request"]
-                    .as_str()
-                    .is_some_and(|id| prompt_worker(id).is_some())
-                && let Some(decider) = decider
-            {
-                return crate::worker::fleet::secret_decide(arguments(params)?, &decider?);
+            let request = params["request"].as_str().map(str::to_owned);
+            if method == SECRET_DECIDE && request.as_deref().is_some_and(cards::elsewhere) {
+                let who = methods::decider(secrets, method, &who)?;
+                return cards::decide(arguments(params)?, &who, || control.over_ssh());
             }
-            let peer = writer.peer()?;
-            let answer = while_connected(&peer, stop, |stop| {
-                vendetta_secrets::methods::serve(secrets, method, params, who, stop)
-            })?;
-            Ok(match decider {
-                Some(Ok(decider)) if method == SECRET_REQUESTS => {
-                    serde_json::to_value(crate::worker::fleet::secret_requests(
-                        serde_json::from_value(answer)?,
-                        &decider,
-                    ))?
+            // Every other worker's cards beside this one's.
+            let decider = (method == SECRET_REQUESTS)
+                .then(|| methods::decider(secrets, method, &who).ok())
+                .flatten();
+            let own = match &decider {
+                Some(decider) if !methods::has_own(secrets, decider) => {
+                    let _: wire::RequestsArgs = arguments(params)?;
+                    json!(wire::RequestsAnswer::default())
                 }
-                _ => answer,
-            })
+                _ => while_connected(&writer.peer()?, stop, |stop| {
+                    methods::serve(secrets, method, params, who, stop)
+                })?,
+            };
+            let Some(decider) = decider else {
+                return Ok(own);
+            };
+            answer(cards::requests(
+                serde_json::from_value(own)?,
+                &decider,
+                request.as_deref(),
+                || control.over_ssh(),
+            ))
         })(),
         // Whoever the method names: checked here, from the kernel's peer.
         "service_call" => (|| -> Result<Value> {

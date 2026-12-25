@@ -731,7 +731,8 @@ fn started(
         .collect();
     let mut environment: Vec<CString> = std::env::vars_os()
         .filter(|(name, _)| {
-            !matches!(name.to_str(), Some("TMUX" | "TMUX_PANE"))
+            // Of whoever runs this test, whose terminal is none of the World's.
+            !matches!(name.to_str(), Some("TMUX" | "TMUX_PANE" | "SSH_CONNECTION"))
                 && !set.iter().any(|(set, _)| name == *set)
         })
         .map(|(name, value)| {

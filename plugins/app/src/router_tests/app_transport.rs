@@ -4402,6 +4402,97 @@ fn app_secret_cards_settle_when_the_request_ends_elsewhere() {
     assert_eq!(secret_cards(&hub).len(), 2);
 }
 
+/// A worker that misses a read, or takes a decision and says nothing, reports no
+/// change once it answers again: it is asked again after a while, not before.
+#[test]
+fn a_worker_that_missed_a_read_is_asked_again_with_nothing_reported() {
+    const WORKER: &str = "00112233aabbccdd";
+    let instance = vendetta_instance::Instance::new("secrets retry");
+    let _entered = instance.enter();
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let retry = |ms: &str| instance.set_var("VENDETTA_TEST_SECRETS_RETRY_MS", ms);
+    let reads = || harness.lock().secret_reads.len();
+    retry("600000");
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let first = reads();
+    let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().secrets_unanswered.clear();
+    router.tick().unwrap();
+    assert_eq!(reads(), first, "asked again before its time");
+    assert!(secret_cards(&hub).is_empty());
+
+    // A change is read at once, whatever waits; it still does not answer.
+    harness.lock().secret_requests.clear();
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    retry("0");
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(reads(), first + 1);
+    // Its time is up: read again with nothing reported, and its card shows.
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().secrets_unanswered.clear();
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 1);
+    let whole = reads();
+    router.tick().unwrap();
+    assert_eq!(reads(), whole, "every worker answered");
+
+    // It may have decided, and answers no read just after.
+    harness.lock().refuse_secret_decide =
+        Some("worker_uncertain: the link ended; it may have been decided".into());
+    assert!(app_press(&hub, &topic, "Once"));
+    router.tick().unwrap();
+    assert!(secret_cards(&hub)[0].get("buttons").is_none());
+    let open = std::mem::take(&mut harness.lock().secret_requests);
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 1);
+    // Open there still, its request has a card again.
+    harness.lock().secret_requests = open;
+    harness.lock().secrets_unanswered.clear();
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 2);
+    assert!(cards[1].get("buttons").is_some(), "{}", cards[1]);
+}
+
+/// What cannot be sealed to the agent's worker stays here: its card waits, and
+/// the owner is told why.
+#[test]
+fn an_answer_that_cannot_be_sealed_leaves_its_card_and_says_why() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let id = vendetta_protocol::worker_prompt("00112233aabbccdd", "r-0011223344556677");
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().refuse_secret_decide =
+        Some("secrets_unsealed: its worker has no key to seal what you type to".into());
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert!(app_press(&hub, &topic, "Once"));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+    assert!(cards[0]["secret"]["decision"].is_null(), "{}", cards[0]);
+    let told: Vec<Value> = std::mem::take(&mut hub.lock().direct)
+        .into_iter()
+        .map(|direct| direct.payload)
+        .collect();
+    let why = "Nothing was sent: its worker has no key to seal what you type to.";
+    assert!(told.iter().any(|toast| toast["text"] == why), "{told:?}");
+}
+
 #[test]
 fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     const WORKER: &str = "00112233aabbccdd";
@@ -4435,9 +4526,17 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     let cards = reread(&mut router);
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
     assert_eq!(cards[1]["secret"]["decision"], json!({"state": "closed"}));
-    // A press decides nothing, and leaves the card as it is.
+    // A press decides nothing, and leaves the card as it is. It asks for that one
+    // request, so a card of this worker's own waits for no other's.
+    harness.lock().secret_reads.clear();
     assert!(app_press(&hub, &topic, "Once"));
     let cards = reread(&mut router);
+    assert!(
+        harness
+            .lock()
+            .secret_reads
+            .contains(&json!({"request": id}))
+    );
     assert!(harness.lock().secret_decisions.is_empty());
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
 
