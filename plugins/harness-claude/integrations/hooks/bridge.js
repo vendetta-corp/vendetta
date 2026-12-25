@@ -516,6 +516,10 @@ export class NativeBridge {
     this.epoch = 0;
     this.activity = 0;
     this.activePrompts = 0;
+    /** Held prompts being taken from the session's, to go to Claude. */
+    this.taking = null;
+    /** Held prompts sent to Claude and not in yet: it may raise no hook of the Mod's for them. */
+    this.sending = new Set();
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
@@ -642,6 +646,8 @@ export class NativeBridge {
   invalidate() {
     this.epoch++;
     this.currentTurn = null;
+    this.taking = null;
+    this.sending = new Set();
     this.cancellation?.timer?.cancel();
     this.cancellation = null;
     this.interruption?.ended(false);
@@ -691,7 +697,14 @@ export class NativeBridge {
   // so ordinary running tools allow it; questions and permission checks do not.
   canSubmit() {
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
-    return !this.suspended && !this.pending && !this.dialog && this.activePrompts === 0 && !blocking && !this.asking() && (this.state === 'idle' || this.state === 'running');
+    return !this.suspended && !this.pending && !this.dialog && !blocking && !this.asking() && (this.state === 'idle' || this.state === 'running');
+  }
+  // A prompt is on its way into Claude: another's, or held ones.
+  enters() { return this.activePrompts > 0 || this.sending.size > 0; }
+  // What is sent now is held: a turn runs, or another prompt (a background
+  // task's end, one typed) is entering Claude and may start one.
+  holds() {
+    return this.enters() || (this.currentTurn !== null && this.state === 'running');
   }
   // A permission dialog, the main loop's or a subagent's, holds the session
   // until the owner answers it, there or from Vendetta. Claude tells only when one
@@ -972,8 +985,10 @@ export class NativeBridge {
     if (this.dialog) return 'input';
     // The main loop's own state: the worker reads a turn that ended while
     // background work it waits on runs as working (`background`). One of them
-    // waking it later starts an ordinary new turn.
-    return this.state;
+    // waking it later starts an ordinary new turn. A prompt still entering as
+    // the turn before it ends may start one: not idle. The Mod's own (`pending`)
+    // takes nothing until it settles.
+    return this.state === 'idle' && this.enters() && !this.pending ? 'running' : this.state;
   }
   loopEnded(agentId) {
     if (agentId !== undefined) this.agentApproved.delete(agentId);
@@ -1325,15 +1340,22 @@ export class NativeBridge {
     const local = named && localCommand(named.name, named.args);
     if (local === 'refuse') return this.settle(api, command, 'rejected', socket, undefined, refusal(named.name));
     if (local === 'answer') return this.answerLocally(api, command, socket, named.name);
+    // Held prompts on their way to Claude go first; every guard again after them.
+    if (this.taking) {
+      this.pending = command;
+      await this.taking;
+      if (this.pending === command) this.pending = null;
+      return this.dispatch(api, command, socket);
+    }
     if (this.command || this.flushing) return this.hold(api, command, socket);
     // A panel or dialog someone opened in Claude's terminal holds its keys,
     // and Claude would keep the prompt queued behind it: told as a dialog,
     // the prompt refused, so the worker can close a panel or the owner answer.
-    if (this.currentTurn === null) {
+    if (this.currentTurn === null && !this.holds()) {
       this.pending = command;
       const covered = await this.covered(api);
       if (this.pending === command) this.pending = null;
-      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit()) return this.settle(api, command, 'rejected', socket);
+      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle')) return this.settle(api, command, 'rejected', socket);
       if (covered) {
         this.openDialog(api, `covered:${command.id}`, { options: [] });
         return this.settle(api, command, 'terminal', socket);
@@ -1348,7 +1370,7 @@ export class NativeBridge {
       this.named !== this.session && this.renamed !== this.session ? command.naming.from : null;
     // Prompts sent while a fresh session is named wait with its first.
     if (this.naming) return this.hold(api, command, socket, false);
-    if (this.currentTurn !== null && this.state === 'running')
+    if (this.holds())
       return from ? this.holdNamed(api, command, socket, from) : this.hold(api, command, socket);
     if (!unnamed && this.named !== this.session && (from || this.firstNamed !== this.session)) {
       this.pending = command;
@@ -1357,7 +1379,7 @@ export class NativeBridge {
       if (this.pending === command) this.pending = null;
       // The guards above, again after the wait.
       if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle')) return this.settle(api, command, 'rejected', socket);
-      if (this.currentTurn !== null && this.state === 'running')
+      if (this.holds())
         return from ? this.holdNamed(api, command, socket, from) : this.hold(api, command, socket);
       if (turns === 0 || (from && Number.isSafeInteger(turns))) return this.nameFirst(api, command, socket, from ?? command.text, turns);
     }
@@ -1370,7 +1392,7 @@ export class NativeBridge {
       await this.remind(api);
       if (this.pending === command) this.pending = null;
       if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle')) return this.settle(api, command, 'rejected', socket);
-      if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
+      if (this.holds()) return this.hold(api, command, socket);
     }
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.
@@ -1525,9 +1547,11 @@ export class NativeBridge {
       // Claude leaves /reload-plugins out of the list mods read, yet runs it:
       // Vendetta reloads the plugin of what the admin shares.
       const known = name === 'reload-plugins' || (await api.command.list()).some(entry => entry.name === name);
+      if (this.taking) await this.taking;
       if (known && this.pending === command && command.session_id === this.session && !this.suspended) {
-        if (this.command || (this.currentTurn !== null && this.state === 'running')) {
+        if (this.command || this.flushing || this.holds()) {
           this.pending = null;
+          if (command.require_idle) return this.settle(api, command, 'rejected', socket);
           await this.hold(api, command, socket);
           return;
         }
@@ -1723,8 +1747,11 @@ export class NativeBridge {
     this.pending = command;
     let status = 'rejected';
     try {
-      const { value = [], version } = await api.held.get();
-      if (value.length < MAX_HELD) {
+      // Again when others were taken meanwhile: a write not set changed nothing.
+      // Never once a new conversation took over, whose store this would be.
+      for (let attempt = 0; attempt < 4 && status === 'rejected' && this.pending === command; attempt++) {
+        const { value = [], version } = await api.held.get();
+        if (value.length >= MAX_HELD || this.pending !== command) break;
         status = 'uncertain';
         status = (await api.held.set([...value, { id: command.id, text: command.text }], version)).isSet ? 'accepted' : 'rejected';
       }
@@ -1791,14 +1818,18 @@ export class NativeBridge {
   // stays held until their turn ends; then it runs, and what is behind it stays
   // held until it is over (startCommand).
   async flushHeld(api) {
-    if (this.command || this.flushing || this.currentTurn !== null) return;
+    // A prompt entering flushes them once it is in or refused (register.js, flushPrompts).
+    if (this.command || this.flushing || this.currentTurn !== null || this.enters()) return;
     let behind = false;
     const first = (prompt, i, all) => {
       const at = all.findIndex(({ text }) => slashCommand(text));
       behind = at > 0;
       return at < 0 || (at === 0 ? i === 0 : i < at);
     };
-    const prompts = await this.takeHeld(api, first).catch(() => []);
+    const taking = this.takeHeld(api, first).catch(() => []);
+    this.taking = taking;
+    const prompts = await taking;
+    if (this.taking === taking) this.taking = null;
     if (!prompts.length) return;
     const slash = slashCommand(prompts[0].text);
     if (!slash) return this.flushPrompts(api, prompts, behind);
@@ -1816,17 +1847,24 @@ export class NativeBridge {
     const flushing = behind ? { read: false } : null;
     this.flushing = flushing;
     this.approved.leftOver();
+    const sending = this.sending;
+    sending.add(prompts);
     void api.prompt.submit({ text: prompts.map(({ text }) => text).join('\n\n'), asUser: true }).then(
       result => typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null, () => null)
       .then(async state => {
+        sending.delete(prompts);
+        // What came meanwhile: its turn takes it, or it goes now that none comes.
+        if (!flushing) await this.flushHeld(api);
         if (flushing && this.flushing === flushing) {
           flushing.read = state === 'read';
           // Their turn started before this was told, or is still to.
           if (!flushing.read || (this.currentTurn !== null && this.currentTurn !== this.turnOver)) this.flushing = null;
           if (!flushing.read) await this.flushHeld(api);
         }
+        void this.publish(api);
         if (state) await this.delivered(api, prompts.map(({ id }) => id), state);
       }).catch(() => {});
+    void this.publish(api);
   }
   // A fresh session's first prompt is held, which accepts it, while the session
   // is named from it: idle, Claude runs the rename at once and then the prompt.
@@ -1846,7 +1884,9 @@ export class NativeBridge {
         if (title && epoch === this.epoch && this.renamed !== this.session && await api.session.turns() === turns)
           await api.command.run({ command: 'rename', args: title });
       } catch { /* Integration failures never break native input. */ }
-      // A turn typed meanwhile takes the held prompts, as it does any.
+      // A turn typed meanwhile takes the held prompts, as it does any; a prompt
+      // entering sends them, now that the name is given.
+      this.naming = false;
       if (this.currentTurn === null) await this.flushHeld(api);
     } finally { this.naming = false; }
   }

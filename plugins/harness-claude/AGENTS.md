@@ -67,6 +67,9 @@ The owner's rules: change them only when asked; add new ones here.
 
 - After Escape in its terminal Claude drops the Mod's prompts until someone types there:
   refuse with that reason; never work around it.
+- A prompt sent while another enters Claude (a background task's end, one typed) is held as a
+  mid-turn one is, never refused: it joins the turn that one starts, or goes once it is refused.
+  Claude reads running meanwhile, so what needs it idle is refused, never held.
 - Mid-turn prompts are held in `$.state`, join the next root tool result exactly once, else
   fall to Claude's queue at turn end or reload. A known slash command is held with them, never
   joins a tool result, and runs through Claude's command API at turn end or reload, in order,

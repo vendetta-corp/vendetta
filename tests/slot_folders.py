@@ -15,11 +15,13 @@ config fails; one that leaves it alone passes. All of it again on the paths for 
 
 Every kind of slot is held while its command runs and free after it. What a check or a build left is
 ended first; what it started to stay, a daemon others share and what a script left stay, and keep
-nothing. A command gets a signal once, however sent, and holds its slot while it cleans up.
+nothing. A killed build's fixtures that ignore SIGTERM are ended and its slot is free, in a systemd scope
+and for a caller that reads no more too. A command gets a signal once, however sent, and holds its slot while it cleans up.
 
 Run: python3 tests/slot_folders.py
 """
 
+import contextlib
 import faulthandler
 import fcntl
 import json
@@ -325,6 +327,80 @@ def cut_off(directory, how, flags):
         assert not any(procs.alive(int(pid)) for pid in pids.values()), case
 
 
+# A build whose test runner is killed: three fixtures that ignore being told to end, each in a session of
+# its own, are left. Says their PIDs and its control group.
+FIXTURE = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(300)"  # sleep-ok: tests/slot ends it
+RUNNER = rf'''
+import os, signal, subprocess, sys
+left = [subprocess.Popen(["strict-agent", "-c", {FIXTURE!r}], executable=os.environ["PYTHON"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) for _ in range(3)]
+for process in left:
+    process.stdout.readline()
+group = open("/proc/self/cgroup").read().strip().split("\n")[-1] if sys.platform == "linux" else ""
+print(*(process.pid for process in left), group, flush=True)
+while True:
+    signal.pause()
+'''
+
+
+def scopes():
+    """Whether tests/slot runs a command in a systemd scope here."""
+    return not EXTRA and bool(shutil.which('systemd-run')) and subprocess.run(
+        ['systemctl', '--user', 'show-environment'], capture_output=True, check=False).returncode == 0
+
+
+def abandoned(directory, how):
+    """A killed build's slot is free and its fixtures ended, another run's not: run bare, in a `scope`, or
+    for a caller that is `deaf`, whose pipe is full and never read again."""
+    folder, locks = directory / f'abandoned-{how}', directory / f'locks-abandoned-{how}'
+    folder.mkdir()
+    (folder / 'runner.py').write_text(RUNNER)
+    (folder / 'cargo').write_text(f'#!/bin/sh\nexec {shlex.join([PYTHON, str(folder / "runner.py")])}\n')
+    (folder / 'cargo').chmod(0o755)
+    env = slot_env(locks, RUSTC_WRAPPER='true', VENDETTA_TEST_GRACE_MS='500')
+    env['PATH'] = f'{folder}:{env["PATH"]}'
+    if how == 'scope':
+        env['VENDETTA_SLICE'] = '1'
+        env.pop('VENDETTA_IN_SLICE', None)
+    heard, says = os.pipe()
+    pids = []
+    with (open(heard) as err,
+          Started([PYTHON, '-c', FIXTURE], env={**env, 'VENDETTA_TEST_RUN': 'another-run'},
+                  stdout=subprocess.PIPE) as other,
+          Started([str(ROOT / 'tests/slot'), 'cargo', 'nextest', 'run'], cwd=directory, env=env,
+                  stdout=subprocess.PIPE, stderr=says, text=True, start_new_session=True) as process):
+        try:
+            other.stdout.readline()
+            *pids, group = process.stdout.readline().rstrip('\n').split(' ', 3)
+            pids = [int(pid) for pid in pids]
+            assert how != 'scope' or re.search(r'/vendetta_tests\.slice/[^/]+\.scope$', group), group
+            assert held(locks) == {'slot1'}, how
+            if how == 'deaf':
+                os.set_blocking(says, False)
+                with contextlib.suppress(BlockingIOError):
+                    while True:
+                        os.write(says, b'.')
+                os.set_blocking(says, True)
+            os.killpg(process.pid, signal.SIGKILL)
+            assert process.wait(timeout=PATIENCE) == -signal.SIGKILL
+            limit = time.monotonic() + PATIENCE / 2
+            while held(locks):
+                assert time.monotonic() < limit, f'{how}: a killed build still holds its slot'
+                time.sleep(0.05)
+            assert not any(map(procs.alive, pids)), (how, 'its fixtures still run')
+            assert other.poll() is None, f'{how}: ended the fixture of another run'
+            os.close(says)
+            says = None
+            said = err.read()
+            assert all(f'{pid} ' in said for pid in pids), (how, said[-1000:])
+        finally:
+            if says is not None:
+                os.close(says)
+            for pid in filter(procs.alive, pids):
+                os.kill(pid, signal.SIGKILL)
+            other.kill()
+
+
 def stuck(directory):
     """A check that does not end when tests/run.py is told to is killed, and tests/run.py ends. It says
     so, and what the check said, though it keeps that until a check ends when several run at once."""
@@ -418,7 +494,12 @@ def ports(directory):
             socket.create_server(('127.0.0.1', int(port))).close()
         except OSError:
             taken.append((kind, *seen(pid)))
-    said = errors.read_text()
+    # What it ended is named once the slot is free.
+    named = [f'{pid} ' for kind, pid, _ in map(str.split, done.stdout.splitlines()) if kind != 'killed']
+    limit, said = time.monotonic() + PATIENCE / 2, errors.read_text()
+    while not all(pid in said for pid in named) and time.monotonic() < limit:
+        time.sleep(0.05)
+        said = errors.read_text()
     assert done.returncode == 0 and len(done.stdout.splitlines()) == len(kinds), (done, said)
     assert not taken, f'the slot is free, the port not yet: {taken}, {said}'
     for kind, pid, _ in map(str.split, done.stdout.splitlines()):
@@ -584,6 +665,7 @@ def checks():
         temp = Path(directory)
         with ThreadPoolExecutor() as pool:
             cases = [pool.submit(leaves, temp, 'build'), pool.submit(ports, temp)]
+            cases += [pool.submit(abandoned, temp, how) for how in ('bare', 'deaf', *['scope'] * scopes())]
             if not EXTRA:
                 cases += [pool.submit(leaves, temp, kind) for kind in KINDS if kind != 'build']
                 cases += [pool.submit(cut_off, temp, how, ['--integration'])
@@ -596,6 +678,7 @@ def checks():
                 cases += [pool.submit(nested, temp), pool.submit(stuck, temp), pool.submit(waits, temp)]
         for case in cases:
             case.result()
+        print(f'{"PASS" if scopes() else "SKIP (no systemd user manager)"} a killed build in its systemd scope keeps no slot')
         print('PASS a slot is held until its command and what a check left ended, also when cut off, and free after')
         desktop.close()
 

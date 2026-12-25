@@ -537,6 +537,19 @@ mod tests {
             )
             .unwrap_err();
         assert!(format!("{tool:#}").starts_with("owner_only"), "{tool:#}");
+        let choice = router
+            .handle(
+                "provisioned-vm",
+                false,
+                "fleet_call",
+                json!({"key": key, "method": "set_agent_choice",
+                    "params": {"conversation_key": inner, "model": "opus"}}),
+            )
+            .unwrap_err();
+        assert!(
+            format!("{choice:#}").starts_with("owner_only:"),
+            "{choice:#}"
+        );
         // Non-owner worker still fails at lookup rather than policy for AnyWorker methods.
         let unlinked = router
             .handle(
