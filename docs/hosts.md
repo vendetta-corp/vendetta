@@ -172,8 +172,9 @@ all their names and addresses, and they can open its ports.
 ]
 ```
 
-`COORDINATOR` is its Tailscale address, and the port the one in your `[coordinator] url`. Then add an
-OpenID Connect credential under **Trust credentials**: issuer GitHub, the scope `auth_keys` (write),
+`COORDINATOR` is its Tailscale Service, such as `svc:vendetta-coordinator`, or both its Tailscale
+addresses, IPv4 and IPv6, each an entry of its own; the port is the one in your `[coordinator] url`.
+Then add an OpenID Connect credential under **Trust credentials**: issuer GitHub, the scope `auth_keys` (write),
 the tag `tag:vendetta-run`, and as its subject the one branch that may use it,
 `repo:OWNER/NAME:ref:refs/heads/main`. For a repository made, renamed or moved after 15 July 2026 it
 has the IDs: `repo:OWNER@OWNER_ID/NAME@REPO_ID:ref:refs/heads/main`. Save its client ID and audience,
