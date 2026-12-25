@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-local-secrets"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Vendetta's own sealed secrets: items in private encrypted files per vault, as local://VAULT/ITEM"
 license = "AGPL-3.0-only"

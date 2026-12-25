@@ -203,6 +203,49 @@ fn a_file_named_by_its_folder_alone_is_never_taken_for_anothers() {
     );
 }
 
+/// What the owner lets this worker's agents do in their place holds once the
+/// worker has a coordinator, of its own files; the rest stays the owner's.
+#[test]
+fn an_agent_let_trust_a_project_does_so_beside_a_coordinator() {
+    timers(&[("PROJECT_READ", "250")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "[owner]\nagents_may = [\"trust_project\"]\n");
+    let shop = a.0.dir.join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::write(
+        shop.join("vendetta.toml"),
+        "[agents.helper]\nprovider = \"fixture\"\n",
+    )
+    .unwrap();
+    let forge = Forge::new();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "vendetta.toml"],
+        &["commit", "-q", "-m", "shop"],
+    ] {
+        forge.git(&shop, args);
+    }
+    let agent = a.0.start_agent(&shop, "agent");
+    a.join(&coordinator, "a");
+    a.owner(
+        "owner_agents_confirm",
+        json!({"agents_may": ["trust_project"]}),
+    );
+    let file = wait(
+        || format!("a lists its file: {:?}", files(&a)),
+        || files(&a).pop().filter(|file| file["worker"] == "a"),
+    );
+    let trust = json!({"folder": shop, "trusted": true, "hash": file["hash"]});
+    a.0.as_agent(&agent, "trust_project", trust).unwrap();
+    wait(
+        || format!("a runs its file: {:?}", files(&a)),
+        || (files(&a)[0]["trusted"] == true).then_some(()),
+    );
+    let start = json!({"folder": shop, "id": "helper"});
+    let refused = a.0.as_agent(&agent, "start_declared", start).unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+}
+
 /// The dashboard waits 30 s for its overview, and a worker that hangs may
 /// take a listing's whole time: its board and its files are asked at once.
 #[test]

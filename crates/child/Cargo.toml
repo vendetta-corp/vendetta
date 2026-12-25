@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-child"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Programs run within bounds, ended with everything they started, for Vendetta"
 license = "AGPL-3.0-only"
