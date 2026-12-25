@@ -3687,7 +3687,8 @@ final class AppModelTests: XCTestCase {
         let invalid = try XCTUnwrap(model.projectFiles.files(in: "xdealer").first)
         XCTAssertTrue(invalid.canUntrust)
         XCTAssertFalse(invalid.canTrust)
-        await model.startDeclared(folder: shop.folder, id: "images")
+        await model.startDeclared(
+            WireDeclared(folder: shop.folder, worker: nil, id: "images", paused: false, idle_stopped: false, failed: "crash_loop"))
         let after = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
         XCTAssertEqual(after.pending.map(\.id), ["weekly-digest"])
         XCTAssertEqual(after.agents.map(\.state), [.running, .paused, .starting, .starting])
