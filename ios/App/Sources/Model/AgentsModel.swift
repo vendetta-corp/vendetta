@@ -99,7 +99,11 @@ extension AppModel {
         await decide(file.folder + "#" + item.kind + ":" + item.id, "approve_project_item", file.approve(item), done: "Approved \(item.id)")
     }
 
-    /// Starts a paused or failed declared agent.
+    /// Starts a paused or failed declared agent, by its file or by what its chat says declares it.
+    func startDeclared(_ agent: ProjectFile.Agent, in file: ProjectFile) async {
+        await decide(file.folder + "#" + agent.id, "start_declared", file.start(agent), done: "Starting \(agent.id)")
+    }
+
     func startDeclared(folder: String, id: String) async {
         await decide(folder + "#" + id, "start_declared", ProjectFile.start(folder: folder, id: id), done: "Starting \(id)")
     }

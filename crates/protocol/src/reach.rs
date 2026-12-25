@@ -140,6 +140,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "live",
             "notifications",
             "overview",
+            "project_files",
             "resources_snapshot",
             "secret_requests",
         ],
@@ -211,6 +212,8 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         At,
         &[
+            "adopt_declared",
+            "approve_project_item",
             "host_create",
             "host_destroy",
             "host_list",
@@ -232,23 +235,20 @@ const TABLE: &[(Reach, &[&str])] = &[
             "sandbox_stop",
             "sandbox_update",
             "sandboxes_update_all",
+            "start_declared",
+            "trust_project",
         ],
     ),
     (
         Gap(FLEET_GAPS),
         &[
             "add_person_note",
-            "adopt_declared",
             "agent_instructions",
-            "approve_project_item",
             "chat_people",
             "delete_selection",
             "person_notes",
             "plan_selection",
-            "project_files",
             "schedule_history",
-            "start_declared",
-            "trust_project",
         ],
     ),
     (

@@ -162,6 +162,7 @@ impl Session {
             Event::Agents,
             Event::History,
             Event::Sandboxes,
+            Event::ProjectFiles,
             Event::Notes,
             Event::Prompts,
             Event::Secrets {

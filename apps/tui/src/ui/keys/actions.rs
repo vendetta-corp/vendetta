@@ -213,11 +213,13 @@ impl App {
             };
             return true;
         }
-        let (folder, id) = (file.folder.clone(), agent.id.clone());
+        let (folder, worker) = (file.folder.clone(), file.worker.clone());
+        let id = agent.id.clone();
         match crate::server::shared(socket)
             .map_err(|error| format!("{error:#}"))
-            .and_then(|server| crate::project_file_ui::start(&server, &folder, &id))
-        {
+            .and_then(|server| {
+                crate::project_file_ui::start(&server, &folder, worker.as_deref(), &id)
+            }) {
             Ok(notice) => self.notice = notice,
             Err(error) => self.error = error,
         }

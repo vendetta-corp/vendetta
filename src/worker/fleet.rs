@@ -24,6 +24,7 @@ use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
     SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
+use vendetta_protocol::project_file::{FileStatus, Listing};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
@@ -93,7 +94,8 @@ fn may_ask(control: &Control, name: &str, asker: Asker) -> Result<()> {
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     if reach(name) == Some(Reach::At) {
-        return at_worker(control, name, args);
+        let found = file_worker(name, args)?;
+        return at_worker(control, name, found.as_ref().unwrap_or(args));
     }
     let Some(link) = link() else {
         // Joined but unlinked: the other workers still show where a project
@@ -147,6 +149,13 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
         "list_sandboxes" => sandboxes(control, &link, args).map(Some),
         "overview" => overview(control, &link, args).map(Some),
+        "project_files" => {
+            let mut listing = control.call_inner(name, args.clone())?;
+            let added = files_elsewhere(&link).into_iter();
+            let added = added.map(serde_json::to_value).collect::<Result<_, _>>()?;
+            extend(&mut listing, "files", added);
+            Ok(Some(listing))
+        }
         "list_projects" => projects(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
@@ -213,6 +222,20 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if let Some(params) = params.as_object_mut() {
         params.remove("at");
     }
+    if name == "adopt_declared" {
+        let named = text(args, "agent");
+        let handle = control.fleet_target(named).map(|target| target.key);
+        let there = worker_identity(handle.as_deref().unwrap_or(named))
+            .filter(|(worker, _)| {
+                enrolled()
+                    .iter()
+                    .any(|(id, name)| id == worker && name == at)
+            })
+            .with_context(|| {
+                format!("worker_unsupported: {at} runs this file, and binds only an agent it runs")
+            })?;
+        params["agent"] = json!(there.1);
+    }
     ask(
         &link,
         "fleet_host",
@@ -220,6 +243,85 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
         AT_TIME,
     )
     .map(Some)
+}
+
+/// `args` of a project file's call that names no worker, with the other worker
+/// that lists a file of its folder when this one does not; else `None`.
+fn file_worker(name: &str, args: &Value) -> Result<Option<Value>> {
+    let folder = text(args, "folder");
+    if !matches!(
+        name,
+        "adopt_declared" | "approve_project_item" | "start_declared" | "trust_project"
+    ) || folder.is_empty()
+        || !text(args, "at").is_empty()
+    {
+        return Ok(None);
+    }
+    let own = vendetta_projects::projects::file::listing().files;
+    let Some(link) = link().filter(|_| own.iter().all(|file| file.folder != folder)) else {
+        return Ok(None);
+    };
+    let mut found = files_elsewhere(&link);
+    found.retain(|file| file.folder == folder);
+    ensure!(
+        found.len() < 2,
+        "ambiguous: several workers run a vendetta.toml in {folder}; name one as at"
+    );
+    Ok(found.pop().map(|file| {
+        let mut args = args.clone();
+        args["at"] = json!(file.worker);
+        args
+    }))
+}
+
+/// The project files the other workers run, each with its worker and its
+/// agents' keys and places as this worker names them. One worker runs a
+/// project's, so none is this worker's too.
+fn files_elsewhere(link: &Arc<Link>) -> Vec<FileStatus> {
+    let me = vendetta_base::enrollment::worker_id();
+    let names: Vec<String> = enrolled().into_iter().map(|(_, name)| name).collect();
+    let own_name = vendetta_projects::projects::registry::me();
+    let mut files = Vec::new();
+    for (_, worker, result) in fleet(link, "project_files", &json!({})) {
+        let Ok(listed) = serde_json::from_value::<Listing>(result) else {
+            continue;
+        };
+        for mut file in listed.files {
+            for agent in &mut file.agents {
+                if let Some(key) = &mut agent.conversation_key
+                    && let Some((id, own)) = worker_identity(key)
+                    && Some(id) == me.as_deref()
+                {
+                    *key = own.to_owned();
+                }
+                if let Some(place) = &mut agent.place {
+                    *place = placed(place, &worker, &own_name, &names);
+                }
+            }
+            file.worker = Some(worker.clone());
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// `place` as `by` names it, as the worker `me` does: `by`'s own host and
+/// sandboxes are on `by`, another worker's as they are, and `me`'s its own.
+fn placed(place: &str, by: &str, me: &str, workers: &[String]) -> String {
+    use vendetta_protocol::rpc::projects::HOST;
+    let (first, inside) = match place.split_once('/') {
+        Some((first, inside)) => (first, Some(inside)),
+        None => (place, None),
+    };
+    if place == HOST {
+        by.to_owned()
+    } else if first == me {
+        inside.unwrap_or(HOST).to_owned()
+    } else if workers.iter().any(|worker| worker == first) {
+        place.to_owned()
+    } else {
+        format!("{by}/{place}")
+    }
 }
 
 /// The worker that gave the id of the prompt `args` name, when not this one.
@@ -569,6 +671,7 @@ const KEPT: &[(&str, &[Event])] = &[
     ),
     ("list_sandboxes", &[Event::Sandboxes, Event::Agents]),
     ("list_projects", &[Event::Projects]),
+    ("project_files", &[Event::ProjectFiles]),
 ];
 /// How long a kept answer serves at most: past an event lost on the way.
 const KEPT_FOR: Duration = Duration::from_secs(10);
@@ -1254,6 +1357,13 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
             extend(&mut board, section, added);
         }
     }
+    let files = vendetta_projects::projects::file::waiting(files_elsewhere(link));
+    let files = files.into_iter().map(serde_json::to_value);
+    extend(
+        &mut board,
+        "project_files",
+        files.collect::<Result<_, _>>()?,
+    );
     sort_overview(&mut board);
     Ok(board)
 }
@@ -1894,6 +2004,7 @@ pub fn changed(hooks: &Hooks) {
         Event::History,
         Event::Sandboxes,
         Event::Projects,
+        Event::ProjectFiles,
         Event::Notes,
         Event::Prompts,
         Event::Secrets {
@@ -1937,6 +2048,17 @@ mod tests {
         // A link's change forgets everything; calls by handle are never kept.
         forget_kept(None);
         assert!(kept("read_agent", &args).is_none());
+    }
+    #[test]
+    fn a_declared_agents_place_is_named_as_this_worker_names_it() {
+        let workers = ["b".to_owned(), "c".to_owned()];
+        let at = |place| placed(place, "b", "a", &workers);
+        assert_eq!(at("host"), "b");
+        assert_eq!(at("shop"), "b/shop");
+        assert_eq!(at("a"), "host");
+        assert_eq!(at("a/shop"), "shop");
+        assert_eq!(at("c"), "c");
+        assert_eq!(at("c/shop"), "c/shop");
     }
     use vendetta_protocol::rpc::coordinator::WorkerPlace;
 

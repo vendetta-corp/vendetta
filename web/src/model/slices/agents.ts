@@ -46,15 +46,15 @@ export class AgentsSlice {
   }
 
   trustProject(this: AppStore, file: ProjectFile, trusted: boolean): Promise<RequestOutcome> {
-    return fileAction(this, file.folder, "trust_project", { folder: file.folder, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}'s vendetta.toml` : `No longer trusting ${file.project}'s vendetta.toml`);
+    return fileAction(this, file.folder, "trust_project", { folder: file.folder, at: file.worker, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}'s vendetta.toml` : `No longer trusting ${file.project}'s vendetta.toml`);
   }
 
   approveProjectItem(this: AppStore, file: ProjectFile, kind: string, id: string): Promise<RequestOutcome> {
-    return fileAction(this, `${file.folder} ${kind}:${id}`, "approve_project_item", { folder: file.folder, kind, id, hash: file.hash }, `Approved ${id}`);
+    return fileAction(this, `${file.folder} ${kind}:${id}`, "approve_project_item", { folder: file.folder, at: file.worker, kind, id, hash: file.hash }, `Approved ${id}`);
   }
 
-  startDeclared(this: AppStore, folder: string, id: string, name = id): Promise<RequestOutcome> {
-    return fileAction(this, `${folder} agent:${id}`, "start_declared", { folder, id }, `Starting ${name}`);
+  startDeclared(this: AppStore, folder: string, id: string, name = id, at?: string): Promise<RequestOutcome> {
+    return fileAction(this, `${folder} agent:${id}`, "start_declared", { folder, at, id }, `Starting ${name}`);
   }
 
   // MARK: Agents

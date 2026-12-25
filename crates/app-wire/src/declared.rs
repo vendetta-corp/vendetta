@@ -27,6 +27,10 @@ pub struct Declared {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectFile {
     pub folder: String,
+    /// The other worker that runs it, whose folder that is: `trust_project`,
+    /// `approve_project_item`, and `start_declared` take it back as `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     pub project: String,
     /// The file's content hash, which `trust_project` and
     /// `approve_project_item` take back as what the owner was shown.

@@ -352,7 +352,8 @@ One worker runs a project file's agents: the Master's worker when it has a check
 else the first by name among those that do. It starts them on whichever worker their
 `on` picks, and keeps them there. Which agent is which conversation is kept with the
 project, so when another worker comes to run the file (the Master moved, say), it takes
-over the running agents instead of starting them again.
+over the running agents instead of starting them again. Every worker's apps and chooser list
+the file, and trusting it, approving what it adds, and starting its agents work from any of them.
 
 Trust is the coordinator's too: trusting a project file on one worker trusts it on all.
 While the coordinator is down, a renamed project or new trust is refused

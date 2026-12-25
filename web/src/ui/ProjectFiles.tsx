@@ -162,6 +162,7 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
         <RuledRow label="Folder" mono>
           {file.folder}
         </RuledRow>
+        {file.worker && <RuledRow label="Worker">{file.worker}</RuledRow>}
         <RuledRow label="State">
           <span className={cx(file.error && "is-alarm")}>{fileStateLine(file)}</span>
         </RuledRow>
@@ -292,7 +293,7 @@ export function DeclaredRow({ file, agent, depth, team, folded = false, foldable
         </Button>
       )}
       {!approve && canStart(agent) && (
-        <Button size="sm" icon={<Play size={14} />} busy={busy} onClick={() => void store.startDeclared(file.folder, agent.id, name)}>
+        <Button size="sm" icon={<Play size={14} />} busy={busy} onClick={() => void store.startDeclared(file.folder, agent.id, name, file.worker)}>
           Start
         </Button>
       )}

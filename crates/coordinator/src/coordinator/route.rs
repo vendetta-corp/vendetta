@@ -35,6 +35,7 @@ pub(crate) const LISTINGS: &[&str] = &[
     "live",
     "notifications",
     "agent_notes",
+    "project_files",
     "secret_requests",
 ];
 
@@ -248,7 +249,9 @@ impl Router {
                             .and_then(|mut lease| lease.call(method, args, LISTING_TIME));
                         match answer {
                             Ok(mut result) => {
+                                let placed = placed_elsewhere(method, &result);
                                 WRAPPING.wrap_answer(id, method, &mut result);
+                                name_placed(placed, &mut result);
                                 json!({"id": id, "name": name, "result": result})
                             }
                             // Linked but not answering: named, so the caller
@@ -436,6 +439,44 @@ impl Router {
     }
 }
 
+/// Where a listing of project files names its declared agents, each a pointer
+/// into it.
+fn declared(listing: &Value) -> Vec<String> {
+    let files = listing["files"].as_array().map_or(0, Vec::len);
+    (0..files)
+        .flat_map(|file| {
+            let agents = listing["files"][file]["agents"].as_array();
+            let agents = agents.map_or(0, Vec::len);
+            (0..agents).map(move |agent| format!("/files/{file}/agents/{agent}/conversation_key"))
+        })
+        .collect()
+}
+
+/// The declared agents a worker placed on another, by where its listing names
+/// each: the one listing whose keys are not all its own, which wrapping drops.
+fn placed_elsewhere(method: &str, listing: &Value) -> Vec<(String, Value)> {
+    if method != "project_files" {
+        return Vec::new();
+    }
+    declared(listing)
+        .into_iter()
+        .filter_map(|at| {
+            let key = listing.pointer(&at)?;
+            worker_identity(key.as_str()?)?;
+            Some((at, key.clone()))
+        })
+        .collect()
+}
+
+/// Puts back the keys [`placed_elsewhere`] found, once the rest are wrapped.
+fn name_placed(placed: Vec<(String, Value)>, listing: &mut Value) {
+    for (at, key) in placed {
+        if let Some(named) = listing.pointer_mut(&at) {
+            *named = key;
+        }
+    }
+}
+
 /// What one worker asks of another's schedule.
 pub(crate) const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];
 
@@ -455,7 +496,7 @@ fn call_policy(method: &str) -> CallerPolicy {
         ) => CallerPolicy::OwnerWorkerOnly,
         _ if matches!(
             method,
-            "quiet_schedule" | "secret_requests" | "service_call"
+            "project_files" | "quiet_schedule" | "secret_requests" | "service_call"
         ) =>
         {
             CallerPolicy::OwnerWorkerOnly
@@ -517,6 +558,30 @@ mod tests {
         assert_eq!(args["text"], json!(a));
         let mut mixed = json!({"agents": [a, b]});
         assert!(unwrap_keys("00112233aabbccdd", &mut mixed).is_err());
+    }
+
+    #[test]
+    fn a_project_file_names_the_agents_it_placed_on_another_worker() {
+        let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let elsewhere = worker_key("ffeeddccbbaa9988", &inner).unwrap();
+        let agents = json!([{"id": "own", "conversation_key": inner},
+            {"id": "placed", "conversation_key": elsewhere}, {"id": "none"}]);
+        let listing = json!({"files": [{"folder": "/none"}, {"agents": agents}]});
+        let wrapped = |method| {
+            let mut listing = listing.clone();
+            let placed = placed_elsewhere(method, &listing);
+            WRAPPING.wrap_answer("00112233aabbccdd", method, &mut listing);
+            name_placed(placed, &mut listing);
+            listing["files"][1]["agents"].clone()
+        };
+        let files = wrapped("project_files");
+        assert_eq!(
+            files[0]["conversation_key"],
+            json!(worker_key("00112233aabbccdd", &inner).unwrap())
+        );
+        assert_eq!(files[1]["conversation_key"], json!(elsewhere));
+        // Any other listing names a worker's own alone.
+        assert!(wrapped("list_agents")[1]["conversation_key"].is_null());
     }
 
     #[test]

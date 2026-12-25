@@ -210,11 +210,17 @@ pub fn folders() -> Vec<(String, String)> {
 
 /// The untrusted and invalid files, for the overview.
 pub fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
-    files()
+    waiting(files())
+}
+
+/// Those of `files` the overview shows.
+pub fn waiting(files: Vec<FileStatus>) -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
+    files
         .into_iter()
         .filter(|file| file.state != "trusted" || !file.pending.is_empty())
         .map(|file| vendetta_protocol::rpc::overview::FileSummary {
             folder: file.folder,
+            worker: file.worker,
             project: file.project,
             state: file.state.to_owned(),
             trusted: file.trusted,

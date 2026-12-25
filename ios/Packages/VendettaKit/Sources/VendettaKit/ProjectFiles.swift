@@ -46,6 +46,8 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public typealias Pending = WirePendingItem
 
     public var folder: String
+    /// The other worker that runs it, whose folder that is.
+    public var worker: String?
     public var project: String
     /// What the owner was shown; trusting and approving send it back.
     public var hash: String
@@ -65,6 +67,7 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
 
     public init(wire: WireProjectFile) {
         folder = wire.folder
+        worker = wire.worker
         project = wire.project
         hash = wire.hash ?? ""
         state = wire.state
@@ -87,17 +90,28 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
 
     /// `agents` `trust_project`, with the hash shown.
     public func trust(_ trusted: Bool = true) -> JSON {
-        ["folder": .string(folder), "trusted": .bool(trusted), "hash": .string(hash)]
+        named(["trusted": .bool(trusted), "hash": .string(hash)])
     }
 
     /// `agents` `approve_project_item`, with the hash shown.
     public func approve(_ item: Pending) -> JSON {
-        ["folder": .string(folder), "kind": .string(item.kind), "id": .string(item.id), "hash": .string(hash)]
+        named(["kind": .string(item.kind), "id": .string(item.id), "hash": .string(hash)])
     }
 
-    /// `agents` `start_declared`.
+    /// `agents` `start_declared`, of an agent this file declares.
+    public func start(_ agent: Agent) -> JSON { named(["id": .string(agent.id)]) }
+
+    /// `agents` `start_declared`, of a chat's agent, by what the chat says declares it.
     public static func start(folder: String, id: String) -> JSON {
         ["folder": .string(folder), "id": .string(id)]
+    }
+
+    /// `args` with the folder and the worker that name this file.
+    private func named(_ args: [String: JSON]) -> JSON {
+        var args = args
+        args["folder"] = .string(folder)
+        if let worker { args["at"] = .string(worker) }
+        return .object(args)
     }
 
     /// The worker refused a trust or approval because the file changed since

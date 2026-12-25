@@ -76,6 +76,20 @@ test("places a declared agent no chat shows among the project's agents, in its d
   expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", kind: "schedule", id: "weekly-deps", hash: "billing-1" });
 });
 
+test("decides on another worker's file on that worker", async () => {
+  const [trusts, starts] = [agentsSent("trust_project"), agentsSent("start_declared")];
+  const { store } = await open("#/project/billing");
+  const file = await waitFor(() => {
+    const listed = store.projectFiles?.find((f) => f.folder === "/home/demo/billing");
+    expect(listed).toBeDefined();
+    return { ...listed!, worker: "lab" };
+  });
+  await store.startDeclared(file.folder, file.agents[0].id, "lead", file.worker);
+  expect(starts.at(-1)).toEqual({ folder: "/home/demo/billing", at: "lab", id: file.agents[0].id });
+  await store.trustProject(file, false);
+  expect(trusts.at(-1)).toEqual({ folder: "/home/demo/billing", at: "lab", trusted: false, hash: file.hash });
+});
+
 test("trusts a project's file with the hash it showed, and rereads it when the file changed since", async () => {
   const trusts = agentsSent("trust_project");
   const { user, store } = await open("#/project/peak-coach");

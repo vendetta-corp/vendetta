@@ -223,6 +223,7 @@ pub fn passed_on(event: &vendetta_protocol::Event) -> bool {
             | vendetta_protocol::Event::History
             | vendetta_protocol::Event::Sandboxes
             | vendetta_protocol::Event::Projects
+            | vendetta_protocol::Event::ProjectFiles
             | vendetta_protocol::Event::Alerts
             | vendetta_protocol::Event::Live
             | vendetta_protocol::Event::Notifications

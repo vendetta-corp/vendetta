@@ -61,6 +61,11 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertEqual(
             shop.approve(shop.pending[1]), ["folder": "/src/shop", "kind": "schedule", "id": "weekly", "hash": "h1"])
         XCTAssertEqual(ProjectFile.start(folder: "/src/shop", id: "api"), ["folder": "/src/shop", "id": "api"])
+        // Another worker's file is decided on there.
+        var theirs = shop
+        theirs.worker = "lab"
+        XCTAssertEqual(theirs.trust(), ["folder": "/src/shop", "at": "lab", "trusted": true, "hash": "h1"])
+        XCTAssertEqual(theirs.start(shop.agents[1]), ["folder": "/src/shop", "at": "lab", "id": "api"])
         XCTAssertTrue(ProjectFile.changed("changed: /src/shop's vendetta.toml changed since it was shown; look at it again"))
         XCTAssertFalse(ProjectFile.changed("Not the owner"))
         XCTAssertFalse(ProjectFile.changed(nil))

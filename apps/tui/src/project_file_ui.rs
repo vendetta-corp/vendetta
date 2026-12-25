@@ -229,6 +229,8 @@ pub(crate) enum Decision {
 #[derive(Clone, Debug)]
 pub(crate) struct Confirm {
     pub folder: String,
+    /// The other worker that runs the file.
+    pub worker: Option<String>,
     pub hash: String,
     pub decision: Decision,
     pub title: String,
@@ -308,6 +310,7 @@ pub(crate) fn decide(
             _ => {
                 return Ok(Confirm {
                     folder: file.folder.clone(),
+        worker: file.worker.clone(),
                     hash: file.hash.clone(),
                     decision: Decision::Untrust,
                     title: format!("Stop trusting {}'s vendetta.toml?", file.project),
@@ -361,6 +364,7 @@ pub(crate) fn decide(
     };
     Ok(Confirm {
         folder: file.folder.clone(),
+        worker: file.worker.clone(),
         hash: file.hash.clone(),
         decision,
         title,
@@ -376,7 +380,8 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
     match &confirm.decision {
         Decision::Trust | Decision::Untrust => {
             let trusted = confirm.decision == Decision::Trust;
-            let mut params = json!({"folder": confirm.folder, "trusted": trusted});
+            let mut params =
+                json!({"folder": confirm.folder, "at": confirm.worker, "trusted": trusted});
             if trusted {
                 params["hash"] = json!(confirm.hash);
             }
@@ -392,7 +397,7 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
                 server
                     .call(
                         "approve_project_item",
-                        json!({"folder": confirm.folder, "kind": kind, "id": id,
+                        json!({"folder": confirm.folder, "at": confirm.worker, "kind": kind, "id": id,
                             "hash": confirm.hash}),
                     )
                     .map_err(|error| {
@@ -412,10 +417,14 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
 pub(crate) fn start(
     server: &crate::server::Server,
     folder: &str,
+    worker: Option<&str>,
     id: &str,
 ) -> Result<String, String> {
     server
-        .call("start_declared", json!({"folder": folder, "id": id}))
+        .call(
+            "start_declared",
+            json!({"folder": folder, "at": worker, "id": id}),
+        )
         .map(|_| "Starting it on the worker's next pass.".into())
         .map_err(|error| format!("{error:#}"))
 }
@@ -457,15 +466,24 @@ fn state_note(file: &File, icons: &IconSet, trust_key: &str) -> String {
     }
 }
 
+/// ` on WORKER` for a file another worker runs, whose folder it names.
+fn on(file: &File) -> String {
+    file.worker
+        .as_ref()
+        .map(|worker| format!(" on {worker}"))
+        .unwrap_or_default()
+}
+
 /// What the preview shows of a file: where it is, its state and why, and
 /// what it declares.
 pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<'static>> {
     let muted = Style::default().fg(MUTED);
     let mut lines = vec![Line::styled(
         format!(
-            "{} {}/vendetta.toml",
+            "{} {}/vendetta.toml{}",
             icons.get(Icon::Declared),
-            file.folder.trim_end_matches('/')
+            file.folder.trim_end_matches('/'),
+            on(file)
         ),
         Style::default().fg(FG).bold(),
     )];
@@ -532,7 +550,10 @@ pub(crate) fn info(
         ]),
         Line::from(vec![
             Span::styled("Folder   ", muted),
-            Span::styled(file.folder.clone(), Style::default().fg(FG)),
+            Span::styled(
+                format!("{}{}", file.folder, on(file)),
+                Style::default().fg(FG),
+            ),
         ]),
         Line::from(vec![
             Span::styled("State    ", muted),

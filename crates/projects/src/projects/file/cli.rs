@@ -23,7 +23,7 @@ pub enum Command {
     /// the project starts none beside it. Only the owner, from a terminal
     /// they see. AGENT is its conversation or process key (`vendetta agent list`).
     Adopt {
-        /// The project's folder.
+        /// The project's folder, as `vendetta project status` shows it.
         folder: String,
         /// The declared agent's id in vendetta.toml.
         id: String,
@@ -48,20 +48,20 @@ pub fn command(command: Command) -> Result<()> {
             }
         }
         Command::Adopt { folder, id, agent } => {
-            let folder = canonical(&folder)?;
             // The file as the worker shows it now: adopting takes its hash.
             let files = client.call("project_files", json!({}))?;
-            let hash = files["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|file| file["folder"] == folder.as_str())
-                .and_then(|file| file["hash"].as_str())
-                .with_context(|| format!("Vendetta has found no vendetta.toml in {folder}"))?
-                .to_owned();
+            let files = files["files"].as_array().cloned().unwrap_or_default();
+            let of = |folder: &str| files.iter().find(|file| file["folder"] == folder);
+            // As listed, which may be another worker's folder, else a path here.
+            let file = match of(&folder) {
+                Some(file) => Some(file),
+                None => of(&canonical(&folder)?),
+            }
+            .with_context(|| format!("Vendetta has found no vendetta.toml in {folder}"))?;
             let adopted = client.call(
                 "adopt_declared",
-                json!({"folder": folder, "id": id, "agent": agent, "hash": hash}),
+                json!({"folder": file["folder"], "at": file["worker"], "id": id,
+                    "agent": agent, "hash": file["hash"]}),
             )?;
             println!("{}", serde_json::to_string_pretty(&adopted)?);
         }
@@ -81,9 +81,13 @@ fn render(value: &Value) -> String {
             Some("invalid") => "invalid",
             _ => "trusted",
         };
+        let on = file["worker"]
+            .as_str()
+            .map(|worker| format!(" on {worker}"));
         out.push_str(&format!(
-            "{} ({}): {state}\n",
+            "{}{} ({}): {state}\n",
             file["folder"].as_str().unwrap_or_default(),
+            on.unwrap_or_default(),
             file["project"].as_str().unwrap_or_default()
         ));
         if let Some(error) = file["error"].as_str() {

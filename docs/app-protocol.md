@@ -1347,11 +1347,11 @@ project's `vendetta.toml`: clients show it read-only; `update` and `delete` refu
 `read_only`, while `enable`, `disable`, and `run` work.
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
-`project_files`, each with its `hash` and `trusted` (whether its folder is trusted: offer Trust only when false with no `error`, Untrust only when true); each schedule's `cwd` absolute; each agent with its `provider`, `model`, `effort`, `manages`, and declared `manager`'s id; each schedule with its timing and target but no prompt; each pending item with its agent or schedule: what the dialogs list), `trust_project {folder, trusted, hash}`,
-`approve_project_item {folder, kind, id, hash}`, both refused with `changed` when the file
+`project_files`, each with the other `worker` that runs it, its `hash` and `trusted` (whether its folder is trusted: offer Trust only when false with no `error`, Untrust only when true); each schedule's `cwd` absolute; each agent with its `provider`, `model`, `effort`, `manages`, and declared `manager`'s id; each schedule with its timing and target but no prompt; each pending item with its agent or schedule: what the dialogs list), `trust_project {folder, at?, trusted, hash}`,
+`approve_project_item {folder, at?, kind, id, hash}`, both refused with `changed` when the file
 differs from the `hash` the device showed, and when it does not check,
 (an agent or schedule a trusted file added, which waits until approved), and
-`start_declared {folder, id}` are the owner's; Telegram and Discord offer none of them. While a device is connected, the
+`start_declared {folder, at?, id}`, `at` the file's `worker`, are the owner's; Telegram and Discord offer none of them. While a device is connected, the
 server sends a `project_files {files}` event, the same list, whenever the core reports a
 file found, edited, or trusted, or a declared agent's state changing, so trust prompts and
 declared states update without asking; a batch keeps only the last one.

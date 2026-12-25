@@ -755,6 +755,7 @@ impl Reconciler {
                 .unwrap_or_default();
             files.push(FileStatus {
                 folder: folder.clone(),
+                worker: None,
                 id: file::project_key(folder).unwrap_or_default(),
                 branch,
                 project: file::project_key(folder)

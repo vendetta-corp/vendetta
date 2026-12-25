@@ -352,7 +352,7 @@ struct DeclaredAgentRow: View {
             Spacer(minLength: 4)
             if let file, let agent, agent.startable {
                 let busy = model.projectBusy.contains(file.folder + "#" + agent.id)
-                Button("Start") { Task { await model.startDeclared(folder: file.folder, id: agent.id) } }
+                Button("Start") { Task { await model.startDeclared(agent, in: file) } }
                     .buttonStyle(QuietButtonStyle()).disabled(busy)
                     .accessibilityIdentifier("declared-start-\(agent.id)")
             } else if let file, let pending {
@@ -570,6 +570,7 @@ struct ProjectFileInfo: View {
                 RuledTable {
                     RuledRow("Project", file.project)
                     RuledRow("Folder", ProjectPlace.shortPath(file.folder), mono: true)
+                    if let worker = file.worker { RuledRow("Worker", worker) }
                     RuledRow(label: "State", divider: false) {
                         Text(file.stateLine).foregroundStyle(file.error != nil ? Quiet.alarmInk : Quiet.ink)
                     }
