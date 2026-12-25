@@ -526,7 +526,28 @@ fn on_another_worker(key: &str, name: &str) -> TeamAgent {
         master: false,
         manager: false,
         managers: vec![],
+        exited: false,
     }
+}
+
+#[test]
+fn x_on_another_workers_exited_conversation_deletes_it_there_as_exited() {
+    let flow = Flow::new();
+    let (mut app, _, recorded) = super::tests::elsewhere_fixture();
+    flow.worker
+        .answer("delete_agent", |_| Ok(json!({"deleted": true})));
+    app.focus = Focus::History;
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    let screen = rendered(&mut app, 120, 40);
+    assert!(screen.contains("It ran on another worker"), "{screen}");
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    assert_eq!(
+        flow.worker.calls_of("delete_agent"),
+        vec![json!({"agent": recorded[0]["conversation_key"], "exited": true})]
+    );
+    assert!(app.error.is_empty(), "{}", app.error);
 }
 
 #[test]

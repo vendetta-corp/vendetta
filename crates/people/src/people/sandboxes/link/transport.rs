@@ -193,6 +193,10 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                                 .name("host-call".into())
                                 .spawn(move || serve_host_call(&link, &links, call));
                         }
+                        Frame::Event {
+                            event: Event::HostCallEnded { call },
+                            ..
+                        } if c == EVENTS => link.serving.end(call),
                         // Events were dropped, perhaps a host call's: the held ones are taken.
                         Frame::Event {
                             event: Event::Resync,

@@ -461,6 +461,12 @@ pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) ->
     let deleted: Vec<DeletedConversation> = serde_json::from_value(params["deleted"].clone())
         .context("fleet_chats_deleted names the conversations deleted")?;
     ensure!(deleted.len() <= 256, "At most 256 conversations");
+    ensure!(
+        !coordinator.registry.provisioned(caller)
+            || coordinator.deleted_chats.takes(caller, &deleted),
+        "{}: too many deleted chats of worker {caller} wait",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+    );
     coordinator.deleted_chats.add(
         deleted
             .into_iter()

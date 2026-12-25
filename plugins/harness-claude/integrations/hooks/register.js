@@ -271,6 +271,11 @@ export const register = on => {
     return { sections };
   });
 
+  // Observed: Escape over a turn or a command, never Vendetta's own interrupt;
+  // noted before Claude drops what it had queued. A command typed since lifts it.
+  on('session.stop', ($, e, next) => { bridge.stopped = true; return next(e); });
+  on('command.run', ($, e, next) => { bridge.typed(e); return next(e); });
+
   // Observed: whether Claude waits on the person, and on what.
   on('session.state', ($, e, next) => {
     bridge.sessionState(nativeApi($), e);

@@ -590,6 +590,9 @@ impl Transport for FakeTransport {
         if let Some((attempt, retry_after)) = harness.refuse_send_at
             && attempt == harness.send_attempts
         {
+            if let Some(delay) = retry_after.filter(|_| harness.discord) {
+                return Err(crate::RateLimited(delay).into());
+            }
             return Err(crate::Refused { retry_after }.into());
         }
         harness.sent.push(message.payload.clone());

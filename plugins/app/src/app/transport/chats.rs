@@ -274,6 +274,8 @@ impl App {
                 Some(BoundChat {
                     topic,
                     conversation_key: chat.conversation_key.clone(),
+                    early_keys: chat.early_keys.clone(),
+                    process_key_spent: chat.process_key_spent,
                     muted: chat.muted,
                     kept: chat.kept,
                     ephemeral: chat.ephemeral,
