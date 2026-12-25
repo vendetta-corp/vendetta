@@ -790,7 +790,7 @@ extension AppModel {
     func sendOwned(_ frame: JSON, clientId: String, files: [OutgoingAttachment] = []) {
         if unanswered[clientId] == nil {
             unansweredCount += 1
-            unanswered[clientId] = Unanswered(frame: frame, files: files, order: unansweredCount)
+            unanswered[clientId] = Unanswered(frame: frame, server: directId, files: files, order: unansweredCount)
         }
         write(clientId)
     }
@@ -819,9 +819,15 @@ extension AppModel {
     /// Sends once more, under the same IDs, what the last connection carried
     /// and never heard answered: sends in the order they were made (their
     /// files uploaded again first, resumed when Vendetta holds them whole),
-    /// then stops and interrupts. Each goes again once.
+    /// then stops and interrupts. Each goes again once. Another server never
+    /// had them, and would run what the last one ran already: there they are
+    /// not confirmed.
     private func sendUnansweredAgain() {
         for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
+            guard entry.server == directId else {
+                failLocal(clientId: client, message: ChatState.unconfirmed)
+                continue
+            }
             unanswered[client]?.due = false
             unanswered[client]?.resent = true
             if sendsOut[client] == nil { holdAwake(client) }
@@ -832,6 +838,10 @@ extension AppModel {
             }
         }
         for (id, entry) in unansweredRequests where entry.due {
+            guard entry.server == directId else {
+                settle(id, .uncertain(Self.droppedReply))
+                continue
+            }
             unansweredRequests[id]?.due = false
             unansweredRequests[id]?.resent = true
             let sent = send(entry.frame)

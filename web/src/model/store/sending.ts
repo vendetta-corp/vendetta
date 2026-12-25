@@ -85,11 +85,12 @@ export class SendingSlice {
    * Sends a frame the owner wrote, checking a silent link first, and fails it
    * at once when it could not go: offline, it was not sent; a failed write may
    * have reached Vendetta, so it is unconfirmed. One written whose connection
-   * drops before Vendetta answers goes again once on the next (`again`).
+   * drops before Vendetta answers goes again once on the next (`again`) to the
+   * same `server`, the worker serving directly or none.
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
-    if (delivery === "written") this.unanswered.set(clientId, { frame, again });
+    if (delivery === "written") this.unanswered.set(clientId, { frame, again, server: this.direct?.id });
     else {
       this.unanswered.delete(clientId);
       this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);

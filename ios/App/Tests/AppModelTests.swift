@@ -4053,6 +4053,23 @@ extension AppModelTests {
         XCTAssertEqual(model.draft("t-thinking"), "Kept across the switch")
     }
 
+    /// A send unanswered as its coordinator goes: the worker that serves next never had
+    /// it, so it is not sent there and waits as not confirmed.
+    func testASendAnotherServerNeverHadIsNotConfirmedAndNotSentAgain() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockSocket.cutSends = [.taken]
+        model.send(text: "cut as the coordinator went", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "cut as the coordinator went" }?.clientId)
+        let went = await wait { self.sends(client).count == 1 }
+        MockFleet.setDown(true)
+        XCTAssertTrue(went)
+        let failed = await wait { model.direct?.name == "desk" && model.isOnline && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(owned(model, client, in: "t-thinking").first?.error, ChatState.unconfirmed)
+        XCTAssertEqual(sends(client).count, 1, "never sent to desk")
+    }
+
     /// The size a view draws at, as it would take it with all the room it wants.
     /// (Real iOS builds no accessibility tree for a test's hosting view, so tests
     /// read what drew from sizes, never identifiers.)

@@ -364,7 +364,7 @@ export class AppStore {
   /** @internal */ saveTimer?: ReturnType<typeof setTimeout>;
   /** @internal */ saveDeadline = Infinity;
   /** Requests waiting for their reply; `again`, one sent again once, under its own ID, should its connection drop first. @internal */
-  requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void; again?: { frame: Record<string, unknown>; sent: boolean } }>();
+  requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void; again?: { frame: Record<string, unknown>; sent: boolean; server?: string } }>();
   /** Tool call details cached in memory for the open chat only; never persisted. @internal */
   toolDetails = new Map<string, Wire.ToolDetail | null>();
   /** @internal */ toolDetailInFlight = new Map<string, Promise<Wire.ToolDetail | null>>();
@@ -374,7 +374,7 @@ export class AppStore {
    * ID: should it drop, each goes again once on the next, under that ID, which
    * Vendetta runs at most once. `again` once it has. @internal
    */
-  unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean }>();
+  unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */

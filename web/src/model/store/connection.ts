@@ -15,7 +15,7 @@ import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, re
 import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
-import { FETCH_PREFIX, type LostSend, PASSED_ON, REQUESTS, currentPath } from "./types";
+import { FETCH_PREFIX, type LostSend, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -270,7 +270,8 @@ export class ConnectionSlice {
   /**
    * Sends, stops, and interrupts the last connection wrote and heard nothing
    * of go again once, under the same IDs: Vendetta answers one it had with its
-   * first reply and runs nothing twice.
+   * first reply and runs nothing twice. Another server never had them, and would
+   * run what the last one ran already: there they read as not confirmed.
    */
   sendUnanswered(this: AppStore) {
     for (const [clientId, held] of [...this.unanswered]) {
@@ -279,13 +280,18 @@ export class ConnectionSlice {
         this.unanswered.delete(clientId);
         continue;
       }
+      if (held.server !== this.direct?.id) {
+        this.unanswered.delete(clientId);
+        this.failLocal(clientId, UNCONFIRMED);
+        continue;
+      }
       held.again = true;
       void this.sendOwned(held.frame, clientId, true);
     }
     for (const [id, pending] of [...this.requests]) {
       if (!pending.again || pending.again.sent) continue;
       pending.again.sent = true;
-      if (!this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
+      if (pending.again.server !== this.direct?.id || !this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     }
   }
 

@@ -97,6 +97,8 @@ struct Request {
     /// unanswered (docs/app-protocol.md, Requests): its frame, and whether
     /// it went again.
     again: Option<(Value, bool)>,
+    /// The worker that served directly when it went; none for the paired server.
+    server: Option<String>,
 }
 
 /// A `tool_detail` request in flight: a read, so one refused as busy goes
@@ -114,6 +116,8 @@ struct ToolAsk {
 struct Unanswered {
     frame: Value,
     again: bool,
+    /// The worker that served directly then; none for the paired server.
+    server: Option<String>,
 }
 
 pub(crate) struct Model {
@@ -341,13 +345,7 @@ impl Model {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in dropped {
-                self.settle(
-                    &id,
-                    Err((
-                        "The connection dropped before Vendetta replied.".into(),
-                        true,
-                    )),
-                );
+                self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
             }
             for (_, ToolAsk { topic, key, .. }) in self.tool_detail_requests.drain() {
                 if let Some(ui) = self.chats.get_mut(&topic)
@@ -369,7 +367,7 @@ impl Model {
         }
         if link == Link::Online && self.link != Link::Online {
             self.link = link;
-            self.send_unanswered();
+            changed.open |= self.send_unanswered();
             self.resume_uploads();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
@@ -388,8 +386,23 @@ impl Model {
     }
 
     /// Sends, stops, and interrupts the last connection wrote and heard
-    /// nothing of go again once, under the same IDs.
-    fn send_unanswered(&mut self) {
+    /// nothing of go again once, under the same IDs. Another server never had
+    /// them, and would run what the last one ran already: there they are not
+    /// confirmed. Whether one was a message.
+    fn send_unanswered(&mut self) -> bool {
+        let server = self.server();
+        self.unanswered.retain(|_, held| held.server == server);
+        let keep = self.held();
+        let failed = !self.chat.fail_unconfirmed_except(&keep).is_empty();
+        let elsewhere: Vec<String> = self
+            .requests
+            .iter()
+            .filter(|(_, request)| request.again.is_some() && request.server != server)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in elsewhere {
+            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+        }
         let ids: Vec<String> = self.unanswered.keys().cloned().collect();
         for client_id in ids {
             let sending = self
@@ -415,6 +428,12 @@ impl Model {
                 self.outbox.push(frame.clone());
             }
         }
+        failed
+    }
+
+    /// The worker serving directly, by its ID; none for the paired server.
+    fn server(&self) -> Option<String> {
+        self.direct().map(|worker| worker.id)
     }
 
     /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
@@ -855,6 +874,7 @@ impl Model {
             Request {
                 kind,
                 again: again.then_some((frame, false)),
+                server: self.server(),
             },
         );
     }
@@ -1154,6 +1174,7 @@ impl Model {
             Request {
                 kind: Pending::People(topic.to_owned()),
                 again: None,
+                server: None,
             },
         );
     }
@@ -1198,6 +1219,7 @@ impl Model {
             Request {
                 kind: Pending::Commands(topic.to_owned()),
                 again: None,
+                server: None,
             },
         );
     }

@@ -114,6 +114,16 @@ describe("stops and interrupts", () => {
     }
   });
 
+  it("never go to another server than the one they were written to", async () => {
+    const { store, sent } = connected();
+    const done = store.stopAgent("t1");
+    link(store, "connecting");
+    store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
+    link(store, "online");
+    expect(await done).toMatchObject({ kind: "uncertain" });
+    expect(asked(sent, "stop")).toHaveLength(1);
+  });
+
   it("read as unknown when the one sent again goes unanswered too", async () => {
     const { store, sent } = connected();
     const done = store.stopAgent("t1");
@@ -985,6 +995,20 @@ describe("the owner's sends", () => {
     link(store, "online");
     await settled();
     expect(sends(checked)).toHaveLength(2);
+  });
+
+  it("read Not confirmed, and go no more, once another server serves", async () => {
+    const { store, checked } = sending("written");
+    store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    link(store, "connecting");
+    // Back on the coordinator, which never had it.
+    store.direct = null;
+    link(store, "online");
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
   });
 
   it("go no more once Vendetta answered, sent or refused", async () => {

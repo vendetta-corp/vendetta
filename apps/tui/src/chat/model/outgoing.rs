@@ -387,6 +387,7 @@ impl Model {
                 Unanswered {
                     frame,
                     again: false,
+                    server: self.server(),
                 },
             );
         } else {
@@ -452,6 +453,7 @@ impl Model {
                     Unanswered {
                         frame: sending.frame,
                         again: false,
+                        server: self.server(),
                     },
                 );
             }
