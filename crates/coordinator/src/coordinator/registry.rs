@@ -298,11 +298,26 @@ impl Registry {
     /// the old. A key is public and a join proves none, so a made host's code
     /// takes no other worker's: only that host's own again. Returns the
     /// worker's id.
-    pub fn enroll(&self, mut record: Record, token: &str) -> Result<String> {
+    pub fn enroll(&self, record: Record, token: &str) -> Result<String> {
+        self.enroll_as(None, record, token)
+    }
+
+    /// `enroll`, for `again`, a worker whose join's answer may have been
+    /// lost: only while it is enrolled and has not linked.
+    pub(super) fn enroll_as(
+        &self,
+        again: Option<&str>,
+        mut record: Record,
+        token: &str,
+    ) -> Result<String> {
         let mut records = self.records.lock().unwrap();
         let known = records
             .iter()
             .position(|known| known.identity_pub == record.identity_pub);
+        let awaited = |id: &str| {
+            known.is_some_and(|known| records[known].id == id && records[known].last_seen_ms == 0)
+        };
+        ensure!(again.is_none_or(awaited), super::enroll::USED);
         let former = self
             .former
             .lock()
@@ -419,15 +434,6 @@ impl Registry {
     }
 
     /// Whether worker `id` is linked now.
-    /// Whether worker `id` ever linked since it enrolled.
-    pub(crate) fn ever_linked(&self, id: &str) -> bool {
-        self.records
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|record| record.id == id && record.last_seen_ms != 0)
-    }
-
     pub fn linked(&self, id: &str) -> bool {
         self.live.lock().unwrap().contains_key(id)
     }

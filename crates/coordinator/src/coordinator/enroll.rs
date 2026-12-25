@@ -47,6 +47,12 @@ struct Made {
     run: Option<RunKind>,
 }
 
+/// Why a code that was redeemed is refused.
+pub(super) const USED: &str = "The invite was used already";
+
+/// Whom a code was made for: its name, if any, and who makes its host.
+type Invited = (Option<String>, Option<Made>);
+
 /// How long a worker may join again with a code it redeemed.
 const REJOIN: Duration = Duration::from_secs(60);
 
@@ -187,16 +193,14 @@ impl Invites {
 
     /// Takes a pending code: the name it was made for, if any, and the
     /// worker making its host.
-    fn redeem(&self, code: &str) -> Result<(Option<String>, Option<Made>)> {
+    fn redeem(&self, code: &str) -> Result<Invited> {
         let codes = &mut *self.0.lock().unwrap();
         codes.settle();
         let code_sha256 = digest(&normalize(code));
         let mut pending = codes.pending.iter();
         if let Some(invite) = pending.find(|invite| invite.code_sha256 == code_sha256) {
             let taken = (invite.name.clone(), invite.made.clone());
-            codes.end("The invite was used already", |invite| {
-                invite.code_sha256 == code_sha256
-            });
+            codes.end(USED, |invite| invite.code_sha256 == code_sha256);
             return Ok(taken);
         }
         let mut over = codes.over.iter();
@@ -212,13 +216,19 @@ impl Invites {
 
     /// A worker's `join`: its id and token, once its code checks.
     pub fn join(&self, registry: &Registry, join: Join) -> Result<Joined> {
-        let (named, made) = match self.rejoin(registry, &join) {
-            Some(again) => again,
-            None => self.redeem(&join.code)?,
+        let (again, (named, made)) = match self.rejoin(&join) {
+            Some((id, invited)) => (Some(id), invited),
+            None => (None, self.redeem(&join.code)?),
         };
         let code_sha256 = digest(&normalize(&join.code));
         let identity_pub = join.identity_pub.clone();
-        let joined = self.enroll(registry, join, named.clone(), made.clone())?;
+        let joined = self.enroll(
+            registry,
+            again.as_deref(),
+            join,
+            named.clone(),
+            made.clone(),
+        )?;
         let redeemed = &mut self.0.lock().unwrap().redeemed;
         redeemed.retain(|other| other.until_ms > now_ms() && other.code_sha256 != code_sha256);
         redeemed.push(Redeemed {
@@ -232,24 +242,26 @@ impl Invites {
         Ok(joined)
     }
 
-    /// The same worker's join again with the code it just redeemed, before
-    /// it linked: a join whose answer was lost. Its name and maker, as then.
-    fn rejoin(&self, registry: &Registry, join: &Join) -> Option<(Option<String>, Option<Made>)> {
+    /// The same worker's join again with the code it just redeemed, whose
+    /// answer was lost: its id, and its name and maker, as then. Whether it
+    /// still may is `Registry::enroll_as`'s to say.
+    fn rejoin(&self, join: &Join) -> Option<(String, Invited)> {
         let code_sha256 = digest(&normalize(&join.code));
         let codes = self.0.lock().unwrap();
         let redeemed = codes
             .redeemed
             .iter()
             .find(|redeemed| redeemed.code_sha256 == code_sha256)?;
-        (redeemed.until_ms > now_ms()
-            && redeemed.identity_pub == join.identity_pub
-            && !registry.ever_linked(&redeemed.worker_id))
-        .then(|| (redeemed.name.clone(), redeemed.made.clone()))
+        (redeemed.until_ms > now_ms() && redeemed.identity_pub == join.identity_pub).then(|| {
+            let invited = (redeemed.name.clone(), redeemed.made.clone());
+            (redeemed.worker_id.clone(), invited)
+        })
     }
 
     fn enroll(
         &self,
         registry: &Registry,
+        again: Option<&str>,
         join: Join,
         named: Option<String>,
         made: Option<Made>,
@@ -274,7 +286,8 @@ impl Invites {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        let id = registry.enroll(
+        let id = registry.enroll_as(
+            again,
             Record {
                 id: id.clone(),
                 name,
