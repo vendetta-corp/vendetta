@@ -283,15 +283,6 @@ extension AppModel {
         Set(state.topics.values.compactMap { unreachableWorker($0)?.id }).sorted()
     }
 
-    /// Whether a chat out of reach is so because the worker serving the app has lost the
-    /// coordinator, as the endpoints that judge it say; else the coordinator does not hear its worker.
-    var coordinatorDown: Bool {
-        _ = direct
-        _ = pairedWorker
-        _ = workerLinks
-        return endpoints?.coordinatorDown() == true
-    }
-
     /// The note in the composer's place of a chat out of reach.
     func note(_ gone: OutOfReach) -> String {
         switch gone {
@@ -301,13 +292,13 @@ extension AppModel {
         }
     }
 
-    /// The note in a read-only chat's composer's place, naming its worker, worded for why
-    /// it is out of reach: the coordinator is down, or does not hear it.
+    /// The note in a read-only chat's composer's place, naming its worker and the one with no
+    /// link to the coordinator.
     func unreachableNote(_ name: String) -> String {
         _ = direct
         _ = pairedWorker
         _ = workerLinks
-        return endpoints?.unreachableNote(name: name) ?? workerUnreachableNote(name: name, coordinatorDown: false)
+        return endpoints?.unreachableNote(name: name) ?? workerUnreachableNote(name: name, cutOff: nil)
     }
 
     /// The icon `worker` is drawn with (the kit's `workerIcon`): the owner's pick, else by its OS.

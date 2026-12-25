@@ -4024,7 +4024,7 @@ extension AppModelTests {
         XCTAssertFalse(model.state.messages["t-running"]?.contains { $0.text == "Lost on the way" } == true)
         XCTAssertEqual(model.state.messages["t-running"]?.count ?? 0, before)
         XCTAssertEqual(model.toast?.isError, true)
-        XCTAssertEqual(model.toast?.text, workerUnreachableNote(name: "vm", coordinatorDown: true))
+        XCTAssertEqual(model.toast?.text, workerUnreachableNote(name: "vm", cutOff: "desk"))
     }
 
     /// Back on a coordinator that names no chat's `fleet_key` until its worker lists them again,
@@ -4124,10 +4124,9 @@ extension AppModelTests {
         MockFleet.setDown(true)
         let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) != nil }
         XCTAssertTrue(direct, "direct to desk")
-        XCTAssertTrue(model.coordinatorDown)
         let away = try XCTUnwrap(model.state.topics["t-running"])
         XCTAssertEqual(model.unreachableWorker(away)?.name, "vm")
-        XCTAssertTrue(workerUnreachableNote(name: "vm", coordinatorDown: true).hasPrefix("vm can't be reached while the coordinator is down."))
+        XCTAssertTrue(model.unreachableNote("vm").hasPrefix("vm can't be reached: desk isn't linked to the coordinator."))
         XCTAssertEqual(model.place(of: try XCTUnwrap(model.state.topics["t-thinking"]))?.short, "desk")
         XCTAssertFalse(menu(away).contains(.terminal))
         XCTAssertFalse(menu(away).contains(.stop))
@@ -4166,7 +4165,7 @@ extension AppModelTests {
         XCTAssertTrue(away)
         XCTAssertEqual(model.unreachableWorker(running)?.name, "vm")
         XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]), "desk's own chats take input")
-        let note = workerUnreachableNote(name: "vm", coordinatorDown: false)
+        let note = workerUnreachableNote(name: "vm", cutOff: nil)
         XCTAssertEqual(model.unreachableNote("vm"), note)
         XCTAssertEqual(model.place(of: running)?.full, "vm")
         XCTAssertEqual(model.place(of: running)?.icon, "apple")
@@ -4274,8 +4273,7 @@ extension AppModelTests {
         let off = await wait { model.unreachableWorker(model.state.topics["t-running"]) != nil }
         XCTAssertTrue(off)
         XCTAssertNil(model.direct)
-        XCTAssertFalse(model.coordinatorDown)
-        XCTAssertTrue(workerUnreachableNote(name: "vm", coordinatorDown: false).hasPrefix("vm isn't linked to the coordinator"))
+        XCTAssertTrue(model.unreachableNote("vm").hasPrefix("vm isn't linked to the coordinator"))
         XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]))
         MockFleet.setVmLinked(true)
         let on = await wait { model.unreachableWorker(model.state.topics["t-running"]) == nil }

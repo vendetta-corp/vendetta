@@ -602,8 +602,8 @@ A chat is out of reach, and read-only, while its `worker` reads `unreachable` an
 serving the client (the kit's `worker_unreachable`). Such a chat stays listed, marked
 unreachable with no state; it opens and reads, older messages load, its photos and videos play,
 and the owner may pin it, mute it, and mark it read. Clients take no input there: no composer
-(the kit's `unreachable_note` in its place, which says whether the coordinator is down or only
-that worker), no answers to questions or approvals, and none of the menu's changing actions (the
+(the kit's `unreachable_note` in its place, which names the worker with no link to the
+coordinator: that one, or the one serving the client), no answers to questions or approvals, and none of the menu's changing actions (the
 kit's `chat_menu`). What is sent all the same comes to nothing, with that reason: a message as a
 notice in the chat, a request as its `error`, `reason: "worker_unreachable"`.
 
