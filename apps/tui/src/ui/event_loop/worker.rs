@@ -826,6 +826,94 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
+    /// The kinds of run and the runs going reach the New agent dialog, open
+    /// already or opened later.
+    #[test]
+    fn the_workers_runs_reach_the_new_agent_dialog() {
+        let flow = Flow::new();
+        let run =
+            json!({"kind": "github", "name": "GitHub run", "glyph": "", "svg": "", "png": ""});
+        let listed = json!([{"id": "git:repo", "name": "repo", "default_place": "github",
+            "checkouts": [{"place": "host", "path": "/tmp"}],
+            "places": [{"place": "github", "kind": "run", "clonable": true},
+                       {"place": "host", "os": "linux", "checkout": "/tmp"}]}]);
+        flow.worker
+            .reply("list_projects", json!({"projects": listed}));
+        // As a chooser's first read has them: each list is asked for at once.
+        let teams = || {
+            let state = Arc::new(std::sync::Mutex::new(None::<WorkerRead>));
+            let (read, reads) = mpsc::sync_channel(1);
+            let (terminals, published) = (flow.terminals.clone(), state.clone());
+            std::thread::spawn(move || {
+                read_worker(
+                    &terminals,
+                    &crate::config::History::default(),
+                    &published,
+                    &read,
+                    &std::sync::atomic::AtomicBool::new(false),
+                    Duration::from_millis(20),
+                )
+            });
+            loop {
+                reads
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("the worker is read");
+                if let Some(worker) = state.lock().unwrap().clone()
+                    && !worker.teams.projects.is_empty()
+                {
+                    break worker.teams;
+                }
+            }
+        };
+        let mut app = App::new(tree());
+        app.server = "/tmp/vendetta-test,100,1000".into();
+        app.teams = teams();
+        let dialog = crate::launch_ui::Dialog::new("repo".into(), "/tmp".into(), vec![])
+            .with_projects(app.teams.projects.clone());
+        app.launch_dialog = Some(dialog);
+        app.relist_launch();
+        let screen = rendered(&mut app, 120, 40);
+        assert!(screen.contains("New github run"), "{screen}");
+
+        flow.worker.reply(
+            "list_projects",
+            json!({"projects": listed, "runs": [run.clone()]}),
+        );
+        flow.worker.reply(
+            "list_workers",
+            json!({"workers": [{"name": "github-going", "run": run}]}),
+        );
+        app.teams = teams();
+        app.relist_launch();
+        let key = |app: &mut App, code| {
+            let (dialog, context) = app.keyed_screen().unwrap();
+            let key = crossterm::event::KeyEvent::from(code);
+            dialog.key(key, &context, &flow.terminals);
+        };
+        let joins = |app: &mut App| {
+            let screen = rendered(app, 120, 40);
+            assert!(screen.contains("New GitHub run"), "{screen}");
+            // Its name typed, the one going is joined.
+            for _ in 0..12 {
+                if rendered(app, 120, 40).contains("Run  ▏") {
+                    break;
+                }
+                key(app, KeyCode::Tab);
+            }
+            for c in "going".chars() {
+                key(app, KeyCode::Char(c));
+            }
+            let screen = rendered(app, 120, 40);
+            assert!(screen.contains("The agent joins github-going"), "{screen}");
+        };
+        joins(&mut app);
+
+        app.launch_dialog = None;
+        app.chat_place = Some(("repo".into(), "/tmp".into()));
+        crate::ui::keys::new_agent(&mut app, &None, None).unwrap();
+        joins(&mut app);
+    }
+
     /// The chooser lists the exited chats the apps do: one the history no
     /// longer holds, and one recorded under another tmux server, as after a
     /// reboot of another worker.

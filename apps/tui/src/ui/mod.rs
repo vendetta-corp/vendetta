@@ -853,15 +853,15 @@ impl App {
             }
             return;
         }
-        dialog.set_runs(
-            crate::launch_ui::run_words(&teams.runs),
-            teams.run_worker_names(),
-        );
         dialog.relist(
             &teams.projects,
             teams
                 .sandboxes_read
                 .then_some(teams.sandbox_projects.as_slice()),
+            (
+                crate::launch_ui::run_words(&teams.runs),
+                teams.run_worker_names(),
+            ),
         );
     }
 

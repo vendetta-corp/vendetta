@@ -389,7 +389,7 @@ pub(crate) fn chat_line(
 pub(crate) fn worker_tag(model: &Model, topic: &Topic, icons: &IconSet) -> Option<String> {
     let place = model.place(topic);
     let name = place.host.as_deref()?;
-    Some(match model.mark(topic, &place, icons) {
+    Some(match model.mark(&place, icons) {
         Some(glyph) => glyph,
         None => {
             let short: String = name.chars().take(WORKER_TAG).collect();

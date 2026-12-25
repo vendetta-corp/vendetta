@@ -1364,7 +1364,7 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     press(&mut dialog, KeyCode::Right);
     press(&mut dialog, KeyCode::Enter);
     assert!(dialog.confirming());
-    dialog.relist(&without, None);
+    dialog.relist(&without, None, Default::default());
     assert!(
         !dialog.confirming(),
         "it starts elsewhere than was reviewed"
@@ -1380,11 +1380,11 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     assert!(!dialog.confirming());
     assert_eq!(dialog.error, "Sandbox repo is no longer listed");
     // Back: the same pick starts.
-    dialog.relist(&listed, None);
+    dialog.relist(&listed, None, Default::default());
     assert_eq!(dialog.error, "");
     assert_eq!(dialog.arguments().unwrap()["place"], "repo");
     // The next place from one that is gone is the first listed.
-    dialog.relist(&without, None);
+    dialog.relist(&without, None, Default::default());
     dialog.field = at(&dialog, Input::Place);
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.arguments().unwrap()["place"], "host");
@@ -1396,7 +1396,7 @@ fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
     dialog.seed_provider("omp");
     dialog.field = at(&dialog, Input::Place);
     press(&mut dialog, KeyCode::Right);
-    dialog.relist(&unlinked, None);
+    dialog.relist(&unlinked, None, Default::default());
     let text = shown(&dialog);
     assert!(
         text.contains("‹ mac · macOS ›") && text.contains("mac is unreachable"),
@@ -1412,14 +1412,14 @@ fn a_project_that_goes_away_starts_nothing_and_a_renamed_one_keeps_its_form() {
         Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(listed.clone());
     dialog.seed_provider("claude");
     // Not read yet is not gone.
-    dialog.relist(&[], Some(&[]));
+    dialog.relist(&[], Some(&[]), Default::default());
     assert!(dialog.arguments().is_ok());
     let mut renamed = listed.clone();
     renamed[0].record.name = "shop".into();
-    dialog.relist(&renamed, None);
+    dialog.relist(&renamed, None, Default::default());
     assert_eq!(dialog.project, "shop");
     assert_eq!(dialog.arguments().unwrap()["project_id"], "git:repo");
-    dialog.relist(&other, None);
+    dialog.relist(&other, None, Default::default());
     let text = shown(&dialog);
     assert!(text.contains("shop is no longer listed"), "{text}");
     assert!(dialog.arguments().is_err());
@@ -1435,7 +1435,7 @@ fn a_project_that_goes_away_starts_nothing_and_a_renamed_one_keeps_its_form() {
         .with_sandboxes(vec![sandbox_named("pantry")]);
     dialog.seed_provider("claude");
     assert!(dialog.arguments().is_ok());
-    dialog.relist(&other, Some(&[]));
+    dialog.relist(&other, Some(&[]), Default::default());
     assert!(shown(&dialog).contains("pantry is no longer listed"));
     assert!(dialog.arguments().is_err());
 }
@@ -1570,7 +1570,7 @@ fn a_list_read_again_starts_in_the_main_checkout_and_the_innermost_names_the_fol
     .unwrap();
     // Opened before the projects were read.
     let mut dialog = Dialog::new("repo".into(), format!("{nested}/src"), vec![]);
-    dialog.relist(&listed, None);
+    dialog.relist(&listed, None, Default::default());
     assert_eq!(dialog.cwd, format!("{main}/src"));
     // A manager stays by its first member's worktree, whose folder within it
     // is the one it starts in elsewhere.
@@ -1579,7 +1579,7 @@ fn a_list_read_again_starts_in_the_main_checkout_and_the_innermost_names_the_fol
             key: "k".into(),
             name: "Fix".into(),
         }]);
-    manager.relist(&listed, None);
+    manager.relist(&listed, None, Default::default());
     assert_eq!(manager.cwd, format!("{nested}/src"));
     let args = manager.arguments().unwrap();
     assert_eq!(
@@ -1638,7 +1638,7 @@ fn an_unrelated_change_leaves_a_refused_pick() {
     assert!(said.contains("Claude stays off the Mac"), "{said}");
     let mut more = listed;
     more.extend(placed_projects());
-    dialog.relist(&more, None);
+    dialog.relist(&more, None, Default::default());
     assert_eq!((dialog.provider.as_str(), &dialog.error), ("claude", &said));
     // The next choice clears what was refused.
     press(&mut dialog, KeyCode::Right);
@@ -1651,7 +1651,7 @@ fn typing_a_folder_starts_no_project_that_went_away() {
     let mut dialog =
         Dialog::new("repo".into(), "/tm".into(), vec![]).with_projects(sandboxed("host"));
     dialog.seed_provider("claude");
-    dialog.relist(&placed_projects()[..1], None);
+    dialog.relist(&placed_projects()[..1], None, Default::default());
     dialog.field = at(&dialog, Input::Folder);
     dialog.paste("p");
     assert!(shown(&dialog).contains("repo is no longer listed"));
@@ -1661,8 +1661,8 @@ fn typing_a_folder_starts_no_project_that_went_away() {
     let mut dialog = Dialog::new("pantry".into(), "/tmp".into(), vec![])
         .with_projects(placed_projects())
         .with_sandboxes(vec![sandbox_named("pantry")]);
-    dialog.relist(&placed_projects(), Some(&[]));
-    dialog.relist(&sandboxed("host"), None);
+    dialog.relist(&placed_projects(), Some(&[]), Default::default());
+    dialog.relist(&sandboxed("host"), None, Default::default());
     dialog.field = at(&dialog, Input::Folder);
     press(&mut dialog, KeyCode::Backspace);
     dialog.paste("p");
@@ -1688,19 +1688,19 @@ fn a_review_whose_start_changed_goes_back_to_the_form() {
     };
     // Its default place became this host.
     let mut dialog = reviewing();
-    dialog.relist(&placed_logins(), None);
+    dialog.relist(&placed_logins(), None, Default::default());
     assert!(!dialog.confirming());
     assert_eq!(dialog.error, CHANGED);
     // Then it went away, which is said instead, and came back.
-    dialog.relist(&placed_projects()[..1], None);
+    dialog.relist(&placed_projects()[..1], None, Default::default());
     assert_eq!(dialog.error, "repo is no longer listed");
-    dialog.relist(&placed_logins(), None);
+    dialog.relist(&placed_logins(), None, Default::default());
     press(&mut dialog, KeyCode::Enter);
     assert!(dialog.confirming() && dialog.error.is_empty());
     // Something else changed: the review stays.
     let mut more = placed_logins();
     more.extend(placed_projects());
-    dialog.relist(&more, None);
+    dialog.relist(&more, None, Default::default());
     assert!(dialog.confirming());
     // The options read again deny its login: the form takes the one allowed.
     let mut dialog = reviewing();
@@ -1919,8 +1919,7 @@ fn a_new_run_that_cannot_start_is_off_with_its_reason() {
     press(&mut dialog, KeyCode::Left);
     let mut gone = with_run(None);
     gone[0].places.remove(0);
-    dialog.set_runs(Vec::new(), Vec::new());
-    dialog.relist(&gone, None);
+    dialog.relist(&gone, None, Default::default());
     let text = shown(&dialog);
     assert!(text.contains("‹ New GitHub run ›"), "{text}");
     assert!(dialog.arguments().is_err());

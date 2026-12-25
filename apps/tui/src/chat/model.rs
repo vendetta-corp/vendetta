@@ -291,7 +291,10 @@ impl Model {
         let worker = topic.worker.as_ref();
         let known = worker.and_then(|w| self.workers.iter().find(|known| known.id == w.id));
         KitStartPlace {
-            host: worker.map(|worker| worker.name.clone()),
+            host: known
+                .map(|known| &known.name)
+                .or_else(|| worker.map(|worker| &worker.name))
+                .cloned(),
             sandbox: None,
             run: known.and_then(|known| known.run.clone()),
         }
@@ -299,30 +302,18 @@ impl Model {
 
     /// What stands for the computer `place` names: a run's mark, else its
     /// worker's icon; none where fonts lack it.
-    pub(crate) fn mark(
-        &self,
-        topic: &Topic,
-        place: &KitStartPlace,
-        icons: &IconSet,
-    ) -> Option<String> {
+    pub(crate) fn mark(&self, place: &KitStartPlace, icons: &IconSet) -> Option<String> {
         if let Some(run) = &place.run {
             return icons.glyph(&run.glyph).map(str::to_owned);
         }
-        icons.worker(&self.worker_icon(topic)?).map(str::to_owned)
+        icons.worker(&self.worker_icon(place)?).map(str::to_owned)
     }
 
-    /// The icon of a chat's worker, as the kit picks it from the worker's OS
-    /// and the owner's choice; none off a coordinator.
-    pub(crate) fn worker_icon(&self, topic: &Topic) -> Option<String> {
-        let named = topic.start.as_ref().and_then(|start| {
-            let host = start_place(start, &self.workers).host?;
-            self.workers.iter().find(|known| known.name == host)
-        });
-        let known = match (named, &topic.worker) {
-            (None, None) => return None,
-            (None, Some(worker)) => self.workers.iter().find(|known| known.id == worker.id),
-            (named, _) => named,
-        };
+    /// The icon of the worker `place` names, as the kit picks it from the
+    /// worker's OS and the owner's choice; none off a coordinator.
+    pub(crate) fn worker_icon(&self, place: &KitStartPlace) -> Option<String> {
+        let host = place.host.as_ref()?;
+        let known = self.workers.iter().find(|known| known.name == *host);
         Some(vendetta_kit::names::worker_icon(
             known.map_or("", |known| known.os.as_str()),
             known.and_then(|known| known.icon.clone()),

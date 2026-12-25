@@ -177,15 +177,6 @@ impl Dialog {
         }
     }
 
-    /// Takes the kinds of run the places make, and the workers that are runs.
-    pub fn set_runs(&mut self, runs: Vec<RunWords>, workers: Vec<String>) {
-        if self.dispatched || (self.runs == runs && self.run_workers == workers) {
-            return;
-        }
-        (self.runs, self.run_workers) = (runs, workers);
-        self.recheck();
-    }
-
     /// Offers the places of the records `list_projects` lists.
     pub fn with_projects(mut self, projects: Vec<ListedProject>) -> Self {
         self.projects = projects;
@@ -206,6 +197,7 @@ impl Dialog {
         &mut self,
         projects: &[ListedProject],
         sandboxes: Option<&[crate::sandboxes_ui::Project]>,
+        (runs, run_workers): (Vec<RunWords>, Vec<String>),
     ) {
         // The worker always lists Chats: none is not read yet.
         let projects = Some(projects).filter(|projects| !projects.is_empty());
@@ -213,13 +205,15 @@ impl Dialog {
             || self.window
             || self.shared.is_some()
             || (projects.is_none_or(|projects| projects == self.projects)
-                && sandboxes.is_none_or(|sandboxes| sandboxes == self.sandboxes))
+                && sandboxes.is_none_or(|sandboxes| sandboxes == self.sandboxes)
+                && (&runs, &run_workers) == (&self.runs, &self.run_workers))
         {
             return;
         }
         let input = self.input();
         let record = self.record().cloned();
         let sandbox = self.sandbox().cloned();
+        (self.runs, self.run_workers) = (runs, run_workers);
         if let Some(projects) = projects {
             self.projects = projects.to_vec();
         }
@@ -259,7 +253,6 @@ impl Dialog {
                 .find(|choice| choice.place == picked.seen.place)
         {
             picked.seen = choice.clone().wire();
-            picked.runs.clone_from(&self.runs);
         }
         if self.members.is_empty() {
             self.move_to_main_checkout();

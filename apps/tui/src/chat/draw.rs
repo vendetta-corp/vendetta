@@ -606,7 +606,7 @@ impl ChatView {
             .map(|group| group.title());
         // The worker by its icon and name; a tag standing in for the icon is its name.
         let at = self.model.place(topic);
-        let mark = self.model.mark(topic, &at, icons);
+        let mark = self.model.mark(&at, icons);
         let worker = at.host.map(|name| match mark {
             Some(glyph) => format!("{glyph} {name}"),
             None => name,
