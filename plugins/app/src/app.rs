@@ -223,6 +223,8 @@ pub(crate) struct Live {
     pub(crate) turn_started_ms: Option<i64>,
     /// Its harness's permission mode, where it reports one.
     pub(crate) permission_mode: Option<String>,
+    /// When its model or effort last changed, where its harness says.
+    pub(crate) choice_ms: Option<i64>,
 }
 
 pub(crate) struct State {
@@ -383,6 +385,9 @@ pub(crate) struct State {
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
+    /// The keys links name each bound chat's conversation by
+    /// (`vendetta_protocol::reference::link_keys`).
+    link_keys: HashMap<String, Vec<String>>,
     /// Each bound chat's state and turn start as the worker last listed its
     /// agent, shown before the router's saved name catches up
     /// (`watch_states`). Never persisted.
@@ -448,6 +453,12 @@ pub(crate) struct State {
 pub(crate) struct BoundChat {
     pub topic: String,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     pub muted: bool,
     pub kept: bool,
     pub ephemeral: bool,
@@ -634,6 +645,7 @@ impl Hub {
                 self_worker: None,
                 locals: HashSet::new(),
                 conversation_keys: HashMap::new(),
+                link_keys: HashMap::new(),
                 live_states: HashMap::new(),
                 processes: HashMap::new(),
                 stopped: HashMap::new(),

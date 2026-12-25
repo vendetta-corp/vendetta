@@ -68,6 +68,16 @@ const LOGIN_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex",
 const loginWords = (harness: string, login: J): string =>
   login.provider === "native" ? `${harness}'s own login` : `${harness}'s ${login.source === "own" ? "own" : "coordinator"} ${LOGIN_LABELS[login.provider] ?? login.provider} login`;
 
+/** A Claude model's name by its id, as the agent's records show it. */
+export const modelName = (id: string): string => LAUNCH_OPTIONS.providers.flatMap((p) => p.models).find((m) => m.id === id)?.name ?? id;
+
+/** Tells every client that a chat's model or effort changed, as the server does once its agent's records say so. */
+export function choiceChanged(topic: string) {
+  const last = topics[topic].choice_ms ?? 0;
+  topics[topic] = { ...topics[topic], choice_ms: Math.max(Date.now(), last + 1) };
+  emit({ type: "topic", topic: topics[topic] });
+}
+
 function agentInfo(topic: string, at: number): J {
   const info = recordedInfo(topic, at);
   const moved = agentChoices[topic];
@@ -926,10 +936,10 @@ export function handleAgents(ws: any, frame: J) {
       agentChoiceSets.push(structuredClone(args));
       // One whose hooks take longer than the worker waits.
       if (choice.model === "slow-switch") return ok({ ...choice, queued: false, saved: false, switching: true });
-      const names: Record<string, string> = Object.fromEntries(LAUNCH_OPTIONS.providers.flatMap((p) => p.models.map((m) => [m.id, m.name])));
       const moved = (agentChoices[topic.id] ??= {});
-      if (choice.model) (moved.id = choice.model), (moved.name = names[choice.model] ?? choice.model);
+      if (choice.model) (moved.id = choice.model), (moved.name = modelName(choice.model));
       if (choice.effort) moved.effort = choice.effort;
+      if (!queued) choiceChanged(topic.id);
       return ok({ ...choice, queued, saved: true });
     }
     case "team_choices": {

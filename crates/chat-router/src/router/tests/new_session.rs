@@ -145,6 +145,28 @@ fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
     assert!(resume_calls(&harness).is_empty());
 }
 
+/// A link made before the old conversation had its session is not the new
+/// one's, though the chat goes on as it.
+#[test]
+fn a_reset_chat_leaves_the_early_keys_of_the_conversation_it_was() {
+    let (_directory, harness, mut router) = reset_fixture();
+    {
+        let mut h = harness.lock();
+        h.agents[0]["master"] = json!(false);
+        h.agents[0]["early_keys"] = json!(["early"]);
+    }
+    router.tick().unwrap();
+    assert_eq!(router.state.topics[0].early_keys, ["early"]);
+    let mut next = reset_agent(&harness);
+    next.as_object_mut().unwrap().remove("early_keys");
+    harness.lock().after_reset = Some(vec![next]);
+    update(&mut router, &harness, 1, "/new", false);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(router.state.topics[0].conversation_key, "conversation-new");
+    assert_eq!(router.state.topics[0].early_keys, [""; 0]);
+}
+
 /// The reset topic reads the new conversation: an answer of the old one still
 /// held back would never show.
 #[test]
@@ -516,6 +538,8 @@ fn master_reset_retains_owner_cursor_but_invalidates_old_controls_and_delivery_s
             chunks: 1,
             total_chunks: 2,
             fingerprint: "a".repeat(64),
+            listed: 0,
+            footer: String::new(),
         });
         topic.question_menus.push("old-question".into());
     }

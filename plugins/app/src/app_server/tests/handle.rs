@@ -169,25 +169,77 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
     assert_eq!(next_of(&mut other, "error")["id"], "g");
 }
 
-/// A worker's own app takes everything for a chat whose agent another worker
-/// runs, as the coordinator's does: the worker it calls passes it on.
-#[test]
-fn another_workers_chat_takes_input_on_a_worker() {
-    let fixture = fixture();
+const DESK: &str = "00112233aabbccdd";
+const VM: &str = "8899aabbccddeeff";
+
+/// The control calls a fixture's app made, in order.
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Worker desk's own app with a chat of worker vm's agent, and that agent's
+/// key; `reply` answers as desk does, but for its listing of the workers.
+fn on_desk(
+    vm_linked: bool,
+    reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
+) -> (Fixture, tempfile::TempDir, Calls, String, String) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let calls = fake_control(path.clone(), move |method, params| match method {
+        "list_workers" => Some(Ok(json!({"workers": [
+            {"id": DESK, "name": "desk", "state": "linked"},
+            {"id": VM, "name": "vm", "state": if vm_linked { "linked" } else { "unreachable" }},
+        ]}))),
+        _ => reply(method, params),
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a");
+    let key = vendetta_protocol::worker_key(VM, &inner).unwrap();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let topic = app.create("✓ checkout copy", None).unwrap().thread.unwrap();
-    let (vm, desk) = ("8899aabbccddeeff", "00112233aabbccdd");
-    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics": [{"conversation_key": key,
+                           "destination": {"channel": "app", "thread": topic}}]})
+        .to_string(),
+    )
+    .unwrap();
     {
         let mut state = fixture.hub.lock();
-        state.set_worker_id(Some(desk.to_owned()));
+        state.set_worker_id(Some(DESK.to_owned()));
         state.set_chats(vec![crate::app::BoundChat {
             topic: topic.clone(),
-            conversation_key: vendetta_protocol::worker_key(vm, &inner).unwrap(),
+            conversation_key: key.clone(),
             ..Default::default()
         }]);
         assert!(state.elsewhere(&topic));
     }
+    (fixture, directory, calls, topic, key)
+}
+
+/// A worker's own app takes everything for a chat whose agent another worker
+/// runs, as the coordinator's does: the worker it calls passes it on, naming
+/// that agent.
+#[test]
+fn another_workers_chat_takes_input_on_a_worker() {
+    let listed = |key: &str| {
+        json!({"agents": [{"id": "agent-1", "conversation_key": key, "state": "idle",
+                           "process_key": "process-1"}]})
+    };
+    let agent = Arc::new(Mutex::new(Value::Null));
+    let answers = agent.clone();
+    let (fixture, _directory, calls, topic, key) = on_desk(true, move |method, params| {
+        Some(Ok(match method {
+            "list_agents" => answers.lock().unwrap().clone(),
+            "list_history" => json!({"entries": []}),
+            "close_agent" => json!({"id": params["id"], "terminated": true}),
+            "kill_agent" => json!({"id": params["id"], "killed": true}),
+            "restart_agent" => json!({"id": params["id"], "restarted": true, "resending": 0}),
+            "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
+            "delete_agent" => json!({"agent": params["agent"], "deleted": true}),
+            "rename_agent" | "set_managers" => json!({}),
+            _ => return Some(Err("unexpected".into())),
+        }))
+    });
+    *agent.lock().unwrap() = listed(&key);
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
@@ -195,7 +247,137 @@ fn another_workers_chat_takes_input_on_a_worker() {
     );
     assert_eq!(next_of(&mut socket, "sent")["client_id"], "kept");
     // The endpoint names itself: a client paired here never falls back from it.
-    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], desk);
+    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], DESK);
+
+    for (action, more, method, named) in [
+        (
+            "rename",
+            json!({"name": "x"}),
+            "rename_agent",
+            json!({"conversation_key": key, "name": "x"}),
+        ),
+        (
+            "managers",
+            json!({"managers": []}),
+            "set_managers",
+            json!({"agent": key, "managers": []}),
+        ),
+        (
+            "interrupt",
+            json!({}),
+            "interrupt_agent",
+            json!({"id": "agent-1"}),
+        ),
+        (
+            "restart",
+            json!({}),
+            "restart_agent",
+            json!({"id": "agent-1", "force": false}),
+        ),
+        (
+            "force_stop",
+            json!({}),
+            "kill_agent",
+            json!({"id": "agent-1"}),
+        ),
+        (
+            "stop",
+            json!({}),
+            "close_agent",
+            json!({"id": "agent-1", "guard_state": true}),
+        ),
+        ("delete", json!({}), "delete_agent", json!({"agent": key})),
+    ] {
+        let mut args = more;
+        args["topic"] = json!(topic);
+        write(
+            &mut socket,
+            json!({"type":"agents","request":action,"action":action,"args":args}),
+        );
+        let done = next_of(&mut socket, "agents_result");
+        assert_eq!(done["request"], action, "{done}");
+        assert_eq!(done["ok"], true, "{done}");
+        let calls = calls.lock().unwrap();
+        let sent: Vec<&Value> = calls
+            .iter()
+            .filter(|(called, _)| called == method)
+            .map(|(_, params)| params)
+            .collect();
+        assert_eq!(sent, [&named], "{action}");
+    }
+}
+
+/// An agent of a worker out of reach runs on: what would stop, interrupt, or
+/// restart it says that worker can't be reached, whether the listings lack
+/// the agent already or its link ends as the call goes out.
+#[test]
+fn an_unreachable_workers_agent_is_out_of_reach_never_not_running() {
+    let ask = |vm_linked: bool, lists: bool, says: &'static str| {
+        let agent = Arc::new(Mutex::new(Value::Null));
+        let listed = agent.clone();
+        let (fixture, _directory, calls, topic, key) =
+            on_desk(vm_linked, move |method, _| match method {
+                "list_agents" => Some(Ok(listed.lock().unwrap().clone())),
+                "list_history" => Some(Ok(json!({"entries": []}))),
+                _ => Some(Err(says.into())),
+            });
+        let entry = json!({"id": "agent-1", "conversation_key": key, "state": "running",
+                           "process_key": "process-1"});
+        *agent.lock().unwrap() = json!({"agents": if lists { vec![entry] } else { Vec::new() }});
+        let (mut socket, _, _) = pair(&fixture);
+        let refused: Vec<Value> = ["stop", "force_stop", "restart", "interrupt"]
+            .into_iter()
+            .map(|action| {
+                write(
+                    &mut socket,
+                    json!({"type":"agents","request":action,"action":action,"args":{"topic":topic}}),
+                );
+                let refused = next_of(&mut socket, "agents_result");
+                assert_eq!(refused["ok"], false, "{refused}");
+                refused
+            })
+            .collect();
+        let sent = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| !method.starts_with("list_"))
+            .count();
+        (refused, sent)
+    };
+    const AWAY: &str = "worker_unreachable: vm is not linked to the coordinator now";
+    for (vm_linked, lists, says, calls) in [
+        (false, false, "vm can't be reached. Nothing was ", 0),
+        (
+            true,
+            true,
+            "vm is not linked to the coordinator now. Nothing was ",
+            4,
+        ),
+    ] {
+        let (refused, sent) = ask(vm_linked, lists, AWAY);
+        assert_eq!(sent, calls);
+        for refused in refused {
+            assert_eq!(refused["reason"], "worker_unreachable", "{refused}");
+            assert_eq!(refused["uncertain"], false, "{refused}");
+            let message = refused["message"].as_str().unwrap();
+            assert!(message.starts_with(says), "{refused}");
+        }
+    }
+    // Linked, and no such agent there: not running. An outcome not known stays so.
+    for refused in ask(true, false, AWAY).0 {
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains("is not running"), "{refused}");
+    }
+    for refused in ask(
+        true,
+        true,
+        "worker_uncertain: vm's link ended; it may have run",
+    )
+    .0
+    {
+        assert_eq!(refused["uncertain"], true, "{refused}");
+    }
 }
 
 #[test]

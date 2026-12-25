@@ -36,7 +36,7 @@ use vendetta_protocol::{
         coordinator::{CoordinatorStatus, LinkState},
     },
 };
-use vendetta_protocol_rt::{Client, Heartbeat, terminating};
+use vendetta_protocol_rt::{Client, Heartbeat, terminating, terminating_flag};
 use vendetta_telegram_bot::api::{BotClient, BotIdentity};
 
 const HEARTBEAT_LIMIT: Duration = Duration::from_secs(120);
@@ -54,6 +54,8 @@ const STOP_ASK: Duration = Duration::from_secs(2);
 const HISTORY_LIMIT: usize = 200;
 const ALBUM_QUIET: Duration = Duration::from_secs(2);
 const ALBUM_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a stop goes on beginning sends to Telegram.
+const SEND_GRACE: Duration = Duration::from_secs(2);
 const MAX_PENDING_ALBUMS: usize = 128;
 
 mod actions;
@@ -138,6 +140,9 @@ pub(crate) struct PollConfig {
     pub resume_poll: Duration,
     pub retry_min: Duration,
     pub retry_max: Duration,
+    /// How long a stop goes on beginning sends: from the stop, or from the start of the
+    /// one it met when that fails.
+    pub send_grace: Duration,
 }
 
 impl Default for PollConfig {
@@ -156,6 +161,7 @@ impl Default for PollConfig {
             resume_poll: RESUME_POLL,
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(60),
+            send_grace: SEND_GRACE,
         }
     }
 }
@@ -289,8 +295,9 @@ pub fn run() -> Result<()> {
 
     let state = StateStore::open_default()?;
     let stop = Arc::new(AtomicBool::new(false));
-    let token = settings.token.load(&stop)?;
+    let token = settings.token.load(terminating_flag())?;
     let bot = BotClient::new(token, stop.clone())?;
+    let bot = bot.winding_down(Arc::new(terminating), SEND_GRACE);
     let identity = bot.get_me()?;
 
     let feed = Client::from_env(PLUGIN)?;
@@ -329,6 +336,9 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
         feed,
         actions,
     } = clients;
+    let gate = Arc::new(SendGate::new(stop.clone()));
+    let stopping = gate.clone();
+    let bot = bot.winding_down(Arc::new(move || stopping.stopping()), config.send_grace);
     feed.subscribe(&[
         Topic::Agents,
         Topic::Transcripts,
@@ -384,6 +394,9 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             &heartbeat,
             config.read_retry,
         );
+        // Saved first: a kill during a send leaves it told as maybe not posted, never read again
+        // and posted twice.
+        sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
         let dropped = drain_outbound_queue_with_retry_bounds(
             &bot,
             &mut tracker,
@@ -428,7 +441,6 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
 
     let (action_tx, action_rx) = mpsc::channel::<ActionJob>();
     let (outcome_tx, outcome_rx) = mpsc::channel::<ActionOutcome>();
-    let gate = Arc::new(SendGate::new(stop.clone()));
     let action_gate = gate.clone();
     let action_bot = bot.clone_client()?;
     let media_cache = PhotoCache::new(state.media_dir())?;
@@ -736,6 +748,9 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             }
 
             // Flush any immediate responses before waiting on control-socket events.
+            if !outbound_queue.is_empty() {
+                sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+            }
             let dropped = drain_outbound_queue_with_retry_bounds(
                 &bot,
                 &mut tracker,
@@ -874,6 +889,9 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             );
 
             // Drain outbound queue each loop tick (handling 429 retry_after backoff).
+            if !outbound_queue.is_empty() {
+                sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+            }
             let dropped = drain_outbound_queue_with_retry_bounds(
                 &bot,
                 &mut tracker,
@@ -950,7 +968,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
         eprintln!("vendetta-telegram-group: could not say what was not sent: {err:#}");
     }
     for send in std::mem::take(&mut outbound_queue) {
-        notes.unposted(None, send.chat_id);
+        notes.not_posted(send.chat_id);
     }
     if !active_turns.is_empty() && lease_moved(&feed) {
         // Nobody reads these answers any more: the next holder knows nothing of the turns.

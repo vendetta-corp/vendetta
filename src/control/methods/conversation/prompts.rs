@@ -168,15 +168,7 @@ fn send_once(
                 Ok(serde_json::to_value(receipt)?)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                // Escape in its terminal: the harness itself dropped the prompt.
-                let stopped = vendetta_agents::agents::interactive::inspect(&agent, start)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|inspection| inspection.stopped);
-                Ok(serde_json::to_value(Sent {
-                    reason: stopped.then_some(SendRefusal::Blocked(InputBlockReason::Stopped)),
-                    ..Sent::refused(&args.id)
-                })?)
+                Ok(serde_json::to_value(Sent::refused(&args.id))?)
             }
             // A command that opens a panel only its terminal shows: never run.
             Err(error) if error.is::<vendetta_agents::agents::interactive::TerminalOnly>() => {
@@ -186,16 +178,18 @@ fn send_once(
                     ..Sent::refused(&args.id)
                 })?)
             }
-            // A slash command whose dialog waits in the terminal.
-            Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
-                let reason = InputBlockReason::TerminalPrompt;
-                Ok(serde_json::to_value(Sent {
-                    reason: Some(SendRefusal::Blocked(reason)),
-                    message: Some(reason.message().into()),
-                    ..Sent::refused(&args.id)
-                })?)
-            }
-            Err(error) => Err(error),
+            // A slash command whose dialog waits in the terminal, or Escape
+            // pressed there.
+            Err(error) => match error.downcast_ref::<InputBlockReason>() {
+                Some(reason @ (InputBlockReason::TerminalPrompt | InputBlockReason::Stopped)) => {
+                    Ok(serde_json::to_value(Sent {
+                        reason: Some(SendRefusal::Blocked(*reason)),
+                        message: Some(reason.message().into()),
+                        ..Sent::refused(&args.id)
+                    })?)
+                }
+                _ => Err(error),
+            },
         };
     };
     let Some(runs) = still_shown(&agent, &*control.terminals) else {
@@ -726,16 +720,10 @@ pub(super) fn set_agent_choice(
                         }
                     }
                     Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                        let stopped =
-                            vendetta_agents::agents::interactive::inspect(&current, &start)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|inspection| inspection.stopped);
-                        return reject(if stopped {
-                            InputBlockReason::Stopped
-                        } else {
-                            InputBlockReason::Unavailable
-                        });
+                        return reject(InputBlockReason::Unavailable);
+                    }
+                    Err(error) if error.downcast_ref() == Some(&InputBlockReason::Stopped) => {
+                        return reject(InputBlockReason::Stopped);
                     }
                     // Claude asks in its terminal to confirm the change, which
                     // waits for that answer.

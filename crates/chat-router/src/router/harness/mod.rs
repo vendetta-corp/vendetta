@@ -150,6 +150,10 @@ pub struct Harness {
     pub secret_requests: Vec<Value>,
     /// The other workers that do not answer `secret_requests`, by id.
     pub secrets_unanswered: Vec<String>,
+    /// Those are not linked, so none was asked.
+    pub secrets_unlinked: bool,
+    /// Each `secret_requests`' arguments, in order.
+    pub secret_reads: Vec<Value>,
     /// `secret_decide` is refused with this, as before it leaves the worker.
     pub refuse_secret_decide: Option<String>,
     /// Each `secret_decide`'s arguments, in order.
@@ -275,14 +279,16 @@ pub struct Harness {
     pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
-    /// Why another worker deletes nothing (`delete_agent`).
-    pub refuse_delete_agent: Option<&'static str>,
+    /// Another worker's answer to `delete_agent`; it deletes when none.
+    pub delete_agent_reply: Option<std::result::Result<Value, &'static str>>,
     /// `delete_history` fails, once its caller's state file shows the intent handed over.
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.
     pub history_answers: Option<usize>,
     /// What `list_history` is refused with, asked for another worker's conversation.
     pub history_refusal: Option<String>,
+    /// The refusal of any history read once an agent was stopped.
+    pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
     /// How `process_gone` says each process was ended, by its key.

@@ -14,6 +14,8 @@ mod teams;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(super) use listings::prompts_of;
 pub(crate) use listings::save_history;
 pub use listings::{ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
@@ -288,6 +290,10 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             return teams::keys_call(control, &links, name, args, &["members", "manager"]);
         }
         "delete_agent" => {
+            // The sandbox hears the host's owner ask, whoever asked here.
+            if args["exited"] == true {
+                control.require_linked_owner(name)?;
+            }
             let result = teams::keys_call(control, &links, name, args, &["agent"]);
             // A container chat's notes between people stay here, with its sharer.
             if let Ok(Some(deleted)) = &result

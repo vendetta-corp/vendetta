@@ -150,9 +150,10 @@ pane's shell takes the contract's name as `$0`, the argument the core finds pane
   none. A re-ask's error stays uncertain; so does a command whose worker restarted. Every other
   method says in docs/protocol.md whether a cut leaves it uncertain; `service_call` is never
   resent.
-- The link's own requests never touch that ledger, which is on disk: a `host_take` with the first
-  take's id is answered from memory while the call is held, any other is refused as taken; call
-  ids are unique per worker run, and a repeated `host_reply` is ignored.
+- The link's own requests never touch that ledger, which is on disk. A call is taken once; its
+  number is random, so one from the worker's last run means nothing to the next. A `host_reply`
+  the link cut is sent over the next one only while `host_calls` lists its call as `taken`, never
+  to an image that lists none; a second one for a call that has its answer is refused.
 - The reporter ends after 90 s without a line from the host, leaving sockets a newer one made.
   Pings keep their own 2 s timer.
 - Agents' own connections (Claude, MCP, git) end with the link and are made again by them.

@@ -101,9 +101,10 @@ git for-each-ref --format="%(objectname)%09%(refname)" refs/heads/ || exit 1
 what=$2 root=$(git rev-parse --absolute-git-dir) || exit 1
 # Git on the git folder this is in. It would go to the worktree of a submodule first, which may be gone.
 repo() { git --git-dir=. --work-tree=. "$@"; }
+# Its refs are files here, and some gits ask which is meant.
 commits() {
   kind=$1; shift
-  repo rev-list --no-commit-header --format="$kind %H" "$@"
+  repo rev-list --no-commit-header --format="$kind %H" "$@" --
 }
 unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
 count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }

@@ -17,6 +17,7 @@ use vendetta_base::link;
 pub mod master;
 pub mod plugin_secrets;
 pub mod plugins;
+pub mod policy;
 pub mod projects;
 pub mod proxies;
 pub mod registry;
@@ -57,7 +58,7 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Make a single-use code a worker joins with: 10 minutes, 5 tries.
+    /// Make a single-use code a worker joins with, for 10 minutes.
     Invite {
         /// The joining worker's name; else the name it gives.
         name: Option<String>,

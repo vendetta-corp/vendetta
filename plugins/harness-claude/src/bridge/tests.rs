@@ -40,6 +40,7 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
 
 fn host() -> Host {
     Host {
+        first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
             pid: 1,
@@ -62,7 +63,6 @@ fn host() -> Host {
             subagents: Vec::new(),
             usage: None,
             effort: None,
-            stopped: false,
             approvals: Vec::new(),
             dialog: None,
             unseen: None,
@@ -87,6 +87,10 @@ fn host() -> Host {
         shells: Vec::new(),
         policy_wait: None,
         held: None,
+        header: None,
+        switching: None,
+        switches: Default::default(),
+        choice_ms: None,
     }
 }
 #[test]
@@ -367,7 +371,8 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
         vec![Background {
             id: "bjob".into(),
             kind: BackgroundKind::Shell,
-            serving: false
+            serving: false,
+            commands: Vec::new(),
         }]
     );
     assert_eq!(kept.background_shown().state, State::Running);
@@ -979,35 +984,230 @@ fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     host.healthy = None;
     assert_eq!(running(&host), Value::Null, "stale");
 }
-#[test]
-fn inspection_tells_a_stop_from_the_terminal() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut host = host();
-    host.hook = dir.path().join("claude-native.json");
-    let stopped = |host: &Host| {
-        let request = External {
-            v: 1,
-            identity: host.identity.clone(),
-            op: Operation::Inspect,
-        };
-        let mut response = host.response();
-        assert_eq!(host.operation(request, &mut response).unwrap(), None);
-        response["stopped"].clone()
-    };
-    let state = |seq: u64, stopped: Option<bool>| {
-        let mut state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
-        if let Some(stopped) = stopped {
-            state["stopped"] = json!(stopped);
+/// A helper of the session `session`, and the transcript its switches are read from.
+struct Switched {
+    dir: tempfile::TempDir,
+    host: Host,
+    seq: u64,
+}
+impl Switched {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("session.jsonl"), "").unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        Self { dir, host, seq: 1 }
+    }
+    /// As Claude records a command's output, `ago` milliseconds before now.
+    fn output(&self, text: &str, ago: i64) {
+        let at = chrono::Utc::now() - chrono::Duration::milliseconds(ago);
+        let line = json!({"type":"user","isSidechain":false,"sessionId":"session","timestamp":at.to_rfc3339(),
+            "message":{"role":"user","content":format!("<local-command-stdout>{text}</local-command-stdout>")}});
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(self.dir.path().join("session.jsonl"))
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+    fn header(&mut self, effort: Value) {
+        self.seq += 1;
+        let state = json!({"v":1,"seq":self.seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        self.host
+            .control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        self.host.switches.transcript = Some(self.dir.path().join("session.jsonl"));
+    }
+    fn told(&self) -> Option<i64> {
+        serde_json::from_slice::<HookRecord>(&fs::read(&self.host.hook).unwrap())
+            .unwrap()
+            .choice_ms
+    }
+    /// What the record tells after the next look.
+    fn look(&mut self) -> Option<i64> {
+        if let Some(switching) = &mut self.host.switching {
+            switching.look = Instant::now();
         }
-        serde_json::to_vec(&state).unwrap()
+        self.host.settle_switch().unwrap();
+        self.told()
+    }
+    /// The same once it waits no longer.
+    fn wait_out(&mut self) -> Option<i64> {
+        self.host.switching.as_mut().unwrap().until = Instant::now();
+        self.look()
+    }
+}
+/// The record tells of a switch only once the transcript does: an app that then
+/// reads `agent_info` never gets the model or effort from before.
+#[test]
+fn a_switch_is_told_once_the_transcript_names_it() {
+    let mut s = Switched::new();
+    // What a helper first reads is no switch.
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), None);
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), None);
+
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(s.look(), None, "not in the transcript yet");
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let first = s.look().unwrap();
+    assert!(s.host.switching.is_none());
+
+    // An earlier line of the same kind is not this one.
+    s.output("Set effort level to high (this session only)", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    assert_eq!(s.look(), Some(first));
+    s.output("Set effort level to max (this session only)", 0);
+    let second = s.look().unwrap();
+    assert!(second > first);
+
+    // Any other state keeps it.
+    s.host.healthy = None;
+    s.host.persist().unwrap();
+    assert_eq!(s.told(), Some(second));
+}
+#[test]
+fn a_line_already_counted_is_not_the_next_switchs() {
+    let mut s = Switched::new();
+    // Recorded before the agent restarted on another model.
+    s.output("Set model to `Opus 5.6`", 60_000);
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), before, "the line is the earlier process's");
+    s.output("Set model to `Opus 5.6`", 0);
+    let first = s.look();
+    assert!(first > before);
+
+    // The header may move with no line, as a level the environment sets does.
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    let second = s.look();
+    assert!(second > first);
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    let third = s.wait_out();
+    assert!(third > second);
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    assert_eq!(s.look(), third, "the line was the switch's before");
+    s.output("Set effort level to max", 0);
+    assert!(s.look() > third);
+}
+#[test]
+fn a_line_that_comes_late_is_told_again() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    let first = s.wait_out();
+    assert!(first > before, "told all the same");
+    assert_eq!(s.look(), first);
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let second = s.look();
+    assert!(second > first, "agent_info has it only now");
+    assert!(s.host.switching.is_none());
+
+    // One that never comes is looked for no longer than that.
+    s.header(json!({"model":"Haiku 4.5","unknown":true}));
+    let third = s.wait_out();
+    assert!(third > second);
+    assert_eq!(s.wait_out(), third);
+    assert!(s.host.switching.is_none());
+}
+#[test]
+fn a_model_and_effort_switched_together_are_told_at_once() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.output("Set model to `Sonnet 5.6`", 0);
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    let first = s.look();
+    assert!(first > before);
+    assert!(s.host.switching.is_none());
+
+    // The header names each in turn, before either line is there: one change.
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.output("Set effort level to low", 0);
+    assert_eq!(
+        s.look(),
+        first,
+        "agent_info still has the model from before"
+    );
+    s.output("Set model to `Opus 5.6`", 0);
+    assert!(s.look() > first);
+}
+#[test]
+fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let told = s.look();
+    assert!(told.is_some());
+    // A deploy replaces the helper.
+    let replace = |s: &mut Switched| {
+        let mut next = host();
+        next.hook = s.host.hook.with_extension("next.json");
+        next.observed = carried(&[(s.host.hook.clone(), true)], 1, "1");
+        next.choice_ms = next.observed.as_ref().and_then(|was| was.choice_ms);
+        s.host = next;
+        next_ms();
     };
-    host.control("/state", &state(2, Some(true))).unwrap();
-    assert_eq!(stopped(&host), json!(true));
-    host.control("/state", &state(3, None)).unwrap();
-    assert_eq!(stopped(&host), json!(false));
-    host.control("/state", &state(4, Some(true))).unwrap();
-    host.healthy = None;
-    assert_eq!(stopped(&host), json!(false), "stale");
+    replace(&mut s);
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(s.look(), told);
+    assert_eq!(s.wait_out(), told, "nothing changed");
+    assert!(s.host.switching.is_none());
+
+    // Switched as no helper ran.
+    replace(&mut s);
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    assert!(s.look() > told);
+}
+/// Without `CLAUDE_CONFIG_DIR`, Claude keeps its transcripts in the home folder.
+#[test]
+fn a_transcript_is_found_in_the_home_folder_and_where_the_config_is_set() {
+    let home = tempfile::tempdir().unwrap();
+    let id = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    let place = |root: &Path| {
+        let project = root.join("projects/-work");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join(format!("{id}.jsonl")),
+            format!(
+                "{}\n",
+                json!({"type":"user","sessionId":id,"isSidechain":false,"cwd":root,"uuid":"message",
+                    "parentUuid":null,"message":{"role":"user","content":"synthetic"}})
+            ),
+        )
+        .unwrap();
+        fs::canonicalize(project.join(format!("{id}.jsonl"))).unwrap()
+    };
+    let (usual, set) = (
+        place(&home.path().join(".claude")),
+        place(&home.path().join("set")),
+    );
+    // SAFETY: each test runs in its own process, before any thread of it reads these.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::remove_var("CLAUDE_CONFIG_DIR");
+    }
+    let found = |path: Option<PathBuf>| path.map(|path| fs::canonicalize(path).unwrap());
+    assert_eq!(found(super::wire::transcript(id)), Some(usual.clone()));
+    // So a prompt sent mid-turn is looked for in Claude's queue there too.
+    assert_eq!(
+        found(Queued::new(id).map(|queued| queued.path)),
+        Some(usual)
+    );
+    // SAFETY: as above.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", home.path().join("set")) };
+    assert_eq!(found(super::wire::transcript(id)), Some(set));
 }
 #[test]
 fn a_mod_from_another_release_keeps_its_session_linked() {
@@ -1063,8 +1263,8 @@ fn http_rejects_ambiguous_framing() {
     }
 }
 #[test]
-fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
-    for status in ["taken", "after_turn"] {
+fn what_was_left_unsent_is_refused_with_why() {
+    for status in ["taken", "after_turn", "stopped"] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -1087,7 +1287,7 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
         std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
-        assert_eq!(reply["rejected"], true, "nothing was interrupted");
+        assert_eq!(reply["rejected"], true, "nothing was sent");
         assert_eq!(reply["error"], status);
     }
 }
@@ -1956,6 +2156,24 @@ fn companion_replacement_is_preserved_with_external_provenance() {
     assert!(fixture.path.with_extension("owner").exists());
     assert!(control.exists());
     assert!(control.with_extension("owner").exists());
+}
+/// A Claude's one record names its first session after `/clear` too, over a
+/// helper restart: a link made before it had a session is never the second's.
+#[test]
+fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    let prefix = native::record_prefix(ID, 1, "1");
+    host.hook = dir.path().join(format!("{prefix}4000001-1.json"));
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    assert_eq!(host.identity.session_id, "replacement");
+    let sessions = native::sessions_of(dir.path(), ID, 1, "1");
+    assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
+    assert!(native::sessions_of(dir.path(), ID, 1, "2").is_empty());
+    let next = dir.path().join(format!("{prefix}4000002-1.json"));
+    let prior = earlier(dir.path(), 1, "1", &next);
+    let first = first_session(&prior, 1, "1");
+    assert_eq!(first.as_deref(), Some("session"));
 }
 #[test]
 fn unknown_keeps_the_last_known_time_and_state() {

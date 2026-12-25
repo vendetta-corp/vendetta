@@ -346,14 +346,29 @@ enum TextMeasure {
             layout.drawGlyphs(forGlyphRange: glyphs, at: point)
         }
 
-        /// The link under a point, if the point is on the link's glyphs.
-        func link(at point: CGPoint) -> URL? {
+        /// The link under a point and its characters, if the point is on the link's glyphs.
+        func link(at point: CGPoint) -> (url: URL, range: NSRange)? {
             guard storage.length > 0 else { return nil }
             let glyph = layout.glyphIndex(for: point, in: container)
             let box = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             guard box.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
-            let value = storage.attribute(TextMeasure.link, at: layout.characterIndexForGlyph(at: glyph), effectiveRange: nil)
-            return (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
+            return link(of: layout.characterIndexForGlyph(at: glyph))
+        }
+
+        /// The link a character is in, with all its characters.
+        func link(of character: Int) -> (url: URL, range: NSRange)? {
+            guard character < storage.length else { return nil }
+            var range = NSRange()
+            let value = storage.attribute(
+                TextMeasure.link, at: character, longestEffectiveRange: &range,
+                in: NSRange(location: 0, length: storage.length))
+            guard let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:)) else { return nil }
+            return (url, range)
+        }
+
+        /// Where characters are drawn, on every line they take.
+        func rect(of range: NSRange) -> CGRect {
+            layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: container)
         }
     }
 
@@ -411,6 +426,16 @@ final class TextTiles: UIView {
         var width: CGFloat? = nil
         /// What VoiceOver says for it, when not its text.
         var spoken: String? = nil
+
+        @MainActor var laid: TextMeasure.Laid { TextMeasure.lay(text, width: width ?? frame.width, lines: lines) }
+    }
+
+    /// A link in one of the texts.
+    struct Link {
+        let url: URL
+        /// Its text's place in `texts`, and its characters there.
+        let text: Int
+        let range: NSRange
     }
 
     /// One strip: the texts crossing it, drawn from its top.
@@ -431,7 +456,7 @@ final class TextTiles: UIView {
             MainActor.assumeIsolated {
                 for text in texts {
                     let at = CGPoint(x: text.frame.minX - frame.minX, y: text.frame.minY - frame.minY)
-                    TextMeasure.lay(text.text, width: text.width ?? text.frame.width, lines: text.lines).draw(at: at)
+                    text.laid.draw(at: at)
                 }
             }
         }
@@ -482,14 +507,19 @@ final class TextTiles: UIView {
     }
 
     /// The link under a point, in the text drawn there.
-    func link(at point: CGPoint) -> URL? {
-        MainActor.assumeIsolated {
-            for text in texts where text.frame.contains(point) {
-                return TextMeasure.lay(text.text, width: text.width ?? text.frame.width, lines: text.lines)
-                    .link(at: CGPoint(x: point.x - text.frame.minX, y: point.y - text.frame.minY))
-            }
-            return nil
-        }
+    func link(at point: CGPoint) -> Link? {
+        guard let index = texts.firstIndex(where: { $0.frame.contains(point) }) else { return nil }
+        let text = texts[index]
+        return text.laid.link(at: CGPoint(x: point.x - text.frame.minX, y: point.y - text.frame.minY))
+            .map { Link(url: $0.url, text: index, range: $0.range) }
+    }
+
+    /// A link's words and where they are drawn, while the texts still hold it.
+    func drawn(_ link: Link) -> (words: NSAttributedString, rect: CGRect)? {
+        guard texts.indices.contains(link.text) else { return nil }
+        let text = texts[link.text]
+        guard let now = text.laid.link(of: link.range.location), now.url == link.url, now.range == link.range else { return nil }
+        return (text.text.attributedSubstring(from: link.range), text.laid.rect(of: link.range).offsetBy(dx: text.frame.minX, dy: text.frame.minY))
     }
 
     /// Each text, for VoiceOver, in `container`.

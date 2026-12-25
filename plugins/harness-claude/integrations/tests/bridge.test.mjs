@@ -1245,25 +1245,66 @@ test('usage: windows first seen after a response or a first read are as of then'
   assert.equal(broken.usage.limits[0].at_ms, null);
 });
 
-test('Escape in the terminal stands until the person types; Vendetta\'s own abort is not one', () => {
-  const bridge = new NativeBridge();
-  // Vendetta aborted this turn itself.
-  bridge.aborting = 'own';
-  bridge.turnEnded({ turnId: 'own', reason: 'aborted' });
-  assert.equal(bridge.stopped, false);
-  assert.equal(bridge.aborting, null);
-  bridge.turnEnded({ turnId: 'answered', reason: 'answer' });
-  assert.equal(bridge.stopped, false);
-  // The person's Escape.
-  bridge.turnEnded({ turnId: 'escaped', reason: 'aborted' });
-  assert.equal(bridge.stopped, true);
-  assert.equal(bridge.snapshot().stopped, true);
-  // A Mod's prompt, or a dropped one, is not the person's input.
-  bridge.inputEntered({ text: 'from vendetta', origin: { kind: 'plugin', name: 'vendetta', asUser: true } }, { text: 'from vendetta' });
-  bridge.inputEntered({ text: 'typed' }, { drop: 'blocked' });
-  assert.equal(bridge.stopped, true);
-  bridge.inputEntered({ text: 'typed' }, { text: 'typed' });
-  assert.equal(bridge.stopped, false);
+test('what Claude refuses after Escape, over a turn or a command, says so until someone types; no other refusal does', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const { $ } = harness;
+  let stands = false;
+  $.prompt.submit = async ({ text }) => stands ? { drop: 'any words of Claude\'s' } : { text };
+  $.command = { list: async () => [{ name: 'compact' }], run: async () => { if (stands) throw new Error('any words of Claude\'s'); return {}; } };
+  const send = async (text, id) => {
+    harness.poll({ id: id.repeat(32), session_id: 'session', op: 'submit', text });
+    for (let i = 0; i < 100 && harness.settles.at(-1)?.id !== id.repeat(32); i++) await settle();
+    return harness.settles.at(-1).status;
+  };
+  const escape = () => { stands = true; return harness.invoke('session.stop', { isTurnRunning: true }, async e => e); };
+  const composer = { kind: 'composer' };
+  try {
+    await harness.invoke('turn.start', { turnId: 't', text: '' }, async () => ({ turnId: 't' }));
+    // Vendetta's own abort of a turn is no Escape.
+    await harness.invoke('turn.complete', { turnId: 't', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    stands = true;
+    assert.equal(await send('hello', '1'), 'rejected');
+    await escape();
+    assert.equal(await send('hello', '2'), 'stopped');
+    assert.equal(await send('/compact', '3'), 'stopped');
+    // Refused whatever stands.
+    assert.equal(await send('/clear', '4'), 'rejected');
+    // A command typed there lifts it, as a prompt does; Vendetta's own does not.
+    await harness.invoke('command.run', { command: 'cost', args: '', origin: { kind: 'plugin', name: 'vendetta' } }, async () => ({}));
+    assert.equal(await send('hello', '5'), 'stopped');
+    await harness.invoke('command.run', { command: 'cost', args: '', origin: composer }, async () => ({}));
+    assert.equal(await send('hello', '6'), 'rejected');
+    assert.equal(await send('/compact', '7'), 'uncertain');
+    await escape();
+    await harness.invoke('prompt.submit', { text: 'typed', origin: composer }, async () => ({ drop: 'blocked' }));
+    assert.equal(await send('hello', '8'), 'stopped');
+    await harness.invoke('prompt.submit', { text: 'typed', origin: composer }, async e => ({ text: e.text }));
+    assert.equal(await send('hello', '9'), 'rejected');
+  } finally { await harness.close(); }
+});
+
+test('a prompt Claude had queued as Escape came, and a command it cut off, are told apart', async () => {
+  const { bridge, $, calls } = fixture();
+  const status = () => calls.findLast(c => c.url.endsWith('/settle')).body.status;
+  const entered = deferred();
+  $.prompt.submit = () => entered.promise;
+  const sent = bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: false }, bridge.socket);
+  await settle();
+  bridge.stopped = true;
+  entered.resolve({ drop: 'removed' });
+  await sent;
+  assert.equal(status(), 'stopped');
+  // It ran when Escape came: nobody says it was not sent.
+  bridge.stopped = false;
+  const run = deferred();
+  $.command = { list: async () => [{ name: 'compact' }], run: () => run.promise };
+  const ran = bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: '/compact', require_idle: false }, bridge.socket);
+  await settle();
+  assert.ok(bridge.command);
+  bridge.stopped = true;
+  run.reject(new Error('stopped'));
+  await ran;
+  assert.equal(status(), 'uncertain');
 });
 
 test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, async () => {
@@ -1307,11 +1348,11 @@ test('the header tells the model and effort the next prompt runs with', { timeou
     await told('Sonnet 5.6', { model: 'Sonnet 5.6', wanted: 'low' });
     // Claude sends no level, or one it does not say.
     variables.CLAUDE_CODE_EFFORT_LEVEL = 'auto';
-    await told('Opus 5.6', undefined);
+    await told('Opus 5.6', { model: 'Opus 5.6', unknown: true });
     delete variables.CLAUDE_CODE_EFFORT_LEVEL;
     settings = { modelSettings: { 'claude-opus-5-6': { maxEffortLevel: 'low' } } };
-    await told('Fable 5.1', undefined);
-    await told('Opus 5.6 with extreme effort', undefined);
+    await told('Fable 5.1', { model: 'Fable 5.1', unknown: true });
+    await told('Opus 5.6 with extreme effort', { model: 'Opus 5.6', unknown: true });
   } finally {
     await harness.close();
   }
@@ -1326,7 +1367,7 @@ test('a header drawn while an earlier one is read wins', async () => {
   slow.resolve(undefined);
   await first;
   assert.deepEqual(bridge.snapshot().effort, { model: 'Opus 5.6', level: 'max' });
-  assert.equal(await headerEffort({ effortLevel: async () => 'unset' }, 'Fable 5.1'), null);
+  assert.deepEqual(await headerEffort({ effortLevel: async () => 'unset' }, 'Fable 5.1'), { model: 'Fable 5.1', unknown: true });
 });
 
 test('a call shows only the first line of its input\'s string fields', () => {

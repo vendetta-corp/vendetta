@@ -1569,9 +1569,9 @@ final class VendettaUITests: XCTestCase {
 
     /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59",
     /// and the chat's frame probe (`MUX_FRAME_PROBE`).
-    func launchLongChat(shape: String = "") -> XCUIApplication {
+    func launchLongChat(shape: String = "", _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestScenario", "paired"]
+        app.launchArguments = ["-UITestScenario", "paired"] + extra
         // By state leaves out a muted agent, whose chat one of the tests opens too.
         app.launchEnvironment["MUX_GROUPING"] = "projects"
         app.launchEnvironment["MUX_LONG_CHAT"] = "60"
@@ -1695,6 +1695,50 @@ final class VendettaUITests: XCTestCase {
         element(app, "jump-to-latest").tap()
         Thread.sleep(forTimeInterval: 4)
         XCTAssertFalse(element(app, "jump-to-latest").exists, "at the end, the chat follows what arrives")
+    }
+
+    /// Holding a link in a message shows the link's own menu, wherever the link sits; holding
+    /// other words shows the message's. The screenshots show what lifts, in light and dark mode.
+    func testHoldingALinkInAMessage() {
+        for mode in ["light", "dark"] {
+            // The app's own setting: set through `XCUIDevice.appearance`, the hosted simulator stayed light.
+            let app = launchLongChat(shape: "links", ["-appearance", mode])
+            openChat(app, "topic-t-long")
+            /// Holds the text starting with `words`, `dx` and `dy` into it, and closes the menu again.
+            func hold(_ words: String, dx: CGFloat = 24, dy: CGFloat = 10, link: Bool, _ shot: String) {
+                let text = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
+                XCTAssertTrue(text.waitForExistence(timeout: 10), words)
+                text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dx, dy: dy)).press(forDuration: 1)
+                let own = app.buttons[link ? "Open" : "Reply"]
+                XCTAssertTrue(own.waitForExistence(timeout: 5), "\(words): its menu")
+                XCTAssertFalse(app.buttons[link ? "Reply" : "Open"].exists, "\(words): only its menu")
+                screenshot(app, "held-\(shot)-\(mode)")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+                XCTAssertTrue(own.waitForNonExistence(timeout: 5), "\(words): its menu closes")
+            }
+            XCTAssertTrue(app.staticTexts["Checklist for the release day"].waitForExistence(timeout: 10))
+            XCTAssertEqual(isDark(app.screenshot()), mode == "dark", "the chat is \(mode)")
+            hold("Release notes", link: true, "link")
+            // On its second line.
+            hold("Before the build", dy: 32, link: true, "wrapped-link")
+            hold("Checklist", link: true, "list-link")
+            hold("Run 12", link: true, "table-link")
+            hold("Nothing else", link: false, "message")
+        }
+    }
+
+    /// Whether a screen is dark on average.
+    func isDark(_ screen: XCUIScreenshot) -> Bool {
+        guard let image = screen.image.cgImage, let context = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else {
+            XCTFail("the screenshot is not drawn")
+            return false
+        }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return context.data.map { $0.load(as: UInt8.self) < 128 } ?? false
     }
 
     /// Where `element` comes to rest once a scroll's deceleration ends.
