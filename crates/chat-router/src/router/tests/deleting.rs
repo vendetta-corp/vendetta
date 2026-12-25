@@ -565,7 +565,7 @@ fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it(
     assert_eq!(
         texts,
         [
-            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back"
+            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, and this one has no link to the coordinator now. Send it again once it is linked"
         ]
     );
     // Linked, unable to tell whether that worker is: it may be down, never "delete it".

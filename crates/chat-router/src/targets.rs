@@ -285,10 +285,14 @@ impl Router {
 
     /// [`Self::target`] in a listing already read.
     pub(super) fn target_in(&mut self, agents: &[Agent], key: &str, root: bool) -> Result<Agent> {
-        let agent = agents
-            .iter()
-            .find(|agent| agent.conversation_key == key)
-            .context("Selected agent is no longer live")?;
+        let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) else {
+            // Out of reach is not gone.
+            if let Some((why, once)) = self.worker_away(key) {
+                let sentence = format!("{why}. Try again once {once}");
+                return Err(sandboxes::SandboxRefused::new(&sentence).into());
+            }
+            anyhow::bail!("Selected agent is no longer live");
+        };
         ensure!(
             unique(agents, agent),
             "Selected agent identity is ambiguous; nothing was sent"
@@ -310,6 +314,31 @@ impl Router {
         }
         self.handles.insert(key.into(), agent.clone());
         Ok(agent.clone())
+    }
+
+    /// Why the agent of conversation `key` can't be reached now, and once what
+    /// it can be, when another worker runs it that this side can't see; none
+    /// when that is not why.
+    pub(super) fn worker_away(&self, key: &str) -> Option<(String, &'static str)> {
+        use crate::backend::Reach;
+        let (worker, _) = vendetta_protocol::worker_identity(key)?;
+        let (why, once) = match self.control.reach(worker) {
+            Reach::Linked => return None,
+            Reach::Down(name) => (
+                format!("worker {name}, which can't be reached now"),
+                "it is back",
+            ),
+            Reach::CoordinatorDown => (
+                "another worker, and this one has no link to the coordinator now".to_owned(),
+                "it is linked",
+            ),
+            Reach::Unknown => (
+                "another worker, which doesn't list this conversation now: it may be down"
+                    .to_owned(),
+                "it is back",
+            ),
+        };
+        Some((format!("This chat's agent runs on {why}"), once))
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {
@@ -455,22 +484,9 @@ impl Router {
         let Some(entry) = matching.next() else {
             // Another worker's, while this one can't see that worker: not gone,
             // only out of reach, so never the advice to delete it.
-            if let Some((worker, _)) = vendetta_protocol::worker_identity(&key) {
-                let sentence = match self.control.reach(worker) {
-                    crate::backend::Reach::Linked => None,
-                    crate::backend::Reach::Down(name) => Some(format!(
-                        "This chat's agent runs on worker {name}, which can't be reached now. Send it again once it is back"
-                    )),
-                    crate::backend::Reach::CoordinatorDown => Some(
-                        "This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back".to_owned(),
-                    ),
-                    crate::backend::Reach::Unknown => Some(
-                        "This chat's agent runs on another worker, which doesn't list this conversation now: it may be down. Send it again once it is back".to_owned(),
-                    ),
-                };
-                if let Some(sentence) = sentence {
-                    return Err(sandboxes::SandboxRefused::new(&sentence).into());
-                }
+            if let Some((why, once)) = self.worker_away(&key) {
+                let sentence = format!("{why}. Send it again once {once}");
+                return Err(sandboxes::SandboxRefused::new(&sentence).into());
             }
             // The relay answers one plain key from its own history alone; asked
             // by a list, every worker answers.

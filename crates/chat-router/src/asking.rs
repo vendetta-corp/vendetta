@@ -1122,9 +1122,17 @@ impl Router {
             self.callback_refusal(update, "This approval is no longer open. Nothing was sent.");
             return Ok(());
         };
-        let menu = self.state.topics[index].approvals.remove(at);
         let key = self.state.topics[index].conversation_key.clone();
-        let current = self.target(&key, false).ok().filter(|agent| {
+        let listed = self.target(&key, false);
+        // Its worker is away: the dialog may be as open as it was.
+        if let Err(error) = &listed
+            && let Some(refused) = sandboxes::refused(error)
+        {
+            self.callback_refusal(update, &format!("Nothing was sent. {refused}"));
+            return Ok(());
+        }
+        let menu = self.state.topics[index].approvals.remove(at);
+        let current = listed.ok().filter(|agent| {
             agent.process_key == menu.process_key && agent.state == AgentState::Approval
         });
         self.save()?;
@@ -1144,6 +1152,16 @@ impl Router {
             "answer_agent_approval",
             json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
         );
+        // Refused before it reached the agent: the card is as open as it was.
+        if let Err(error) = &answer
+            && let Some(refused) = sandboxes::refused(error)
+        {
+            let why = format!("Nothing was sent. {refused}");
+            self.state.topics[index].approvals.insert(at, menu);
+            self.save()?;
+            self.callback_refusal(update, &why);
+            return Ok(());
+        }
         // The card says how it ended, in place of its buttons, and when it
         // was refused, why it can no longer be answered.
         let (decision, answerable) = match &answer {
