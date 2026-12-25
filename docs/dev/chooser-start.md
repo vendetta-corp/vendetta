@@ -19,8 +19,10 @@ The owner's rules: change only when asked; add new ones here.
 
 `apps/tui/src/launch_ui/`. The kit's form (`crates/kit/src/new_agent.rs`), which web and iOS ask too, decides what the dialog offers, preselects, refuses, and sends; only its layout, keys, and Folder are the chooser's.
 
+- Places, their words and order, and a run's name are the kit's (`LaunchProject::views`, `KitNewAgent::run`); so are the default places in **Y** (`can_be_default`). A place that starts nothing is muted, its reason beneath the fields.
 - Place shows for the record named as Project, else the one whose checkout here holds the folder, never Chats: `default_place` first. A refused place never reaches confirmation.
-- A place launches by `project_id`, `place`, and `subdir`. `host` with a folder outside every checkout here launches by folder, unless the record has no checkout here and the untyped folder is not here (another worker's): then by `project_id`, cloning first. A cloning launch follows the job (`create_after_job`); Esc closes the dialog and the launch continues, opening nothing.
+- A place launches by `project_id`, `place`, and `subdir`. `host` with a folder outside every checkout here launches by folder, unless the record has no checkout here and the untyped folder is not here (another worker's): then by `project_id`, cloning first. A launch whose place is made first (a clone, a run) follows the job (`create_after_job`) in the kit's words (`start_view`); Esc closes the dialog and the launch continues, opening nothing.
+- A failed launch offers Enter to retry only when it started nothing: a refusal, or a place not made. A run's retry names the run the worker answered, through the same maker, so it joins that one and never makes a second. One that may have started offers none.
 - A launch by folder sends `place: host`: here, though a sandbox has the project's name. On `host`, an untyped folder outside the checkout here (a sandbox pane's) gives way to that checkout.
 - A focused field keeps the focus as rows come and go.
 - The open dialog follows the lists (`relist`): what is no longer listed stays, says why, and starts nothing; a review whose start changed returns to the form.

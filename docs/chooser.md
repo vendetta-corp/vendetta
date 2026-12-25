@@ -41,7 +41,9 @@ or worktree each runs in. Each agent's row ends with its folder and branch, such
 
 **n** starts a new agent in the selected project; its **Place** (←/→) is the project's
 default place, or any other, each shown with its OS, tags, and checkout there
-([Managed agents](agents.md)). Its **Login**, after the harness, picks the login it runs on,
+([Managed agents](agents.md)). **New GitHub run** makes a [runner](hosts.md#github-actions) first, by
+the name you type or the project's; the name of a run already going puts the agent on it. The dialog
+shows the steps while it is made, and if that fails, why: **Enter** tries the same run again. Its **Login**, after the harness, picks the login it runs on,
 such as "Claude on the coordinator" or "omp's own login", starting on the default for that place.
 A harness or login a [placement rule](configuration.md) denies on the place shows grayed with
 the reason and cannot launch; changing the place moves such a pick to the allowed default.
@@ -461,7 +463,7 @@ so is 1–9.
 | `messageActions`, `copyMessage` | The message's actions / copy it | ., C |
 | `findInChat` | Find in this chat | f |
 | `attachFile`, `pasteImage` | Attach a file / the clipboard's image or files | Ctrl+f, Ctrl+v |
-| `retryHistory` | Load again what failed | Ctrl+r |
+| `retryHistory` | Try again what failed: a new agent's start, a chat's history, or Chats' link | Ctrl+r |
 | `selectPrevious`, `selectNext` | The previous / next message | Up and k, Down and j |
 | `scrollUp`, `scrollDown` | Scroll a page | PageUp, PageDown |
 | `halfPageUp`, `halfPageDown` | Scroll half a page | none |
