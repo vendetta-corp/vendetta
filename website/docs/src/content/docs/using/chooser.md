@@ -48,7 +48,9 @@ or worktree each runs in. Each agent's row ends with its folder and branch, such
 
 **n** starts a new agent in the selected project; its **Place** (←/→) is the project's
 default place, or any other, each shown with its OS, tags, and checkout there
-([Managed agents](/using/agents/)). Its **Login**, after the harness, picks the login it runs on,
+([Managed agents](/using/agents/)). **New GitHub run** makes a [runner](/running/hosts/#github-actions) first, by
+the name you type or the project's; the name of a run already going puts the agent on it. The dialog
+shows the steps while it is made, and if that fails, why: **Enter** tries the same run again. Its **Login**, after the harness, picks the login it runs on,
 such as "Claude on the coordinator" or "omp's own login", starting on the default for that place.
 A harness or login a [placement rule](/running/configuration/) denies on the place shows grayed with
 the reason and cannot launch; changing the place moves such a pick to the allowed default.
@@ -220,8 +222,8 @@ and effort.
 Reading: ↑/↓ select a message, PgUp/PgDn and the wheel scroll, End jumps to the newest.
 `.` on a message lists what to do with it: copy its text, a code block, or a link, open a
 link, read it in full, reply; on your own, **Send now** or **Cancel** while it waits, and
-**Send again** or **Discard** when it failed. Shift+C copies at once. `f` finds words: `n`
-older, `N` newer, Esc closes.
+**Send again** (it says when it may run twice) or **Discard** when it failed. Shift+C
+copies at once. `f` finds words: `n` older, `N` newer, Esc closes.
 
 ## Preview
 
@@ -468,7 +470,7 @@ so is 1–9.
 | `messageActions`, `copyMessage` | The message's actions / copy it | ., C |
 | `findInChat` | Find in this chat | f |
 | `attachFile`, `pasteImage` | Attach a file / the clipboard's image or files | Ctrl+f, Ctrl+v |
-| `retryHistory` | Load again what failed | Ctrl+r |
+| `retryHistory` | Try again what failed: a new agent's start, a chat's history, or Chats' link | Ctrl+r |
 | `selectPrevious`, `selectNext` | The previous / next message | Up and k, Down and j |
 | `scrollUp`, `scrollDown` | Scroll a page | PageUp, PageDown |
 | `halfPageUp`, `halfPageDown` | Scroll half a page | none |

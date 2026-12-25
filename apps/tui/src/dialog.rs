@@ -281,6 +281,8 @@ pub struct Field<'a> {
     pub value: Value<'a>,
     /// A path: shown by its end, which names the place, when too wide.
     pub path: bool,
+    /// Shown muted while the text is empty, focused or not.
+    pub hint: &'a str,
     /// Grayed: a choice that cannot be taken, such as one placement denies.
     pub muted: bool,
 }
@@ -291,6 +293,7 @@ impl<'a> Field<'a> {
             label,
             value: Value::Text(value),
             path: false,
+            hint: "",
             muted: false,
         }
     }
@@ -299,6 +302,7 @@ impl<'a> Field<'a> {
             label,
             value: Value::Choice(value),
             path: false,
+            hint: "",
             muted: false,
         }
     }
@@ -307,8 +311,12 @@ impl<'a> Field<'a> {
             label,
             value: Value::Fixed(value),
             path: false,
+            hint: "",
             muted: false,
         }
+    }
+    pub fn hint(self, hint: &'a str) -> Self {
+        Self { hint, ..self }
     }
     pub fn path(self) -> Self {
         Self { path: true, ..self }
@@ -351,8 +359,20 @@ pub fn fields(
                             Style::default().fg(FG),
                         ),
                         Span::styled("▏", Style::default().fg(BLUE)),
+                        Span::styled(
+                            if text.is_empty() {
+                                head(field.hint, available.saturating_sub(1))
+                            } else {
+                                String::new()
+                            },
+                            Style::default().fg(MUTED),
+                        ),
                     ]
                 }
+                Value::Text("") => vec![Span::styled(
+                    head(field.hint, available),
+                    Style::default().fg(MUTED),
+                )],
                 Value::Text(text) | Value::Fixed(text) => vec![Span::styled(
                     if field.path {
                         short_path(&one_line(text), available)

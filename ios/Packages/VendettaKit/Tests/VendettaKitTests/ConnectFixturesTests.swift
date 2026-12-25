@@ -34,6 +34,7 @@ final class ConnectFixturesTests: XCTestCase {
                 case "failed": endpoints.failed(nowMs: at)
                 case "retry": XCTAssertEqual(endpoints.retryDue(nowMs: at), expect.string, what)
                 case "back": endpoints.coordinatorAnswered()
+                case "alive": endpoints.alive(nowMs: at)
                 case "resumed": endpoints.resumed(nowMs: at)
                 case "direct": XCTAssertEqual(endpoints.direct()?.name, expect.string, what)
                 case "workers": endpoints.workers(workers: Session.workers(step["workers"]))
@@ -108,6 +109,12 @@ actor EndpointCount {
     var seen: [Bool] = []
     func add() { count += 1 }
     func saw(_ unreachable: Bool) { seen.append(unreachable) }
+}
+
+/// The servers a send was said to go to.
+actor NotedServers {
+    var servers: [String?] = []
+    func add(_ server: String?) { servers.append(server) }
 }
 
 actor DirectRecorder {
@@ -307,6 +314,35 @@ final class SessionFallbackTests: XCTestCase {
         let linked = await eventually { !endpoints.workerUnreachable(worker: "00112233aabbccdd") }
         XCTAssertTrue(linked, "linked again, desk's chats take input here")
         XCTAssertEqual(Set(factory.hellos.map(\.url)), [FleetFactory.coordinator.absoluteString])
+        await session.stop()
+    }
+
+    /// The coordinator answered again, and the app is already said to be back on it: a send
+    /// written before the worker's link closes still went to the worker.
+    func testASendNamesTheServerItsOwnConnectionGoesTo() async throws {
+        let factory = FleetFactory()
+        // Never due: the test says itself when the coordinator answered.
+        let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 300, retryMs: 600_000)
+        let session = Session(
+            factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online && endpoints.hasWorkers() }
+        XCTAssertTrue(online)
+        let noted = NotedServers()
+        let send: JSON = ["type": "send", "client_id": "c1", "text": "hi"]
+        let first = await session.sendChecked(send) { await noted.add($0) }
+        XCTAssertEqual(first, .written)
+
+        factory.setDown(true)
+        let direct = await eventually { await session.state == .online && endpoints.direct()?.name == "desk" }
+        XCTAssertTrue(direct)
+        endpoints.coordinatorAnswered()
+        XCTAssertNil(endpoints.direct())
+        let second = await session.sendChecked(send) { await noted.add($0) }
+        XCTAssertEqual(second, .written)
+        let servers = await noted.servers
+        XCTAssertEqual(servers, [nil, "00112233aabbccdd"])
         await session.stop()
     }
 

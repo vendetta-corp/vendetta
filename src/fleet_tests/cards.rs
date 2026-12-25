@@ -719,6 +719,9 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
         Event::Secrets {
             changed: vec![Changed::Policy],
         },
+        Event::Agents,
+        Event::Prompts,
+        Event::Alerts,
         last(9),
     ] {
         link_other.link.event(&event);

@@ -38,9 +38,85 @@ fn is_new_sandbox(place: &ProjectPlace) -> bool {
     is_sandbox(place) && place.checkout.is_none()
 }
 
-/// The worker a place is on; none for the one Vendetta runs on.
+/// Whether it makes a new run: a machine a plugin starts for the agent.
+pub fn is_new_run(place: &ProjectPlace) -> bool {
+    place.kind == Some(PlaceKind::Run)
+}
+
+/// A kind of run (`ProjectChoices::runs`) in words; its mark is the app's to draw.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct RunWords {
+    pub kind: String,
+    /// "Acme run".
+    pub name: String,
+}
+
+/// The kind of a new run's place: its last part.
+fn run_kind(place: &str) -> &str {
+    place.rsplit('/').next().unwrap_or(place)
+}
+
+/// "New Acme run", by its kind's own name.
+fn new_run_name(place: &str, runs: &[RunWords]) -> String {
+    let kind = run_kind(place);
+    match runs.iter().find(|run| run.kind == kind) {
+        Some(run) => format!("New {}", run.name),
+        None => format!("New {kind} run"),
+    }
+}
+
+/// The kind of the run a worker's name says it is: `KIND-NAME`.
+fn named_run<'a>(worker: &str, runs: &'a [RunWords]) -> Option<&'a RunWords> {
+    runs.iter().find(|run| {
+        let name = worker.strip_prefix(run.kind.as_str());
+        name.is_some_and(|name| name.starts_with('-') && !name.contains('/'))
+    })
+}
+
+/// The run `name` typed for a new one on `place`, as a worker is named.
+pub fn typed_run(place: &str, name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| run_place(run_kind(place), name))
+}
+
+/// The place `create` takes for a new run on `place`: with a `name` typed the
+/// run of that name, else one named after the project.
+pub fn run_place(place: &str, name: &str) -> String {
+    match name.trim() {
+        "" => place.into(),
+        name => format!("{place}-{name}"),
+    }
+}
+
+/// The longest name a run's worker may have, its kind included.
+const RUN_NAME_MOST: usize = 63;
+
+/// Why no run on `place` can have the `name` typed (docs/protocol.md,
+/// "Projects"); none when it can, or nothing is typed.
+pub fn run_name_problem(place: &str, name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let most = RUN_NAME_MOST.saturating_sub(run_kind(place).len() + 1);
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        Some("A run's name has only a-z, 0-9 and -.".into())
+    } else if name.ends_with('-') {
+        Some("A run's name cannot end with -.".into())
+    } else if name.len() > most {
+        Some(format!("A run's name is at most {most} characters."))
+    } else {
+        None
+    }
+}
+
+/// The worker a place is on, or a new run is made by; none for the one
+/// Vendetta runs on.
 fn host_name(place: &ProjectPlace) -> Option<&str> {
-    if is_sandbox(place) {
+    if is_sandbox(place) || is_new_run(place) {
         place.on.as_deref()
     } else {
         (place.place != HOST).then_some(place.place.as_str())
@@ -62,13 +138,17 @@ pub fn short_path(path: &str) -> String {
 
 /// Whether an agent can start there: in Chats, any place that does not refuse.
 pub fn starts(place: &ProjectPlace, chats: bool) -> bool {
-    place.refused.is_none() && (chats || place.checkout.is_some() || place.clonable)
+    place.refused.is_none()
+        && (place.checkout.is_some() || place.clonable || (chats && !is_new_run(place)))
 }
 
 /// What a start there does, or why it cannot.
 pub fn status(place: &ProjectPlace, chats: bool) -> String {
     if place.refused.is_none() {
-        if chats {
+        if is_new_run(place) && place.clonable {
+            return "Starts one for this agent".into();
+        }
+        if chats && !is_new_run(place) {
             return "In a folder of its own there".into();
         }
         if let Some(checkout) = &place.checkout {
@@ -97,6 +177,7 @@ pub fn status(place: &ProjectPlace, chats: bool) -> String {
         Some(ProjectRefusal::WorkerUnreachable) => "Not reachable now",
         Some(ProjectRefusal::PlaceUnknown) => "No longer listed",
         Some(ProjectRefusal::ProjectUnknown) => "No such project",
+        None if is_new_run(place) => "None can be made now",
         None => "No checkout there",
     }
     .into()
@@ -110,10 +191,10 @@ pub struct PlaceView {
     /// The place as a picker titles it (`place_title`).
     pub title: String,
     /// Its name in a picker: a host by its title, a sandbox by its own name,
-    /// one not made yet as "New sandbox for vendetta".
+    /// one not made yet as "New sandbox for vendetta", a new run as "New Acme run".
     pub name: String,
     /// The computer it is on, by its worker's name; none for the one Vendetta
-    /// runs on, which an app names when it knows how.
+    /// runs on, which an app names when it knows how, and for a new run.
     pub host: Option<String>,
     /// The sandbox beside its computer: "vendetta", "new sandbox".
     pub sandbox_name: Option<String>,
@@ -127,15 +208,25 @@ pub struct PlaceView {
     pub starts: bool,
     pub sandbox: bool,
     pub new_sandbox: bool,
+    /// The kind of the new run it makes, or of the run it was until that
+    /// ended, whose mark it is drawn with in the icon's place.
+    pub run: Option<String>,
+    /// It can be its project's default: a new run is asked for each time.
+    pub can_be_default: bool,
     /// Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
     pub glyph: String,
 }
 
-/// How `place` reads for an agent of `project`, Chats when `chats`.
-pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView {
+/// How `place` reads for an agent of `of`, one of its places or one it lists
+/// no more.
+pub fn place_view(place: &ProjectPlace, of: &LaunchProject) -> PlaceView {
+    let (project, chats, runs) = (of.name.as_str(), of.chats, of.runs.as_slice());
     let sandbox = is_sandbox(place);
     let new_sandbox = is_new_sandbox(place);
-    let name = if !sandbox {
+    let new_run = is_new_run(place);
+    let name = if new_run {
+        new_run_name(&place.place, runs)
+    } else if !sandbox {
         place_title(&place.place)
     } else if new_sandbox {
         format!("New sandbox for {project}")
@@ -164,8 +255,20 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
             format!("Sandbox on {on}")
         }
     });
+    let from = host
+        .as_ref()
+        .filter(|_| {
+            // Said only where another worker makes them too.
+            new_run
+                && of.places.iter().any(|other| {
+                    is_new_run(other)
+                        && other.place != place.place
+                        && run_kind(&other.place) == run_kind(&place.place)
+                })
+        })
+        .map(|on| format!("From {on}"));
     let tags = (!place.tags.is_empty()).then(|| place.tags.join(", "));
-    let detail = [at, os, tags]
+    let detail = [at, from, os, tags]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -191,6 +294,8 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
         String::new()
     } else if new_sandbox {
         format!("Makes a sandbox for {project} first")
+    } else if new_run {
+        format!("Starts a {} first", name.replacen("New", "new", 1))
     } else {
         format!("Clones {project} there first")
     };
@@ -203,9 +308,13 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
     };
     PlaceView {
         place: place.place.clone(),
-        title: place_title(&place.place),
+        title: if new_run {
+            name.clone()
+        } else {
+            place_title(&place.place)
+        },
         name,
-        host,
+        host: host.filter(|_| !new_run),
         sandbox_name,
         detail,
         note,
@@ -213,6 +322,14 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
         starts,
         sandbox,
         new_sandbox,
+        run: if new_run {
+            Some(run_kind(&place.place).to_owned())
+        } else if !sandbox && place.refused == Some(ProjectRefusal::PlaceUnknown) {
+            named_run(&place.place, runs).map(|run| run.kind.clone())
+        } else {
+            None
+        },
+        can_be_default: !new_run,
         glyph: glyph.into(),
     }
 }
@@ -233,6 +350,9 @@ pub struct LaunchProject {
     pub default_place: String,
     #[serde(default)]
     pub places: Vec<ProjectPlace>,
+    /// The kinds of run its places make.
+    #[serde(default)]
+    pub runs: Vec<RunWords>,
     /// One's own Chats.
     #[serde(default)]
     pub chats: bool,
@@ -295,7 +415,11 @@ impl LaunchProject {
                     reason: None,
                 }
             });
-        place.refused = Some(if is_sandbox(&place) && self.reaches(place.on.as_deref()) {
+        let made_there = is_sandbox(&place) || is_new_run(&place);
+        // A run's machine goes with it: one no longer listed ended.
+        let ended = !made_there && named_run(&place.place, &self.runs).is_some();
+        let gone = ended || made_there && self.reaches(place.on.as_deref());
+        place.refused = Some(if gone {
             ProjectRefusal::PlaceUnknown
         } else {
             ProjectRefusal::WorkerUnreachable
@@ -304,10 +428,20 @@ impl LaunchProject {
         Some(Cow::Owned(place))
     }
 
+    /// Its places as a picker lists them: hosts, a new run after them, then
+    /// sandboxes, each in the order given.
+    pub fn views(&self) -> Vec<PlaceView> {
+        let mut places: Vec<&ProjectPlace> = self.places.iter().collect();
+        places.sort_by_key(|place| (is_sandbox(place), is_new_run(place)));
+        let view = |place| place_view(place, self);
+        places.into_iter().map(view).collect()
+    }
+
     /// Whether the computer `on`, this one when none, is listed and answers.
     fn reaches(&self, on: Option<&str>) -> bool {
         self.places.iter().any(|p| {
             !is_sandbox(p)
+                && !is_new_run(p)
                 && p.place == on.unwrap_or(HOST)
                 && p.refused != Some(ProjectRefusal::WorkerUnreachable)
         })
@@ -570,7 +704,12 @@ mod tests {
         place: ProjectPlace,
         project: String,
         #[serde(default)]
+        runs: Vec<RunWords>,
+        #[serde(default)]
         chats: bool,
+        /// The project's other places.
+        #[serde(default)]
+        beside: Vec<ProjectPlace>,
         view: Value,
     }
 
@@ -612,10 +751,19 @@ mod tests {
     }
 
     #[derive(Deserialize)]
+    struct RunNameCase {
+        place: String,
+        typed: String,
+        becomes: Option<String>,
+        problem: Option<String>,
+    }
+
+    #[derive(Deserialize)]
     struct Fixture {
         titles: Vec<[String; 2]>,
         paths: Vec<[String; 2]>,
         places: Vec<PlaceCase>,
+        run_names: Vec<RunNameCase>,
         args: Vec<ArgsCase>,
         search: Vec<SearchCase>,
         models: Vec<ModelCase>,
@@ -636,12 +784,60 @@ mod tests {
             assert_eq!(short_path(&path), short);
         }
         for case in fixture.places {
-            let got =
-                serde_json::to_value(place_view(&case.place, &case.project, case.chats)).unwrap();
+            let project = LaunchProject {
+                name: case.project,
+                runs: case.runs,
+                chats: case.chats,
+                places: case.beside,
+                ..LaunchProject::default()
+            };
+            let view = place_view(&case.place, &project);
+            let got = serde_json::to_value(view).unwrap();
             for (key, want) in case.view.as_object().unwrap() {
                 assert_eq!(&got[key], want, "{}: {key}", case.place.place);
             }
         }
+    }
+
+    #[test]
+    fn a_picker_lists_hosts_then_a_new_run_then_sandboxes() {
+        let place = |place: &str, kind: &str| json!({"place": place, "kind": kind, "os": "", "tags": [], "clonable": true});
+        let project: LaunchProject = serde_json::from_value(json!({"name": "shop", "places": [
+            place("acme", "run"), place("shop", "sandbox"), place("host", "host"),
+            place("vm", "host"),
+        ]}))
+        .unwrap();
+        let views = project.views();
+        let read = |view: &PlaceView| (view.place.clone(), view.can_be_default);
+        assert_eq!(
+            views.iter().map(read).collect::<Vec<_>>(),
+            [
+                ("host", true),
+                ("vm", true),
+                ("acme", false),
+                ("shop", true)
+            ]
+            .map(|(place, default)| (place.to_owned(), default))
+        );
+    }
+
+    #[test]
+    fn a_run_is_named_as_its_worker_may_be() {
+        for case in fixture().run_names {
+            let problem = run_name_problem(&case.place, &case.typed);
+            assert_eq!(problem, case.problem, "{:?}", case.typed);
+            let becomes = problem
+                .is_none()
+                .then(|| run_place(&case.place, &case.typed));
+            assert_eq!(becomes, case.becomes, "{:?}", case.typed);
+        }
+        // Its kind counts: `github-` and 56 more are 63.
+        let longest = "a".repeat(56);
+        assert_eq!(run_name_problem("desk/github", &longest), None);
+        assert_eq!(
+            run_name_problem("desk/github", &(longest + "a")).as_deref(),
+            Some("A run's name is at most 56 characters.")
+        );
     }
 
     #[test]

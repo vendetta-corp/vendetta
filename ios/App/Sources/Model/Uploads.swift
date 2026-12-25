@@ -367,6 +367,8 @@ struct UploadSend: Codable, Equatable {
 /// for the owner.
 struct Unanswered {
     var frame: JSON
+    /// The worker that served directly when it went; nil for the paired server.
+    var server: String?
     /// Its files that go in pieces, uploaded again first: Vendetta answers
     /// at once for one it holds whole.
     var files: [OutgoingAttachment] = []

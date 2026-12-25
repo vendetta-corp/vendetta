@@ -35,7 +35,7 @@ fn test_ms(name: &str) -> Option<Duration> {
 /// cannot be asked and wait for the next run. Those of the fleet's worker
 /// `at`, when named, there.
 pub fn command(config: Option<std::path::PathBuf>, wait: bool, at: Option<&str>) -> Result<()> {
-    let client = match worker() {
+    let mut client = match worker() {
         Ok(client) => client,
         Err(error) if at.is_some() => return Err(error),
         Err(_) => return run(config, None),
@@ -49,15 +49,7 @@ pub fn command(config: Option<std::path::PathBuf>, wait: bool, at: Option<&str>)
     }
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let jobs = client.call("jobs", json!({"at": at}))?;
-        let Some(job) = jobs["jobs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|job| job["id"] == id.as_str())
-        else {
-            anyhow::bail!("The job {id} is gone");
-        };
+        let job = crate::jobs::job(&mut client, &id, at)?;
         match job["state"].as_str() {
             Some("done") => return Ok(()),
             Some("failed") => anyhow::bail!(

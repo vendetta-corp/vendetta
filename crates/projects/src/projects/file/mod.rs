@@ -127,6 +127,18 @@ fn refuse_inside() -> Result<()> {
     Ok(())
 }
 
+/// Nothing of a project file is trusted or run here: in a sandbox, or on a
+/// host another worker made.
+fn refuse_elsewhere() -> Result<()> {
+    refuse_inside()?;
+    ensure!(
+        !super::registry::contained(),
+        "{}: this host was made by another worker, and nothing a project's vendetta.toml declares runs on it",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+    );
+    Ok(())
+}
+
 /// The root of the project `cwd` is in: its repository's main checkout,
 /// whichever worktree `cwd` is in. A folder in no repository has none.
 pub(in crate::projects) fn root_of(cwd: &Path) -> Option<PathBuf> {
@@ -195,9 +207,14 @@ pub(super) fn files() -> Vec<FileStatus> {
     STATUS.lock().unwrap().clone()
 }
 
-/// `project_files`.
+/// `project_files`: each file with this worker's name, once it has one.
 pub fn listing() -> Listing {
-    Listing { files: files() }
+    let worker = super::registry::name();
+    let mut files = files();
+    for file in &mut files {
+        file.worker.clone_from(&worker);
+    }
+    Listing { files }
 }
 
 /// Each project file's project and folder.
@@ -210,7 +227,7 @@ pub fn folders() -> Vec<(String, String)> {
 
 /// The untrusted and invalid files, for the overview.
 pub fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
-    waiting(files())
+    waiting(listing().files)
 }
 
 /// Those of `files` the overview shows.

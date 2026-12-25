@@ -122,7 +122,7 @@ export function ChatHeader({
       ) : (
         <div className="chat__actions">
           {info?.declared && startable(info.declared) && (
-            <Button size="sm" icon={<Play size={14} />} busy={starting} onClick={() => void store.startDeclared(info.declared!.folder, info.declared!.id, name)}>
+            <Button size="sm" icon={<Play size={14} />} busy={starting} onClick={() => void store.startDeclared(info.declared!, info.declared!.id, name)}>
               Start
             </Button>
           )}

@@ -43,3 +43,4 @@ vendetta-vm = { path = "../vm" }
 png.workspace = true
 tempfile.workspace = true
 vendetta-layers-testing = { path = "../layers-testing" }
+vendetta-provision = { path = "../provision", features = ["test-hooks"] }

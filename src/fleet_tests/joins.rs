@@ -117,3 +117,58 @@ fn wrong_codes_hold_up_no_join() {
     let answer = join_as(&coordinator, &code, &key);
     assert!(matches!(answer, Own::Joined(_)), "{answer:?}");
 }
+
+/// A code its worker redeemed is that worker's until it links, never one's
+/// that is gone: a run is not remembered once it is.
+#[test]
+fn a_run_that_is_gone_does_not_come_back_with_its_code() {
+    let coordinator = Coordinator::start("");
+    let maker = StandIn::join(&coordinator, "maker");
+    let link = maker.link(&coordinator, refuse_all());
+    let key = STANDARD.encode([5; 32]);
+    let run = |name: &str| {
+        let kind =
+            json!({"kind": "svc", "name": "Service run", "glyph": "S", "svg": "", "png": ""});
+        let asked = json!({"name": name, "provisioned_by": maker.id, "run": kind});
+        let invited = link.call("coordinator_invite_for", asked).unwrap();
+        let code = invited["code"].as_str().unwrap().to_owned();
+        let Own::Joined(joined) = join_as(&coordinator, &code, &key) else {
+            panic!("{name} did not join");
+        };
+        let (dir, instance) = crate::world::worker::folders(name);
+        let run = StandIn {
+            id: joined.worker_id,
+            token: joined.token,
+            name: name.into(),
+            instance,
+            _dir: dir,
+        };
+        (code, run)
+    };
+    let over = |what: &str, code: &str| {
+        let answer = join_as(&coordinator, code, &key);
+        let Own::Refused { error } = answer else {
+            panic!("{what}: {answer:?}");
+        };
+        assert!(error.contains("used already"), "{what}: {error}");
+        let made = link.call("coordinator_provisioned", json!({})).unwrap();
+        assert_eq!(made["workers"], json!([]), "{what}");
+    };
+    let leave = |run: &StandIn| {
+        let (worker_id, token) = (run.id.clone(), run.token.clone());
+        let left = client::one_exchange(&coordinator.direct, Own::Leave { worker_id, token });
+        assert!(matches!(left, Ok(Own::Left)), "{left:?}");
+    };
+
+    let (code, linked) = run("svc-linked");
+    drop(linked.link(&coordinator, refuse_all()));
+    leave(&linked);
+    over("linked, then left", &code);
+    let (code, unlinked) = run("svc-unlinked");
+    leave(&unlinked);
+    over("left before it linked", &code);
+    let (code, removed) = run("svc-removed");
+    drop(removed.link(&coordinator, refuse_all()));
+    coordinator.call("coordinator_remove", json!({"id": removed.id}));
+    over("removed by the owner", &code);
+}

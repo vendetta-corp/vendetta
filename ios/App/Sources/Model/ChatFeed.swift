@@ -103,6 +103,8 @@ final class ChatFeed {
     /// What those are worded from (`AppModel.refreshWords`).
     struct Said: Equatable {
         var place: PlacePart.Facts
+        /// The kind of run its host is.
+        var run: WireRunKind?
         var words: RowWords.Facts
         var strip: StripLine.Facts
     }
@@ -113,8 +115,9 @@ final class ChatFeed {
         guard said != next else { return }
         let old = said
         said = next
-        if old?.place != next.place {
-            let place = PlacePart.line(next.place)
+        if old?.place != next.place || old?.run != next.run {
+            var place = PlacePart.line(next.place)
+            if let host = place.firstIndex(where: { $0.kind == .host }) { place[host].run = next.run }
             if self.place != place { self.place = place }
         }
         if old?.words != next.words {

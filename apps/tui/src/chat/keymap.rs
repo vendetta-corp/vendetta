@@ -198,7 +198,7 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
     (
         "retryHistory",
         RetryHistory,
-        "Load again what failed: a chat's history, or Chats' link",
+        "Try again what failed: a start, a chat's history, or Chats' link",
         &["Ctrl+r"],
     ),
     ("attachFile", AttachFile, "Attach a file", &["Ctrl+f"]),

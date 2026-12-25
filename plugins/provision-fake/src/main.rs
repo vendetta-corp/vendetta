@@ -8,9 +8,10 @@
 //! stage sets; `exec` joins its namespaces. Limits, networks,
 //! users, and ownership are not modelled: those stay with the real runtimes'
 //! tests. Every `VENDETTA_TEST_*` variable the core runs it with reaches the
-//! sandbox, so a test's timers apply inside too.
+//! sandbox, so a test's timers apply inside too. It makes runs too (`runs.rs`).
 
 mod image;
+mod runs;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -604,6 +605,10 @@ exit $code
 "#;
 
 impl Provisioner for Fake {
+    fn host(&self, call: vendetta_provision::host::HostCall) -> Result<Value> {
+        runs::call(self, call.request)
+    }
+
     fn call(&self, call: Call) -> Result<Value> {
         let deadline = call.deadline();
         let null = || Value::Null;
