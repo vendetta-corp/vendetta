@@ -238,3 +238,65 @@ fn an_answer_sent_again_while_unsure_stays_its_calls_alone() {
     let failed = ErrorCode::Failed.as_str();
     assert_eq!(outcomes(&setup), ["sent", failed, "sent", failed]);
 }
+
+/// Once a try may have arrived, a refused retry does not say the values never left.
+#[test]
+fn a_retry_refused_while_unsure_is_audited_as_failed() {
+    let setup = setup();
+    let failed = ErrorCode::Failed.as_str();
+    // Its grant was revoked.
+    let id = card(&setup, "secret_reveal");
+    let grant = decide(&setup, &id, true, Some(Scope::Once)).unwrap();
+    let mut handing = call(&setup, "secret_reveal", Some(&id), &stop());
+    handing.answer(&stop()).unwrap();
+    setup.secrets.revoke(&Who::Owner, &grant).unwrap();
+    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Expired));
+    handing.taken();
+    assert_eq!(outcomes(&setup), ["sent", failed]);
+    // Its provider locked.
+    let id = card(&setup, "secret_reveal");
+    decide(&setup, &id, true, Some(Scope::Once));
+    let mut handing = call(&setup, "secret_reveal", Some(&id), &stop());
+    handing.answer(&stop()).unwrap();
+    *setup.state.lock().unwrap() = ProviderState::Locked;
+    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Locked));
+    handing.taken();
+    assert_eq!(outcomes(&setup)[2..], ["sent", failed]);
+    // Its card dropped the typed value.
+    let id = card(&setup, "secret_ask");
+    owner_types(&setup, &id);
+    let mut handing = call(&setup, "secret_ask", Some(&id), &stop());
+    handing.answer(&stop()).unwrap();
+    setup
+        .secrets
+        .upkeep(now_ms() + vendetta_protocol::secrets::ANSWER_KEPT_MS);
+    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Expired));
+    handing.taken();
+    assert_eq!(outcomes(&setup)[4..], ["sent", failed]);
+}
+
+#[test]
+fn a_retry_reads_nothing_once_any_of_its_grants_is_revoked() {
+    const KEY: &str = "test://Agents/Deploy key";
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let read = |references: &[&str]| {
+        let params = json!({"references": references, "wait_ms": 0});
+        methods::serve_handing(&setup.secrets, "secret_reveal", params, &me, &stop())
+    };
+    let allow = |reference: &str, scope: Scope| {
+        let said = read(&[reference]).answer(&stop()).unwrap_err().to_string();
+        let id = said.rsplit(' ').next().unwrap();
+        decide(&setup, id, true, Some(scope)).unwrap()
+    };
+    allow(PAT, Scope::Once);
+    let session = allow(KEY, Scope::Session);
+    let mut handing = read(&[PAT, KEY]);
+    handing.answer(&stop()).unwrap();
+    // Both still stand, this call's own claim among them.
+    handing.answer(&stop()).unwrap();
+    assert_eq!(reveals(&setup), 4);
+    setup.secrets.revoke(&Who::Owner, &session).unwrap();
+    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Expired));
+    assert_eq!(reveals(&setup), 4, "nothing is read again");
+}

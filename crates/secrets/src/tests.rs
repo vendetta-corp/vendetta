@@ -167,6 +167,9 @@ impl Providers for Fixture {
             // sleep-ok: the stand-in provider is slow by design, so two reads overlap.
             std::thread::sleep(Duration::from_millis(100));
         }
+        if *self.state.lock().unwrap() == ProviderState::Locked {
+            return Err(error(ErrorCode::Locked, ""));
+        }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }

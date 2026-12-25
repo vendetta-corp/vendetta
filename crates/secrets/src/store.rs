@@ -88,16 +88,16 @@ impl Store {
         write(
             &self.dir.join(GRANTS),
             &GrantsFile {
-                grants: self.unclaimed().cloned().collect(),
+                grants: self.free_for(None).cloned().collect(),
             },
         )
     }
 
-    /// The grants a read may use.
-    pub(crate) fn unclaimed(&self) -> impl Iterator<Item = &Grant> {
-        self.grants
-            .iter()
-            .filter(|grant| !self.claimed.contains(&grant.id))
+    /// The grants a read may use: not one another read claimed, `own` its own claim.
+    pub(crate) fn free_for(&self, own: Option<&str>) -> impl Iterator<Item = &Grant> {
+        self.grants.iter().filter(move |grant| {
+            own == Some(grant.id.as_str()) || !self.claimed.contains(&grant.id)
+        })
     }
 
     /// Claims grant `id` for one read, if it is a once grant: whether it is.

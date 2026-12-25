@@ -732,7 +732,9 @@ impl Asking<'_> {
             ),
         };
         if self.sent || (first && code == ErrorCode::Expired) {
-            self.audit(code.as_str());
+            // An earlier try may have arrived.
+            let said = if self.out { ErrorCode::Failed } else { code };
+            self.audit(said.as_str());
         }
         Err(error(code, &why))
     }

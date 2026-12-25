@@ -265,13 +265,15 @@ impl Secrets {
         }
     }
 
-    /// How an agent's reads are covered without asking, if they are.
+    /// How an agent's reads are covered without asking, if they are; `own`: the once
+    /// grant this read claimed already.
     pub(crate) fn covered(
         &self,
         store: &Store,
         effective: &Policy,
         agent: &AgentRef,
         items: &[Resolved],
+        own: Option<&str>,
         now_ms: u64,
     ) -> Option<GrantedBy> {
         let project = agent.project.as_deref().unwrap_or_default();
@@ -280,7 +282,7 @@ impl Secrets {
         for resolved in items {
             let item = &resolved.described.item;
             let field = &resolved.described.field;
-            if let Some(found) = store.unclaimed().find(|grant| {
+            if let Some(found) = store.free_for(own).find(|grant| {
                 grant.access == Access::Read
                     && grant.expires_ms.is_none_or(|end| end > now_ms)
                     && subject_is(&grant.subject, agent)
@@ -326,7 +328,7 @@ impl Secrets {
         )?;
         let now = now_ms();
         let covered =
-            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, now)))?;
+            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, None, now)))?;
         if let Some(granted) = covered {
             return Ok(Asked {
                 state: RequestState::Granted,
@@ -356,8 +358,9 @@ impl Secrets {
         }
         let effective = self.effective()?;
         let now = now_ms();
-        let covered =
-            self.with_store(|store| Ok(self.covered(store, &effective, agent, &asked.items, now)))?;
+        let covered = self.with_store(|store| {
+            Ok(self.covered(store, &effective, agent, &asked.items, None, now))
+        })?;
         match covered {
             Some(granted) => asked.granted = Some(granted),
             None => {
@@ -379,7 +382,7 @@ impl Secrets {
         let effective = self.effective()?;
         let now = now_ms();
         let claimed = self.with_store(|store| {
-            let Some(granted) = self.covered(store, &effective, agent, items, now) else {
+            let Some(granted) = self.covered(store, &effective, agent, items, None, now) else {
                 return Ok(None);
             };
             let once = match &granted {
@@ -389,6 +392,21 @@ impl Secrets {
             Ok(Some((granted, once)))
         })?;
         claimed.ok_or_else(|| error(ErrorCode::Expired, ""))
+    }
+
+    /// Whether a read that claimed `once` may be made again: that grant, and what covers
+    /// its other items, must stand still.
+    fn reclaim(&self, agent: &AgentRef, items: &[Resolved], once: &str) -> Result<()> {
+        let effective = self.effective()?;
+        let now = now_ms();
+        self.with_store(|store| {
+            let covered = self.covered(store, &effective, agent, items, Some(once), now);
+            if covered.is_some() && store.still_claimed(once, now) {
+                Ok(())
+            } else {
+                Err(error(ErrorCode::Expired, ""))
+            }
+        })
     }
 
     /// How the owner's terminal reads: at once in a vault agents see; with
@@ -675,13 +693,7 @@ impl Revealing<'_> {
         if let Who::Agent(agent) = &self.who {
             // A try that may have arrived keeps its once grant: nobody else reads by it.
             let claimed = match &self.once {
-                Some(once) => self.secrets.with_store(|store| {
-                    if store.still_claimed(once, now_ms()) {
-                        Ok(())
-                    } else {
-                        Err(error(ErrorCode::Expired, ""))
-                    }
-                }),
+                Some(once) => self.secrets.reclaim(agent, &self.items, once),
                 None => self
                     .secrets
                     .claim(agent, &self.items)
@@ -690,7 +702,7 @@ impl Revealing<'_> {
             if let Err(failed) = claimed {
                 // Read before, and nothing says yet what became of it.
                 if self.read {
-                    self.close(ErrorCode::Expired.as_str());
+                    self.refused(ErrorCode::Expired);
                 }
                 return Err(failed);
             }
@@ -720,7 +732,7 @@ impl Revealing<'_> {
                 }),
                 Err(failed) => {
                     let code = ErrorCode::of(&format!("{failed:#}")).unwrap_or(ErrorCode::Failed);
-                    self.close(code.as_str());
+                    self.refused(code);
                     return Err(failed);
                 }
             }
@@ -758,6 +770,13 @@ impl Revealing<'_> {
             eprintln!("Secrets: a once grant's read ended: {error:#}");
         }
         self.secrets.changed(&[Changed::Grants]);
+    }
+
+    /// A try was refused with `code`: not all there is to say while an earlier one may
+    /// have arrived.
+    fn refused(&mut self, code: ErrorCode) {
+        let code = if self.out { ErrorCode::Failed } else { code };
+        self.close(code.as_str());
     }
 
     /// The grant is used, and the read audited as `outcome`.

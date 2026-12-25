@@ -2076,7 +2076,7 @@ outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `rev
 `{kind: owner}`; `person` the person whose call used a vault the admin shares;
 `program` the file name `exec` ran,
 never its arguments, or `type_secret` for a fill, with `origin` its page; `access` `ask` or
-`confirm` on those requests' entries, `label` an ask's; `outcome` `ok` or an error code, and `sent` before either for a value on its way to a sandbox: with neither after it, the worker ended meanwhile. Kept in `secrets/audit.jsonl` (0600),
+`confirm` on those requests' entries, `label` an ask's; `outcome` `ok` or an error code, and `sent` before either for a value on its way to a sandbox: with neither after it, the worker ended meanwhile, and `secrets_failed` after it means the value may have arrived. Kept in `secrets/audit.jsonl` (0600),
 the newest 10,000.
 
 A policy, config's `[secrets]` or the apps' part, which add up:
