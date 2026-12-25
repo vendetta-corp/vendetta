@@ -6,6 +6,7 @@
 //! their chat history.
 
 use super::*;
+use crate::handing::SENT;
 use crate::requests::Answer;
 use vendetta_protocol::secrets::{
     AskTarget, ConfigChange, ConfirmSubject, ConfirmTarget, MAX_LABEL, MAX_VALUE,
@@ -197,6 +198,7 @@ impl Secrets {
             origin: ask.origin.clone(),
             out: false,
             tried: false,
+            sent: false,
         })
     }
 
@@ -702,6 +704,8 @@ pub(crate) struct Asking<'a> {
     /// The value is on its way: no other call gets it.
     out: bool,
     tried: bool,
+    /// Audited as sent, its outcome not yet.
+    sent: bool,
 }
 
 impl Asking<'_> {
@@ -713,20 +717,31 @@ impl Asking<'_> {
     }
 
     fn value(&mut self) -> Result<SecretValue> {
-        let answer = self.secrets.requests.hand_answer(&self.id);
+        let answer = self.secrets.requests.hand_answer(&self.id, self.out);
         let first = !std::mem::replace(&mut self.tried, true);
-        match answer {
+        let (code, why) = match answer {
             Answer::Value(value) => {
                 self.out = true;
-                Ok(value)
+                return Ok(value);
             }
-            Answer::Handing => Err(error(ErrorCode::Pending, &format!("request {}", self.id))),
-            Answer::Gone => {
-                if first {
-                    self.audit(ErrorCode::Expired.as_str());
-                }
-                Err(error(ErrorCode::Expired, "its value was used already"))
-            }
+            Answer::Handing => (ErrorCode::Pending, format!("request {}", self.id)),
+            Answer::Used => (ErrorCode::Expired, "its value was used already".to_owned()),
+            Answer::Gone => (
+                ErrorCode::Expired,
+                "its value was not picked up in time and is gone; ask again".to_owned(),
+            ),
+        };
+        if self.sent || (first && code == ErrorCode::Expired) {
+            self.audit(code.as_str());
+        }
+        Err(error(code, &why))
+    }
+
+    /// Audited before the value leaves for a caller that may miss it, once.
+    pub(crate) fn sending(&mut self) {
+        if !self.sent {
+            self.audit(SENT);
+            self.sent = true;
         }
     }
 
@@ -744,13 +759,17 @@ impl Asking<'_> {
         }
     }
 
-    pub(crate) fn missed(&self) {
+    pub(crate) fn missed(&mut self) {
+        if self.sent {
+            self.audit(ErrorCode::Failed.as_str());
+        }
         if self.secrets.requests.answered(&self.id) {
             self.secrets.unheard(&self.id);
         }
     }
 
-    fn audit(&self, outcome: &str) {
+    fn audit(&mut self, outcome: &str) {
+        self.sent = false;
         let _ = self.secrets.with_store(|store| {
             let actor = Actor::Agent(self.agent.clone());
             let mut entry = Secrets::entry(AuditAction::Reveal, actor, outcome);

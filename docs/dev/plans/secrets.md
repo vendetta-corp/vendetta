@@ -266,8 +266,8 @@ holds only what was granted, for as long as the command runs.
 
 An answer may find the link down (`handing.rs`). A typed value then stays on its card, no longer
 than it would, and an item is not read, or is read again, until a link can take it: nothing holds a
-value for a later try. It is audited `ok`, and a once grant used up, only when the sandbox says the
-call has it. A call that went leaves both for `--request`, and its agent is told. When a link ends
+value for a later try. It is audited `sent` before the first try, and `ok`, with a once grant used up, only when the
+sandbox says the call has it. A call that went leaves both for `--request`, and its agent is told. When a link ends
 as the answer crosses it and the sandbox cannot say whether it came, it counts as used, audited
 `secrets_failed`.
 

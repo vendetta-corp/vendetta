@@ -78,7 +78,7 @@ pub(crate) struct Open {
     pub counted: bool,
     /// It was decided while a call that had gone still counted as waiting.
     pub unheard: bool,
-    /// A once decision was used.
+    /// A once decision, or an ask's answer, was used.
     pub used: bool,
     /// The requests whose failed saves' values this card took.
     pub from: Vec<String>,
@@ -92,7 +92,9 @@ pub(crate) enum Answer {
     Value(SecretValue),
     /// Another call may be getting it.
     Handing,
-    /// Used, or kept long enough.
+    /// A call had it.
+    Used,
+    /// Nobody took it in time.
     Gone,
 }
 
@@ -398,8 +400,8 @@ impl Requests {
 
     /// An ask's answer, for one call at a time: the card keeps it, no longer than it
     /// would, until [`Self::handed`] says whether the call has it. One on its way to
-    /// another call is waited for, at most [`HANDING`].
-    pub(crate) fn hand_answer(&self, id: &str) -> Answer {
+    /// another call is waited for, at most [`HANDING`]; `mine`: to this one.
+    pub(crate) fn hand_answer(&self, id: &str, mine: bool) -> Answer {
         let until = Instant::now() + HANDING;
         let mut open = self.open.lock().unwrap();
         loop {
@@ -407,9 +409,13 @@ impl Requests {
                 return Answer::Gone;
             };
             let Some(answer) = found.answer.clone() else {
-                return Answer::Gone;
+                return if found.used {
+                    Answer::Used
+                } else {
+                    Answer::Gone
+                };
             };
-            if !found.handing {
+            if mine || !found.handing {
                 found.handing = true;
                 return Answer::Value(answer);
             }
@@ -434,6 +440,7 @@ impl Requests {
             found.handing = false;
             if taken {
                 found.answer = None;
+                found.used = true;
             }
         }
         self.changed.notify_all();

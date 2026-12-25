@@ -72,16 +72,18 @@ fn a_typed_value_stays_on_its_card_until_a_call_has_it() {
     let mut handing = call(&setup, "secret_ask", Some(&id), &stop());
     assert_eq!(handing.answer(&stop()).unwrap(), json!({"value": VALUE}));
     handing.back();
-    assert!(outcomes(&setup).is_empty(), "nobody has it");
+    assert_eq!(outcomes(&setup), ["sent"], "nobody has it");
     // Its call goes: the agent is told, and the next one takes it.
     handing.missed();
     assert_eq!(told(&setup), before + 1);
     let mut next = call(&setup, "secret_ask", Some(&id), &stop());
     assert_eq!(next.answer(&stop()).unwrap(), json!({"value": VALUE}));
     next.taken();
-    assert_eq!(outcomes(&setup), ["ok"]);
+    let failed = ErrorCode::Failed.as_str();
+    assert_eq!(outcomes(&setup), ["sent", failed, "sent", "ok"]);
     let mut late = call(&setup, "secret_ask", Some(&id), &stop());
-    assert_eq!(code(late.answer(&stop())), Some(ErrorCode::Expired));
+    let late = late.answer(&stop()).unwrap_err().to_string();
+    assert!(late.contains("used already"), "{late}");
     assert!(!stored(&setup).contains(VALUE));
 }
 
@@ -96,7 +98,10 @@ fn a_typed_value_waiting_for_a_link_goes_when_its_card_drops_it() {
     setup
         .secrets
         .upkeep(now_ms() + vendetta_protocol::secrets::ANSWER_KEPT_MS);
-    assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Expired));
+    let gone = handing.answer(&stop()).unwrap_err().to_string();
+    assert!(gone.starts_with("secrets_expired"), "{gone}");
+    assert!(!gone.contains("used"), "nobody used it: {gone}");
+    assert_eq!(outcomes(&setup), ["sent", ErrorCode::Expired.as_str()]);
     let before = told(&setup);
     handing.missed();
     assert_eq!(told(&setup), before, "there is nothing to pick up");
@@ -110,7 +115,7 @@ fn an_answer_that_may_have_arrived_is_used_and_never_audited_ok() {
     let mut handing = call(&setup, "secret_ask", Some(&id), &stop());
     handing.answer(&stop()).unwrap();
     handing.unsure();
-    assert_eq!(outcomes(&setup), [ErrorCode::Failed.as_str()]);
+    assert_eq!(outcomes(&setup), ["sent", ErrorCode::Failed.as_str()]);
     let mut again = call(&setup, "secret_ask", Some(&id), &stop());
     assert_eq!(code(again.answer(&stop())), Some(ErrorCode::Expired));
 }
@@ -136,10 +141,13 @@ fn a_read_nobody_got_leaves_its_once_grant_and_is_read_again() {
         json!([])
     );
     handing.back();
-    assert!(outcomes(&setup).is_empty());
+    assert_eq!(outcomes(&setup), ["sent"], "this worker may end now");
     handing.answer(&stop()).unwrap();
     handing.taken();
-    assert_eq!((reveals(&setup), outcomes(&setup)), (2, vec!["ok".into()]));
+    assert_eq!(
+        (reveals(&setup), outcomes(&setup)),
+        (2, vec!["sent".into(), "ok".into()])
+    );
     let mut late = call(&setup, "secret_reveal", Some(&id), &stop());
     assert_eq!(code(late.answer(&stop())), Some(ErrorCode::Expired));
 }
@@ -154,6 +162,7 @@ fn a_once_grant_revoked_while_its_values_are_on_their_way_does_not_come_back() {
     setup.secrets.revoke(&Who::Owner, &grant).unwrap();
     handing.back();
     assert_eq!(code(handing.answer(&stop())), Some(ErrorCode::Expired));
+    assert_eq!(outcomes(&setup), ["sent", ErrorCode::Expired.as_str()]);
     assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
 }
 
@@ -168,7 +177,7 @@ fn a_read_whose_call_went_is_audited_and_its_agent_told() {
     handing.missed();
     assert_eq!(told(&setup), before + 1);
     // The provider gave the values, though nobody has them.
-    assert_eq!(outcomes(&setup), [ErrorCode::Failed.as_str()]);
+    assert_eq!(outcomes(&setup), ["sent", ErrorCode::Failed.as_str()]);
 }
 
 /// The owner answers in the moment between a caller's going and its call's noticing.
@@ -205,4 +214,27 @@ fn an_answer_given_as_its_caller_goes_waits_for_the_next_call_and_its_agent_is_t
     let mut late = call(&setup, "secret_ask", Some(&id), &AtomicBool::new(true));
     assert_eq!(code(late.answer(&stop())), Some(ErrorCode::Pending));
     assert_eq!(told(&setup), before);
+}
+
+/// A try that may have arrived is made again with nobody else getting the answer between.
+#[test]
+fn an_answer_sent_again_while_unsure_stays_its_calls_alone() {
+    let setup = setup();
+    let id = card(&setup, "secret_reveal");
+    decide(&setup, &id, true, Some(Scope::Once));
+    let mut handing = call(&setup, "secret_reveal", Some(&id), &stop());
+    handing.answer(&stop()).unwrap();
+    handing.answer(&stop()).unwrap();
+    let mut other = call(&setup, "secret_reveal", Some(&id), &stop());
+    assert_eq!(code(other.answer(&stop())), Some(ErrorCode::Expired));
+    handing.unsure();
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+    let id = card(&setup, "secret_ask");
+    owner_types(&setup, &id);
+    let mut handing = call(&setup, "secret_ask", Some(&id), &stop());
+    handing.answer(&stop()).unwrap();
+    assert_eq!(handing.answer(&stop()).unwrap(), json!({"value": VALUE}));
+    handing.unsure();
+    let failed = ErrorCode::Failed.as_str();
+    assert_eq!(outcomes(&setup), ["sent", failed, "sent", failed]);
 }

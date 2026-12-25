@@ -2069,7 +2069,7 @@ outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `rev
 `{kind: owner}`; `person` the person whose call used a vault the admin shares;
 `program` the file name `exec` ran,
 never its arguments, or `type_secret` for a fill, with `origin` its page; `access` `ask` or
-`confirm` on those requests' entries, `label` an ask's; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
+`confirm` on those requests' entries, `label` an ask's; `outcome` `ok` or an error code, and `sent` before either for a value on its way to a sandbox: with neither after it, the worker ended meanwhile. Kept in `secrets/audit.jsonl` (0600),
 the newest 10,000.
 
 A policy, config's `[secrets]` or the apps' part, which add up:
@@ -2158,7 +2158,7 @@ decides for the sandbox-wrapped key: its project is the sandbox project, its gra
 kept under that key, and its card names the sandbox (`requester.sandbox`). The answer,
 values and all, goes back over the link into the sandbox, where `exec` hands them to the
 command. While the link is down no item is read and a typed value stays on its card, no
-longer than it would; the audit says `ok` once the sandbox has the answer, and a call that
+longer than it would; the audit says `sent` before it goes and `ok` once the sandbox has the answer, and a call that
 went meanwhile leaves it for `request`. The vault and its provider never run in a sandbox.
 
 `secret_caller` and the gateway's `tools_caller` check take the host's copy of the

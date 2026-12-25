@@ -1,5 +1,6 @@
 //! Secret discovery (`status`, `search`), agent read requests (`ask`), reveals (`reveal`), and fills (`fill`).
 
+use crate::handing::SENT;
 use crate::requests::{Open, Resolved};
 use crate::sight::Asker;
 use crate::store::Store;
@@ -636,6 +637,7 @@ impl Secrets {
             once: None,
             out: false,
             read: false,
+            sent: false,
         })
     }
 }
@@ -657,6 +659,8 @@ pub(crate) struct Revealing<'a> {
     out: bool,
     /// They were read, and no audit entry says so yet.
     read: bool,
+    /// Audited as sent, once.
+    sent: bool,
 }
 
 impl Revealing<'_> {
@@ -669,8 +673,27 @@ impl Revealing<'_> {
 
     fn read(&mut self, stop: &AtomicBool) -> Result<(Vec<RevealedValue>, GrantedBy)> {
         if let Who::Agent(agent) = &self.who {
-            let (granted, once) = self.secrets.claim(agent, &self.items)?;
-            (self.granted, self.once) = (Some(granted), once);
+            // A try that may have arrived keeps its once grant: nobody else reads by it.
+            let claimed = match &self.once {
+                Some(once) => self.secrets.with_store(|store| {
+                    if store.still_claimed(once, now_ms()) {
+                        Ok(())
+                    } else {
+                        Err(error(ErrorCode::Expired, ""))
+                    }
+                }),
+                None => self
+                    .secrets
+                    .claim(agent, &self.items)
+                    .map(|(granted, once)| (self.granted, self.once) = (Some(granted), once)),
+            };
+            if let Err(failed) = claimed {
+                // Read before, and nothing says yet what became of it.
+                if self.read {
+                    self.close(ErrorCode::Expired.as_str());
+                }
+                return Err(failed);
+            }
         }
         let granted = self
             .granted
@@ -706,6 +729,13 @@ impl Revealing<'_> {
         Ok((values, granted))
     }
 
+    /// Audited before the values leave for a caller that may miss them, once.
+    pub(crate) fn sending(&mut self) {
+        if !std::mem::replace(&mut self.sent, true) {
+            self.audit(SENT);
+        }
+    }
+
     /// A once grant is the agent's again, until it would have ended.
     pub(crate) fn back(&mut self) {
         self.out = false;
@@ -734,6 +764,13 @@ impl Revealing<'_> {
     fn close(&mut self, outcome: &str) {
         (self.out, self.read) = (false, false);
         self.unclaim(true);
+        self.audit(outcome);
+        if self.who == Who::Owner {
+            self.alert(outcome == "ok");
+        }
+    }
+
+    fn audit(&self, outcome: &str) {
         let _ = self.secrets.with_store(|store| {
             let mut entry = Secrets::entry(AuditAction::Reveal, actor_of(&self.who), outcome);
             entry.items = audit_items(&self.items);
@@ -744,10 +781,7 @@ impl Revealing<'_> {
             self.secrets.audit(store, entry);
             Ok(())
         });
-        self.secrets.changed(&[Changed::Audit, Changed::Grants]);
-        if self.who == Who::Owner {
-            self.alert(outcome == "ok");
-        }
+        self.secrets.changed(&[Changed::Audit]);
     }
 
     pub(crate) fn missed(mut self) {

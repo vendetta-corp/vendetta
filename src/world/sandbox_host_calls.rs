@@ -148,7 +148,7 @@ fn an_answer_given_while_the_link_is_down_arrives_once_it_is_back() {
     assert_eq!(owned.reveals(), Vec::<Value>::new(), "nobody has it yet");
     owned.cut(false);
     assert_eq!(asked.join().unwrap(), Ok(json!({"value": "1234"})));
-    wait("the audit", || owned.reveals() == ["ok"]);
+    wait("the audit", || owned.reveals() == ["sent", "ok"]);
     let again = json!({"label": "PIN", "wait_ms": 0, "request": card["id"]});
     let again = ask(&owned.host, "a", again).join().unwrap().unwrap_err();
     assert!(again.starts_with("secrets_expired"), "{again}");
@@ -172,7 +172,7 @@ fn an_answer_whose_call_went_while_the_link_was_down_waits_for_its_request() {
         ask(&owned.host, "a", again).join().unwrap(),
         Ok(json!({"value": "1234"}))
     );
-    wait("the audit", || owned.reveals() == ["ok"]);
+    wait("the audit", || owned.reveals() == ["sent", "ok"]);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_read_allowed_once_while_the_link_is_down_is_read_once_it_is_back() {
     owned.cut(false);
     let answer = asked.join().unwrap().unwrap();
     assert_eq!(answer["values"][0]["value"], vault.value(ITEM));
-    wait("the audit", || owned.reveals() == ["ok"]);
+    wait("the audit", || owned.reveals() == ["sent", "ok"]);
     // Once.
     let more = read(0).join().unwrap().unwrap_err();
     assert!(more.starts_with("secrets_pending"), "{more}");

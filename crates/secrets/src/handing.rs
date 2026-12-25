@@ -2,7 +2,9 @@
 //! agent while its link is down. What it holds stays where it was until the caller
 //! has it: a typed value on its card, for as long as the card keeps one; an item's
 //! in its provider, read again for each try. Only then is it audited `ok`, and only
-//! then is a once grant used up. Between tries nothing here holds a value.
+//! then is a once grant used up. An entry `sent` comes before the first try, so one with
+//! no outcome after it is an answer this worker ended over. Between tries nothing here
+//! holds a value.
 
 use crate::asks::Asking;
 use crate::reveal::Revealing;
@@ -10,6 +12,9 @@ use crate::{ErrorCode, Secrets};
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
+
+/// The audit's word for an answer on its way, whose outcome follows.
+pub(crate) const SENT: &str = "sent";
 
 pub struct Handing<'a>(Kind<'a>);
 
@@ -34,12 +39,13 @@ impl<'a> Handing<'a> {
     }
 
     /// The answer, to be handed over now and dropped: nobody else gets it until
-    /// [`Self::back`], or this ends. A refusal is final: the caller is told that.
+    /// [`Self::back`], or this ends; again without it when a try may have arrived. A
+    /// refusal is final: the caller is told that. Audited as sent before it is returned.
     pub fn answer(&mut self, stop: &AtomicBool) -> Result<Value> {
         let answer = match &mut self.0 {
             Kind::Plain(result) => return result.clone().map_err(|error| anyhow!(error)),
-            Kind::Ask(asking) => asking.answer(),
-            Kind::Reveal(revealing) => revealing.answer(stop),
+            Kind::Ask(asking) => asking.answer().inspect(|_| asking.sending()),
+            Kind::Reveal(revealing) => revealing.answer(stop).inspect(|_| revealing.sending()),
         };
         if let Err(error) = &answer {
             self.0 = Kind::Plain(Err(format!("{error:#}")));
@@ -80,7 +86,7 @@ impl<'a> Handing<'a> {
         self.back();
         match self.0 {
             Kind::Plain(_) => {}
-            Kind::Ask(asking) => asking.missed(),
+            Kind::Ask(mut asking) => asking.missed(),
             Kind::Reveal(revealing) => revealing.missed(),
         }
     }

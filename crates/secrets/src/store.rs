@@ -111,6 +111,13 @@ impl Store {
         Ok(true)
     }
 
+    /// Whether grant `id`, claimed for a read, was neither revoked nor ended since.
+    pub(crate) fn still_claimed(&self, id: &str, now_ms: u64) -> bool {
+        self.grants
+            .iter()
+            .any(|grant| grant.id == id && grant.expires_ms.is_none_or(|end| end > now_ms))
+    }
+
     /// The read that claimed `id` ended: the grant is `used`, or as it was before.
     pub(crate) fn unclaim(&mut self, id: &str, used: bool) -> Result<()> {
         self.claimed.retain(|claimed| claimed != id);

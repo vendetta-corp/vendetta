@@ -282,6 +282,17 @@ pub(super) struct HandOver<'a> {
     pub(super) until: Instant,
 }
 
+/// What became of an answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The call has it.
+    Taken,
+    /// It may have it.
+    Unsure,
+    /// It has not, and will not.
+    Missed,
+}
+
 /// What the sandbox says of a call.
 enum Standing {
     /// It waits for its answer.
@@ -295,18 +306,27 @@ enum Standing {
 }
 
 impl HandOver<'_> {
+    pub(super) fn run(&self, mut handing: Handing<'_>) {
+        match self.send(&mut handing) {
+            Sent::Taken => handing.taken(),
+            Sent::Unsure => handing.unsure(),
+            Sent::Missed => handing.missed(),
+        }
+    }
+
     /// Sends the answer, again over the sandbox's next link when this one is down,
     /// until the call has it, ended, or is past its time.
-    pub(super) fn run(&self, mut handing: Handing<'_>) {
-        // A try may have arrived: only the sandbox knows.
+    pub(super) fn send(&self, handing: &mut Handing<'_>) -> Sent {
+        // A try may have arrived, or may yet: only the sandbox knows, and from then on
+        // the answer is this call's alone.
         let mut unsure = false;
         let mut said: Option<anyhow::Error> = None;
         loop {
             if !unsure && self.ended.load(Ordering::Acquire) {
                 break;
             }
-            match self.try_once(&mut handing, &mut unsure) {
-                Ok(true) => return handing.taken(),
+            match self.try_once(handing, &mut unsure) {
+                Ok(true) => return Sent::Taken,
                 Ok(false) => break,
                 Err(error) => said = Some(error),
             }
@@ -321,11 +341,7 @@ impl HandOver<'_> {
                 self.link.sandbox.name
             );
         }
-        if unsure {
-            handing.unsure();
-        } else {
-            handing.missed();
-        }
+        if unsure { Sent::Unsure } else { Sent::Missed }
     }
 
     /// Whether the call has its answer, or never will; an error is worth another try.
@@ -335,10 +351,7 @@ impl HandOver<'_> {
         // connection, only a sandbox that says it holds this very call is answered.
         if *unsure || !Arc::ptr_eq(lease.conn(), self.took) {
             match self.standing(&mut lease)? {
-                Standing::Waits => {
-                    handing.back();
-                    *unsure = false;
-                }
+                Standing::Waits => {}
                 Standing::Answered => return Ok(true),
                 Standing::Gone | Standing::Unknown => return Ok(false),
             }
@@ -354,11 +367,14 @@ impl HandOver<'_> {
                 Err(error)
             }
             Err(error) => {
-                handing.back();
-                if format!("{error:#}").starts_with("host_gone") {
-                    return Ok(false);
+                let gone = format!("{error:#}").starts_with("host_gone");
+                if !*unsure {
+                    handing.back();
+                } else if gone {
+                    // An earlier try may be what ended it.
+                    return Ok(matches!(self.standing(&mut lease)?, Standing::Answered));
                 }
-                Err(error)
+                if gone { Ok(false) } else { Err(error) }
             }
         }
     }
@@ -370,7 +386,13 @@ impl HandOver<'_> {
             Some(calls.iter().any(|call| call.as_u64() == Some(self.call)))
         };
         Ok(match (has("taken"), has("answered")) {
-            (None, _) => Standing::Unknown,
+            (None, _) => {
+                eprintln!(
+                    "Sandbox {}: its image is too old to say whether call {} still waits; its answer is not sent. `vendetta sandbox update-all` renews it",
+                    self.link.sandbox.name, self.call
+                );
+                Standing::Unknown
+            }
             (Some(true), _) => Standing::Waits,
             (_, Some(true)) => Standing::Answered,
             _ => Standing::Gone,
