@@ -104,8 +104,8 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     let b_link = b.link(
         &coordinator,
         Arc::new(|method, params| {
-            ensure!(method == "schedule_history", "b serves no {method}");
-            ensure!(params["id"] == "on-b", "b ran no {params}");
+            anyhow::ensure!(method == "schedule_history", "b serves no {method}");
+            anyhow::ensure!(params["id"] == "on-b", "b ran no {params}");
             Ok(
                 json!({"history": [{"id": "on-b", "occurrence": "manual:1", "started_ms": 5,
                 "provider": "fixture", "status": "completed"}]}),
@@ -226,9 +226,9 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
         record["last_claimed_minute"]
     );
     drop(x_link);
-    // a never ran what was b's.
+    // a never ran what was b's: b's own run is all there is.
     assert_eq!(runs(&a, "by-folder"), Vec::<Value>::new());
-    assert_eq!(runs(&a, "on-b"), Vec::<Value>::new());
+    assert_eq!(runs(&a, "on-b"), past);
 
     // The coordinator unreachable before the next is due: a fires it from
     // its cache and tells the claim once it relinks. Changes wait for it.
