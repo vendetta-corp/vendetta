@@ -770,9 +770,7 @@ impl Router {
                             self.transport.platform(),
                             crate::diagnostic(&error)
                         );
-                        let refused = error
-                            .downcast_ref::<crate::Refused>()
-                            .map(|refused| refused.retry_after);
+                        let (refused, _) = progress_failure(&error);
                         if let Some(Some(delay)) = refused {
                             // Nothing was delivered, so sending it later is not a replay.
                             self.state.topics[index].pending = None;

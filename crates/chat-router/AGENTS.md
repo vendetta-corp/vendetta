@@ -60,6 +60,7 @@ The owner's rules: change only when asked; add new ones here.
 - Across OMP transcript rewrites, resume only after an unchanged, unambiguous consumed record within the bounded scan, never a header alone or a partially delivered final.
 - Progress edits the exact running-message receipt with commentary and reasoning (`[messaging.progress]`, both on by default): newest 4,000 UTF-16 units, throttled, a held edit published before the final reply. The app always gets readable reasoning (marked thinking) and continues a turn past 8,000 units in a new message, never dropping a shown response.
 - Eligible reasoning: OMP/Claude thinking text, readable Codex summaries. Never export encrypted/redacted reasoning, signatures, or tool output. Tool calls only with opt-in `tool_calls` (the app always gets them), one shortened `⏺ Tool(summary)` line each; no tool start/finish/failure notices.
+- A stop waits only for a request that sends something. A transport runs one that sends nothing (a read, a download, a typing sign) through `vendetta_http::cut`, and answers `Refused` with a `retry_after` for a send the stop came before: the next run sends it.
 - Telegram/Discord render reasoning in headingless quote blocks, commentary outside. Final answers stay separate. Progress text stays in memory; failed progress retries with backoff, blocking nothing.
 
 ### Questions, bridges, and interrupts
