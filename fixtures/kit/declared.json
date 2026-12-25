@@ -78,6 +78,15 @@
       "placed": ["t-y@0", "+y@0"]
     },
     {
+      "name": "a declaration in the same folder of another worker is another agent",
+      "rows": [{ "id": "t-lead", "folder": "/p/shop", "worker": "a", "declared": "lead", "depth": 0 }],
+      "files": [
+        { "folder": "/p/shop", "worker": "b", "agents": [{ "id": "lead" }, { "id": "docs", "manager": "lead" }] },
+        { "folder": "/p/shop", "worker": "a", "agents": [{ "id": "lead" }, { "id": "api", "manager": "lead" }] }
+      ],
+      "placed": ["t-lead@0", "+api@1<t-lead", "+lead@0!", "+docs@1<lead"]
+    },
+    {
       "name": "the lead's chat found by its key takes its team: API with docs beneath, then web",
       "rows": [
         { "id": "t-lead", "depth": 0 },

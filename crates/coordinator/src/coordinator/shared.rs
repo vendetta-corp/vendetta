@@ -40,6 +40,11 @@ enum Whose<'a> {
 /// [`CHANGE_EVERY`]: each has the others make theirs again on the new copy.
 const CHANGES: u32 = 120;
 const CHANGE_EVERY: Duration = Duration::from_millis(500);
+/// How long it takes to have [`CHANGES`] back, or
+/// `VENDETTA_TEST_MADE_CHANGES_MS` in a test, for as many fewer.
+fn all_back() -> Duration {
+    vendetta_protocol::deadline("MADE_CHANGES", CHANGE_EVERY * CHANGES)
+}
 
 /// When a contained worker has all its [`CHANGES`] back.
 #[derive(Default)]
@@ -50,7 +55,7 @@ impl Spent {
     fn wait(&self, now: Instant) -> Option<Duration> {
         let left = self.0?.saturating_duration_since(now);
         (left + CHANGE_EVERY)
-            .checked_sub(CHANGE_EVERY * CHANGES)
+            .checked_sub(all_back())
             .filter(|wait| !wait.is_zero())
     }
 

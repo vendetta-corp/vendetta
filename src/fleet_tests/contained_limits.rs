@@ -514,7 +514,12 @@ fn the_owner_releases_a_contained_workers_agent_whatever_teams_and_names_it_has_
 
 #[test]
 fn a_contained_workers_changes_leave_room_for_the_others() {
-    timers(&[("COORDINATOR_POLL", "100"), ("AGENT_SCAN", "250")]);
+    // It makes 20 changes at once, not 120: each is written to the disk.
+    timers(&[
+        ("COORDINATOR_POLL", "100"),
+        ("AGENT_SCAN", "250"),
+        ("MADE_CHANGES", "10000"),
+    ]);
     let coordinator = Coordinator::start("");
     let a = Worker::start("a", "icons = \"text\"\n");
     let a_id = a.join(&coordinator, "a");
@@ -532,7 +537,7 @@ fn a_contained_workers_changes_leave_room_for_the_others() {
         link.call("shared_merge", json!({"store": "teams", "value": team}))
     };
     let taken = (0..200).take_while(|n| merge(*n).is_ok()).count();
-    assert!((120..200).contains(&taken), "{taken} taken");
+    assert!((20..200).contains(&taken), "{taken} taken");
     // One more may be let through meanwhile, each half second.
     let over = wait(|| "one more is taken".into(), || merge(taken).err());
     refused("one more", Err(over));

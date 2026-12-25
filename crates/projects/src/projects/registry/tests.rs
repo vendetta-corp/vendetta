@@ -485,6 +485,7 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        made: Vec::new(),
         runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply.clone()).unwrap());
@@ -507,10 +508,10 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     renamed.me = "zeta".into();
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(runs_declared_in(&renamed, &here.id, Some("zeta")));
-    // Never a run, though it is first by name: the next one does.
-    renamed.runs = vec!["beta".into()];
+    // Never one on a made host, though it is first by name: the next one does.
+    renamed.made = vec!["beta".into()];
     assert!(runs_declared_in(&renamed, &here.id, None));
-    renamed.runs = vec!["zeta".into()];
+    renamed.made = vec!["zeta".into()];
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(!runs_declared_in(&renamed, &here.id, Some("zeta")));
     // Alone again: the others' checkouts and places go.
@@ -674,6 +675,7 @@ fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        made: Vec::new(),
         runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply).unwrap());

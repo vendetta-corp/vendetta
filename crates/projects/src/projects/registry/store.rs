@@ -160,8 +160,8 @@ impl Projects for Coordinated {
 
 /// Of the workers with a present checkout of `id` (this one by `saved.me`),
 /// whether this one runs its declared agents: the Master's worker when it
-/// has one, else the first by name; never a run. Read from the cache, so it holds while
-/// the coordinator is down.
+/// has one, else the first by name; never one on a host another worker made.
+/// Read from the cache, so it holds while the coordinator is down.
 pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) -> bool {
     let Some(record) = saved.projects.iter().find(|record| record.id == id) else {
         return false;
@@ -178,11 +178,11 @@ pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) ->
             }
         })
         .collect();
-    let run = |worker: &str| saved.runs.iter().any(|run| run == worker);
-    if run(&saved.me) {
+    let made = |worker: &str| saved.made.iter().any(|made| made == worker);
+    if made(&saved.me) {
         return false;
     }
-    workers.retain(|worker| !run(worker));
+    workers.retain(|worker| !made(worker));
     workers.sort_unstable();
     workers.dedup();
     let mine = record
@@ -263,6 +263,26 @@ pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
 pub fn me() -> String {
     read(&vendetta_protocol_rt::state_directory())
         .map(|saved| saved.me)
+        .unwrap_or_default()
+}
+
+/// This worker's name among a coordinator's, once it was told it.
+pub fn name() -> Option<String> {
+    coordinated().then(me).filter(|me| !me.is_empty())
+}
+
+/// Whether this worker is on a host another one made, as the coordinator last
+/// said: nothing a project file declares runs there.
+pub fn contained() -> bool {
+    coordinated()
+        && read(&vendetta_protocol_rt::state_directory())
+            .is_ok_and(|saved| saved.made.contains(&saved.me))
+}
+
+/// The workers that are [`contained`], by name.
+pub fn made() -> Vec<String> {
+    read(&vendetta_protocol_rt::state_directory())
+        .map(|saved| saved.made)
         .unwrap_or_default()
 }
 
@@ -407,6 +427,7 @@ pub(super) fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
         saved.places = reply.places;
         saved.bindings = reply.bindings;
         saved.workflows = reply.workflows;
+        saved.made = reply.made;
         saved.runs = reply.runs;
         changed = *saved != before;
         changed

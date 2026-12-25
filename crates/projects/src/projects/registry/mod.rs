@@ -16,8 +16,8 @@ mod tests;
 
 pub use records::{Change, change_in, free_name_in, merge_place, records, taken_over, unused};
 pub use store::{
-    Coordinated, Local, Projects, bindings, coordinated, fleet_places, me, runs, store, sync,
-    sync_wanted, want_sync,
+    Coordinated, Local, Projects, bindings, contained, coordinated, fleet_places, made, me, name,
+    runs, store, sync, sync_wanted, want_sync,
 };
 pub(crate) use store::{share_bindings, share_workflows, shared_workflows};
 
@@ -70,6 +70,9 @@ pub(super) struct Saved {
     /// the worker that runs it sent them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) workflows: BTreeMap<String, Vec<String>>,
+    /// Coordinated: the workers on hosts another one made, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) made: Vec<String>,
     /// Coordinated: the workers that are runs, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) runs: Vec<String>,

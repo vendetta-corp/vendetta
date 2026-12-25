@@ -455,3 +455,43 @@ fn stores_are_private_and_trust_names_the_project_of_every_checkout() {
     let mode = fs::metadata(dir.join(TRUST)).unwrap().permissions().mode();
     assert_eq!(mode & 0o077, 0);
 }
+
+#[test]
+fn adopting_leaves_whose_file_a_folder_means_to_the_worker_unless_named() {
+    use serde_json::json;
+    let sent = std::cell::RefCell::new(Vec::new());
+    let ask = |method: &str, params: serde_json::Value| {
+        if method == "project_files" {
+            return Ok(json!({"files": [
+                {"folder": "/p/shop", "worker": "arch", "hash": "of-arch"},
+                {"folder": "/p/shop", "worker": "lab", "hash": "of-lab"},
+            ]}));
+        }
+        sent.borrow_mut().push(params.clone());
+        match params["folder"] == "/p/shop" {
+            true => Ok(json!({"adopted": true})),
+            false => anyhow::bail!("worker_unreachable: lab did not answer"),
+        }
+    };
+    cli::adopt(&ask, "/p/shop", None, "lead", "k-1").unwrap();
+    cli::adopt(&ask, "/p/shop", Some("lab"), "lead", "k-1").unwrap();
+    assert_eq!(
+        sent.take(),
+        [
+            json!({"folder": "/p/shop", "id": "lead", "agent": "k-1", "hash": "of-arch"}),
+            json!({"folder": "/p/shop", "at": "lab", "id": "lead", "agent": "k-1",
+                "hash": "of-lab"}),
+        ]
+    );
+    // One no worker lists says why the asked worker could not tell.
+    let unlisted = cli::adopt(&ask, "/p/blog", None, "lead", "k-1").unwrap_err();
+    assert_eq!(
+        format!("{unlisted:#}"),
+        "Vendetta has found no vendetta.toml in /p/blog: worker_unreachable: lab did not answer"
+    );
+    let elsewhere = cli::adopt(&ask, "/p/blog", Some("lab"), "lead", "k-1").unwrap_err();
+    assert!(
+        format!("{elsewhere:#}")
+            .starts_with("Vendetta has found no vendetta.toml in /p/blog on lab")
+    );
+}
