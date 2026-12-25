@@ -325,9 +325,29 @@ impl Worker {
         method: &str,
         params: Value,
     ) -> anyhow::Result<Value> {
-        let answer = agent.dir.join(format!("called-{}", agent.pid));
+        self.call_as(agent, &agent.pid.to_string(), method, params)
+    }
+
+    /// [`Self::as_agent`] while another call of `agent`'s still waits.
+    pub(crate) fn as_agent_beside(
+        &self,
+        agent: &Agent,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        self.call_as(agent, &format!("{}-beside", agent.pid), method, params)
+    }
+
+    fn call_as(
+        &self,
+        agent: &Agent,
+        caller: &str,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let answer = agent.dir.join(format!("called-{caller}"));
         let _ = std::fs::remove_file(&answer);
-        let request = agent.dir.join(format!("call-{}", agent.pid));
+        let request = agent.dir.join(format!("call-{caller}"));
         let partial = request.with_extension("tmp");
         std::fs::write(
             &partial,

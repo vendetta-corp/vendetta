@@ -14,6 +14,19 @@ fn cards(worker: &Worker) -> (Vec<Value>, Value) {
     (cards, listed["unanswered"].clone())
 }
 
+/// The key of the agent `worker` runs as `pid`, once it lists it.
+fn listed(worker: &Worker, pid: u32) -> String {
+    wait(
+        || format!("the worker lists agent {pid}"),
+        || {
+            let listed = worker.call("list_agents", json!({}));
+            let mut agents = listed["agents"].as_array()?.iter();
+            let agent = agents.find(|listed| listed["pid"] == pid)?;
+            agent["conversation_key"].as_str().map(str::to_owned)
+        },
+    )
+}
+
 #[test]
 fn an_agents_ask_is_answered_from_another_worker() {
     let coordinator = Coordinator::start("");
@@ -21,15 +34,7 @@ fn an_agents_ask_is_answered_from_another_worker() {
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     let agent = b.0.start_agent(&b.0.dir, "asks");
-    let key = wait(
-        || "B lists its agent".into(),
-        || {
-            let listed = b.call("list_agents", json!({}));
-            let mut agents = listed["agents"].as_array()?.iter();
-            let agent = agents.find(|listed| listed["pid"] == agent.pid)?;
-            agent["conversation_key"].as_str().map(str::to_owned)
-        },
-    );
+    let key = listed(&b, agent.pid);
     let ask = |args: Value| b.0.as_agent(&agent, "secret_ask", args);
     let router = a.0.subscribed(&[Topic::Secrets]);
     let pending = ask(json!({"label": "GitHub 2FA code", "wait_ms": 0})).unwrap_err();
@@ -94,6 +99,94 @@ fn an_agents_ask_is_answered_from_another_worker() {
         || format!("the card is gone: {:?}", cards(&a)),
         || cards(&a).0.is_empty().then_some(()),
     );
+}
+
+/// Shown and decided on another worker, a card keeps the rules of the one whose
+/// agent asks: a repeat waits on the card no call waits on, a call beside a
+/// waiting one has its own card and answer, and one agent has 16 at most.
+#[test]
+fn cards_answered_from_another_worker_keep_their_limits_and_their_calls() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    let agent = b.0.start_agent(&b.0.dir, "asks");
+    listed(&b, agent.pid);
+    let ask = |label: &str, wait_ms: u64| {
+        b.0.as_agent(
+            &agent,
+            "secret_ask",
+            json!({"label": label, "wait_ms": wait_ms}),
+        )
+    };
+    // The cards A shows once there are `count`, by id.
+    let shown = |count: usize| {
+        wait(
+            || format!("A shows {count} cards: {:?}", cards(&a)),
+            || {
+                let (cards, _) = cards(&a);
+                let ids = cards.iter().map(|card| card["id"].as_str().unwrap());
+                (cards.len() == count).then(|| ids.map(str::to_owned).collect::<Vec<_>>())
+            },
+        )
+    };
+    let decide = |id: &str, value: Option<&str>| {
+        let mut args = json!({"request": id, "allow": value.is_some()});
+        if let Some(value) = value {
+            args["value"] = json!(value);
+        }
+        a.owner("secret_decide", args)
+    };
+
+    // The same asked by two calls at once: each gets what its own card was given.
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| ask("Code", 60_000));
+        let one = shown(1).remove(0);
+        let second = scope.spawn(|| {
+            let args = json!({"label": "Code", "wait_ms": 60_000});
+            b.0.as_agent_beside(&agent, "secret_ask", args)
+        });
+        let two = shown(2).into_iter().find(|id| *id != one).unwrap();
+        decide(&two, Some("for-the-second"));
+        decide(&one, Some("for-the-first"));
+        let value = |call: std::thread::ScopedJoinHandle<'_, Result<Value>>| {
+            call.join().unwrap().unwrap()["value"].clone()
+        };
+        assert_eq!(value(first), "for-the-first");
+        assert_eq!(value(second), "for-the-second");
+    });
+    shown(0);
+
+    // Asked again once nothing waits on its card: the same card.
+    let pending = |label: &str| format!("{:#}", ask(label, 0).unwrap_err());
+    let asked = pending("Label 0");
+    let card = shown(1);
+    assert_eq!(pending("Label 0"), asked);
+    assert_eq!(shown(1), card);
+
+    for number in 1..16 {
+        pending(&format!("Label {number}"));
+    }
+    let full = shown(16);
+    let refused = pending("One more");
+    assert!(
+        refused.contains("too many requests wait for the owner"),
+        "{refused}"
+    );
+    assert_eq!(pending("Label 0"), asked, "a repeat needs no new card");
+    assert_eq!(shown(16), full);
+    // B's agent takes no place of A's, and one denied on A makes room on B.
+    let other = a.0.start_agent(&a.0.dir, "asks-too");
+    listed(&a, other.pid);
+    let theirs = json!({"label": "Of A", "wait_ms": 0});
+    let own = a.0.as_agent(&other, "secret_ask", theirs).unwrap_err();
+    assert!(format!("{own:#}").contains("request "), "{own:#}");
+    shown(17);
+    decide(&card[0], None);
+    shown(16);
+    let again = pending("One more");
+    assert!(!again.contains("too many"), "{again}");
+    shown(17);
 }
 
 #[test]

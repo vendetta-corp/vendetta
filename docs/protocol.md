@@ -2035,9 +2035,9 @@ item and project, reads only). A request expires
 after 10 minutes. A call that would open a card showing the same as one its requester has open,
 for the same whole command (a save: with the same values), waits on that one, if no call
 waits on it now and it has 2 minutes left; calls confirming the same config share one. At most
-16 are open for one requester, a sandbox's agents together, and 64 for all agents (the owner's
-terminal's are not among those): past that a call that needs a new card is `secrets_failed`,
-saying to wait for the owner's answer.
+16 are open for one requester, a sandbox's agents together, and 64 for all agents of the worker
+(the owner's terminal's are not among those): past that a call that needs a new card is
+`secrets_failed`, saying to wait for the owner's answer.
 
 A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
 `subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant

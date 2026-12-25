@@ -139,7 +139,7 @@ The reason and command are the agent's own words. Your choice:
 
 A save shows the vault it goes to; pick another before you approve. A card nobody
 answers expires after 10 minutes. One agent has at most 16 cards open (a sandbox's agents
-together), and all agents have 64: past that a new request is refused until you answer. The
+together), and all agents of a worker 64: past that a new request is refused until you answer. The
 same request made again waits on its open card, unless another command still waits on it or it
 is about to expire. From a terminal:
 
