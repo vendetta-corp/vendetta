@@ -13,10 +13,11 @@ public URL, so the chooser in A's tmux reaches the coordinator's app through
 named, opens it, and sends a message that reaches B's agent once and is answered.
 Ctrl+o on B's chat goes to the switcher with B's agent selected, its preview the
 screen B reads through the coordinator, labelled read-only; Alt+v switches it to the
-agent's chat. A second chooser on A, paired with A itself, lists B's chat read-only.
+agent's chat. A second chooser on A, paired with A itself, sends to B's agent as well.
 Then A leaves the coordinator and joins it again: a chooser started on A while joined,
 after leaving, and after joining again shows A's agent's own chat beside it, and Ctrl+o
-on that chat goes to the agent's terminal.
+on that chat goes to the agent's terminal. Last the coordinator stops, and B's chat on A
+says so and takes no message.
 """
 import contextlib
 import json
@@ -220,19 +221,32 @@ def main():
               'and Alt+v its chat')
         chooser.keys('q')
 
-        # A's own chooser pairs with A and stays there: B's chat is listed, read-only.
-        window = subprocess.run(
-            [*a['tmux'], 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'paired',
-             shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--chats'])],
-            env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
-        own = Pane(a['tmux'], window, client)
-        listed = own.until(lambda text: row_of(text, 'b-project') and row_of(text, 'a-project'),
-                           lambda: f'A\'s own chooser did not list B\'s chat: {log("a")}', 60_000)
-        assert 'Unreachable' in row_of(listed, 'b-project'), listed
-        own.keys(re.match(r'^\s*(\d)', row_of(listed, 'b-project')).group(1))
-        own.shows('b can\'t be reached from here, so this chat is read-only.',
-                  description='B\'s chat on A did not read as read-only')
-        print('PASS a chooser paired with A stays on A and shows B\'s chat read-only')
+        def own_chooser():
+            """A chooser paired with A itself, B's chat open; and that chat's row."""
+            window = subprocess.run(
+                [*a['tmux'], 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'paired',
+                 shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--chats'])],
+                env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
+            own = Pane(a['tmux'], window, client)
+            listed = own.until(lambda text: row_of(text, 'b-project') and row_of(text, 'a-project'),
+                               lambda: f'A\'s own chooser did not list B\'s chat: {log("a")}', 60_000)
+            row = row_of(listed, 'b-project')
+            own.keys(re.match(r'^\s*(\d)', row).group(1))
+            return own, row
+
+        # A's own chooser pairs with A and stays there: A passes what is sent to B's chat on to B.
+        own, row = own_chooser()
+        assert 'Unreachable' not in row, row
+        own.shows('Enter to write a message', description='B\'s chat on A takes no message')
+        own.keys('Enter')
+        own.type('hello through a')
+        own.shows('hello through a', description='The composer did not show the typed text')
+        own.keys('Enter')
+        wait(lambda: b'hello through a' in inputs.read_bytes(),
+             lambda: f'B\'s agent did not get A\'s message: {log("a")} {log("b")}', 60_000)
+        own.shows('Answered: hello through a', description='B\'s reply did not reach A\'s own chooser')
+        assert inputs.read_bytes().count(b'hello through a') == 1, inputs.read_bytes()
+        print('PASS a chooser paired with A sends to B\'s agent through A, once, and shows its answer')
         own.keys('q')
 
         def goes_both_ways(when):
@@ -283,6 +297,16 @@ def main():
         assert joined.returncode == 0, joined
         wait(lambda: state_of('a')['state'] == 'linked', lambda: f'A did not link again: {log("a")}', 60_000)
         goes_both_ways('after joining again')
+
+        # Only a worker that is really out of reach makes a chat read-only.
+        coordinator.terminate()
+        wait(lambda: state_of('a')['state'] != 'linked', lambda: f'A still reads linked: {log("a")}', 60_000)
+        own, row = own_chooser()
+        assert 'Unreachable' in row, row
+        own.shows('b can\'t be reached while the coordinator is down.',
+                  description='B\'s chat on A did not say why it takes no message')
+        print('PASS with the coordinator down, B\'s chat on A is read-only and says why')
+        own.keys('q')
     print('tmux chats fleet passed')
 
 

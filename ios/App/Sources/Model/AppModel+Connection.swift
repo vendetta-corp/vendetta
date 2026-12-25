@@ -262,8 +262,7 @@ extension AppModel {
         return nil
     }
 
-    /// The worker a chat's agent runs on while it is out of reach: the app is direct
-    /// to another worker, which only the coordinator relays to (`workerUnreachable`).
+    /// The worker a chat's agent runs on while it is out of reach (`workerUnreachable`).
     func unreachableWorker(_ topic: Topic?) -> WireTopicWorker? {
         // Read so a view redraws as the app goes direct, the pairing turns out a worker's, or the worker drops off.
         _ = direct
@@ -284,12 +283,13 @@ extension AppModel {
         Set(state.topics.values.compactMap { unreachableWorker($0)?.id }).sorted()
     }
 
-    /// Whether a chat out of reach is so because the app is direct to another worker, as the
-    /// endpoints that judge it say; else the coordinator does not hear its worker. Read from them,
-    /// not `direct`, which follows a moment later, so the note never words the other cause.
-    var unreachableDirect: Bool {
+    /// Whether a chat out of reach is so because the worker serving the app has lost the
+    /// coordinator, as the endpoints that judge it say; else the coordinator does not hear its worker.
+    var coordinatorDown: Bool {
         _ = direct
-        return directId != nil
+        _ = pairedWorker
+        _ = workerLinks
+        return endpoints?.coordinatorDown() == true
     }
 
     /// The note in the composer's place of a chat out of reach.
@@ -302,12 +302,12 @@ extension AppModel {
     }
 
     /// The note in a read-only chat's composer's place, naming its worker, worded for why
-    /// it is out of reach: another worker's chat on a worker's pairing, the app direct to
-    /// another worker, or the coordinator not hearing it.
+    /// it is out of reach: the coordinator is down, or does not hear it.
     func unreachableNote(_ name: String) -> String {
         _ = direct
         _ = pairedWorker
-        return endpoints?.unreachableNote(name: name) ?? workerUnreachableNote(name: name, direct: false)
+        _ = workerLinks
+        return endpoints?.unreachableNote(name: name) ?? workerUnreachableNote(name: name, coordinatorDown: false)
     }
 
     /// The icon `worker` is drawn with (the kit's `workerIcon`): the owner's pick, else by its OS.

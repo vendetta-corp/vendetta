@@ -169,8 +169,10 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
     assert_eq!(next_of(&mut other, "error")["id"], "g");
 }
 
+/// A worker's own app takes everything for a chat whose agent another worker
+/// runs, as the coordinator's does: the worker it calls passes it on.
 #[test]
-fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
+fn another_workers_chat_takes_input_on_a_worker() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let topic = app.create("✓ checkout copy", None).unwrap().thread.unwrap();
@@ -184,46 +186,16 @@ fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
             conversation_key: vendetta_protocol::worker_key(vm, &inner).unwrap(),
             ..Default::default()
         }]);
+        assert!(state.elsewhere(&topic));
     }
     let (mut socket, _, _) = pair(&fixture);
-    write(
-        &mut socket,
-        json!({"type":"send","client_id":"lost","topic":topic,"text":"hello"}),
-    );
-    let failed = next_of(&mut socket, "send_failed");
-    assert_eq!(failed["client_id"], "lost");
-    assert_eq!(failed["message"], ELSEWHERE);
-    assert_eq!(failed["reason"], "worker_unreachable");
-    // The endpoint names itself: a client paired here never falls back from it.
-    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], desk);
-    assert!(
-        fixture.hub.lock().snapshot_json()["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|message| message["topic"] != json!(topic)),
-        "nothing kept for the chat"
-    );
-    // Nor a press, a queue edit, or a change to the chat: read-only here.
-    for frame in [
-        json!({"type":"press","topic":topic,"message":"1","data":"yes","request":"p1"}),
-        json!({"type":"queue","request":"q1","topic":topic,"action":"add","text":"later"}),
-        json!({"type":"agents","request":"a1","action":"rename","args":{"topic":topic,"name":"x"}}),
-        json!({"type":"agents","request":"a2","action":"stop","args":{"topic":topic}}),
-        json!({"type":"agents","request":"a3","action":"managers","args":{"topic":"other","managers":[topic]}}),
-    ] {
-        write(&mut socket, frame.clone());
-        let error = next_of(&mut socket, "error");
-        assert_eq!(error["message"], ELSEWHERE, "{frame}");
-        assert_eq!(error["reason"], "worker_unreachable", "{frame}");
-    }
-    // The worker's own chat takes it.
-    fixture.hub.lock().set_worker_id(Some(vm.to_owned()));
     write(
         &mut socket,
         json!({"type":"send","client_id":"kept","topic":topic,"text":"hello"}),
     );
     assert_eq!(next_of(&mut socket, "sent")["client_id"], "kept");
+    // The endpoint names itself: a client paired here never falls back from it.
+    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], desk);
 }
 
 #[test]

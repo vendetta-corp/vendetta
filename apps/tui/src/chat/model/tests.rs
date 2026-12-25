@@ -392,14 +392,18 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     model.apply(Incoming::Endpoint(Reach(endpoints)));
     assert_eq!(model.direct().map(|w| w.id).as_deref(), Some("w2"));
     assert!(model.unreachable(&topic).is_none());
-    // Paired with w1, a worker: w2's chat is read-only, with the kit's note.
+    // Paired with w1, a worker: w2's chat takes input through it, until w1
+    // loses the coordinator and lists none linked.
     let mut endpoints = Endpoints::new("ws://127.0.0.1:1/v1", timers);
     endpoints.serving(Some("w1"));
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Linked)]);
     model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
+    assert!(model.unreachable(&topic).is_none());
+    endpoints.workers(vec![worker("w1", Unreachable), worker("w2", Unreachable)]);
+    model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
     let note = model.unreachable(&topic).unwrap();
     assert_eq!(note, endpoints.unreachable_note("pi"));
-    assert!(note.contains("read-only"), "{note}");
+    assert!(note.contains("the coordinator is down"), "{note}");
     topic.worker.as_mut().unwrap().id = "w1".into();
     assert!(model.unreachable(&topic).is_none());
 }

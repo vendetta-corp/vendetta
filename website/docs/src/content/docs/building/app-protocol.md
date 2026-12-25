@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -544,7 +544,7 @@ Needs you rows first.
 `self_worker`, on `snapshot` and `welcome`, is the id of the worker this endpoint is: a
 worker's own app while it has a coordinator, linked or not. Absent on the coordinator's app
 and on a worker with no coordinator. A server naming `self_worker` is a worker: a client
-paired with it never falls back from it, and reads its `workers` for showing only.
+paired with it never falls back from it, and reads its `workers` for showing and for which are in reach.
 
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
 coordinator every chat names one, even while the link is down: its own chats `self_worker`
@@ -566,7 +566,7 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 on the coordinator's app, absent for a worker with no app endpoint and for a
 [host](/running/hosts/) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
-heard from the coordinator: while its link is down, every other worker reads `unreachable`.
+heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
 drops off or its icon changes.
 
@@ -595,19 +595,17 @@ swapped for another. The kit holds such a chat's messages by `fleet_key` until a
 snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
 
-A chat is out of reach, and read-only, while the client is on a worker (paired with it, or
-direct to it while the coordinator is down) and the chat's `worker` is another, or while the
-client is on the coordinator and its `worker` reads `unreachable` (the kit's
-`worker_unreachable`). Such a chat stays listed, marked unreachable with no state; it opens
-and reads, older messages load, its photos and videos play, and the owner may pin it, mute
-it, and mark it read. Clients take no input there: no composer (the kit's `unreachable_note`
-in its place), no answers to questions or approvals, and none of the menu's changing actions
-(the kit's `chat_menu`). A worker refuses each of them for another worker's chat before
-anything runs, with the message "This chat's worker can't be reached from here." and
-`reason: "worker_unreachable"`: `send` with `send_failed`, and `press`, a changing `queue`
-edit, and every changing `agents` request naming the chat (rename, delete, stop,
-interrupt, restart, keep, ephemeral, picture, model, managers, team changes, …) with an
-`error`. `mute` and `read` stay the owner's own and run.
+A worker's app takes everything for another worker's chat that the coordinator's app does: the
+worker passes it on through the coordinator to the one that runs the agent, which confirms it.
+
+A chat is out of reach, and read-only, while its `worker` reads `unreachable` and is not the one
+serving the client (the kit's `worker_unreachable`). Such a chat stays listed, marked
+unreachable with no state; it opens and reads, older messages load, its photos and videos play,
+and the owner may pin it, mute it, and mark it read. Clients take no input there: no composer
+(the kit's `unreachable_note` in its place, which says whether the coordinator is down or only
+that worker), no answers to questions or approvals, and none of the menu's changing actions (the
+kit's `chat_menu`). What is sent all the same comes to nothing, with that reason: a message as a
+notice in the chat, a request as its `error`, `reason: "worker_unreachable"`.
 
 A chat of a worker that left or was removed is no longer the fleet's, and snapshots list
 it no more. A worker that joins again with its identity is the same worker, with its id

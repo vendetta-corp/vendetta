@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -141,10 +141,9 @@ device of its own this way; only `vendetta coordinator revoke` removes one every
 
 An app connects to the host it was paired with. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there: other workers' chats
-stay listed, marked unreachable, and read-only. You can open and read them, pin, mute,
-and mark them read, but not send, answer a question or approval, or rename, stop,
-restart, or delete them. Pair with the coordinator to work in every worker's chats.
+returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+while that worker is linked. A chat whose worker can't be reached stays listed, marked
+unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
 worker's alerts the same way.

@@ -643,6 +643,11 @@ void uniffi_vendetta_kit_fn_method_kitendpoints_answered(void*_Nonnull ptr, int6
 void uniffi_vendetta_kit_fn_method_kitendpoints_coordinator_answered(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_COORDINATOR_DOWN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_COORDINATOR_DOWN
+int8_t uniffi_vendetta_kit_fn_method_kitendpoints_coordinator_down(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_DIRECT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_DIRECT
 RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_direct(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
@@ -2866,7 +2871,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_worker_icon(RustBuffer os, RustBuffer ico
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
-RustBuffer uniffi_vendetta_kit_fn_func_worker_unreachable_note(RustBuffer name, int8_t direct, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_worker_unreachable_note(RustBuffer name, int8_t coordinator_down, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_VENDETTA_KIT_RUSTBUFFER_ALLOC
@@ -5288,6 +5293,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_answered(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_COORDINATOR_ANSWERED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_COORDINATOR_ANSWERED
 uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_coordinator_answered(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_COORDINATOR_DOWN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_COORDINATOR_DOWN
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_coordinator_down(void
     
 );
 #endif

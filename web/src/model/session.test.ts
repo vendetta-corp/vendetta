@@ -596,7 +596,11 @@ describe("a page that comes back while direct (#390)", () => {
     latest().onopen?.();
     latest().frame({ type: "welcome", epoch: "e", seq: 1, self_worker: "00112233aabbccdd", workers: [{ id: "00112233aabbccdd", name: "desk", os: "linux", state: "linked" }, { id: "ffeeddccbbaa9988", name: "mac", os: "macos", state: "linked" }] });
     expect(endpoints.pairedWorker()).toBe("00112233aabbccdd");
+    // Another worker's chats are in reach through it, until that worker is unlinked.
+    expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(false);
+    latest().frame({ type: "workers", seq: 2, workers: [{ id: "00112233aabbccdd", name: "desk", os: "linux", state: "linked" }, { id: "ffeeddccbbaa9988", name: "mac", os: "macos", state: "unreachable" }] });
     expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(true);
+    expect(endpoints.coordinatorDown()).toBe(false);
     latest().close();
     for (let i = 0; i < 20; i++) {
       await vi.advanceTimersByTimeAsync(2000);

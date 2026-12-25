@@ -7,7 +7,7 @@
 //! - A pairing whose server never named `workers` (an ordinary worker) never
 //!   leaves it; once named, an empty list keeps them.
 //! - A server naming `self_worker` ([`Endpoints::serving`]) is a worker: the
-//!   app never leaves it, and every other worker's chat is read-only there.
+//!   app never leaves it. It passes on what is sent to another worker's chat.
 //!   Only the coordinator's list says which workers have an endpoint: one it
 //!   lists without is not tried any more, and a worker's list neither takes
 //!   the coordinator's endpoints away nor names any.
@@ -299,30 +299,33 @@ impl Endpoints {
         &self.coordinator
     }
 
+    /// The worker serving the app, direct or paired with it; none on the coordinator.
+    fn serving_worker(&self) -> Option<&str> {
+        self.current.as_deref().or(self.paired_worker.as_deref())
+    }
+
+    fn unlinked(&self, worker: &str) -> bool {
+        self.worker(worker)
+            .is_some_and(|known| known.state == WorkerState::Unreachable)
+    }
+
     /// Whether a chat on `worker` (its `worker` id) is out of reach, and
-    /// read-only (docs/app-protocol.md, "Workers"): while the app is on a
-    /// worker, direct or paired with it, any other's, since only the
-    /// coordinator relays to it; on the coordinator, one whose state reads
-    /// unreachable.
+    /// read-only (docs/app-protocol.md, "Workers"): its state reads
+    /// unreachable, and it is not the worker serving the app.
     pub fn worker_unreachable(&self, worker: Option<&str>) -> bool {
-        let Some(worker) = worker else {
-            return false;
-        };
-        match self.current.as_ref().or(self.paired_worker.as_ref()) {
-            Some(serving) => worker != serving,
-            None => self
-                .worker(worker)
-                .is_some_and(|known| known.state == WorkerState::Unreachable),
-        }
+        worker.is_some_and(|worker| self.serving_worker() != Some(worker) && self.unlinked(worker))
+    }
+
+    /// Whether the worker serving the app has lost the coordinator, by which
+    /// it reaches every other.
+    pub fn coordinator_down(&self) -> bool {
+        self.serving_worker()
+            .is_some_and(|serving| self.unlinked(serving))
     }
 
     /// The note in an out-of-reach chat's composer's place, naming its worker.
     pub fn unreachable_note(&self, name: &str) -> String {
-        if self.current.is_none() && self.paired_worker.is_some() {
-            format!("{name} can't be reached from here, so this chat is read-only.")
-        } else {
-            worker_unreachable_note(name, self.current.is_some())
-        }
+        worker_unreachable_note(name, self.coordinator_down())
     }
 
     /// Whether the paired server is a coordinator with workers to fall back to.
@@ -388,12 +391,12 @@ impl Backoff {
 }
 
 /// The chat's note in the composer's place while its worker is out of reach:
-/// `direct`, because the app is direct to another worker; else, because the
-/// coordinator does not hear that worker.
+/// `coordinator_down`, because the worker serving the app has lost the
+/// coordinator; else, because the coordinator does not hear that worker.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable_note"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachableNote))]
-pub fn worker_unreachable_note(name: &str, direct: bool) -> String {
-    if direct {
+pub fn worker_unreachable_note(name: &str, coordinator_down: bool) -> String {
+    if coordinator_down {
         format!(
             "{name} can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
         )
@@ -567,6 +570,11 @@ mod web {
         }
 
         /// The note in an out-of-reach chat's composer's place.
+        #[wasm_bindgen(js_name = coordinatorDown)]
+        pub fn coordinator_down(&self) -> bool {
+            self.0.coordinator_down()
+        }
+
         #[wasm_bindgen(js_name = unreachableNote)]
         pub fn unreachable_note(&self, name: &str) -> String {
             self.0.unreachable_note(name)
@@ -709,6 +717,11 @@ mod ffi {
         /// Whether a chat on `worker` (its `worker` id) is out of reach.
         pub fn worker_unreachable(&self, worker: Option<String>) -> bool {
             self.with(|endpoints| endpoints.worker_unreachable(worker.as_deref()))
+        }
+
+        /// Whether the worker serving the app has lost the coordinator.
+        pub fn coordinator_down(&self) -> bool {
+            self.with(|endpoints| endpoints.coordinator_down())
         }
 
         /// `self_worker` as `welcome` and `snapshot` carry it.

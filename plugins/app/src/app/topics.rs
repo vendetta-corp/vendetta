@@ -1173,8 +1173,7 @@ impl State {
     }
 
     /// On a worker's own app with a coordinator, a chat whose agent runs on
-    /// another worker of the fleet: read-only here, since only the
-    /// coordinator reaches it (docs/app-protocol.md, "Workers").
+    /// another worker of the fleet.
     pub(crate) fn elsewhere(&self, topic: &str) -> bool {
         let Some(own) = self.worker_id.as_deref() else {
             return false;

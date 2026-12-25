@@ -69,9 +69,14 @@ export class Endpoints {
     this.inner.serving(selfWorker);
   }
 
-  /** Whether a chat on `worker` (its `worker` id) is out of reach, and read-only: on another worker, or its worker unreachable. */
+  /** Whether a chat on `worker` (its `worker` id) is out of reach, and read-only: its worker reads unreachable. */
   workerUnreachable(worker: string | undefined): boolean {
     return this.inner.workerUnreachable(worker);
+  }
+
+  /** Whether the worker serving the app has lost the coordinator, and so every other worker. */
+  coordinatorDown(): boolean {
+    return this.inner.coordinatorDown();
   }
 
   /** The note in an out-of-reach chat's composer's place. */

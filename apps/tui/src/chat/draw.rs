@@ -367,22 +367,17 @@ impl ChatView {
         if topic.start.is_some() || topic.history.is_some() {
             return None;
         }
-        if let Some(note) = self.model.unreachable(topic) {
-            // On a worker it pairs with, another's chat is read-only, not down.
-            if self.model.direct().is_none()
-                && self
-                    .model
-                    .endpoints
-                    .as_ref()
-                    .is_some_and(|e| e.paired_worker().is_some())
-            {
-                return Some(("No messages yet".into(), note));
-            }
+        if self.model.unreachable(topic).is_some() {
             let name = topic
                 .worker
                 .as_ref()
                 .map_or("Its worker", |w| w.name.as_str());
-            let why = if self.model.direct().is_some() {
+            let why = if self
+                .model
+                .endpoints
+                .as_ref()
+                .is_some_and(|endpoints| endpoints.coordinator_down())
+            {
                 "Its messages show once the coordinator is back."
             } else {
                 "Its messages show once it links again."

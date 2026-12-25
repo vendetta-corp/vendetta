@@ -1896,6 +1896,11 @@ public protocol KitEndpointsProtocol: AnyObject, Sendable {
     func coordinatorAnswered() 
     
     /**
+     * Whether the worker serving the app has lost the coordinator.
+     */
+    func coordinatorDown()  -> Bool
+    
+    /**
      * The worker serving directly, for "direct to NAME".
      */
     func direct()  -> KitWorker?
@@ -2025,6 +2030,16 @@ open func coordinatorAnswered()  {try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitendpoints_coordinator_answered(self.uniffiClonePointer(),$0
     )
 }
+}
+    
+    /**
+     * Whether the worker serving the app has lost the coordinator.
+     */
+open func coordinatorDown() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_coordinator_down(self.uniffiClonePointer(),$0
+    )
+})
 }
     
     /**
@@ -30850,14 +30865,14 @@ public func workerIcon(os: String, icon: String?) -> String  {
 }
 /**
  * The chat's note in the composer's place while its worker is out of reach:
- * `direct`, because the app is direct to another worker; else, because the
- * coordinator does not hear that worker.
+ * `coordinator_down`, because the worker serving the app has lost the
+ * coordinator; else, because the coordinator does not hear that worker.
  */
-public func workerUnreachableNote(name: String, direct: Bool) -> String  {
+public func workerUnreachableNote(name: String, coordinatorDown: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_worker_unreachable_note(
         FfiConverterString.lower(name),
-        FfiConverterBool.lower(direct),$0
+        FfiConverterBool.lower(coordinatorDown),$0
     )
 })
 }
@@ -31747,7 +31762,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_worker_icon() != 53937) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 37675) {
+    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 5494) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {
@@ -31946,6 +31961,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_coordinator_answered() != 47900) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_coordinator_down() != 52678) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_direct() != 47155) {
