@@ -6,6 +6,7 @@
 
 use super::*;
 use base64::Engine;
+use std::os::unix::fs::PermissionsExt;
 use vendetta_coordinator::coordinator::policy::{CALLS, For};
 use vendetta_protocol::{
     Event,
@@ -154,6 +155,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "coordinator_invite_for",
             json!({"name": "deeper", "provisioned_by": lab.id}),
         ),
+        ("coordinator_cancel_invite", json!({"name": "lab"})),
         ("coordinator_provisioned", json!({})),
         ("coordinator_remove_provisioned", json!({"id": lab.id})),
         // What the fleet shares.
@@ -807,6 +809,33 @@ fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
     assert!(!adds(&link, &coordinator, "after"));
 }
 
+/// `made`, real, joined as the host `name` that `maker` made: its id.
+fn enrolled_made(
+    coordinator: &Coordinator,
+    maker: &Worker,
+    maker_id: &str,
+    made: &Worker,
+    name: &str,
+) -> String {
+    let beside = StandIn::of(maker, "maker");
+    let code = coordinator.world.run(|| {
+        // Its own link stays: the invite goes over one beside it.
+        let link = beside.link(coordinator, refuse_all());
+        link.call(
+            "coordinator_invite_for",
+            json!({"name": name, "provisioned_by": maker_id}),
+        )
+        .unwrap()["code"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    });
+    made.0
+        .enroll(&coordinator.url, &code, Some(name), &[])
+        .unwrap();
+    made.0.linked_to(&coordinator.world, name)
+}
+
 /// Worker `box`, real, on a host `a` made: `a` works with its agents as with
 /// any worker's, and it runs a team of its own.
 #[test]
@@ -838,23 +867,7 @@ fn a_contained_workers_agents_are_the_fleets_and_the_fleets_are_not_its() {
     let home = made.0.agents_dir().join("fixture-home");
     a.0.instance.set_var("FIXTURE_AGENT_DIR", &home);
     let a_id = a.join(&coordinator, "a");
-    let maker = StandIn::of(&a, "maker");
-    let code = coordinator.world.run(|| {
-        // Its own link stays: the invite goes over one beside it.
-        let link = maker.link(&coordinator, refuse_all());
-        link.call(
-            "coordinator_invite_for",
-            json!({"name": "box", "provisioned_by": a_id}),
-        )
-        .unwrap()["code"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    });
-    made.0
-        .enroll(&coordinator.url, &code, Some("box"), &[])
-        .unwrap();
-    let made_id = made.0.linked_to(&coordinator.world, "box");
+    let made_id = enrolled_made(&coordinator, &a, &a_id, &made, "box");
     let folder = |worker: &Worker| {
         let folder = worker.0.dir.join("work");
         std::fs::create_dir_all(folder.join(".git")).unwrap();
@@ -1171,6 +1184,13 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
             json!({"worker": a.id, "method": method, "params": params}),
         )
     };
+    // And as a call with `at` is passed on.
+    let ask_host = |method: &str| {
+        link.call(
+            "fleet_host",
+            json!({"worker": "a", "method": method, "params": params}),
+        )
+    };
     let methods = vendetta_protocol::schema::methods();
     assert!(methods.iter().all(|method| reach(method).is_some()));
     let refusal = |asked: Result<Value>| match asked {
@@ -1178,7 +1198,9 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
         other => Some(format!("{other:?}")),
     };
     let refused = |method: &&str| {
-        let answers = refusal(ask(method)).or_else(|| refusal(ask_worker(method)))?;
+        let answers = refusal(ask(method))
+            .or_else(|| refusal(ask_worker(method)))
+            .or_else(|| refusal(ask_host(method)))?;
         Some(format!("{method}: {answers}"))
     };
     let others: Vec<&str> = (methods.into_iter())
@@ -1195,6 +1217,7 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     });
     assert!(through.is_empty(), "not refused:\n{}", through.join("\n"));
     assert_eq!(refusal(ask_worker("team_update")), None);
+    assert_eq!(refusal(ask_host("team_update")), None);
     assert_eq!(heard.lock().unwrap().len(), 0);
     ask("team_update").unwrap();
     assert_eq!(*heard.lock().unwrap(), ["team_update"]);
@@ -1251,6 +1274,162 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
     let mut contained = heard(&link);
     contained.retain(|event| *event != Event::Workers);
     assert_eq!(contained, [Event::Projects]);
+}
+
+/// Whatever a made host lists of project files, no other worker is offered
+/// one to trust; an owner's worker's name the agents it placed elsewhere.
+#[test]
+fn a_contained_workers_project_files_are_offered_nowhere() {
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let asker = StandIn::join(&coordinator, "asker");
+    let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "own");
+    let placed = key(&asker.id, "placed");
+    let agents = json!([{"id": "own", "conversation_key": own},
+        {"id": "placed", "conversation_key": placed}]);
+    let files = json!({"files": [{"folder": "/shop", "agents": agents}]});
+    let answer: Answer = Arc::new(move |_, _| Ok(files.clone()));
+    let link_a = a.link(&coordinator, answer.clone());
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let _link_lab = lab.link(&coordinator, answer);
+    let asks = asker.link(&coordinator, refuse_all());
+    let listing = json!({"method": "project_files", "params": {}});
+    let listed = asks.call("fleet_list", listing).unwrap();
+    let of = |worker: &StandIn| {
+        let workers = listed["workers"].as_array().unwrap();
+        let one = workers.iter().find(|one| one["id"] == worker.id).unwrap();
+        one["result"]["files"].clone()
+    };
+    let named = [0, 1].map(|at: usize| of(&a)[0]["agents"][at]["conversation_key"].clone());
+    assert_eq!(named, [json!(key(&a.id, "own")), json!(placed)]);
+    assert_eq!(of(&lab), json!([]));
+}
+
+/// Its agents can't run what a project file declares: the file that a worker
+/// alone offered is offered no more once its host is a made one, and what
+/// would trust or run it is refused with nothing kept there.
+#[test]
+fn a_made_host_trusts_and_runs_no_project_file() {
+    timers(&[
+        ("COORDINATOR_POLL", "100"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "250"),
+    ]);
+    let forge = Forge::new();
+    let text = "[agents.helper]\nprovider = \"fixture\"\n";
+    let url = forge.repo("team/shop", &[("vendetta.toml", text)]);
+    let coordinator = Coordinator::start("");
+    let (a, made) = thread::scope(|scope| {
+        let start = |name: &'static str| {
+            let forge = &forge;
+            scope.spawn(move || Worker::with_tmux(name, Some(forge), |_| String::new()))
+        };
+        let (a, made) = (start("a"), start("box"));
+        (a.join().unwrap(), made.join().unwrap())
+    });
+    let folder = made.0.dir.join("shop");
+    forge.clone(&url, &folder);
+    let agent = made.0.start_agent(&folder, "runs");
+    let files = |worker: &Worker| {
+        let listing = worker.call("project_files", json!({}));
+        listing["files"].as_array().unwrap().clone()
+    };
+    let offered = wait(
+        || "box alone does not offer its file".into(),
+        || files(&made).pop(),
+    );
+    assert_eq!(offered["state"], "untrusted", "{offered}");
+    let a_id = a.join(&coordinator, "a");
+    enrolled_made(&coordinator, &a, &a_id, &made, "box");
+    wait(
+        || format!("box still offers its file: {:?}", files(&made)),
+        || files(&made).is_empty().then_some(()),
+    );
+    let runs = wait(
+        || "a does not list box's agent".into(),
+        || {
+            a.call("list_agents", json!({}))["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|listed| listed["worker"]["pid"] == agent.pid && listed["session_id"] != "")
+                .cloned()
+        },
+    );
+    assert_eq!(files(&a), Vec::<Value>::new());
+
+    let kept = || {
+        let read = |name: &str| std::fs::read_to_string(made.state().join(name)).ok();
+        (read("projects-trust.json"), read("project-agents.json"))
+    };
+    let trusts = |(trust, _): &(Option<String>, Option<String>)| {
+        trust.as_ref().is_some_and(|trust| trust.contains("shop"))
+    };
+    let before = kept();
+    assert!(!trusts(&before), "{before:?}");
+    let hash = &offered["hash"];
+    let trust = json!({"folder": folder, "trusted": true, "hash": hash});
+    let calls = [
+        ("trust_project", trust.clone()),
+        (
+            "approve_project_item",
+            json!({"folder": folder, "kind": "agent", "id": "helper", "hash": hash}),
+        ),
+        ("start_declared", json!({"folder": folder, "id": "helper"})),
+        (
+            "adopt_declared",
+            json!({"folder": folder, "id": "helper", "hash": hash}),
+        ),
+    ];
+    let own = vendetta_protocol::worker_identity(runs["conversation_key"].as_str().unwrap());
+    for (method, params) in &calls {
+        for (caller, at) in [(&a, Some("box")), (&made, None)] {
+            let mut params = params.clone();
+            if let Some(at) = at {
+                params["at"] = json!(at);
+            }
+            if *method == "adopt_declared" {
+                params["agent"] = match at {
+                    Some(_) => runs["conversation_key"].clone(),
+                    None => json!(own.unwrap().1),
+                };
+            }
+            let refused = format!("{:#}", caller.try_owner(method, params).unwrap_err());
+            assert!(
+                refused.starts_with("provisioned_host: this host was made by another worker"),
+                "{method}: {refused}"
+            );
+            assert_eq!(kept(), before, "{method}");
+        }
+    }
+    // Nor by one not told yet that its host is a made one: the coordinator is
+    // asked first, and refuses it.
+    let saved = made.state().join("projects.json");
+    let mut projects: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(projects["made"], json!(["box"]), "{projects}");
+    projects.as_object_mut().unwrap().remove("made");
+    std::fs::write(&saved, projects.to_string()).unwrap();
+    let mut its_own = trust;
+    its_own["at"] = json!("box");
+    let refused = format!(
+        "{:#}",
+        made.try_owner("trust_project", its_own).unwrap_err()
+    );
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    assert!(!trusts(&kept()), "{:?}", kept());
+    // Trust it kept from before is taken back there all the same.
+    projects["made"] = json!(["box"]);
+    std::fs::write(&saved, projects.to_string()).unwrap();
+    let trust = json!({"projects": {offered["id"].as_str().unwrap(): {"trusted_ms": 1}}});
+    let kept_trust = made.state().join("projects-trust.json");
+    std::fs::write(&kept_trust, trust.to_string()).unwrap();
+    std::fs::set_permissions(&kept_trust, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let untrusted = a.owner(
+        "trust_project",
+        json!({"folder": folder, "at": "box", "trusted": false}),
+    );
+    assert_eq!(untrusted["trusted"], false, "{untrusted}");
+    assert!(!trusts(&kept()), "{:?}", kept());
 }
 
 /// Asked of its own agents by an owner's worker, it is told of no others,
@@ -1353,4 +1532,89 @@ fn only_the_masters_worker_lists_the_master() {
             },
         );
     }
+}
+
+/// A launch is asked again on the place a worker says it makes a run at, so a
+/// contained one says none, nor offers any.
+#[test]
+fn a_contained_worker_offers_no_run_and_sends_no_launch_elsewhere() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let answers: Answer = Arc::new(|method, params| {
+        Ok(match method {
+            "list_projects" => json!({
+                "runs": [{"kind": "svc"}],
+                "projects": [{"id": "p", "places": [{"place": "host", "kind": "host"},
+                                                    {"place": "svc", "kind": "run"}]}]}),
+            _ if params["place"] == "clone" => {
+                json!({"job": {"id": "j"}, "place": "host", "clone": {"url": "u"}})
+            }
+            _ => json!({"job": {"id": "j"}, "place": "a"}),
+        })
+    });
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let _lab = lab.link(&coordinator, answers.clone());
+    let b = StandIn::join(&coordinator, "b");
+    let _b = b.link(&coordinator, answers);
+    let listed = link_a
+        .call(
+            "fleet_list",
+            json!({"method": "list_projects", "params": {}}),
+        )
+        .unwrap();
+    let of = |name: &str| {
+        let mut workers = listed["workers"].as_array().unwrap().iter();
+        workers.find(|worker| worker["name"] == name).unwrap()["result"].clone()
+    };
+    let places = |name: &str| of(name)["projects"][0]["places"].as_array().unwrap().len();
+    assert_eq!((places("lab"), places("b")), (1, 2));
+    assert!(of("lab")["runs"].is_null() && of("b")["runs"].is_array());
+
+    let launch = |worker: &str, place: &str| {
+        let create = json!({"worker": worker, "params": {"provider": "fixture", "place": place}});
+        link_a.call("fleet_create", create)
+    };
+    let refused = launch("lab", "svc").unwrap_err().to_string();
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    launch("lab", "clone").unwrap();
+    launch("b", "svc").unwrap();
+}
+
+/// It leaves once asked, then answers: it is a made host's answer still.
+#[test]
+fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let leaves = |name: &str| {
+        let lab = made(&coordinator, &a, &link_a, name);
+        let (id, token) = (lab.id.clone(), lab.token.clone());
+        let direct = coordinator.direct.clone();
+        lab.link(
+            &coordinator,
+            Arc::new(move |method, _| {
+                let (worker_id, token) = (id.clone(), token.clone());
+                let left = client::one_exchange(&direct, Own::Leave { worker_id, token })?;
+                assert_eq!(left, Own::Left);
+                Ok(match method {
+                    "list_projects" => json!({"runs": [{"kind": "svc"}], "projects": []}),
+                    _ => json!({"job": {"id": "j"}, "place": "a"}),
+                })
+            }),
+        )
+    };
+    let _lab = leaves("lab");
+    let create = json!({"worker": "lab", "params": {"provider": "fixture"}});
+    let refused = link_a.call("fleet_create", create).unwrap_err().to_string();
+    assert!(refused.starts_with("provisioned_host: "), "{refused}");
+    let _lab = leaves("lab-2");
+    let listed = link_a.call(
+        "fleet_list",
+        json!({"method": "list_projects", "params": {}}),
+    );
+    let listed = listed.unwrap()["workers"].take();
+    assert!(!listed.to_string().contains("svc"), "{listed}");
 }

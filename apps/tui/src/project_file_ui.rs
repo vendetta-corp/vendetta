@@ -22,6 +22,8 @@ pub(crate) type Agent = AgentStatus;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Mark {
     pub folder: String,
+    /// The worker that runs the file.
+    pub worker: Option<String>,
     pub id: String,
     pub state: String,
     pub reason: Option<String>,
@@ -35,6 +37,7 @@ pub(crate) fn mark(value: &Value) -> Option<Mark> {
     let failed = declared["failed"].as_str().map(str::to_owned);
     Some(Mark {
         folder: declared["folder"].as_str()?.to_owned(),
+        worker: declared["worker"].as_str().map(str::to_owned),
         id: declared["id"].as_str()?.to_owned(),
         state: if failed.is_some() {
             "failed"
@@ -50,28 +53,49 @@ pub(crate) fn mark(value: &Value) -> Option<Mark> {
     })
 }
 
-/// The tree row key of a declared agent not running yet.
-pub(crate) fn row_key(folder: &str, id: &str) -> String {
-    format!("{ROW_PREFIX}{folder}\x1f{id}")
+/// What tells a project file from every other: its folder on its worker, as
+/// two workers may each run one in the same folder.
+pub(crate) fn place(folder: &str, worker: Option<&str>) -> String {
+    match worker {
+        Some(worker) => format!("{worker}:{folder}"),
+        None => folder.to_owned(),
+    }
+}
+
+/// The tree row key of a declared agent not running yet, in the file at `place`.
+pub(crate) fn row_key(place: &str, id: &str) -> String {
+    format!("{ROW_PREFIX}{place}\x1f{id}")
 }
 
 pub(crate) const ROW_PREFIX: &str = "declared:";
 
-/// The key of a project's file row, by its folder.
-pub(crate) fn file_row_key(folder: &str) -> String {
-    format!("{FILE_ROW_PREFIX}{folder}")
+/// The key of a project's file row, by the file's place.
+pub(crate) fn file_row_key(place: &str) -> String {
+    format!("{FILE_ROW_PREFIX}{place}")
 }
 
 pub(crate) const FILE_ROW_PREFIX: &str = "toml:";
 
 /// How the chooser shows a project file.
 pub(crate) trait FileShown {
+    /// Its [`place`].
+    fn place(&self) -> String;
+    /// ` on WORKER`, whose folder it names; nothing where no coordinator is.
+    fn on(&self) -> String;
     fn icon(&self) -> Option<Icon>;
     fn summary(&self) -> String;
     fn opens_by_default(&self) -> bool;
 }
 
 impl FileShown for FileStatus {
+    fn place(&self) -> String {
+        place(&self.folder, self.worker.as_deref())
+    }
+
+    fn on(&self) -> String {
+        on(self.worker.as_deref())
+    }
+
     /// The file's mark beside its project, when it needs the owner.
     fn icon(&self) -> Option<Icon> {
         match self.state {
@@ -229,13 +253,24 @@ pub(crate) enum Decision {
 #[derive(Clone, Debug)]
 pub(crate) struct Confirm {
     pub folder: String,
-    /// The other worker that runs the file.
+    /// The worker that runs the file.
     pub worker: Option<String>,
     pub hash: String,
     pub decision: Decision,
     pub title: String,
     pub lines: Vec<Line<'static>>,
     pub note: String,
+}
+
+impl Confirm {
+    /// What the footer says while the worker is asked.
+    pub(crate) fn progress(&self) -> &'static str {
+        match self.decision {
+            Decision::Trust => "Trusting…",
+            Decision::Untrust => "Untrusting…",
+            Decision::Approve(_) => "Approving…",
+        }
+    }
 }
 
 /// The decision the trust key makes on `file`: trusting it, approving what
@@ -264,7 +299,7 @@ pub(crate) fn decide(
     if only.is_some() && pending.is_empty() {
         return Err("That item no longer waits for approval.".into());
     }
-    let mut lines = vec![Line::styled(file_name.clone(), muted)];
+    let mut lines = vec![Line::styled(format!("{file_name}{}", file.on()), muted)];
     let mut workflows: Vec<&str> = Vec::new();
     let (decision, agents, schedules): (Decision, Vec<&AgentStatus>, Vec<&ScheduleStatus>) =
         match file.state {
@@ -464,17 +499,15 @@ fn state_note(file: &File, icons: &IconSet, trust_key: &str) -> String {
     }
 }
 
-/// Names the other worker that runs the file in a call about it.
+/// Names the worker that runs the file in a call about it.
 fn named(params: &mut serde_json::Value, worker: Option<&str>) {
     if let Some(worker) = worker {
         params["at"] = json!(worker);
     }
 }
 
-/// ` on WORKER` for a file another worker runs, whose folder it names.
-fn on(file: &File) -> String {
-    file.worker
-        .as_ref()
+pub(crate) fn on(worker: Option<&str>) -> String {
+    worker
         .map(|worker| format!(" on {worker}"))
         .unwrap_or_default()
 }
@@ -488,7 +521,7 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
             "{} {}/vendetta.toml{}",
             icons.get(Icon::Declared),
             file.folder.trim_end_matches('/'),
-            on(file)
+            file.on()
         ),
         Style::default().fg(FG).bold(),
     )];
@@ -556,7 +589,7 @@ pub(crate) fn info(
         Line::from(vec![
             Span::styled("Folder   ", muted),
             Span::styled(
-                format!("{}{}", file.folder, on(file)),
+                format!("{}{}", file.folder, file.on()),
                 Style::default().fg(FG),
             ),
         ]),

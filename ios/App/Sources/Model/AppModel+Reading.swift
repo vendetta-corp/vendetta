@@ -205,6 +205,16 @@ extension AppModel {
         return reads.count
     }
 
+    /// How new a link may be, in seconds, to be checked rather than replaced as the app comes back.
+    nonisolated(unsafe) static var freshLink = 5.0
+
+    /// The scene's phase. Away begins as it goes to the background: inactive comes on the way back
+    /// too, just before active, and must not make the time away look like none.
+    func sceneChanged(_ phase: ScenePhase) {
+        if phase == .background { backgrounded = backgrounded ?? Date() }
+        setForeground(VendettaApp.isForeground(phase))
+    }
+
     func setForeground(_ value: Bool) {
         foreground = value
         sendPresence()
@@ -219,17 +229,20 @@ extension AppModel {
             takeShares()
             ensureLiveStatus()
             if away > 5, let session {
-                // The coordinator was not tried while away: that is no silence to fall back on.
-                endpoints?.resumed(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-                forgetReach()
+                let known = offersKnown
                 offersKnown = false
-                Task { await session.reconnect() }
+                // A call, voice mode or command mode kept its link up meanwhile, and a call ends with it.
+                let inUse = voiceCall != nil || voiceMode != nil || command != nil
+                Task { [weak self] in
+                    guard await session.back(inUse: inUse, fresh: Self.freshLink), known, let self, link == .online else { return }
+                    offersKnown = true
+                    runAsked()
+                }
             } else {
                 reconnectNow()
             }
             runAsked()
         } else {
-            backgrounded = Date()
             flush()
             saveShareTargets()
             // In the background the Live Activity is the line's remote: without one, the line ends.

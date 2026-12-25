@@ -493,6 +493,43 @@ fn a_pipe_carries_a_connection_to_the_peers_socket_until_the_link_ends() {
     assert!(worker.open_pipe("host", "claude.sock", near).is_err());
 }
 
+/// A worker's own link failing before its call went is the coordinator out of
+/// reach, whether it had ended, ended during the channel's hello, or gave none.
+#[test]
+fn a_call_that_never_went_says_the_coordinator_is_unreachable() {
+    let instance = vendetta_instance::Instance::new("unsent");
+    let _entered = instance.enter();
+    let asked = |link: &Arc<Link>| {
+        let error = ask(link, "fleet_host", json!({}), Duration::from_secs(10)).unwrap_err();
+        assert!(error.is::<Unsent>(), "{error:#}");
+        format!("{error:#}")
+    };
+    // Nothing takes its lines, as on a link whose other end stopped.
+    let (none, _heard) = mpsc::sync_channel(8);
+    let (link, lines) = end(Side::Dialer, "a", none);
+    std::thread::scope(|scope| {
+        let during = vendetta_instance::scoped(scope, || asked(&link));
+        // Its channel's opening, and its hello.
+        for _ in 0..2 {
+            lines.recv().unwrap();
+        }
+        link.close();
+        let said = during.join().unwrap();
+        assert_eq!(
+            said,
+            "coordinator_unreachable: The coordinator's link ended"
+        );
+    });
+    assert_eq!(asked(&link), "coordinator_unreachable: the link is down");
+    instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "1");
+    let (none, _heard) = mpsc::sync_channel(8);
+    let (silent, _lines) = end(Side::Dialer, "a", none);
+    assert_eq!(
+        asked(&silent),
+        "coordinator_unreachable: The other side did not answer in time"
+    );
+}
+
 #[test]
 fn a_peer_slow_to_read_closes_the_link_at_the_byte_bound_not_only_the_line_bound() {
     let (link, lines) = Link::bounded(

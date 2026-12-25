@@ -10,8 +10,8 @@ pub struct FileStatus {
     /// The project's root: its repository's main checkout, or a container
     /// project's clone.
     pub folder: String,
-    /// The other worker that runs it, whose folder that is; absent for this
-    /// one's. Calls about the file name it as `at`.
+    /// The worker that runs it, whose folder that is; absent on a worker
+    /// alone. Calls about the file name it as `at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
     /// Its project's record id, by which it is trusted.

@@ -11,7 +11,7 @@ import { type Choice as LaunchPick, type LaunchProvider, type Login, choiceArgs,
 import { groupTitle } from "../../kit/sharing";
 import { selectable } from "../../kit/teams";
 import { parseColors, recolored } from "../../kit/colors";
-import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
+import { type ProjectFile, changedRefusal, fileKey, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
 import { restartOffersForce } from "../../kit/restart";
@@ -46,15 +46,16 @@ export class AgentsSlice {
   }
 
   trustProject(this: AppStore, file: ProjectFile, trusted: boolean): Promise<RequestOutcome> {
-    return fileAction(this, file.folder, "trust_project", { folder: file.folder, at: file.worker, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}'s vendetta.toml` : `No longer trusting ${file.project}'s vendetta.toml`);
+    return fileAction(this, fileKey(file), "trust_project", { folder: file.folder, at: file.worker, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}'s vendetta.toml` : `No longer trusting ${file.project}'s vendetta.toml`);
   }
 
   approveProjectItem(this: AppStore, file: ProjectFile, kind: string, id: string): Promise<RequestOutcome> {
-    return fileAction(this, `${file.folder} ${kind}:${id}`, "approve_project_item", { folder: file.folder, at: file.worker, kind, id, hash: file.hash }, `Approved ${id}`);
+    return fileAction(this, `${fileKey(file)} ${kind}:${id}`, "approve_project_item", { folder: file.folder, at: file.worker, kind, id, hash: file.hash }, `Approved ${id}`);
   }
 
-  startDeclared(this: AppStore, folder: string, id: string, name = id, at?: string): Promise<RequestOutcome> {
-    return fileAction(this, `${folder} agent:${id}`, "start_declared", { folder, at, id }, `Starting ${name}`);
+  /** Starts agent `id` of `file`, or of the file a chat's declaration names. */
+  startDeclared(this: AppStore, file: { folder: string; worker?: string }, id: string, name = id): Promise<RequestOutcome> {
+    return fileAction(this, `${fileKey(file)} agent:${id}`, "start_declared", { folder: file.folder, at: file.worker, id }, `Starting ${name}`);
   }
 
   // MARK: Agents

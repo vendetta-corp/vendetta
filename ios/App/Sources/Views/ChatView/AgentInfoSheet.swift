@@ -208,11 +208,27 @@ struct AgentInfoSheet: View {
         let folder = info.checkout.map { $0.cwd ?? $0.path }
         if host != nil || sandbox != nil || info.group != nil || info.checkout != nil {
             InfoGroup {
-                if let host { FactRow(label: "Host", control: true) { self.host(host, info) } }
+                if let host {
+                    if model.names(host, info) {
+                        FactRow(label: "Host", control: true) { self.host(host, info) }
+                    } else {
+                        // Nothing to do there yet.
+                        FactRow(label: "Host") {
+                            if let run = host.run {
+                                RunMark(run: run, size: 13).accessibilityHidden(true)
+                            } else if let icon = model.workers.first(where: { $0.name == host.text }).flatMap({ model.listedWorkerIcon($0.id) }) {
+                                WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true)
+                            }
+                            Text(host.text).lineLimit(1)
+                        }
+                    }
+                }
                 if let sandbox {
                     FactRow(label: "Sandbox") {
                         Text(info.sandbox?.name ?? sandbox.text).lineLimit(1)
-                        Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        if let state = model.sandboxState(info) {
+                            Text(state).foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        }
                     }
                 }
                 if info.group != nil {
@@ -244,7 +260,7 @@ struct AgentInfoSheet: View {
     /// The host as a menu: another agent of its project there, and the agents it runs.
     @ViewBuilder private func host(_ host: PlacePart, _ info: Topic) -> some View {
         InfoPick {
-            if let icon = model.hostIcon(info) { WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true) }
+            if let icon = model.hostIcon(info) { WorkerGlyph(icon: icon, run: host.run, size: 13).accessibilityHidden(true) }
             Text(host.text)
         }
         .accessibilityHidden(true)

@@ -12,14 +12,15 @@ mod state;
 pub use messages::{Asking, last_active};
 pub(crate) use state::strip_nulls;
 pub use state::{
-    Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, Pinned,
-    ROOT, RequestResult, State, UNCONFIRMED, key, read_list,
+    Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, PAIRED,
+    Pinned, ROOT, RequestResult, State, UNCONFIRMED, key, read_list,
 };
 
 use crate::models::Delivery;
 use serde::Deserialize;
 use serde_json::Value;
 use state::{has_null, id, seq_of, text};
+use std::collections::HashMap;
 use vendetta_app_wire as wire;
 
 /// The engine: the state held, and what changed since the last report.
@@ -27,6 +28,9 @@ use vendetta_app_wire as wire;
 pub struct Chat {
     pub state: State,
     pub(super) changes: Changes,
+    /// Where each send taken out unconfirmed went, by client ID: one going
+    /// again under its ID may still have run there.
+    pub(super) unanswered: HashMap<String, Vec<String>>,
 }
 
 impl Chat {
@@ -157,6 +161,8 @@ impl Chat {
                     m.delivery = Some(Delivery::Failed);
                     m.error = Some(message.clone());
                     m.refusal = refusal;
+                    // The server it went to last ran nothing.
+                    m.went_to.pop();
                 });
                 let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
                 vec![Effect::SendFailed {

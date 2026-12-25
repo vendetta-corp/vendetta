@@ -35,6 +35,8 @@ pub(crate) enum Act {
     Release,
     StopManaging,
     Start,
+    /// A failed start, again.
+    Retry,
     Restart,
     Stop,
     Delete,
@@ -126,6 +128,7 @@ pub(crate) fn entries(
             "removeFromManager" => Act::Release,
             "stopManaging" => Act::StopManaging,
             "start" => Act::Start,
+            "retry" => Act::Retry,
             "restart" => Act::Restart,
             "stop" | "pause" => Act::Stop,
             "delete" => Act::Delete,
@@ -169,7 +172,7 @@ pub(crate) fn entries(
         .position(|entry| {
             matches!(
                 entry.act,
-                Act::Start | Act::Restart | Act::Stop | Act::Delete
+                Act::Start | Act::Retry | Act::Restart | Act::Stop | Act::Delete
             )
         })
         .unwrap_or(out.len());
@@ -420,12 +423,15 @@ impl ChatView {
             }
             Act::Start => {
                 if let Some(declared) = &chat.declared {
-                    agent(
-                        "start_declared",
-                        json!({"folder": declared.folder, "id": declared.id}),
-                        subject(false),
-                    );
+                    let mut args = json!({"folder": declared.folder, "id": declared.id});
+                    if let Some(worker) = &declared.worker {
+                        args["at"] = json!(worker);
+                    }
+                    agent("start_declared", args, subject(false));
                 }
+            }
+            Act::Retry => {
+                self.model.retry_start(topic);
             }
             // Leaves the one team it is drawn under, else every team.
             Act::Release => {

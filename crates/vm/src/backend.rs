@@ -81,6 +81,7 @@ pub fn host_description(
     budget: &Budget,
 ) -> Result<Value> {
     Ok(json!(HostDescription {
+        run: None,
         kinds: vec![kind.into()],
         support,
         max_cpus: std::thread::available_parallelism()

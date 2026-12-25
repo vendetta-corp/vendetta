@@ -1123,8 +1123,12 @@ export class NativeBridge {
     sent.done = this.post(api, socket, 'state', snapshot).then(() => {}, () => { if (this.sent === sent) this.sent = null; });
     return sent.done;
   }
-  settle(api, command, status, socket = this.socket, delivery = undefined, output = undefined) {
-    if (!socket) return Promise.resolve();
+  // The state goes first: whoever is told a command settled sends its next one at
+  // once, and the state the helper holds must already take it. Not a new session's:
+  // the helper drops the old one's command on it, its fate unknown.
+  async settle(api, command, status, socket = this.socket, delivery = undefined, output = undefined) {
+    if (!socket) return;
+    if (command.session_id === this.session) await this.publish(api);
     // Never retry even if the transport loses a settlement reply.
     return this.post(api, socket, 'settle', { v: 1, id: command.id, session_id: command.session_id, status,
       ...(delivery ? { delivery } : {}), ...(output ? { output } : {}) }).catch(() => {});
@@ -1451,7 +1455,6 @@ export class NativeBridge {
     if (status === 'rejected' && this.stopped) status = 'stopped';
     await this.settle(api, command, status, socket, status === 'accepted' ? 'read' : undefined);
     if (submitted) await this.delivered(api, [command.id], submitted);
-    void this.publish(api);
   }
   // The owner's interrupt, as local Escape, of the main loop's running turn;
   // never while a question, permission check, or permission dialog is open. Aborting the turn
@@ -1500,7 +1503,6 @@ export class NativeBridge {
     }
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
-    void this.publish(api);
   }
   // Why Send now stops nothing, once a join already taking some has written:
   // `taken` when its prompt (by command id; else any) is held no more,
@@ -1599,9 +1601,6 @@ export class NativeBridge {
     } catch { /* A failed run is never retried. */ }
     finally { timer?.cancel(); }
     if (this.pending === command) this.pending = null;
-    // The state goes first: a caller told the command settled sends its next
-    // prompt at once, and the state it reads must already take it.
-    await this.publish(api);
     await this.settle(api, command, status, socket);
   }
   // Runs a command, sent now or held until now, as the one Claude has until
@@ -1816,7 +1815,6 @@ export class NativeBridge {
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     if (status === 'accepted') await this.delivered(api, [command.prompt], 'cancelled');
-    void this.publish(api);
   }
   // The held prompts `take` picks, removed from the session's; the rest,
   // invalid ones aside, stay held.
@@ -1996,7 +1994,6 @@ export class NativeBridge {
     cancellation.timer?.cancel();
     if (this.pending === cancellation.command) this.pending = null;
     await this.settle(api, cancellation.command, status, cancellation.socket);
-    void this.publish(api);
   }
   finishCancellation(api) {
     const cancellation = this.cancellation;

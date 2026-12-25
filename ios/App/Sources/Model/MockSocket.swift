@@ -52,6 +52,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var outbox: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
     private var closed = false
+    private var greeted = false
+    /// Open, its snapshot or welcome sent: an event now reaches the app after it.
+    var serves: Bool { lock.withLock { greeted && !closed } }
     /// A connection to a worker directly (MockFleet), not the paired server.
     var worker = false
     /// The server that made it, which counts its media requests.
@@ -571,7 +574,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         guard born == Self.generation else { return }
         let frame = MockFleet.fields(frame, self)
         // The list a snapshot or welcome carries is the last sent: a `list` event follows only a change.
-        if ["snapshot", "welcome"].contains(frame["type"].string ?? "") { MockList.sent = frame["list"] }
+        let greets = ["snapshot", "welcome"].contains(frame["type"].string ?? "")
+        if greets { MockList.sent = frame["list"] }
         if frame["type"] == "agents_result", ["stop", "interrupt"].contains(frame["action"].string ?? ""),
             let request = frame["request"].string, Self.answered[request] == nil
         {
@@ -579,6 +583,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
         let text = MockDemo.renamed(frame.serialized())
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
+            if greets { greeted = true }
             if let waiter {
                 self.waiter = nil
                 return waiter

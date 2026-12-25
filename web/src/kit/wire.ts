@@ -877,6 +877,8 @@ export interface PlacementVerdict {
 export interface Declared {
 	/** The project folder. */
 	folder: string;
+	/** The worker that runs the file: `start_declared` takes it as `at`. */
+	worker?: string;
 	/** Its id in the file. */
 	id: string;
 	paused: boolean;
@@ -930,9 +932,9 @@ export interface FileSchedule {
 	cwd?: string;
 }
 
-/** An agent or schedule a trusted project file added, waiting for approval. */
+/** An agent, schedule, or workflow a trusted project file added, waiting for approval. */
 export interface PendingItem {
-	/** `agent` or `schedule`. */
+	/** `agent`, `schedule`, or `workflow`. */
 	kind: string;
 	id: string;
 	/** What approving it starts: the agent, or the schedule. */
@@ -944,7 +946,7 @@ export interface PendingItem {
 export interface ProjectFile {
 	folder: string;
 	/**
-	 * The other worker that runs it, whose folder that is: `trust_project`,
+	 * The worker that runs it, whose folder that is: `trust_project`,
 	 * `approve_project_item`, and `start_declared` take it back as `at`.
 	 */
 	worker?: string;
@@ -972,9 +974,11 @@ export interface ProjectFile {
 	 * those in effect.
 	 */
 	schedules?: FileSchedule[];
+	/** The owner's installed workflows it applies to its agents, by name. */
+	workflows?: string[];
 	/**
-	 * Agents and schedules added to the trusted file since it was trusted:
-	 * none runs until the owner approves it (`approve_project_item`).
+	 * Agents, schedules, and workflows added to the trusted file since it was
+	 * trusted: none runs until the owner approves it (`approve_project_item`).
 	 */
 	pending?: PendingItem[];
 }
@@ -1089,6 +1093,23 @@ export interface TopicCheckout {
 /** Where a new agent's start is. */
 export type StartPhase = "launching" | "waiting" | "needs_you" | "failed";
 
+/**
+ * A kind of run: a machine a plugin starts at a service for the agents on
+ * it, gone with the last of them. Its words and mark are the plugin's.
+ */
+export interface RunKind {
+	/** What its places are named after: `KIND`, and `KIND-NAME` for one run. */
+	kind: string;
+	/** "Acme run": a new one is a "New Acme run". */
+	name: string;
+	/** Its mark in a terminal: one Nerd Font glyph. */
+	glyph: string;
+	/** Its mark elsewhere, in one colour, drawn in the text's: an SVG. */
+	svg: string;
+	/** The same as a 96×96 PNG, base64. */
+	png: string;
+}
+
 /** A new agent's start, on its chat until the agent is ready. */
 export interface Start {
 	phase: StartPhase;
@@ -1096,6 +1117,20 @@ export interface Start {
 	reason?: string;
 	/** When this phase began. */
 	since_ms: number;
+	/**
+	 * While `launching`, what its place is made with first: the step it is
+	 * on, one of `steps` (docs/protocol.md, "Jobs").
+	 */
+	step?: string;
+	steps?: string[];
+	/**
+	 * Where the agent will run, as its chat will name it: a worker, a
+	 * sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+	 * it has a name; none for this computer's own. It stays once failed.
+	 */
+	place?: string;
+	/** The kind of the run made for it. */
+	run?: RunKind;
 	/** `agents retry {topic}` runs the start again; only while failed. */
 	retry?: boolean;
 	/** A manager's start, which reports no `waiting` or `needs_you`. */
@@ -1594,6 +1629,8 @@ export interface WorkerAddress {
 	 * (`vendetta_protocol::worker_icon`); absent, the default for `os`.
 	 */
 	icon?: string;
+	/** Set for a run's worker: its kind, whose name and mark its chats carry. */
+	run?: RunKind;
 	/**
 	 * Its `wss://…/v1`, on the coordinator's app only; absent for a worker
 	 * with no app endpoint, which apps never fall back to.
@@ -1797,7 +1834,7 @@ export interface HistoryEntry {
 }
 
 /** What a place is (docs/protocol.md, "Projects"). */
-export type PlaceKind = "host" | "sandbox";
+export type PlaceKind = "host" | "sandbox" | "run";
 
 /** Why a project's agent cannot start on a place (docs/protocol.md, "Projects"). */
 export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable" | "worker_unreachable";
@@ -1806,6 +1843,8 @@ export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_c
  * A place a new agent could start on: `host`, this host, or a project
  * sandbox's name. It starts in its `checkout`, or with none, in a clone
  * when `clonable`; else it is refused, as `refused` and `reason` say.
+ * A `run` place makes a new run named after the project, and with `-NAME`
+ * added to it, the run of that name.
  */
 export interface ProjectPlace {
 	place: string;
@@ -1814,7 +1853,10 @@ export interface ProjectPlace {
 	 * a project's sandbox; pickers list hosts first.
 	 */
 	kind?: PlaceKind;
-	/** A sandbox's host by its worker's name; none for this host. */
+	/**
+	 * A sandbox's host, or the worker that makes a run, by its worker's
+	 * name; none for this host.
+	 */
 	on?: string;
 	/** `linux` or `macos`; empty when the place did not say. */
 	os: string;
@@ -1869,6 +1911,8 @@ export interface ProjectChoice {
  */
 export interface ProjectChoices {
 	projects: ProjectChoice[];
+	/** The kinds of run its places offer, by which clients word and draw them. */
+	runs?: RunKind[];
 }
 
 /** A model and effort; `None` leaves the provider's own default. */

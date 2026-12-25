@@ -214,6 +214,9 @@ struct App {
     teams: Teams,
     /// A team change's outcome arrives here.
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
+    /// What a decision about a project file, or a declared agent's start, did
+    /// arrives here.
+    file_change: Option<mpsc::Receiver<Result<String, String>>>,
     /// A mute's outcome arrives here.
     muting: Option<mpsc::Receiver<MarkOutcome>>,
     /// A keep's outcome arrives here.
@@ -293,7 +296,7 @@ struct App {
     offset: usize,
     height: usize,
     expanded: HashMap<String, bool>,
-    /// Each project file's row the owner opened or folded, by folder; the
+    /// Each project file's row the owner opened or folded, by its place; the
     /// rest open while their file needs the owner.
     file_open: HashMap<String, bool>,
     /// `file_open` changed since it was saved.
@@ -379,6 +382,7 @@ impl App {
             restarting: None,
             teams: Teams::default(),
             team_change: None,
+            file_change: None,
             muting: None,
             keeping: None,
             pinning: None,
@@ -724,8 +728,8 @@ impl App {
     }
 
     /// Where the agent or conversation `pid` runs (#381), as the apps name it:
-    /// `(short, full)`, as `arch/home` and `arch · sandbox home`; none for a
-    /// host's own agent off a coordinator.
+    /// `(short, full)`, as `arch/home` and `arch · sandbox home`, a run's mark
+    /// before its name; none for a host's own agent off a coordinator.
     fn place_of(&self, pid: u32) -> Option<(String, String)> {
         let (worker, sandbox) = match self.sandbox(pid) {
             Some(agent) => (
@@ -736,6 +740,13 @@ impl App {
                 Some(agent.name.clone()).filter(|name| !name.is_empty()),
             ),
             None => (self.teams.own_worker.clone(), None),
+        };
+        let mark = worker
+            .as_ref()
+            .and_then(|name| self.icons.glyph(&self.teams.run_workers.get(name)?.glyph));
+        let worker = match mark {
+            Some(glyph) => worker.map(|name| format!("{glyph} {name}")),
+            None => worker,
         };
         let short = vendetta_kit::place::short(worker.clone(), sandbox.clone())?;
         Some((short, vendetta_kit::place::full(worker, sandbox)?))
@@ -853,6 +864,10 @@ impl App {
             teams
                 .sandboxes_read
                 .then_some(teams.sandbox_projects.as_slice()),
+            (
+                crate::launch_ui::run_words(&teams.runs),
+                teams.run_worker_names(),
+            ),
         );
     }
 

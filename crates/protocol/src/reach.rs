@@ -28,7 +28,8 @@ pub enum Reach {
     /// It runs on the worker that gave the id it names, of a prompt, an alert,
     /// or a secret request, which these may ask of another's.
     Given(Asker),
-    /// It runs on the worker `at` names, for the owner only, else on this one.
+    /// It runs on the worker `at` names, for the owner only (`jobs` for this
+    /// worker's agents too), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
