@@ -476,11 +476,10 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
     let refused = format!("{:#}", link.call("fleet_call", decide).unwrap_err());
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
 
-    // That another's changed is told to the owner's workers, and nothing more of
-    // its secrets to any.
+    // That another's changed is told to the owner's workers (what a contained one
+    // hears: `contained.rs`), and nothing more of its secrets.
     let other = StandIn::join(&coordinator, "other");
     let link_other = other.link(&coordinator, refuse_all());
-    link.events.lock().unwrap().clear();
     link_maker.events.lock().unwrap().clear();
     let last = |pid| Event::Transcript {
         process_key: vendetta_protocol::process_key("boot", "claude", pid, "11"),
@@ -496,22 +495,19 @@ fn a_made_hosts_cards_are_the_owners_and_it_hears_of_no_others() {
     ] {
         link_other.link.event(&event);
     }
-    let told = |linked: &Linked| {
-        wait(
-            || format!("the last event: {:?}", linked.events.lock().unwrap()),
-            || {
-                let events = linked.events.lock().unwrap().clone();
-                let is_last = |event: &Event| matches!(event, Event::Transcript { .. });
-                events.iter().any(is_last).then(|| {
-                    let secrets = |event: &Event| matches!(event, Event::Secrets { .. });
-                    events.into_iter().filter(secrets).collect::<Vec<_>>()
-                })
-            },
-        )
-    };
+    let told = wait(
+        || format!("the last event: {:?}", link_maker.events.lock().unwrap()),
+        || {
+            let events = link_maker.events.lock().unwrap().clone();
+            let is_last = |event: &Event| matches!(event, Event::Transcript { .. });
+            events.iter().any(is_last).then(|| {
+                let secrets = |event: &Event| matches!(event, Event::Secrets { .. });
+                events.into_iter().filter(secrets).collect::<Vec<_>>()
+            })
+        },
+    );
     let requests = Event::Secrets {
         changed: vec![Changed::Requests],
     };
-    assert!(told(&link_maker).ends_with(std::slice::from_ref(&requests)));
-    assert_eq!(told(&link), []);
+    assert!(told.ends_with(std::slice::from_ref(&requests)));
 }

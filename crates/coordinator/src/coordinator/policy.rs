@@ -7,6 +7,7 @@
 
 use super::{Own, serve::Coordinator};
 use anyhow::{Context, Result, ensure};
+use vendetta_protocol::Event;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum For {
@@ -107,6 +108,15 @@ pub(super) fn line(own: &Own) -> Option<For> {
         | Own::Schedules { .. }
         | Own::SharedSettings { .. }
         | Own::Installs(_) => None,
+    }
+}
+
+/// Which workers hear another's `event`: of the fleet a contained one hears
+/// only that the projects changed, on which it syncs its own places.
+pub(super) fn event(event: &Event) -> For {
+    match event {
+        Event::Projects => For::Every,
+        _ => For::Owners,
     }
 }
 

@@ -7,7 +7,11 @@
 use super::*;
 use base64::Engine;
 use vendetta_coordinator::coordinator::policy::{CALLS, For};
-use vendetta_protocol::reach::{Reach, reach};
+use vendetta_protocol::{
+    Event,
+    reach::{Reach, reach},
+    secrets::Changed,
+};
 
 /// A host of `maker`'s, joined as `name`.
 pub(super) fn made(
@@ -1194,6 +1198,58 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     assert_eq!(heard.lock().unwrap().len(), 0);
     ask("team_update").unwrap();
     assert_eq!(*heard.lock().unwrap(), ["team_update"]);
+}
+
+/// Of what another worker tells the fleet it hears that the projects changed,
+/// whose places it syncs, and no agent's key.
+#[test]
+fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
+    let coordinator = Coordinator::start("");
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let lab = made(&coordinator, &a, &link_a, "lab");
+    let link = lab.link(&coordinator, refuse_all());
+    let other = StandIn::join(&coordinator, "other");
+    let link_other = other.link(&coordinator, refuse_all());
+    let inner = vendetta_protocol::process_key("boot", "claude", 9, "11");
+    let told = |process_key: &str| {
+        [
+            Event::Agents,
+            Event::History,
+            Event::Sandboxes,
+            Event::Alerts,
+            Event::Live,
+            Event::Notifications,
+            Event::Notes,
+            Event::Prompts,
+            Event::Secrets {
+                changed: vec![Changed::Requests],
+            },
+            Event::Transcript {
+                process_key: process_key.to_owned(),
+            },
+            Event::Projects,
+        ]
+    };
+    for event in told(&inner) {
+        link_other.link.event(&event);
+    }
+    let heard = |linked: &Linked| {
+        wait(
+            || format!("the last event: {:?}", linked.events.lock().unwrap()),
+            || {
+                let events = linked.events.lock().unwrap().clone();
+                (events.contains(&Event::Projects)).then_some(events)
+            },
+        )
+    };
+    let wrapped = vendetta_protocol::worker_key(&other.id, &inner).unwrap();
+    let owners = heard(&link_a);
+    assert!(owners.ends_with(&told(&wrapped)), "{owners:?}");
+    // The coordinator's own word that its registry changed aside.
+    let mut contained = heard(&link);
+    contained.retain(|event| *event != Event::Workers);
+    assert_eq!(contained, [Event::Projects]);
 }
 
 /// Asked of its own agents by an owner's worker, it is told of no others,

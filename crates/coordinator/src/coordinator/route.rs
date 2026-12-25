@@ -174,11 +174,9 @@ impl Router {
         others
     }
 
-    /// Worker `from`'s event, told to every other worker: a transcript's
-    /// key wrapped as `from`'s. That approval cards changed is told to the
-    /// owner's workers alone.
+    /// Worker `from`'s event, told to the others `policy::event` names: a
+    /// transcript's key wrapped as `from`'s.
     pub fn event(&self, from: &str, event: Event) {
-        let private = matches!(event, Event::Secrets { .. });
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
@@ -193,8 +191,9 @@ impl Router {
             event if vendetta_base::link::wire::passed_on(&event) => event,
             _ => return,
         };
+        let every = policy::event(&event) == policy::For::Every;
         for (id, _, link) in self.others(from) {
-            if !private || self.registry.is_owner_worker(&id) {
+            if every || self.registry.is_owner_worker(&id) {
                 link.event(&event);
             }
         }
