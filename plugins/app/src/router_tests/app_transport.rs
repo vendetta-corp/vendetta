@@ -505,6 +505,61 @@ fn another_workers_question_and_approval_are_answered_on_a_workers_own_app() {
     assert_eq!(allowed[0]["approval_id"], "a".repeat(32));
 }
 
+/// A chat of a run's agent takes a message, and once the run ended and its
+/// worker left the fleet, one sent again reaches no agent and says why.
+#[test]
+fn a_message_to_a_run_that_ended_goes_nowhere_and_says_so() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let run = "8899aabbccddeeff";
+    let worker = |state: &str| json!({"id": run, "name": "github-fix", "state": state});
+    {
+        let mut h = harness.lock();
+        for (field, inner) in [
+            (
+                "process_key",
+                vendetta_protocol::process_key("boot", "claude", 7, "11"),
+            ),
+            (
+                "conversation_key",
+                vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a"),
+            ),
+        ] {
+            h.agents[0][field] = json!(vendetta_protocol::worker_key(run, &inner).unwrap());
+        }
+        h.agents[0]["worker"] = json!({"id": run, "name": "github-fix"});
+        h.workers = Some(json!({"workers": [worker("linked")]}));
+    }
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let sent = || {
+        let harness = harness.lock();
+        let calls = harness.calls.iter();
+        calls.filter(|(name, _)| name == "send_message").count()
+    };
+    app_text(&hub, &topic, "to the run");
+    router.tick().unwrap();
+    assert_eq!(sent(), 1);
+    // What the chat says of one sent while the run is `state`, or gone.
+    let mut again = |workers: Value| {
+        harness.lock().agents.clear();
+        harness.lock().workers = Some(json!({ "workers": workers }));
+        router.tick().unwrap();
+        app_text(&hub, &topic, "again");
+        router.tick().unwrap();
+        let said = app_messages(&hub).pop().unwrap();
+        assert_eq!(said["outcome"], "rejected", "{said}");
+        said["reason"].as_str().unwrap().to_owned()
+    };
+    let away = again(json!([worker("unreachable")]));
+    assert!(
+        away.contains("github-fix, which can't be reached"),
+        "{away}"
+    );
+    let ended = again(json!([]));
+    assert!(ended.contains("conversation is gone"), "{ended}");
+    assert_eq!(sent(), 1);
+}
+
 /// Each open dialog has its card: a subagent's says who asks, and is answered as the agent's own.
 /// One only the terminal answers offers no buttons until it can be answered here.
 #[test]
