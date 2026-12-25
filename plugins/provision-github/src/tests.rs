@@ -220,7 +220,7 @@ fn runs_started_side_by_side_are_all_kept() {
 }
 
 #[test]
-fn a_listing_asks_once_per_repository_and_forgets_the_ended() {
+fn a_listing_asks_once_per_repository_and_says_which_stopped() {
     let stand = Stand::new();
     for (name, id) in [("github-new", 1), ("github-on", 2), ("github-over", 3)] {
         stand.started(id);
@@ -233,17 +233,10 @@ fn a_listing_asks_once_per_repository_and_forgets_the_ended() {
     let path = format!("GET {API}/actions/runs");
     stand.answers(&path, 200, runs);
     // One not listed yet has not ended.
-    let going = json!({"github-new": {"status": "running"}, "github-on": {"status": "running"}});
-    assert_eq!(stand.hosts().unwrap(), going);
+    let listed = json!({"github-new": {"status": "running"}, "github-on": {"status": "running"},
+        "github-over": {"status": "stopped"}});
+    assert_eq!(stand.hosts().unwrap(), listed);
     assert_eq!(stand.read("argv").lines().count(), before + 1);
-    assert!(
-        !stand
-            .github
-            .kept
-            .read()
-            .unwrap()
-            .contains_key("github-over")
-    );
 
     // While GitHub does not answer, nothing is said of any.
     stand.answers(&path, 502, json!({}));
@@ -257,7 +250,42 @@ fn a_listing_asks_once_per_repository_and_forgets_the_ended() {
         error,
         "GitHub did not answer: error connecting to api.github.com"
     );
-    assert_eq!(stand.github.kept.read().unwrap().len(), 2);
+    assert_eq!(stand.github.kept.read().unwrap().len(), 3);
+}
+
+#[test]
+fn one_wrong_completed_ends_no_run_and_an_ended_one_is_not_kept_for_good() {
+    let stand = Stand::new();
+    stand.started(41);
+    stand.create("github-a").unwrap();
+    let says = |status: &str| {
+        let runs = json!({"workflow_runs": [{"id": 41, "status": status}]});
+        stand.answers(&format!("GET {API}/actions/runs"), 200, runs);
+        stand.hosts().unwrap()["github-a"]["status"].clone()
+    };
+    let kept = || stand.github.kept.read().unwrap().remove("github-a");
+    // It was first seen over so long ago.
+    let seen = |ago: i64| {
+        let change = |runs: &mut Runs| {
+            *runs.get_mut("github-a").unwrap().over.as_mut().unwrap() -= ago;
+        };
+        stand.github.kept.update(change).unwrap();
+    };
+    let new = kept().unwrap();
+    assert_eq!(says("completed"), "stopped");
+    seen(OVER_KEPT);
+    assert_eq!(says("in_progress"), "running");
+    assert_eq!(kept().unwrap(), new);
+
+    // `destroy` never comes: kept a while from when it was seen over again.
+    assert_eq!(says("completed"), "stopped");
+    seen(OVER_KEPT - 60);
+    assert_eq!(says("completed"), "stopped");
+    assert!(kept().is_some());
+    seen(60);
+    assert_eq!(says("completed"), "stopped");
+    assert_eq!(kept(), None);
+    assert_eq!(stand.hosts().unwrap(), json!({}));
 }
 
 #[test]
@@ -353,10 +381,8 @@ fn a_run_whose_repository_is_gone_is_over_once_no_job_can_go_on() {
     assert!(stand.github.kept.read().unwrap().contains_key("github-a"));
     gone();
     // The listing says so as ending it does.
-    let kept = stand.github.kept.read().unwrap();
-    assert_eq!(stand.hosts().unwrap(), json!({}));
-    assert!(stand.github.kept.read().unwrap().is_empty());
-    stand.github.kept.update(|runs| *runs = kept).unwrap();
+    let stopped = json!({"github-a": {"status": "stopped"}});
+    assert_eq!(stand.hosts().unwrap(), stopped);
     destroy().unwrap();
     assert!(stand.github.kept.read().unwrap().is_empty());
 }
