@@ -318,10 +318,13 @@ struct Listed {
     /// Its default effort, and those it takes.
     effort: Option<String>,
     efforts: Vec<String>,
+    /// Of the catalog Claude publishes, not the account's own.
+    published: bool,
     fetched: i64,
 }
 
-/// The models Claude Code's cached catalogs list, the newest catalog first.
+/// The models Claude Code's cached catalogs list: the account's own first, which may
+/// hold its organization's defaults and levels, then the published; the newest of each first.
 fn catalog(config: &Path) -> Vec<Listed> {
     let Ok(entries) = fs::read_dir(config.join("cache/model-catalog")) else {
         return Vec::new();
@@ -342,7 +345,8 @@ fn catalog(config: &Path) -> Vec<Listed> {
         let configs = published
             .as_array()
             .map_or(std::slice::from_ref(published), Vec::as_slice);
-        for config in configs.iter().chain([&value["catalog"]["config"]]) {
+        let own = (&value["catalog"]["config"], false);
+        for (config, published) in configs.iter().map(|config| (config, true)).chain([own]) {
             for model in config["models"].as_array().into_iter().flatten() {
                 let Some(id) = info::label(&model["id"]) else {
                     continue;
@@ -361,19 +365,20 @@ fn catalog(config: &Path) -> Vec<Listed> {
                         .flatten()
                         .filter_map(info::label)
                         .collect(),
+                    published,
                     fetched,
                 });
             }
         }
     }
-    listed.sort_by_key(|entry| std::cmp::Reverse(entry.fetched));
+    listed.sort_by_key(|entry| (entry.published, std::cmp::Reverse(entry.fetched)));
     listed
 }
 
 /// The effort the model Claude shows as `name` runs at when asked for `wanted`,
 /// else at its default, under `cap`: the highest it takes up to there, as Claude
 /// lowers one. None for a model without effort, or in none of the catalogs
-/// Claude keeps under `config`; the newest that lists it counts.
+/// Claude keeps under `config`; the first that lists it counts.
 pub fn effort_of(
     config: &Path,
     name: &str,

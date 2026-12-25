@@ -360,3 +360,36 @@ both! {
         assert!(info.limits.is_empty() && info.plan.is_none());
     }
 }
+
+/// An organization's defaults and levels are in the account's own catalog alone.
+#[test]
+fn the_accounts_own_catalog_counts_before_a_newer_published_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalogs = dir.path().join("cache/model-catalog");
+    fs::create_dir_all(&catalogs).unwrap();
+    let model = |id: &str, name: &str, default: &str| {
+        json!({"id":id,"name":name,
+            "runtime":{"default_effort":default,"effort_levels":["low","medium","high"]}})
+    };
+    let account = |fetched: i64, default: &str| {
+        json!({"fetchedAt":fetched,"catalog":{"config":{"models":[
+            model("claude-sonnet-5-6", "Sonnet 5.6", default)]}}})
+    };
+    let published = json!({"fetchedAt":3,"document":{"surfaces":{"cc":{"model_selector_config":[
+        {"models":[model("claude-sonnet-5-6", "Sonnet 5.6", "high"),
+            model("claude-fable-5-1", "Fable 5.1", "medium")]}]}}}});
+    fs::write(catalogs.join("a.json"), account(1, "medium").to_string()).unwrap();
+    fs::write(catalogs.join("b.json"), account(2, "low").to_string()).unwrap();
+    fs::write(catalogs.join("c.json"), published.to_string()).unwrap();
+    let effort = |name: &str| crate::effort_of(dir.path(), name, None, None);
+    assert_eq!(
+        effort("Sonnet 5.6").as_deref(),
+        Some("low"),
+        "the account's newest"
+    );
+    assert_eq!(
+        effort("Fable 5.1").as_deref(),
+        Some("medium"),
+        "only published"
+    );
+}
