@@ -398,7 +398,12 @@ pub fn command(command: Command) -> Result<()> {
                     .map(|item| format!("{} ({})", item.title, item.vault))
                     .collect();
                 let how = match &entry.granted {
-                    Some(GrantedBy::Grant { grant }) => format!(" by grant {grant}"),
+                    Some(GrantedBy::Grant { grant }) if entry.also.is_empty() => {
+                        format!(" by grant {grant}")
+                    }
+                    Some(GrantedBy::Grant { grant }) => {
+                        format!(" by grants {grant}, {}", entry.also.join(", "))
+                    }
                     Some(other) => format!(" by {}", granted_word(other)),
                     None => String::new(),
                 };
