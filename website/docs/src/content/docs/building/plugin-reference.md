@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -484,7 +484,8 @@ It serves a Unix socket at
 directory, answering only the worker's process, one JSON line per request and per answer.
 Then it calls `set_harness {declaration}` on its control connection
 ([protocol](/building/protocol/#harnesses)): the worker reaches its socket as the plugin's own
-process before it accepts. Rust harnesses implement `Plugin` in
+process before it accepts. It may declare at any time, and the worker keeps it running until
+it does; `set_harness` refused, it may exit to be started again, or stay up and call it later. Rust harnesses implement `Plugin` in
 crates/harness (`crates/harness/src/plugin.rs`) and make `main` call `run`, which serves
 it and declares it with no argument; `hook` records one observer hook event read on
 standard input, `install` installs its hooks and extension files (`vendetta install ID`
