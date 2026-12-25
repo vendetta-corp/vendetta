@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-safe-fs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Private atomic file writes and bounded non-following file reads"
 license = "AGPL-3.0-only"
