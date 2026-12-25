@@ -251,7 +251,7 @@ impl Router {
         self.live_text.remove(&old_key);
         self.delete_confirmations.remove(&old_key);
         let topic = &mut self.state.topics[index];
-        topic.conversation_key = agent.conversation_key.clone();
+        topic.hold(&agent);
         topic.cursor = Some(cursor);
         topic.supported = Some(true);
         topic.progress.clear();

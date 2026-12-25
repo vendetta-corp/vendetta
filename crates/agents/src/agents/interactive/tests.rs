@@ -436,6 +436,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "stopped",
     ] {
         let fixture = Fixture::new();
         let inspection = fixture.response(Some(question()), None);
@@ -471,6 +472,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
         }
+        if receipt == "stopped" {
+            response["error"] = json!("stopped");
+            response["rejected"] = json!(true);
+        }
         let mut first = serde_json::to_vec(&inspection).unwrap();
         first.push(b'\n');
         let mut second = match receipt {
@@ -492,6 +497,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
             receipt == "terminal"
+        );
+        assert_eq!(
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::Stopped),
+            receipt == "stopped"
         );
         let requests = server.join().unwrap();
         assert_eq!(requests[1]["op"], "answer");

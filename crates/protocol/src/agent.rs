@@ -243,6 +243,14 @@ pub struct AgentInfo {
     /// Its conversation, by which teams name it.
     #[serde(default)]
     pub conversation_key: String,
+    /// The process keys its conversation was listed by before it had a
+    /// session, oldest first: links made then name it by one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first, or may name either
+    /// of two: links by it don't open this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub process_key_spent: bool,
     /// It manages a team.
     #[serde(default)]
     pub manager: bool,

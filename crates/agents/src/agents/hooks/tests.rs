@@ -246,6 +246,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
             id: "task-1".into(),
             kind: BackgroundKind::Subagent,
             serving: false,
+            commands: Vec::new(),
         }],
         limit_resets_ms: None,
         auth_failed: None,

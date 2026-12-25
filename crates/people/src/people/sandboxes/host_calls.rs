@@ -15,7 +15,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_protocol::rpc::plugins::HOST_COMMAND_TIME;
+use vendetta_protocol::rpc::{plugins::HOST_COMMAND_TIME, ui::HostCallList};
 
 /// Calls waiting at once, at most.
 const MAX: usize = 32;
@@ -31,9 +31,15 @@ struct Call {
 #[derive(Default)]
 struct Registry {
     calls: HashMap<u64, Call>,
-    next: u64,
     /// The worker stops: no host takes a call any more.
     closed: bool,
+}
+
+/// A new call's number: random, never counted, as the host may still hold the
+/// calls of this worker's last start, whose numbers mean nothing here. 53 bits,
+/// which every JSON reader takes whole.
+fn number() -> Result<u64> {
+    Ok(u64::from_le_bytes(vendetta_secrets::sealed::random()?) >> 11)
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -51,8 +57,8 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
         registry.calls.len() < MAX,
         "host_busy: too many commands wait for the host"
     );
-    registry.next += 1;
-    let call = registry.next;
+    let call = number()?;
+    anyhow::ensure!(!registry.calls.contains_key(&call), "host_busy: try again");
     let (reply, answer) = mpsc::sync_channel(1);
     registry.calls.insert(
         call,
@@ -102,18 +108,20 @@ pub fn ask(payload: Value, time: Duration) -> Result<Value> {
     wait_for(call, &answer, time)
 }
 
-/// The calls the host has not taken: what a host that may have missed their
-/// announcement (a new link, or an event queue that overflowed) takes now.
-pub fn untaken() -> Vec<u64> {
+/// The calls held now, for a host that may have missed an event (a new link, or
+/// an event queue that overflowed): it takes the ones it has not, and ends its
+/// work for any that is not here.
+pub fn held() -> HostCallList {
     let registry = registry().lock().unwrap();
-    let mut calls: Vec<u64> = registry
-        .calls
-        .iter()
-        .filter(|(_, call)| !call.taken)
-        .map(|(id, _)| *id)
-        .collect();
-    calls.sort_unstable();
-    calls
+    let mut held = HostCallList::default();
+    for (id, call) in &registry.calls {
+        if call.taken {
+            held.taken.push(*id);
+        } else {
+            held.calls.push(*id);
+        }
+    }
+    held
 }
 
 /// The host's link reads a call, once.
@@ -128,16 +136,13 @@ pub fn take(call: u64) -> Result<Value> {
     Ok(held.payload.clone())
 }
 
-/// The host's link answers a call it took.
+/// The host's link answers a call it took: refused when nobody waits for it.
 pub fn reply(call: u64, result: Result<Value, String>) -> Result<()> {
-    let held = registry()
-        .lock()
-        .unwrap()
-        .calls
-        .remove(&call)
-        .context("host_gone: no such call: it ended first")?;
-    let _ = held.reply.try_send(result);
-    Ok(())
+    let gone = "host_gone: no such call: it ended first";
+    // Sent under the lock: a wait that ends finds the answer, or its call still here.
+    let mut registry = registry().lock().unwrap();
+    let held = registry.calls.remove(&call).context(gone)?;
+    held.reply.try_send(result).ok().context(gone)
 }
 
 /// Waits for the host's answer to a plugin command; past its time the call is dropped.
@@ -152,8 +157,11 @@ pub fn wait_for(
     answer: &Receiver<Result<Value, String>>,
     time: Duration,
 ) -> Result<Value> {
-    let result = answer.recv_timeout(time);
-    registry().lock().unwrap().calls.remove(&call);
+    let result = answer.recv_timeout(time).or_else(|_| {
+        registry().lock().unwrap().calls.remove(&call);
+        // Answered as its time ended.
+        answer.try_recv()
+    });
     match result {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(anyhow::anyhow!(error)),
@@ -165,7 +173,7 @@ pub fn wait_for(
 
 /// As [`wait_for`], but once `gone` is set the call is dropped and `ended` tells the
 /// host, which may be waiting on the owner for it. A stopping worker's calls are not
-/// ended so: the host finishes them, as a save whose caller cannot send it again.
+/// ended so: the host finds them gone once it hears the next worker ([`held`]).
 pub fn wait_while(
     call: u64,
     answer: &Receiver<Result<Value, String>>,
@@ -249,16 +257,50 @@ mod tests {
         });
     }
 
+    /// Each start of a worker is a process of its own, as an instance is here.
+    #[test]
+    fn a_call_of_the_workers_last_start_is_unknown_to_this_one() {
+        let last = vendetta_instance::Instance::new("last-start");
+        let old: Vec<u64> = last.run(|| (0..4).map(|_| begin(json!({})).unwrap().0).collect());
+        vendetta_instance::Instance::new("this-start").run(|| {
+            let new: Vec<_> = (0..4).map(|_| begin(json!({})).unwrap()).collect();
+            for call in old {
+                assert!(take(call).is_err());
+                assert!(reply(call, Ok(json!("old"))).is_err());
+            }
+            assert_eq!(held().calls.len(), new.len(), "the new ones wait on");
+            for (call, answer) in &new {
+                assert!(answer.try_recv().is_err());
+                reply(*call, Ok(json!(call))).unwrap();
+                assert_eq!(wait(*call, answer).unwrap(), json!(call));
+            }
+        });
+    }
+
+    #[test]
+    fn an_answer_nobody_waits_for_is_refused() {
+        let (call, answer) = begin(json!({})).unwrap();
+        drop(answer);
+        assert!(reply(call, Ok(json!(1))).is_err());
+        // One that came as the wait ended is heard.
+        let (call, answer) = begin(json!({})).unwrap();
+        reply(call, Ok(json!(1))).unwrap();
+        assert_eq!(wait_for(call, &answer, Duration::ZERO).unwrap(), json!(1));
+    }
+
     #[test]
     fn a_call_is_taken_once_and_answered() {
         let (call, answer) = begin(json!({"plugin": "diff"})).unwrap();
-        assert!(untaken().contains(&call));
+        assert!(held().calls.contains(&call));
         assert_eq!(take(call).unwrap(), json!({"plugin": "diff"}));
-        assert!(!untaken().contains(&call), "taken, it is no longer offered");
+        let now = held();
+        assert!(!now.calls.contains(&call), "taken, it is no longer offered");
+        assert!(now.taken.contains(&call), "but still held");
         assert!(take(call).is_err(), "taken once");
         reply(call, Ok(json!({"id": "c1"}))).unwrap();
         assert_eq!(wait(call, &answer).unwrap(), json!({"id": "c1"}));
         assert!(reply(call, Ok(json!(1))).is_err(), "answered once");
+        assert!(!held().taken.contains(&call));
         let (call, answer) = begin(json!({})).unwrap();
         reply(call, Err("refused".into())).unwrap();
         assert_eq!(wait(call, &answer).unwrap_err().to_string(), "refused");
