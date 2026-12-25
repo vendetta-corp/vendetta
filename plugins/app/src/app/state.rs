@@ -417,7 +417,6 @@ impl State {
             progress: Vec<wire::AgentProgress>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
             waiting: Vec<wire::MessageReceipt>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             workers: &'a [wire::WorkerAddress],

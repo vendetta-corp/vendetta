@@ -314,7 +314,7 @@ Codex and omp take a mid-turn message into their own queue at once, so theirs
 are never cancellable. Each change comes as an `edit`; one without `receipt` is
 untracked or no longer known. The server follows what waits over its restart by ID, though it
 forgets the message: a `receipt` event tells what it learns, and a snapshot's `waiting` lists
-`{topic?,id,receipt,cancellable?}` for every message that waits. One a client holds as waiting
+`{topic?,id,receipt,cancellable?}` for every message that waits, and is sent even when empty. One a client holds as waiting
 that a snapshot neither carries as waiting nor lists waits no longer: it loses its receipt and
 Cancel, never to be shown as read or sent again by itself. So does one a `buttons_cleared`
 names, as when Cancel is pressed on one nobody follows. When the agent's worker no longer knows

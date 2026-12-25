@@ -152,6 +152,19 @@ impl Chat {
         self.changes.list = true;
         self.state.pinned = Pinned::read(frame.get("pinned"));
         self.changes.pinned = true;
+        // A server from before `waiting` says it only of what the snapshot carries: of a
+        // chat it holds more of, the messages from its oldest one on.
+        let unsaid: HashMap<String, u64> = match frame.get("waiting") {
+            Some(_) => HashMap::new(),
+            None => {
+                let from = |k: &String| {
+                    let brought = messages.iter().filter(|m| key(m.topic.as_deref()) == *k);
+                    brought.map(sort_key).min().unwrap_or(u64::MAX)
+                };
+                let older = self.state.older.iter();
+                older.map(|k| (k.clone(), from(k))).collect()
+            }
+        };
         // The snapshot's own messages say so themselves.
         let mut waiting = each::<wire::MessageReceipt>(frame.get("waiting"));
         let brought = messages.iter().filter(|m| waits(m));
@@ -163,7 +176,7 @@ impl Chat {
         }));
         // Read whole, revisions included.
         self.upsert_all(messages);
-        self.settle_waiting(&waiting);
+        self.settle_waiting(&waiting, &unsaid);
         let gaps: Vec<(String, u64)> = self
             .state
             .gaps
@@ -177,8 +190,9 @@ impl Chat {
 
     /// Shows as waiting the messages the snapshot lists (`waiting`), and no
     /// others: what this server doesn't follow it would never settle, and it
-    /// stays in its chat without a word on its delivery.
-    fn settle_waiting(&mut self, listed: &[wire::MessageReceipt]) {
+    /// stays in its chat without a word on its delivery. `unsaid` names the
+    /// chats it says nothing of before a message, which stay as they are.
+    fn settle_waiting(&mut self, listed: &[wire::MessageReceipt], unsaid: &HashMap<String, u64>) {
         let still: HashMap<(&str, &str), bool> = listed
             .iter()
             .map(|w| {
@@ -189,7 +203,9 @@ impl Chat {
             })
             .collect();
         for (k, list) in &mut self.state.messages {
-            for m in list.iter_mut().filter(|m| m.from == Sender::Owner) {
+            let from = unsaid.get(k).copied().unwrap_or(0);
+            let said = |m: &&mut Message| m.from == Sender::Owner && sort_key(m) >= from;
+            for m in list.iter_mut().filter(said) {
                 let waits = still.get(&(k.as_str(), m.id.as_str())).copied();
                 if settle(m, waits) {
                     let change = self.changes.messages.entry(k.clone()).or_default();

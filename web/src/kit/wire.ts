@@ -1738,7 +1738,8 @@ export interface Snapshot {
 	/**
 	 * Every owner message that waits for its agent, also one past the
 	 * snapshot's messages or from before a restart. One a client holds as
-	 * waiting that is not here waits no longer.
+	 * waiting that is not here waits no longer. Always sent: without it a
+	 * client knows only of the messages the snapshot carries.
 	 */
 	waiting?: MessageReceipt[];
 	/**

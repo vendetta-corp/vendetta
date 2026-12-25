@@ -872,6 +872,21 @@ fn a_message_the_server_follows_by_id_keeps_its_card_and_cancel() {
     assert!(cards(&chat).is_empty());
 }
 
+/// A server from before `waiting` says nothing of a message past those its snapshot carries:
+/// that one keeps its card, and one the snapshot leaves out from among them loses it.
+#[test]
+fn a_server_that_lists_no_waiting_messages_settles_only_what_its_snapshot_covers() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("205")]));
+    let mut old = snapshot("e1", 200..205, true);
+    chat.apply(&old);
+    assert_eq!(cards(&chat), [("101".into(), 1)]);
+    // Listed, even with nothing in it, it speaks for the whole chat.
+    old["waiting"] = json!([]);
+    chat.apply(&old);
+    assert!(cards(&chat).is_empty());
+}
+
 /// Another endpoint, a worker in its coordinator's place, never had the message; back on the
 /// coordinator it waits again. A chat set aside meanwhile keeps no card either.
 #[test]

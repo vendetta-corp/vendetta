@@ -145,7 +145,11 @@ fn a_waiting_message_past_what_a_chat_keeps_is_followed_by_its_id() {
     assert_eq!(update.callback.unwrap().message_id, "7");
     app.input_delivery(&destination, "7", Some(wire::Receipt::Cancelled))
         .unwrap();
-    assert!(listed(&hub).is_null());
+    assert_eq!(
+        listed(&hub),
+        json!([]),
+        "always sent, for a client to go by"
+    );
     let told: Value = serde_json::from_str(&hub.lock().recorded().last().unwrap().1).unwrap();
     assert_eq!(
         (&told["type"], &told["id"], &told["receipt"]),
