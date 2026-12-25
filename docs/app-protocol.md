@@ -1655,7 +1655,8 @@ worktrees, `gone` once its folder is; a `run` place is a machine a plugin starts
 kind, the last part of `place`, in words (`name`, "Acme run": offer a "New Acme run") with its mark,
 one colour to tint as text, `svg` or `png` (96×96, base64); `create` takes the `place` for a run
 named after the project, or the `place` with `-NAME` added (`a-z 0-9 -`, at most 63 in all) for the run of
-that name; not `clonable`, `reason` says why), `project_set {id, name?, color?, default_place?}`
+that name; not `clonable`, `reason` says why; a run already going is a `host` place by its worker's name,
+its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is only a new or ended run's), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
@@ -1723,7 +1724,8 @@ the chat's `topic` carries `start` until it is ready:
 worker by its name, a sandbox as its chat's place reads (`WORKER/SANDBOX`, or `SANDBOX` off a
 coordinator), a run by its name once its job has one. It is absent on this computer's own. For a run
 made for the agent `run` is its kind, as `projects` has it in `runs`: draw its mark from it
-until `workers` lists the run.
+until `workers` lists the run. A start that joins a run already going has no `run`: that run's mark
+comes from the `run` of the worker `place` names in `workers`. The kit's `start_place` gives either.
 
 `since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
 its first message went, `start` is gone and the chat shows the agent's own state

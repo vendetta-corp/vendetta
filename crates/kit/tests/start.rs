@@ -88,7 +88,8 @@ fn views_word_each_start() {
 fn a_start_names_where_its_agent_will_run() {
     for case in fixture()["places"].as_array().unwrap() {
         let start: wire::Start = serde_json::from_value(case["start"].clone()).unwrap();
-        let workers: Vec<String> = serde_json::from_value(case["workers"].clone()).unwrap();
+        let workers: Vec<wire::WorkerAddress> =
+            serde_json::from_value(case["workers"].clone()).unwrap();
         let at = start_place(&start, &workers);
         assert_eq!(json!(at), case["at"], "{start:?}");
     }

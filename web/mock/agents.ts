@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
 import { placeFor, projectChoices, projectSet, recordById, startsAt, withProjectId } from "./projects";
-import { RUN_KIND, freeRun, runNamed } from "./fleet";
+import { RUN_KIND, freeRun, runGoing, runNamed } from "./fleet";
 import { manualOrder, syncList } from "./list";
 import { todos, startedBy, add, blob, blobs, conversationHash, oldHash, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests, historyPictures } from "./world";
 import { timing } from "./schedules";
@@ -879,7 +879,8 @@ export function handleAgents(ws: any, frame: J) {
       const onRun = where?.place?.kind === "run";
       // As the server: a run named after its project has its name once its job begins.
       const run = onRun ? (where.run ?? freeRun(project)) : undefined;
-      const goes = run ? { place: run, run: RUN_KIND, later: !where?.run } : where?.place && startsAt(where.place);
+      // The kind goes only with a run made for the agent, never with one going that it joins.
+      const goes = run ? { place: run, ...(runGoing(run) ? {} : { run: RUN_KIND }), later: !where?.run } : where?.place && startsAt(where.place);
       playStart(topicId, managing ? undefined : first, managing, () => {
         if (onRun) emit({ type: "topic", topic: (topics[topicId] = { ...topics[topicId], worker: runNamed(run!) }) });
         if (managing) {

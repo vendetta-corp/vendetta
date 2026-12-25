@@ -15685,7 +15685,7 @@ public func FfiConverterTypeKitSlashCommandList_lower(_ value: KitSlashCommandLi
 
 /**
  * Where a start's agent will run, as its chat names it once it does
- * (`place::Facts`), beside the mark of `Start::run`.
+ * (`place::Facts`).
  */
 public struct KitStartPlace {
     /**
@@ -15693,15 +15693,25 @@ public struct KitStartPlace {
      */
     public var host: String?
     public var sandbox: String?
+    /**
+     * The run `host` is, whose mark it is drawn with: the one made for the
+     * agent, or one going that it joins, which only the worker list tells.
+     */
+    public var run: RunKind?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * Its computer; a run with no name yet by its kind, "Acme run".
-         */host: String?, sandbox: String?) {
+         */host: String?, sandbox: String?, 
+        /**
+         * The run `host` is, whose mark it is drawn with: the one made for the
+         * agent, or one going that it joins, which only the worker list tells.
+         */run: RunKind?) {
         self.host = host
         self.sandbox = sandbox
+        self.run = run
     }
 }
 
@@ -15718,12 +15728,16 @@ extension KitStartPlace: Equatable, Hashable {
         if lhs.sandbox != rhs.sandbox {
             return false
         }
+        if lhs.run != rhs.run {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(host)
         hasher.combine(sandbox)
+        hasher.combine(run)
     }
 }
 
@@ -15737,13 +15751,15 @@ public struct FfiConverterTypeKitStartPlace: FfiConverterRustBuffer {
         return
             try KitStartPlace(
                 host: FfiConverterOptionString.read(from: &buf), 
-                sandbox: FfiConverterOptionString.read(from: &buf)
+                sandbox: FfiConverterOptionString.read(from: &buf), 
+                run: FfiConverterOptionTypeRunKind.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitStartPlace, into buf: inout [UInt8]) {
         FfiConverterOptionString.write(value.host, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)
+        FfiConverterOptionTypeRunKind.write(value.run, into: &buf)
     }
 }
 
@@ -19908,6 +19924,103 @@ public func FfiConverterTypeReference_lift(_ buf: RustBuffer) throws -> Referenc
 #endif
 public func FfiConverterTypeReference_lower(_ value: Reference) -> RustBuffer {
     return FfiConverterTypeReference.lower(value)
+}
+
+
+/**
+ * A run's kind as the wire has it, as the bindings name it.
+ */
+public struct RunKind {
+    public var kind: String
+    public var name: String
+    public var glyph: String
+    public var svg: String
+    public var png: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: String, name: String, glyph: String, svg: String, png: String) {
+        self.kind = kind
+        self.name = name
+        self.glyph = glyph
+        self.svg = svg
+        self.png = png
+    }
+}
+
+#if compiler(>=6)
+extension RunKind: Sendable {}
+#endif
+
+
+extension RunKind: Equatable, Hashable {
+    public static func ==(lhs: RunKind, rhs: RunKind) -> Bool {
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.glyph != rhs.glyph {
+            return false
+        }
+        if lhs.svg != rhs.svg {
+            return false
+        }
+        if lhs.png != rhs.png {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(name)
+        hasher.combine(glyph)
+        hasher.combine(svg)
+        hasher.combine(png)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRunKind: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RunKind {
+        return
+            try RunKind(
+                kind: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                glyph: FfiConverterString.read(from: &buf), 
+                svg: FfiConverterString.read(from: &buf), 
+                png: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RunKind, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.glyph, into: &buf)
+        FfiConverterString.write(value.svg, into: &buf)
+        FfiConverterString.write(value.png, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunKind_lift(_ buf: RustBuffer) throws -> RunKind {
+    return try FfiConverterTypeRunKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunKind_lower(_ value: RunKind) -> RustBuffer {
+    return FfiConverterTypeRunKind.lower(value)
 }
 
 
@@ -25553,6 +25666,30 @@ fileprivate struct FfiConverterOptionTypeReference: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRunKind: FfiConverterRustBuffer {
+    typealias SwiftType = RunKind?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRunKind.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRunKind.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeSecretCardWords: FfiConverterRustBuffer {
     typealias SwiftType = SecretCardWords?
 
@@ -30174,13 +30311,14 @@ public func snoozeChoices(json: String) -> String  {
 })
 }
 /**
- * Where the agent of the wire `Start`, as JSON, will run (`start::start_place`).
+ * Where the agent of the wire `Start` will run (`start::start_place`); it and
+ * `workers`, the wire's list, as JSON.
  */
-public func startPlace(start: String, workers: [String]) -> KitStartPlace  {
+public func startPlace(start: String, workers: String) -> KitStartPlace  {
     return try!  FfiConverterTypeKitStartPlace_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_start_place(
         FfiConverterString.lower(start),
-        FfiConverterSequenceString.lower(workers),$0
+        FfiConverterString.lower(workers),$0
     )
 })
 }
@@ -31735,7 +31873,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_snooze_choices() != 63630) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_start_place() != 44530) {
+    if (uniffi_vendetta_kit_checksum_func_start_place() != 25301) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_start_view() != 63869) {

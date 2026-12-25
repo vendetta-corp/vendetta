@@ -80,6 +80,9 @@ export function freeRun(project: string): string {
   }
 }
 
+/** Whether the run `name` is a worker already. */
+export const runGoing = (name: string): boolean => fleet.runs.some((run) => run.name === name);
+
 /** The run `name` as a worker, made when there is none: every app hears of it. */
 export function runNamed(name: string): { id: string; name: string } {
   const going = fleet.runs.find((run) => run.name === name);

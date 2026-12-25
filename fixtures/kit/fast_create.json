@@ -1729,12 +1729,23 @@
     "since_ms": 1700000000000
    },
    "workers": [
-    "desk",
-    "vm"
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
    ],
    "at": {
     "host": null,
-    "sandbox": null
+    "sandbox": null,
+    "run": null
    }
   },
   {
@@ -1750,12 +1761,29 @@
     }
    },
    "workers": [
-    "desk",
-    "vm"
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
    ],
    "at": {
     "host": "Acme run",
-    "sandbox": null
+    "sandbox": null,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
    }
   },
   {
@@ -1772,12 +1800,29 @@
     "place": "acme-login"
    },
    "workers": [
-    "desk",
-    "vm"
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
    ],
    "at": {
     "host": "acme-login",
-    "sandbox": null
+    "sandbox": null,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
    }
   },
   {
@@ -1787,12 +1832,23 @@
     "place": "vm"
    },
    "workers": [
-    "desk",
-    "vm"
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
    ],
    "at": {
     "host": "vm",
-    "sandbox": null
+    "sandbox": null,
+    "run": null
    }
   },
   {
@@ -1802,12 +1858,23 @@
     "place": "vm/shop"
    },
    "workers": [
-    "desk",
-    "vm"
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
    ],
    "at": {
     "host": "vm",
-    "sandbox": "shop"
+    "sandbox": "shop",
+    "run": null
    }
   },
   {
@@ -1819,7 +1886,92 @@
    "workers": [],
    "at": {
     "host": null,
-    "sandbox": "shop"
+    "sandbox": "shop",
+    "run": null
+   }
+  },
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "acme-login"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "acme-login",
+     "name": "acme-login",
+     "os": "linux",
+     "run": {
+      "kind": "acme",
+      "name": "Acme run",
+      "glyph": "A",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+      "png": ""
+     },
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "acme-login",
+    "sandbox": null,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   }
+  },
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "acme-login",
+     "name": "acme-login",
+     "os": "linux",
+     "run": {
+      "kind": "acme",
+      "name": "Acme run",
+      "glyph": "A",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+      "png": ""
+     },
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "vm",
+    "sandbox": null,
+    "run": null
    }
   }
  ]

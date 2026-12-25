@@ -479,6 +479,27 @@ test("picking the new run again keeps its name typed, and a name already going s
   expect(newChatScreen().getByRole("textbox", { name: "Run name" })).toHaveValue("login");
 });
 
+test("a start on a run already going shows its mark, picked or named", async () => {
+  const { user } = await project("vendetta", async () => {
+    await mock("/runs");
+    await mock("/start?hold=launching");
+  });
+  for (const named of [false, true]) {
+    go("#/project/vendetta");
+    await screen.findByRole("heading", { level: 1, name: "vendetta" });
+    await newIn(user);
+    const { sheet, row } = await pickRun(user, "vendetta");
+    await user.click(named ? row : sheet.getByRole("option", { name: /^github-login/ }));
+    if (named) await user.type(newChatScreen().getByRole("textbox", { name: "Run name" }), "login");
+    await user.type(newChatScreen().getByRole("textbox", { name: "First message" }), "Fix the login");
+    await user.click(newChatScreen().getByRole("button", { name: "Start the agent in vendetta" }));
+    await waitFor(() => expect(document.querySelector(".start")).toHaveTextContent("Starting the agent on github-login…"));
+    const place = document.querySelector<HTMLElement>(".chat__place")!;
+    expect(place).toHaveTextContent("github-login");
+    expect(within(place).getByRole("img", { name: "GitHub run" })).toBeInTheDocument();
+  }
+});
+
 test("a new run whose offer goes while it is chosen keeps its name and mark, with its kind or without", async () => {
   const { user } = await project("vendetta", () => mock("/runs"));
   await newIn(user);

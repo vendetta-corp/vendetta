@@ -1,7 +1,7 @@
 //! A new agent's start as both apps show it in its chat: the words, the
 //! spinner, Retry, and whether the composer queues (`Topic::start`).
 use serde::Serialize;
-use vendetta_app_wire::{Start, StartPhase};
+use vendetta_app_wire::{RunKind, Start, StartPhase, WorkerAddress};
 
 use crate::launch::place_title;
 
@@ -65,29 +65,38 @@ fn on(start: &Start) -> String {
 }
 
 /// Where a start's agent will run, as its chat names it once it does
-/// (`place::Facts`), beside the mark of `Start::run`.
+/// (`place::Facts`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct KitStartPlace {
     /// Its computer; a run with no name yet by its kind, "Acme run".
     pub host: Option<String>,
     pub sandbox: Option<String>,
+    /// The run `host` is, whose mark it is drawn with: the one made for the
+    /// agent, or one going that it joins, which only the worker list tells.
+    pub run: Option<RunKind>,
 }
 
-/// `workers` are the names of those listed: off a coordinator there is no
-/// other, and a place is a sandbox.
-pub fn start_place(start: &Start, workers: &[String]) -> KitStartPlace {
+/// `workers` are those listed: off a coordinator there is no other, and a
+/// place is a sandbox.
+pub fn start_place(start: &Start, workers: &[WorkerAddress]) -> KitStartPlace {
+    let listed = |name: &str| workers.iter().find(|worker| worker.name == name);
     let (host, sandbox) = match start.place.as_deref() {
         None => (start.run.as_ref().map(|run| run.name.clone()), None),
         Some(place) => match place.split_once('/') {
             Some((worker, sandbox)) => (Some(worker.to_owned()), Some(sandbox.to_owned())),
-            None if start.run.is_some() || workers.iter().any(|name| name == place) => {
+            None if start.run.is_some() || listed(place).is_some() => {
                 (Some(place.to_owned()), None)
             }
             None => (None, Some(place.to_owned())),
         },
     };
-    KitStartPlace { host, sandbox }
+    let run = start
+        .run
+        .as_ref()
+        .or_else(|| listed(host.as_deref()?)?.run.as_ref())
+        .cloned();
+    KitStartPlace { host, sandbox, run }
 }
 
 /// The start as both apps show it from `from_ms` on, each view until the next.

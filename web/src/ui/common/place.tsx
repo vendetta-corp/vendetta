@@ -30,9 +30,9 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
   const workers = useApp((s) => s.workerList);
   // Until its agent runs, its start says where it will.
   const start = topic?.start;
-  const to = useMemo(() => (start ? startPlace(start, workers.map((w) => w.name)) : undefined), [start, workers]);
+  const to = useMemo(() => (start ? startPlace(start, workers) : undefined), [start, workers]);
   const host = useApp((s) => sharer ?? to?.host ?? s.workerNameOf(topic?.worker));
-  const run = useApp((s) => (sharer ? undefined : to?.host ? start?.run : s.runOf(topic?.worker?.id)));
+  const run = useApp((s) => (sharer ? undefined : to?.host ? to.run : s.runOf(topic?.worker?.id)));
   const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : undefined));
   const manager = useApp((s) => (topic ? s.managerNameOf(topic.id) : undefined));
   return useMemo(() => {
