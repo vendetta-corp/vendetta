@@ -455,7 +455,7 @@ final class SessionTests: XCTestCase {
 
 /// A coordinator, a worker switched off for good, listed first, and one that runs: each connection
 /// opens or hangs as its host does at the time.
-final class FleetFactory: SocketFactory, @unchecked Sendable {
+final class SilentFleetFactory: SocketFactory, @unchecked Sendable {
     let lock = NSLock()
     /// Hosts whose connections never open, as a switched-off machine's.
     private var silent: Set<String> = ["off"]
@@ -486,7 +486,7 @@ final class FleetFactory: SocketFactory, @unchecked Sendable {
 
 final class ComingBackTests: XCTestCase {
     /// Online on the coordinator, which then refuses until a worker is tried.
-    func leftForAWorker(_ factory: FleetFactory, silent: Set<String>, worker: String, retryMs: Int64 = 30_000) async -> (Session, KitEndpoints) {
+    func leftForAWorker(_ factory: SilentFleetFactory, silent: Set<String>, worker: String, retryMs: Int64 = 30_000) async -> (Session, KitEndpoints) {
         let endpoints = KitEndpoints(coordinator: "wss://hub/v1", fallbackMs: 300, retryMs: retryMs)
         let session = Session(
             factory: factory, url: URL(string: "wss://hub/v1")!, credentials: .token("t"), pingInterval: 60,
@@ -504,7 +504,7 @@ final class ComingBackTests: XCTestCase {
     /// Back while the switched-off worker, listed first, is being tried: the coordinator is tried at once,
     /// not that worker again until it times out.
     func testBackTheCoordinatorIsTriedNotTheWorkerThatIsOff() async {
-        let factory = FleetFactory()
+        let factory = SilentFleetFactory()
         let (session, endpoints) = await leftForAWorker(factory, silent: ["off"], worker: "off")
         factory.set(silent: ["off"])
         let before = factory.hosts.count
@@ -519,7 +519,7 @@ final class ComingBackTests: XCTestCase {
     /// Back while a worker serves, with a connection to the coordinator begun before the app left: that one is as
     /// dead as the link, and a new one is made at once.
     func testBackADeadTryAtTheCoordinatorIsReplaced() async throws {
-        let factory = FleetFactory()
+        let factory = SilentFleetFactory()
         let (session, endpoints) = await leftForAWorker(factory, silent: [], worker: "off", retryMs: 1_000)
         let served = await eventually { await session.state == .online && endpoints.direct()?.name == "off" }
         XCTAssertTrue(served)
@@ -539,7 +539,7 @@ final class ComingBackTests: XCTestCase {
     /// A try at the coordinator that hangs is no time away: the worker that ends meanwhile makes way for the next,
     /// and no second try begins beside the first.
     func testAHangingTryIsNoTimeAway() async throws {
-        let factory = FleetFactory()
+        let factory = SilentFleetFactory()
         let (session, endpoints) = await leftForAWorker(factory, silent: [], worker: "off", retryMs: 1_000)
         let served = await eventually { await session.state == .online && endpoints.direct()?.name == "off" }
         XCTAssertTrue(served)
@@ -561,7 +561,7 @@ final class ComingBackTests: XCTestCase {
     func testBackALinkInUseOrJustMadeStaysWhileItAnswers() async throws {
         let ping = #"{"type":"ping"}"#
         for (inUse, fresh, answers) in [(true, 0.0, true), (false, 5.0, true), (true, 0.0, false), (false, 0.0, true)] {
-            let factory = FleetFactory()
+            let factory = SilentFleetFactory()
             let session = Session(
                 factory: factory, url: URL(string: "wss://hub/v1")!, credentials: .token("t"), pingInterval: 60,
                 resume: { ("hub", 0) }, onFrame: { _, _ in }, onState: { _ in })
