@@ -825,7 +825,7 @@ fn a_launch_waiting_for_its_clone_lets_the_dialog_close() {
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
         text.contains("Cloning the project on mac…")
-            && text.contains("Esc closes this; the launch goes on."),
+            && text.contains("Esc closes this; keep the chooser open until the agent starts."),
         "{text}"
     );
     assert!(!dialog.busy() && !press(&mut dialog, KeyCode::Char('x')));
@@ -1966,7 +1966,7 @@ fn a_runs_steps_show_and_a_failed_one_is_tried_again_by_its_name() {
     };
     assert!(
         steps.contains("Waiting for github-repo… Step 2 of 3")
-            && steps.contains("Esc closes this; the launch goes on."),
+            && steps.contains("Esc closes this; keep the chooser open until the agent starts."),
         "{steps}"
     );
     assert!(ended(&mut dialog).is_err());

@@ -189,7 +189,10 @@ impl Dialog {
             let view = start_view(&start, vendetta_protocol::now_ms_i64());
             let far = view.detail.map(|far| format!(" {far}")).unwrap_or_default();
             Some((
-                format!("{}{far}\nEsc closes this; the launch goes on.", view.title),
+                format!(
+                    "{}{far}\nEsc closes this; keep the chooser open until the agent starts.",
+                    view.title
+                ),
                 dialog::Tone::Info,
             ))
         } else if self.receiver.is_some() {
