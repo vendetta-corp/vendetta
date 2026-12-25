@@ -57,6 +57,7 @@ The current version.
 - The worker on a VM host that Vendetta made could ask other workers for more than its own work needs, through the coordinator. It is now [limited to that](/running/hosts/#what-its-agents-can-do).
 - A message sent while a dialog or menu is open in the agent's terminal waits, and the chat says why.
 - Codex terminals that share one background server are each an agent of their own.
+- An omp agent that leaves a server running in the background reads finished once its turn ends, and you hear of it.
 - One conversation has one chat, and a link to it opens from any host or sandbox.
 - A link made before an agent has its session still opens its conversation later.
 - A turn that failed says so, and why. After a stop or a restart, the chat says what became of waiting messages.
