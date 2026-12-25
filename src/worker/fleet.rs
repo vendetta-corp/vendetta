@@ -1376,6 +1376,7 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
         id: worker.id,
         name: plain(&worker.name),
         why: plain(&worker.why),
+        asked: worker.linked,
     });
     let silent: Vec<SilentWorker> = silent.collect();
     if !silent.is_empty() {

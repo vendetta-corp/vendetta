@@ -399,6 +399,7 @@ mod tests {
             id: "w2".into(),
             name: "mini".into(),
             why: "Not linked to the coordinator now".into(),
+            asked: false,
         };
         assert_eq!(
             silent_text(&silent),

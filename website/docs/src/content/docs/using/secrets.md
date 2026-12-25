@@ -156,7 +156,8 @@ wait, and nothing is decided; `vendetta secret requests` and the chooser's list 
 
 In a terminal opened over ssh from another machine, these commands and the chooser show and decide
 only the cards of agents on the worker you are logged in to, and say so. Answer the others in an
-app, or in a terminal on the machine whose agent asks.
+app, or in a terminal on the machine whose agent asks. This prevents accidents; it is not a security
+boundary.
 
 Telegram and Discord show cards unless their table says `secret_approvals = false`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.

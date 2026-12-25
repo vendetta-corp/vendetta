@@ -279,6 +279,8 @@ fn a_decision_crosses_sealed_and_a_worker_out_of_reach_is_never_read_as_done() {
         || format!("the other worker is unanswered: {:?}", cards(&a)),
         || (cards(&a) == (Vec::new(), vec!["other".into()])).then_some(()),
     );
+    let listed = a.owner("secret_requests", json!({}));
+    assert!(listed["unanswered"][0]["asked"].is_null(), "{listed}");
     let refused = |args: Value| format!("{:#}", a.try_owner("secret_decide", args).unwrap_err());
     let error = refused(allow.clone());
     assert!(
@@ -394,6 +396,53 @@ fn a_decision_is_unknown_when_this_workers_own_link_ends_with_it_on_its_way() {
     assert!(said.starts_with("worker_uncertain: "), "{said}");
 }
 
+/// Everything a decision waits on ends by its one deadline: out of time before it
+/// is sent, nothing was; on a worker that never answers, its outcome is unknown.
+#[test]
+fn a_decision_ends_by_one_deadline_and_says_whether_it_was_sent() {
+    timers(&[("SECRET_DECIDE", "0")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let decided: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let gone = Arc::new(AtomicBool::new(false));
+    let (heard, ended) = (decided.clone(), gone.clone());
+    let open = json!([request(&id(8), "read"), request(&id(9), "ask")]);
+    let _link = other.link(
+        &coordinator,
+        asking(open, move |decision| {
+            heard.lock().unwrap().push(decision);
+            while !ended.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(json!({}))
+        }),
+    );
+    let ids = shown(&a, 2);
+    let allow = json!({"request": ids[0], "allow": true});
+    let typed = json!({"request": ids[1], "allow": true, "value": CODE});
+    let refused = |args: &Value| {
+        let refused = a.try_owner("secret_decide", args.clone()).unwrap_err();
+        format!("{refused:#}")
+    };
+    for args in [&allow, &typed] {
+        let said = refused(args);
+        assert!(said.starts_with("worker_unreachable: "), "{said}");
+    }
+
+    a.0.instance
+        .set_var("VENDETTA_TEST_SECRET_DECIDE_MS", "1500");
+    let since = Instant::now();
+    let said = refused(&allow);
+    assert!(said.starts_with("worker_uncertain: "), "{said}");
+    assert!(since.elapsed() < Duration::from_secs(30));
+    gone.store(true, Ordering::Release);
+    let decided = decided.lock().unwrap();
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(decided[0]["request"], id(8));
+}
+
 /// A worker that is linked and does not answer is left out soon, and named; the
 /// others' cards show meanwhile, and one of this worker's own waits for nobody.
 #[test]
@@ -428,6 +477,7 @@ fn a_slow_workers_cards_are_left_out_soon_and_this_workers_own_wait_for_none() {
     assert_eq!(listed["requests"][0]["id"], theirs, "{listed}");
     assert_eq!(listed["unanswered"][0]["name"], "slow", "{listed}");
     assert_eq!(listed["unanswered"][0]["id"], slow.id, "{listed}");
+    assert_eq!(listed["unanswered"][0]["asked"], true, "{listed}");
 
     // One of its own, by its id: no other worker is asked.
     let agent = a.0.start_agent(&a.0.dir, "asks");
