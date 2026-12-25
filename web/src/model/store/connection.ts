@@ -161,6 +161,11 @@ export class ConnectionSlice {
     this.kept = [];
     await keptVoice.save([]);
     this.state = chat.emptyState();
+    // Nothing on its way to this server goes to the next one paired. Their
+    // messages went with the state, so none is saved again as failed.
+    this.unanswered.clear();
+    for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
+    for (const [id, pending] of [...this.requests]) if (pending.again) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     this.tasks = undefined;
     this.schedules = undefined;
     this.history = undefined;

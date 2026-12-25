@@ -4123,6 +4123,31 @@ extension AppModelTests {
         XCTAssertEqual(sends(client).count, 1, "never sent to desk")
     }
 
+    /// What was on its way as the owner unpaired never goes to the next server paired.
+    func testNothingOnItsWayGoesToTheNextServerPaired() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "for the first server", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the first server" }?.clientId)
+        let cut = await wait { self.sends(client).count == 1 }
+        XCTAssertTrue(cut)
+        model.unpair()
+        XCTAssertTrue(model.unanswered.isEmpty)
+        XCTAssertTrue(model.unansweredRequests.isEmpty)
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+        let paired = await wait { model.isOnline && model.state.topics["t-running"] != nil }
+        XCTAssertTrue(paired)
+        // One sent now is heard after whatever the link sent as it came up.
+        model.send(text: "for the next one", topic: "t-running")
+        let next = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the next one" }?.clientId)
+        let heard = await wait { self.sends(next).count == 1 }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(sends(client).count, 1)
+    }
+
     /// The size a view draws at, as it would take it with all the room it wants.
     /// (Real iOS builds no accessibility tree for a test's hosting view, so tests
     /// read what drew from sizes, never identifiers.)

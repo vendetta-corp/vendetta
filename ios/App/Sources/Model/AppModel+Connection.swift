@@ -139,6 +139,7 @@ extension AppModel {
     func unpair() {
         session.map { session in Task { await session.stop() } }
         session = nil
+        dropUnanswered()
         keychain.clear()
         persistence.clear()
         blobs.clear()
@@ -813,6 +814,14 @@ extension AppModel {
         unanswered[clientId]?.server = directId
         change(quiet: true) { $0.wentTo(clientId: clientId, server: self.directId) }
         scheduleSave()
+    }
+
+    /// Nothing on its way to the server paired until now goes to the next one.
+    private func dropUnanswered() {
+        for client in Array(uploadTasks.keys) { stopUploading(client) }
+        unanswered = [:]
+        for id in Array(unansweredRequests.keys) { settle(id, .uncertain(Self.droppedReply)) }
+        for id in Array(sendWaiters.keys) { settleSend(id, .uncertain(Self.sendDropped)) }
     }
 
     /// Sends once more, under the same IDs, what the last connection carried

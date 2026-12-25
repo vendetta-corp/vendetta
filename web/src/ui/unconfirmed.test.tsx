@@ -3,7 +3,7 @@
 // Vendetta's copy, when it had one after all, takes the failure away. A lost send's photo
 // and a send pending across a reload: e2e/unconfirmed.spec.ts.
 import { expect, test } from "vitest";
-import { all, mock, online, openApp, screen, waitFor, within } from "../test/app";
+import { MOCK, agentsSent, all, mock, online, openApp, screen, waitFor, within } from "../test/app";
 
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
 const heard = async (): Promise<string[]> => JSON.parse(await mock("/link")).heard;
@@ -73,4 +73,21 @@ test("Send again says a send may run twice once another server serves, from its 
   expect((await heard()).length).toBe(before);
   await user.click(again.getByRole("button", { name: "Send again" }));
   await waitFor(async () => expect((await heard()).length).toBe(before + 1));
+}, 30_000);
+
+test("what was on its way when the owner unpaired never goes to the next server paired", async () => {
+  const { user, store } = await openApp("#/topic/t4", { delays: { "agents.stop": 60_000 } });
+  const stopped = store.stopAgent("t4");
+  await mock("/drop?request=send");
+  await send(user, "For the first server");
+  await waitFor(() => expect(store.link.kind).not.toBe("online"));
+  await store.unpair();
+  expect(await stopped).toMatchObject({ kind: "uncertain" });
+  store.connect(`${MOCK.replace(/^http/, "ws")}/v1`, { kind: "token", token: "mock-token" });
+  await waitFor(() => expect(store.link.kind).toBe("online"), { timeout: 10_000 });
+  // One sent now is heard after whatever the link sent as it came up.
+  store.send("For the next one", "t4");
+  await waitFor(async () => expect(await heard()).toHaveLength(2));
+  expect(new Set(await heard()).size).toBe(2);
+  expect(agentsSent("stop")).toHaveLength(1);
 }, 30_000);
