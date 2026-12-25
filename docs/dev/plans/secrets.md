@@ -219,7 +219,7 @@ history, so they never list them.
 
 - `secret_ask` (agents): a card with the agent's label (80 characters), reason and command
   and a masked field. The owner's `secret_decide {value}` settles it, and the value waits
-  in the request's memory for the one call that takes it (`take_answer`), at most
+  in the request's memory for the one call that takes it (`hand_answer`, `handed`), at most
   `ANSWER_KEPT_MS`; Deny, expiry, or that time drops it. It is never in a frame's
   echo, the audit (a Reveal with access `ask` and the label), state, logs, or chat
   history. `secret_fill {ask}` asks the same way for a page, the card naming its origin.
@@ -263,6 +263,13 @@ key, and the owner approves on the host. Values come back over the link into the
 where the CLI runs the command with them; `--file` writes under the container's runtime
 directory, swept by its worker. The sandbox never reaches the provider or vault; it
 holds only what was granted, for as long as the command runs.
+
+An answer may find the link down (`handing.rs`). A typed value then stays on its card, no longer
+than it would, and an item is not read, or is read again, until a link can take it: nothing holds a
+value for a later try. It is audited `ok`, and a once grant used up, only when the sandbox says the
+call has it. A call that went leaves both for `--request`, and its agent is told. When a link ends
+as the answer crosses it and the sandbox cannot say whether it came, it counts as used, audited
+`secrets_failed`.
 
 `crates/people/src/people/sandboxes/secrets.rs` is both ends: the host names the agent from its own
 listing of the sandbox, never the sandbox's word; `crates/people/src/people/secrets/seam.rs` holds the

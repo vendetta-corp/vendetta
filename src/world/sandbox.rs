@@ -74,6 +74,8 @@ struct Running {
     reporters: Vec<Reporter>,
     /// Paused: the runtime says it is busy, and its reporters are frozen.
     paused: bool,
+    /// Cut off: no reporter starts in it.
+    cut: bool,
 }
 
 impl Made {
@@ -338,6 +340,7 @@ impl Boxes {
                 _server: server,
                 reporters: Vec::new(),
                 paused: false,
+                cut: false,
             });
         }
         Ok(())
@@ -487,6 +490,11 @@ impl Boxes {
     /// The reporter, on a thread of container `name`'s instance: the near
     /// end of its stdio.
     fn reporter(&self, name: &str) -> Result<UnixStream> {
+        let cut = |made: &Made| made.running.as_ref().is_some_and(|running| running.cut);
+        ensure!(
+            !self.state().containers.get(name).is_some_and(cut),
+            "{name} is cut off"
+        );
         let worker = self
             .worker(name)
             .with_context(|| format!("{name} is not running"))?;
@@ -604,6 +612,21 @@ impl Boxes {
                 reporter.end();
             }
         });
+    }
+
+    /// Cuts container `name` off from its host, or lets its host link it again.
+    pub(crate) fn cut(&self, name: &str, cut: bool) {
+        if let Some(running) = self
+            .state()
+            .containers
+            .get_mut(name)
+            .and_then(|made| made.running.as_mut())
+        {
+            running.cut = cut;
+        }
+        if cut {
+            self.end_reporters(name);
+        }
     }
 
     /// How many reporters run in container `name`, and of those how many
