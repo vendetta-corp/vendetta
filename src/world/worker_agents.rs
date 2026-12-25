@@ -27,6 +27,21 @@ impl Worker {
         launcher(&self.instance, &self.dir, owner)
     }
 
+    /// The process of a fixture agent the owner started outside tmux, in `cwd`,
+    /// which names its conversation `session` once the test takes its `starting`
+    /// file away ([`Self::agent_at`]).
+    pub(crate) fn start_unnamed_agent(&self, cwd: &Path, session: &str) -> u32 {
+        let (master, slave) = pty();
+        // Its terminal stays while the test runs.
+        std::mem::forget(master);
+        detached(
+            &self.launcher(false),
+            cwd,
+            &[(AGENT_SESSION, std::ffi::OsStr::new(session))],
+            slave,
+        )
+    }
+
     /// A fixture agent the owner started outside tmux, in `cwd`, with
     /// conversation `session`, once it reported to this worker.
     pub(crate) fn start_agent(&self, cwd: &Path, session: &str) -> Agent {

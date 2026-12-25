@@ -22,12 +22,13 @@ refreshing nor rewriting its stored login, its connects reaching nothing but the
 bundled ones, and its turn connects nowhere api.anthropic.com resolves to; on the host's
 own login omp launches with neither.
 
-codex: Codex (`codex exec`, its user config ignored, its metrics off), its connects
-traced. The worker serves `codex.sock` beside `claude.sock`, its whoami answered; the
-launch carries the bridge's placeholder and base URLs, no token; the turn reaches
-ChatGPT with the coordinator's token and account, never the placeholder, its WebSocket
-declined, nothing off the allow list forwarded, no connect but loopback; the bridge
-refuses a stranger; on the host's own login Codex launches with none of it.
+codex: Codex (`codex exec`, in a home of its own, its user config ignored, its metrics
+off), its connects traced. The worker serves `codex.sock` beside `claude.sock`, its
+whoami answered; the launch carries the bridge's placeholder and base URLs, no token;
+the turn reaches ChatGPT with the coordinator's token and account, never the
+placeholder, its WebSocket declined, nothing off the allow list forwarded, no connect
+but loopback; the bridge refuses a stranger; on the host's own login Codex launches with
+none of it.
 
 omp-codex (#370): the host on its own Claude login, the worker's config naming the
 coordinator's Codex login for omp. `launch_options` offers each login from both sources,
@@ -304,6 +305,9 @@ overrides = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "-c"]
 (temp / ("launch-" + str(pid))).write_text(json.dumps({{"env": {{n: os.environ.get(n) for n in names}},
                                                       "overrides": overrides}}))
 if os.environ.get("CODEX_ACCESS_TOKEN"):
+    # A home of its own: Codex writes its built-in skills into the one it starts in.
+    os.environ["CODEX_HOME"] = str(temp / "codex-home")
+    os.makedirs(os.environ["CODEX_HOME"], exist_ok=True)
     run("out", [fake["codex"], "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                 # Codex's own anonymous metrics, which go to ab.chatgpt.com whatever the login.
                 "-c", 'otel.metrics_exporter="none"',

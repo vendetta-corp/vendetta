@@ -308,6 +308,14 @@ impl Topic {
         self.final_reference = None;
     }
 
+    /// Its chat is of `agent`'s conversation from now on: links made for the
+    /// one it was of never open it.
+    pub(crate) fn hold(&mut self, agent: &super::Agent) {
+        self.conversation_key.clone_from(&agent.conversation_key);
+        self.early_keys.clone_from(&agent.early_keys);
+        self.process_key_spent = agent.process_key_spent;
+    }
+
     /// Its chat goes on as another conversation's, read from the start.
     pub(crate) fn start_over(&mut self) {
         self.forget_delivery();

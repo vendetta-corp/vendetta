@@ -514,6 +514,8 @@ fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
     let text = bot.render("Done.", Format::Markdown).unwrap().remove(0);
     bot.send(&destination(), &text).unwrap();
     bot.set_chats(&[super::super::Chat {
+        early_keys: Vec::new(),
+        process_key_spent: false,
         destination: destination(),
         conversation_key: "conversation-a".into(),
         provider: String::new(),
@@ -574,6 +576,8 @@ fn an_approval_into_a_muted_agents_topic_sounds_unless_its_turn_is_quiet() {
         .unwrap()
         .remove(0);
     bot.set_chats(&[super::super::Chat {
+        early_keys: Vec::new(),
+        process_key_spent: false,
         destination: destination(),
         conversation_key: "conversation-a".into(),
         provider: String::new(),

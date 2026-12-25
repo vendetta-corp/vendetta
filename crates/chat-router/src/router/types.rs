@@ -394,6 +394,14 @@ pub struct Topic {
     /// still this topic's (`topics.rs`, `fleet_form`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worker: Option<String>,
+    /// The process keys its conversation was listed by before it had a
+    /// session, as the worker last gave them: links made then open this chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) process_key_spent: bool,
     #[serde(default)]
     pub(super) closing: bool,
     pub(super) state: Option<AgentState>,

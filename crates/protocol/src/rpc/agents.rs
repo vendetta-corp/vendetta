@@ -775,6 +775,14 @@ pub struct HistoryListing {
     pub named: bool,
     pub conversation_key: String,
     pub process_key: String,
+    /// The process keys its conversation was listed by before it had a
+    /// session, oldest first: links made then name it by one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first, or may name either
+    /// of two: links by it don't open this one.
+    #[serde(default, skip_serializing_if = "off")]
+    pub process_key_spent: bool,
     #[serde(default, skip_serializing_if = "off")]
     pub master: bool,
     pub manager: bool,

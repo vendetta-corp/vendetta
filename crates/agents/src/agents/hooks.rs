@@ -185,6 +185,43 @@ pub(super) fn of_conversation(session_id: &str) -> Vec<HookRecord> {
         .collect()
 }
 
+/// The sessions the process's own status records are of, a native one's
+/// first among them.
+pub(super) fn sessions_of(
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let own = pid.to_string();
+    let named = |path: &std::path::Path| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+            && path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.split('-').next() == Some(own.as_str()))
+    };
+    directories()
+        .iter()
+        .flat_map(|directory| vendetta_base::listing::list(directory, named).unwrap_or_default())
+        .filter_map(|(path, _)| parsed(&path))
+        .filter(|hook| {
+            !hook.shared
+                && hook.provider == provider
+                && hook.pid == pid
+                && hook.process_start == process_start
+                && !hook.session_id.is_empty()
+        })
+        .map(|hook| hook.session_id)
+        .chain(vendetta_harness::native::sessions_of(
+            &vendetta_protocol_rt::records_directory(),
+            provider,
+            pid,
+            process_start,
+        ))
+        .collect()
+}
+
 /// The record at `path`, parsed again only once the file is rewritten: by
 /// its inode, size, and modification time. Most JSON files in the state
 /// directory are not records, and each listing reads every one.

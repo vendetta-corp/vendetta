@@ -133,6 +133,11 @@ pub(crate) fn is_secret(payload: &Value) -> bool {
     payload.get("secret").is_some()
 }
 
+/// Whether it hands over values to save.
+pub(crate) fn is_save(payload: &Value) -> bool {
+    payload["secret"] == SECRET_SAVE
+}
+
 /// On the host: one of a sandbox's agents' secret calls, decided for its
 /// sandbox-wrapped key. Everything but the agent's own key is the sandbox's
 /// word and is not trusted: the core finds the agent's title and project in
