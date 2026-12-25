@@ -3044,13 +3044,106 @@ fn e2e_stop_during_a_post_tells_its_caller_how_much_was_sent() {
     let stop = harness.stop.as_ref().unwrap();
     stop.store(true, Ordering::Release);
     // sleep-ok: past the grace, within which the stop would send the rest
-    thread::sleep(fast_poll_config().send_grace * 2);
+    thread::sleep(fast_poll_config().send_grace * 5);
     harness.bot.snapshot().hang = None;
     let reply = posting.join().unwrap();
     harness.stop_loop();
     let error = reply["error"].as_str().unwrap();
     assert!(error.contains("only 1 of its 2 messages"), "{error}");
     assert_eq!(harness.bot.snapshot().sent_messages.len(), 1);
+}
+
+#[test]
+fn e2e_post_whose_next_message_is_uncertain_says_so() {
+    let harness = two_groups(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+    );
+    let worker = harness.worker.clone();
+    let args = json!({"chat": CHATS[0], "text": "a long post ".repeat(500)});
+    let caller = Caller {
+        kind: CallerKind::Worker,
+        plugin: None,
+        on_behalf: None,
+    };
+    let posting = thread::spawn(move || worker.call_post_service(args, caller));
+    harness.bot.wait_until("its start hung", |b| b.hung == 1);
+    {
+        let mut bot = harness.bot.snapshot();
+        let error = json!({"ok": false, "error_code": 502, "description": "Bad Gateway"});
+        bot.send_scripted_errors.push_back((502, error));
+        bot.hang = None;
+    }
+    let reply = posting.join().unwrap();
+    let error = reply["error"].as_str().unwrap();
+    assert!(
+        error.contains("1 of its 2 messages were sent, and the next may have been"),
+        "{error}"
+    );
+}
+
+/// Telegram answers, slowly: an answer's first part takes longer than the grace, and is posted
+/// just after the stop.
+#[test]
+fn e2e_stop_during_a_slow_send_that_succeeds_still_posts_the_rest() {
+    let grace = Duration::from_millis(800);
+    let mut config = fast_poll_config();
+    config.send_grace = grace;
+    let mut harness = two_groups_within(MockBotState::default(), config, TEST_TIMEOUT);
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    let answer = "a long answer ".repeat(1200);
+    harness.worker.append_reply("conv-1", "m1", &answer, true);
+    harness
+        .bot
+        .wait_until("its first part under way", |b| b.hung == 1);
+    // sleep-ok: the part outlasts the grace before the stop comes
+    thread::sleep(grace + Duration::from_millis(100));
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    let bot = harness.bot.snapshot();
+    let sent = bot.sent_messages.iter();
+    let sent: usize = sent
+        .map(|m| m["text"].as_str().unwrap().matches("answer").count())
+        .sum();
+    assert_eq!(sent, 1200);
+    let worker = harness.worker.shared.0.lock();
+    assert!(worker.alerts.is_empty(), "{:?}", worker.alerts);
+}
+
+#[test]
+fn e2e_stop_tells_the_owner_that_what_it_left_unsent_was_not_posted() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    let answer = "a long answer ".repeat(1200);
+    harness.worker.append_reply("conv-1", "m1", &answer, true);
+    harness
+        .bot
+        .wait_until("its first part under way", |b| b.hung == 1);
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    // sleep-ok: past the grace, within which the stop would send the rest
+    thread::sleep(fast_poll_config().send_grace * 5);
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    assert_eq!(harness.bot.snapshot().sent_messages.len(), 1);
+    let worker = harness.worker.shared.0.lock();
+    let told: Vec<_> = worker.alerts.iter().map(|a| a["text"].clone()).collect();
+    assert_eq!(
+        told,
+        [format!(
+            "Telegram group {}: an answer to a member's message was not posted, or only in part.",
+            CHATS[0]
+        )]
+    );
 }
 
 #[test]
@@ -3693,10 +3786,10 @@ fn owners_reply_comes(meanwhile: Meanwhile) {
     assert_eq!(told_unposted(&worker), usize::from(is_gone));
 }
 
-/// Whether an alert says that an answer may not have been posted.
+/// Whether an alert says that an answer was not posted, or may not have been.
 fn is_unposted(alert: &Value) -> bool {
     let text = alert["text"].as_str();
-    text.is_some_and(|text| text.contains("may not have been posted"))
+    text.is_some_and(|text| text.contains("an answer to a member's message"))
 }
 
 /// How often the owner was told so.

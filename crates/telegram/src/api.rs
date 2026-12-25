@@ -7,8 +7,9 @@ use std::{
     hash::BuildHasher,
     io::Read,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -136,18 +137,59 @@ pub struct BotIdentity {
     pub has_topics_enabled: bool,
 }
 
+/// How often a request under way looks for a stop.
+const WATCH_INTERVAL: Duration = Duration::from_millis(100);
+
 /// A client's wind-down, once its plugin is asked to stop.
 struct WindDown {
     asked: Arc<dyn Fn() -> bool + Send + Sync>,
     grace: Duration,
-    /// When the stop was met: as the request it found under way began, or as it was noticed.
+    /// What the grace counts from: the stop as first noticed, or the start of a send it found
+    /// under way that then failed.
     since: Mutex<Option<Instant>>,
 }
 
 impl WindDown {
-    fn since(&self, met: Instant) -> Instant {
-        let mut since = self.since.lock().unwrap_or_else(PoisonError::into_inner);
-        *since.get_or_insert(met)
+    /// Whether to stop, noting when that was first seen.
+    fn noticed(&self) -> bool {
+        let asked = (self.asked)();
+        if asked {
+            self.since().get_or_insert_with(Instant::now);
+        }
+        asked
+    }
+
+    /// Runs a request, noticing a stop that comes meanwhile.
+    fn watch<T>(&self, request: impl FnOnce() -> T) -> T {
+        let (done, ended) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while !self.noticed()
+                    && ended.recv_timeout(WATCH_INTERVAL) == Err(RecvTimeoutError::Timeout)
+                {
+                }
+            });
+            // Dropped at its end, which ends the watch.
+            let _done = done;
+            request()
+        })
+    }
+
+    /// A send begun at `began` failed.
+    fn failed(&self, began: Instant) {
+        if self.noticed() {
+            let mut since = self.since();
+            *since = since.map(|since| since.min(began));
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.since()
+            .is_some_and(|since| since.elapsed() >= self.grace)
+    }
+
+    fn since(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.since.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -232,23 +274,22 @@ impl BotClient {
         self.wind_down = Some(WindDown {
             asked,
             grace,
-            since: Mutex::new(None),
+            since: Mutex::default(),
         });
         self
     }
 
     /// Whether the plugin stops, so what sends nothing is no longer waited for.
     fn stopping(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-            || self.wind_down.as_ref().is_some_and(|down| (down.asked)())
+        self.stop.load(Ordering::Relaxed) || self.wind_down.as_ref().is_some_and(WindDown::noticed)
     }
 
     /// Refuses a request, not made yet, that a stop leaves no time for.
     fn may_begin(&self, sends_nothing: bool) -> Result<()> {
         check_stop(&self.stop)?;
         if let Some(down) = &self.wind_down
-            && (down.asked)()
-            && (sends_nothing || down.since(Instant::now()).elapsed() >= down.grace)
+            && down.noticed()
+            && (sends_nothing || down.over())
         {
             return Err(stopped());
         }
@@ -362,14 +403,14 @@ impl BotClient {
                 .config()
                 .timeout_global(Some(remaining))
                 .build();
-            let answer = match &body {
+            let send = || match &body {
                 RequestBody::Json(payload) if sends_nothing => {
                     let payload = (*payload).clone();
                     vendetta_http::cut(
                         || self.stopping(),
                         move || read_answer(method, request.send_json(&payload)),
                     )
-                    .ok_or_else(stopped)?
+                    .unwrap_or_else(|| Err(stopped()))
                 }
                 RequestBody::Json(payload) => read_answer(method, request.send_json(payload)),
                 RequestBody::Multipart {
@@ -399,9 +440,16 @@ impl BotClient {
                     read_answer(method, response)
                 }
             };
-            if let Some(down) = self.wind_down.as_ref().filter(|down| (down.asked)()) {
-                down.since(began);
-            }
+            let answer = match &self.wind_down {
+                Some(down) if !sends_nothing => {
+                    let answer = down.watch(send);
+                    if answer.is_err() {
+                        down.failed(began);
+                    }
+                    answer
+                }
+                _ => send(),
+            };
             let (status, mut envelope) = answer?;
             if (status == 429 || status == 200)
                 && envelope["ok"] == false

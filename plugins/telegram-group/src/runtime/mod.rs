@@ -140,7 +140,8 @@ pub(crate) struct PollConfig {
     pub resume_poll: Duration,
     pub retry_min: Duration,
     pub retry_max: Duration,
-    /// How long a stop goes on beginning sends, from the start of the one it met.
+    /// How long a stop goes on beginning sends: from the stop, or from the start of the
+    /// one it met when that fails.
     pub send_grace: Duration,
 }
 
@@ -967,7 +968,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
         eprintln!("vendetta-telegram-group: could not say what was not sent: {err:#}");
     }
     for send in std::mem::take(&mut outbound_queue) {
-        notes.unposted(None, send.chat_id);
+        notes.not_posted(send.chat_id);
     }
     if !active_turns.is_empty() && lease_moved(&feed) {
         // Nobody reads these answers any more: the next holder knows nothing of the turns.
