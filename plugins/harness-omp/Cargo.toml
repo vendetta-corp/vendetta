@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-harness-omp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "omp (oh-my-pi) as a Vendetta harness: launched and resumed, its transcripts read, answered through its extension"
 license = "AGPL-3.0-only"

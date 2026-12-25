@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-provision-fake"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Sandboxes as local process trees in a scratch folder, for tests"
 license = "AGPL-3.0-only"

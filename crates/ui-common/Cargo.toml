@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-ui-common"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Presentation code the Vendetta worker, chooser, and plugins share: glyphs, ranking, team tags, tasks, and Hyprland helpers"
 license = "AGPL-3.0-only"
