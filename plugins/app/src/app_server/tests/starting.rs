@@ -1347,6 +1347,36 @@ fn a_place_the_check_refuses_opens_no_chat() {
 }
 
 #[test]
+fn a_refused_run_or_clone_says_why_without_its_code() {
+    for (place, why) in [
+        ("svc", "No workflow on main"),
+        ("shop", "git.example.dev did not answer"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let socket_path = directory.path().join("control.sock");
+        fake_control(socket_path.clone(), move |method, params| match method {
+            "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+            "create_agent" => Some(Err(format!("project_unreachable: {why}"))),
+            _ => None,
+        });
+        let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+        seed_harnesses(&fixture);
+        let (mut socket, _, _) = pair(&fixture);
+        write(
+            &mut socket,
+            json!({"type":"agents","request":"c","action":"create","args":{"project_id":"git:x",
+                "place":place,"provider":"omp","prompt":"Hello"}}),
+        );
+        let topic = next_of(&mut socket, "agents_result")["value"]["topic"].take();
+        let topic = topic.as_str().unwrap();
+        wait_until("the failed start", || {
+            start(&fixture, topic).is_some_and(|start| start["retry"] == true)
+        });
+        assert_eq!(start(&fixture, topic).unwrap()["reason"], why);
+    }
+}
+
+#[test]
 fn a_retry_starts_its_agent_on_the_run_already_made() {
     // SAFETY: first in this test's own process, before it starts a thread.
     unsafe { std::env::set_var("VENDETTA_TEST_PLACE_POLL_MS", "5") };

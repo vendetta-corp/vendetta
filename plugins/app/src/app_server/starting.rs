@@ -618,8 +618,10 @@ fn launch(
                 ));
             }
             let text = error.to_string();
-            let sentence = wire::Refusal::parse(&text)
-                .map_or(text.clone(), |(_, sentence)| sentence.to_owned());
+            let sentence = wire::Refusal::parse(&text).map_or_else(
+                || vendetta_kit::agent_toasts::refusal_words(&text),
+                |(_, sentence)| sentence.to_owned(),
+            );
             return Err(failed(sentence));
         }
     };
