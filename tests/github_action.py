@@ -7,7 +7,7 @@ the fleet's agents hold no runner; it leaves once. No agent gets the job's own f
 
 Run: python3 tests/github_action.py
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -245,24 +245,27 @@ def ends_when_it_cannot_join(job):
     assert "vendetta notify start" not in job.log()
 
 
+CHECKS = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
+          one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
+          one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
+          ends_when_no_agent_comes, ends_when_it_cannot_join]
+
+
+def run(at):
+    with tempfile.TemporaryDirectory(prefix="vt-ga-") as folder:
+        job = Job(folder)
+        try:
+            CHECKS[at](job)
+        finally:
+            job.close()
+    print(f"PASS {CHECKS[at].__name__}", flush=True)
+
+
 def main():
-    checks = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
-              one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
-              one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
-              ends_when_no_agent_comes, ends_when_it_cannot_join]
-
-    def run(check):
-        with tempfile.TemporaryDirectory(prefix="vt-ga-") as folder:
-            job = Job(folder)
-            try:
-                check(job)
-            finally:
-                job.close()
-        print(f"PASS {check.__name__}", flush=True)
-
-    with ThreadPoolExecutor(len(checks)) as pool:
-        for result in [pool.submit(run, check) for check in checks]:
-            result.result()
+    # A process each: a program one thread is writing cannot be run (ETXTBSY)
+    # while a child another thread just forked still has it open.
+    with ProcessPoolExecutor(len(CHECKS)) as pool:
+        list(pool.map(run, range(len(CHECKS))))
 
 
 if __name__ == "__main__":
