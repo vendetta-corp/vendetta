@@ -269,8 +269,8 @@ pub struct Harness {
     pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
-    /// Why another worker deletes nothing (`delete_agent`).
-    pub refuse_delete_agent: Option<&'static str>,
+    /// Another worker's answer to `delete_agent`; it deletes when none.
+    pub delete_agent_reply: Option<std::result::Result<Value, &'static str>>,
     /// `delete_history` fails, once its caller's state file shows the intent handed over.
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.

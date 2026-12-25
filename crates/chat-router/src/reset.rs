@@ -887,7 +887,8 @@ impl Router {
         let Some(id) = id else {
             return Ok(Conversation::Unrecorded);
         };
-        let (method, args) = if vendetta_protocol::worker_identity(&key).is_some() {
+        let elsewhere = vendetta_protocol::worker_identity(&key).is_some();
+        let (method, args) = if elsewhere {
             ("delete_agent", json!({"agent": key, "exited": true}))
         } else {
             let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
@@ -915,17 +916,30 @@ impl Router {
             self.save()?;
         }
         match self.call(method, args) {
-            Ok(reply) if reply["rejected"] != true => Ok(Conversation::Deleted),
-            Ok(reply) => Ok(if self.resumed_meanwhile(&key, &process_key)? {
-                Conversation::Runs
-            } else {
-                Conversation::Refused(reply["reason"].as_str().unwrap_or("Refused").to_owned())
-            }),
+            Ok(reply) if !elsewhere || reply["deleted"] == true => Ok(Conversation::Deleted),
+            Ok(reply) if reply["rejected"] == true => {
+                Ok(if self.resumed_meanwhile(&key, &process_key)? {
+                    Conversation::Runs
+                } else {
+                    let why = reply["reason"].as_str().unwrap_or("Refused");
+                    Conversation::Refused(why.trim_end_matches('.').to_owned())
+                })
+            }
+            Ok(_) => Err(anyhow::anyhow!(UNCERTAIN)),
             Err(_) if matches!(self.resumed_meanwhile(&key, &process_key), Ok(true)) => {
                 Ok(Conversation::Runs)
             }
-            Err(error) => Err(error
-                .context("Conversation deletion outcome is uncertain; it will not be replayed")),
+            // Its worker has no record of it, as when this one's has no plan.
+            Err(error) if elsewhere && super::delivery_diagnostics::unknown_agent(&error) => {
+                Ok(Conversation::Unrecorded)
+            }
+            Err(error) => match sandboxes::refused(&error) {
+                Some(why) => {
+                    let why = why.to_string();
+                    Ok(Conversation::Refused(why.trim_end_matches('.').to_owned()))
+                }
+                None => Err(error.context(UNCERTAIN)),
+            },
         }
     }
 
@@ -969,6 +983,8 @@ impl Router {
         self.save()
     }
 }
+
+const UNCERTAIN: &str = "Conversation deletion outcome is uncertain; it will not be replayed";
 
 /// What became of the conversation of a topic to delete.
 enum Conversation {

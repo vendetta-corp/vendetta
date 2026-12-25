@@ -634,10 +634,38 @@ fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_h
 }
 
 /// Another worker's conversation is deleted by that worker, which then has its
-/// chats deleted; one it refuses to delete keeps its chat, told why.
+/// chats deleted. The chat goes alone only where that worker has no record of
+/// it, stays, told why, where nothing was deleted, and is never deleted, nor the
+/// request repeated, while nobody knows.
 #[test]
 fn delete_deletes_another_workers_conversation_on_its_worker() {
-    for refused in [None, Some("It is kept; stop keeping it first")] {
+    let nothing = |why| Some(format!("{why}. Nothing was deleted."));
+    // The reply, what the chat is told, and whether the router deletes the chat.
+    let cases = [
+        (None, None, false),
+        (
+            Some(Ok(
+                json!({"deleted": false, "rejected": true, "reason": "It has an owner."}),
+            )),
+            nothing("It has an owner"),
+            false,
+        ),
+        (
+            Some(Err(
+                "worker_unreachable: b is not linked to the coordinator now",
+            )),
+            nothing("b is not linked to the coordinator now"),
+            false,
+        ),
+        (Some(Err("unknown_agent: Unknown agent")), None, true),
+        (Some(Ok(json!({"deleted": false}))), None, false),
+        (Some(Ok(json!({}))), None, false),
+        (Some(Err("worker_uncertain: b's link ended")), None, false),
+    ];
+    for (reply, told, chat_goes) in cases {
+        let what = format!("{reply:?}");
+        let deletes_there = reply.is_none();
+        let uncertain = told.is_none() && !chat_goes && !deletes_there;
         let (_directory, harness, mut router) = fixture("running");
         let wrapped = |key: &str| vendetta_protocol::worker_key("00112233aabbccdd", key).unwrap();
         let key = wrapped("vendetta:conversation:v1/3:omp/3:abc");
@@ -645,12 +673,20 @@ fn delete_deletes_another_workers_conversation_on_its_worker() {
         harness.lock().agents[0]["conversation_key"] = json!(key);
         harness.lock().agents[0]["process_key"] = json!(process);
         router.tick().unwrap();
-        harness.lock().refuse_delete_agent = refused;
+        harness.lock().delete_agent_reply = reply;
         harness.lock().history = vec![json!({"id": "history-1", "conversation_key": key,
             "process_key": process, "provider": "omp", "exited": true})];
         update(&mut router, &harness, 1, "/delete", false);
         router.tick().unwrap();
-        router.handle(&delete_click(&router, true)).unwrap();
+        let clicked = router.handle(&delete_click(&router, true));
+        assert_eq!(clicked.is_err(), uncertain, "{what}: {clicked:?}");
+        if let Err(error) = clicked {
+            assert!(
+                error.to_string().contains("outcome is uncertain"),
+                "{what}: {error:#}"
+            );
+        }
+        let _ = router.tick();
         let deletes: Vec<_> = harness
             .lock()
             .calls
@@ -659,14 +695,27 @@ fn delete_deletes_another_workers_conversation_on_its_worker() {
             .map(|(name, args)| (name.clone(), args["agent"].clone()))
             .filter(|(name, _)| name != "deletions_list")
             .collect();
-        assert_eq!(deletes, [("delete_agent".to_owned(), json!(key))]);
-        assert!(harness.lock().deleted_topics.is_empty());
-        assert_eq!(harness.lock().history.is_empty(), refused.is_none());
-        let told = sent_texts(&harness)
-            .iter()
-            .any(|text| text.contains("It is kept; stop keeping it first. Nothing was deleted."));
-        assert_eq!(told, refused.is_some());
-        assert!(router.state.topics[0].pending.is_none());
+        assert_eq!(deletes, [("delete_agent".to_owned(), json!(key))], "{what}");
+        assert_eq!(
+            harness.lock().deleted_topics.len(),
+            usize::from(chat_goes),
+            "{what}"
+        );
+        assert_eq!(harness.lock().history.is_empty(), deletes_there, "{what}");
+        let said = sent_texts(&harness);
+        match &told {
+            Some(told) => assert!(
+                said.iter().any(|text| text.contains(told)),
+                "{what}: {said:?}"
+            ),
+            None => assert!(
+                !said.iter().any(|text| text.contains("Nothing was deleted")),
+                "{what}: {said:?}"
+            ),
+        }
+        if !uncertain {
+            assert!(router.state.topics[0].pending.is_none(), "{what}");
+        }
     }
 }
 

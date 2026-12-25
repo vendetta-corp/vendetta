@@ -402,9 +402,8 @@ pub fn open_with(
             // Another worker's conversation, deleted there.
             "delete_agent" => {
                 assert_eq!(args["exited"], true, "one that runs again is left running");
-                if let Some(why) = harness.refuse_delete_agent {
-                    return Ok(json!({"agent": args["agent"], "deleted": false,
-                        "rejected": true, "reason": why}));
+                if let Some(reply) = harness.delete_agent_reply.clone() {
+                    return reply.map_err(anyhow::Error::msg);
                 }
                 harness.lifecycle.push("conversation deleted");
                 harness
