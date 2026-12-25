@@ -147,25 +147,26 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
         "{error:#}"
     );
 
-    // Its worker dropped off: the coordinator says so, by its name.
+    // Its worker dropped off: the coordinator says so, by its name. A call
+    // caught as the link goes is told how that link ended.
     drop(linked);
-    let error = wait(
+    wait(
         || "the coordinator drops the other worker".into(),
         || {
-            a.try_owner(
-                "set_agent_choice",
-                json!({"conversation_key": wrapped, "model": "opus"}),
-            )
-            .err()
-            .map(|error| format!("{error:#}"))
-            .filter(|error| error.contains("worker_unreachable: "))
+            let choice = json!({"conversation_key": wrapped, "model": "opus"});
+            let error = a.try_owner("set_agent_choice", choice).err()?;
+            let error = format!("{error:#}");
+            assert!(!error.contains(&other.id), "{error}");
+            assert!(
+                error.starts_with("worker_unreachable: ")
+                    || error.starts_with("worker_uncertain: "),
+                "{error}"
+            );
+            error
+                .contains("worker_unreachable: other is not linked to the coordinator now")
+                .then_some(())
         },
     );
-    assert!(
-        error.contains("worker_unreachable: other is not linked to the coordinator now"),
-        "{error}"
-    );
-    assert!(!error.contains(&other.id), "{error}");
 
     // This worker's own link down: that is the reason, whatever the call.
     coordinator.cut();
