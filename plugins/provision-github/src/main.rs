@@ -13,7 +13,7 @@ mod tests;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use gh::Gh;
-use kept::{JOB_LONGEST, Kept, Run};
+use kept::{JOB_LONGEST, Kept, Run, Runs};
 use repository::Repository;
 use serde_json::{Value, json};
 use std::{
@@ -149,7 +149,7 @@ impl GitHub {
         }
         let asked: Vec<_> = since.into_iter().collect();
         let answers = gh::at_once(&asked, |(repository, since)| {
-            self.ended(repository, *since, until)
+            self.ended(repository, *since, &runs, until)
         });
         let mut ended = BTreeSet::new();
         for answer in answers {
@@ -167,8 +167,15 @@ impl GitHub {
     }
 
     /// The IDs of `repository`'s runs that ended, of those started after
-    /// `since`; none of one GitHub does not show this login any more.
-    fn ended(&self, repository: &Repository, since: i64, until: Instant) -> Result<Vec<u64>> {
+    /// `since`. Of one GitHub does not show this login any more, those of
+    /// `runs` that [`Self::is_over`] says are, once no job of them can go on.
+    fn ended(
+        &self,
+        repository: &Repository,
+        since: i64,
+        runs: &Runs,
+        until: Instant,
+    ) -> Result<Vec<u64>> {
         // This machine's clock may be ahead of GitHub's.
         let since = chrono::DateTime::from_timestamp(since - 3600, 0)
             .context("A run's time")?
@@ -179,7 +186,14 @@ impl GitHub {
         );
         let answer = self.gh.get(&path, until)?;
         if answer.status == 404 {
-            return Ok(Vec::new());
+            let now = chrono::Utc::now().timestamp();
+            let mut ended = Vec::new();
+            for run in runs.values().filter(|run| run.repository == *repository) {
+                if now - run.created > JOB_LONGEST && self.is_over(run, &run.api(), until)? {
+                    ended.push(run.id);
+                }
+            }
+            return Ok(ended);
         }
         let listed = answer.ok()?;
         let runs = listed["workflow_runs"]
@@ -194,7 +208,7 @@ impl GitHub {
         let Some(run) = self.kept.read()?.remove(name) else {
             return Ok(());
         };
-        let api = format!("{}/actions/runs/{}", run.repository.api(), run.id);
+        let api = run.api();
         let mut cancelled = false;
         while !self.is_over(&run, &api, until)? {
             if !cancelled {

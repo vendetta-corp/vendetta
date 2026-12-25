@@ -339,16 +339,24 @@ fn a_run_whose_repository_is_gone_is_over_once_no_job_can_go_on() {
         stand.github.kept.update(change).unwrap();
     };
     let destroy = || stand.call("destroy", json!({"name": "github-a"}));
+    let running = json!({"github-a": {"status": "running"}});
     let repository = format!("GET {API}");
     let gone = || stand.answers(&repository, 404, json!({"message": "Not Found"}));
     gone();
     started(JOB_LONGEST - 60);
     destroy().unwrap_err();
+    assert_eq!(stand.hosts().unwrap(), running);
     started(JOB_LONGEST + 60);
     stand.answers(&repository, 502, json!({}));
     destroy().unwrap_err();
+    stand.hosts().unwrap_err();
     assert!(stand.github.kept.read().unwrap().contains_key("github-a"));
     gone();
+    // The listing says so as ending it does.
+    let kept = stand.github.kept.read().unwrap();
+    assert_eq!(stand.hosts().unwrap(), json!({}));
+    assert!(stand.github.kept.read().unwrap().is_empty());
+    stand.github.kept.update(|runs| *runs = kept).unwrap();
     destroy().unwrap();
     assert!(stand.github.kept.read().unwrap().is_empty());
 }

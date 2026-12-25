@@ -27,6 +27,13 @@ pub struct Run {
     pub created: i64,
 }
 
+impl Run {
+    /// Its path in GitHub's API.
+    pub fn api(&self) -> String {
+        format!("{}/actions/runs/{}", self.repository.api(), self.id)
+    }
+}
+
 pub type Runs = BTreeMap<String, Run>;
 
 pub struct Kept {
