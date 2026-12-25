@@ -298,3 +298,327 @@ fn a_page_of_another_worker_opens_by_name() {
         assert_eq!(asked[0], json!({"page": "plan", "at": "mini"}));
     });
 }
+
+/// The state of one page, where another worker or a sandbox keeps it.
+#[derive(Default)]
+struct Kept {
+    state: Value,
+    writes: u64,
+    /// Every state saved there, in order.
+    saved: Vec<Value>,
+    /// What it answers instead.
+    refuses: Option<&'static str>,
+    /// Its next save is made and never answered.
+    lost: bool,
+}
+
+impl Kept {
+    fn write(&mut self, state: Value) {
+        self.state = state;
+        self.writes += 1;
+    }
+
+    fn answer(&mut self, method: &str, params: &Value) -> Option<Result<Value, String>> {
+        let sandbox = params["at"].is_null().then_some("shop");
+        if !matches!(method, "page_state" | "save_page_state") {
+            return Some(Ok(json!({})));
+        }
+        if let Some(why) = self.refuses {
+            return Some(Err(why.into()));
+        }
+        if method == "save_page_state" {
+            self.write(params["state"].clone());
+            self.saved.push(params["state"].clone());
+            if std::mem::take(&mut self.lost) {
+                return None;
+            }
+            return Some(Ok(json!({"page": params["page"], "sandbox": sandbox})));
+        }
+        let etag = format!("e{}", self.writes);
+        let unchanged = params["etag"] == etag;
+        let state = if unchanged {
+            Value::Null
+        } else {
+            self.state.clone()
+        };
+        Some(Ok(
+            json!({"page": params["page"], "state": state, "etag": etag,
+            "unchanged": unchanged, "sandbox": sandbox}),
+        ))
+    }
+}
+
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// A server whose worker, `desk`, asks `kept` for a page's state, with copies
+/// of the pages `mini~log` (of the worker `mini`) and `shop--log` (of the
+/// sandbox `shop`).
+fn elsewhere(
+    answer: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
+) -> (Fixture, Calls, PathBuf) {
+    let fixture = fixture_with(Some("control.sock"));
+    let calls = fake_control(fixture.directory.join("control.sock"), answer);
+    let pages = fixture.directory.join("pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    for name in ["mini~log", "shop--log"] {
+        std::fs::write(pages.join(format!("{name}.html")), "<title>Log</title>").unwrap();
+    }
+    let mut state = fixture.hub.lock();
+    state.pages = pages.clone();
+    state.set_self_worker(Some(wire::TopicWorker {
+        id: "a".into(),
+        name: "desk".into(),
+    }));
+    state.set_worker_names(
+        vec!["a".into(), "b".into()],
+        vec!["desk".into(), "mini".into()],
+    );
+    drop(state);
+    (fixture, calls, pages)
+}
+
+fn asked(calls: &Mutex<Vec<(String, Value)>>, method: &str) -> Vec<Value> {
+    let calls = calls.lock().unwrap();
+    let asked = calls.iter().filter(|(name, _)| name == method);
+    asked.map(|(_, params)| params.clone()).collect()
+}
+
+#[test]
+fn a_page_of_another_worker_loads_saves_and_changes_there() {
+    limited(|| state_is_kept_elsewhere("mini~log", json!({"page": "log", "at": "mini"})));
+}
+
+#[test]
+fn a_page_of_a_sandbox_loads_saves_and_changes_there() {
+    limited(|| state_is_kept_elsewhere("shop--log", json!({"page": "shop--log"})));
+}
+
+fn state_is_kept_elsewhere(name: &str, named: Value) {
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let (fixture, calls, pages) = {
+        let kept = kept.clone();
+        elsewhere(move |method, params| kept.lock().unwrap().answer(method, params))
+    };
+    let (mut a, _, _) = pair(&fixture);
+    let (mut b, _, _) = pair(&fixture);
+    let log = || json!({"blob": blob(name)});
+    let saves = |n: u64| json!({"blob": blob(name), "data": {"n": n}});
+
+    assert_eq!(page(&mut a, "l1", "load", log())["data"], Value::Null);
+    assert_eq!(asked(&calls, "page_state")[0], named);
+    kept.lock().unwrap().write(json!({"n": 1}));
+    assert_eq!(page(&mut a, "l2", "load", log())["data"], json!({"n": 1}));
+    for (socket, request) in [(&mut a, "w1"), (&mut b, "w2")] {
+        let watched = page(socket, request, "watch", log());
+        assert_eq!(
+            watched["data"],
+            json!({"page": name, "state": {"n": 1}}),
+            "{watched}"
+        );
+    }
+
+    // A's save is there once it is answered, and reaches B, never A.
+    let saved = page(&mut a, "s1", "save", saves(2));
+    assert_eq!(saved["ok"], true, "{saved}");
+    let mut asks = named.clone();
+    asks["state"] = json!({"n": 2});
+    assert_eq!(asked(&calls, "save_page_state"), [asks]);
+    assert_eq!(
+        next_of(&mut b, "page_state"),
+        json!({"type": "page_state", "page": name, "data": {"n": 2}})
+    );
+    // The agent writes there: both hear it, A of nothing else before.
+    kept.lock().unwrap().write(json!({"n": 3}));
+    assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 3}));
+    assert_eq!(next_of(&mut b, "page_state")["data"], json!({"n": 3}));
+
+    // Out of reach: the copy still shows, and a save is refused, not kept here.
+    kept.lock().unwrap().refuses = Some("worker_unreachable: mini has no link");
+    assert_eq!(page(&mut a, "l3", "load", log())["data"], json!({"n": 3}));
+    let refused = page(&mut a, "s2", "save", saves(4));
+    assert_eq!(
+        (&refused["ok"], &refused["message"]),
+        (&json!(false), &json!("mini has no link")),
+        "{refused}"
+    );
+    let copy = vendetta_protocol_rt::page_state::load(&pages, name).unwrap();
+    assert_eq!(copy, json!({"n": 3}));
+    // Back, and changed meanwhile.
+    {
+        let mut kept = kept.lock().unwrap();
+        kept.refuses = None;
+        kept.write(json!({"n": 5}));
+    }
+    assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 5}));
+    assert_eq!(next_of(&mut b, "page_state")["data"], json!({"n": 5}));
+
+    // A save made but never answered says so; what is there is heard.
+    kept.lock().unwrap().lost = true;
+    let lost = page(&mut a, "s3", "save", saves(6));
+    let said = lost["message"].as_str().unwrap();
+    assert!(said.ends_with("the change may not be saved"), "{lost}");
+    assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 6}));
+    assert_eq!(
+        kept.lock().unwrap().saved,
+        [json!({"n": 2}), json!({"n": 6})]
+    );
+
+    // Nobody follows it: it is no longer asked for.
+    for (socket, request) in [(&mut a, "u1"), (&mut b, "u2")] {
+        assert_eq!(
+            page(socket, request, "unwatch", json!({"page": name}))["ok"],
+            true
+        );
+    }
+    quiet(&calls);
+}
+
+/// Waits until the page's state is asked for no more.
+fn quiet(calls: &Mutex<Vec<(String, Value)>>) {
+    let deadline = Instant::now() + PATIENCE;
+    let mut before = usize::MAX;
+    loop {
+        let now = asked(calls, "page_state").len();
+        if now == before {
+            return;
+        }
+        assert!(Instant::now() < deadline, "still asked for");
+        before = now;
+        // sleep-ok: several times how often a followed page is asked for
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+/// While one save is on its way, those after it wait, and the newest is what
+/// is saved: each is answered.
+#[test]
+fn saves_of_a_page_kept_elsewhere_keep_their_order() {
+    limited(|| {
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let (fixture, calls, _) = {
+            let kept = kept.clone();
+            elsewhere(move |method, params| {
+                if method == "save_page_state" {
+                    let _ = held.lock().unwrap().recv();
+                }
+                kept.lock().unwrap().answer(method, params)
+            })
+        };
+        let (mut a, _, _) = pair(&fixture);
+        let save = |n: u64| {
+            json!({"type": "page", "request": format!("s{n}"), "action": "save",
+                "args": {"blob": blob("mini~log"), "data": {"n": n}}})
+        };
+        write(&mut a, save(1));
+        let deadline = Instant::now() + PATIENCE;
+        while asked(&calls, "save_page_state").is_empty() {
+            assert!(Instant::now() < deadline, "no save went there");
+            // sleep-ok: between looks at the calls made
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        write(&mut a, save(2));
+        write(&mut a, save(3));
+        // Opened again meanwhile: it waits for them.
+        let log = json!({"blob": blob("mini~log")});
+        write(
+            &mut a,
+            json!({"type": "page", "request": "l", "action": "load", "args": log}),
+        );
+        // Answered at once and after them: both saves are taken.
+        assert_eq!(
+            page(&mut a, "u", "unwatch", json!({"page": "x"}))["ok"],
+            true
+        );
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+        for n in 1..=3 {
+            let reply = next_of(&mut a, "page_result");
+            assert_eq!(reply["request"], format!("s{n}"), "{reply}");
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        assert_eq!(
+            kept.lock().unwrap().saved,
+            [json!({"n": 1}), json!({"n": 3})]
+        );
+        let loaded = next_of(&mut a, "page_result");
+        assert_eq!(loaded["request"], "l", "{loaded}");
+        assert_eq!(loaded["data"], json!({"n": 3}), "{loaded}");
+    });
+}
+
+/// A device that stops following a page before it was read there does not
+/// follow it once it is.
+#[test]
+fn a_watch_taken_back_before_its_answer_follows_nothing() {
+    limited(|| {
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let (fixture, calls, _) = {
+            let kept = kept.clone();
+            elsewhere(move |method, params| {
+                if method == "page_state" {
+                    let _ = held.lock().unwrap().recv();
+                }
+                kept.lock().unwrap().answer(method, params)
+            })
+        };
+        let (mut a, _, _) = pair(&fixture);
+        write(
+            &mut a,
+            json!({"type": "page", "request": "w", "action": "watch",
+                "args": {"blob": blob("mini~log")}}),
+        );
+        let gone = page(&mut a, "u", "unwatch", json!({"page": "mini~log"}));
+        assert_eq!(gone["ok"], true, "{gone}");
+        drop(release);
+        let watched = next_of(&mut a, "page_result");
+        assert_eq!(
+            (&watched["request"], &watched["ok"]),
+            (&json!("w"), &json!(true))
+        );
+        quiet(&calls);
+        assert_eq!(asked(&calls, "page_state").len(), 1);
+    });
+}
+
+/// What was read there before a save is not news after it.
+#[test]
+fn a_state_read_before_a_save_is_not_heard_after_it() {
+    limited(|| {
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        // Holds one answer to the server's own asking, made before the save.
+        let hold = Arc::new(AtomicBool::new(false));
+        let (reached, holding) = std::sync::mpsc::channel::<()>();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let (fixture, _, _) = {
+            let (kept, hold) = (kept.clone(), hold.clone());
+            elsewhere(move |method, params| {
+                let answer = kept.lock().unwrap().answer(method, params);
+                if method == "page_state" && hold.swap(false, Ordering::AcqRel) {
+                    reached.send(()).unwrap();
+                    let _ = held.lock().unwrap().recv();
+                }
+                answer
+            })
+        };
+        let (mut a, _, _) = pair(&fixture);
+        let log = json!({"blob": blob("mini~log")});
+        assert_eq!(page(&mut a, "w", "watch", log)["ok"], true);
+        // The agent's write is read, and held on its way back.
+        {
+            let mut kept = kept.lock().unwrap();
+            hold.store(true, Ordering::Release);
+            kept.write(json!({"n": 1}));
+        }
+        holding.recv_timeout(PATIENCE).unwrap();
+        let data = json!({"blob": blob("mini~log"), "data": {"n": 2}});
+        assert_eq!(page(&mut a, "s", "save", data)["ok"], true);
+        release.send(()).unwrap();
+        kept.lock().unwrap().write(json!({"n": 3}));
+        assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 3}));
+    });
+}

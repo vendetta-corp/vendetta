@@ -150,6 +150,9 @@ struct Shared {
     pictures: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
     /// Sends' page marks' own connection (`agents::page_marks_client`).
     page_marks: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
+    /// Followed pages' own connection (`agents::pages_client`).
+    pages: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
+    page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
     /// Tool calls being read, by connection.
@@ -309,6 +312,8 @@ pub(crate) fn start(
         client: Mutex::new(None),
         pictures: Mutex::new(None),
         page_marks: Mutex::new(None),
+        pages: Mutex::new(None),
+        page_saves: fleet_pages::Saves::default(),
         calls: Mutex::new(Calls::default()),
         narrations: AtomicUsize::new(0),
         tool_reads: handle::ToolReads::default(),

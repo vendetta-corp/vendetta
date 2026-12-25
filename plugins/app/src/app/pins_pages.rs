@@ -1,15 +1,13 @@
-//! Pages: the links a reply carries, their files, titles, and saved state,
+//! Pages: the links a reply carries, their files and titles,
 //! and the pages pinned to each chat.
 use super::*;
+pub(super) use vendetta_protocol_rt::page_state::{page_file, valid_page_name};
 
 /// Pages whose chat is remembered; the oldest go first.
 pub(super) const MAX_PAGE_CHATS: usize = 500;
 
 /// The most pages one chat pins.
 pub(crate) const MAX_PINS: usize = 10;
-
-/// The largest state a page saves, serialized.
-pub(crate) const MAX_PAGE_STATE: usize = 256 * 1024;
 
 /// How often pinned pages are checked for a rewrite.
 #[cfg(not(test))]
@@ -412,32 +410,6 @@ pub(crate) fn page_name(blob: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// A page's file name without `.html`: one path component, not hidden, and
-/// short enough to name its state file.
-pub(super) fn valid_page_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 200
-        && !name.starts_with('.')
-        && !name
-            .chars()
-            .any(|ch| ch == '/' || ch.is_control() || wire::LINE_BREAKS.contains(&ch))
-}
-
-/// The pages folder and a page's file in it, both canonical: a regular file
-/// inside the folder, never one a link leads elsewhere.
-pub(super) fn page_file(directory: &Path, page: &str) -> Result<(PathBuf, PathBuf)> {
-    ensure!(valid_page_name(page), "That is not a page");
-    let gone = || anyhow::anyhow!("That page is no longer in the pages folder");
-    let root = fs::canonicalize(directory).map_err(|_| gone())?;
-    let path = fs::canonicalize(root.join(format!("{page}.html"))).map_err(|_| gone())?;
-    ensure!(
-        path.parent() == Some(root.as_path())
-            && fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()),
-        "That page is no longer in the pages folder"
-    );
-    Ok((root, path))
-}
-
 /// The most of a page searched for its title.
 pub(super) const TITLE_SCAN: usize = 64 * 1024;
 
@@ -551,63 +523,6 @@ pub(super) fn unescape_html(text: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-/// The JSON a page saved, or `null` before its first save. The agent may
-/// write the file too, so it is read as it is: a regular file, never a link.
-pub(crate) fn load_page_state(directory: &Path, blob: &str) -> Result<Value> {
-    load_state_of(directory, page_name(blob).context("That is not a page")?)
-}
-
-/// [`load_page_state`] for a page by its name.
-pub(crate) fn load_state_of(directory: &Path, page: &str) -> Result<Value> {
-    let (root, _) = page_file(directory, page)?;
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(root.join(format!("{page}.state.json")))
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
-        Err(_) => bail!("The page's saved state cannot be read"),
-    };
-    let metadata = file.metadata()?;
-    ensure!(
-        metadata.is_file() && metadata.uid() == vendetta_protocol_rt::process::uid(),
-        "The page's saved state cannot be read"
-    );
-    let mut raw = Vec::new();
-    file.take(MAX_PAGE_STATE as u64 + 1)
-        .read_to_end(&mut raw)
-        .context("The page's saved state cannot be read")?;
-    ensure!(
-        raw.len() <= MAX_PAGE_STATE,
-        "The page's saved state is over 256 KiB"
-    );
-    serde_json::from_slice(&raw).context("The page's saved state is not valid JSON")
-}
-
-pub(super) static PAGE_SAVES: AtomicU64 = AtomicU64::new(0);
-
-/// Replaces a page's saved JSON with `data`, at most 256 KiB, written
-/// atomically as a private file beside the page.
-pub(crate) fn save_page_state(directory: &Path, blob: &str, data: &Value) -> Result<()> {
-    let page = page_name(blob).context("That is not a page")?;
-    let raw = serde_json::to_vec(data)?;
-    ensure!(raw.len() <= MAX_PAGE_STATE, "A page saves at most 256 KiB");
-    let (root, _) = page_file(directory, page)?;
-    let temporary = root.join(format!(
-        ".{page}.state-{}-{}.tmp",
-        std::process::id(),
-        PAGE_SAVES.fetch_add(1, Ordering::Relaxed)
-    ));
-    vendetta_protocol_rt::write_atomic(
-        &temporary,
-        &root.join(format!("{page}.state.json")),
-        &raw,
-        vendetta_protocol_rt::Atomic::PRIVATE,
-    )
-    .context("The page's state could not be saved")
 }
 
 /// The line before what the owner sent from a page: which page, and its file

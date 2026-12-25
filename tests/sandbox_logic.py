@@ -578,7 +578,17 @@ listen = "{relay_socket}"
             named = client.call('read_page', {'page': f'{name}--plan'})
             assert named == {'page': f'{name}--plan', 'data': page['data']}, named
             assert client.call('read_page', {'page': f'{name}--none'}, error=True)
-            print('PASS reply images, /photo files, and pages come from the sandbox as bytes')
+            # What it saved is beside it in the sandbox, where its agent reads and writes it.
+            saved = client.call('save_page_state', {'page': f'{name}--plan', 'state': {'done': 1}})
+            assert saved == {'page': f'{name}--plan', 'sandbox': name}, saved
+            assert json.loads(run([*inside, 'cat', f'{pages}/plan.state.json']).stdout) == {'done': 1}
+            run([*inside, 'sh', '-c', f'echo \'{{"done": 2}}\' > {pages}/plan.state.json'])
+            state = client.call('page_state', {'page': f'{name}--plan'})
+            assert (state['state'], state['sandbox']) == ({'done': 2}, name), state
+            same = client.call('page_state', {'page': f'{name}--plan', 'etag': state['etag']})
+            assert same['unchanged'] is True and same['state'] is None, same
+            assert client.call('save_page_state', {'page': f'{name}--none', 'state': 1}, error=True)
+            print('PASS reply images, /photo files, and pages come from the sandbox as bytes, with what pages saved')
 
             wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'
                              for a in sandbox_agents(client)), 'idle before an image', timeout=120)

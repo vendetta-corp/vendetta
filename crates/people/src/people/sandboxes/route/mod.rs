@@ -30,6 +30,9 @@ use vendetta_protocol::{
     SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key, sandbox_prompt,
 };
 
+/// How long a sandbox has to read or keep a page's state.
+const PAGE_STATE_WAIT: Duration = Duration::from_secs(10);
+
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
     /// Runs `read` on one scan, taken now unless one is already in scope.
@@ -202,6 +205,35 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 Err(_) if super::inside::page(&named).is_ok() => return Ok(None),
                 Err(error) => Err(error),
             }
+        }
+        "page_state" => {
+            let mut read: wire::ReadPageState = serde_json::from_value(args.clone())?;
+            let Some((link, page)) = links.page(&read.page) else {
+                return Ok(None);
+            };
+            control.require_owner(name)?;
+            let named = std::mem::replace(&mut read.page, page);
+            read.at = None;
+            let state = link.call(name, serde_json::to_value(read)?, PAGE_STATE_WAIT)?;
+            let mut state: wire::PageState = serde_json::from_value(state)?;
+            state.page = named;
+            state.sandbox = Some(link.sandbox.name.clone());
+            Ok(serde_json::to_value(state)?)
+        }
+        // Never kept here instead: the page's agent would not see it.
+        "save_page_state" => {
+            let mut save: wire::SavePageState = serde_json::from_value(args.clone())?;
+            let Some((link, page)) = links.page(&save.page) else {
+                return Ok(None);
+            };
+            control.require_owner(name)?;
+            let named = std::mem::replace(&mut save.page, page);
+            save.at = None;
+            link.call(name, serde_json::to_value(save)?, PAGE_STATE_WAIT)?;
+            Ok(serde_json::to_value(wire::SavedPageState {
+                page: named,
+                sandbox: Some(link.sandbox.name.clone()),
+            })?)
         }
         "plan_history_deletion" => {
             if needs_sandbox(control, args) {

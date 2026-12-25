@@ -170,6 +170,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "list_tmux_sessions"
                 | "list_workers"
                 | "notifications"
+                | "page_state"
                 | "picture_targets"
                 | "pins"
                 | "preview_schedule"

@@ -731,18 +731,24 @@ pub(super) fn handle_page(
 ) -> Result<Option<Value>> {
     let page: wire::PageRequest = read_frame(value, "Invalid page request")?;
     let request = short_field(page.request.as_deref(), "Missing request ID")?.to_owned();
-    // Another worker is asked off this connection's thread.
-    if let Some(call) = super::super::fleet_pages::call(shared, &page) {
-        spawn_reply(shared, connection, move |shared| {
-            page_reply(request, call(shared))
-        })?;
+    // Another worker or a sandbox is asked off this connection's thread.
+    if super::super::fleet_pages::save(shared, connection, &request, &page)? {
         return Ok(None);
+    }
+    match super::super::fleet_pages::call(shared, connection, &page) {
+        Ok(None) => {}
+        Ok(Some(call)) => {
+            let own = shared.clone();
+            spawn_reply(shared, connection, move |_| page_reply(request, call(&own)))?;
+            return Ok(None);
+        }
+        Err(error) => return Ok(Some(page_reply(request, Err(error)))),
     }
     let done = page_request(shared, connection, page.action.as_deref(), &page.args);
     Ok(Some(page_reply(request, done)))
 }
 
-fn page_reply(request: String, done: Result<Option<Value>>) -> Value {
+pub(in super::super) fn page_reply(request: String, done: Result<Option<Value>>) -> Value {
     let mut reply = wire::PageResult {
         request,
         ok: true,

@@ -19,6 +19,12 @@ pub(super) fn page_marks_client(shared: &Shared) -> Result<Arc<vendetta_protocol
     connection(&shared.page_marks, &shared.control)
 }
 
+/// The connection followed pages kept elsewhere are asked for on again and
+/// again, and nothing else: no request waits behind a worker that hangs.
+pub(super) fn pages_client(shared: &Shared) -> Result<Arc<vendetta_protocol_rt::Client>> {
+    connection(&shared.pages, &shared.control)
+}
+
 fn connection(
     slot: &Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
     control: &std::path::Path,

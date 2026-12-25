@@ -505,6 +505,8 @@ mod tests {
             "read_agent_tool",
             "read_final",
             "read_page",
+            "page_state",
+            "save_page_state",
             "quiet_schedule",
             "record_prompt",
             "release_agents",

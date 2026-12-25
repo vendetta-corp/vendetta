@@ -1995,7 +1995,10 @@ each page this script API:
 - `vendetta.state.load()` resolves to the page's saved JSON value, or `null`;
   `vendetta.state.save(value)` replaces it, up to 256 KiB. The server keeps it
   beside the page as `<page>.state.json`, so the agent can read it and every
-  device sees the same.
+  device sees the same. A page of another worker or a sandbox has it there,
+  beside the agent's own file: `save` answers once it is written there and is
+  refused while that worker or sandbox is out of reach, when `load` answers with
+  the last value read from it.
 - `vendetta.state.onchange(callback)` calls `callback(value)` with the page's new
   saved value each time it changes while the page is open: the agent rewrote the
   file, or another device saved. Never for this page's own `save`. It returns a
@@ -2022,7 +2025,9 @@ each page this script API:
   is `data: null`; a file that is not valid JSON or is over 256 KiB sends nothing
   until it is again. `page_state` is not an event: it has no `seq` and is never
   replayed. The server watches the pages folder only while some connection follows
-  a page, with inotify, and reads only followed pages' state files. A server
+  a page, with inotify, and reads only followed pages' state files; a followed
+  page of another worker or a sandbox is asked for there every 3 s instead, and
+  every 10 s while it is out of reach. A server
   without it answers `watch` with `ok: false`; clients then go without changes.
 - `open {page}` takes a page by its name and answers with `data` `{blob, title,
   topic}`: its current content's blob ID, its title, and the chat it was last
