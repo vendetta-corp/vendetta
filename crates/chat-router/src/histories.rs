@@ -40,6 +40,8 @@ const AWAY_MAX: Duration = Duration::from_secs(60);
 const CALL: Duration = Duration::from_secs(70);
 /// How long a lane keeps its connection with nothing to read.
 const LINGER: Duration = Duration::from_secs(5);
+/// How long what a running agent did takes to come to its chat.
+const FOLLOWED: Duration = Duration::from_secs(5);
 /// Between reads of chats nobody asked for; `VENDETTA_TEST_HISTORY_REST_MS` in a test.
 const REST: Duration = Duration::from_secs(2);
 /// The most entries and bytes of text one `read_agent_history` gives: with fewer, the
@@ -114,7 +116,12 @@ pub(super) struct Histories {
     whole: HashMap<String, i64>,
     /// The history last looked through for changes, and the agents running then.
     updated: Option<Arc<HashMap<String, i64>>>,
+    /// It is to be looked through again: a chat went on while it was read.
+    look_again: bool,
     running: HashSet<String>,
+    /// Running chats that did something, since when it shows, and when: the transport is told
+    /// once what they did had the time to come.
+    followed: HashMap<String, (i64, Instant)>,
     /// The chats whose prompts wait for their history to be read.
     pub(super) skipped: HashSet<String>,
 }
@@ -141,7 +148,9 @@ impl Default for Histories {
             rested: None,
             whole: HashMap::new(),
             updated: None,
+            look_again: false,
             running: HashSet::new(),
+            followed: HashMap::new(),
             skipped: HashSet::new(),
         }
     }
@@ -152,6 +161,7 @@ impl Histories {
     pub(super) fn forget(&mut self, key: &str) {
         self.retry.remove(key);
         self.whole.remove(key);
+        self.followed.remove(key);
         self.held.retain(|held| held.key != key);
         for lane in self.lanes.values_mut() {
             // Its thread still runs: the lane stays taken until it answers.
@@ -540,6 +550,7 @@ impl Router {
             self.begin_histories();
         }
         self.find_changed(agents);
+        self.say_followed();
         for held in std::mem::take(&mut self.histories.held) {
             self.show_entries(held);
         }
@@ -609,10 +620,14 @@ impl Router {
             let Some((index, _)) = self.history_chat(&key) else {
                 continue;
             };
-            if running(&key).is_some() || !self.lacks_history(index) {
+            if !self.lacks_history(index) {
                 continue;
             }
-            if self.unread_history(index) && self.histories.free(&key, QUIET_READS) {
+            // A running one is read as such; it may end before that.
+            if running(&key).is_none()
+                && self.unread_history(index)
+                && self.histories.free(&key, QUIET_READS)
+            {
                 read += 1;
                 self.read_history(&key, None, None);
                 // Read again should it fail; passed over once it is read.
@@ -658,8 +673,41 @@ impl Router {
     fn show_skipped(&mut self, agents: &[Agent]) {
         for key in std::mem::take(&mut self.histories.skipped) {
             let agent = agents.iter().find(|agent| agent.conversation_key == key);
-            if let Some((agent, (_, destination))) = agent.zip(self.history_chat(&key)) {
-                self.show_prompts(&destination, agent);
+            let Some((_, destination)) = self.history_chat(&key) else {
+                continue;
+            };
+            match agent {
+                Some(agent) => self.show_prompts(&destination, agent),
+                None => self.read_again(&key, &destination),
+            }
+        }
+    }
+
+    /// The chat lacks something of its history: it is read again, whatever becomes of its agent
+    /// or this router meanwhile.
+    pub(super) fn read_again(&mut self, key: &str, destination: &Destination) {
+        self.history_shown.remove(key);
+        self.histories.followed.remove(key);
+        self.transport.unrecorded().history_lacking(destination);
+        let quiet = self.histories.quiet.get_or_insert_default();
+        if !quiet.iter().any(|waiting| waiting == key) {
+            quiet.push_front(key.to_owned());
+        }
+    }
+
+    /// Tells the transport until when the running chats show everything.
+    fn say_followed(&mut self) {
+        let wait = crate::timer("HISTORY_FOLLOWED", FOLLOWED);
+        let come = |(_, (_, since)): &(&String, &(i64, Instant))| since.elapsed() >= wait;
+        let due = self.histories.followed.iter().filter(come);
+        let due: Vec<(String, i64)> = due.map(|(key, (at, _))| (key.clone(), *at)).collect();
+        for (key, at) in due {
+            self.histories.followed.remove(&key);
+            if self.histories.skipped.contains(&key) || !self.history_shown.contains(&key) {
+                continue;
+            }
+            if let Some((_, destination)) = self.history_chat(&key) {
+                self.transport.unrecorded().history_whole(&destination, at);
             }
         }
     }
@@ -677,7 +725,8 @@ impl Router {
             return;
         };
         let known = self.histories.updated.replace(updated.clone());
-        if known.is_some_and(|known| Arc::ptr_eq(&known, &updated)) {
+        let again = std::mem::take(&mut self.histories.look_again);
+        if !again && known.is_some_and(|known| Arc::ptr_eq(&known, &updated)) {
             return;
         }
         for index in 0..self.state.topics.len() {
@@ -699,17 +748,12 @@ impl Router {
             let runs = self.histories.running.contains(&key);
             if runs && before.contains(&key) && !self.unread.contains(&key) {
                 // Followed all along: what it did came as it did it.
-                self.histories.whole.insert(key, *at);
-                self.transport.unrecorded().history_whole(&destination, *at);
+                self.histories.whole.insert(key.clone(), *at);
+                let followed = self.histories.followed.entry(key);
+                followed.or_insert((*at, Instant::now())).0 = *at;
                 continue;
             }
-            self.history_shown.remove(&key);
-            if !before.contains(&key) {
-                self.transport.unrecorded().history_lacking(&destination);
-            }
-            if !runs {
-                self.histories.quiet.get_or_insert_default().push_front(key);
-            }
+            self.read_again(&key, &destination);
         }
     }
 
@@ -942,6 +986,9 @@ impl Router {
         match shown {
             Ok(()) => {
                 self.histories.whole.insert(key.clone(), *whole);
+                let updated = self.histories.updated.as_ref();
+                let updated = updated.and_then(|updated| updated.get(key));
+                self.histories.look_again |= updated.is_some_and(|at| at > whole);
                 let transport = self.transport.unrecorded();
                 transport.history_read(&destination);
                 transport.history_whole(&destination, *whole);

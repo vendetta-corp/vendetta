@@ -14,9 +14,10 @@ use vendetta_app_wire as wire;
 use vendetta_app_wire::copies::Copies;
 
 /// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
-/// maybe before the prompt it answers.
-fn settles(m: &Message) -> bool {
-    sent(m) && (m.history || m.from == Sender::Owner)
+/// maybe before the prompt it answers, and all from `early` on came before the chat was read.
+fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
+    let early = early.is_some_and(|(at, _)| sort_key(m) >= *at);
+    sent(m) && (m.history || m.from == Sender::Owner && !early)
 }
 
 impl Chat {
@@ -134,7 +135,12 @@ impl Chat {
         // a gap the server can fill: what came between.
         let older: BTreeSet<String> = each::<String>(frame.get("older")).into_iter().collect();
         // Where what is held here reaches into what the server holds, nothing is missing.
-        let joined: BTreeSet<String> = each::<String>(frame.get("joined")).into_iter().collect();
+        let mut joined: BTreeSet<String> =
+            each::<String>(frame.get("joined")).into_iter().collect();
+        let topics = &self.state.topics;
+        let early = self.state.early.keys();
+        let early: Vec<String> = early.filter(|k| !unread(topics, k)).cloned().collect();
+        joined.retain(|k| !early.contains(k));
         let mut oldest: BTreeMap<&str, (u64, &str)> = BTreeMap::new();
         for m in messages.iter().filter(|m| sent(m)) {
             let k = m.topic.as_deref().unwrap_or(ROOT);
@@ -150,7 +156,8 @@ impl Chat {
             .map(|(k, (at, id))| (k.to_owned(), at, id.to_owned()))
             .collect();
         // Nor where one it carries is held here already.
-        let held = self.settled_in(&messages);
+        let mut held = self.settled_in(&messages);
+        held.retain(|k| !early.contains(k));
         // Chats the server holds nothing more of have no gap left to fill; of one whose
         // history it has yet to read, it can't say.
         let topics = &self.state.topics;
@@ -203,6 +210,9 @@ impl Chat {
             if !joined.contains(&k) && !held.contains(&k) {
                 self.note_gap(&k, at, id);
             }
+        }
+        for k in early {
+            self.doubt(&k);
         }
         self.settle_waiting(&waiting, &unsaid);
         let gaps: Vec<(String, u64)> = self
@@ -267,14 +277,20 @@ impl Chat {
 
     /// The chats of `messages` of which one is held here that nothing before is missing of.
     fn settled_in(&self, messages: &[Message]) -> BTreeSet<String> {
-        let mut settled = BTreeSet::new();
+        let (mut settled, mut lacking) = (BTreeSet::new(), BTreeSet::new());
         for m in messages {
             let k = key(m.topic.as_deref());
-            let holds = |held: &Message| held.id == m.id || held.copies.has(&m.id);
-            let mut held = self.list(&k).iter().filter(|held| settles(held));
-            if !settled.contains(&k) && held.any(holds) {
-                settled.insert(k);
+            if lacking.contains(&k) || settled.contains(&k) {
+                continue;
             }
+            let holds = |held: &&Message| held.id == m.id || held.copies.has(&m.id);
+            let early = self.state.early.get(&k);
+            match self.list(&k).iter().find(holds) {
+                Some(held) if settles(held, early) => settled.insert(k),
+                // One before those held is missing: so may be others.
+                None if m.history => lacking.insert(k),
+                _ => false,
+            };
         }
         settled
     }
@@ -284,7 +300,8 @@ impl Chat {
     fn note_gap(&mut self, k: &str, oldest: u64, id: String) {
         let held = self.state.messages.get(k).into_iter().flatten();
         let before = held.filter(|m| sent(m) && sort_key(m) < oldest);
-        let settled = |m: &Message| (settles(m).then(|| sort_key(m)), sort_key(m));
+        let early = self.state.early.get(k);
+        let settled = |m: &Message| (settles(m, early).then(|| sort_key(m)), sort_key(m));
         let (settled, held): (Vec<_>, Vec<_>) = before.map(settled).unzip();
         // Holding replies alone, what is missing may be between any of them.
         let settled = settled.into_iter().flatten().max();
@@ -293,6 +310,20 @@ impl Chat {
             self.state.gaps.insert(k.to_owned(), boundary);
             self.state.gap_ends.insert(k.to_owned(), (oldest, id));
         }
+    }
+
+    /// What chat `k` holds from before its history was read may have others missing between: they
+    /// are asked for, if the server didn't say yet from where on it is whole.
+    fn doubt(&mut self, k: &str) {
+        let newest = self.list(k).iter().rfind(|m| sent(m));
+        let newest = newest.map(|m| (sort_key(m), m.id.clone()));
+        if let Some((at, id)) = newest
+            && self.state.older.contains(k)
+            && !self.state.gaps.contains_key(k)
+        {
+            self.note_gap(k, at, id);
+        }
+        self.state.early.remove(k);
     }
 
     fn close_gap(&mut self, k: &str) {
@@ -364,18 +395,21 @@ impl Chat {
             sort_key(first),
             first.id.clone(),
         );
-        let held = !self.settled_in(&messages).is_empty();
+        // What it held as it connected may be from before its history was read.
+        let doubted = self.state.early.get(&k).is_some_and(|(_, lost)| *lost);
+        let held = !doubted && !self.settled_in(&messages).is_empty();
         self.upsert_all(messages);
         self.reach(&k, at, id.clone());
         if is("older") {
             self.state.older.insert(k.clone());
-            if !is("joined") && !held {
+            if doubted || !is("joined") && !held {
                 self.note_gap(&k, at, id);
             }
         } else if !paged {
             self.state.older.remove(&k);
             self.close_gap(&k);
         }
+        self.state.early.remove(&k);
         match self.state.gaps.get(&k) {
             Some(&boundary) => self.fill_gap(&k, boundary),
             None => vec![],
@@ -386,6 +420,9 @@ impl Chat {
     /// no longer load, which changes what they draw above their messages.
     pub(super) fn forget_requests(&mut self) {
         self.state.refetch.clear();
+        for (_, lost) in self.state.early.values_mut() {
+            *lost = true;
+        }
         for k in std::mem::take(&mut self.state.fetching) {
             self.changes.chat(&k).reordered = true;
         }
@@ -569,6 +606,11 @@ impl Chat {
                     if let Some(held) = held {
                         self.upsert_all(held);
                     }
+                    if read && self.state.early.get(&k).is_some_and(|(_, lost)| *lost) {
+                        self.doubt(&k);
+                    } else if read {
+                        self.state.early.remove(&k);
+                    }
                     // Its history is read: what was missing here before can be had again.
                     if read && let Some(&boundary) = self.state.gaps.get(&k) {
                         return self.fill_gap(&k, boundary);
@@ -623,6 +665,11 @@ impl Chat {
                     && !message.is_hidden()
                     && !message.history;
                 let alerted = brings_alert(&message, previous.as_ref());
+                let k = key(topic.as_deref());
+                if previous.is_none() && !message.history && unread(&self.state.topics, &k) {
+                    let from = (sort_key(&message), false);
+                    self.state.early.entry(k).or_insert(from);
+                }
                 self.upsert_all(vec![message]);
                 let mut effects = vec![];
                 if incoming {

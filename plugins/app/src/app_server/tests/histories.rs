@@ -918,6 +918,39 @@ fn a_prompt_typed_again_reaches_the_apps_each_time() {
     }
 }
 
+/// A prompt that could not be read as its reply came is read later, though its agent ended and
+/// the connection was lost since.
+#[test]
+fn a_prompt_that_could_not_be_read_is_read_later() {
+    rest(Duration::from_secs(3600));
+    // SAFETY: as in `rest`.
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50") };
+    let fleet = Fleet::new(chats(0, 1, 2));
+    let app = restarted(&fleet, &[], active(&[]));
+    let mut socket = app.resume(Vec::new());
+    wait_for("the chat is read", || {
+        app.history(0).is_null().then_some(())
+    });
+    {
+        let mut fleet = fleet.lock().unwrap();
+        fleet.fails.insert(0, "Transcript is busy");
+        fleet.chats[0].say(true, "Typed");
+        fleet.chats[0].say(false, "Answered");
+    }
+    app.worker.emit("transcripts");
+    let mut seen = Vec::new();
+    let says =
+        |text: &'static str| move |frame: &Value| texts(frame).iter().any(|said| said == text);
+    socket.until(&mut seen, "the reply", says("Answered"));
+    {
+        let mut fleet = fleet.lock().unwrap();
+        fleet.fails.clear();
+        fleet.chats[0].live = false;
+    }
+    app.worker.cut();
+    socket.until(&mut seen, "the prompt", says("Typed"));
+}
+
 /// An app that misses more than one read, or a snapshot, brings gets all of it: what a chat
 /// holds comes at once, and what is before that in pages down to what the app holds.
 #[test]
@@ -1379,6 +1412,7 @@ fn every_app_has_every_message_once_whatever_happened() {
         std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "20");
         std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
         std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50");
+        std::env::set_var("VENDETTA_TEST_HISTORY_FOLLOWED_MS", "200");
     }
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
     let first = number("VENDETTA_WALK", 1);

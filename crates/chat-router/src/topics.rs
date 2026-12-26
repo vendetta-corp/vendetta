@@ -1479,14 +1479,14 @@ impl Router {
                 let joined = self.effect()?.show_prompts(destination, &prompts)?;
                 if more && !joined {
                     // Others came before them: its history read again brings those.
-                    self.history_shown.remove(&agent.conversation_key);
+                    self.read_again(&agent.conversation_key, destination);
                 }
                 Ok(())
             });
         if let Err(error) = result {
             eprintln!("Agent prompts unavailable for an app topic: {error:#}");
             // Its history read again brings them.
-            self.history_shown.remove(&agent.conversation_key);
+            self.read_again(&agent.conversation_key, destination);
         }
     }
 

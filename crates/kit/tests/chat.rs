@@ -966,6 +966,30 @@ fn a_chat_held_whole_before_asks_for_what_came_between() {
     assert_eq!(asks(&chat.apply(&read)), ["400000500"]);
 }
 
+/// What the owner wrote before the chat's history was read says nothing of what is before it.
+#[test]
+fn a_message_from_before_the_history_was_read_leaves_no_silent_gap() {
+    let mut chat = Chat::new();
+    let mut first = restarted("e1", &[said("owner", "one", 100, true)]);
+    first["topics"][0]["history"] = json!("retrying");
+    chat.apply(&first);
+    told(&mut chat, said("owner", "mine", 300, false));
+    // Read once the connection was lost: the app holds the newest message, not all before it.
+    let mut back = restarted("e2", &[]);
+    back["older"] = json!(["t1"]);
+    back["joined"] = json!(["t1"]);
+    assert_eq!(asks(&chat.apply(&back)), ["300000000"]);
+    chat.apply(
+        &json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "300000000", "more": false, "messages": [
+            said("owner", "one", 100, true), said("owner", "two", 200, true)]}),
+    );
+    assert_eq!(held(&chat), ["one@100", "two@200", "mine@300"]);
+    // Whole now, it asks for nothing more.
+    back["epoch"] = json!("e3");
+    assert!(asks(&chat.apply(&back)).is_empty());
+}
+
 /// Messages read while a page is on its way may be missing from it: it is asked for again.
 #[test]
 fn a_page_from_before_the_history_was_read_is_asked_for_again() {

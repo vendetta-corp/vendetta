@@ -197,13 +197,12 @@ fn pair_with<'a>(
         );
     }
     // A reply may be held without the prompt before it.
-    let entries = messages.iter().filter(|message| message.history);
-    let settled = entries.filter(|message| {
+    let settled = messages.iter().filter(|message| {
         listed(&message.id)
             || message.from == Sender::Owner && overlap.held.contains(message.id.as_str())
     });
     overlap.settled = settled.map(|message| message.id.as_str()).collect();
-    overlap.joined = !overlap.settled.is_empty();
+    overlap.joined = overlap.settles(messages.iter().copied());
 }
 
 /// Where among `known` the chat's `messages` begin: where most of the first of them follow in
@@ -262,12 +261,17 @@ impl Overlap<'_> {
         self.has(&message.id)
     }
 
-    /// Whether one of `messages` is held, and with it all before it.
+    /// Whether one of `messages` is held, and with it all before it: not where an entry before
+    /// it is lacking, as one of its own the owner wrote before the chat's history was read.
     pub(crate) fn settles<'m>(
         &self,
         mut messages: impl Iterator<Item = &'m wire::Message>,
     ) -> bool {
-        messages.any(|message| self.settled.contains(message.id.as_str()))
+        let first = messages.find(|message| {
+            let settled = self.settled.contains(message.id.as_str());
+            settled || message.history && !self.has(&message.id)
+        });
+        first.is_some_and(|message| self.settled.contains(message.id.as_str()))
     }
 
     pub(crate) fn has(&self, id: &str) -> bool {
@@ -367,5 +371,24 @@ mod tests {
         assert_eq!(holds(&["go@179000"]), ["3"]);
         assert_eq!(holds(&["#1", "go@119000"]), ["1", "2"]);
         assert_eq!(holds(&["other@60000"]), [] as [&str; 0]);
+    }
+
+    /// One of its own the owner wrote before the chat was read says nothing of what is before it.
+    #[test]
+    fn a_device_that_lacks_an_earlier_entry_may_lack_more() {
+        let messages: Vec<_> = (1..=4)
+            .map(|id| {
+                let mut message = message(id, &format!("text {id}"));
+                message.ts = id as i64 * 60_000;
+                message
+            })
+            .collect();
+        let joined = |known: &[&str]| {
+            let listed = known.iter().map(|line| format!("c/{line}"));
+            let known = Known::new(listed, i64::MAX);
+            known.overlap("c", messages.iter(), true).joined
+        };
+        assert!(!joined(&["text 3@180000", "#4"]));
+        assert!(joined(&["text 1@60000"]) && joined(&["#1", "#4"]));
     }
 }
