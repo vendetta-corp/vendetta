@@ -189,11 +189,11 @@
      "clients": {
       "ios": {
        "level": "partial",
-       "how": "One list per project; each chat's row names its host and branch"
+       "how": "One list per project; each chat's row names its branch, and its host with a coordinator"
       },
       "web": {
-       "level": "full",
-       "how": "Sections per checkout, headed by branch"
+       "level": "partial",
+       "how": "One list per project; each chat's row names its branch, and its host with a coordinator"
       },
       "tui": {
        "level": "full",
@@ -743,7 +743,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Swipe right on touch, or Reply in the message's menu"
+       "how": "Reply in the message's menu"
       },
       "tui": {
        "level": "full",
@@ -1288,7 +1288,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Settings → Chats → Show tool calls, or All at the top of the chat"
+       "how": "Settings → Chats → Show tool calls, or All at the top of the chat (on a phone, View: All in its menu)"
       },
       "tui": {
        "level": "full",
@@ -1348,7 +1348,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Reply, Normal, or All at the top of the chat; Normal folds the work into one line"
+       "how": "Reply, Normal, or All at the top of the chat, on a phone in its menu; Normal folds the work into one line"
       },
       "tui": {
        "level": "full",
@@ -2843,7 +2843,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Apps in the menu: In use, Marketplace; Preview"
+       "how": "Apps in the rail (`J`), in More on a phone: In use, Marketplace; Preview"
       },
       "tui": {
        "level": "partial",
