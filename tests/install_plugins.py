@@ -10,6 +10,7 @@ import functools
 import hashlib
 import http.server
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -155,17 +156,23 @@ def release():
         built = root / 'built'
         built.mkdir()
         for name, group in groups().items():
-            # Discord has nothing built for this host.
-            for entry in group['bin'] if name != 'discord' else []:
+            for entry in group['bin']:
                 (built / entry).write_text(f'#!/bin/sh\necho {entry}\n')
         served = root / 'served'
-        packed = subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(served), target,
-                                 str(built)], capture_output=True, text=True)
+        pack = lambda out, target: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(out), target,
+                                                   str(built)], capture_output=True, text=True)
+        packed = pack(served, target)
         assert packed.returncode == 0, packed.stderr
+        # A program that was not built is named and fails it, but for the Hyprland one on a Mac.
+        (built / 'vendetta-dictation-hyprland').unlink()
+        assert pack(root / 'mac', 'aarch64-apple-darwin').returncode == 0
+        (built / 'vendetta-discord').unlink()
+        packed = pack(root / 'short', 'x86_64-unknown-linux-gnu')
+        assert packed.returncode and 'vendetta-discord' in packed.stderr and 'vendetta-dictation-hyprland' in packed.stderr, packed
         # What build.yml builds in parts is every package, each once.
         names = lambda *part: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'packages', *part],
                                              capture_output=True, text=True, check=True).stdout.replace('-p', '').split()
-        parts = [names(f'{k}/3') for k in (1, 2, 3)]
+        parts = [names(part) for part in re.search(r'^ +part: \[(.*?)\]', (ROOT / '.github/workflows/build.yml').read_text(), re.M)[1].split(', ')]
         assert all(parts) and sorted(sum(parts, [])) == sorted(names()), parts
         # Two archives: the core, and every other group in a folder of its own.
         archives = sorted(path.name for path in served.iterdir())
@@ -185,8 +192,8 @@ def release():
             # A plugin alone needs no core.
             folder = Path(sh('download_binaries v0 overview', env=env).stdout.strip())
             assert sorted(path.name for path in folder.iterdir()) == ['vendetta-dashboard'], list(folder.iterdir())
-            # A group with nothing built for this host is passed over.
-            folder = Path(sh('download_binaries v0 discord', env=env).stdout.strip())
+            # A group the release does not have is passed over.
+            folder = Path(sh('download_binaries v0 nothing', env=env).stdout.strip())
             assert list(folder.iterdir()) == [], list(folder.iterdir())
             archive = served / f'vendetta-plugins-{target}.tar.gz'
             archive.write_bytes(archive.read_bytes() + b'changed')

@@ -1,0 +1,27 @@
+# Runs that ended red only because GitHub had no runner for a job (a Mac, mostly) ask for it again, twice at most.
+# The rest of the run stands: its green jobs and what they uploaded.
+name: ask-again
+on:
+  workflow_run:
+    workflows: [after-merge, nightly, release]
+    types: [completed]
+permissions:
+  actions: write  # to run the jobs again
+  checks: read
+  contents: read
+jobs:
+  ask:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+      && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        shell: bash  # with pipefail: a refused rerun is red
+        run: .github/scripts/ask-again "$RUN" | tee -a "$GITHUB_STEP_SUMMARY"

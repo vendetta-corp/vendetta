@@ -39,7 +39,7 @@ jobs:
 
   # The Mac jobs run on Intel images, and only for a change that reaches them. GitHub is short of Apple
   # silicon ones: a job that finds none in 15 minutes ends cancelled, and while it waits it holds one of
-  # the five places our plan has for Mac jobs, so others wait behind it. The build is checked for Apple
+  # the five places our plan has for Mac jobs, so others wait behind it; ask-again.yml asks for it again. The build is checked for Apple
   # silicon, which is what we ship.
   macos:
     needs: plan

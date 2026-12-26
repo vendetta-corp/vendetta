@@ -3,8 +3,8 @@
 # (.github/workflows/build.yml):
 #   scripts/release/pack.sh binaries OUT TARGET RELEASE_DIR
 #       vendetta-core-TARGET.tar.gz, the core's binaries RELEASE_DIR holds, and
-#       vendetta-plugins-TARGET.tar.gz, a folder for each other group with its binaries there;
-#       a group with none built here has no folder.
+#       vendetta-plugins-TARGET.tar.gz, a folder for each other group with its binaries there.
+#       Fails when a program is missing; only Linux has the Hyprland one.
 #   scripts/release/pack.sh packages [K/N]
 #       `-p PACKAGE` for each package of every group that builds on this host, for cargo; with K/N the
 #       Kth of N parts of them. Most of a build is linking each program: parts are built side by side.
@@ -16,19 +16,20 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 source ./install.sh
 
 binaries() {
-    local out="$1" target="$2" release="$3" name mode label kind entry rest files plugins
+    local out="$1" target="$2" release="$3" name mode label kind entry rest files plugins missing=""
     mkdir -p -- "$out"
     plugins="$(mktemp -d)"
     while read -r name mode label; do
         files=()
         while read -r kind entry rest; do
             [[ "$kind" == bin && "$rest" != *from=* && "$rest" != "-"* ]] || continue
-            [[ -f "$release/$entry" ]] && files+=("$entry")
+            if [[ -f "$release/$entry" ]]; then
+                files+=("$entry")
+            elif [[ "$entry $target" != vendetta-dictation-hyprland\ *-apple-darwin ]]; then
+                missing+=" $entry"
+            fi
         done < <(group_lines integrations/plugins.txt "$name")
-        if [[ ${#files[@]} -eq 0 ]]; then
-            printf 'skip %s: nothing built for %s\n' "$name" "$target"
-            continue
-        fi
+        [[ ${#files[@]} -gt 0 ]] || continue
         if [[ "$mode" == always ]]; then
             tar -czf "$out/vendetta-$name-$target.tar.gz" -C "$release" "${files[@]}"
         else
@@ -37,10 +38,9 @@ binaries() {
         fi
         printf 'packed %s: %s\n' "$name" "${files[*]}"
     done < <(plugin_groups integrations/plugins.txt)
-    if [[ -n "$(ls -A -- "$plugins")" ]]; then
-        tar -czf "$out/vendetta-plugins-$target.tar.gz" -C "$plugins" .
-    fi
+    [[ -n "$missing" ]] || tar -czf "$out/vendetta-plugins-$target.tar.gz" -C "$plugins" .
     rm -rf -- "$plugins"
+    [[ -z "$missing" ]] || { printf 'Not built for %s:%s\n' "$target" "$missing" >&2; return 1; }
 }
 
 packages() {

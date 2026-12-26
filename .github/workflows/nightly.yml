@@ -254,10 +254,10 @@ jobs:
     if: needs.plan.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 120
-    defaults: &ios-defaults
+    defaults:
       run:
         working-directory: ios
-    steps: &ios-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -282,13 +282,3 @@ jobs:
             ios/ci-out/*.log
             ios/ci-out/screens
           if-no-files-found: ignore
-
-  # Its simulator needs Apple silicon, which GitHub is often short of: a job no runner takes within 15
-  # minutes ends cancelled. It asks once more.
-  ios-again:
-    needs: ios
-    if: ${{ !cancelled() && needs.ios.result == 'cancelled' }}
-    runs-on: macos-26
-    timeout-minutes: 120
-    defaults: *ios-defaults
-    steps: *ios-steps
