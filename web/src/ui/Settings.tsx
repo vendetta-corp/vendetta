@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { apart } from "../model/apart";
-import { choose, lastPlace, placeHere, pushPlace } from "../model/servers";
+import { choose, lastPlace, placeHere, pushPlace, pushesFor } from "../model/servers";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
@@ -158,6 +158,15 @@ function SettingGroup({ title, note, children }: { title: string; note?: string;
   );
 }
 
+/** Whose pushes this browser takes, or would once turned on here. */
+function PushesFrom({ on }: { on: boolean }) {
+  const from = pushPlace();
+  const ours = pushesFor();
+  const whichever = ours?.coordinator ? ", whichever of its computers this page is on" : "";
+  if (from && !on) return `They come from ${from.name}. Turned on here, they come from ${ours?.name} instead${whichever}.`;
+  return `Messages, questions, and alerts reach this browser with no tab open. ${ours ? `They come from ${ours.name}${whichever}. ` : ""}A click opens the chat.`;
+}
+
 const HERE = "Only this browser.";
 
 const ACCENTS = ["default", "teal", "blue", "indigo", "purple", "pink", "red", "orange", "green", "graphite"];
@@ -230,7 +239,6 @@ export function Settings({ section }: { section?: "shortcuts" }) {
   const matchProjects = useApp((s) => s.matchProjects);
   const narration = useApp((s) => s.state.narration);
   const place = placeHere();
-  const pushes = pushPlace();
   const [confirm, setConfirm] = useState<Confirmation>();
   useEffect(() => {
     if (link.kind === "online") void store.loadManagerUpdates();
@@ -378,7 +386,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
                 />
               }
             >
-              {pushProblem ? <span className="push-problem">{pushProblem}</span> : pushes && !push ? `They come from ${pushes.name}. Turned on here, they come from ${place?.name} instead.` : "Messages, questions, and alerts reach this browser with no tab open. A click opens the chat."}
+              {pushProblem ? <span className="push-problem">{pushProblem}</span> : <PushesFrom on={push} />}
             </SettingRow>
             <SettingRow title="Manager updates" control={<Switch checked={!!managerUpdates} label="Manager updates" disabled={managerUpdates === undefined} onChange={(on) => void store.setManagerUpdates(on)} />}>
               A manager's replies to its team's updates alert you too. While off, they fold in its chat. Each manager's menu can override this.

@@ -26,6 +26,12 @@ export function writeLocal(name: string, value: unknown) {
   }
 }
 
+/** Changes `key` of the map kept as `name`, leaving what other tabs put in it. */
+export function writeEntry(name: string, key: string, value: unknown) {
+  const { [key]: _, ...others } = readLocal<Record<string, unknown>>(name, {});
+  writeLocal(name, value === undefined ? others : { ...others, [key]: value });
+}
+
 /** Forgets every value whose name starts with `start`. */
 export function dropLocal(start: string) {
   try {

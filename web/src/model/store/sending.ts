@@ -36,7 +36,7 @@ export class SendingSlice {
         } catch (error) {
           this.setUploading(clientId, undefined);
           // Stopped by the owner, or failed: it waits, failed, for Send again, which resumes it.
-          if (chat.findLocal(this.state, clientId)?.delivery === "sending") this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
+          if (!this.leaving && chat.findLocal(this.state, clientId)?.delivery === "sending") this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
           return;
         }
         this.setUploading(clientId, undefined);
@@ -90,6 +90,8 @@ export class SendingSlice {
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
+    // Held as the owner leaves this server: it goes again there.
+    if (this.leaving) return delivery;
     const server = this.direct?.id;
     if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId, server);
     if (delivery === "written") this.unanswered.set(clientId, { frame, again, server });
@@ -312,6 +314,7 @@ export class SendingSlice {
     this.letGo(message.clientId, current.blobs.length);
     this.release(message.clientId);
     this.marks.discarded(message.clientId);
+    this.settleHeld(message.clientId);
     this.scheduleSave();
     this.changed();
   }

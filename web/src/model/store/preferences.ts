@@ -9,7 +9,7 @@ import { placeholderId } from "../../kit/projectFiles";
 import { type PinChange, withPin } from "../../kit/support";
 import { toggleFold } from "../../kit/teams";
 import type * as Wire from "../../kit/wire";
-import { draftAttachments, draftAttachmentsLabel, writeHere, writeLocal } from "../storage";
+import { draftAttachments, draftAttachmentsLabel, writeEntryHere, writeHere, writeLocal } from "../storage";
 import type { AppStore } from "../store";
 import {
   type ChatMode,
@@ -185,7 +185,7 @@ export class PreferencesSlice {
     if (value) drafts[k] = value;
     else delete drafts[k];
     this.drafts = drafts;
-    writeHere("drafts", drafts);
+    writeEntryHere("drafts", k, value);
     this.changed();
   }
 
@@ -211,7 +211,7 @@ export class PreferencesSlice {
     if (label) media[k] = label;
     else delete media[k];
     this.draftMedia = media;
-    writeHere("draftMedia", media);
+    writeEntryHere("draftMedia", k, label);
     this.changed();
   }
 

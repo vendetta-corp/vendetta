@@ -1,13 +1,14 @@
 // What this browser keeps in IndexedDB, for the server the page is on: chat history, attachments,
 // and unsent things; and narrated audio, for all of them.
-import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany } from "idb-keyval";
+import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
+import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
 import { keeping, refuse, unneeded } from "./local";
 import { openStore } from "./servers";
 
 export { readLocal, writeLocal } from "./local";
-export { credentials, readHere, writeHere } from "./servers";
+export { credentials, readHere, writeEntryHere, writeHere } from "./servers";
 
 const state = openStore("vendetta-state", "kv");
 /** Attachments downloaded from Vendetta: a cache, bounded, any of it fetched again on demand. */
@@ -215,6 +216,27 @@ export const keptVoice = {
     // The audio is still in the blob store: without this only its bound is lost.
     await keeping("keptVoice", set("keptVoice", value, state));
   },
+};
+
+/** An unsent message as its server was left: on its way since `at`, or failed. */
+export interface HeldSend {
+  at: number;
+  message: Message;
+}
+
+/**
+ * The messages not sent when the owner chose another server, by client ID, beside the chats: another
+ * tab still on this server saves its own copy of those, which has none of them.
+ */
+export const heldSends = {
+  load: async (): Promise<Record<string, HeldSend>> => (await get<Record<string, HeldSend>>("held", state).catch(() => undefined)) ?? {},
+  add: (sends: Record<string, HeldSend>) => keeping("held", update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, ...sends }), state)),
+  drop: (ids: string[]) =>
+    keeping(
+      "held",
+      update<Record<string, HeldSend>>("held", (kept) => Object.fromEntries(Object.entries(kept ?? {}).filter(([id]) => !ids.includes(id))), state),
+    ),
+  clear: () => del("held", state).catch(() => {}),
 };
 
 /** An attachment of a chat's draft, as this device keeps it: its bytes and what they are. */

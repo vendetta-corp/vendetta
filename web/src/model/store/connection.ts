@@ -11,9 +11,9 @@ import type * as Wire from "../../kit/wire";
 import { answers, apart } from "../apart";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
-import { pushPlace } from "../servers";
+import { pushesFromHere } from "../servers";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
-import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
+import { base64ToBlob, credentials, draftAttachments, heldSends, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
@@ -156,17 +156,15 @@ export class ConnectionSlice {
 
   async unpair(this: AppStore) {
     for (const forget of this.unpairHooks) forget();
-    const pushes = pushPlace();
-    let unsubscribed: Promise<void> | undefined;
-    if (this.pushEnabled || (pushes && this.sameFleet(pushes))) {
-      unsubscribed = webPush.unsubscribe().catch(() => {});
-      writeLocal("webPush", false);
-    }
+    const unsubscribed = this.pushEnabled ? webPush.unsubscribe().catch(() => {}) : undefined;
+    if (this.pushEnabled) writeLocal("webPush", false);
     this.pushEnabled = false;
     this.session?.stop();
     this.session = undefined;
     credentials.clear();
     this.held.clear();
+    this.heldAt.clear();
+    await heldSends.clear();
     this.cancelSave();
     await persistence.clear();
     await this.blobs.clear();
@@ -465,6 +463,7 @@ export class ConnectionSlice {
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
     if (frame.type === "welcome") this.fetchAgain();
     if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
+    this.settleHeld();
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
@@ -596,7 +595,7 @@ export class ConnectionSlice {
       return [];
     });
     // Another server's notices name other chats by the same ids.
-    if (this.pushEnabled) webPush.closeShown(clears).catch(() => {});
+    if (this.pushEnabled && pushesFromHere()) webPush.closeShown(clears).catch(() => {});
     this.updateBadge();
     if (this.state !== stateBefore) this.scheduleSave(3000, 15_000);
     this.changed();

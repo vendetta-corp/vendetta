@@ -1,7 +1,8 @@
 // A page at an address of its own, paired with several servers: which one it is on, choosing another,
 // and what is unsent waiting for its own. Both servers here are the file's mock, under two names.
 import { readFileSync } from "node:fs";
-import { beforeEach, expect, test, vi } from "vitest";
+import { createStore, get, keys, delMany, update } from "idb-keyval";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MOCK, all, mock, online, openApp, reloadApp, screen, waitFor, within } from "../test/app";
 
 const at = (host: string) => MOCK.replace(/^http:\/\/[^:]+/, `ws://${host}`) + "/v1";
@@ -10,6 +11,11 @@ const SERVERS = [
   { key: "two", server: at("localhost"), token: "mock-token" },
 ];
 const OFF = { key: "off", server: "ws://127.0.0.1:9/v1", token: "mock-token" };
+
+/** What waits for the first server, and the same as if it had waited `hours` longer. */
+const state = () => createStore("vendetta-state.one", "kv");
+const kept = async () => (await get<Record<string, { at: number }>>("held", state())) ?? {};
+const older = (hours: number) => update<Record<string, { at: number }>>("held", (held) => Object.fromEntries(Object.entries(held!).map(([id, send]) => [id, { ...send, at: send.at - hours * 60 * 60 * 1000 }])), state());
 
 type User = Awaited<ReturnType<typeof openApp>>["user"];
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
@@ -21,7 +27,7 @@ beforeEach(() => {
   Object.defineProperty(location, "reload", { configurable: true, value: reload });
 });
 
-const open = (route = "#/topic/t4", servers: object[] = SERVERS, options: Parameters<typeof openApp>[1] = {}) => openApp(route, { apart: true, ...options, prefs: { servers: JSON.stringify(servers), server: '"one"' } });
+const open = (route = "#/topic/t4", servers: object[] = SERVERS, options: Parameters<typeof openApp>[1] = {}) => openApp(route, { apart: true, ...options, prefs: { servers: JSON.stringify(servers), server: '"one"', ...options.prefs } });
 
 /** Chooses `name` in the list, and loads the page the browser would. */
 async function choose(user: User, name: string, options?: Parameters<typeof reloadApp>[0]) {
@@ -78,8 +84,7 @@ test("a message held for more than a day waits for the owner, as its server no l
   await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
   ({ user } = await choose(user, "localhost"));
   await mock("/link?clear");
-  const held = JSON.parse(localStorage.getItem("vendetta.one.held")!);
-  localStorage.setItem("vendetta.one.held", JSON.stringify({ ...held, at: held.at - 24 * 60 * 60 * 1000 }));
+  await older(24);
   await choose(user, "127.0.0.1");
   await go("t4");
   await waitFor(() => expect(mine("Days ago")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
@@ -87,16 +92,19 @@ test("a message held for more than a day waits for the owner, as its server no l
 }, 60_000);
 
 test("a message held since before stays as old as it is when its server is left again", async () => {
-  const { user, store } = await open();
+  let { user } = await open();
   await mock("/link?deaf");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Still waiting{Enter}");
   await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
-  const held = () => JSON.parse(localStorage.getItem("vendetta.one.held")!);
-  await store.leave();
-  const at = held().at - 20 * 60 * 60 * 1000;
-  localStorage.setItem("vendetta.one.held", JSON.stringify({ ...held(), at }));
-  await store.leave();
-  expect(held().at).toBe(at);
+  const [id] = JSON.parse(await mock("/link")).unread;
+  ({ user } = await choose(user, "localhost"));
+  await older(20);
+  const { at } = (await kept())[id];
+  // Its server is silent this time too.
+  ({ user } = await choose(user, "127.0.0.1"));
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toContain(id));
+  await choose(user, "localhost");
+  expect((await kept())[id].at).toBe(at);
   await mock("/link?clear");
 }, 60_000);
 
@@ -176,4 +184,86 @@ test("a page that can't keep what is unsent stays where it is and says so", asyn
   await store.moveTo((await import("../model/servers")).places()[1]);
   expect(reload).not.toHaveBeenCalled();
   expect(await screen.findByText(/no room to keep what you haven't sent/)).toBeInTheDocument();
+}, 60_000);
+
+test("what waits survives another tab still on that server, whose copy of the chats lacks it", async () => {
+  let { user } = await open("#/topic/t5");
+  await mock("/drop?request=send&times=2");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Failed here{Enter}");
+  await waitFor(() => expect(mine("Failed here")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  await online();
+  const failedIds = await heard();
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "On its way{Enter}");
+  const unread = async (): Promise<string[]> => JSON.parse(await mock("/link")).unread;
+  await waitFor(async () => expect((await unread()).length).toBeGreaterThan(0));
+  const [id] = await unread();
+  ({ user } = await choose(user, "localhost"));
+  await mock("/link?clear");
+  const chats = (await keys<string>(state())).filter((key) => key.startsWith("chat:"));
+  await delMany(chats, state());
+  await choose(user, "127.0.0.1");
+  await go("t5");
+  await waitFor(() => expect(mine("On its way")[0]?.querySelector(".receipt")).toBeTruthy());
+  expect(await heard()).toEqual([id]);
+  expect(mine("Failed here")).toHaveLength(1);
+  expect(failedIds).not.toContain(id);
+  expect(mine("Failed here")[0].querySelector(".failed-mark")).toHaveTextContent("Retry");
+  await waitFor(async () => expect(await kept()).toEqual({}));
+}, 60_000);
+
+test("a notification of another server shows its chat there, says so, and leaves the owner's choice", async () => {
+  const { store } = await open("#/topic/t4", SERVERS, {});
+  localStorage.setItem("vendetta.webPush", '"two"');
+  store.openPush({ topic: "t5" });
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  expect(location.hash).toBe("#/push/t5");
+  await reloadApp();
+  expect(document.querySelector(".server-line")).toHaveTextContent("localhost");
+  expect(await screen.findByText("Now on localhost, where the notification came from")).toBeInTheDocument();
+  await waitFor(() => expect(location.hash).toBe("#/topic/t5"));
+  expect(localStorage.getItem("vendetta.server")).toBe('"one"');
+}, 60_000);
+
+/** The browser's push service: one subscription, and what the page was asked by the service worker. */
+function pushService() {
+  let key: ArrayBuffer | undefined;
+  const subscription = () => key && { endpoint: "https://push.example/1", options: { applicationServerKey: key }, toJSON: () => ({ endpoint: "https://push.example/1", keys: { p256dh: "p", auth: "a" } }), unsubscribe: async () => !(key = undefined) };
+  const registration = { active: { scriptURL: new URL("./sw.js?keep", location.href).href }, pushManager: { getSubscription: async () => subscription() ?? null, subscribe: async (options: { applicationServerKey: Uint8Array<ArrayBuffer> }) => ((key = options.applicationServerKey.buffer), subscription()) }, getNotifications: async () => [] };
+  vi.stubGlobal("PushManager", class {});
+  vi.stubGlobal("Notification", Object.assign(class {}, { permission: "granted" }));
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => registration, addEventListener() {}, ready: Promise.resolve(registration) } });
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "serviceWorker");
+});
+
+test("on a coordinator's computer, pushes come from the coordinator, which is told over a connection of its own", async () => {
+  pushService();
+  const hub = JSON.stringify({ coordinator: SERVERS[0].server, listed: [{ id: "w", name: "attic", url: SERVERS[1].server, state: "linked" }] });
+  await mock("/web-push?clear");
+  let { user, store } = await open("#/settings", [SERVERS[0]], { prefs: { "one.endpoints": JSON.stringify(hub) } });
+  ({ user, store } = await choose(user, "attic"));
+  // Another connection to it takes nothing of this page's.
+  const { state: before } = store;
+  await store.enablePush();
+  const told = async () => (JSON.parse(await mock("/web-push")) as { type: string }[]).map((frame) => frame.type);
+  expect(await told()).toEqual(["web_push_subscribe"]);
+  expect(store.state.epoch).toBe(before.epoch);
+  expect(localStorage.getItem("vendetta.webPush")).toBe('"one"');
+  expect(JSON.parse(localStorage.getItem("vendetta.pushTold")!)).toMatchObject({ server: "one", endpoint: "https://push.example/1" });
+  location.hash = "#/settings";
+  window.dispatchEvent(new Event("hashchange"));
+  expect(await screen.findByText(/They come from Coordinator, whichever of its computers this page is on/)).toBeInTheDocument();
+  // Known already, it is not told again before a day is over.
+  await store.syncPush();
+  expect(await told()).toHaveLength(1);
+  localStorage.setItem("vendetta.pushTold", JSON.stringify({ server: "one", endpoint: "https://push.example/1", at: Date.now() - 25 * 60 * 60 * 1000 }));
+  await store.syncPush();
+  expect(await told()).toEqual(["web_push_subscribe", "web_push_subscribe"]);
+  // Here it shows only what this computer itself hears of.
+  expect(store.showsPush({ topic: "t4" })).toBe(false);
+  await store.disablePush();
+  await waitFor(async () => expect((await told()).at(-1)).toBe("web_push_unsubscribe"));
 }, 60_000);

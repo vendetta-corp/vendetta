@@ -29,8 +29,8 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
-import { here } from "./servers";
-import { BlobCache, credentials, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
+import { placeHere, pushesOn, visiting } from "./servers";
+import { BlobCache, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";
@@ -128,6 +128,8 @@ export class AppStore {
   leaving = false;
   /** Sends on their way when this server was left, to go again once it answers. @internal */
   held = new Set<string>();
+  /** Since when each send held and not yet confirmed was on its way. @internal */
+  heldAt = new Map<string, number>();
   /** @internal */ sendingHeld = false;
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
@@ -307,7 +309,7 @@ export class AppStore {
   projectOverride: { focus: string; open: Record<string, boolean> } = { focus: "", open: {} };
   notificationsEnabled: boolean = readLocal("notifications", false);
   /** Web Push is on for this browser: pushes reach it with no tab open. */
-  pushEnabled: boolean = readLocal<unknown>("webPush", false) === (here || true);
+  pushEnabled: boolean = pushesOn();
   /** Why turning Web Push on did not work, as Settings says it. */
   pushProblem?: string;
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
@@ -450,6 +452,7 @@ export class AppStore {
       window.focus();
       this.openPush(target);
     });
+    webPush.onAsked((target) => this.showsPush(target));
     this.speaker.onChange = () => this.changed();
     this.alerts.listen();
     this.speaker.narrate = (text, part) => this.narrate(text, part);
@@ -467,13 +470,16 @@ export class AppStore {
     // Unsent attachments and kept voice notes live only here: ask the browser not to evict them.
     void persistStorage();
     void this.blobs.prune();
-    persistence.load().then((saved) => {
-      if (saved && this.state.epoch === "") {
+    Promise.all([persistence.load(), heldSends.load()]).then(([saved, held]) => {
+      const waited = Object.keys(held);
+      if ((saved || waited.length) && this.state.epoch === "") {
         // A send the page ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
         // One held since the owner chose another server goes by itself.
-        this.readHeld();
-        this.state = chat.failUnconfirmed(saved, [...this.held])[0];
+        this.state = this.takeHeld(saved ?? this.state, held);
+        this.state = chat.failUnconfirmed(this.state, [...this.held])[0];
+        // The rest wait in their chats from here on.
+        if (waited.length) void persistence.save(this.state).then(() => heldSends.drop(waited.filter((id) => !this.held.has(id))));
       }
       this.loaded = true;
       this.changed();
@@ -483,6 +489,7 @@ export class AppStore {
       this.pushLink();
       this.openLinkedReference();
       if (this.route.kind === "command") this.enterCommand();
+      if (visiting()) this.showToast(`Now on ${placeHere()?.name}, where the notification came from`);
     });
     window.addEventListener("hashchange", () => {
       // A key took this address up already ([`catchUpRoute`]).

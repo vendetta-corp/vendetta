@@ -3,7 +3,7 @@
 // and choosing loads the page again on that one's. A page a host serves has that host alone.
 import { type UseStore, createStore } from "idb-keyval";
 import { apart } from "./apart";
-import { dropLocal, readLocal, writeLocal } from "./local";
+import { dropLocal, readLocal, writeEntry, writeLocal } from "./local";
 
 export interface StoredCredentials {
   server: string;
@@ -46,6 +46,8 @@ const STORES = [
 const NEW = "new";
 /** The chosen server's key, in localStorage for the next tab and in sessionStorage for this one, which another tab's choice never moves. */
 const CHOSEN = "server";
+/** In sessionStorage: this tab shows another server than the owner chose, for a notification of its. */
+const VISIT = "visit";
 
 const named = (key: string, name: string) => (key ? `${key}.${name}` : name);
 const pairings = () => readLocal<Pairing[]>("servers", []);
@@ -98,21 +100,44 @@ export const placeHere = () => places().find((place) => place.key === here);
 /** A small value kept for this page's server alone. */
 export const readHere = <T>(name: string, fallback: T): T => readLocal(named(here, name), fallback);
 export const writeHere = (name: string, value: unknown) => writeLocal(named(here, name), value);
+export const writeEntryHere = (name: string, key: string, value: unknown) => writeEntry(named(here, name), key, value);
 
 /** The IndexedDB store `name` of this page's server. */
 export const openStore = (name: (typeof STORES)[number], table: string): UseStore => createStore(here ? `${name}.${here}` : name, table);
 
-function setChosen(key: string) {
-  tabs()?.setItem(CHOSEN, key);
-  if (key !== NEW) writeLocal(CHOSEN, key);
+/** Sets a value of this tab alone; false where the browser keeps none. */
+function setTab(name: string, value: string): boolean {
+  try {
+    tabs()!.setItem(name, value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-/** Loads the page again on `place`, at `hash`; without one, to pair with another server. */
-export function choose(place?: Place, hash = "#/") {
+/** Puts this tab on a server, and unless it only visits it, the next tabs too. */
+function setChosen(key: string, visit = false) {
+  const kept = setTab(CHOSEN, key);
+  if (key !== NEW && !(visit && kept)) writeLocal(CHOSEN, key);
+}
+
+/** Whether this load shows a server for a notification of its, said once. */
+export function visiting(): boolean {
+  const visit = tabs()?.getItem(VISIT) != null;
+  tabs()?.removeItem(VISIT);
+  return visit;
+}
+
+/**
+ * Loads the page again on `place`, at `hash`; without one, to pair with another server. A `visit`, as
+ * for a notification's chat, is this tab's alone: only the owner's own choice is kept as one.
+ */
+export function choose(place?: Place, { hash = "#/", visit = false }: { hash?: string; visit?: boolean } = {}) {
   if (place && place.key !== place.pairing.key && !place.pairing.used?.includes(place.key)) {
     writeLocal("servers", pairings().map((pairing) => (pairing.key === place.pairing.key ? { ...pairing, used: [...(pairing.used ?? []), place.key] } : pairing)));
   }
-  setChosen(place?.key ?? NEW);
+  setChosen(place?.key ?? NEW, visit);
+  if (visit) setTab(VISIT, "1");
   history.replaceState(null, "", location.pathname + hash);
   location.reload();
 }
@@ -125,6 +150,15 @@ export function lastPlace(): Place | undefined {
 
 /** The server whose pushes this browser takes, one at a time as its subscription is for one server's key. */
 export const pushPlace = (): Place | undefined => places().find((place) => place.key === readLocal<unknown>("webPush", false));
+
+/** The server that pushes for this page's: its coordinator, whichever of its computers the page is on. */
+export const pushesFor = (): Place | undefined => places().find((place) => place.key === placeHere()?.pairing.key);
+
+/** Whether this browser takes the pushes of this page's server, or of its coordinator. */
+export const pushesOn = (): boolean => (apart ? !!placeHere() && pushPlace()?.key === pushesFor()?.key : readLocal<unknown>("webPush", false) === true);
+
+/** Whether this page is on the server the pushes come from: elsewhere the same ids name other chats. */
+export const pushesFromHere = (): boolean => !apart || pushPlace()?.key === here;
 
 export const credentials = {
   load(): StoredCredentials | null {

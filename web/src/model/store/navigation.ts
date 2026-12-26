@@ -8,7 +8,7 @@ import type { LinkedChat, RunKind } from "../../kit/wire";
 import { workerIcon } from "../../kit/workers";
 import * as webPush from "../push";
 import { writeHere } from "../storage";
-import { pushPlace } from "../servers";
+import { here, pushPlace } from "../servers";
 import { testMs } from "../words";
 import { sectionsNow } from "../sections";
 import type { AppStore } from "../store";
@@ -50,12 +50,14 @@ export class NavigationSlice {
   /**
    * Opens a clicked push's chat, by its fleet key first, since the push may come from another
    * endpoint of the fleet. A chat not listed yet, as when the page has just loaded, opens once
-   * it is, within 30 s, unless the owner went elsewhere meanwhile.
+   * it is, within 30 s, unless the owner went elsewhere meanwhile. On another server than the
+   * push's, the page goes to that one if the chat is not listed soon: no choice of the owner's.
    */
   openPush(this: AppStore, target: webPush.PushTarget) {
-    // A server of another coordinator knows neither the chat nor its key: the push's own is chosen.
     const from = pushPlace();
-    if (from && !this.sameFleet(from)) return void this.moveTo(from, webPush.pushLink(target));
+    const visit = () => void this.moveTo(from, { hash: webPush.pushLink(target), visit: true });
+    // A server of another coordinator knows neither the chat nor its key.
+    if (from && !this.sameFleet(from)) return visit();
     this.pendingPush = undefined;
     const resolved = chat.pushOpen(this.state, target.topic, target.fleetKey);
     if (resolved !== "wait") return this.show({ kind: "topic", topic: resolved.topic });
@@ -65,8 +67,9 @@ export class NavigationSlice {
       if (this.pendingPush !== pending) return;
       this.pendingPush = undefined;
       if (location.hash !== pending.from) return;
+      if (from && from.key !== here) return visit();
       this.showToast(this.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat", true);
-    }, testMs("PUSH_WAIT", 30_000));
+    }, from && from.key !== here ? testMs("PUSH_VISIT", 8000) : testMs("PUSH_WAIT", 30_000));
   }
 
   /** A waiting push's chat is listed now. */

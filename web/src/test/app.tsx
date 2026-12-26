@@ -95,6 +95,7 @@ async function load(answersHold = 0, link = true) {
   // A fresh document root, as a page load has: what the last page set on <html> goes.
   for (const attribute of [...document.documentElement.attributes]) document.documentElement.removeAttribute(attribute.name);
   if (apart) document.documentElement.dataset.apart = "";
+  document.body.inert = false;
   document.title = "";
   // A fresh store, as a page load makes: the store is the module's. The last page's store goes
   // with its page: its listeners on the window and document (a route change, visibility) too.
