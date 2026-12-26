@@ -332,6 +332,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_forget_dropped(void*_Nonnull
 int8_t uniffi_vendetta_kit_fn_method_chatengine_has_older(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_KNOWN_KEYS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_KNOWN_KEYS
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_known_keys(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 int8_t uniffi_vendetta_kit_fn_method_chatengine_load_chat(void*_Nonnull ptr, RustBuffer key, RustBuffer json, RustCallStatus *_Nonnull out_status
@@ -5001,6 +5006,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_HAS_OLDER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_HAS_OLDER
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_has_older(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KNOWN_KEYS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KNOWN_KEYS
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_known_keys(void
     
 );
 #endif
