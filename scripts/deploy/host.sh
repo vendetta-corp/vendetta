@@ -186,7 +186,7 @@ keep() {
     done
     [[ ! -e "$config/install.toml" ]] || cp -p "$config/install.toml" "$staging/"
     # Never put back by itself, as chats go on: for a version that refuses the newer one's.
-    for file in "$state"/vendetta/notifications/messaging-*.json "$state"/vendetta/people/*/state/vendetta/notifications/messaging-*.json; do
+    for file in "$state"/{vendetta,vendetta-coordinator/plugins/vendetta,vendetta/people/*/state/vendetta}/notifications/{messaging-*,app-topics}.json; do
         [[ ! -e "$file" ]] || cp -p "$file" "$staging/chats/$(flat "$file")"
     done
     was="$(sed -n '/^@@commit/{n;p;}' "$staging/facts")" ran="$(services | sed 's/=.*//' | tr '\n' ' ')"
@@ -231,6 +231,7 @@ install_here() {
             cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
         done
         (. ./install.sh; install_web web)
+        [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
         bring_up all
     else
         source="$(record source)"
@@ -263,12 +264,12 @@ back() {
             [[ -d "share/$file" ]] || continue
             rm -rf "${share:?}/$file"; mkdir -p "$(dirname "$share/$file")"; mv "share/$file" "$share/$file"
         done
+        [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
         if [[ -z "$coordinator" ]]; then
             if [[ -e install.toml ]]; then
                 cp -p install.toml "$config/install.toml"
                 checkout_at "$(record source)" "$(record revision)" || true
             fi
-            [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
             for name in codex claude omp opencode agy; do
                 [[ ! -x "$bin/vendetta-harness-$name" ]] || "$bin/vendetta-harness-$name" install || echo "skipped $name"
             done

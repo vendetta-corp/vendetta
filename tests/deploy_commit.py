@@ -81,6 +81,7 @@ case "$*" in
     "people update") echo updated >> "$HOME/people.calls";;
 esac
 """
+COORDINATOR_UNIT = ".config/systemd/user/vendetta-coordinator.service"
 INSTALL = """#!/bin/bash
 install_web() { rm -rf "$HOME/.local/share/vendetta/web"; mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
 save_record() { printf 'plugins = "%s"\\nsource = "%s"\\nrevision = "%s"\\n' "$2" "$3" "$4" > "$1"; }
@@ -126,6 +127,7 @@ def archives(top: Path, commit: str, text: str = "") -> None:
     write(made / "plugins/app/vendetta-app", f"app of {commit}")
     write(made / "kit/install.sh", INSTALL)
     write(made / "kit/web/dist/index.html", commit)
+    write(made / "kit/integrations/vendetta-coordinator.service", commit)
     folder.mkdir()
     for name, part in (("kit", "kit"), *((f"{part}-{target}", part) for target in TARGETS for part in ("core", "plugins"))):
         with tarfile.open(folder / f"vendetta-{name}.tar.gz", "w:gz") as tar:
@@ -144,6 +146,8 @@ def machine(top: Path, name: str) -> Path:
     if name == "edge":
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
         write(home / "units/vendetta-coordinator.service", started.format(11))
+        write(home / COORDINATOR_UNIT, OLD)
+        write(home / ".local/state/vendetta-coordinator/plugins/vendetta/notifications/app-topics.json", "chats")
         return home
     if name == "desk":  # it was the coordinator once
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
@@ -246,9 +250,13 @@ def main() -> None:
         assert f'revision = "{OLD}"' in (desk / ".config/vendetta/install.toml").read_text()
         assert (desk / ".local/bin/.vendetta-commit").read_text() == OLD
         assert (desk / f".cache/vendetta-deploy/{BAD}/before/chats/notifications_messaging-1.json").read_text() == "chats"
+        edge = homes["edge"]
+        kept = f".cache/vendetta-deploy/{BAD}/before/chats"
+        assert [file.read_text() for file in (edge / kept).glob("*app-topics.json")] == ["chats"], list((edge / kept).iterdir())
         assert "did not come" not in out and "open=''" in state(desk), state(desk)
         assert "the last deploy here was" in deploy("--back", NEW, "--host", "edge", ok=False)
         deploy("--back", BAD[:9], "--host", "edge")
+        assert (edge / COORDINATOR_UNIT).read_text() == OLD
         all_run(OLD)
 
         # One whose scheduler ends as it starts goes back too.
@@ -266,6 +274,7 @@ def main() -> None:
         assert "asleep       NOT DEPLOYED" in out and "people updated" in out and "going back" not in out, out
         assert f"vendetta plugin install needs a clean checkout at {NEW[:9]}, which {top}/checkout is not" in out, out
         all_run(NEW)
+        assert (edge / COORDINATOR_UNIT).read_text() == NEW
         assert [folder.name for folder in (top / "me/.cache/vendetta-deploy-downloads").iterdir()] == [NEW]
         assert (desk / "people.calls").exists() and not (lap / "people.calls").exists()
         assert "nothing to do" in deploy()
