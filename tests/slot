@@ -105,8 +105,17 @@ jobs=$eighth threads=$(( eighth * 2 )) slots=2
 # 2 GB of memory at most, four jobs to a slot. nice keeps the owner's own use first; background
 # QoS (taskpolicy -b) would hold the builds to the efficiency cores.
 if [ "$portable" = 1 ]; then
-  memory=${VENDETTA_MEMORY_GB:-$(( $(sysctl -n hw.memsize 2>/dev/null \
-    || echo $(( $(getconf _PHYS_PAGES) * $(getconf PAGE_SIZE) ))) / 1073741824 ))}
+  memory=${VENDETTA_MEMORY_GB:-}
+  case $memory in *[!0-9]*|0*) echo "tests/slot: VENDETTA_MEMORY_GB=$memory is no number of GB" >&2; exit 64 ;; esac
+  if [ -z "$memory" ]; then
+    # By its whole path: PATH may lack /usr/sbin. A host that does not say counts as 8 GB.
+    bytes=$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null)
+    if [ -z "$bytes" ]; then
+      pages=$(getconf _PHYS_PAGES 2>/dev/null) page=$(getconf PAGE_SIZE 2>/dev/null)
+      case "$pages:$page" in *[!0-9:]*|:*|*:) ;; *) bytes=$(( pages * page )) ;; esac
+    fi
+    case $bytes in ''|*[!0-9]*) memory=8 ;; *) memory=$(( bytes / 1073741824 )) ;; esac
+  fi
   all=$(( VENDETTA_CORES * 3 / 4 ))
   [ "$all" -le $(( memory / 2 )) ] || all=$(( memory / 2 ))
   slots=$(( all / 4 > 0 ? all / 4 : 1 )) jobs=$(( all / slots > 0 ? all / slots : 1 ))

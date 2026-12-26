@@ -75,6 +75,14 @@ def check_share(temp, path):
             for one in running:
                 one.terminate()
                 one.communicate()
+    # A figure that is no number is refused, not counted with; without /usr/sbin on PATH the host's is found.
+    done = subprocess.run([str(ROOT / 'tests/slot'), 'true'], cwd=temp, env={**env, 'VENDETTA_MEMORY_GB': '16GB'},
+                          capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stderr) == (64, 'tests/slot: VENDETTA_MEMORY_GB=16GB is no number of GB\n'), done
+    bare = os.pathsep.join(entry for entry in env['PATH'].split(os.pathsep) if entry != '/usr/sbin')
+    done = subprocess.run([str(ROOT / 'tests/slot'), 'sh', '-c', 'echo "$CARGO_BUILD_JOBS"'], cwd=temp,
+                          env={**env, 'PATH': bare, 'VENDETTA_CORES': '1000'}, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and not done.stderr and int(done.stdout) > 0, done
     print('PASS builds on a Mac share three quarters of the cores and its memory, at nice 10')
 
 
