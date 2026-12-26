@@ -950,6 +950,25 @@ fn a_gap_is_filled_around_the_replies_held_in_it() {
     assert_eq!(held(&chat), all);
 }
 
+/// An entry the server sends by itself is shown by no prompt, whatever a frame before said: one
+/// that catches up gets the prompt as it is now before what was said of it then.
+#[test]
+fn an_entry_sent_by_itself_shows_beside_the_prompt_taken_for_it() {
+    let mut chat = Chat::new();
+    let typed = said("owner", "continue", 99, true);
+    chat.apply(&restarted("e1", std::slice::from_ref(&typed)));
+    let mut own = said("owner", "continue", 100, false);
+    own["copy_of"] = json!("101000500");
+    told(&mut chat, own.clone());
+    let mut frame = caught_up(&[said("owner", "continue", 40, true)], false);
+    frame["copies"] = json!({own["id"].as_str().unwrap(): typed["id"]});
+    chat.apply(&frame);
+    let mut again = typed;
+    again["same"] = json!([]);
+    chat.apply(&json!({"type": "edit", "seq": next_seq(), "message": again}));
+    assert_eq!(held(&chat), ["continue@40", "continue@99", "continue@100"]);
+}
+
 /// An edit of a message from before those held brings it, and what is between is asked for: the
 /// next page would begin before it.
 #[test]

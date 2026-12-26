@@ -375,8 +375,9 @@ impl App {
         // it: by itself, once that message is told apart from it.
         let freed = state.judged(&topic, judged);
         let freed: Vec<_> = batch.extract_if(.., |m| freed.contains(&m.id)).collect();
-        for message in freed {
+        for mut message in freed {
             state.push_quiet(message.clone());
+            message.same.clear();
             state.emit(json!({"type": "edit", "message": message}));
         }
         // One frame for the whole backfill, so clients add it at once

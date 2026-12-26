@@ -381,6 +381,15 @@ impl Chat {
         }
     }
 
+    /// Entry `id` of chat `k` shows by itself: no message of the owner's stands for it.
+    fn free_entry(&mut self, k: &str, id: &str) {
+        let list = self.state.messages.get_mut(k).into_iter().flatten();
+        for message in list.filter(|m| m.from == Sender::Owner && m.copies.has(id)) {
+            message.copy_of = None;
+            message.copies = Copies::default();
+        }
+    }
+
     /// A chat's transcript history as the server read it, without what it knows is held here;
     /// what it says is missing before it is asked for.
     fn apply_history(&mut self, frame: &Value) -> Vec<Effect> {
@@ -722,6 +731,9 @@ impl Chat {
                 let previous = self.find(message.topic.as_deref(), &message.id).cloned();
                 let alerted = brings_alert(&message, previous.as_ref());
                 let (topic, id) = (message.topic.clone(), message.id.clone());
+                if message.history {
+                    self.free_entry(&key(topic.as_deref()), &id);
+                }
                 let mut effects = self.take(message);
                 if alerted {
                     effects.push(Effect::Alerted { topic, id });
