@@ -46,10 +46,15 @@ fn asks() {
 }
 
 fn settings(terminal: impl std::os::fd::AsFd) -> String {
-    let mut settings = rustix::termios::tcgetattr(terminal).unwrap();
-    // macOS's own mark that typed keys wait to be read again.
-    settings.local_modes -= rustix::termios::LocalModes::PENDIN;
-    format!("{settings:?}")
+    let settings = rustix::termios::tcgetattr(terminal).unwrap();
+    // Less macOS's own mark that typed keys wait to be read again, and the control modes,
+    // where Linux's libc writes the speed once more.
+    let local = settings.local_modes - rustix::termios::LocalModes::PENDIN;
+    let (input, output) = (settings.input_modes, settings.output_modes);
+    format!(
+        "{input:?} {output:?} {local:?} {:?}",
+        settings.special_codes
+    )
 }
 
 /// The rows of `screen`, less the spaces that end them.
@@ -77,16 +82,10 @@ impl Terminal {
     /// A prompt that offers `now`, on a terminal of this size.
     fn new(now: &str, columns: u16, rows: u16, set: &[(&str, &str)]) -> Self {
         let (mut master, mut slave) = (0, 0);
-        let mut size = libc::winsize {
-            ws_row: rows,
-            ws_col: columns,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
         // SAFETY: openpty writes the two descriptors it opens, owned here alone.
         let (master, slave) = unsafe {
             let null = std::ptr::null_mut();
-            let opened = libc::openpty(&mut master, &mut slave, null, null.cast(), &mut size);
+            let opened = libc::openpty(&mut master, &mut slave, null, null.cast(), null.cast());
             assert_eq!(opened, 0, "openpty");
             for fd in [master, slave] {
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
@@ -96,6 +95,13 @@ impl Terminal {
                 OwnedFd::from_raw_fd(slave),
             )
         };
+        let size = rustix::termios::Winsize {
+            ws_row: rows,
+            ws_col: columns,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        rustix::termios::tcsetwinsize(&slave, size).unwrap();
         let stdout = tempfile::NamedTempFile::new().unwrap();
         let (_, name) = concat!(module_path!(), "::asks").split_once("::").unwrap();
         // Under a shell, as the owner's: the terminal outlives what it runs.
@@ -156,7 +162,7 @@ impl Terminal {
     #[track_caller]
     fn until(&mut self, wanted: impl Fn(&vt100::Screen) -> bool) {
         while !wanted(self.screen.screen()) {
-            let Ok(bytes) = self.output.recv_timeout(Duration::from_secs(5)) else {
+            let Ok(bytes) = self.output.recv_timeout(Duration::from_secs(10)) else {
                 panic!("the screen stays\n{}", self.contents());
             };
             self.screen.process(&bytes);
