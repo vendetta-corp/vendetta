@@ -8,7 +8,7 @@ pub use vendetta_protocol::relayed::{
     Command, ContextUse, Credits, HistoryEntry, Info, Limit, Message, Model, OfferedModel, Session,
     ToolCall,
 };
-use vendetta_protocol::{ProgressContent, ProviderId};
+use vendetta_protocol::{MessageImage, ProgressContent, ProviderId};
 
 /// Who answers on a harness socket.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +161,106 @@ pub struct HistoryContent {
     /// no text; and which prompts joined a turn.
     #[serde(default)]
     pub hidden: bool,
+}
+
+/// A conversation's transcript as the message log keeps it, from `offset` on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogRead {
+    pub session: SessionRef,
+    pub offset: u64,
+}
+
+/// What one part of a transcript says.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogPart {
+    pub path: PathBuf,
+    /// Where this part begins: 0 when the transcript is shorter than it was.
+    pub from: u64,
+    /// Where the next one does.
+    pub to: u64,
+    pub more: bool,
+    pub records: Vec<LogRecord>,
+}
+
+/// One thing a record says. `source` and `part` name it, the same at every reading.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogRecord {
+    pub source: String,
+    pub part: u32,
+    pub ts_ms: i64,
+    pub said: LogSaid,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LogSaid {
+    Prompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<MessageImage>,
+        /// A slash command, as the harness logs it.
+        command: bool,
+    },
+    Reply {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<MessageImage>,
+        /// Between two steps, with the turn going on.
+        interim: bool,
+        /// The harness's own words for why the turn ended.
+        error: bool,
+    },
+    Thinking {
+        text: String,
+    },
+    /// A tool call, whose `source` is its id where it has one.
+    Call {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks: Option<Asks>,
+        /// A string holds the beginning of one too long to keep.
+        input: serde_json::Value,
+    },
+    /// The call named `call` ended.
+    Result {
+        call: String,
+        failed: bool,
+        /// What was answered, when the call asked the owner.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+    },
+    Notice {
+        what: Noted,
+    },
+}
+
+/// What a tool call asks the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asks {
+    Question,
+    Approval,
+}
+
+/// What the log notes without words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Noted {
+    Interrupted,
+    /// A background job of its own ended.
+    FollowUp,
+    /// Input no person typed, as another agent's message or a compaction's summary.
+    Woken,
+    /// The reply before was sent back to the agent, and is not shown.
+    SentBack,
+    /// The error before was passed over, and is not shown.
+    Continued,
+    /// A record longer than any reader takes.
+    TooLong,
+    Unreadable,
 }
 
 /// A conversation's newest few messages, as of its transcript's size and time.

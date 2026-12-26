@@ -29,7 +29,8 @@ use vendetta_harness::{
     Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
     ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
     Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
-    session_metadata, wire::AccountLimits,
+    session_metadata,
+    wire::{AccountLimits, Asks},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
@@ -556,6 +557,36 @@ impl Plugin for Claude {
                 .join("\n"),
             _ => String::new(),
         })
+    }
+
+    fn keeps_log(&self) -> bool {
+        true
+    }
+
+    fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
+        reminder_content(value)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|block| block["type"] == "image")
+            .filter_map(|block| read_image(block).ok())
+            .collect()
+    }
+
+    fn asks(&self, name: &str) -> Option<Asks> {
+        match name {
+            "AskUserQuestion" => Some(Asks::Question),
+            "ExitPlanMode" => Some(Asks::Approval),
+            _ => None,
+        }
+    }
+
+    /// Claude keeps a question's answers beside the result's words.
+    fn answer(&self, value: &Value, id: &str) -> Option<String> {
+        value["toolUseResult"]["answers"]
+            .is_object()
+            .then(|| self.result_text(value, id))
+            .flatten()
     }
 
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
