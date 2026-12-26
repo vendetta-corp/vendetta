@@ -1009,14 +1009,15 @@ def plan(file, paths, config, selected, chosen, tier):
 
 
 def group(entry):
-    """The job a check runs in: rustfmt and clippy, the other Rust checks, the web's and website's, the
-    VMs (KVM), the containers (the sandbox image, rootless Podman), the desktop (Kitty), or the rest."""
+    """The job a check runs in: rustfmt and clippy, the other Rust checks, the web's and website's (and
+    the kit's Swift bindings: the web job caches the kit's dependencies), the VMs (KVM), the containers
+    (the sandbox image, rootless Podman), the desktop (Kitty), or the rest."""
     run = entry['run']
     if run.startswith(('cargo fmt', 'rustfmt', 'cargo clippy')):
         return 'lint'
     if run.startswith(('cargo ', 'tests/rust-tests', 'swift ')):
         return 'rust'
-    if run.startswith(('cd web', 'cd website', 'bun ', 'node ')) and not run.startswith('node tests/'):
+    if run.startswith(('cd web', 'cd website', 'bun ', 'node ', 'ios/scripts/kit.sh ')) and not run.startswith('node tests/'):
         return 'web'
     if entry.get('exclusive') == 'kvm' or '/dev/kvm' in entry.get('needs', ''):
         return 'vm'

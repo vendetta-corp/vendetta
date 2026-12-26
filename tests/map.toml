@@ -874,6 +874,15 @@ needs = "Chrome"
 note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=1 measures it sent with every hunk on the page. On its own ports."
 
 [[test]]
+run = "ios/scripts/kit.sh check"
+deploy = false  # every merged branch ran it in its gate, and main does
+# Cargo.lock: UniFFI's version, and main's run with a new one fills the web job's cache.
+paths = ["crates/kit/src/**", "crates/kit/Cargo.toml", "crates/kit/uniffi*", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "Cargo.lock", "ios/scripts/kit.sh", "ios/Packages/VendettaKit/Sources/VendettaKit/KitFFI.swift", "ios/Packages/VendettaKit/FFI/include/VendettaKitFFI.h"]
+except = ["crates/kit/src/wasm*.rs"]  # the web bindings
+note = "The kit compiles with its FFI feature, and the committed Swift bindings are what it generates: else run `ios/scripts/kit.sh bindings` and commit them."
+budget = 120  # builds the kit and UniFFI's generator: seconds warm, over a minute cold
+
+[[test]]
 run = "ios/scripts/kit-test.sh"
 tier = "nightly"
 paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "tests/fixtures/resources-*.json"]
