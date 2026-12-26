@@ -428,7 +428,7 @@ pub fn run(
                 pending = second;
                 event
             };
-            app.presence.note(&event, Instant::now());
+            app.note_presence(&event, Instant::now());
             if matches!(event, Event::FocusGained | Event::FocusLost) {
                 continue;
             }

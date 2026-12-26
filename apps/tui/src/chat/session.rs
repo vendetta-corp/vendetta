@@ -282,13 +282,19 @@ pub(crate) struct Resume {
 }
 
 enum Command {
-    Send(String),
+    /// A frame, and its hold on `Session::unwritten` until it is written or let go.
+    Send(String, Arc<()>),
     Stop,
 }
+
+/// How long closing waits for the frames sent just before to be written.
+const LAST_FRAMES: Duration = Duration::from_millis(500);
 
 /// The UI thread's handle on the link.
 pub(crate) struct Session {
     commands: mpsc::Sender<Command>,
+    /// Shared by every frame not written yet.
+    unwritten: Arc<()>,
     pub incoming: mpsc::Receiver<Incoming>,
     pub resume: Arc<Mutex<Resume>>,
     /// The endpoint connected to last, `ws://` or `wss://`: its `/media/` URLs.
@@ -315,6 +321,7 @@ impl Session {
             .expect("spawn the chat link");
         Self {
             commands,
+            unwritten: Arc::new(()),
             incoming,
             resume,
             url,
@@ -324,13 +331,21 @@ impl Session {
     /// Writes a frame on the live connection; one written while there is
     /// none is dropped, as the model's unanswered sends expect.
     pub(crate) fn send(&self, frame: &Value) {
-        let _ = self.commands.send(Command::Send(frame.to_string()));
+        let _ = self
+            .commands
+            .send(Command::Send(frame.to_string(), self.unwritten.clone()));
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Stop);
+        // The chooser may exit now, and the link's thread with it: what the
+        // last key sent, a chat read, goes first.
+        let until = Instant::now() + LAST_FRAMES;
+        while Arc::strong_count(&self.unwritten) > 1 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
@@ -570,7 +585,7 @@ impl Connection {
             match self.commands.recv_timeout(left) {
                 Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return false,
                 // Nothing goes while offline: the model sends again once online.
-                Ok(Command::Send(_)) => {}
+                Ok(Command::Send(..)) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => return true,
             }
         }
@@ -623,12 +638,12 @@ impl Connection {
             }
             loop {
                 match self.commands.try_recv() {
-                    Ok(Command::Send(text)) if authenticated => {
+                    Ok(Command::Send(text, _unwritten)) if authenticated => {
                         if socket.send(Message::text(text)).is_err() {
                             return Ended::Dropped;
                         }
                     }
-                    Ok(Command::Send(_)) => {}
+                    Ok(Command::Send(..)) => {}
                     Ok(Command::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
                         let _ = socket.close(None);
                         return Ended::Stopped;
@@ -721,7 +736,7 @@ impl Connection {
         loop {
             match self.commands.recv() {
                 Ok(Command::Stop) | Err(_) => return Ended::Stopped,
-                Ok(Command::Send(_)) => {}
+                Ok(Command::Send(..)) => {}
             }
         }
     }
@@ -1085,6 +1100,19 @@ mod tests {
                 return incoming;
             }
         }
+    }
+
+    #[test]
+    fn a_frame_sent_as_the_chooser_closes_is_written_first() {
+        let (_listener, mut served, session) = linked();
+        reported(&session, |incoming| {
+            matches!(incoming, Incoming::Link(Link::Online))
+        });
+        session.send(&json!({"type": "read", "topic": "t"}));
+        let unwritten = session.unwritten.clone();
+        drop(session);
+        assert_eq!(Arc::strong_count(&unwritten), 1, "written before it closed");
+        assert!(served.read().unwrap().into_text().unwrap().contains("read"));
     }
 
     #[test]
