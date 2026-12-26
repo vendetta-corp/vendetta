@@ -487,7 +487,14 @@ impl Keeper {
                 return Ok(false);
             }
         };
+        // From its start, whyever: what the log lacks has its place among what it has.
+        let restarted = part.from == 0 && self.chats.contains_key(key);
         let chat = self.chat(key, &target, Some(&part.path))?;
+        if !self.wordless.contains_key(key) {
+            // What it lacked before this start was said then.
+            let wordless = check::wordless(&self.log(), &chat)?;
+            self.wordless.insert(key.clone(), wordless);
+        }
         let (more, to) = (part.more, part.to);
         let new = to > part.from;
         self.bytes += to - part.from;
@@ -498,7 +505,7 @@ impl Keeper {
             mark: part.mark.cast_signed(),
         };
         let records = std::mem::take(&mut part.records);
-        if part.again || again.is_some() {
+        if restarted || again.is_some() {
             let mut order = again.map(|again| again.order).unwrap_or_default();
             if part.from == 0 {
                 order.clear();
@@ -686,7 +693,7 @@ impl Keeper {
             return Ok(());
         };
         let wordless = check::wordless(&self.log(), &chat.id)?;
-        if self.wordless.insert(key.clone(), wordless).unwrap_or(0) != wordless {
+        if self.wordless.insert(key.clone(), wordless) != Some(wordless) {
             eprintln!(
                 "Message log: chat {} lacks the words of {wordless} records",
                 chat.id

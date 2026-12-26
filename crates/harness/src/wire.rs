@@ -185,9 +185,6 @@ pub struct LogPart {
     /// Tells whether what was read before `to` is still what is there.
     pub mark: u64,
     pub more: bool,
-    /// It was read before by a reader that knew fewer forms, so it is read from its start.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub again: bool,
     pub records: Vec<LogRecord>,
 }
 

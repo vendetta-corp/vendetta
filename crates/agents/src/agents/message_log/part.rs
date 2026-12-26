@@ -54,10 +54,29 @@ pub(super) fn keep(
                     });
                 }
             }
-            said => entries.push(entry(source, record.ts_ms, said)),
+            said => {
+                let mut entry = entry(source, record.ts_ms, said);
+                // Read again, a call keeps its end: its result may come in a later part, or never.
+                if read_to.is_none()
+                    && matches!(entry.kind, Kind::Tool | Kind::Question | Kind::Approval)
+                {
+                    let known = log.find(chat, &entry.source)?.and_then(|row| row.data);
+                    keep_end(&mut entry.content.data, known.as_deref());
+                }
+                entries.push(entry);
+            }
         }
     }
     log.append(chat, &entries, read_to)
+}
+
+/// The end that `known`, a call's data in the log, has.
+fn keep_end(data: &mut Option<String>, known: Option<&str>) {
+    let known: Option<Value> = known.and_then(|known| serde_json::from_str(known).ok());
+    let known = known.unwrap_or_default();
+    if let (Some(failed), Some(at_ms)) = (known["failed"].as_bool(), known["ended_ms"].as_i64()) {
+        end(data, failed, at_ms);
+    }
 }
 
 /// A tool call's data once it ended.

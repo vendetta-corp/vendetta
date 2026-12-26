@@ -1862,14 +1862,7 @@ both! {
         assert_eq!(read(first.to, first.mark ^ 1).from, 0);
         assert_eq!(read(u64::MAX, 0).from, 0);
         // What an earlier reader read, which knew fewer forms, is read again.
-        let again = |offset, mark| {
-            let part = read(offset, mark);
-            (part.from, part.again)
-        };
-        assert_eq!(again(first.to, first.mark), (whole, false));
-        assert_eq!(again(first.to, first.mark.wrapping_sub(1)), (0, true));
-        assert_eq!(again(first.to, first.mark.wrapping_add(1)), (0, false));
-        assert_eq!(again(0, 0), (0, false));
+        assert_eq!(read(first.to, first.mark.wrapping_sub(1)).from, 0);
     }
 }
 
@@ -1883,6 +1876,10 @@ both! {
         let queued = |prompt: Value, origin: Value| json!({"type": "attachment", "message": null,
             "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, "origin": origin}});
         let user = |content: Value| json!({"message": {"role": "user", "content": content}});
+        let with = |mut record: Value, more: Value| {
+            record.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            record
+        };
         let picture = json!({"type": "image", "source":
             {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
         let human = json!({"kind": "human"});
@@ -1891,11 +1888,24 @@ both! {
             ("typed while it worked", queued(json!("words"), human.clone()), "P0 words"),
             ("with a picture", queued(json!([{"type": "text", "text": "words"}, picture]), human.clone()), "P1 words"),
             ("another session's, then", queued(json!("words"), json!({"kind": "peer"})), "T words"),
+            ("Vendetta's, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta"})), "P0 words"),
+            ("nobody named, then", queued(json!("words"), json!(null)), "P0 words"),
+            ("a picture alone, then", queued(json!([picture]), human.clone()), "P1 "),
+            ("another plugin's, then", queued(json!("words"), json!({"kind": "plugin", "name": "other"})), "T words"),
+            ("a channel's, then", queued(json!("words"), json!({"kind": "channel"})), "T words"),
+            ("a channel's tag", with(user(json!("<channel>words")), json!({"origin": {"kind": "channel"}})), "T <channel>words"),
+            ("a task's end, then", queued(json!("words"), json!({"kind": "task-notification"})), "-"),
+            ("a tag of a task's end", with(user(json!("<div>words")), json!({"origin": {"kind": "task-notification"}})), "-"),
+            ("a reminder, then", queued(json!("<system-reminder>words"), human.clone()), "-"),
+            ("Claude's own, then", with(queued(json!("words"), human.clone()), json!({"isMeta": true})), "-"),
             ("a subagent's report", queued(json!("words"), json!({"kind": "peer", "handback": true})), "-"),
             ("pasted", user(json!("<pasted_content id=\"1\">words")), "P0 <pasted_content id=\"1\">words"),
+            ("pasted, with a reminder", user(json!([{"type": "text", "text": "<pasted_content>words\n<system-reminder>x</system-reminder>"},
+                {"type": "text", "text": "<system-reminder>x</system-reminder>"}])), "P0 <pasted_content>words"),
             ("any other tag", user(json!([{"type": "text", "text": "<div> words"}])), "P0 <div> words"),
             ("pasted in a turn", user(steered("<pasted_content>words")), "P0 <pasted_content>words"),
-            ("another session's in a turn", user(steered("<peer>words")), "T <peer>words"),
+            ("another tag in a turn", user(steered("<div>words")), "P0 <div>words"),
+            ("another session's in a turn", user(steered("<agent-message from=\"a\">words")), "T <agent-message from=\"a\">words"),
             ("a task's end in a turn", user(steered("<task-notification>words")), "-"),
             ("Claude's own", user(json!("<local-command-stdout>words")), "-"),
             ("a new kind of block", user(json!([{"type": "voice", "words": "words"}])), "?"),

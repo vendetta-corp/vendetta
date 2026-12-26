@@ -124,7 +124,6 @@ impl Harness for Echo {
             to: read.offset + 1,
             mark: read.mark,
             more: true,
-            again: true,
             records: vec![
                 record(LogSaid::Prompt {
                     text: "do it".into(),

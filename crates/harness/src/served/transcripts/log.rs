@@ -43,16 +43,8 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         .context("Transcript header does not match this conversation")?;
     let blob_root = provider.blob_root(&path, &header.1);
     let len = file.metadata()?.len();
-    let there = (read.offset <= len)
-        .then(|| mark(&file, read.offset))
-        .transpose()?;
-    let from = if there == Some(read.mark) {
-        read.offset
-    } else {
-        0
-    };
-    let earlier = |there: u64| (1..=READER).any(|by| there.wrapping_sub(by) == read.mark);
-    let again = read.offset > 0 && there.is_some_and(earlier);
+    let same = read.offset <= len && mark(&file, read.offset)? == read.mark;
+    let from = if same { read.offset } else { 0 };
     file.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::new((&file).take(len - from));
     let mut records = Vec::new();
@@ -114,7 +106,6 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         to,
         mark: mark(&file, to)?,
         more,
-        again,
         records,
     }))
 }
