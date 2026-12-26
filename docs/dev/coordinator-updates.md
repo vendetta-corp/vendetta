@@ -27,5 +27,4 @@ These rules are the owner's: change them only when asked.
 
 ## Validation
 
-Owned installs use `VENDETTA_INSTALL_PREFIX`. `install.sh` or `binaries.txt`
-changes also run `python3 tests/install_binary.py`.
+Owned installs use `VENDETTA_INSTALL_PREFIX`.

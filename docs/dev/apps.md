@@ -26,7 +26,6 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 - A chat's `managers`: the teams watcher's placement, else its agent's listing, else an unbound start's `managed_by`; a new member never shows top-level first.
 - `page_state`: at most 16 followed pages per connection; inotify only while some page is followed; frames never go to the connection whose save it was.
 - Reply videos convert off the router thread, one at a time; a reply never waits for its conversion.
-- A linked worker's app passes its read markers to the coordinator's, whose pushes set the badge (`coordinator-apps.md`, "Relay").
 - Foreground presence (`presence {foreground, topic?}`) expires on the server after 90 s unless renewed; active clients renew every 60 s. Web counts as foreground only while visible, focused, and active within 2 min (pointer, key, or scroll), reporting immediately on `visibilitychange`, `focus`, `blur`, and `pagehide`. iOS reports foreground only in `.active` (`.inactive`, `.background`, and locked screen report `false`).
 - Worker fallback: `connect.rs`, `session.ts`, `Session.swift`; worker icons are validated in `vendetta_app_wire::workers`, which the coordinator checks too.
 
@@ -42,7 +41,6 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 ## Validation
 
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).
-- Web: `bun run check`, `bun run test`, `bun run e2e` in `web/`. Each builds the kit to WebAssembly first, needing the `wasm32-unknown-unknown` target and `wasm-bindgen` at the version `crates/kit/Cargo.toml` pins. Without `web/node_modules` every script fails at once.
+- Web: `bun run check`, `bun run test`, `bun run e2e` in `web/`. Setup: [machine-setup.md](machine-setup.md).
 - What a screen shows and does goes in the DOM tests (`src/**/*.test.tsx`, happy-dom, `openApp` in `src/test/app.tsx`); `e2e/` only for what needs a real browser: layout, scrolling, animation, media, clipboard, touch.
 - e2e specs wait for the link with `online` (`e2e/helpers.ts`), bounded by `VENDETTA_TEST_LINK_MS`. `E2E_THROTTLE=6` slows CPU sixfold to surface timing flakes. A whole run stops after `VENDETTA_TEST_E2E_MS`; failed tests' folders are kept in `web/test-results-failed/TIME/`.
-- iOS: [iOS checks](apps-ios-checks.md).
