@@ -11,7 +11,9 @@ permissions:
   contents: read
 jobs:
   ask:
-    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    if: >-
+      github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+      && github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -21,4 +23,5 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.event.workflow_run.id }}
+        shell: bash  # with pipefail: a refused rerun is red
         run: .github/scripts/ask-again "$RUN" | tee -a "$GITHUB_STEP_SUMMARY"
