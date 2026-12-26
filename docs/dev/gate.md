@@ -15,7 +15,7 @@ machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-spe
 - Web: `bun run check:gate` (tsc against a debug build of the kit) and `bun run test:related FILES`
   (an app-rendering `*.test.tsx` only when it changed itself).
 - The kit for iOS: `ios/scripts/kit.sh check`, in the `web` job.
-- `tests/agents_docs.py` and the light scripts at `tier = "gate"`. `run.py --check` refuses a gate
+- `ios/scripts/kit-test.sh`, `tests/agents_docs.py` and the light scripts at `tier = "gate"`. `run.py --check` refuses a gate
   entry that needs an itest or release build, a fixed port, the desktop, a container or VM, isim,
   or the e2e.
 
@@ -25,19 +25,18 @@ lists those a change needs.
 
 ## On GitHub
 
-`ci.yml` runs the gate on every pull request and on main, one job per `run.py` group (`lint`, `rust`,
-`web`, `other`); the job `gate` is their result and replaces a run here. `macos` and `dictation-macos` are
-apart: where they run they must be green too; rerun a cancelled one (no Mac was free).
-`plan` names on the run's page what is left: a gate check with `hosted = false`, to run here before
-merging (none today), Deploy's, and nightly's. Only main saves caches.
+`ci.yml` runs the gate on every pull request and on main, one job per `run.py` group; the job `gate` is
+their result, all a merge waits for, and replaces a run here. After the merge main's run adds the Mac jobs
+and the merge's nightly checks ([nightly.md](nightly.md)); `merged` names a red merge. Rerun a cancelled
+Mac job (no Mac was free). `plan` names what is left. Only main saves caches.
 
 ## Budgets
 
-The gate fails on a new slow test: a Rust test of 2 s or more, or a light check over 20 s or its map
-entry's `budget = SECONDS`. Each runs again first and is judged by its own time
-(`tests/fixtures/own_time.py`), a Rust test failing only at 3 s or more: wall time less waits for a CPU
-or the disk, so load never fails it, but can hide a slow wait: `not judged` names the test. Without
-cgroups (macOS, a container: GitHub's gate) wall time counts.
+The gate names what is over a limit and passes; nightly fails on it: a documentation size
+(`tests/agents_docs.py`), a Rust test of 2 s or more, a light check over 20 s or its map entry's
+`budget = SECONDS`. Nightly runs a slow one again and judges its own time (`tests/fixtures/own_time.py`),
+a Rust test from 3 s: wall time less waits for a CPU or the disk; without cgroups (macOS, a container)
+wall time.
 
 Make it faster: wait on the event, not a fixed sleep; shorten the timer it waits out
 (`VENDETTA_TEST_<NAME>_MS`); in the World, let `TIME_SCALE` pace it. Or mark it slow, moving it to

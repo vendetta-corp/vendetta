@@ -8,6 +8,8 @@
                                             smoke, a few minutes
     python3 tests/run.py --tier nightly     every mapped check (--all); .github/workflows/nightly.yml runs it on
                                             GitHub's runners in jobs: --hosted --group GROUP --shard K/N
+    python3 tests/run.py --tier nightly --after-gate --changed BASE
+                                            what the gate left of them: ci.yml after a merge, nightly.yml for a branch
     python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
     python3 tests/run.py --trend            the last Deploy round against the rounds before it
@@ -59,10 +61,13 @@ times its usual time and at least 30 minutes), which fails; then it runs each fa
 are over their time budget not at all, as it measured them again itself): one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
 
-The gate's budgets (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, runs again
-alone and fails the run if its own time, without its waits for a CPU or the disk, is over there too
-(tests/fixtures/own_time.py; one that fails there is a flake); tests/rust-tests
---gate fails on a Rust test of 2 s or more likewise. Each run is kept for the trend (tests/fixtures/trend.py),
+`--after-gate`, with `--tier nightly` and a change, leaves out what the gate ran: the gate's checks, but
+quarantined ones, and the Rust tests of packages with none marked slow. `--plan` then lists the jobs too.
+
+The limits (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, and a Rust test of 2 s or
+more. The gate names what is over one and passes. Nightly runs it again alone and fails if its own time,
+without its waits for a CPU or the disk, is over there too (tests/fixtures/own_time.py; one that fails
+there is a flake); VENDETTA_LIMITS=fail tells the checks that hold limits of their own. Each run is kept for the trend (tests/fixtures/trend.py),
 with its checks' times in the run, not in reruns; a Deploy round (a whole `--tier deploy` run, or
 one with `--round`) ends with `slower:` lines for what grew 20% or more over the median of recent rounds.
 """
@@ -97,11 +102,14 @@ LIGHT_BEFORE = {'bun', 'web'}
 # The gate's Rust checks, which it cuts to what changed (narrow_rust).
 RUST_NARROWED = ('cargo fmt --all --check', 'tests/rust-tests', 'cargo clippy --workspace --all-targets --locked -- -D warnings')
 RUST_GATE = 'tests/rust-tests --gate'
+# Every unit test of the web without the gate's file names (narrow_web).
+WEB_RELATED = 'cd web && bun run test:related'
+DOC_TESTS = 'cargo test --workspace --locked --doc'
 IMPACT_SPECS = 10
 # The lint of fixed sleeps in test code, given the change's base.
 SLEEPS = 'python3 tests/sleeps.py'
-# A light gate check (not cargo's) taking longer than this fails the gate, unless its map entry
-# gives its own `budget`; one over it runs again alone first, and fails only if its own time is over it there.
+# A light gate check (not cargo's) taking longer than this is over the limit, unless its map entry
+# gives its own `budget`: the gate says so, nightly fails when it is over it alone too, by its own time.
 LIGHT_BUDGET = float(os.environ.get('VENDETTA_GATE_CHECK_BUDGET') or 20)
 
 
@@ -278,8 +286,8 @@ _WORKSPACE = []
 
 
 def workspace():
-    """The workspace's packages from cargo metadata: {name: (home, edition)} and {name: direct
-    dependents}, or None when cargo cannot tell."""
+    """The workspace's packages from cargo metadata: {name: (home, edition)}, {name: direct
+    dependents} and the names of those with a library, or None when cargo cannot tell."""
     if not _WORKSPACE:
         done = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked', '--offline'],
                               cwd=ROOT, capture_output=True, text=True)
@@ -294,7 +302,9 @@ def workspace():
                 for dep in p['dependencies']:
                     if dep.get('path') and dep['name'] in homes:
                         users.setdefault(dep['name'], set()).add(p['name'])
-            _WORKSPACE.append((homes, users))
+            libraries = {p['name'] for p in packages for target in p['targets']
+                         if {'lib', 'rlib', 'proc-macro'} & set(target['kind'])}
+            _WORKSPACE.append((homes, users, libraries))
     return _WORKSPACE[0]
 
 
@@ -311,7 +321,7 @@ def rust_scope(paths):
     known = workspace()
     if known is None:
         return None
-    homes, _ = known
+    homes = known[0]
     changed, whole = set(), False
     for path in paths:
         if path in ('Cargo.toml', 'Cargo.lock'):
@@ -362,6 +372,26 @@ def narrow_rust(entry, paths):
         return {**entry, 'run': f'cargo clippy --locked --all-targets{flags} -- -D warnings', 'impact': why}
     return {**entry, 'run': RUST_GATE + flags,
             'impact': why + '; tests of 2 s or more run nightly (.config/nextest.toml)'}
+
+
+def narrow_after_gate(entry, paths):
+    """A nightly cargo check cut to the packages the change reaches, or None: the doc tests of those with
+    a library; every test of those with one the gate leaves out as slow. The whole workspace for Cargo.lock
+    or the workspace manifest, of which the gate runs no test."""
+    scope = rust_scope([path for path in paths if matches(entry, path)])
+    if scope is None or scope[1]:
+        return entry
+    changed, (_, users, libraries) = scope[0], workspace()
+    if entry['run'] == DOC_TESTS:
+        packages, command = changed & libraries, 'cargo test --locked --doc'
+    else:
+        slow = {binary.split('::')[0] for binary, _ in trend.slow_list(ROOT / '.config/nextest.toml')}
+        packages = (changed | {user for name in changed for user in users.get(name, ())}) & slow
+        command = 'tests/rust-tests'
+    if not packages:
+        return None
+    return {**entry, 'run': command + ''.join(f' -p {name}' for name in sorted(packages)),
+            'impact': f'{len(packages)} packages the change reaches'}
 
 
 def narrow_web(entry, paths):
@@ -676,8 +706,10 @@ def gate(before):
     parser.add_argument('--after', action='store_true', help='only the deploy checks with deploy = "after"')
     parser.add_argument('--group', choices=GROUPS, action='append',
                         help='only the checks of this group (the jobs of ci.yml and nightly.yml); again for more')
+    parser.add_argument('--after-gate', action='store_true',
+                        help='with --tier nightly and a change: only what the gate left of its checks')
     parser.add_argument('--plan', metavar='FILE',
-                        help='with paths: list the checks and what a hosted gate leaves out, and write both to FILE (ci.yml)')
+                        help='list the checks and what a hosted gate leaves out, and write both to FILE (ci.yml, nightly.yml)')
     parser.add_argument('--shard', type=shard, metavar='K/N', help='only the Kth of N parts of the checks, by name')
     parser.add_argument('--hosted', action='store_true', help='leave out the checks with `hosted = false`')
     parser.add_argument('paths', nargs='*')
@@ -698,9 +730,15 @@ def gate(before):
         if args.plan and not paths:  # a change of nothing has nothing to run
             plan(Path(args.plan), paths, config, [], set(), 'gate')
             return 0
+        if args.after_gate and not paths:
+            return 0
     tier = 'nightly' if args.all else args.tier or 'gate'
     wanted = {'gate': {'gate'}, 'deploy': {'gate', 'deploy'}, 'nightly': set(TIERS)}[tier]
     quarantined = config.get('quarantine', {})
+    if args.after_gate and (tier != 'nightly' or not (paths or args.changed)):
+        parser.error('--after-gate is for --tier nightly and a change')
+    # Read by tests/rust-tests and tests/agents_docs.py.
+    os.environ['VENDETTA_LIMITS'] = 'fail' if tier == 'nightly' else 'say'
     in_tier = lambda entry: entry.get('tier', 'gate') in wanted
     if not paths:
         if tier == 'gate':
@@ -726,6 +764,9 @@ def gate(before):
             selected = without_missing(selected)
         chosen = {entry['run'] for entry, _ in selected}
         selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
+        if args.after_gate:
+            selected = [(entry, why) for entry, why in selected if entry.get('tier', 'gate') != 'gate'
+                        or entry['run'] in quarantined or entry['run'] == 'tests/rust-tests']
         base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
         core = [word.removeprefix('web/') for entry in config['test'] if entry.get('core')
                 for word in shlex.split(entry['run']) if word.endswith('.spec.ts')]
@@ -740,9 +781,11 @@ def gate(before):
                 if entry is None:
                     print('The web e2e: no spec runs what changed (web/e2e/impact.jsonl).')
                     continue
+            elif args.after_gate and entry['run'] in ('tests/rust-tests', DOC_TESTS):
+                entry = narrow_after_gate(entry, paths)
             elif tier != 'nightly' and entry['run'] in RUST_NARROWED:
                 entry = narrow_rust(entry, paths)
-            elif tier != 'nightly' and entry['run'] == 'cd web && bun run test:related':
+            elif tier != 'nightly' and entry['run'] == WEB_RELATED:
                 entry = narrow_web(entry, paths)
             elif entry['run'] == SLEEPS:
                 entry = {**entry, 'run': f'{SLEEPS} --base {base}', 'impact': f'the lines added since {base[:10]}'}
@@ -766,7 +809,7 @@ def gate(before):
     if args.plan:
         plan(Path(args.plan), paths, config, [entry for entry, _ in selected], chosen, tier)
     if args.group:
-        selected = [(entry, why) for entry, why in selected if group(entry) in args.group]
+        selected = [(entry, why) for entry, why in selected if group(entry, tier) in args.group]
     if args.shard:
         part, parts = args.shard
         selected = [pair for index, pair in enumerate(sorted(selected, key=lambda pair: pair[0]['run']))
@@ -838,6 +881,11 @@ def gate(before):
             return None
         return 'gate' if builds_rust_tests(entry) else 'light'
 
+    def limited(entry):
+        """Whether the limit on a light gate check's time is on this run of it: not on one nightly runs whole."""
+        return (tier in ('gate', 'nightly') and entry.get('tier', 'gate') == 'gate' and not builds_rust_tests(entry)
+                and not (tier == 'nightly' and entry['run'] == WEB_RELATED))
+
     def needs(entry):
         # The cargo checks wait for every build, so they never hold a build slot a test waits on.
         return befores if builds_rust_tests(entry) else entry.get('before', [])
@@ -860,7 +908,7 @@ def gate(before):
                 skipped_now.append(entry['run'])
             elif timing['code']:
                 failed.append(entry['run'])
-            elif light(entry) == 'light' and timing['seconds'] > budget(entry):
+            elif limited(entry) and timing['seconds'] > budget(entry):
                 over_budget.append(entry['run'])
         finally:
             with wake:
@@ -910,7 +958,7 @@ def gate(before):
     flakes = []
     entries = {entry['run']: entry for entry, _ in selected}
     codes = {timing['command']: timing['code'] for timing in timings}
-    timed = {command for command, code in codes.items() if code == gate_budget.OVER and command.startswith(RUST_GATE)}
+    timed = {command for command, code in codes.items() if code == gate_budget.OVER and command.startswith('tests/rust-tests')}
     retry = [command for command in failed if command in entries and not skipped_build(entries[command], done)
              and command not in timed]
     if retry:
@@ -924,8 +972,14 @@ def gate(before):
         if again['code'] == 0:
             failed.remove(command)
             flakes.append((command, 'failed, then passed alone'))
-    # Each check over its budget once more, alone, by its own time: load stretches a check's wall time.
+    # The gate only names each check over its budget. Nightly runs it once more, alone, by its own time: load
+    # stretches a check's wall time.
     over = []
+    took = {timing['command']: timing['seconds'] for timing in timings}
+    if tier != 'nightly':
+        for command in over_budget:
+            print(f'{gate_budget.SAID}: {command} took {took[command]:.0f} s of {budget(entries[command]):g} s')
+        over_budget = []
     if over_budget:
         print(f'\nRunning the {len(over_budget)} check{"s" * (len(over_budget) > 1)} over budget again, alone:', flush=True)
     for command in over_budget:
@@ -974,7 +1028,22 @@ def missing_program(entry):
 
 
 # The jobs of .github/workflows/{ci,nightly}.yml, a group or two each.
-GROUPS = ('lint', 'rust', 'web', 'vm', 'containers', 'desktop', 'other')
+GROUPS = ('lint', 'rust', 'web', 'kit', 'vm', 'containers', 'desktop', 'other')
+# Into how many jobs nightly.yml splits all of a group's checks: a change's few go into fewer.
+SHARDS = {'other': 4, 'web': 2, 'vm': 2}
+
+
+def jobs(selected, config):
+    """nightly.yml's jobs for `selected`: each group but the Rust ones, in as many shards as its share of the
+    group's checks needs."""
+    count = lambda entries, name: sum(group(entry, 'nightly') == name for entry in entries)
+    every = [entry for entry in config['test'] if entry['paths'] and entry.get('hosted') is not False]
+    found = []
+    for name in GROUPS[2:]:
+        if (some := count(selected, name)):
+            shards = min(SHARDS.get(name, 1), -(-SHARDS.get(name, 1) * some // count(every, name)))
+            found += [{'group': name, 'shard': f'{k}/{shards}'} for k in range(1, shards + 1)]
+    return found
 
 
 def left_out(paths, config, chosen, tier):
@@ -995,11 +1064,11 @@ def left_out(paths, config, chosen, tier):
 
 
 def plan(file, paths, config, selected, chosen, tier):
-    """Writes what ci.yml's jobs need to `file`: `groups` with a check to run, and the checks left out
-    (left_out), which it names too."""
+    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, nightly's `jobs`, and the
+    checks left out (left_out), which it names too."""
     left = left_out(paths, config, chosen, tier)
-    file.write_text(json.dumps({'groups': [name for name in GROUPS if any(group(entry) == name for entry in selected)],
-                                **left}) + '\n')
+    file.write_text(json.dumps({'groups': [name for name in GROUPS if any(group(entry, tier) == name for entry in selected)],
+                                **({'jobs': jobs(selected, config)} if tier == 'nightly' else {}), **left}) + '\n')
     for title, runs in (("To run on the owner's host before merging", left['here']), ('Left to Deploy', left['deploy']),
                         ('Left to nightly', left['nightly'])):
         if runs:
@@ -1008,9 +1077,10 @@ def plan(file, paths, config, selected, chosen, tier):
                 print(f'  {run_}')
 
 
-def group(entry):
+def group(entry, tier='gate'):
     """The job a check runs in: rustfmt and clippy, the other Rust checks, the web's and website's (and
-    the kit's Swift bindings: the web job caches the kit's dependencies), the VMs (KVM), the containers
+    the kit's Swift bindings: the web job caches the kit's dependencies), the iPhone packages' tests (in
+    nightly with the rest), the VMs (KVM), the containers
     (the sandbox image, rootless Podman), the desktop (Kitty), or the rest."""
     run = entry['run']
     if run.startswith(('cargo fmt', 'rustfmt', 'cargo clippy')):
@@ -1019,6 +1089,8 @@ def group(entry):
         return 'rust'
     if run.startswith(('cd web', 'cd website', 'bun ', 'node ', 'ios/scripts/kit.sh ')) and not run.startswith('node tests/'):
         return 'web'
+    if run == 'ios/scripts/kit-test.sh' and tier != 'nightly':
+        return 'kit'
     if entry.get('exclusive') == 'kvm' or '/dev/kvm' in entry.get('needs', ''):
         return 'vm'
     if 'sandbox' in entry.get('before', []) or entry.get('dirs') == 'real':
@@ -1109,7 +1181,7 @@ def budget(entry):
 def over_budget_message(over):
     lines = ['Over the gate\'s budget, in the gate and again alone, by its own time (waits for a CPU or the disk left out):']
     lines += [f'  {seconds:.1f} s of {limit:g} s: {command}' for command, seconds, limit in over]
-    lines += ['Every member\'s gate runs these. Make each faster: wait on events instead of fixed sleeps, shorten',
+    lines += ['Every change\'s gate runs these. Make each faster: wait on events instead of fixed sleeps, shorten',
               'the timers it waits out (VENDETTA_TEST_<NAME>_MS), start less. Or move it to nightly: tier = "nightly"',
               'in its tests/map.toml entry (or a larger `budget = SECONDS` there, if the gate needs it).']
     return '\n'.join(lines)

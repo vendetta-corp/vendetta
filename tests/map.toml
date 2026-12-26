@@ -24,7 +24,7 @@
 # check needs a login: one that does has no paths, run by hand. A check that builds `itest`, spawns
 # a worker, a browser, a container or a VM is never "gate". A deploy check stays in seconds: a slower
 # one is "nightly". `core = true` marks the web e2e's core specs. A gate check (not
-# cargo's) taking over 20 s, or its `budget = SECONDS`, there and again alone, fails the gate.
+# cargo's) taking over 20 s, or its `budget = SECONDS`, is named there and fails nightly.
 # Keep a file's gate checks to about five: a hub file every layer touches names only the checks
 # about it, not every check that passes through it.
 #
@@ -907,7 +907,8 @@ budget = 120  # builds the kit and UniFFI's generator: seconds warm, over a minu
 
 [[test]]
 run = "ios/scripts/kit-test.sh"
-tier = "nightly"
+deploy = false
+budget = 400  # builds the kit and the package
 paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "tests/fixtures/resources-*.json"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "Swift"

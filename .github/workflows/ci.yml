@@ -1,6 +1,7 @@
 # Every pull request and every push to main: the gate (docs/dev/gate.md) on GitHub's machines, that is
-# what `tests/run.py --changed BASE --hosted` selects, in parallel jobs; and what only a Mac can check,
-# when the change touches it. No secret, no login, nothing written but main's caches; a fork's pull
+# what `tests/run.py --changed BASE --hosted` selects, in parallel jobs. After a merge, on main (or by hand
+# on a branch), also what only a Mac can check, when the change touches it; and after a merge the nightly
+# checks the map picks for it (nightly.yml). Main's run is green when all of them are. No secret, no login, nothing written but main's caches; a fork's pull
 # request gets the same. `plan` names the checks a change selects that do not run here: any to run on the
 # owner's host before merging, Deploy's, and nightly's (nightly.yml). TestFlight builds come from deploys
 # (docs/dev/apps-ios-build.md).
@@ -102,7 +103,7 @@ jobs:
       - name: Checks
         run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}"
 
-  # `web`: the web client's and the extensions'. `other`: the light scripts.
+  # `web`: the web client's and the extensions'. `kit`: the iPhone packages' tests. `other`: the light scripts.
   checks:
     needs: plan
     if: needs.plan.outputs.checks != '[]'
@@ -123,14 +124,14 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
           no-cache: true  # else every branch saves one
       - uses: ./.github/actions/ubuntu
-        if: matrix.group != 'web'
+        if: matrix.group == 'other'
       - uses: ./.github/actions/web
         if: matrix.group == 'web'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: matrix.group == 'web'
+        if: matrix.group != 'other'
         id: cache
         with:
-          shared-key: gate-web
+          shared-key: gate-${{ matrix.group }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       # Saved once for a Cargo.lock, as above, whether or not this change's checks build the kit.
@@ -142,8 +143,7 @@ jobs:
       - name: Checks
         run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}"
 
-  # One name for all of the gate's jobs, whichever ran. Not for the Mac jobs: GitHub may have no machine for
-  # them, which says nothing of the change. It names those the change starts, for whoever merges it.
+  # One name for all of the gate's jobs, whichever ran: all that a merge waits for.
   gate:
     needs: [plan, rust, checks]
     if: always()
@@ -153,24 +153,20 @@ jobs:
       - env:
           PLAN: ${{ needs.plan.result }}
           RESULTS: ${{ needs.rust.result }} ${{ needs.checks.result }}
-          MAC: ${{ needs.plan.outputs.macos == 'true' && 'macos' || '' }} ${{ needs.plan.outputs.dictation == 'true' && 'dictation-macos' || '' }}
         run: |
           echo "plan: $PLAN; jobs: $RESULTS"
-          for job in $MAC; do
-            echo "::notice title=Not part of this result::$job must be green too before merging; run it again if it was cancelled"
-          done
           [ "$PLAN" = success ] || exit 1
           for result in $RESULTS; do
             case $result in success|skipped) ;; *) exit 1 ;; esac
           done
 
-  # The Mac jobs run on Intel images, and only for a change that reaches them. GitHub is short of Apple
+  # The Mac jobs run on Intel images, after the merge, and only for a change that reaches them. GitHub is short of Apple
   # silicon ones: a job that finds none in 15 minutes ends cancelled, and while it waits it holds one of
   # the five places our plan has for Mac jobs, so others wait behind it. The build is checked for Apple
   # silicon, which is what we ship.
   macos:
     needs: plan
-    if: needs.plan.outputs.macos == 'true'
+    if: needs.plan.outputs.macos == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
@@ -222,7 +218,7 @@ jobs:
 
   dictation-macos:
     needs: plan
-    if: needs.plan.outputs.dictation == 'true'
+    if: needs.plan.outputs.dictation == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -230,3 +226,28 @@ jobs:
         with:
           persist-credentials: false
       - run: swift test --package-path plugins/dictation-macos
+
+  # What the gate left of the merge's checks to the nightly.
+  nightly:
+    needs: plan
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/nightly.yml
+    with:
+      since: ${{ needs.plan.outputs.base }}
+
+  # Names the merge that turned main red: fix or revert it before the next deploy.
+  merged:
+    needs: [gate, macos, dictation-macos, nightly]
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          MERGE: ${{ github.event.head_commit.message }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          red=$(jq -r 'to_entries | map(select(.value.result | . != "success" and . != "skipped") | "\(.key) \(.value.result)") | join(", ")' <<< "$NEEDS")
+          [ -n "$red" ] || exit 0
+          # The merge's subject and the pull request's title.
+          echo "::error title=Red after the merge ($red)::$(grep -v '^$' <<< "$MERGE" | head -2 | paste -sd ' ' -)"
+          exit 1

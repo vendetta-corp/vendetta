@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The gate's time budget for Rust tests: each test the gate runs (nextest's `gate` profile) takes
-under BUDGET seconds. tests/rust-tests --gate runs this after nextest: the tests its JUnit report
-times at BUDGET or more run again, twice at most, their own time measured (own_time.py): without the
+under BUDGET seconds. tests/rust-tests runs this after nextest. After the gate it names the tests that took
+MARGIN x BUDGET or more, and passes. With VENDETTA_LIMITS=fail (nightly, every test) those not marked slow
+that its JUnit report times at BUDGET or more run again, twice at most, their own time measured (own_time.py): without the
 waits for a CPU or the disk, which other work on the machine adds. One at MARGIN x BUDGET or more both
-times fails the gate; one that took so long only with those waits is named as not judged, and passes.
+times fails it; one that took so long only with those waits is named as not judged, and passes.
 The margin is for a test near the budget, whose CPU time a shared cache and core stretch a little.
 
     python3 tests/fixtures/gate_budget.py [--since EPOCH] [--code NEXTEST_EXIT] [--profile gate]
@@ -24,10 +25,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import own_time  # noqa: E402
+import trend  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BUDGET = float(os.environ.get('VENDETTA_GATE_TEST_BUDGET') or 2.0)
-# A test the gate runs is confirmed over budget this many times before it fails the gate.
+# A test the gate runs is confirmed over budget this many times before it fails nightly.
 CONFIRMS = 2
 # ... each time at this multiple of the budget or more.
 MARGIN = 1.5
@@ -35,6 +37,8 @@ MARGIN = 1.5
 RAN = (0, 100)
 # The exit code for a test over the budget.
 OVER = 3
+# How each line about something over a limit starts, where that fails nothing (.github/scripts/gate).
+SAID = 'Over a limit, which fails the nightly'
 
 
 class RerunFailed(Exception):
@@ -83,8 +87,7 @@ def own_times(folder):
 
 def not_judged(name, wall, own):
     """What says that `name` took too long, but not of its own time."""
-    return (f'Time budget: {name} took {wall:.1f} s on this busy machine, {own:.1f} s of them its own: not judged. '
-            "GitHub's gate goes by wall time, and fails it if the wait is the test's.")
+    return (f'Time budget: {name} took {wall:.1f} s on this busy machine, {own:.1f} s of them its own: not judged.')
 
 
 def rerun(tests, packages=()):
@@ -142,7 +145,7 @@ def message(over, budget=BUDGET, margin=MARGIN):
     lines = [f'Gate budget: {len(over)} test{"s" * (len(over) != 1)} took {budget:g} s or more in the gate, and '
              f'{margin * budget:g} s or more of own time (waits for a CPU or the disk left out) {CONFIRMS} times more:']
     lines += [f'  {seconds:5.1f} s  {binary}  {test}' for (binary, test), seconds in sorted(over.items(), key=lambda kv: -kv[1])]
-    lines += ['Every member\'s gate runs these. Make each faster: wait on the event instead of a fixed sleep,',
+    lines += ['Every change\'s gate runs these. Make each faster: wait on the event instead of a fixed sleep,',
               'shorten the timer it waits out (VENDETTA_TEST_<NAME>_MS), or in the World let its scaled time',
               '(world::TIME_SCALE) pace it. Or mark it slow, and nightly runs it instead: add its line to the gate',
               'filter in .config/nextest.toml (python3 scripts/build-speed/gate_slow_tests.py --add BINARY TEST):']
@@ -173,6 +176,7 @@ def main():
             print(' | '.join(term(binary, test) for binary, test in sorted(tests)))
         return 0 if tests else 1
     report = Path(args.report) if args.report else junit(args.profile)
+    fails = os.environ.get('VENDETTA_LIMITS') == 'fail'
     try:
         if report.stat().st_mtime < args.since:
             raise OSError(f'{report} is older than the run')
@@ -183,6 +187,13 @@ def main():
         print(f'Gate budget: nextest passed but left no report of this run to read ({error}). Its gate profile in '
               '.config/nextest.toml needs its [profile.gate.junit] section.', file=sys.stderr)
         return 1
+    slow = trend.slow_list(ROOT / '.config/nextest.toml')
+    first = {key: seconds for key, seconds in first.items() if key not in slow}
+    if not fails:
+        for key, seconds in sorted(first.items(), key=lambda kv: -kv[1]):
+            if seconds >= BUDGET * MARGIN:
+                print(f'{SAID}: {" ".join(key)} took {seconds:.1f} s of {BUDGET:g} s')
+        return 0
     try:
         over = confirm(first, rerun=lambda tests: rerun(tests, args.package))
     except RerunFailed as error:
