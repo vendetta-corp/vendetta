@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -208,10 +208,14 @@ agent of yours. What it takes, and how: [Skills and MCP servers](/using/skills-a
 # admin = "vendetta-workstation"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-workstation-"     # each person's: svc:vendetta-workstation-ana; "" serves them by port only
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
-# tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
+# tailscale = ["tailscale"]     # the command it runs
 # curl = "curl"                 # checks a name answers
 # public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
 ```
+
+On Linux, make your user Tailscale's operator once:
+`sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
+[For every worker of a coordinator](/running/coordinator/#pair-the-apps-with-it), turn it on there.
 
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](/building/protocol/#methods-the-worker-asks-for): the app plugin's

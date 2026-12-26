@@ -469,7 +469,7 @@ fn works_on(provider: &Kit, value: &Value) -> bool {
 
 /// A record's readable thinking blocks, in order: OMP/Claude/agy thinking text
 /// and Codex reasoning summaries, never encrypted or redacted reasoning or signatures.
-fn history_thinking(provider: &Kit, value: &Value) -> Vec<String> {
+pub(super) fn history_thinking(provider: &Kit, value: &Value) -> Vec<String> {
     provider
         .progress_items(value)
         .into_iter()
@@ -483,7 +483,7 @@ fn history_thinking(provider: &Kit, value: &Value) -> Vec<String> {
 }
 
 /// What the agent wrote between steps: commentary text only, never reasoning or tools.
-fn history_response(provider: &Kit, value: &Value) -> Option<String> {
+pub(super) fn history_response(provider: &Kit, value: &Value) -> Option<String> {
     let text = provider
         .progress_items(value)
         .into_iter()
@@ -498,7 +498,7 @@ fn history_response(provider: &Kit, value: &Value) -> Option<String> {
 }
 
 /// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.
-fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
+pub(super) fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
     if !provider.is_logged_prompt(value) {
         return None;
     }

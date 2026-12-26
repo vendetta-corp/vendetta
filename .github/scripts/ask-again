@@ -1,0 +1,24 @@
+#!/bin/bash
+# ask-again RUN: runs RUN's failed jobs again when all that failed is that GitHub had no runner for them, as it
+# often has no Mac: such a job ends cancelled after 15 minutes, and the run red. Not a second job in the same
+# run: the cancelled one would leave the run red all the same. A newer run of
+# after-merge or nightly on the same branch holds what this one does; each release is its own.
+set -euo pipefail
+api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+# after-merge's `result` only repeats the others.
+bad=$(api "actions/runs/$1/jobs?per_page=100" --paginate \
+  --jq '.jobs[] | select(.name != "result" and (.conclusion | IN("success", "skipped") | not)) | "\(.id) \(.conclusion) \(.name)"')
+[ -n "$bad" ] || { echo "No job failed: the run was cancelled."; exit; }
+while read -r id conclusion name; do
+  if [ "$conclusion" != cancelled ] || ! api "check-runs/$id/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
+    echo "Not for want of a runner: $name ($conclusion)"; exit
+  fi
+done <<< "$bad"
+runs=$(api "actions/runs/$1" --jq 'select(.path | test("/(after-merge|nightly)[.]yml")) | "\(.workflow_id)/runs?per_page=50&branch=\(.head_branch | @uri)"')
+if [ -n "$runs" ]; then
+  # A fork's pull request can call its branch main too.
+  newest=$(api "actions/workflows/$runs" --jq '[.workflow_runs[] | select(.event != "pull_request")][0].id')
+  [ "$newest" = "$1" ] || { echo "Left to the newer run $newest."; exit; }
+fi
+api "actions/runs/$1/rerun-failed-jobs" -X POST > /dev/null
+echo "Asked again for: $(cut -d' ' -f3- <<< "$bad" | paste -sd, - | sed 's/,/, /g')"

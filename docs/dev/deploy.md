@@ -1,4 +1,8 @@
-# Deploying a checkout
+# Deploying
+
+`scripts/deploy/deploy.py` installs GitHub's build (`docs/deploy.md`); `host.sh` runs on each machine, in bash 3.2.
+
+## A checkout
 
 `scripts/deploy/round.sh COMMIT TAG` (`docs/deploy.md`).
 

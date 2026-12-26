@@ -133,6 +133,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Kept | Holds | Never holds |
 | --- | --- | --- |
 | History journals, seven days | States and metadata | Prompts, messages, tool arguments |
+| The message log, `log/` | Claude conversations: messages, replies, thinking, tool calls with what they were given, and pictures, readable by your user alone, until you or auto-delete delete the conversation | What tools gave back |
 | Status records | Each live agent's state | Prompts, answers, tool arguments |
 | Messaging checkpoints | IDs, cursors, receipts | Credentials, prompts, replies |
 | The worker's log | Each message's handling by ID and category | Content |
@@ -142,7 +143,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Changes | Revisions and where each comment was | A comment's text, which stays in the agent's chat |
 | Kept dictations | Recordings not yet delivered, for a week at most | |
 
-The apps read conversations from the providers' transcripts, and each paired device keeps its own copy. The speech plugin keeps neither audio nor transcripts; nor do voice calls. Conversations themselves are the providers' files, in the providers' folders.
+The apps read conversations from the providers' transcripts, and each paired device keeps its own copy. The speech plugin keeps neither audio nor transcripts; nor do voice calls. Conversations themselves are the providers' files, in the providers' folders. The message log is a copy of Claude's on the computer the agent runs on, which the apps don't show yet.
 
 Desktop and ntfy alerts leave out conversation titles and reply text unless you opt in with `[notifications] include_title` and `include_reply`.
 

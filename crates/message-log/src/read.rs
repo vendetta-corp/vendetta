@@ -145,13 +145,18 @@ impl Log {
     }
 
     /// How far the session file at `path` has been read into `chat`.
-    pub fn read_to(&self, chat: &str, path: &str) -> Result<i64> {
+    pub fn read_to(&self, chat: &str, path: &str) -> Result<ReadTo> {
         let no = chat_no(&self.db, chat)?;
-        let mut read = self
-            .db
-            .prepare_cached("SELECT read_to FROM session_file WHERE chat = ?1 AND path = ?2")?;
-        let to = read.query_row((no, path), |row| row.get(0)).optional()?;
-        Ok(to.unwrap_or(0))
+        let mut read = self.db.prepare_cached(
+            "SELECT read_to, mark FROM session_file WHERE chat = ?1 AND path = ?2",
+        )?;
+        let to = read.query_row((no, path), |row| {
+            Ok(ReadTo {
+                offset: row.get(0)?,
+                mark: row.get(1)?,
+            })
+        });
+        Ok(to.optional()?.unwrap_or_default())
     }
 }
 

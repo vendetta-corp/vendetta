@@ -767,6 +767,27 @@ pub trait Plugin: Send + Sync {
             .collect()
     }
 
+    /// The message log is kept of its conversations, from its transcripts.
+    fn keeps_log(&self) -> bool {
+        false
+    }
+
+    /// The pictures of a prompt's record.
+    fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
+        Vec::new()
+    }
+
+    /// What its tool `name` asks the owner, when it does nothing else.
+    fn asks(&self, _name: &str) -> Option<crate::wire::Asks> {
+        None
+    }
+
+    /// What was answered to call `id`, in the record of its result, when the call
+    /// [asked](Self::asks) the owner.
+    fn answer(&self, _value: &Value, _id: &str) -> Option<String> {
+        None
+    }
+
     /// What the record, a tool's result, says call `id` returned, as text.
     fn result_text(&self, _value: &Value, _id: &str) -> Option<String> {
         None
