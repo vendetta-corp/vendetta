@@ -56,9 +56,10 @@ it("unpairing ends the browser's pushes before the page reloads", async () => {
   vi.spyOn(push, "unsubscribe").mockReturnValue(new Promise((resolve) => (ended = resolve)));
   const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
   store.pushEnabled = true;
+  location.hash = "#/settings";
   const unpaired = store.unpair();
-  await waitFor(() => expect(store.link.kind).toBe("idle"));
-  await new Promise((resolve) => setTimeout(resolve));
+  // The last thing it does before it reloads.
+  await waitFor(() => expect(location.hash).toBe("#/"));
   expect(reload).not.toHaveBeenCalled();
   ended();
   await unpaired;
