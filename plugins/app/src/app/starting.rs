@@ -73,20 +73,18 @@ impl LaunchRecord {
         bound.is_some() && bound != self.replaces.as_ref()
     }
 
-    /// Whether `agent` runs in the pane this launch made, on whichever computer that is.
+    /// Whether `agent` runs in the pane this launch made, on whichever computer that is: by
+    /// its key, since those of the computer the app is relayed through carry no `worker`.
     fn shows(&self, agent: &crate::router::Agent) -> bool {
         let Some(pane) = self.pane.as_deref().filter(|pane| !pane.is_empty()) else {
             return false;
         };
-        let started = self.process_key.as_deref();
-        match (
-            &agent.worker,
-            started.and_then(vendetta_protocol::worker_identity),
-        ) {
-            (Some(worker), Some((id, _))) => worker.id == id && worker.pane == pane,
-            (None, None) => agent.pane == pane && agent.server_key == self.server_key,
-            _ => false,
-        }
+        let computer = |key| vendetta_protocol::worker_identity(key).map(|(id, _)| id);
+        computer(&agent.process_key) == self.process_key.as_deref().and_then(computer)
+            && match &agent.worker {
+                Some(worker) => worker.pane == pane,
+                None => agent.pane == pane && agent.server_key == self.server_key,
+            }
     }
 }
 

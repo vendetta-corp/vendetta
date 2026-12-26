@@ -327,14 +327,14 @@ fn a_failed_start_shows_why_and_retry_starts_it_again_in_the_same_chat() {
 fn a_script_on_another_computer_gives_its_agent_the_chat() {
     const WORKER: &str = "00112233aabbccdd";
     let fixture = fixture_with(None);
-    let key = |pid| {
+    let key = |worker: &str, pid| {
         let process = vendetta_protocol::process_key("boot", "omp", pid, "9");
-        vendetta_protocol::worker_key(WORKER, &process).unwrap()
+        vendetta_protocol::worker_key(worker, &process).unwrap()
     };
-    let topic = open_started(&fixture, &key(7), "%9");
+    let topic = open_started(&fixture, &key(WORKER, 7), "%9");
     let chat = carried(&fixture, &topic);
     let there = |worker: &str, pane: &str| {
-        let mut agent = agent(&key(8), "conv", Some(&chat));
+        let mut agent = agent(&key(worker, 8), "conv", Some(&chat));
         (agent.pane, agent.server_key) = (String::new(), None);
         agent.worker = Some(
             serde_json::from_value(json!({"id": worker, "name": "lab", "pane": pane})).unwrap(),
@@ -344,7 +344,14 @@ fn a_script_on_another_computer_gives_its_agent_the_chat() {
     assert!(matches!(there(WORKER, "%9"), crate::Opened::Bind(_)));
     let after = |opened| matches!(opened, crate::Opened::BindAfter { .. });
     assert!(after(there(WORKER, "%10")));
+    // The agents of the computer the app is relayed through come without its label.
+    let relayed = |worker: &str| {
+        let agent = agent(&key(worker, 8), "conv", Some(&chat));
+        fixture.hub.lock().opened_for(&agent)
+    };
+    assert!(matches!(relayed(WORKER), crate::Opened::Bind(_)));
     // A pane of that name on this or a third computer is another's.
+    assert!(after(relayed("ffeeddccbbaa9988")));
     assert!(after(there("ffeeddccbbaa9988", "%9")));
     assert!(after(fixture.hub.lock().opened_for(&agent(
         "here",
