@@ -79,6 +79,12 @@ def missing(runs):
     return ", ".join(f"{name}: {state}" for name, state in states.items() if state != "success")
 
 
+def built(commit, run):
+    """Whether the build of COMMIT is still kept with its after-merge RUN (5 days)."""
+    kept = api(f"actions/runs/{run}/artifacts?name=vendetta-{commit}")["artifacts"]
+    return any(not artifact["expired"] for artifact in kept)
+
+
 def choose(asked):
     """The full commit to deploy and its after-merge run."""
     if asked:
@@ -86,12 +92,15 @@ def choose(asked):
         runs = runs_of(commit)
         if red := missing(runs):
             raise Failed(f"{commit[:9]} is not green on main: {red}")
-        return commit, runs["after-merge.yml"]["id"]
+        run = runs["after-merge.yml"]["id"]
+        if not built(commit, run):
+            raise Failed(f"GitHub keeps no build of {commit[:9]}: run its after-merge run again")
+        return commit, run
     found = api("actions/workflows/after-merge.yml/runs?event=push&branch=main&status=success&per_page=20")
     for run in found["workflow_runs"]:
-        if not missing(runs_of(run["head_sha"])):
+        if not missing(runs_of(run["head_sha"])) and built(run["head_sha"], run["id"]):
             return run["head_sha"], run["id"]
-    raise Failed("no commit of main has green `ci` and `after-merge` runs yet")
+    raise Failed("no commit of main has green `ci` and `after-merge` runs and a build")
 
 
 def download(commit, run):

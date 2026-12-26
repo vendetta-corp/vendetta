@@ -56,6 +56,7 @@ if sys.argv[1] == "run":
     open(t + "/downloads", "a").write(sys.argv[3] + " " + name + "\\n"); shutil.copytree(t + "/" + name, to, dirs_exist_ok=True)
 elif "/contents/" in path: print("pub const LINK_PROTOCOL: u32 = 7;" if path[-40:] not in said["link8"] else "pub const LINK_PROTOCOL: u32 = 8;")
 elif "head_sha=" in path: print(json.dumps({"workflow_runs": said["runs"][path.split("head_sha=")[1][:40]]}))
+elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": path[-40:] in said["expired"]}]}))
 elif "/workflows/" in path: print(json.dumps({"workflow_runs": [{"head_sha": c, "id": i} for c, i in said["merged"]]}))
 elif "/commits/" in path: print(json.dumps({"sha": path[-40:]}))
 """
@@ -112,12 +113,12 @@ def main() -> None:
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
 
-        def said(link8=(), ci="success", merged=((RED, 1), (NEW, 2)), image="success"):
+        def said(link8=(), ci="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
             def runs(ci):
                 return [{"path": f".github/workflows/{name}.yml", "status": "completed", "conclusion": state, "id": 2}
                         for name, state in (("ci", ci), ("after-merge", "success"), ("sandbox-image", image))]
             (top / "gh.json").write_text(json.dumps({
-                "link8": link8, "merged": merged, "runs": {OLD: runs("success"), NEW: runs(ci), BAD: runs("success"), RED: runs("failure")}}))
+                "link8": link8, "expired": expired, "merged": merged, "runs": {OLD: runs("success"), NEW: runs(ci), BAD: runs("success"), RED: runs("failure")}}))
 
         def deploy(*args, ok=True):
             done = subprocess.run([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), *args], capture_output=True, text=True, timeout=60)
@@ -138,6 +139,9 @@ def main() -> None:
         assert "is not green on main: ci.yml: failure" in deploy(RED, ok=False)
         said(ci="failure")
         assert "no commit of main has green" in deploy(ok=False)
+        said(expired=[NEW])
+        assert "no commit of main has green" in deploy(ok=False)
+        assert "keeps no build" in deploy(NEW, ok=False)
         said(link8=[NEW])
         assert f"{NEW[:9]}: edge, then desk + lap" in deploy("--dry-run")
         all_run(OLD)
