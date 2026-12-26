@@ -278,6 +278,15 @@ impl Harness for Served {
         )
     }
 
+    fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        ensure!(
+            self.kit.keeps_log(),
+            "unsupported: {} has no message log yet",
+            self.kit.id
+        );
+        transcripts::log_part(self.transcripts()?, read)
+    }
+
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         transcripts::peek(
             self.transcripts()?,

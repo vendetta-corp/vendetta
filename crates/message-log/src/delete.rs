@@ -50,6 +50,15 @@ impl Log {
         })
     }
 
+    /// Removes the files a new database found here that no row came to name: for once the session
+    /// files were read back in.
+    pub fn drop_found_files(&mut self) -> Result<()> {
+        if self.db.execute("DELETE FROM found_file", [])? > 0 {
+            self.tidy()?;
+        }
+        Ok(())
+    }
+
     /// Runs a delete, once more with the room set aside if the disk is full.
     fn with_room<T>(&mut self, delete: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
         let done = match delete(self) {
