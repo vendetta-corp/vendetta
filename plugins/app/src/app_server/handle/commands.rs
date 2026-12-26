@@ -1,6 +1,7 @@
 //! Action, schedule, task, and page request dispatch and worker RPC calls.
 use super::super::*;
 use super::spawn_request_as;
+use vendetta_protocol::rpc::schedules::ScheduleRuns;
 
 /// Identifies an action, schedule, or task request across dispatch and background execution.
 pub(super) struct ActionCall<'a> {
@@ -447,6 +448,21 @@ pub(in super::super) fn chat_commands(value: &Value, harnesses: &[wire::Harness]
     })
 }
 
+/// `schedule_history`'s workers that did not answer, as the sentences apps show
+/// for the runs missing here (`missing`).
+fn name_missing_runs(answer: &mut Value) -> Result<()> {
+    let Some(unanswered) = answer
+        .as_object_mut()
+        .and_then(|answer| answer.remove("unanswered"))
+    else {
+        return Ok(());
+    };
+    let runs: ScheduleRuns = serde_json::from_value(json!({"unanswered": unanswered}))
+        .context("Invalid schedule history")?;
+    answer["missing"] = json!(runs.missing());
+    Ok(())
+}
+
 /// Runs one scheduler or hub call off the connection thread and answers that
 /// connection alone. A call is sent once: a reply lost after the request went
 /// out is reported as uncertain, and the owner decides what happens next.
@@ -493,6 +509,7 @@ pub(in super::super) fn spawn_call(
                 client(worker)?.call_timeout(method, arguments, timeout)?
             };
             if method == "schedule_history" {
+                name_missing_runs(&mut value)?;
                 link_chats(
                     worker,
                     &mut value["history"],

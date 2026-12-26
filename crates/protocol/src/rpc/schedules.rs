@@ -110,6 +110,18 @@ pub struct ScheduleRuns {
     pub unanswered: Vec<SilentWorker>,
 }
 
+impl ScheduleRuns {
+    /// Whose runs are missing and why, a sentence each, as every client says it.
+    pub fn missing(&self) -> Vec<String> {
+        self.unanswered
+            .iter()
+            .map(|SilentWorker { name, why, .. }| {
+                format!("{name} did not answer; the runs it keeps are missing. {why}")
+            })
+            .collect()
+    }
+}
+
 /// When a draft timing would next run and its cron in words, for an
 /// editor: exactly one of `cron` and `at`; a time zone only with `cron`.
 /// An invalid one is refused with why.

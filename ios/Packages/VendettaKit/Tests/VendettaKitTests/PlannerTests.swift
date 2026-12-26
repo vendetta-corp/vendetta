@@ -203,6 +203,8 @@ final class PlannerTests: XCTestCase {
             ]
         ])
         XCTAssertEqual(runs.map(\.occurrence), ["manual:3", "minute:1"])
+        XCTAssertEqual(ScheduleRun.missing(["history": []]), [])
+        XCTAssertEqual(ScheduleRun.missing(["history": [], "missing": ["mini did not answer"]]), ["mini did not answer"])
         XCTAssertNil(runs[0].finished)
         XCTAssertTrue(runs[0].manual)
         XCTAssertEqual(runs[0].status.label, "Outcome unknown")
