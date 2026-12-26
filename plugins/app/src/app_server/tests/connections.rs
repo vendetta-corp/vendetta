@@ -150,7 +150,8 @@ fn a_resume_holds_up_no_other_device_and_a_second_one_goes_where_the_first_did()
     let hung = released.clone();
     let worker = Worker::serve(path.clone(), move |method, _| match method {
         "list_history" => Reply::Ok(json!({"entries": [
-            {"id": "entry", "conversation_key": "talk", "process_key": "ended"}
+            {"id": "entry", "conversation_key": "talk", "process_key": "ended"},
+            {"id": "other", "conversation_key": "walk", "process_key": "ended"}
         ]})),
         "resume_agent" => {
             while !hung.load(Ordering::Acquire) {
@@ -170,12 +171,24 @@ fn a_resume_holds_up_no_other_device_and_a_second_one_goes_where_the_first_did()
     wait_for("the resume runs", || {
         (worker.called("resume_agent").len() == 1).then_some(())
     });
+    // Every machine would have been asked for that, one that hangs too.
+    assert_eq!(
+        worker.called("list_history").len(),
+        1,
+        "its handle is known"
+    );
     connections.list_history(json!({})).unwrap();
     let second = resume();
     released.store(true, Ordering::Release);
     first.join().unwrap().unwrap();
     second.join().unwrap().unwrap();
     assert_eq!(worker.called("hello").len(), 2, "both on the entry's own");
+
+    // Once nothing runs where its handle is known, another's goes there too.
+    let listed = worker.called("list_history").len();
+    connections.resume(json!({"id": "other"})).unwrap();
+    assert_eq!(worker.called("list_history").len(), listed);
+    assert_eq!(worker.called("hello").len(), 2);
 }
 
 /// What a send asks of the worker is asked on its device's connection, whose

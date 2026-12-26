@@ -5,8 +5,8 @@
 //! waits so: what the owner sends or opens is always asked.
 //!
 //! A transcript or a file may take long to arrive, and holds up every other answer of its place
-//! meanwhile. So it is only asked of a place that was heard from just now, if need be by a small
-//! question first, and then given its time.
+//! meanwhile. So the tick only asks for one where it heard from just now, if need be by a small
+//! question first, and then gives it its time.
 
 use super::{Agent, Router, is_observation};
 use crate::backend::{Backend, CALL, place, there};
@@ -173,7 +173,8 @@ impl Router {
             )
             .into());
         }
-        if reads && !STATE_READS.contains(&name) && !self.silent.heard_lately(&place) {
+        let ticks = reads && self.silent.asking.is_some();
+        if ticks && !STATE_READS.contains(&name) && !self.silent.heard_lately(&place) {
             let (small, args) = there(&process);
             if let Err(error) = self.heard(small, args, timeout)
                 && unanswered(&error)

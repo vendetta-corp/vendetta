@@ -54,6 +54,8 @@ struct Now {
     given: HashMap<String, Named>,
     /// Those of the connections before it.
     before: HashMap<String, Named>,
+    /// A call that runs on holds `client` up.
+    left: bool,
 }
 
 impl Now {
@@ -82,6 +84,7 @@ impl Line {
             client: first.clone(),
             given: HashMap::new(),
             before: HashMap::new(),
+            left: false,
         };
         Self {
             first,
@@ -96,11 +99,12 @@ impl Line {
     /// The connection for the next call, which no earlier one holds up.
     pub(crate) fn free(&self) -> Result<Arc<Client>> {
         let mut now = self.now.lock().unwrap();
-        if (now.client.behind() || now.client.closed())
+        if (now.left || now.client.behind() || now.client.closed())
             && !self.first.closed()
             && let Some(fresh) = self.beside()?
         {
             now.client = Arc::new(fresh);
+            now.left = false;
             let given = std::mem::take(&mut now.given);
             if now.before.len() + given.len() > KEPT {
                 now.before.clear();
@@ -108,6 +112,12 @@ impl Line {
             now.before.extend(given);
         }
         Ok(now.client.clone())
+    }
+
+    /// Leaves `client` to the call that runs on there: the next go on another.
+    pub(crate) fn leave(&self, client: &Arc<Client>) {
+        let mut now = self.now.lock().unwrap();
+        now.left |= Arc::ptr_eq(&now.client, client);
     }
 
     /// A connection beside the router's; none where its socket is not known.
@@ -404,12 +414,15 @@ pub(crate) mod tests {
                     assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
                 }
             }
-            // The router's own connection was never held up by it.
+            // One given up on holds up none after it.
             backend.call("read_agent", json!({})).unwrap();
             let seen = seen.lock().unwrap();
-            assert_eq!(seen.last().unwrap().0, 0);
+            assert_eq!(seen.last().unwrap().0 != 0, hangs);
+            // It ran where its handle is known: nobody was asked for that first.
             let launches = seen.iter().filter(|call| call.1 == "resume_agent");
-            assert_eq!(launches.count(), 1);
+            assert_eq!(launches.map(|call| call.0).collect::<Vec<_>>(), [0]);
+            let listings = seen.iter().filter(|call| call.1 == "list_history");
+            assert_eq!(listings.count(), 1);
         }
     }
 }

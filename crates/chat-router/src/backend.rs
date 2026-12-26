@@ -158,13 +158,11 @@ impl Backend {
         })
     }
 
-    /// Makes the call `name` on a connection of its own, for as long as its
-    /// worker lets it take; given up once the place it is about answers nothing.
+    /// Makes the call `name` for as long as its worker lets it take; given up
+    /// once the place it is about answers nothing. It keeps the connection, where
+    /// its handle is known, and the calls after one given up go on another.
     fn launch(&self, line: &Line, name: &str, args: Value) -> Result<Value> {
-        let Some(own) = line.beside()? else {
-            return line.call(line.first(), name, args);
-        };
-        let own = Arc::new(own);
+        let own = line.free()?;
         let about = line.about(&args).filter(|key| place(key).is_some());
         let (tell, told) = mpsc::channel();
         let (method, most) = (name.to_owned(), deadline::within(LAUNCH));
@@ -172,8 +170,9 @@ impl Backend {
         vendetta_instance::Builder::new()
             .name("agent-launch".into())
             .spawn(move || {
-                let answer =
-                    deadline::by(Instant::now() + most, || caller.on(&called, &method, args));
+                let answer = deadline::by(Instant::now() + most, || {
+                    caller.call(&called, &method, args)
+                });
                 let _ = tell.send(answer);
             })?;
         let mut silent = 0;
@@ -195,7 +194,7 @@ impl Backend {
                 0
             };
             if silent >= SILENT {
-                own.close();
+                line.leave(&own);
                 return Err(
                     Uncertain(format!("Its worker stopped answering during {name}")).into(),
                 );
