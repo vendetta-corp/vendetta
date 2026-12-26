@@ -136,8 +136,8 @@ vendetta coordinator revoke ID         # here and on every worker
 The device sees every worker's agents, and gets each push once, from the coordinator.
 Every worker but such a host gets the coordinator's devices beside its own, so the same device also
 connects to a worker directly while the coordinator is down: give each worker's
-`[plugins.app]` its `public_url`, which the snapshot names while it answers the
-coordinator. To publish it on every worker that has Tailscale, turn on the
+`[plugins.app]` its `public_url`, which the snapshot names unless the
+coordinator finds nothing serving there. To publish it on every worker that has Tailscale, turn on the
 [Tailscale plugin](/running/plugins/#tailscale) for all of them:
 
 ```toml

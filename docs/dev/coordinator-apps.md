@@ -16,7 +16,7 @@ These rules are the owner's: change them only when asked.
   does; a hook's secret is `env` or `command`, since `secret_config` reads the relay worker's config.
 - One push per alert: while a worker is linked, the coordinator's plugins push for the whole
   fleet and the worker's own app and ntfy push nothing (no Live Activity either).
-- Apps get only app addresses that answer (`serve::check_addresses`); one unresolvable here stays.
+- Apps get no address where nothing serves (`client::app_answers`); one it can't judge stays.
 - The coordinator runs no tailscale plugin; the worker on the same host serves its ports while
   `[plugins.tailscale] coordinator` is set.
 - A chat names a worker only by the name `list_workers` gave, never its id.

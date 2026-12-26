@@ -437,42 +437,63 @@ pub fn serve() -> Result<()> {
 
 /// How often a linked worker's app address is checked.
 const ADDRESS_CHECK: Duration = Duration::from_secs(60);
+/// How soon a first miss is checked again: an app may start just after its
+/// worker's link.
+const ADDRESS_RETRY: Duration = Duration::from_secs(5);
 /// How long an app address has to answer.
 const ADDRESS_WAIT: Duration = Duration::from_secs(5);
 
+/// A worker's app address as last checked `at`, and how many checks in a row
+/// it missed.
+pub(super) struct Checked {
+    url: String,
+    misses: u32,
+    at: Instant,
+}
+
 /// Checks each linked worker's app address, a new one at once, so apps are
-/// offered only those that answer.
+/// offered none where nothing serves.
 fn check_addresses(registry: &Registry) {
     let heartbeat =
         vendetta_protocol_rt::Heartbeat::new("Coordinator addresses", Duration::from_secs(120));
     let mut checked = HashMap::new();
+    let every = (ADDRESS_CHECK, ADDRESS_RETRY);
     while stopping().is_none() {
-        check_due(registry, &mut checked, ADDRESS_CHECK, &|| heartbeat.beat());
+        check_due(registry, &mut checked, every, &|| heartbeat.beat());
         heartbeat.beat();
         thread::sleep(TICK);
     }
 }
 
-/// One pass: the addresses new since `checked`, or checked `every` ago.
+/// One pass: the addresses new since `checked`, or checked `every` ago, a
+/// first miss `retry` ago.
 pub(super) fn check_due(
     registry: &Registry,
-    checked: &mut HashMap<String, (String, Instant)>,
-    every: Duration,
+    checked: &mut HashMap<String, Checked>,
+    (every, retry): (Duration, Duration),
     beat: &dyn Fn(),
 ) {
     let addresses = registry.app_addresses();
     checked.retain(|id, _| addresses.iter().any(|(linked, _)| linked == id));
     for (id, url) in addresses {
-        let due =
-            (checked.get(&id)).is_none_or(|(known, at)| *known != url || at.elapsed() >= every);
-        if !due {
+        let last = checked.get(&id).filter(|last| last.url == url);
+        if last.is_some_and(|last| last.at.elapsed() < if last.misses == 1 { retry } else { every })
+        {
             continue;
         }
+        let misses = last.map_or(0, |last| last.misses);
         beat();
-        if let Some(answered) = super::client::app_answers(&url, ADDRESS_WAIT) {
-            registry.address_checked(&id, &url, answered);
+        let answered = super::client::app_answers(&url, ADDRESS_WAIT);
+        let at = Instant::now();
+        if let Some(answered) = answered {
+            registry.address_checked(&id, &url, answered, at);
         }
-        checked.insert(id, (url, Instant::now()));
+        let misses = if answered == Some(false) {
+            misses.saturating_add(1)
+        } else {
+            0
+        };
+        checked.insert(id, Checked { url, misses, at });
     }
 }
 

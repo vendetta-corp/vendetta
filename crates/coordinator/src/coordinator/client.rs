@@ -60,7 +60,13 @@ fn dial_with(
 /// The host and port of a WebSocket URL.
 fn authority(url: &str) -> Result<(String, u16)> {
     let uri: tungstenite::http::Uri = url.parse()?;
-    let host = uri.host().context("No host")?.to_owned();
+    let host = uri.host().context("No host")?;
+    // An IPv6 address is looked up without its brackets.
+    let host = (host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']')))
+    .unwrap_or(host)
+    .to_owned();
     let port = uri
         .port_u16()
         .unwrap_or(if uri.scheme_str() == Some("wss") {
@@ -101,31 +107,55 @@ fn open(
         !cut.done(),
         "The coordinator's WebSocket did not open within {timeout:?}"
     );
-    let (socket, _) =
-        shaken.map_err(|error| anyhow::anyhow!("The coordinator's WebSocket: {error}"))?;
+    let (socket, _) = shaken.map_err(|error| match error {
+        tungstenite::HandshakeError::Failure(error) => {
+            anyhow::Error::from(error).context("The coordinator's WebSocket")
+        }
+        error => anyhow::anyhow!("The coordinator's WebSocket: {error}"),
+    })?;
     Ok(socket)
 }
 
-/// Whether a worker's app endpoint `url` opens from this host within
-/// `timeout`: its WebSocket, since a proxy with no app behind it answers HTTP
-/// too. None when its name does not resolve here, which says nothing of the
-/// devices' networks. Nothing is sent, so the app counts no failed attempt.
+/// The path of an app's endpoint.
+const APP_PATH: &str = "/v1";
+
+/// Whether a worker's app endpoint `url` serves, asked from this host within
+/// `timeout`: its WebSocket opens, or nothing serves there ([`unserved`]).
+/// None for anything else, such as a name, a route, or a certificate only the
+/// devices' networks know, and for a path that is not the app's. Nothing is
+/// sent, so the app counts no failed attempt.
 pub(super) fn app_answers(url: &str, timeout: Duration) -> Option<bool> {
     let deadline = Instant::now() + timeout;
-    let Ok((host, port)) = authority(url) else {
-        return Some(false);
-    };
+    let uri: tungstenite::http::Uri = url.parse().ok()?;
+    if uri.path() != APP_PATH || uri.query().is_some() {
+        return None;
+    }
+    let (host, port) = authority(url).ok()?;
     let addresses = resolve(&host, port, timeout, |host, port| {
         Ok((host, port).to_socket_addrs()?.collect())
     })
     .ok()?;
-    let mut socket = match open(url, &addresses, timeout, deadline) {
-        Ok(socket) => socket,
-        Err(_) => return Some(false),
-    };
-    let _ = socket.close(None);
-    let _ = socket.flush();
-    Some(true)
+    match open(url, &addresses, timeout, deadline) {
+        Ok(mut socket) => {
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            Some(true)
+        }
+        Err(error) => unserved(&error).then_some(false),
+    }
+}
+
+/// Whether [`open`]'s error proves that nothing serves there: every address
+/// refused the connection, or HTTP answered with no WebSocket, as a proxy
+/// with no app behind it does.
+fn unserved(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        let refused = (cause.downcast_ref::<std::io::Error>())
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+        let answered = (cause.downcast_ref::<tungstenite::Error>())
+            .is_some_and(|error| matches!(error, tungstenite::Error::Http(_)));
+        refused || answered
+    })
 }
 
 /// Connects to the first of `addresses` that answers by `deadline`. Each gets
@@ -153,13 +183,20 @@ fn connect(
     if tried.len() == 1 {
         return Err(anyhow::Error::from(tried.remove(0).1).context(advice));
     }
+    let all_refused = !tried.is_empty()
+        && (tried.iter()).all(|(_, error)| error.kind() == std::io::ErrorKind::ConnectionRefused);
     let tried: Vec<_> = (tried.iter())
         .map(|(address, error)| format!("{address}: {error}"))
         .collect();
-    bail!(
+    let said = format!(
         "{advice}, and that your network's rules let this machine reach one of its addresses. Tried {}",
         tried.join("; ")
-    )
+    );
+    Err(if all_refused {
+        std::io::Error::new(std::io::ErrorKind::ConnectionRefused, said).into()
+    } else {
+        anyhow::anyhow!(said)
+    })
 }
 
 /// `host:port`'s addresses within `wait`: the system resolver may wait
@@ -456,6 +493,25 @@ mod tests {
         server.join().unwrap();
         // A name unknown here may be known where the devices are.
         assert_eq!(app_answers("wss://name.invalid/v1", wait), None);
+    }
+
+    #[test]
+    fn only_proof_that_nothing_serves_says_an_app_does_not_answer() {
+        let wait = Duration::from_millis(600);
+        // No answer from here, as behind a firewall that lets the devices through.
+        let (stuck, _listener, _queued) = silent();
+        assert_eq!(app_answers(&format!("ws://{stuck}/v1"), wait), None);
+        // One address refuses and another is silent: no proof either.
+        let failed = |addresses| dial_at(addresses, wait).err().unwrap();
+        assert!(!unserved(&failed(vec![refuses(), stuck])));
+        assert!(unserved(&failed(vec![refuses(), refuses()])));
+        // Another path is none of the app's, and is not asked.
+        let elsewhere = format!("ws://{}/admin", refuses());
+        assert_eq!(app_answers(&elsewhere, wait), None);
+        assert_eq!(
+            authority("wss://[::1]:8743/v1").unwrap(),
+            ("::1".to_owned(), 8743)
+        );
     }
 
     #[test]

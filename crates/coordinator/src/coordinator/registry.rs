@@ -12,6 +12,7 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{
     BuildInfo, Event,
@@ -134,12 +135,15 @@ pub(crate) struct Former {
 struct Address {
     url: String,
     answers: bool,
-    /// Checks in a row it did not answer.
+    /// Checks in a row it did not answer, and when the last of them counted.
     misses: u32,
+    missed: Option<Instant>,
 }
 
 /// An app address that answered is offered until it misses this many checks in a row.
 const ADDRESS_MISSES: u32 = 3;
+/// Misses closer together than this count as one: each new link checks again.
+const MISS_SPACING: Duration = Duration::from_secs(60);
 
 /// Former workers kept at most.
 const MAX_FORMER: usize = 256;
@@ -261,17 +265,19 @@ impl Registry {
             .collect()
     }
 
-    /// Worker `id`'s app address `url` answered from here, or did not. One
-    /// that does not is listed no more, until it answers.
-    pub(super) fn address_checked(&self, id: &str, url: &str, answered: bool) {
+    /// Worker `id`'s app address `url` answered at `now`, or nothing serves
+    /// there. Such a one is listed no more, until it answers.
+    pub(super) fn address_checked(&self, id: &str, url: &str, answered: bool, now: Instant) {
         let mut addresses = self.addresses.lock().unwrap();
         let known = addresses.get(id).filter(|known| known.url == url);
-        let (was, misses) = known.map_or((None, 0), |known| (Some(known.answers), known.misses));
-        let misses = if answered {
-            0
-        } else {
-            misses.saturating_add(1)
-        };
+        let was = known.map(|known| known.answers);
+        let (mut misses, mut missed) =
+            known.map_or((0, None), |known| (known.misses, known.missed));
+        if answered {
+            (misses, missed) = (0, None);
+        } else if missed.is_none_or(|at| now.saturating_duration_since(at) >= MISS_SPACING) {
+            (misses, missed) = (misses.saturating_add(1), Some(now));
+        }
         let answers = answered || (was == Some(true) && misses < ADDRESS_MISSES);
         addresses.insert(
             id.to_owned(),
@@ -279,6 +285,7 @@ impl Registry {
                 url: url.to_owned(),
                 answers,
                 misses,
+                missed,
             },
         );
         drop(addresses);
@@ -291,7 +298,7 @@ impl Registry {
             if answers {
                 "answers again: apps are offered it"
             } else {
-                "does not answer from here: apps are not offered it"
+                "serves nothing: apps are not offered it"
             }
         );
         self.changed();
@@ -875,20 +882,24 @@ mod tests {
         let listed = || registry.list()[0].app_url.clone();
         assert_eq!(registry.app_addresses(), [(a.to_owned(), url.to_owned())]);
         // Never seen to answer: one miss is enough, and every link hears it.
+        let start = Instant::now();
         let version = registry.version();
-        registry.address_checked(a, url, false);
+        registry.address_checked(a, url, false, start);
         assert_eq!(listed(), None);
         assert!(registry.version() > version);
-        registry.address_checked(a, url, true);
+        registry.address_checked(a, url, true, start);
         assert_eq!(listed().as_deref(), Some(url));
         // Once it answered, a restart of its app costs it nothing.
         let version = registry.version();
-        for _ in 1..ADDRESS_MISSES {
-            registry.address_checked(a, url, false);
+        for round in 1..ADDRESS_MISSES {
+            // Several links within a moment each check it: one miss.
+            for _ in 0..5 {
+                registry.address_checked(a, url, false, start + MISS_SPACING * round);
+            }
         }
         assert_eq!(listed().as_deref(), Some(url));
         assert_eq!(registry.version(), version);
-        registry.address_checked(a, url, false);
+        registry.address_checked(a, url, false, start + MISS_SPACING * ADDRESS_MISSES);
         assert_eq!(listed(), None);
         // Another address is judged anew.
         said.app_url = Some("wss://a.example:8743/v1".into());
@@ -914,19 +925,19 @@ mod tests {
         said.app_url = Some(format!("ws://{address}/v1"));
         registry.link(&said).unwrap();
         let mut checked = HashMap::new();
-        let mut pass = |every| {
-            super::super::serve::check_due(&registry, &mut checked, every, &|| ());
+        let hour = Duration::from_secs(3600);
+        let mut pass = |retry| {
+            super::super::serve::check_due(&registry, &mut checked, (hour, retry), &|| ());
             registry.list()[0].app_url.clone()
         };
-        let hour = std::time::Duration::from_secs(3600);
         assert_eq!(pass(hour), None);
-        // Published: seen at the next check, not before.
+        // Published: seen by the retry of a first miss, not before.
         let port = std::net::TcpListener::bind(address).unwrap();
         let app = std::thread::spawn(move || {
             tungstenite::accept(port.accept().unwrap().0).unwrap();
         });
         assert_eq!(pass(hour), None);
-        assert_eq!(pass(std::time::Duration::ZERO), said.app_url);
+        assert_eq!(pass(Duration::ZERO), said.app_url);
         app.join().unwrap();
     }
 
