@@ -1,4 +1,5 @@
 //! The parser's events as the blocks clients draw.
+use super::escape;
 use super::half_typed::{self, GUARD};
 use super::inline::{self, TextRun};
 use super::lines::{Definition, folded};
@@ -123,6 +124,8 @@ struct Reader<'a> {
     /// Bytes of link addresses still to give out: a long one on every word of a text would
     /// make far more than was written.
     budget: usize,
+    /// Where the last text read ends.
+    read: usize,
     /// The column the paragraph's first line starts at, in its quote if it is in one.
     edge: Option<usize>,
     /// The text up to here is a bare address already taken.
@@ -147,6 +150,7 @@ impl<'a> Reader<'a> {
             last_link: None,
             open: Vec::new(),
             budget: 4 * text.len() + 100_000,
+            read: 0,
             edge: None,
             taken: 0,
             used: HashSet::new(),
@@ -601,6 +605,13 @@ impl<'a> Reader<'a> {
 
     /// Text at a place in the source, with the addresses written bare in it as links.
     fn write(&mut self, text: &str, range: Range<usize>) {
+        let after = std::mem::replace(&mut self.read, range.end);
+        if range.start > after.max(self.taken)
+            && self.text[..range.start].ends_with('\\')
+            && !escape::is_mark(self.text, range.start, self.cell.is_some())
+        {
+            self.push("\\", false);
+        }
         // Text the parser changed (an entity) stands for no other part of the source.
         let same = self.text.get(range.clone()) == Some(text);
         if range.start < self.taken {

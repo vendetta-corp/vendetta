@@ -6,6 +6,7 @@
 use crate::text::trim_spaces;
 use serde::Serialize;
 
+mod escape;
 mod half_typed;
 mod inline;
 mod lines;

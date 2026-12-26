@@ -531,6 +531,47 @@ fn bold_ends_and_starts_between_a_mark_and_a_letter() {
     assert_eq!(said("a\n\n    **b:**c\n    <b>"), "a**b:**c\n<b>");
 }
 
+#[test]
+fn a_backslash_goes_only_before_what_would_be_a_mark() {
+    for text in [
+        "\\d+\\.\\d+",
+        "C:\\.config",
+        "C:\\_work",
+        "\\\\server\\share",
+        "a \\- b \\+ c \\# d",
+        "(\\(a\\)) \\[a-z\\]",
+        "2 \\* 3",
+        "it\\'s \\\"b\\\" 5\\% \\$x",
+        "a \\| b",
+    ] {
+        assert_eq!(said(text), text);
+        assert_eq!(
+            inline(text)
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>(),
+            text
+        );
+    }
+    for (text, shown) in [
+        ("\\*a\\*", "*a*"),
+        ("\\_a_", "_a_"),
+        ("\\`a`", "`a`"),
+        ("\\~~a~~", "~~a~~"),
+        ("\\[a](https://a.io)", "[a](https://a.io)"),
+        ("\\![a](https://a.io)", "!a"),
+        ("\\# a", "# a"),
+        ("\\- a", "- a"),
+        ("1\\. a", "1. a"),
+        ("> \\> a", "> a"),
+        ("\\&amp;", "&amp;"),
+        ("| a \\| b |\n|---|", "a | b"),
+        ("\\\\*a*", "\\a"),
+    ] {
+        assert_eq!(said(text), shown, "{text:?}");
+    }
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {

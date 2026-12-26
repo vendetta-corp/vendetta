@@ -130,7 +130,7 @@ impl Fence {
 
 /// Where a line's text starts after the quotes and list markers it opens, and whether a quote is
 /// among them.
-fn content(line: &str) -> (usize, bool) {
+pub(super) fn content(line: &str) -> (usize, bool) {
     let mut at = 0;
     let mut quoted = false;
     for _ in 0..super::read::DEEPEST {
