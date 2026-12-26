@@ -2,8 +2,9 @@
 // own (./apart.ts) keeps several, each with its own chats, drafts and unsent files; the owner chooses,
 // and choosing loads the page again on that one's. A page a host serves has that host alone.
 import { type UseStore, createStore } from "idb-keyval";
+import type { PairingLink } from "../kit/support";
 import { apart } from "./apart";
-import { dropLocal, readLocal, writeEntry, writeLocal } from "./local";
+import { dropLocal, hasRoom, readLocal, writeEntry, writeLocal } from "./local";
 
 export interface StoredCredentials {
   server: string;
@@ -15,7 +16,15 @@ export interface StoredCredentials {
 interface Pairing extends StoredCredentials {
   /** Names what the browser keeps of it; a computer known from its coordinator has its worker id. */
   key: string;
-  used?: string[];
+  /** Each as last known: one its coordinator lists no more, or without an address, is still the owner's to choose. */
+  used?: Computer[];
+}
+
+/** A coordinator's computer, by its worker id. */
+interface Computer {
+  key: string;
+  name: string;
+  url: string;
 }
 
 /** A server the owner can choose: a pairing's own, or one of its coordinator's computers. */
@@ -75,10 +84,14 @@ export function places(): Place[] {
   const all = paired.flatMap((pairing): Place[] => {
     const saved = readLocal<string | null>(named(pairing.key, "endpoints"), null);
     const { listed = [], paired_worker } = JSON.parse(saved ?? "{}") as { listed?: { id: string; name: string; url?: string }[]; paired_worker?: string };
-    const coordinator = listed.length > 0 && !paired_worker;
+    const coordinator = (listed.length > 0 || !!pairing.used?.length) && !paired_worker;
     const name = coordinator ? "Coordinator" : (listed.find((worker) => worker.id === paired_worker)?.name ?? new URL(pairing.server).hostname);
-    const workers = coordinator ? listed.filter((worker) => worker.url && !own.has(worker.id) && !own.has(hrefOf(worker.url))) : [];
-    return [{ key: pairing.key, name, url: pairing.server, coordinator, pairing }, ...workers.map((worker) => ({ key: worker.id, name: worker.name, url: worker.url!, coordinator: false, pairing }))];
+    const now = listed.flatMap(({ id, name, url }): Computer[] => (url ? [{ key: id, name, url }] : []));
+    const computers = coordinator ? [...now, ...(pairing.used ?? []).filter(({ key }) => !now.some((computer) => computer.key === key))] : [];
+    return [
+      { key: pairing.key, name, url: pairing.server, coordinator, pairing },
+      ...computers.filter(({ key, url }) => !own.has(key) && !own.has(hrefOf(url))).map((computer) => ({ ...computer, coordinator: false, pairing })),
+    ];
   });
   return all.sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
 }
@@ -133,13 +146,39 @@ export function visiting(): boolean {
  * for a notification's chat, is this tab's alone: only the owner's own choice is kept as one.
  */
 export function choose(place?: Place, { hash = "#/", visit = false }: { hash?: string; visit?: boolean } = {}) {
-  if (place && place.key !== place.pairing.key && !place.pairing.used?.includes(place.key)) {
-    writeLocal("servers", pairings().map((pairing) => (pairing.key === place.pairing.key ? { ...pairing, used: [...(pairing.used ?? []), place.key] } : pairing)));
+  if (place && place.key !== place.pairing.key) {
+    const { key, name, url } = place;
+    const used = (pairing: Pairing) => [...(pairing.used ?? []).filter((computer) => computer.key !== key), { key, name, url }];
+    writeLocal("servers", pairings().map((pairing) => (pairing.key === place.pairing.key ? { ...pairing, used: used(pairing) } : pairing)));
   }
   setChosen(place?.key ?? NEW, visit);
   if (visit) setTab(VISIT, "1");
   history.replaceState(null, "", location.pathname + hash);
   location.reload();
+}
+
+/** In sessionStorage: the server and code Pair was pressed for, until the page has loaded with a policy that names it. */
+const NEXT = "pairing";
+
+/** Loads the page again to pair with `target`; false where this tab can't keep it. */
+export function pairNext(target: PairingLink): boolean {
+  if (!setTab(NEXT, JSON.stringify(target))) return false;
+  location.reload();
+  return true;
+}
+
+/** What this page was loaded to pair with; `take` forgets it, as a code is spent once. */
+export function nextPairing(take = false): PairingLink | undefined {
+  const saved = tabs()?.getItem(NEXT);
+  if (take) tabs()?.removeItem(NEXT);
+  return saved ? (JSON.parse(saved) as PairingLink) : undefined;
+}
+
+/** The servers this page may reach: those it is paired with, and the one it pairs with. None are named while it holds no token. */
+export function reach(): string[] | undefined {
+  const all = places().map((place) => place.url);
+  const next = here === NEW ? nextPairing()?.url : undefined;
+  return all.length ? [...all, ...(next ? [next] : [])] : undefined;
 }
 
 /** The server to go back to from pairing with another: the one last chosen. */
@@ -166,6 +205,8 @@ export const credentials = {
     const place = placeHere();
     return place ? { server: place.url, token: place.pairing.token, device: place.pairing.device } : null;
   },
+  /** Whether this browser has room for one more pairing. */
+  room: () => !apart || hasRoom(),
   /** Keeps a new pairing, and chooses it. One with a server known here goes on with what was kept of it. */
   save(value: StoredCredentials) {
     if (!apart) return writeLocal("credentials", value);
@@ -177,11 +218,12 @@ export const credentials = {
   /** Ends this page's pairing, and forgets all that was kept with it. */
   clear() {
     if (!apart) return writeLocal("credentials", null);
-    const pairing = placeHere()?.pairing;
+    dropLocal(named(NEW, ""));
+    const pairing = pairings().find((pairing) => pairing.key === here) ?? pairings().find((pairing) => pairing.used?.some(({ key }) => key === here)) ?? placeHere()?.pairing;
     if (!pairing) return;
     const left = pairings().filter((other) => other.key !== pairing.key);
     writeLocal("servers", left);
-    for (const key of [pairing.key, ...(pairing.used ?? [])]) {
+    for (const key of [pairing.key, ...(pairing.used ?? []).map(({ key }) => key)]) {
       if (left.some((other) => other.key === key)) continue;
       dropLocal(named(key, ""));
       // This page's own are open, and emptied as it unpairs.

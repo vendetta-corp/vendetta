@@ -115,7 +115,7 @@ describe("marked sends", () => {
     expect(marks.sends).toEqual({});
     expect(marks.drafts).toEqual({});
     expect(files.size).toBe(0);
-    expect(db.get("vendetta-marks")!.has("sends")).toBe(false);
+    expect(db.get("vendetta-marks")!.get("sends") ?? {}).toEqual({});
   });
 
   it("go again whole when one failed, under its own ID, replacing it", async () => {

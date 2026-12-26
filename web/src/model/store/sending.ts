@@ -86,9 +86,18 @@ export class SendingSlice {
    * at once when it could not go: offline, it was not sent; a failed write may
    * have reached Vendetta, so it is unconfirmed. One written whose connection
    * drops before Vendetta answers goes again once on the next (`again`) to the
-   * same `server`, the worker serving directly or none.
+   * same `server`, the worker serving directly or none. By itself it goes for a day
+   * at most (`mayRepeat`), an upload before it included; then it waits for the owner.
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
+    const byItself = this.byItself.delete(clientId) || again;
+    if (this.leaving) return "notSent";
+    if (byItself && !this.mayRepeat(clientId)) {
+      this.unanswered.delete(clientId);
+      this.failLocal(clientId, UNCONFIRMED);
+      return "notSent";
+    }
+    this.noteSent(clientId);
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
     // Held as the owner leaves this server: it goes again there.
     if (this.leaving) return delivery;
@@ -112,6 +121,7 @@ export class SendingSlice {
   /** Takes a failed message out of the chat, as Send again replaces it. */
   discardFailed(this: AppStore, clientId: string) {
     this.state = chat.discard(this.state, clientId);
+    this.settleHeld(clientId);
     this.scheduleSave();
     this.changed();
   }
@@ -222,6 +232,7 @@ export class SendingSlice {
     try {
       if (message.delivery === "failed" && message.clientId) {
         // If Vendetta got it before the link dropped, it answers with that message and runs nothing twice.
+        this.byItself.delete(message.clientId);
         const why = await this.sendAgain(message, message.clientId);
         if (why) this.showToast(why, true);
       } else if (message.pageMarks?.length) {
@@ -356,6 +367,7 @@ export class SendingSlice {
       const copy = chat.find(this.state, lost.topic ?? undefined, id) ?? chat.findLocal(this.state, clientId);
       if (!copy || copy.id !== id || copy.from !== "owner") continue;
       this.retrying.add(clientId);
+      this.byItself.delete(clientId);
       let why: string | undefined;
       try {
         why = await this.sendAgain(copy, clientId);

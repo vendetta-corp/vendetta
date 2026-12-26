@@ -26,6 +26,17 @@ export function writeLocal(name: string, value: unknown) {
   }
 }
 
+/** Whether this browser takes a value as long as a pairing's. */
+export function hasRoom(): boolean {
+  try {
+    localStorage.setItem(`${PREFIX}room`, "x".repeat(2048));
+    localStorage.removeItem(`${PREFIX}room`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Changes `key` of the map kept as `name`, leaving what other tabs put in it. */
 export function writeEntry(name: string, key: string, value: unknown) {
   const { [key]: _, ...others } = readLocal<Record<string, unknown>>(name, {});

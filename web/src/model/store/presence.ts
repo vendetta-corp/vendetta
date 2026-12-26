@@ -312,7 +312,7 @@ export class PresenceSlice {
       return this.changed();
     }
     if (webPush.unsupported() || Notification.permission !== "granted") {
-      this.pushProblem = Notification.permission === "denied" ? "Blocked in the browser's site settings." : webPush.unsupported();
+      this.pushProblem = webPush.unsupported() ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined);
       return this.changed();
     }
     try {
@@ -338,7 +338,7 @@ export class PresenceSlice {
       this.changed();
     };
     if (webPush.unsupported() || Notification.permission !== "granted") {
-      return say(Notification.permission === "denied" ? "Blocked in the browser's site settings." : webPush.unsupported());
+      return say(webPush.unsupported() ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined));
     }
     const told = readLocal<PushTold | null>("pushTold", null);
     const known = told?.server === from.key && told.endpoint === (await webPush.endpoint().catch(() => undefined));

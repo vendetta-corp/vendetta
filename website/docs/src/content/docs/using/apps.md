@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -343,10 +343,13 @@ above. Then open it and pair each browser with your coordinator or a computer.
   coordinator's computers take its pairing. **Pair another** adds one of its own.
 - Each keeps its own chats, drafts, and unsent files in the browser. A message still on its way, an
   upload, or a failed message with its **Send again** waits there, and goes on when you choose that
-  server again; after a day, a message on its way waits for **Send again** too.
+  server again. A day after it first went, or once you paired with that server anew, a message on its
+  way waits for **Send again** too.
 - It never moves by itself: when a server can't be reached it says so and offers the others.
-- Push notifications come from one server at a time. A click opens the chat there.
-- Once paired, the page reaches only the servers it is paired with and their computers.
+- Push notifications come from one server at a time: from your coordinator, whichever of its computers
+  the page is on. A click may open a chat on another server than yours; it says so, and only in that tab.
+- Once paired, the page reaches only the servers it is paired with, their computers, and one more while
+  you pair with it.
 - After an update it restarts by itself, and the next load is the new version.
 
 ### Home

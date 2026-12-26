@@ -218,18 +218,25 @@ export const keptVoice = {
   },
 };
 
-/** An unsent message as its server was left: on its way since `at`, or failed. */
-export interface HeldSend {
-  at: number;
-  message: Message;
+/** When a send first went, and as which device: a server knows one again by both, for a day. */
+export interface FirstSent {
+  at?: number;
+  device?: string;
+}
+
+/** A send Vendetta has not confirmed; with the message itself once its server was left. */
+export interface HeldSend extends FirstSent {
+  message?: Message;
 }
 
 /**
- * The messages not sent when the owner chose another server, by client ID, beside the chats: another
- * tab still on this server saves its own copy of those, which has none of them.
+ * The owner's sends not confirmed, by client ID, each until Vendetta answers or the owner discards it.
+ * They are kept beside the chats: another tab on this server saves its own copy of those, without them.
  */
 export const heldSends = {
   load: async (): Promise<Record<string, HeldSend>> => (await get<Record<string, HeldSend>>("held", state).catch(() => undefined)) ?? {},
+  /** Notes when a send first went; without room for it, `add` says so as the server is left. */
+  went: (id: string, first: FirstSent) => update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, [id]: { ...kept?.[id], ...first } }), state).catch(() => {}),
   add: (sends: Record<string, HeldSend>) => keeping("held", update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, ...sends }), state)),
   drop: (ids: string[]) =>
     keeping(

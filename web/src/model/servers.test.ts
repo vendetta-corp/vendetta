@@ -116,6 +116,30 @@ describe("the servers a page at its own address keeps", () => {
     expect(own.places().map((place) => place.key)).toHaveLength(2);
   });
 
+  it("keeps a chosen computer that its coordinator lists no more, or without its address", async () => {
+    const servers = await hub("a", "b");
+    servers.choose(servers.places()[1]);
+    const a = await page();
+    a.writeHere("drafts", { root: "for a" });
+    for (const listed of [coordinatorOf("b"), JSON.stringify({ ...JSON.parse(coordinatorOf("a", "b")), listed: [{ id: "a", name: "a-desk", state: "linked" }] }), JSON.stringify({ coordinator: HUB })]) {
+      localStorage.setItem(`vendetta.${a.placeHere()!.pairing.key}.endpoints`, JSON.stringify(listed));
+      const now = await page();
+      expect(now.placeHere()).toMatchObject({ key: "a", name: "a-desk", url: "wss://a.example/v1" });
+      expect(now.places()[0].name).toBe("Coordinator");
+      expect(now.readHere("drafts", {})).toEqual({ root: "for a" });
+    }
+    // Unpaired there, nothing of the coordinator's pairing stays.
+    (await page()).credentials.clear();
+    expect(JSON.stringify(localStorage)).not.toMatch(/hub|for a/);
+    expect((await page()).placeHere()).toBeUndefined();
+  });
+
+  it("forgets, as it unpairs, what it kept while it paired", async () => {
+    localStorage.setItem("vendetta.new.endpoints", "1");
+    (await hub()).credentials.clear();
+    expect(localStorage.getItem("vendetta.new.endpoints")).toBeNull();
+  });
+
   it("forgets, as it unpairs, the pairing with its computers, and no other", async () => {
     await pair("wss://attic.example/v1", "attic-token");
     const servers = await hub("a");

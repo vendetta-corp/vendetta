@@ -8,18 +8,23 @@ const CODE = "ABCDEFGHJKLMNPQRSTUV";
 const LINK = `vendetta://pair?url=${encodeURIComponent("wss://other.example/v1")}&code=${CODE}`;
 
 /** The pairing screen of a page loaded with LINK, and what it pairs with. */
-async function open(apart: boolean) {
+async function open(apart: boolean, link = LINK) {
   for (const { name } of [...document.documentElement.attributes]) document.documentElement.removeAttribute(name);
   if (apart) document.documentElement.dataset.apart = "";
-  history.replaceState(null, "", `/?pair=${encodeURIComponent(LINK)}`);
+  history.replaceState(null, "", link ? `/?pair=${encodeURIComponent(link)}` : "/");
+  for (const meta of document.head.querySelectorAll("meta[http-equiv]")) meta.remove();
   vi.resetModules();
+  // As `main.tsx` does.
+  const [{ narrow }, { reach }] = await Promise.all([import("../model/apart"), import("../model/servers")]);
+  const servers = reach();
+  if (servers) narrow(servers);
   const [{ Pairing }, { store }] = await Promise.all([import("./Settings"), import("../model/store")]);
-  const paired = vi.spyOn(store, "pair").mockImplementation(() => {});
+  const paired = vi.spyOn(store, "pair").mockReturnValue(true);
   render(<Pairing />);
   return { paired };
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => (localStorage.clear(), sessionStorage.clear()));
 afterEach(() => {
   cleanup();
   document.documentElement.removeAttribute("data-apart");
@@ -47,6 +52,43 @@ it("a page its server serves pairs at once", async () => {
   const { paired } = await open(false);
   await waitFor(() => expect(paired).toHaveBeenCalledExactlyOnceWith("wss://other.example/v1", CODE, expect.any(String)));
   expect(document.querySelector(".pairing__with")).toBeNull();
+});
+
+it("a page that holds tokens loads again to reach one more server, and pairs with it then", async () => {
+  localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "one", server: "wss://hub.example/v1", token: "t" }]));
+  sessionStorage.setItem("server", "new");
+  const policies = () => [...document.head.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')].map((meta) => meta.getAttribute("content"));
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+  let { paired } = await open(true);
+  expect(policies().join()).toContain("wss://hub.example");
+  expect(policies().join()).not.toContain("other.example");
+  await userEvent.click(await screen.findByRole("button", { name: "Pair" }));
+  expect(reload).toHaveBeenCalledOnce();
+  expect(paired).not.toHaveBeenCalled();
+  cleanup();
+  ({ paired } = await open(true, ""));
+  expect(policies().join()).toContain("wss://other.example");
+  expect(paired).toHaveBeenCalledExactlyOnceWith("wss://other.example/v1", CODE, expect.any(String));
+  // The code is spent once.
+  cleanup();
+  ({ paired } = await open(true, ""));
+  expect(policies().join()).not.toContain("other.example");
+  expect(paired).not.toHaveBeenCalled();
+  reload.mockRestore();
+});
+
+it("a browser with no room for a pairing says so before the code is spent", async () => {
+  await open(true);
+  const { store } = await import("../model/store");
+  vi.mocked(store.pair).mockRestore();
+  const connect = vi.spyOn(store, "connect").mockImplementation(() => {});
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new DOMException("full", "QuotaExceededError"); } });
+  await userEvent.click(screen.getByRole("button", { name: "Pair" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("no room to keep a pairing");
+  expect(connect).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+  await userEvent.click(screen.getByRole("button", { name: "Pair" }));
+  expect(connect).toHaveBeenCalledOnce();
 });
 
 it("unpairing ends the browser's pushes before the page reloads", async () => {

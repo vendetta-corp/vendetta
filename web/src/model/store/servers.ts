@@ -4,12 +4,15 @@ import * as chat from "../../kit/chatState";
 import type { Message } from "../../kit/models";
 import { allKept } from "../local";
 import { type Place, choose, here, placeHere } from "../servers";
-import { type HeldSend, heldSends } from "../storage";
+import { type HeldSend, heldSends, persistence } from "../storage";
 import type { AppStore } from "../store";
 import { unfinishedWork } from "../unfinished";
+import { UNCONFIRMED } from "./types";
 
-/** How long a held send goes by itself: past a day the server forgets which it had, and would run one twice. */
-const HELD_MS = 23 * 60 * 60 * 1000;
+/** How long after it first went a send goes by itself: past a day its server forgets it had it, and would run it twice. */
+const KNOWN_MS = 23 * 60 * 60 * 1000;
+/** How long the time of a send is kept once its message is nowhere here. */
+const STRAY_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The owner's messages Vendetta has not confirmed: on their way, or failed. */
 const unsent = (state: chat.ChatState): Message[] =>
@@ -54,42 +57,57 @@ export class ServersSlice {
 
   /** Whether this browser kept all that is unsent here. */
   async keepUnsent(this: AppStore): Promise<boolean> {
-    const own = unsent(this.state);
-    const now = Date.now();
-    // One held before, its server silent ever since, is as old as it was then.
-    if (own.length) void heldSends.add(Object.fromEntries(own.map((m): [string, HeldSend] => [m.clientId!, { at: this.heldAt.get(m.clientId!) ?? now, message: JSON.parse(JSON.stringify(m)) }])));
-    this.flush();
+    const own = unsent(this.state).map((m) => ({ id: m.clientId!, message: JSON.parse(JSON.stringify(m)) as Message }));
+    for (const { id } of own) if (!this.firstSent.has(id)) this.firstSent.set(id, {});
+    if (own.length) void heldSends.add(Object.fromEntries(own.map(({ id, message }): [string, HeldSend] => [id, { ...this.firstSent.get(id), message }])));
+    this.cancelSave();
+    await persistence.save(this.state);
     // Without anything unsent, only a copy of what the server has was not kept.
-    if ((await allKept()) || !(own.length || [this.drafts, this.draftMedia, this.marks.drafts, this.marks.sends].some((held) => Object.keys(held).length))) return true;
-    void heldSends.drop(own.map((m) => m.clientId!).filter((id) => !this.heldAt.has(id)));
-    return false;
+    return (await allKept()) || !(own.length || [this.drafts, this.draftMedia, this.marks.drafts, this.marks.sends].some((held) => Object.keys(held).length));
   }
 
   /**
-   * The state as saved, with what was held as this server was left: a message another tab's copy
-   * lacks is put back. Those on their way go again (`sendHeld`), the ones too old to wait for the
-   * owner's Send again.
+   * The state as saved, with the sends held beside it: a message another tab's copy lacks is put
+   * back. Those on their way as this server was left go again (`sendHeld`) while they may.
    */
   takeHeld(this: AppStore, state: chat.ChatState, kept: Record<string, HeldSend>): chat.ChatState {
-    for (const [id, { at, message }] of Object.entries(kept)) {
+    for (const [id, { message, ...first }] of Object.entries(kept)) {
+      if (!message && !chat.findLocal(state, id) && Date.now() - (first.at ?? 0) > STRAY_MS) {
+        void heldSends.drop([id]);
+        continue;
+      }
+      this.firstSent.set(id, first);
+      if (!message) continue;
       if (!chat.findLocal(state, id)) {
         state = chat.addOutgoing(state, { ...message, clientId: id });
         if (message.delivery === "failed") state = chat.failLocal(state, id, message.error ?? "Not sent");
       }
-      if (message.delivery === "sending" && chat.findLocal(state, id)?.delivery === "sending") {
-        this.heldAt.set(id, at);
-        if (Date.now() - at < HELD_MS) this.held.add(id);
-      }
+      if (message.delivery === "sending" && chat.findLocal(state, id)?.delivery === "sending" && this.mayRepeat(id)) this.held.add(id);
     }
     return state;
   }
 
-  /** Forgets the sends held that Vendetta has by now, and the `discarded` one. */
-  settleHeld(this: AppStore, discarded?: string) {
+  /** Notes that a send goes now, unless it went before from this pairing: only the first time counts. */
+  noteSent(this: AppStore, id: string) {
+    const first = this.firstSent.get(id);
+    if (first?.at !== undefined && first.device === this.device) return;
+    const now = { at: Date.now(), device: this.device };
+    this.firstSent.set(id, now);
+    void heldSends.went(id, now);
+  }
+
+  /** Whether a send may go by itself: it never went, or its server still knows it and would run it once. */
+  mayRepeat(this: AppStore, id: string): boolean {
+    const first = this.firstSent.get(id);
+    return first?.at === undefined || (first.device === this.device && Date.now() - first.at < KNOWN_MS);
+  }
+
+  /** Forgets the sends held that Vendetta has by now, and the `ended` one: answered, or discarded. */
+  settleHeld(this: AppStore, ended?: string) {
     const settled = (id: string) => !["sending", "failed", undefined].includes(chat.findLocal(this.state, id)?.delivery);
-    const done = [...this.heldAt.keys()].filter((id) => id === discarded || settled(id));
+    const done = [...this.firstSent.keys()].filter((id) => id === ended || settled(id));
     if (!done.length) return;
-    for (const id of done) this.heldAt.delete(id);
+    for (const id of done) this.firstSent.delete(id);
     void heldSends.drop(done);
   }
 
@@ -102,8 +120,11 @@ export class ServersSlice {
       // The rest stay held until it answers again, or this server is chosen again.
       if (!this.isOnline || this.leaving) break;
       const message = chat.findLocal(this.state, id);
-      const why = message?.delivery === "sending" ? await this.sendAgain(message, id) : undefined;
-      if (why) this.failLocal(id, why);
+      if (message?.delivery === "sending") {
+        this.byItself.add(id);
+        const why = this.mayRepeat(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
+        if (why) this.failLocal(id, why);
+      }
       if (!this.leaving) this.held.delete(id);
     }
     this.sendingHeld = false;

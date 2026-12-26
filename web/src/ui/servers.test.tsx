@@ -14,8 +14,9 @@ const OFF = { key: "off", server: "ws://127.0.0.1:9/v1", token: "mock-token" };
 
 /** What waits for the first server, and the same as if it had waited `hours` longer. */
 const state = () => createStore("vendetta-state.one", "kv");
-const kept = async () => (await get<Record<string, { at: number }>>("held", state())) ?? {};
-const older = (hours: number) => update<Record<string, { at: number }>>("held", (held) => Object.fromEntries(Object.entries(held!).map(([id, send]) => [id, { ...send, at: send.at - hours * 60 * 60 * 1000 }])), state());
+type Held = Record<string, { at: number; device?: string; message?: { text: string } }>;
+const kept = async () => (await get<Held>("held", state())) ?? {};
+const older = (hours: number) => update<Held>("held", (held) => Object.fromEntries(Object.entries(held!).map(([id, send]) => [id, { ...send, at: send.at - hours * 60 * 60 * 1000 }])), state());
 
 type User = Awaited<ReturnType<typeof openApp>>["user"];
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
@@ -89,6 +90,72 @@ test("a message held for more than a day waits for the owner, as its server no l
   await go("t4");
   await waitFor(() => expect(mine("Days ago")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
   expect(await heard()).toEqual([]);
+}, 60_000);
+
+test("the day counts from when a message first went, not from when its server is left", async () => {
+  let { user, store } = await open();
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Sent early{Enter}");
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  const [id] = JSON.parse(await mock("/link")).unread;
+  // The page stayed open, its server silent, for most of the day.
+  const first = store.firstSent.get(id)!;
+  expect((await kept())[id].at).toBe(first.at);
+  first.at! -= 24 * 60 * 60 * 1000;
+  ({ user } = await choose(user, "localhost"));
+  expect((await kept())[id].at).toBe(first.at);
+  await mock("/link?clear");
+  await choose(user, "127.0.0.1");
+  await go("t4");
+  await waitFor(() => expect(mine("Sent early")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
+  expect(await heard()).toEqual([]);
+}, 60_000);
+
+test("on a page left open for more than a day, a message waits for the owner as the link comes back", async () => {
+  const { user, store } = await open();
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Overnight{Enter}");
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  const [id] = JSON.parse(await mock("/link")).unread;
+  store.firstSent.get(id)!.at! -= 24 * 60 * 60 * 1000;
+  await mock("/link?clear");
+  store.session!.reconnect();
+  await waitFor(() => expect(mine("Overnight")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 10_000 });
+  await online();
+  expect(await heard()).toEqual([]);
+  // The owner may still send it; the time it first went stays until it is answered.
+  await user.click(mine("Overnight")[0].querySelector<HTMLElement>(".failed-mark")!);
+  const ask = screen.queryByRole("dialog", { name: "Send this again?" });
+  if (ask) await user.click(within(ask).getByRole("button", { name: "Send again" }));
+  await waitFor(async () => expect(await heard()).toEqual([id]));
+  await waitFor(async () => expect(await kept()).toEqual({}));
+}, 60_000);
+
+test("a message sent before its server was paired with again waits for the owner, as another device's", async () => {
+  let { user } = await open("#/topic/t4", [{ ...SERVERS[0], device: "first" }, SERVERS[1]]);
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Before pairing{Enter}");
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  ({ user } = await choose(user, "localhost"));
+  await mock("/link?clear");
+  const { credentials } = await import("../model/servers");
+  credentials.save({ server: SERVERS[0].server, token: "mock-token", device: "second" });
+  sessionStorage.setItem("server", "one");
+  await reloadApp();
+  await go("t4");
+  await waitFor(() => expect(mine("Before pairing")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
+  expect(await heard()).toEqual([]);
+}, 60_000);
+
+test("a tab whose pairing another tab ended loads again and saves nothing more", async () => {
+  const { store } = await open();
+  localStorage.setItem("vendetta.servers", JSON.stringify([SERVERS[1]]));
+  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.servers" }));
+  expect(reload).toHaveBeenCalledOnce();
+  const { persistence } = await import("../model/storage");
+  const save = vi.spyOn(persistence, "save");
+  store.flush();
+  expect(save).not.toHaveBeenCalled();
 }, 60_000);
 
 test("a message held since before stays as old as it is when its server is left again", async () => {
@@ -204,17 +271,20 @@ test("what waits survives another tab still on that server, whose copy of the ch
   await delMany(chats, state());
   await choose(user, "127.0.0.1");
   await go("t5");
-  await waitFor(() => expect(mine("On its way")[0]?.querySelector(".receipt")).toBeTruthy());
-  expect(await heard()).toEqual([id]);
+  await waitFor(() => expect(within(mine("On its way")[0]).getByLabelText("Delivered")).toBeInTheDocument());
+  expect(mine("On its way")).toHaveLength(1);
+  expect((await heard()).filter((sent) => sent === id)).toHaveLength(1);
   expect(mine("Failed here")).toHaveLength(1);
   expect(failedIds).not.toContain(id);
-  expect(mine("Failed here")[0].querySelector(".failed-mark")).toHaveTextContent("Retry");
-  await waitFor(async () => expect(await kept()).toEqual({}));
+  expect(mine("Failed here")[0].querySelector(".failed-mark")).toHaveTextContent("Not confirmed");
+  // The failed one's record stays as long as the message does.
+  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.message?.text)).toEqual(["Failed here"]));
 }, 60_000);
 
 test("a notification of another server shows its chat there, says so, and leaves the owner's choice", async () => {
   const { store } = await open("#/topic/t4", SERVERS, {});
   localStorage.setItem("vendetta.webPush", '"two"');
+  localStorage.setItem("vendetta.server", '"one"');
   store.openPush({ topic: "t5" });
   await waitFor(() => expect(reload).toHaveBeenCalled());
   expect(location.hash).toBe("#/push/t5");

@@ -18,6 +18,7 @@ import { type UiContribution } from "../kit/ui";
 import { type KeptVoice } from "../kit/voice";
 import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
+import { apart } from "./apart";
 import { CommandLine } from "./commandLine";
 import { MarkStore } from "./marks";
 import { MediaGrants } from "./media";
@@ -30,7 +31,7 @@ import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
 import { placeHere, pushesOn, visiting } from "./servers";
-import { BlobCache, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
+import { BlobCache, type FirstSent, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";
@@ -128,8 +129,14 @@ export class AppStore {
   leaving = false;
   /** Sends on their way when this server was left, to go again once it answers. @internal */
   held = new Set<string>();
-  /** Since when each send held and not yet confirmed was on its way. @internal */
-  heldAt = new Map<string, number>();
+  /** When each send not yet confirmed first went, as this browser keeps it (`heldSends`). @internal */
+  firstSent = new Map<string, FirstSent>();
+  /** Held sends going again by themselves, which they may for a day. @internal */
+  byItself = new Set<string>();
+  /** The device Vendetta knows this browser as: another pairing is another. @internal */
+  device: string | undefined;
+  /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
+  over = false;
   /** @internal */ sendingHeld = false;
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
@@ -460,7 +467,15 @@ export class AppStore {
     if (stored) {
       this.server = stored.server;
       this.hasCredentials = true;
+      this.device = stored.device;
     }
+    // Another tab ended this pairing: what this one shows goes with it.
+    if (apart && stored)
+      window.addEventListener("storage", ({ key }) => {
+        if (this.over || (key !== null && key !== "vendetta.servers") || placeHere()) return;
+        this.over = true;
+        location.reload();
+      });
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));
       this.kept = [...saved.filter((k) => !known.has(k.clientId)), ...this.kept];
@@ -471,15 +486,13 @@ export class AppStore {
     void persistStorage();
     void this.blobs.prune();
     Promise.all([persistence.load(), heldSends.load()]).then(([saved, held]) => {
-      const waited = Object.keys(held);
-      if ((saved || waited.length) && this.state.epoch === "") {
+      if ((saved || Object.keys(held).length) && this.state.epoch === "") {
         // A send the page ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
         // One held since the owner chose another server goes by itself.
         this.state = this.takeHeld(saved ?? this.state, held);
         this.state = chat.failUnconfirmed(this.state, [...this.held])[0];
-        // The rest wait in their chats from here on.
-        if (waited.length) void persistence.save(this.state).then(() => heldSends.drop(waited.filter((id) => !this.held.has(id))));
+        this.settleHeld();
       }
       this.loaded = true;
       this.changed();
@@ -495,7 +508,7 @@ export class AppStore {
       // A key took this address up already ([`catchUpRoute`]).
       const caught = this.caughtUp === location.hash;
       this.caughtUp = undefined;
-      if (!caught) this.followHash();
+      if (!caught && !this.leaving) this.followHash();
     });
     this.noteVisit();
     const updatePresence = () => this.setForeground(this.computeForeground());

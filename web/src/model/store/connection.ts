@@ -38,16 +38,23 @@ export class ConnectionSlice {
   start(this: AppStore) {
     const stored = credentials.load();
     if (this.session || !stored) return;
+    this.device = stored.device;
     this.connect(stored.server, { kind: "token", token: stored.token });
   }
 
-  pair(this: AppStore, url: string, code: string, deviceName: string) {
-    this.pairingError = undefined;
+  /** Pairs with a server; false, with why, where its token could not be kept: the code stays good. */
+  pair(this: AppStore, url: string, code: string, deviceName: string): boolean {
+    this.pairingError = credentials.room() ? undefined : "This browser has no room to keep a pairing. Free some of its storage, then pair.";
+    if (this.pairingError) {
+      this.changed();
+      return false;
+    }
     this.session?.stop();
     this.session = undefined;
     this.server = url;
     this.connect(url, { kind: "pairing", code, deviceName });
     this.changed();
+    return true;
   }
 
   connect(this: AppStore, url: string, creds: Credentials) {
@@ -163,7 +170,8 @@ export class ConnectionSlice {
     this.session = undefined;
     credentials.clear();
     this.held.clear();
-    this.heldAt.clear();
+    this.firstSent.clear();
+    this.byItself.clear();
     await heldSends.clear();
     this.cancelSave();
     await persistence.clear();
@@ -296,6 +304,7 @@ export class ConnectionSlice {
       if (refusal === "saved_token" && saved) {
         // A refused code leaves this browser's pairing as it was.
         this.showToast(state.message, true);
+        this.device = saved.device;
         this.connect(saved.server, { kind: "token", token: saved.token });
       } else if (refusal === "say") {
         this.showToast(state.message, true);
@@ -488,8 +497,12 @@ export class ConnectionSlice {
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });
             this.hasCredentials = true;
-            // On that server, with a policy that names it.
-            if (apart) location.reload();
+            this.device = effect.device;
+            // On that server, whose chats are not kept as this page's.
+            if (apart) {
+              this.over = true;
+              location.reload();
+            }
           }
           break;
         case "rejected":
@@ -508,6 +521,7 @@ export class ConnectionSlice {
           break;
         case "sent":
           this.unanswered.delete(effect.clientId);
+          this.settleHeld(effect.clientId);
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
         case "incoming":
@@ -617,7 +631,7 @@ export class ConnectionSlice {
 
   flush(this: AppStore) {
     this.cancelSave();
-    void persistence.save(this.state);
+    if (!this.over) void persistence.save(this.state);
   }
 
   sendFrame(this: AppStore, frame: unknown): boolean {

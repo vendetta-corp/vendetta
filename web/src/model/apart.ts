@@ -34,7 +34,7 @@ export const inPolicy = (server: string) => !named || named.includes(server);
 /**
  * The served policy lets the page reach any host; from here on it reaches `servers` alone, those it is
  * paired with and their computers, so nothing that gets into the page can send a token elsewhere. A
- * policy only ever narrows: another host takes a reload. A page that pairs may reach any.
+ * policy only ever narrows: another host, as one more to pair with, takes a reload.
  */
 export function narrow(servers: readonly string[]) {
   const meta = document.createElement("meta");

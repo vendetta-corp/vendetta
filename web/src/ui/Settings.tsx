@@ -3,8 +3,8 @@ import { Check, Pipette, Volume2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
-import { apart } from "../model/apart";
-import { choose, lastPlace, placeHere, pushPlace, pushesFor } from "../model/servers";
+import { apart, inPolicy } from "../model/apart";
+import { choose, lastPlace, nextPairing, pairNext, placeHere, pushPlace, pushesFor } from "../model/servers";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
@@ -37,13 +37,20 @@ export function Pairing() {
       store.changed();
       return;
     }
-    setBusy(true);
-    store.pair(target.url, target.code, deviceName());
+    // The page's policy names the servers it holds tokens of: it loads again with this one too, and pairs.
+    if (apart && !inPolicy(target.url) && pairNext(target)) return setBusy(true);
+    setBusy(store.pair(target.url, target.code, deviceName()));
   };
   useEffect(() => {
     // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS, on the
     // page of the server itself. At an address of its own any server can be named: Pair is pressed.
     // The address drops it first, so a second render or a reload never spends the code again.
+    const next = apart ? nextPairing(true) : undefined;
+    if (next) {
+      setCode(next.code);
+      setServer(next.url);
+      return pair(next);
+    }
     const params = new URLSearchParams(location.search);
     const fromUrl = params.get("pair");
     if (!fromUrl) return;
