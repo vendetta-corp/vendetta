@@ -134,9 +134,13 @@ impl State {
 
     /// A chat's history was read and shows.
     pub(crate) fn set_history_read(&mut self, topic: &str) -> bool {
-        self.histories.missing.remove(topic);
+        let missed = self.histories.missing.remove(topic);
         self.histories.read.insert(topic.to_owned());
-        self.show_history_state(topic, None)
+        let said = self.show_history_state(topic, None);
+        if let Some(meta) = self.persisted.topics.get(topic).cloned().filter(|_| missed) {
+            self.emit_topic(&meta);
+        }
+        said || missed
     }
 
     /// Something may be missing in a chat: its history is to be read again.
@@ -302,14 +306,19 @@ impl State {
             .is_some_and(|messages| !messages.is_empty());
         !shows
             && self.histories.state(topic).is_none()
+            && !self.histories.missing(topic)
             && self.show_history_state(topic, Some(wire::TopicHistory::Retrying))
     }
 
     /// Only the chats `waiting` have a history still to be read, and each of them has: one last
-    /// said to have none, or to be gone, is looked for again.
+    /// said to have none is looked for again, and one said to be gone keeps saying so meanwhile.
     pub(crate) fn set_histories_waiting(&mut self, waiting: &HashSet<&str>) {
         for topic in waiting {
-            if self.histories.state(topic).is_none() {
+            let there = self.persisted.topics.get(*topic);
+            if there.is_some_and(|topic| !topic.deleted)
+                && self.histories.state(topic).is_none()
+                && !self.histories.missing(topic)
+            {
                 self.show_history_state(topic, Some(wire::TopicHistory::Retrying));
             }
         }
@@ -407,6 +416,7 @@ impl State {
             .histories
             .unread
             .keys()
+            .chain(&self.histories.missing)
             .filter_map(|topic| self.persisted.topics.get(topic))
             .filter_map(|topic| {
                 let destination = self.destination(Some(&topic.id))?;

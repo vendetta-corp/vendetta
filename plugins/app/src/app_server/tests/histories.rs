@@ -150,6 +150,8 @@ struct Fleet {
     bound: Duration,
     /// The chats' harness is not listed.
     unlisted: bool,
+    /// It is, and keeps no transcripts.
+    keeps_none: bool,
 }
 
 impl Fleet {
@@ -160,6 +162,7 @@ impl Fleet {
             hung: Arc::default(),
             bound: Duration::from_secs(3600),
             unlisted: false,
+            keeps_none: false,
         }))
     }
 
@@ -254,6 +257,12 @@ impl Fleet {
             "teams" => ok(json!({"managers": []})),
             "harnesses" => {
                 let mut listed = harnesses();
+                if held.keeps_none {
+                    let mut listed = listed.as_array_mut().unwrap().iter_mut();
+                    let claude = listed.find(|harness| harness["id"] == "claude").unwrap();
+                    let can = claude["capabilities"].as_array_mut().unwrap();
+                    can.retain(|can| can != "transcripts");
+                }
                 if held.unlisted {
                     let listed = listed.as_array_mut().unwrap();
                     listed.retain(|harness| harness["id"] != "claude");
@@ -979,6 +988,29 @@ fn a_chat_whose_harness_is_not_listed_yet_stays_unread() {
             .iter()
             .all(|chat| app.history(*chat).is_null())
             .then_some(())
+    });
+}
+
+/// One whose harness, listed only later, keeps no transcripts has none to load.
+#[test]
+fn a_chat_whose_harness_turns_out_to_keep_no_transcripts_is_not_loading() {
+    rest(Duration::from_millis(20));
+    let fleet = Fleet::new(chats(3, 0, 0));
+    fleet.lock().unwrap().unlisted = true;
+    // One is waited for with the recent ones, the others with the rest.
+    let app = restarted(&fleet, &[], active(&[0]));
+    wait_for("the router goes on", || {
+        app.worker.emit("agents");
+        (app.worker.called("list_agents").len() > 4).then_some(())
+    });
+    assert!((0..3).all(|chat| app.history(chat) == "retrying"));
+    {
+        let mut fleet = fleet.lock().unwrap();
+        (fleet.unlisted, fleet.keeps_none) = (false, true);
+    }
+    app.worker.emit("harnesses");
+    wait_for("none says it is loading", || {
+        (0..3).all(|chat| app.history(chat).is_null()).then_some(())
     });
 }
 
