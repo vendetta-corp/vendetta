@@ -629,7 +629,8 @@ fn a_link_does_nothing_but_open_something() {
     }
 }
 
-/// All that a client draws of blocks, in order: `serde` writes what the web reads.
+/// All that a client draws of blocks, in order, each run's end and each block's marked: `serde`
+/// writes what the web reads.
 fn drawn(value: &serde_json::Value, out: &mut String) {
     use serde_json::Value;
     match value {
@@ -639,10 +640,13 @@ fn drawn(value: &serde_json::Value, out: &mut String) {
                 match (name.as_str(), value) {
                     ("text" | "language" | "name" | "detail", Value::String(text)) => {
                         out.push_str(text);
-                        out.push('\0');
+                        out.push('\u{1}');
                     }
                     _ => drawn(value, out),
                 }
+            }
+            if fields.contains_key("type") {
+                out.push('\0');
             }
         }
         _ => {}
@@ -668,12 +672,13 @@ fn random_texts(parts: &'static [&str]) -> impl Iterator<Item = String> {
 }
 
 /// No letter or digit goes but a mark's own, nor a sign that is never one (`%$,{}&`), a space
-/// that does not break before a letter, or a backslash before a letter. An entity counts as what it stands for.
+/// that does not break between letters, or a backslash before a letter. An entity counts as what it stands for.
 ///
 /// Not counted here: other punctuation and backslashes, as most are marks somewhere (the test
 /// below has them where they are not); order, blank space and style; the label of a definition a
 /// link uses, and its address, which the link has; the title of an inline link that opens; the
-/// allowed address of an image in a link. A fence's language counts as shown, though the web hides it.
+/// allowed address of an image in a link; the label of a link to a file where its path repeats it.
+/// A fence's language counts as shown, though the web hides it.
 #[test]
 fn nothing_written_disappears() {
     const PARTS: &[&str] = &[
@@ -714,9 +719,13 @@ fn nothing_written_disappears() {
         "[k]:",
         "\n[k]: ",
         "\n[a]: ",
-        "](/b)",
+        "](/b/.)",
         "](b.c \"d7\")",
         "[c](d)",
+        "[a.rs](r/b/a.rs)",
+        "[`a.rs`](r/c/a.rs#L7)",
+        "[a.rs:7](r/a.rs)",
+        "[a b c](8/d.rs)",
         "![d](7)",
         "[k]: https://k.io \"8\"\n",
         "\n[k]: https://k.io (b c)\n",
@@ -724,10 +733,10 @@ fn nothing_written_disappears() {
         "&#8364;",
         "&b;",
         "\u{a0}",
-        "b\u{a0}c",
+        " ñ\u{a0}ñ",
         "\u{a0}|",
         "\\\\|",
-        "\\d",
+        "\\ж",
         "\\.c",
         "%",
         "$8,",
@@ -767,36 +776,37 @@ fn nothing_written_disappears() {
         } else {
             "k"
         };
-        // An address is on its link, whether it shows or not.
         let bare = |text: &str| {
             let mut out = String::new();
             let mut rest = text.chars().peekable();
             while let Some(c) = rest.next() {
                 match c {
-                    '\\' if rest.peek().is_some_and(|c| "bcéд78d".contains(*c)) => out.push('¦'),
+                    '\\' if rest.peek() == Some(&'ж') => out.push('¦'),
                     '\\' => {}
-                    '\u{a0}' if rest.peek() == Some(&'c') => out.push('¬'),
+                    '\u{a0}' if out.ends_with('ñ') && rest.peek() == Some(&'ñ') => out.push('¬'),
                     _ => out.push(c),
                 }
             }
             out.replace("&amp;", "&").replace("&#8364;", "€")
         };
-        let mut addresses: Vec<String> = out
-            .iter()
-            .filter_map(|run| run.link.as_deref())
-            .map(bare)
-            .collect();
+        let shown = bare(&shown).replace('\u{1}', "");
+        let mut written = bare(&text);
+        // The definitions a link uses show nowhere: their address is on the link.
+        let mut addresses: Vec<String> = out.iter().filter_map(|run| run.link.clone()).collect();
         addresses.sort_by_key(|link| std::cmp::Reverse(link.len()));
+        addresses.dedup();
+        for address in addresses {
+            let address = bare(&address);
+            let count = |text: &str| text.matches(&address).count();
+            let hidden = count(&written).saturating_sub(count(&shown));
+            written = written.replacen(&address, "", hidden);
+        }
         let words = |text: &str| -> String {
-            let text = bare(text);
-            let text = addresses
-                .iter()
-                .fold(text, |text, link| text.replace(link.as_str(), ""));
             text.chars()
-                .filter(|c| "bcéд78d%$,{}&€¦¬".contains(*c) || marks.contains(*c))
+                .filter(|c| "bcéджñ78d%$,{}&€¦¬".contains(*c) || marks.contains(*c))
                 .collect()
         };
-        assert_eq!(words(&shown), words(&text), "{text:?}: {found:?}");
+        assert_eq!(words(&shown), words(&written), "{text:?}: {found:?}");
     }
 }
 
@@ -812,7 +822,7 @@ fn what_is_no_markdown_stays_to_the_letter() {
         "7",
         "f(x)",
         "x[i](e)",
-        "[f.rs](src/f.rs)",
+        "x[f.rs](src/f.rs)",
         "[0]",
         "\\d+",
         "\\.",
@@ -867,7 +877,7 @@ fn what_is_no_markdown_stays_to_the_letter() {
 fn shown(text: &str) -> String {
     let mut out = String::new();
     drawn(&serde_json::to_value(blocks(text)).unwrap(), &mut out);
-    out
+    out.replace('\u{1}', "")
 }
 
 /// The parser and the kit agree on how many columns a header has, or a row's last cells go.
@@ -917,30 +927,115 @@ fn a_heading_of_nothing_is_its_marks() {
     }
 }
 
-/// What a refused link was written with stays: often it is code, or a file's place.
+/// A link to a file shows the file: agents write one in most replies.
+#[test]
+fn a_link_to_a_file_shows_its_path() {
+    for (text, shown) in [
+        // The label is the path or its end.
+        ("[file.rs](src/file.rs)", "src/file.rs"),
+        ("[`file.rs`](src/file.rs)", "src/file.rs"),
+        ("[src/file.rs](src/file.rs)", "src/file.rs"),
+        ("[a/file.rs](/home/a/file.rs)", "/home/a/file.rs"),
+        ("[file.rs](file.rs)", "file.rs"),
+        ("[__init__.py](src/__init__.py)", "src/__init__.py"),
+        ("[my\\_file.rs](src/my_file.rs)", "src/my_file.rs"),
+        ("[src](../src)", "../src"),
+        ("[page.tsx](app/[id]/(a)/page.tsx)", "app/[id]/(a)/page.tsx"),
+        // Its line, wherever it is written.
+        ("[file.rs:12](src/file.rs#L12)", "src/file.rs#L12"),
+        ("[`file.rs:12`](src/file.rs:12)", "src/file.rs:12"),
+        ("[file.rs](src/file.rs:12:3)", "src/file.rs:12:3"),
+        ("[file.rs:12](src/file.rs#L12-L20)", "src/file.rs#L12-L20"),
+        ("[file.rs:12](src/file.rs)", "src/file.rs:12"),
+        ("[file.rs#L12-L20](src/file.rs)", "src/file.rs#L12-L20"),
+        // Any other label stands before it.
+        ("[the parser](src/parse.rs)", "the parser (src/parse.rs)"),
+        (
+            "[**the** `parser`](src/parse.rs:7)",
+            "the parser (src/parse.rs:7)",
+        ),
+        ("[ile.rs](src/file.rs)", "ile.rs (src/file.rs)"),
+        ("[File.rs](src/file.rs)", "File.rs (src/file.rs)"),
+        (
+            "[lines 12-20](src/file.rs#L12-L20)",
+            "lines 12-20 (src/file.rs#L12-L20)",
+        ),
+        ("[notes](notes.md)", "notes (notes.md)"),
+        ("[a](/b)", "a (/b)"),
+        // Where it stands.
+        (
+            "See [file.rs](src/file.rs), then.",
+            "See src/file.rs, then.",
+        ),
+        ("([file.rs](src/file.rs))", "(src/file.rs)"),
+        ("**[file.rs](src/file.rs)**", "src/file.rs"),
+        ("- [file.rs](src/file.rs)", "src/file.rs"),
+        ("|[file.rs](src/file.rs)|\n|-|", "src/file.rs"),
+    ] {
+        assert_eq!(said(text), shown, "{text:?}");
+        assert_eq!(links(text), Vec::<String>::new(), "{text:?}");
+        if !text.starts_with(['-', '|']) {
+            let line: String = inline(text).into_iter().map(|run| run.text).collect();
+            assert_eq!(line, shown, "{text:?}");
+        }
+    }
+    let plain = Block::Paragraph {
+        runs: vec![TextRun::plain("At src/file.rs#L12.")],
+    };
+    assert_eq!(blocks("At [`file.rs:12`](src/file.rs#L12)."), [plain]);
+}
+
+/// Any other refused link stays as written: often it is code.
 #[test]
 fn a_refused_link_shows_as_written() {
     for text in [
         "handlers[name](event)",
-        "See [file.rs](src/file.rs), line 3",
+        // The bracket goes on from what is before it.
+        "handlers[name](src/file.rs)",
+        "a_[file.rs](src/file.rs)",
+        "f()[file.rs](src/file.rs)",
+        "a[0][file.rs](src/file.rs)",
+        "7[file.rs](src/file.rs)",
+        // So does what is after it.
+        "[file.rs](src/file.rs)s",
+        "[f](a/b)(c)",
+        // No path, or not plainly one.
+        "[name](event)",
+        "[a](1/2)",
+        "[a](1.5)",
+        "[a](Makefile)",
+        "[a](.env)",
+        "[a](//host/b)",
+        "[a](b/c#top)",
+        "[a](b/c?d=e)",
+        "[a](b/c:d)",
+        "[a](b/c:1:2:3)",
+        "[a](b/c#L1-2)",
+        "[a](src/*.rs)",
+        "[a](C:/b.rs)",
+        "[a](x/y,z)",
+        "[a](#top)",
+        "[a](javascript:b/c.js)",
+        "[a](vendetta://voice)",
+        "[a](ssh://a.io/b.rs)",
+        // The two name other lines.
+        "[file.rs:12](src/file.rs#L30)",
+        "[file.rs:12:3](src/file.rs#L12)",
+        // More than a label and an address, or less.
         "[](/b)",
         "![alt](x.png)",
+        "![alt](a/x.png)",
         "[a b](/c \"title\")",
         "[a\nb](<c d>)",
+        "[a](<b/c.rs>)",
         "[a]( /b )",
         "x[ a ](b)[c](d)",
-        "[a](vendetta://voice)",
     ] {
-        assert_eq!(
-            blocks(text),
-            [Block::Paragraph {
-                runs: vec![TextRun::plain(text)]
-            }],
-            "{text:?}"
-        );
+        let written = Block::Paragraph {
+            runs: vec![TextRun::plain(text)],
+        };
+        assert_eq!(blocks(text), [written], "{text:?}");
     }
-    assert_eq!(said("[**a** `b`](/c)"), "[a b](/c)");
-    assert_eq!(said("**[a](/c)**"), "[a](/c)");
 }
 
 #[test]

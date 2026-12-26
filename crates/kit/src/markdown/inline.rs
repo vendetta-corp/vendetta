@@ -292,7 +292,7 @@ fn entity(text: &str) -> Option<usize> {
 }
 
 /// An address without the backslashes and entities Markdown lets one be written with.
-fn unescaped(text: &str) -> String {
+pub(super) fn unescaped(text: &str) -> String {
     if !text.contains(['\\', '&', GUARD]) {
         return text.to_owned();
     }

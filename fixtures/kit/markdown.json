@@ -92,7 +92,7 @@
   {"text": "`https://x.io/a` and `x https://x.io`",
    "blocks": [{"type": "paragraph", "runs": [{"text": "https://x.io/a", "code": true, "link": "https://x.io/a"}, {"text": " and "}, {"text": "x https://x.io", "code": true}]}]},
   {"text": "[a](javascript:alert(1)) [b](java\tscript:alert(1)) [c](javascript&#58;alert(1)) [d](/etc/passwd) [e]( HTTPS://ok.io ) ![p](data:text/html,x) ![](https://i.io/x.png) [![alt](https://i.io/b.png)](https://l.io)",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "[a](javascript:alert(1)) [b](java\tscript:alert(1)) [c](javascript&#58;alert(1)) [d](/etc/passwd) "}, {"text": "e", "link": "HTTPS://ok.io"}, {"text": " ![p](data:text/html,x) "}, {"text": "https://i.io/x.png", "image": true, "link": "https://i.io/x.png"}, {"text": " "}, {"text": "alt", "image": true, "link": "https://l.io"}]}]},
+   "blocks": [{"type": "paragraph", "runs": [{"text": "[a](javascript:alert(1)) [b](java\tscript:alert(1)) [c](javascript&#58;alert(1)) d (/etc/passwd) "}, {"text": "e", "link": "HTTPS://ok.io"}, {"text": " ![p](data:text/html,x) "}, {"text": "https://i.io/x.png", "image": true, "link": "https://i.io/x.png"}, {"text": " "}, {"text": "alt", "image": true, "link": "https://l.io"}]}]},
   {"text": "<script>\n**x**\n\n# h\n</script>\n\n<div onclick=\"x\">a</div> <b>**b**</b>\n- <img src=x>\n> <!-- q\n\n| <i>a</i> |\n|-|\n| <br> |\n\n# <h1>\n\n<!--\n\nafter",
    "blocks": [{"type": "paragraph", "runs": [{"text": "<script>\n"}, {"text": "x", "bold": true}]}, {"type": "heading", "level": 1, "runs": [{"text": "h"}]}, {"type": "paragraph", "runs": [{"text": "</script>"}]}, {"type": "paragraph", "runs": [{"text": "<div onclick=\"x\">a</div> <b>"}, {"text": "b", "bold": true}, {"text": "</b>"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "<img src=x>"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "<!-- q"}]}]}, {"type": "table", "header": [[{"text": "<i>a</i>"}]], "rows": [[[{"text": "<br>"}]]]}, {"type": "heading", "level": 1, "runs": [{"text": "<h1>"}]}, {"type": "paragraph", "runs": [{"text": "<!--"}]}, {"type": "paragraph", "runs": [{"text": "after"}]}]},
   {"text": "**bold** and **half",
@@ -216,7 +216,7 @@
   {"text": "- ```\n x\n  y",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "code", "text": "x\ny"}]}]}]},
   {"text": "handlers[name](event) in [file.rs](src/file.rs) and ![alt](x.png)",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "handlers[name](event) in [file.rs](src/file.rs) and ![alt](x.png)"}]}]},
+   "blocks": [{"type": "paragraph", "runs": [{"text": "handlers[name](event) in src/file.rs and ![alt](x.png)"}]}]},
   {"text": "  | A | B\n-|-|-\nx | 1 | 2 | 3",
    "blocks": [{"type": "table", "header": [[{"text": " "}], [{"text": "A"}], [{"text": "B"}]], "rows": [[[{"text": "x"}], [{"text": "1"}], [{"text": "2 | 3"}]]]}]},
   {"text": "a\\\\|b|A|B\n-|-|-\nx | 1 | 2 | 3",
@@ -232,5 +232,9 @@
   {"text": "vendetta://tasks. (vendetta://tasks) vendetta://tasks&a vendetta://voice/a",
    "blocks": [{"type": "paragraph", "runs": [{"text": "vendetta://tasks", "link": "vendetta://tasks"}, {"text": ". ("}, {"text": "vendetta://tasks", "link": "vendetta://tasks"}, {"text": ") vendetta://tasks&a vendetta://voice/a"}]}]},
   {"text": "[![alt](x.png)](https://a.io)",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "![alt](x.png)", "link": "https://a.io"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "![alt](x.png)", "link": "https://a.io"}]}]},
+  {"text": "See [file.rs](src/file.rs), [`file.rs:12`](src/file.rs#L12) and [the parser](src/parse.rs:7).",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "See src/file.rs, src/file.rs#L12 and the parser (src/parse.rs:7)."}]}]},
+  {"text": "- **[a.rs:12](src/a.rs)** x[a.rs](src/a.rs) [a.rs:12](src/a.rs#L30) [a](b/c d) ![a](b/c.png)",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "src/a.rs:12", "bold": true}, {"text": " x[a.rs](src/a.rs) [a.rs:12](src/a.rs#L30) [a](b/c d) ![a](b/c.png)"}]}]}]}]}
 ]

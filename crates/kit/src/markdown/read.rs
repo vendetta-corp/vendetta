@@ -1,5 +1,6 @@
 //! The parser's events as the blocks clients draw.
 use super::escape;
+use super::file::{File, file};
 use super::half_typed::{self, GUARD};
 use super::inline::{self, TextRun};
 use super::lines::{content, folded};
@@ -104,6 +105,17 @@ enum Level {
     Item(BlockItem),
 }
 
+/// What an open mark has after its text.
+#[derive(Clone, Copy, PartialEq)]
+enum Tail {
+    /// Nothing: it is drawn.
+    Drawn,
+    /// The rest of it as written, as its start was.
+    Written,
+    /// Its address, this long, in parentheses.
+    Address(usize),
+}
+
 /// Emphasis or a link that is open.
 #[derive(Clone)]
 struct Open {
@@ -116,8 +128,7 @@ struct Open {
     from: usize,
     /// In a link, where no bare address is another.
     linked: bool,
-    /// Its marks show as typed.
-    raw: bool,
+    tail: Tail,
 }
 
 struct Reader<'a> {
@@ -141,7 +152,7 @@ struct Reader<'a> {
     edge: Option<usize>,
     /// Where what was read last ends, whatever it is.
     passed: usize,
-    /// The text up to here is a bare address already taken.
+    /// The text up to here is already shown: a bare address, or a link to a file.
     taken: usize,
     /// Labels of the definitions links led by.
     used: HashSet<String>,
@@ -320,6 +331,7 @@ impl<'a> Reader<'a> {
                 }
             }
             Event::Text(text) => self.write(&text, range),
+            Event::Code(_) if range.start < self.taken => {}
             Event::Code(code) => self.write_code(&code),
             Event::Html(text) | Event::InlineHtml(text) => self.push(&text, false),
             Event::SoftBreak | Event::HardBreak => self.line_break(range),
@@ -450,10 +462,19 @@ impl<'a> Reader<'a> {
             | TagEnd::Link
             | TagEnd::Image => {
                 // What it holds is read: the rest is its own mark, or a link's address.
+                let text = self.text;
                 let from = self.passed.max(self.taken);
-                if self.open.pop().is_some_and(|open| open.raw) && from < range.end {
-                    let text = self.text;
-                    self.push(&text[from..range.end], false);
+                match self.open.pop().map_or(Tail::Drawn, |open| open.tail) {
+                    Tail::Written if from < range.end => {
+                        self.push(&text[from..range.end], false);
+                    }
+                    Tail::Address(length) => {
+                        let at = range.end - 1 - length;
+                        self.push(&text[from..at - "](".len()], false);
+                        self.push(" (", false);
+                        self.push(&text[at..range.end], false);
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -470,7 +491,7 @@ impl<'a> Reader<'a> {
             until: self.cell.unwrap_or(self.text.len()),
             from: 0,
             linked: false,
-            raw: false,
+            tail: Tail::Drawn,
         })
     }
 
@@ -505,7 +526,7 @@ impl<'a> Reader<'a> {
                     open.from,
                     self.typed,
                 );
-        open.raw = raw;
+        open.tail = if raw { Tail::Written } else { Tail::Drawn };
         if raw {
             if range.start >= self.taken {
                 let text = self.text;
@@ -545,7 +566,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A link or an image opens. One that may not lead to its target shows as written:
-    /// `handlers[name](event)`, `<key:value>`. An email address becomes a link with the bare ones.
+    /// `handlers[name](event)`, `<key:value>`; to a file, as [`file`] says. An email address becomes a link with the bare ones.
     fn link(&mut self, target: &str, range: Range<usize>, kind: LinkType, image: bool) {
         let mut open = self.around();
         let source = self.text;
@@ -556,20 +577,30 @@ impl<'a> Reader<'a> {
         if open.link.is_none() {
             open.link = own.map(|link| (range.start + 1, link.into()));
         }
-        open.raw = own.is_none() && !(kind == LinkType::Email && inline::is_email(target));
+        let raw = own.is_none() && !(kind == LinkType::Email && inline::is_email(target));
         open.from = from;
         open.linked = true;
-        if open.raw {
-            self.push(&source[range.start..from], false);
-        } else {
-            open.style.image |= image;
-        }
+        open.style.image |= image && !raw;
         self.passed = from;
+        open.tail = Tail::Drawn;
+        if raw {
+            let file = (kind == LinkType::Inline && !image).then(|| file(source, &range, target));
+            match file.flatten() {
+                Some(File::Alone(path)) => {
+                    self.push(&path, false);
+                    self.taken = range.end;
+                }
+                Some(File::Named) => open.tail = Tail::Address(target.len()),
+                None => {
+                    self.push(&source[range.start..from], false);
+                    open.tail = Tail::Written;
+                }
+            }
+        }
         let blank = |c: char| c.is_whitespace() || c == GUARD;
         let unnamed = source[from..range.end]
             .trim_start_matches(blank)
             .starts_with(']');
-        let raw = open.raw;
         self.open.push(open);
         if unnamed && !raw {
             // One with no text shows its address.

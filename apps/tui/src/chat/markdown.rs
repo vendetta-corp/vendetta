@@ -934,9 +934,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_link_that_may_not_open_shows_as_written() {
-        let written = "[a](javascript:x) [b](/etc/passwd) <script>";
-        let lines = markdown_lines(written, 60);
-        assert_eq!(text(&lines), [written]);
+        let lines = markdown_lines("[a](javascript:x) [b](/etc/passwd) <script>", 60);
+        assert_eq!(text(&lines), ["[a](javascript:x) b (/etc/passwd) <script>"]);
         assert_eq!(styled(&lines, "[a](javascript:x)").style, Style::default());
         assert_eq!(
             web_links("[a](javascript:x) `https://a.io`"),
