@@ -169,8 +169,15 @@ fn pair_with<'a>(
     let (held, others): (Vec<&wire::Message>, Vec<&wire::Message>) =
         entries.partition(|message| listed(&message.id) || shown(&message.id));
     overlap.held.extend(held.iter().map(|m| m.id.as_str()));
-    // A live message here has its place taken by its own.
-    let here = messages.iter().filter(|message| !message.history);
+    // A live message here has its place taken by its own: one of another time says the same words
+    // again, but for a running turn, which goes on.
+    let own = |message: &wire::Message| {
+        let mut live = known.live.iter();
+        live.any(|(same, ts, turn)| (*turn || *ts == message.ts) && message.same.contains(&same[0]))
+    };
+    let here = messages
+        .iter()
+        .filter(|message| !message.history && own(message));
     let others: Vec<&wire::Message> = here.copied().chain(others).collect();
     for from in [Sender::Owner, Sender::Agent] {
         let others = others.iter().filter(|message| message.from == from);

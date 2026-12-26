@@ -333,16 +333,7 @@ fn forward(
 ) -> Result<Value> {
     check_shared(peers, &target.person, &[&target.key], method)?;
     ensure!(
-        !target.history
-            || matches!(
-                method,
-                "resume_agent"
-                    | "agent_info"
-                    // What a chat still reads of an agent that has exited.
-                    | "read_agent_messages"
-                    | "read_agent_page"
-                    | "read_agent_file_image"
-            ),
+        !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
     let link = link_of(peers, &target.person)?;

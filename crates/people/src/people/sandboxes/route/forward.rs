@@ -83,19 +83,7 @@ pub(super) fn by_id(
     };
     // A history handle names a recorded conversation, which only these take.
     ensure!(
-        !target.history
-            || matches!(
-                method,
-                "resume_agent"
-                    | "agent_info"
-                    | "agent_commands"
-                    | "rename_agent"
-                    | "read_agent_history"
-                    // What a chat still reads of an agent that has exited.
-                    | "read_agent_messages"
-                    | "read_agent_page"
-                    | "read_agent_file_image"
-            ),
+        !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
     if let Some(answer) = declared_guard(control, links, method, &target, args)? {

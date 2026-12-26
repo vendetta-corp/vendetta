@@ -486,6 +486,10 @@ pub struct Message {
     /// The transcript entries a live message stands for: the chat shows none of them.
     #[serde(default, skip_serializing_if = "Copies::is_empty")]
     pub copies: Copies,
+    /// The entry the owner's message took the place of here: it shows again once that one is
+    /// found to stand for another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Box<Message>>,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
     pub alert: Option<wire::AlertSound>,
@@ -645,6 +649,7 @@ impl Message {
             same: some_vec(message.same),
             copy_of: message.copy_of,
             copies: Copies::default(),
+            entry: None,
             step: false,
             alert: message.alert,
             page: message.page,

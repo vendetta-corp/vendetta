@@ -305,6 +305,118 @@ fn a_prompt_taken_for_the_one_before_gives_it_back() {
     }
 }
 
+/// The same words sent from another device right after a restart, before the history is read
+/// again, are another message than the one a device shows since before it.
+#[test]
+fn the_same_words_said_again_after_a_restart_reach_a_device_that_shows_the_first() {
+    for from in [Sender::Owner, Sender::Agent] {
+        let (directory, before, mut app) = hub();
+        let destination = topic(&mut app);
+        let chat = destination.thread.clone().unwrap();
+        let now = crate::app_devices::now_ms();
+        let say = |hub: &Hub, ts: i64| {
+            let (of, id) = (Some(chat.clone()), (ts * 1000).to_string());
+            let text = "continue".into();
+            let mut message = wire::Message::new(id, of, from, ts, wire::Kind::Text, text);
+            crate::app_wire::derive(&mut message);
+            hub.lock().push_message(message);
+        };
+        let entry = |ts_ms: i64, key: u64| crate::HistoryEntry {
+            owner: from == Sender::Owner,
+            text: "continue".into(),
+            ts_ms,
+            key,
+            response: false,
+            thinking: false,
+            anchor: None,
+            origin: None,
+            files: Vec::new(),
+        };
+        say(&before, now);
+        let mut phone = vendetta_kit::chat::Chat::new();
+        phone.apply(&before.lock().snapshot_json());
+        drop((app, before));
+
+        let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+        let mut app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+        let shown = |phone: &vendetta_kit::chat::Chat| {
+            let shown = phone.list(&chat).iter().map(|message| message.ts);
+            shown.collect::<Vec<_>>()
+        };
+        say(&hub, now + 1000);
+        let connect = |phone: &mut vendetta_kit::chat::Chat| {
+            let known = Known::new(phone.known_keys(100), crate::app_devices::now_ms());
+            let state = hub.lock();
+            let snapshot = state.snapshot("d", wire::Features::default(), &known);
+            phone.apply(&wire::frame("snapshot", &snapshot));
+        };
+        connect(&mut phone);
+        assert_eq!(shown(&phone), [now, now + 1000], "{from:?}");
+        app.show_history(&destination, &[entry(now + 40, 1), entry(now + 1040, 2)])
+            .unwrap();
+        connect(&mut phone);
+        assert_eq!(shown(&phone), [now, now + 1000], "{from:?}: read");
+    }
+}
+
+/// A device takes the owner's message for an entry of the same words it holds; the server finds
+/// that it stands for another, and the first shows by itself again.
+#[test]
+fn an_entry_a_device_took_for_the_owners_message_shows_again() {
+    for placeholder in [false, true] {
+        let (_directory, hub, mut app) = hub();
+        let destination = topic(&mut app);
+        let chat = destination.thread.clone().unwrap();
+        let now = crate::app_devices::now_ms();
+        let entry = |ts_ms: i64, key: u64| crate::HistoryEntry {
+            owner: true,
+            text: "continue".into(),
+            ts_ms,
+            key,
+            response: false,
+            thinking: false,
+            anchor: None,
+            origin: None,
+            files: Vec::new(),
+        };
+        let mut phone = vendetta_kit::chat::Chat::new();
+        phone.apply(&hub.lock().snapshot_json());
+        let (epoch, mut since) = {
+            let state = hub.lock();
+            (state.epoch.clone(), state.seq)
+        };
+        let mut told = |phone: &mut vendetta_kit::chat::Chat| {
+            let state = hub.lock();
+            for event in state.events_after(&epoch, since).unwrap() {
+                phone.apply(&serde_json::from_str(&event).unwrap());
+            }
+            since = state.seq;
+        };
+        // The newest prompts are read first.
+        let newest = entry(now + 18, 3);
+        app.show_prompts(&destination, std::slice::from_ref(&newest), true)
+            .unwrap();
+        told(&mut phone);
+        assert_eq!(phone.list(&chat).len(), 1);
+        if placeholder {
+            phone.add_outgoing("c1", &json!({"topic": chat, "ts": now, "text": "continue"}));
+        }
+        let (of, id) = (Some(chat.clone()), (now * 1000).to_string());
+        let (from, text) = (Sender::Owner, "continue".into());
+        let mut own = wire::Message::new(id, of, from, now, wire::Kind::Text, text);
+        own.client_id = placeholder.then(|| "c1".into());
+        crate::app_wire::derive(&mut own);
+        hub.lock().push_message(own);
+        told(&mut phone);
+        app.show_history(&destination, &[entry(now + 1, 1), newest])
+            .unwrap();
+        told(&mut phone);
+        let shown = phone.list(&chat).iter().map(|message| message.ts);
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown, [now, now + 18], "placeholder {placeholder}");
+    }
+}
+
 #[test]
 fn a_message_shows_until_the_hub_restarts() {
     let (directory, _hub, mut app) = hub();

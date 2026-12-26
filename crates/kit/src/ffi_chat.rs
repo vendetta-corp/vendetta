@@ -1534,6 +1534,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         same: m.same,
         copy_of: None,
         copies: Default::default(),
+        entry: None,
         step: false,
         page: m.page,
         anchor: m.anchor,
@@ -1553,6 +1554,7 @@ impl ChatEngine {
                 if let Some(held) = chat.find(message.topic.as_deref(), &message.id) {
                     message.copy_of = held.copy_of.clone();
                     message.copies = held.copies.clone();
+                    message.entry = held.entry.clone();
                 }
             }
             chat.upsert_all(messages);
