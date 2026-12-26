@@ -18,6 +18,7 @@ import { restartOffersForce } from "../../kit/restart";
 import { type AgentToast, type ToastSubject, agentToast, idleWords } from "../../kit/agentToasts";
 import * as kit from "../../kit/rust";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
+import { RUN_WAIT } from "../store/types";
 import type { VoiceNote } from "../recorder";
 import { uploads as uploaded } from "../upload";
 
@@ -570,7 +571,7 @@ export class AgentsSlice {
     this.changed();
     // Vendetta answers once the agent has exited, or `{stopping: true}` when it runs on: its
     // topic's `stoppingMs` then shows it stopping, and Force stop after a while.
-    const outcome = await this.call("agents", "stop", { topic }, 60);
+    const outcome = await this.call("agents", "stop", { topic }, RUN_WAIT);
     const stopping = new Set(this.stopping);
     stopping.delete(topic);
     this.stopping = stopping;
@@ -585,7 +586,7 @@ export class AgentsSlice {
   async forceStopAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
     this.forceStopping = new Set(this.forceStopping).add(topic);
     this.changed();
-    const outcome = await this.call("agents", "force_stop", { topic }, 30);
+    const outcome = await this.call("agents", "force_stop", { topic }, RUN_WAIT);
     const busy = new Set(this.forceStopping);
     busy.delete(topic);
     this.forceStopping = busy;
@@ -601,7 +602,7 @@ export class AgentsSlice {
   async restartAgent(this: AppStore, topic: string, force = false): Promise<RequestOutcome> {
     this.restarting = new Set(this.restarting).add(topic);
     this.changed();
-    const outcome = await this.call("agents", "restart", force ? { topic, force: true } : { topic }, 60);
+    const outcome = await this.call("agents", "restart", force ? { topic, force: true } : { topic }, RUN_WAIT);
     const restarting = new Set(this.restarting);
     restarting.delete(topic);
     this.restarting = restarting;
@@ -638,7 +639,7 @@ export class AgentsSlice {
     this.resuming = new Map(this.resuming).set(key, { key, topic: entry.topic, since: Date.now() });
     this.changed();
     setTimeout(() => this.settleStarting() && this.changed(), RESUME_WAIT);
-    const outcome = await this.call("agents", "resume", { id: entry.id }, 60);
+    const outcome = await this.call("agents", "resume", { id: entry.id }, RUN_WAIT);
     if (outcome.kind === "failed" && this.resuming.has(key)) {
       const resuming = new Map(this.resuming);
       resuming.delete(key);
@@ -677,7 +678,7 @@ export class AgentsSlice {
     const deleted: { title: string; continues?: string }[] = [];
     let firstError: string | undefined;
     for (const target of targets) {
-      const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, 60);
+      const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, RUN_WAIT);
       const rest = new Set(this.deleting);
       rest.delete(keyOf(target));
       this.deleting = rest;

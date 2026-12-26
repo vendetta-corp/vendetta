@@ -20,6 +20,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
+    device: &str,
     request: String,
     frame: wire::ActionRequest,
 ) -> Result<()> {
@@ -28,6 +29,7 @@ pub(super) fn request(
     spawn_request(
         shared,
         connection,
+        Some(device.to_owned()),
         "projects",
         request,
         action,

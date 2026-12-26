@@ -488,6 +488,46 @@ fn web_links_with_exactly_the_endpoint_base_attach_pages_from_the_folder() {
     );
 }
 
+/// What is here of a page kept elsewhere may be old: a link to it reads it there
+/// once opened, in the chat it came in.
+#[test]
+fn a_link_to_a_page_kept_elsewhere_attaches_no_copy_and_opens_in_its_chat() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app
+        .with_pages(pages.clone())
+        .with_public_url("wss://host.ts.net:8743/v1");
+    let destination = topic(&mut app);
+    {
+        let mut state = hub.lock();
+        state.set_worker_names(vec!["b".into()], vec!["mini".into()]);
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: destination.thread.clone().unwrap(),
+            conversation_key: "own-key".into(),
+            local: true,
+            sandbox: Some(wire::AgentSandbox {
+                name: "groceries".into(),
+                state: wire::SandboxState::Running,
+            }),
+            ..Default::default()
+        }]);
+    }
+    for page in ["mini~plan", "groceries--list"] {
+        write_page(&pages, page, "<title>From earlier</title>");
+        let link = app.page_link(page).unwrap();
+        for reply in [format!("[Plan]({link})"), format!("See {link}.")] {
+            let rendered = app.render(&reply, Format::Markdown).unwrap();
+            assert_eq!(rendered[0].payload.get("pages"), None, "{reply}");
+            app.send(&destination, &rendered[0]).unwrap();
+        }
+        assert_eq!(
+            hub.lock().open_page(page, false).unwrap()["topic"],
+            json!(destination.thread),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let (directory, hub, app) = hub();

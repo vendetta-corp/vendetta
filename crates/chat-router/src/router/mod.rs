@@ -909,7 +909,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.heard(name, |control| control.call(name, args)) {
+        match self.heard(name, args, crate::backend::CALL) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -928,35 +928,7 @@ impl Router {
     ) -> Result<Value> {
         debug_assert!(is_observation(name));
         self.active()?;
-        self.heard(name, |control| control.call_within(name, args, timeout))
-    }
-
-    /// Makes a call the tick may make of an agent elsewhere, unless its place
-    /// is silent ([`silent`]).
-    fn heard(&mut self, name: &str, call: impl FnOnce(&Backend) -> Result<Value>) -> Result<Value> {
-        // It only sets where replies are read from.
-        if !is_observation(name) && name != "prepare_agent_messages" {
-            return call(&self.control);
-        }
-        if self.silent.rests() {
-            return Err(vendetta_protocol_rt::Uncertain(
-                "Its worker left a read unanswered, and is asked again later".into(),
-            )
-            .into());
-        }
-        let since = Instant::now();
-        let read = call(&self.control);
-        self.silent.read(since, read.is_ok());
-        read
-    }
-
-    /// Does `work`, the tick's reads of `agent`, leaving it alone while its
-    /// place is silent.
-    fn reading<T>(&mut self, agent: &Agent, work: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = self.silent.ask(agent);
-        let done = work(self);
-        self.silent.asking = outer;
-        done
+        self.heard(name, args, timeout)
     }
 
     fn notice_pending(&self, destination: &Destination) -> bool {

@@ -4,7 +4,7 @@ use super::*;
 
 /// The agent tool behind an app action: projects to start in, history of live
 /// and exited conversations, starting a new agent, resuming an exited one, and
-/// the projects' colours. History handles belong to one connection ([`Connections::history`]).
+/// the projects' colours. History handles are the app's own ([`Connections::resume`]).
 pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
         "projects" => "list_projects",
@@ -685,7 +685,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, 
         .call_timeout(
             "close_agent",
             json!({"id": id, "guard_state": true}),
-            CALL_TIMEOUT,
+            RUN_TIMEOUT,
         )
         .map_err(|error| unsent(&error, "Nothing was stopped.").unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
@@ -729,7 +729,7 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
         ))
     };
     let receipt = client
-        .call_timeout("kill_agent", json!({"id": id}), CALL_TIMEOUT)
+        .call_timeout("kill_agent", json!({"id": id}), RUN_TIMEOUT)
         .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
@@ -770,7 +770,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
         .call_timeout(
             "restart_agent",
             json!({"id": id, "force": force}),
-            RESTART_TIMEOUT,
+            RUN_TIMEOUT,
         )
         .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
@@ -790,9 +790,6 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
     // `busy:` asks the device to offer Force restart.
     bail!("{}", if reason.is_empty() { UNDONE } else { reason })
 }
-
-/// A restart waits for the stop, a force stop after it, and the resume.
-const RESTART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// One read-only worker call: its error ends with `undone`, such as "Nothing was stopped.".
 pub(super) fn look(

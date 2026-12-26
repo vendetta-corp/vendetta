@@ -61,11 +61,18 @@ pub(super) fn call(
             let Some(name) = request.args.page.clone() else {
                 return Ok(None);
             };
-            let PageHome::On { worker, page } = shared.hub.lock().page_home(&name) else {
-                return Ok(None);
+            let (at, page, name) = {
+                let state = shared.hub.lock();
+                match state.page_home(&name) {
+                    PageHome::On { worker, page } => (Some(worker), page, name),
+                    PageHome::Here(page) if state.page_elsewhere(&page) => {
+                        (None, page.clone(), page)
+                    }
+                    PageHome::Here(_) => return Ok(None),
+                }
             };
             Box::new(move |shared| {
-                let (copy, silent) = match fetch(shared, &worker, &page, &name) {
+                let (copy, silent) = match fetch(shared, at.as_deref(), &page, &name) {
                     Ok(copy) => (copy, None),
                     // The copy here opens while its worker cannot say how the page is.
                     Err(error) if vendetta_protocol_rt::unanswered(&error) => (true, Some(error)),
@@ -111,10 +118,15 @@ pub(super) fn call(
     })))
 }
 
-/// Copies the page as `worker` has it now, under the fleet's name for it:
-/// whether what it has is itself a copy, of a sandbox's it could not ask.
-fn fetch(shared: &Shared, worker: &str, page: &str, name: &str) -> Result<bool> {
-    let reply = client(shared)?.call("read_page", json!({"page": page, "at": worker}))?;
+/// Copies the page as the worker `at` has it now, this one for a sandbox's here,
+/// as `name`: whether what it has is itself a copy, of a sandbox's it could not
+/// ask.
+fn fetch(shared: &Shared, at: Option<&str>, page: &str, name: &str) -> Result<bool> {
+    let mut args = json!({"page": page});
+    if let Some(at) = at {
+        args["at"] = json!(at);
+    }
+    let reply = client(shared)?.call("read_page", args)?;
     let pages = shared.hub.lock().pages.clone();
     crate::router::keep_page(&pages, name, &reply)?;
     Ok(reply["copy"] == true)
