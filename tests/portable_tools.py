@@ -2,8 +2,8 @@
 """The test tooling's paths for hosts without /proc, systemd and util-linux (macOS), forced on Linux:
 VENDETTA_PORTABLE=1 and a PATH without flock, nproc, md5sum, bwrap, systemd-run and systemctl.
 
-tests/slot finds the cores without nproc, runs bare, and lets a new integration test in on the load
-average. The reaper (tests/fixtures/reaper.py) finds a check's leftovers and an orphaned fixture tmux
+tests/slot finds the cores without nproc, runs bare, at nice 10, with builds sharing three quarters of
+the cores as far as the memory goes, and lets a new integration test in on the load average. The reaper (tests/fixtures/reaper.py) finds a check's leftovers and an orphaned fixture tmux
 server through ps.
 
 Run: python3 tests/portable_tools.py
@@ -40,9 +40,42 @@ def stub_path(folder):
 def portable_env(path, locks):
     env = {**os.environ, 'PATH': path, 'VENDETTA_PORTABLE': '1', 'VENDETTA_SLOT_LOCKS': str(locks),
            'RUSTC_WRAPPER': 'true', 'VENDETTA_MAX_LOAD': '100000'}
-    for name in ('VENDETTA_CORES', 'VENDETTA_IN_SLICE', 'VENDETTA_SLOT', 'CARGO_BUILD_JOBS', 'NEXTEST_TEST_THREADS'):
+    for name in ('VENDETTA_CORES', 'VENDETTA_IN_SLICE', 'VENDETTA_SLOT', 'CARGO_BUILD_JOBS', 'NEXTEST_TEST_THREADS',
+                 'VENDETTA_SLOTS', 'VENDETTA_GATE_SLOTS', 'VENDETTA_SLOT_HELD', 'VENDETTA_CHECK_HELD',
+                 'VENDETTA_MEMORY_GB'):
         env.pop(name, None)
     return env
+
+
+def check_share(temp, path):
+    """The build slots, a build's jobs, and its priority, on Macs of several sizes."""
+    env = portable_env(path, temp / 'share')
+    show = 'echo "$CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $(ps -o ni= -p $$)"; exec sleep 60'
+    for cores, memory, slots, jobs in ((16, 64, 3, 4), (8, 16, 1, 6), (8, 8, 1, 4), (10, 32, 1, 7), (2, 4, 1, 1)):
+        locks = temp / f'share-{cores}-{memory}'
+        size = {**env, 'VENDETTA_CORES': str(cores), 'VENDETTA_MEMORY_GB': str(memory),
+                'VENDETTA_SLOT_LOCKS': str(locks)}
+        # A gate check takes a build slot too: one more than there are slots waits.
+        running = [subprocess.Popen([str(ROOT / 'tests/slot'), *(['--gate'] if at == 0 else []), 'sh', '-c', show],
+                                    cwd=temp, env=size, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                   for at in range(slots)]
+        try:
+            for one in running:
+                said = [int(word) for word in one.stdout.readline().split()]
+                assert said[:2] == [jobs, jobs] and said[2] >= 10, (cores, memory, said)
+            assert {path.name for path in locks.iterdir() if path.name.startswith(('slot', 'gate'))} == {
+                f'slot{n + 1}' for n in range(slots)}, list(locks.iterdir())
+            late = subprocess.Popen([str(ROOT / 'tests/slot'), 'true'], cwd=temp, env=size, stderr=subprocess.PIPE,
+                                    text=True)
+            said = late.stderr.readline()
+            late.terminate()
+            late.communicate()
+            assert 'waiting for a slot' in said, (cores, memory, said)
+        finally:
+            for one in running:
+                one.terminate()
+                one.communicate()
+    print('PASS builds on a Mac share three quarters of the cores and its memory, at nice 10')
 
 
 def check_slot(temp, path):
@@ -52,7 +85,7 @@ def check_slot(temp, path):
                           cwd=temp, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     counted, jobs = done.stdout.split()
-    assert counted == cores and int(jobs) == max(int(cores) // 8, 1), done.stdout
+    assert counted == cores and 1 <= int(jobs) <= max(int(cores) * 3 // 4, 1), done.stdout
     assert {path.name for path in (temp / 'locks').iterdir()} >= {'slot1'}, list((temp / 'locks').iterdir())
     done = subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c',
                            'import os; print(os.environ["XDG_RUNTIME_DIR"])'],
@@ -122,12 +155,13 @@ def check_reaper(temp, path):
 
 
 def main():
-    if sys.platform != 'linux':
-        print('SKIP portable_tools forces the portable paths on Linux; elsewhere they run for real')
-        return 77
     with tempfile.TemporaryDirectory(prefix='vt-port-') as temp:
         temp = Path(temp)
         path = stub_path(temp / 'bin')
+        check_share(temp, path)
+        if sys.platform != 'linux':
+            print('portable_tools: the rest forces the portable paths on Linux; elsewhere they run for real')
+            return 0
         check_slot(temp, path)
         check_reaper(temp, path)
     return 0
