@@ -126,9 +126,8 @@ pub struct Link {
     /// The peer's channels into this end: the local stream serving each.
     served: Mutex<HashMap<u32, UnixStream>>,
     /// Channels this end opened as streams ([`Link::open_stream`]): the far
-    /// end of each, with its generation, as a number is used again.
-    streams: Mutex<HashMap<u32, (u64, UnixStream)>>,
-    generation: AtomicU64,
+    /// end of each. Its reader holds the number until its last line is read.
+    streams: Mutex<HashMap<u32, UnixStream>>,
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
@@ -177,7 +176,6 @@ impl Link {
                 resumable_pipes: AtomicBool::new(true),
                 served: Mutex::default(),
                 streams: Mutex::default(),
-                generation: AtomicU64::new(0),
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
@@ -298,7 +296,7 @@ impl Link {
         for (_, stream) in self.served.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
-        for (_, (_, stream)) in self.streams.lock().unwrap().drain() {
+        for (_, stream) in self.streams.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         self.channels.clear();
@@ -467,8 +465,11 @@ impl Link {
         self.pipes.len()
     }
 
-    fn fail_channel(&self, c: u32, error: &str) {
+    /// The peer closed the own channel `c`: what waits on it fails, and what its holder
+    /// asks later is not sent. One step under the calls' lock, so no call comes in between.
+    fn channel_closed(&self, c: u32, error: &str) {
         let mut pending = self.pending.lock().unwrap();
+        self.channels.closed(c);
         let keys: Vec<_> = pending
             .keys()
             .filter(|(channel, _)| *channel == c)
@@ -484,7 +485,14 @@ impl Link {
     fn request(&self, c: u32, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending.lock().unwrap().insert((c, id), sender);
+        {
+            let mut pending = self.pending.lock().unwrap();
+            ensure!(
+                !self.channels.is_closed(c),
+                Unsent("the other side closed the connection; try again".into())
+            );
+            pending.insert((c, id), sender);
+        }
         let frame = Frame::Request {
             id,
             method: method.into(),
@@ -570,29 +578,33 @@ impl Link {
     /// events included. Closing the stream closes the channel; the channel's
     /// or the link's end shuts the stream.
     pub fn open_stream(self: &Arc<Self>) -> Result<UnixStream> {
+        let (near, far) = UnixStream::pair()?;
+        far.set_write_timeout(Some(LOCAL_WRITE))?;
+        let reader = far.try_clone()?;
         let c = self
             .channels
             .allocate()
             .context("coordinator_busy: every channel of the link is in use; try again")?;
-        let (near, far) = UnixStream::pair()?;
-        far.set_write_timeout(Some(LOCAL_WRITE))?;
-        let reader = far.try_clone()?;
-        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
-        self.streams.lock().unwrap().insert(c, (generation, far));
-        if let Err(error) = self.send(&Line::Open { c }) {
-            self.streams.lock().unwrap().remove(&c);
-            self.channels.reuse(c);
+        self.streams.lock().unwrap().insert(c, far);
+        let opened = self.send(&Line::Open { c }).and_then(|()| {
+            let kind = forward::Kind::Opened { c };
+            Ok(self.forwards.add(self, kind, reader)?)
+        });
+        if let Err(error) = opened {
+            self.stream_ended(c);
             return Err(error);
         }
-        if let Err(error) = self
-            .forwards
-            .add(self, forward::Kind::Opened { c, generation }, reader)
-        {
-            self.streams.lock().unwrap().remove(&c);
-            let _ = self.send(&Line::Close { c });
-            return Err(error.into());
-        }
         Ok(near)
+    }
+
+    /// The stream on the own channel `c` is read to its end: the channel closes, unless the
+    /// peer or the link closed it, and its number is let go.
+    fn stream_ended(&self, c: u32) {
+        let open = self.streams.lock().unwrap().remove(&c).is_some();
+        if open {
+            let _ = self.send(&Line::Close { c });
+        }
+        self.channels.let_go(c);
     }
 
     /// One line from the peer; the link's own lines go back to the caller.
@@ -613,16 +625,18 @@ impl Link {
                     .lock()
                     .unwrap()
                     .get(&c)
-                    .and_then(|(_, stream)| stream.try_clone().ok());
+                    .and_then(|stream| stream.try_clone().ok());
                 if let Some(mut stream) = stream {
                     let written = stream
                         .write_all(frame.get().as_bytes())
                         .and_then(|()| stream.write_all(b"\n"));
                     if written.is_err()
-                        && let Some((_, stream)) = self.streams.lock().unwrap().remove(&c)
+                        && let Some(stream) = self.streams.lock().unwrap().remove(&c)
                     {
+                        // Before its reader sees the end and lets the number go.
+                        let told = self.send(&Line::Close { c });
                         let _ = stream.shutdown(std::net::Shutdown::Both);
-                        self.send(&Line::Close { c })?;
+                        told?;
                     }
                 } else if self.channels.ours(c) && c != EVENTS {
                     let frame: Frame =
@@ -650,11 +664,11 @@ impl Link {
                 }
             }
             Line::Closed { c, error } => {
-                if let Some((_, stream)) = self.streams.lock().unwrap().remove(&c) {
+                // The stream first: once the number is free, it is the next one's.
+                if let Some(stream) = self.streams.lock().unwrap().remove(&c) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
-                self.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
-                self.channels.reuse(c);
+                self.channel_closed(c, error.as_deref().unwrap_or("Channel closed"));
             }
             Line::Pipe(Pipe::Shut { s, error }) => {
                 if self.resumable_pipes()
@@ -685,23 +699,21 @@ impl Link {
     fn open_served(self: &Arc<Self>, c: u32) -> Result<()> {
         let mut served = self.served.lock().unwrap();
         self.channels.accept(c)?;
-        let stream = match (self.accept)() {
-            Ok(stream) => stream,
-            Err(error) => {
-                self.channels.ended(c);
-                return Err(error);
-            }
-        };
-        // A local reader that stops reading loses its channel, never the link.
-        stream.set_write_timeout(Some(LOCAL_WRITE))?;
-        let reader = stream.try_clone()?;
-        served.insert(c, stream);
-        if let Err(error) = self.forwards.add(self, forward::Kind::Served { c }, reader) {
+        let opened = (|| -> Result<()> {
+            let stream = (self.accept)()?;
+            // A local reader that stops reading loses its channel, never the link.
+            stream.set_write_timeout(Some(LOCAL_WRITE))?;
+            let reader = stream.try_clone()?;
+            served.insert(c, stream);
+            Ok(self
+                .forwards
+                .add(self, forward::Kind::Served { c }, reader)?)
+        })();
+        if opened.is_err() {
             served.remove(&c);
             self.channels.ended(c);
-            return Err(error.into());
         }
-        Ok(())
+        opened
     }
 
     fn write_served(&self, c: u32, frame: &[u8]) {
@@ -728,7 +740,8 @@ impl Link {
     }
 }
 
-/// A channel this end opened; closed when dropped.
+/// A channel this end opened; closed when dropped. Once the peer closed it, no call goes on
+/// it any more.
 pub struct Lease {
     link: Arc<Link>,
     c: u32,
@@ -741,9 +754,11 @@ impl Lease {
 }
 
 impl Drop for Lease {
-    /// Nothing of its own waits by now, and its number may be another's lease
-    /// as soon as the peer hears: it touches the channel no more.
+    /// The number is let go behind the close: whoever has it next opens it after that.
     fn drop(&mut self) {
-        let _ = self.link.send(&Line::Close { c: self.c });
+        if !self.link.channels.is_closed(self.c) {
+            let _ = self.link.send(&Line::Close { c: self.c });
+        }
+        self.link.channels.let_go(self.c);
     }
 }

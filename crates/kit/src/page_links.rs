@@ -97,13 +97,18 @@ pub fn title(html: &str, file_name: &str) -> String {
     found.unwrap_or_else(|| readable(file_name))
 }
 
+/// What the viewer says of a page that `open` answers a copy of.
+const COPY: &str = "A copy from earlier: the page itself can't be reached now";
+
 /// What `open` answers for a page by name: its current blob, its title (else
-/// its name made readable), and its chat, when it has one.
+/// its name made readable), its chat, when it has one, and what the viewer
+/// says beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Opened {
     pub blob: String,
     pub title: String,
     pub topic: Option<String>,
+    pub note: Option<&'static str>,
 }
 
 pub fn opened(name: &str, value: &Value) -> Option<Opened> {
@@ -121,6 +126,7 @@ pub fn opened(name: &str, value: &Value) -> Option<Opened> {
             .to_owned(),
         title: text("title").unwrap_or_else(|| readable(name)),
         topic: text("topic"),
+        note: (value["copy"] == true).then_some(COPY),
     })
 }
 
@@ -152,7 +158,7 @@ pub fn page_title(html: &str, file_name: &str) -> String {
     title(html, file_name)
 }
 
-/// [`opened`] over JSON: `{blob, title, topic}`, or `null`.
+/// [`opened`] over JSON: `{blob, title, topic, note}`, or `null`.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = pageOpened))]
 pub fn page_opened(name: &str, value: &str) -> String {

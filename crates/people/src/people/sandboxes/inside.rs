@@ -140,17 +140,17 @@ fn valid_page(page: &str) -> bool {
             .any(|ch| ch == '/' || ch == '\\' || ch.is_control())
 }
 
-/// A page from this sandbox's pages folder, base64.
+/// A page from the pages folder where this runs, base64.
 pub fn page(page: &str) -> Result<String> {
     ensure!(valid_page(page), "Not a page name: {page}");
     let directory = vendetta_protocol_rt::state_directory().join("pages");
-    let root = std::fs::canonicalize(&directory).context("This sandbox has no pages")?;
+    let root = std::fs::canonicalize(&directory).context("There is no pages folder")?;
     let path = std::fs::canonicalize(directory.join(format!("{page}.html")))
         .with_context(|| format!("No page {page}"))?;
     let metadata = std::fs::metadata(&path)?;
     ensure!(
         path.starts_with(&root) && metadata.is_file() && metadata.len() <= MAX_PAGE_BYTES,
-        "Not a page in this sandbox's pages folder"
+        "Not a page in the pages folder"
     );
     Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?))
 }

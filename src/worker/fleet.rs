@@ -23,7 +23,8 @@ use std::{
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
-    SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview, text,
+    FLEET, SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview,
+    text,
 };
 use vendetta_protocol::project_file::{FileStatus, Listing};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
@@ -67,6 +68,14 @@ const CALL_TIME: Duration = Duration::from_secs(660);
 /// How long a call on a worker named by `at` may take: past what the
 /// coordinator gives it, as a sandbox takes minutes to start or stop.
 const AT_TIME: Duration = Duration::from_secs(190);
+
+/// How long `name`, one of those calls, may take.
+fn at_time(name: &str) -> Duration {
+    match name {
+        "read_page" => FLEET.wait(name, &Value::Null),
+        _ => AT_TIME,
+    }
+}
 
 /// Why a call about another worker's agent is refused while this one is not linked.
 pub(super) const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
@@ -255,7 +264,7 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
         &link,
         "fleet_host",
         json!({"worker": at, "method": name, "params": params}),
-        AT_TIME,
+        at_time(name),
     )?;
     if may_ask(control, name, Asker::Owner).is_err()
         && let Some(jobs) = answer["jobs"].as_array_mut()
@@ -1889,7 +1898,7 @@ fn by_id(
         link,
         "fleet_call",
         json!({"key": target.key, "history": target.history, "method": name, "params": forwarded}),
-        CALL_TIME,
+        FLEET.wait(name, args),
     )?;
     restore_id(&mut result, host_id);
     Ok(Some(result))
@@ -1912,7 +1921,7 @@ fn by_keys(
             link,
             "fleet_call",
             json!({"key": key, "history": false, "method": name, "params": params}),
-            CALL_TIME,
+            FLEET.wait(name, params),
         )
     };
     let mut workers: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
@@ -1983,11 +1992,12 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
             "worker_unreachable: this agent runs on another worker, and this one has no link to the coordinator"
         )
     })?;
+    let within = FLEET.wait(method, &params);
     ask(
         &link,
         "fleet_call",
         json!({"key": key, "history": false, "method": method, "params": params}),
-        CALL_TIME,
+        within,
     )
 }
 

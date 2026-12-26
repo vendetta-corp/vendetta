@@ -349,7 +349,7 @@ fn slow_agy_send_runs_off_router_thread_without_blocking_other_chats_and_keeps_o
     let state_path = dir.path().join("state.json");
     let mut router = Router::open(
         state_path.clone(),
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop,
@@ -496,7 +496,7 @@ fn off_thread_send_failure_settles_unconfirmed_and_restart_releases_inflight() {
     let state_path = dir.path().join("state.json");
     let mut router = Router::open(
         state_path.clone(),
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop.clone(),
@@ -572,7 +572,7 @@ fn off_thread_send_failure_settles_unconfirmed_and_restart_releases_inflight() {
     let client2 = Arc::new(Client::connect(&sock, "test").unwrap());
     let mut reopened = Router::open(
         state_path,
-        Backend::Client(client2),
+        Backend::client(client2),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop,
@@ -610,7 +610,7 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
     let state_path = dir.path().join("state.json");
     let mut router = Router::open(
         state_path,
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop,
@@ -781,7 +781,7 @@ fn held_behind_a_send(second: Second) {
     }
     let mut router = Router::open(
         dir.path().join("state.json"),
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         Arc::new(AtomicBool::new(false)),
@@ -896,7 +896,7 @@ fn a_stop_ends_the_agent_past_a_send_still_confirming() {
         }));
         let mut router = Router::open(
             dir.path().join("state.json"),
-            Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+            Backend::client(Arc::new(Client::connect(&sock, "test").unwrap())),
             Box::new(FakeTransport(harness.clone())),
             false,
             Arc::new(AtomicBool::new(false)),
@@ -973,7 +973,7 @@ fn a_message_after_a_stop_does_not_wait_behind_a_send_still_confirming() {
         }));
         let mut router = Router::open(
             dir.path().join("state.json"),
-            Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+            Backend::client(Arc::new(Client::connect(&sock, "test").unwrap())),
             Box::new(FakeTransport(harness.clone())),
             false,
             Arc::new(AtomicBool::new(false)),

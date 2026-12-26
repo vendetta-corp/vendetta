@@ -27,7 +27,9 @@ mod watchdog;
 pub use chats::{
     chats_directory, data_directory, in_chats, is_master_directory, master_directory, project,
 };
-pub use client::{Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, uncertain, worker};
+pub use client::{
+    Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, unanswered, uncertain, worker,
+};
 pub use dirs::config_path;
 pub use kept::{COORDINATOR_PLUGIN_ENV, Kept, on_coordinator};
 pub use kept_log::keep_log;

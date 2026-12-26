@@ -4,7 +4,7 @@ use super::*;
 
 /// An agent in the project sandbox `groceries`, as the host worker lists
 /// it: wrapped keys, pid 0, no host tmux fields, and `sandbox`.
-fn sandbox_agent(state: &str, pid: u32) -> Value {
+pub(super) fn sandbox_agent(state: &str, pid: u32) -> Value {
     let process = vendetta_protocol::process_key("boot", "claude", pid, "9");
     let conversation = vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m");
     json!({"id":format!("sandbox-{pid}"),"provider":"claude",
@@ -244,14 +244,15 @@ fn another_workers_sandbox_page_replaces_none_of_a_sandbox_here() {
     {
         let mut h = harness.lock();
         h.agents = vec![agent];
-        h.sandbox_pages.insert("plan".into(), b"theirs".to_vec());
+        h.worker_pages
+            .insert("groceries--plan".into(), b"theirs".to_vec());
         let link = "See [the plan](file:///agent/pages/plan.html).";
         let replies = batch("next", &[("r1", link)], false);
         h.batches.insert(Some("baseline".into()), replies);
     }
     router.tick().unwrap();
     router.tick().unwrap();
-    let copied = pages.join(format!("{WORKER}--groceries--plan.html"));
+    let copied = pages.join("lab~groceries--plan.html");
     assert_eq!(
         replies(&harness),
         [format!("See [the plan](file://{}).", copied.display())]

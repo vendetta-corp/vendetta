@@ -641,7 +641,7 @@ impl Router {
                         .change_links(strip_reminder_marker(&message.text, reminder))
                         .into_owned();
                     let text = self.outbound_references(&text).into_owned();
-                    let text = self.sandbox_pages(agent, &text);
+                    let text = self.reply_pages(agent, &text);
                     self.outbound_finals.insert(key.clone(), text);
                 }
                 let mut parts = self

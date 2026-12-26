@@ -10,8 +10,8 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use super::{
-    CALL_TIMEOUT, Shared, cached_bindings, client, overview_agent, put_away, resubscribe,
-    spawn_reply,
+    CALL_TIMEOUT, Lane, Shared, cached_bindings, client, overview_agent, put_away, resubscribe,
+    spawn_in, spawn_reply,
 };
 use crate::app_wire as wire;
 use anyhow::{Context, Result, ensure};
@@ -555,8 +555,14 @@ fn followable(on: &Value) -> Option<Value> {
 }
 
 /// `ui_action`: the node's action, sent to its plugin by the worker with
-/// the arguments the plugin published, and the chat it was chosen on.
-pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiAction) -> Result<()> {
+/// the arguments the plugin published, and the chat it was chosen on, after
+/// the device's earlier ones to that plugin.
+pub(crate) fn action(
+    shared: &Arc<Shared>,
+    connection: u64,
+    device: &str,
+    frame: wire::UiAction,
+) -> Result<()> {
     let request = word(frame.request.as_deref(), "request")?;
     let plugin = word(frame.plugin.as_deref(), "plugin")?;
     let node = frame
@@ -595,7 +601,8 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiActio
     if let Some(fields) = typed_fields(context.fields.as_ref(), &multiline)? {
         typed.insert("fields".into(), fields);
     }
-    spawn_reply(shared, connection, move |shared| {
+    let lane = Some(Lane::of(format!("{device} {plugin}")));
+    spawn_in(shared, connection, lane, true, move |shared| {
         let mut reply = wire::UiActionResult {
             request,
             ..Default::default()
@@ -652,7 +659,12 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiActio
 /// Sends what changed in each held page to its viewers, the page read
 /// again from the worker when `fetch` names its plugin; drops pages no one
 /// has open.
-fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
+fn refresh(
+    shared: &Shared,
+    fetch: &HashSet<String>,
+    all: bool,
+    heartbeat: &vendetta_protocol_rt::Heartbeat,
+) {
     let held: Vec<(PageId, u64)> = {
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
         let mut open: HashSet<PageId> = ui.open.values().flatten().cloned().collect();
@@ -664,6 +676,7 @@ fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
             .collect()
     };
     for ((plugin, page), rev) in held {
+        heartbeat.beat();
         let id = (plugin.clone(), page.clone());
         let worker = if all || fetch.contains(&plugin) {
             let read = client(shared).and_then(|worker| {
@@ -865,7 +878,7 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                     announce(&shared);
                 }
                 if news || relinked.elapsed() >= RELINK {
-                    refresh(&shared, &fetch, all);
+                    refresh(&shared, &fetch, all, &heartbeat);
                     fetch.clear();
                     all = false;
                     relinked = Instant::now();

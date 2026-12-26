@@ -58,6 +58,48 @@ const FLEET_GAPS: u32 = 949;
 use Asker::{Anyone, Owner, OwnerOrWorker};
 use Reach::{Agent, At, Fleet, Gap, Given, Here};
 
+/// The reads of what an agent does now and whether it is there: small ones, so
+/// a place that takes long to answer one hangs, where a transcript or a file
+/// may only be slow to arrive.
+pub const STATE_READS: &[&str] = &[
+    "agent_commands",
+    "agent_info",
+    "agent_place",
+    "conversation_unsaved",
+    "idle_agent_status",
+    "process_gone",
+    "process_replaced",
+    "read_agent",
+    "read_agent_approval",
+    "read_agent_dialog",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_todos",
+];
+
+/// What another person's machine answers of an agent shared from it: everything
+/// but stopping, deleting, and the sandbox's own, which stay with the sharer.
+pub const SHARED: &[&str] = &[
+    "agent_commands",
+    "agent_info",
+    "answer_agent_question",
+    "interrupt_agent",
+    "prepare_agent_messages",
+    "read_agent_file_image",
+    "read_agent_history",
+    "read_agent_messages",
+    "read_agent_page",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_todos",
+    "read_agent_tool",
+    "resume_agent",
+    "screen",
+    "send_image",
+    "send_message",
+    "wait_for_agent",
+];
+
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
 
@@ -225,6 +267,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "host_stop",
             "host_update",
             "jobs",
+            "read_page",
             "sandbox_fetch",
             "sandbox_project_create",
             "sandbox_project_finish",
@@ -577,6 +620,7 @@ mod tests {
             "person_notes",
             "picture_read",
             "plan_history_deletion",
+            "plan_selection",
             "quiet_schedule",
             "record_prompt",
             "report_shown",
@@ -611,16 +655,20 @@ mod tests {
             "deletions_transition",
             "disable_schedule",
             "enable_schedule",
+            "expose_report",
+            "git_report",
             "harness_logo",
             "leave_share",
             "notification_delivered",
             "plugin_install_confirm",
             "plugin_install_retry",
             "project_set",
+            "proxy_report",
             "run_schedule",
             "schedule_history",
             "schedule_remove",
             "start_declared",
+            "tools_report",
             "trigger_schedule",
             "trust_project",
             "unshare",
@@ -629,6 +677,10 @@ mod tests {
             "workflow_set",
         ],
     ];
+
+    /// Arguments that list agents or conversations inside their own records,
+    /// as `plan_selection` does.
+    const LISTS: &[&str] = &["targets", "entries", "scopes"];
 
     #[test]
     fn a_method_that_may_name_an_agent_is_an_agents_or_reviewed() {
@@ -640,7 +692,7 @@ mod tests {
             .filter(|method| {
                 arguments(method)
                     .iter()
-                    .any(|name| NAMES.contains(&name.as_str()))
+                    .any(|name| NAMES.iter().chain(LISTS).any(|known| known == name))
             })
             .collect();
         let missed: Vec<_> = may_name.difference(&reviewed).collect();

@@ -499,7 +499,7 @@ extension AppModel {
     func stop(topic: String) async {
         stopping.insert(topic)
         defer { stopping.remove(topic) }
-        switch await request("agents", "stop", ["topic": .string(topic)]) {
+        switch await request("agents", "stop", ["topic": .string(topic)], timeout: Self.runTimeout) {
         case .done(let value):
             // Still running: the chat's `stopping_ms` shows it stopping, then Force stop.
             if value["stopping"].bool != true { Haptics.success() }
@@ -516,7 +516,7 @@ extension AppModel {
     func forceStop(topic: String) async {
         guard forceStopping.insert(topic).inserted else { return }
         defer { forceStopping.remove(topic) }
-        switch await request("agents", "force_stop", ["topic": .string(topic)]) {
+        switch await request("agents", "force_stop", ["topic": .string(topic)], timeout: Self.runTimeout) {
         case .done:
             Haptics.success()
         case .failed(let message), .uncertain(let message):
@@ -535,7 +535,7 @@ extension AppModel {
         defer { restarting.remove(topic) }
         var args: [String: JSON] = ["topic": .string(topic)]
         if force { args["force"] = .bool(true) }
-        switch await request("agents", "restart", .object(args)) {
+        switch await request("agents", "restart", .object(args), timeout: Self.runTimeout) {
         case .done(let value):
             Haptics.success()
             let why = value["continues"].string ?? ""
@@ -920,7 +920,7 @@ extension AppModel {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
             self?.resumed(entry)
         }
-        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: 90) {
+        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: Self.runTimeout) {
         case .done:
             Haptics.success()
             say("resume", "done", subject: .about(entry.title))
@@ -959,7 +959,7 @@ extension AppModel {
         var refusal: String?
         for deletion in deletions {
             // A live agent is stopped first, which takes the server a while.
-            switch await request("agents", "delete", .object(deletion.args), timeout: 200) {
+            switch await request("agents", "delete", .object(deletion.args), timeout: Self.runTimeout) {
             case .done(let value):
                 // Why what it was doing goes on without it.
                 deleted.append(deletion.deleted(continues: value["continues"].string))

@@ -50,17 +50,18 @@ export function pageLinkTarget(href: string): { name: string; web: boolean; orig
   return url.protocol === "file:" ? { name, web: false } : { name, web: true, origin: url.origin };
 }
 
-/** What `open` answers for a page by name: its current blob, title, and chat, if it has one. */
+/** What `open` answers for a page by name: its current blob, title, and chat, if it has one, and what the viewer says beside it. */
 export interface OpenedPage {
   name: string;
   blob: string;
   title: string;
   /** The chat it was sent in; `null` when none, so it cannot send. */
   topic: string | null;
+  note: string | null;
 }
 
 export function parseOpened(name: string, value: unknown): OpenedPage | undefined {
-  const read = JSON.parse(kit.pageOpened(name, JSON.stringify(value ?? null))) as { blob: string; title: string; topic: string | null } | null;
+  const read = JSON.parse(kit.pageOpened(name, JSON.stringify(value ?? null))) as Omit<OpenedPage, "name"> | null;
   return read ? { name, ...read } : undefined;
 }
 
