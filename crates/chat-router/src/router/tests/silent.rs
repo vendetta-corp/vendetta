@@ -247,10 +247,14 @@ fn a_transcript_that_does_not_arrive_rests_alone() {
         rests.sort();
         rests
     };
-    assert_eq!(
-        rests(&router),
-        [2, 2, 2].map(|times| times * Duration::from_secs(60))
-    );
+    let minutes = |minutes: u64| [Duration::from_secs(60 * minutes); 3];
+    assert_eq!(rests(&router), minutes(2));
+    // Never for more than a few minutes.
+    for _ in 0..2 {
+        over(&mut router);
+        assert_eq!(ticks(&mut router).0, THEIRS);
+        assert_eq!(rests(&router), minutes(4));
+    }
 
     // One that arrives is read at every tick again.
     over(&mut router);

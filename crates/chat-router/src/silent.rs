@@ -38,7 +38,7 @@ const TRANSCRIPTS: &[&str] = &[
 /// How long the transcript of an agent rests that did not arrive: twice as long each time it
 /// does not, up to [`LATE_MOST`].
 const LATE: Duration = Duration::from_secs(60);
-const LATE_MOST: Duration = Duration::from_secs(16 * 60);
+const LATE_MOST: Duration = Duration::from_secs(4 * 60);
 /// How long the thread beside waits before it asks again.
 fn pause() -> Duration {
     crate::timer("ROUTER_REST", Duration::from_secs(1))
