@@ -46,6 +46,12 @@ fn alive_time() -> Duration {
 /// the time a sandbox takes to start and answer its first.
 const SILENT: u32 = 4;
 
+/// What a place answers as long as it is there, whatever it says of the process
+/// `key`.
+pub(crate) fn there(key: &str) -> (&'static str, Value) {
+    ("process_gone", json!({"process_key": key}))
+}
+
 /// Where `key`, a process's or a conversation's, is, unless on this worker.
 pub(crate) fn place(key: &str) -> Option<String> {
     let (at, inner) = if let Some((worker, inner)) = vendetta_protocol::worker_identity(key) {
@@ -181,9 +187,12 @@ impl Backend {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             self.beat();
-            silent = match &about {
-                Some(key) if self.answers(key, alive_time()) == Some(false) => silent + 1,
-                _ => 0,
+            let there = about.as_deref().map(there);
+            let answers = there.and_then(|(name, args)| self.answers(name, args, alive_time()));
+            silent = if answers == Some(false) {
+                silent + 1
+            } else {
+                0
             };
             if silent >= SILENT {
                 own.close();
@@ -194,18 +203,16 @@ impl Backend {
         }
     }
 
-    /// Whether the place `key` is at answers a small question, asked on a
+    /// Whether the read `name` is answered within `within`, asked on a
     /// connection of its own; none where it could not be asked.
-    pub(crate) fn answers(&self, key: &str, within: Duration) -> Option<bool> {
-        let args = json!({"process_key": key});
+    pub(crate) fn answers(&self, name: &str, args: Value, within: Duration) -> Option<bool> {
         let asked = deadline::by(Instant::now() + within, || match &self.worker {
-            Worker::Client(line) => line
-                .beside()
-                .ok()
-                .flatten()
-                .map(|own| own.call("process_gone", args)),
+            Worker::Client(line) => {
+                let own = line.beside().ok().flatten()?;
+                Some(line.on(&own, name, args))
+            }
             #[cfg(any(test, feature = "testing"))]
-            Worker::Script(script) => Some(play(script, "process_gone", args)),
+            Worker::Script(script) => Some(play(script, name, args)),
         })?;
         Some(asked.map_or_else(|error| !unanswered(&error), |_| true))
     }

@@ -30,10 +30,17 @@ pub fn open_with(
         if !super::super::is_observation(name) {
             harness.record_effect(name);
         }
+        let process = args["process_key"].as_str();
+        let about = harness
+            .agents
+            .iter()
+            .find(|agent| process.is_some() && agent["process_key"].as_str() == process)
+            .map_or(&args["id"], |agent| &agent["id"]);
         if super::super::is_observation(name)
-            && args["id"]
-                .as_str()
-                .is_some_and(|id| harness.silent.contains(id))
+            && about.as_str().is_some_and(|id| {
+                harness.silent.contains(id)
+                    || harness.silent_reads.contains(id) && process.is_none()
+            })
         {
             return Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into());
         }

@@ -1,7 +1,12 @@
-//! Agents of a sandbox that hangs: its reads hold up no other chat, and what
-//! the owner sends them is always tried.
+//! Agents of a sandbox that hangs: its reads hold up no other chat, what the
+//! owner sends them is always tried, and they are read again as soon as
+//! anything shows that it is back.
 
 use super::*;
+use crate::inbox::Inbox;
+use vendetta_protocol::Event;
+
+const THEIRS: [&str; 3] = ["sandbox-170", "sandbox-171", "sandbox-172"];
 
 /// How many reads `agent` was asked for since `from`.
 fn reads(harness: &Arc<Mutex<Harness>>, agent: &str, from: usize) -> usize {
@@ -11,9 +16,9 @@ fn reads(harness: &Arc<Mutex<Harness>>, agent: &str, from: usize) -> usize {
         .count()
 }
 
-#[test]
-fn agents_of_a_place_that_hangs_are_left_alone_and_the_others_read_on() {
-    let (_directory, harness, mut router) = platform_fixture("idle", false);
+/// An agent here and three in a sandbox, all shown.
+fn with_a_sandbox() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = platform_fixture("idle", false);
     let own = harness.lock().agents[0].clone();
     let there = |pid: u32| {
         let mut agent = super::sandbox_agents::sandbox_agent("idle", pid);
@@ -25,43 +30,201 @@ fn agents_of_a_place_that_hangs_are_left_alone_and_the_others_read_on() {
             json!(vendetta_protocol::sandbox_key("groceries", &conversation).unwrap());
         agent
     };
-    harness.lock().agents = vec![own.clone(), there(170), there(171), there(172)];
+    harness.lock().agents = vec![own, there(170), there(171), there(172)];
     router.tick().unwrap();
     router.tick().unwrap();
-    let theirs = ["sandbox-170", "sandbox-171", "sandbox-172"];
     let from = harness.lock().calls.len();
     router.tick().unwrap();
-    for id in theirs {
+    for id in THEIRS {
         assert!(reads(&harness, id, from) > 0, "{id}");
     }
+    (directory, harness, router)
+}
 
-    // No read of theirs is answered: two are tried, and then none for a while.
+/// No read of theirs is answered, nor whether their sandbox is there.
+fn hang(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
     router.silent.slow = Duration::ZERO;
-    harness.lock().silent = theirs.map(str::to_owned).into();
+    router.silent.lately = Duration::ZERO;
+    harness.lock().silent = THEIRS.map(str::to_owned).into();
+}
+
+fn never_asked_beside() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "3600000") };
+}
+
+fn chat(router: &Router, session: &str) -> Destination {
+    let mut topics = router.state.topics.iter();
+    let topic = topics.find(|topic| topic.conversation_key.contains(session));
+    topic.unwrap().destination.clone().unwrap()
+}
+
+#[test]
+fn agents_of_a_place_that_hangs_are_left_alone_and_the_others_read_on() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    let own = harness.lock().agents[0]["id"].as_str().unwrap().to_owned();
+    hang(&harness, &mut router);
     let from = harness.lock().calls.len();
     for _ in 0..5 {
         router.tick().unwrap();
     }
-    let asked: usize = theirs.iter().map(|id| reads(&harness, id, from)).sum();
-    assert_eq!(asked, 2);
-    assert!(reads(&harness, own["id"].as_str().unwrap(), from) >= 5);
+    let asked: usize = THEIRS.iter().map(|id| reads(&harness, id, from)).sum();
+    assert_eq!(asked, 1);
+    assert!(reads(&harness, &own, from) >= 5);
+}
 
-    // It works again, and the owner writes before it is tried.
-    harness.lock().silent.clear();
+/// What an agent that is back wrote is shown at once, whatever tells of it.
+#[test]
+fn a_rest_ends_with_the_first_sign_of_life() {
+    never_asked_beside();
+    type Sign = fn(&Arc<Mutex<Harness>>, &mut Router, &Inbox);
+    let signs: [(&str, Sign); 4] = [
+        ("the owner writes to it", |harness, router, _| {
+            let mut incoming = rich_update(1, chat(router, "session-172"));
+            incoming.text = Some("Are you there?".into());
+            harness.lock().rich_updates.push(incoming);
+            router.tick().unwrap();
+            let sent = mutations(harness);
+            assert_eq!(sent.last().unwrap().1["text"], "Are you there?");
+        }),
+        ("it wrote", |harness, _, inbox| {
+            let process_key = harness.lock().agents[3]["process_key"].clone();
+            inbox.push(Event::Transcript {
+                process_key: process_key.as_str().unwrap().to_owned(),
+            });
+        }),
+        ("it changed, or its link is new", |harness, _, inbox| {
+            harness.lock().agents[3]["updated_ms"] = json!(77);
+            inbox.push(Event::Agents);
+        }),
+        ("a call about it was answered", |_, router, _| {
+            router
+                .call(
+                    "read_agent",
+                    json!({"id": "sandbox-172", "lines": 1, "check_input": true}),
+                )
+                .unwrap();
+        }),
+    ];
+    for (what, sign) in signs {
+        let (_directory, harness, mut router) = with_a_sandbox();
+        let inbox = Arc::new(Inbox::default());
+        router.set_inbox(inbox.clone());
+        hang(&harness, &mut router);
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        harness.lock().silent.clear();
+        let from = harness.lock().calls.len();
+        router.tick().unwrap();
+        assert_eq!(reads(&harness, "sandbox-172", from), 0, "it rests: {what}");
+
+        sign(&harness, &mut router, &inbox);
+        router.tick().unwrap();
+        let read = harness.lock().calls[from..]
+            .iter()
+            .any(|(name, args)| name == "read_agent_messages" && args["id"] == "sandbox-172");
+        assert!(read, "{what}");
+    }
+}
+
+/// Nothing tells of one that is back and has nothing to say: it is asked beside
+/// the router, which hears of it at once.
+#[test]
+fn a_place_that_is_back_is_found_without_any_sign() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "20") };
+    let (_directory, harness, mut router) = with_a_sandbox();
+    let inbox = Arc::new(Inbox::default());
+    router.set_inbox(inbox.clone());
+    hang(&harness, &mut router);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
     let from = harness.lock().calls.len();
-    let destination = router
-        .state
-        .topics
+    let mut seen = inbox.generation();
+    harness.lock().silent.clear();
+    while reads(&harness, "sandbox-172", from) == 0 {
+        let now = inbox.wait(seen, Duration::from_secs(20));
+        assert_ne!(now, seen, "the router hears of it");
+        seen = now;
+        router.tick().unwrap();
+    }
+}
+
+/// One agent whose own reads hang, while its sandbox answers for the others.
+#[test]
+fn an_agent_that_hangs_alone_rests_alone() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "20") };
+    let (_directory, harness, mut router) = with_a_sandbox();
+    router.silent.slow = Duration::ZERO;
+    harness.lock().silent_reads = THEIRS[..1].iter().map(|id| (*id).to_owned()).collect();
+    let from = harness.lock().calls.len();
+    let named = |agent: &str| -> Vec<String> {
+        harness.lock().calls[from..]
+            .iter()
+            .filter(|(_, args)| args["id"] == agent)
+            .map(|(name, _)| name.clone())
+            .collect()
+    };
+    let asked = Instant::now();
+    while named(THEIRS[1])
         .iter()
-        .find(|topic| topic.conversation_key.contains("session-172"))
-        .and_then(|topic| topic.destination.clone())
-        .unwrap();
-    let mut incoming = rich_update(1, destination);
-    incoming.text = Some("Are you there?".into());
-    harness.lock().rich_updates.push(incoming);
+        .filter(|name| *name == "read_agent_messages")
+        .count()
+        < 4
+    {
+        assert!(asked.elapsed() < Duration::from_secs(20));
+        router.tick().unwrap();
+    }
+    // Only the read it left unanswered, asked on beside the router.
+    let mut names = named(THEIRS[0]);
+    names.dedup();
+    assert_eq!(names.len(), 1, "{names:?}");
+}
+
+/// A transcript may take long to arrive: one that did not says nothing of its
+/// agent, nor of its place, which said before that it is there.
+#[test]
+fn a_slow_transcript_is_no_silence() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    router.silent.slow = Duration::ZERO;
+    router.silent.lately = Duration::ZERO;
+    harness.lock().refuse_reads = Some("worker_uncertain: It takes long".into());
+    let from = harness.lock().calls.len();
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let calls = harness.lock().calls[from..].to_vec();
+    for id in THEIRS {
+        let slow: Vec<usize> = (0..calls.len())
+            .filter(|at| calls[*at].0 == "read_agent_messages" && calls[*at].1["id"] == id)
+            .collect();
+        assert_eq!(slow.len(), 3, "{id}");
+        for at in slow {
+            assert_eq!(calls[at - 1].0, "process_gone", "{id}");
+        }
+    }
+}
+
+/// What a place just told of is read at once, with no question first.
+#[test]
+fn a_place_heard_from_just_now_is_not_asked_whether_it_is_there() {
+    let (_directory, harness, mut router) = with_a_sandbox();
+    let inbox = Arc::new(Inbox::default());
+    router.set_inbox(inbox.clone());
     router.tick().unwrap();
-    let sent = mutations(&harness);
-    assert_eq!(sent.last().unwrap().1["text"], "Are you there?");
-    assert_eq!(sent.last().unwrap().1["id"], "sandbox-172");
-    assert!(reads(&harness, "sandbox-172", from) > 0);
+    router.silent.forget();
+    let process_key = harness.lock().agents[3]["process_key"].clone();
+    inbox.push(Event::Transcript {
+        process_key: process_key.as_str().unwrap().to_owned(),
+    });
+    let from = harness.lock().calls.len();
+    router.tick().unwrap();
+    let calls = harness.lock().calls[from..].to_vec();
+    assert!(calls.iter().any(|(name, _)| name == "read_agent_messages"));
+    assert!(calls.iter().all(|(name, _)| name != "process_gone"));
 }

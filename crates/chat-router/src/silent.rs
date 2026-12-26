@@ -1,158 +1,254 @@
 //! Other places, another worker, sandbox or person, that leave the tick's reads unanswered. The
-//! router has one thread for every chat, so an agent whose read was slow to fail is not asked
-//! again at once, nor any other of its place once two were. Only what a tick reads by itself
+//! router has one thread for every chat, so one that hangs is asked nothing more by the tick
+//! until it shows itself again: a thread beside the router's asks it on, and the first answer, or
+//! anything else that comes from it, ends its rest at once. Only what a tick reads by itself
 //! waits so: what the owner sends or opens is always asked.
+//!
+//! A transcript or a file may take long to arrive, and holds up every other answer of its place
+//! meanwhile. So it is only asked of a place that was heard from just now, if need be by a small
+//! question first, and then given its time.
 
-use super::Agent;
+use super::{Agent, Router, is_observation};
+use crate::backend::{Backend, CALL, place, there};
+use crate::inbox::Inbox;
+use anyhow::Result;
+use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
+use vendetta_protocol::reach::STATE_READS;
+use vendetta_protocol_rt::{Answered, unanswered};
 
-/// How long the first rest is, doubled with each read still unanswered up to `REST_MAX`.
-const REST: Duration = Duration::from_secs(30);
-const REST_MAX: Duration = Duration::from_secs(120);
-
-/// Until when nothing is asked, and how many reads went unanswered in a row.
-struct Rest {
-    until: Instant,
-    times: u32,
+/// A read that takes at least this long to fail was not answered.
+const SLOW: Duration = Duration::from_secs(5);
+/// A place heard from so lately is not asked whether it is there before a slow read.
+const HEARD: Duration = Duration::from_secs(5);
+/// How long the thread beside waits before it asks again.
+fn pause() -> Duration {
+    crate::timer("ROUTER_REST", Duration::from_secs(1))
 }
 
-/// Whom the tick reads now: an agent's process and its place, none on this worker.
-type Asking = Option<(String, String)>;
+/// Whom a call is about: an agent's process and its place, none on this worker.
+type Whom = Option<(String, String)>;
 
-#[derive(Default)]
-struct Place {
-    /// Its agents with a read unanswered since it last answered one.
-    silent: HashSet<String>,
-    rest: Option<Rest>,
+/// The agent elsewhere whose reads the tick makes now.
+struct Asking {
+    id: String,
+    conversation: String,
+    process: String,
+}
+
+/// Ends with what it is kept in, or once its thread hears an answer.
+struct Rest(Arc<AtomicBool>);
+
+impl Rest {
+    fn over(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Rest {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Whether the place asked answered, be it with a refusal.
+fn answers(answer: &Result<Value>) -> bool {
+    match answer {
+        Ok(_) => true,
+        Err(error) => error.is::<Answered>() && !unanswered(error),
+    }
 }
 
 pub(super) struct Silent {
-    /// A read that takes at least this long to fail was not answered.
     pub(super) slow: Duration,
-    pub(super) rest: Duration,
-    pub(super) asking: Asking,
+    pub(super) lately: Duration,
+    asking: Option<Asking>,
+    /// By process, and by place.
     agents: HashMap<String, Rest>,
-    places: HashMap<String, Place>,
+    places: HashMap<String, Rest>,
+    /// When each place last answered, or told of something.
+    heard: HashMap<String, Instant>,
 }
 
 impl Default for Silent {
     fn default() -> Self {
         Self {
-            slow: Duration::from_secs(5),
-            rest: REST,
+            slow: SLOW,
+            lately: HEARD,
             asking: None,
             agents: HashMap::new(),
             places: HashMap::new(),
+            heard: HashMap::new(),
         }
-    }
-}
-
-/// Where `process_key` runs, unless on this worker.
-fn place(process_key: &str) -> Option<String> {
-    if let Some((worker, _)) = vendetta_protocol::worker_identity(process_key) {
-        Some(format!("worker {worker}"))
-    } else if let Some((person, _)) = vendetta_protocol::peer_identity(process_key) {
-        Some(format!("person {person}"))
-    } else {
-        vendetta_protocol::sandbox_identity(process_key)
-            .map(|(sandbox, _)| format!("sandbox {sandbox}"))
     }
 }
 
 impl Silent {
-    /// The tick reads `agent` from now on: whom it read until then.
-    pub(super) fn ask(&mut self, agent: &Agent) -> Asking {
-        let asking = place(&agent.process_key).map(|place| (agent.process_key.clone(), place));
-        std::mem::replace(&mut self.asking, asking)
-    }
-
-    /// Whether the agent the tick reads now is left alone for the moment.
-    pub(super) fn rests(&self) -> bool {
-        let Some((agent, place)) = &self.asking else {
+    /// Whether the tick leaves that agent alone for the moment.
+    fn rests(&self, agent: &str, place: &str) -> bool {
+        if self.asking.is_none() {
             return false;
-        };
-        let rests = |rest: Option<&Rest>| rest.is_some_and(|rest| Instant::now() < rest.until);
-        rests(self.agents.get(agent))
-            || rests(self.places.get(place).and_then(|place| place.rest.as_ref()))
+        }
+        let rests = |rest: Option<&Rest>| rest.is_some_and(|rest| !rest.over());
+        rests(self.agents.get(agent)) || rests(self.places.get(place))
     }
 
-    /// A read of that agent, asked at `since`, was `answered` or failed.
-    pub(super) fn read(&mut self, since: Instant, answered: bool) {
-        let Some((agent, place)) = &self.asking else {
-            return;
-        };
-        if answered {
-            self.agents.remove(agent);
-            self.places.remove(place);
-            return;
+    fn heard_lately(&self, place: &str) -> bool {
+        let heard = self.heard.get(place);
+        heard.is_some_and(|at| at.elapsed() < self.lately)
+    }
+
+    /// `process` answered, wrote, or changed: it and its place are asked again.
+    pub(super) fn alive(&mut self, process: &str) {
+        if let Some(place) = place(process) {
+            self.asked_again(process, &place);
+            self.heard.insert(place, Instant::now());
         }
-        if since.elapsed() < self.slow {
-            return;
-        }
-        let next = |last: Option<&Rest>| {
-            let times = last.map_or(1, |rest| rest.times.saturating_add(1));
-            Rest {
-                until: Instant::now()
-                    + self
-                        .rest
-                        .saturating_mul(1 << (times - 1).min(8))
-                        .min(REST_MAX),
-                times,
-            }
-        };
-        let rest = next(self.agents.get(agent));
-        let kept = self.places.entry(place.clone()).or_default();
-        kept.silent.insert(agent.clone());
-        if kept.silent.len() > 1 {
-            kept.rest = Some(next(kept.rest.as_ref()));
-        }
-        // Agents that ended are never asked again.
-        self.agents
-            .retain(|_, rest| rest.until + 5 * REST_MAX > Instant::now());
-        self.agents.insert(agent.clone(), rest);
+    }
+
+    /// As if no place was heard from for long.
+    #[cfg(test)]
+    pub(super) fn forget(&mut self) {
+        self.heard.clear();
+    }
+
+    fn asked_again(&mut self, process: &str, place: &str) {
+        self.agents.remove(process);
+        self.places.remove(place);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A rest until the read `question` is answered, or refused at once, on a connection beside the
+/// router's.
+fn rest(
+    control: &Backend,
+    inbox: Option<Arc<Inbox>>,
+    slow: Duration,
+    (name, args): (&str, Value),
+) -> Rest {
+    let over = Arc::new(AtomicBool::new(false));
+    let (control, told, name) = (control.clone(), over.clone(), name.to_owned());
+    let started = vendetta_instance::Builder::new()
+        .name("messaging-rest".into())
+        .spawn(move || {
+            while !told.load(Ordering::Acquire) {
+                std::thread::sleep(pause());
+                let asked = Instant::now();
+                let answered = control.answers(&name, args.clone(), CALL);
+                // Refused at once, by a link that went down say, its reads hold up nothing either.
+                if answered != Some(false) || asked.elapsed() < slow {
+                    break;
+                }
+            }
+            told.store(true, Ordering::Release);
+            if let Some(inbox) = inbox {
+                inbox.notify();
+            }
+        });
+    if started.is_err() {
+        over.store(true, Ordering::Release);
+    }
+    Rest(over)
+}
 
-    fn asked(silent: &mut Silent, agent: &str) -> bool {
-        silent.asking = Some((agent.into(), "worker mac".into()));
-        !silent.rests()
+impl Router {
+    /// Makes a call, for `timeout` at most, and learns from it whether whom it is about still
+    /// answers. The tick's own reads of one that rests are refused unasked.
+    pub(super) fn heard(&mut self, name: &str, args: Value, timeout: Duration) -> Result<Value> {
+        // It only sets where replies are read from.
+        let reads = is_observation(name) || name == "prepare_agent_messages";
+        let Some((process, place)) = self.whom(&args) else {
+            return self.control.call_within(name, args, timeout);
+        };
+        if reads && self.silent.rests(&process, &place) {
+            return Err(vendetta_protocol_rt::Uncertain(
+                "Its worker left a read unanswered, and is asked again once it answers".into(),
+            )
+            .into());
+        }
+        if reads && !STATE_READS.contains(&name) && !self.silent.heard_lately(&place) {
+            let (small, args) = there(&process);
+            if let Err(error) = self.heard(small, args, timeout)
+                && unanswered(&error)
+            {
+                return Err(error);
+            }
+        }
+        let small = STATE_READS.contains(&name).then(|| args.clone());
+        let since = Instant::now();
+        let answer = self.control.call_within(name, args, timeout);
+        if answers(&answer) {
+            self.silent.alive(&process);
+        } else if let Some(args) = small
+            && answer.as_ref().is_err_and(unanswered)
+            && since.elapsed() >= self.silent.slow
+        {
+            self.silenced(process, place, (name, args));
+        }
+        answer
     }
 
-    #[test]
-    fn a_silent_agent_rests_ever_longer_and_its_place_once_two_are() {
-        let mut silent = Silent {
-            slow: Duration::ZERO,
-            ..Silent::default()
+    /// `process` left a small read unanswered: it rests until that is answered, and all of its
+    /// place until that says that it is there.
+    fn silenced(&mut self, process: String, place: String, read: (&str, Value)) {
+        let rest = |question| {
+            let inbox = self.observed.inbox().cloned();
+            rest(&self.control, inbox, self.silent.slow, question)
         };
-        let length = |silent: &Silent| {
-            let rest = &silent.agents["one"];
-            (rest.until - Instant::now()).as_secs() + 1
-        };
-        for expected in [30, 60, 120, 120] {
-            silent.asking = Some(("one".into(), "worker mac".into()));
-            silent.read(Instant::now(), false);
-            assert_eq!(length(&silent), expected);
-        }
-        assert!(!asked(&mut silent, "one"));
-        assert!(asked(&mut silent, "two"), "one agent speaks for its place");
-        silent.read(Instant::now(), false);
-        assert!(!asked(&mut silent, "three"));
+        let there = there(&process);
+        let alone = (read.0 != there.0).then(|| rest(read));
+        let whole = rest(there);
+        self.silent.places.insert(place, whole);
+        self.silent.agents.extend(alone.map(|rest| (process, rest)));
+    }
 
-        // One answer, as of what the owner sent, and the others are asked again.
-        silent.read(Instant::now(), true);
-        assert!(asked(&mut silent, "four"));
-        assert!(!asked(&mut silent, "one"), "it answered nothing itself");
-        // A read refused at once was answered.
-        silent.slow = Duration::from_secs(5);
-        silent.read(Instant::now(), true);
-        silent.read(Instant::now(), false);
-        assert!(asked(&mut silent, "one"));
+    /// Whom a call with `args` is about, unless it is on this worker.
+    fn whom(&self, args: &Value) -> Whom {
+        let named = |field: &str| args[field].as_str();
+        let (id, conversation) = (named("id"), named("conversation_key").or(named("agent")));
+        let is = |its: &str, of: &str| Some(its) == id || Some(of) == conversation;
+        let asking = self.silent.asking.as_ref();
+        let process = named("process_key")
+            .or_else(|| {
+                let asking = asking.filter(|agent| is(&agent.id, &agent.conversation))?;
+                Some(asking.process.as_str())
+            })
+            .or_else(|| {
+                let mut known = self.handles.values();
+                let agent = known.find(|agent| is(&agent.id, &agent.conversation_key))?;
+                Some(agent.process_key.as_str())
+            })?;
+        Some((process.to_owned(), place(process)?))
+    }
+
+    /// Does `work`, the tick's reads of `agent`, leaving it alone while it rests.
+    pub(super) fn reading<T>(&mut self, agent: &Agent, work: impl FnOnce(&mut Self) -> T) -> T {
+        let asking = place(&agent.process_key).map(|_| Asking {
+            id: agent.id.clone(),
+            conversation: agent.conversation_key.clone(),
+            process: agent.process_key.clone(),
+        });
+        let outer = std::mem::replace(&mut self.silent.asking, asking);
+        let done = work(self);
+        self.silent.asking = outer;
+        done
+    }
+
+    /// The owner acts in the chat `destination`: whom it is with is asked again at once.
+    pub(super) fn asked_by_owner(&mut self, destination: &super::Destination) {
+        for topic in &self.state.topics {
+            if topic.destination.as_ref() == Some(destination)
+                && let Some(place) = place(&topic.process_key)
+            {
+                self.silent.asked_again(&topic.process_key, &place);
+            }
+        }
     }
 }

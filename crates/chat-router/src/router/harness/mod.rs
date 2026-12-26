@@ -129,6 +129,8 @@ pub struct Harness {
     pub refuse_reads: Option<String>,
     /// Agents, by handle, whose reads the worker never answers.
     pub silent: std::collections::HashSet<String>,
+    /// As `silent`, but whether they are there it still answers.
+    pub silent_reads: std::collections::HashSet<String>,
     /// How long each page asked of a worker may still take; it hands over none.
     pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The worker's fired alerts, newest first.
