@@ -14,12 +14,14 @@ machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-spe
   which nightly runs.
 - Web: `bun run check:gate` (tsc against a debug build of the kit) and `bun run test:related FILES`
   (an app-rendering `*.test.tsx` only when it changed itself).
+- The kit for iOS: `ios/scripts/kit.sh check`, in the `web` job.
 - `tests/agents_docs.py` and the light scripts at `tier = "gate"`. `run.py --check` refuses a gate
   entry that needs an itest or release build, a fixed port, the desktop, a container or VM, isim,
   or the e2e.
 
 Never in the gate: the `itest` build, tests that start a worker, web e2e, website or iOS builds, Podman,
-VMs. They are `tier = "nightly"`, or `"deploy"` for the smoke.
+VMs. They are `tier = "nightly"`, or `"deploy"` for the smoke; `python3 tests/run.py --tier nightly FILE...`
+lists those a change needs.
 
 ## On GitHub
 

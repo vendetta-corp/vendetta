@@ -158,6 +158,27 @@ impl Router {
         held.into_iter().chain(spoken).chain(sending).collect()
     }
 
+    /// Applies a chat's new destination to every message that waits in memory:
+    /// Cancel, its receipt and its sending all find it by that.
+    pub(super) fn move_waiting(&mut self, moved: impl Fn(&mut Destination)) {
+        self.receipts.move_chats(&moved);
+        let held = self
+            .held_prompts
+            .values_mut()
+            .flat_map(|held| &mut held.updates);
+        let spoken = self
+            .spoken
+            .iter_mut()
+            .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
+        let sending = self
+            .sending
+            .iter_mut()
+            .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
+        for update in held.chain(spoken).chain(sending) {
+            moved(&mut update.destination);
+        }
+    }
+
     /// Drops all that waits in the conversation `key`, unsent, for a stop or
     /// deletion of its agent: also a voice note being transcribed. What the
     /// chat says of it, when anything waited. A send under way is not taken
@@ -309,7 +330,7 @@ impl Router {
         if let Some(held) = self.held_prompts.get_mut(key) {
             held.after_exit = true;
         }
-        if !self.show_waiting(update)? {
+        if !self.show_held(update)? {
             self.notice(
                 &update.destination,
                 "Held: it goes to the agent once it has exited and its conversation is restored.",
@@ -392,6 +413,10 @@ impl Router {
             }
             return Ok(false);
         };
+        // What this relay says of its process may be of another worker's.
+        if listed.is_none() && self.elsewhere(index) {
+            return Ok(false);
+        }
         // The same process, listed from another worker's side now.
         if let Some(agent) = listed.filter(|_| alone)
             && self.same_process(&agent.process_key, &self.held_prompts[key].process_key)
@@ -488,7 +513,7 @@ impl Router {
         self.save()?;
         for update in dropped {
             if let Some(message) = update.message_id.as_deref() {
-                let _ = self.effect()?.input_delivery(
+                self.end_held(
                     &update.destination,
                     message,
                     Some(crate::app_wire::Receipt::Cancelled),

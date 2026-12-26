@@ -14,22 +14,30 @@
 //                      transcript, numbered by the worker below them, which the coordinator never sent
 //   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable`: a `workers` event says so
 //   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
-//                      and vm's chats are read-only there
+//                      and vm's chats take input through it while vm is linked
 //   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
+//   /fleet?silent=NAME worker NAME does not answer for its schedules' past runs: a `history` lacks them
 //   /fleet?empty       a `workers` event lists none
 //   /fleet?left        worker desk left its coordinator: no fleet, every socket closed, so the next snapshot
 //                      names no `self_worker` and no workers
 //   /fleet             how many sockets each endpoint has open
+//   /runs              a coordinator whose workers make runs too: `RUN`, one going, with chat t2 on it; every project
+//                      offers a new one, but peak-coach, whose reason `reason` gives (mock/projects.ts)
 // A worker names every chat's worker, its own and another's, as a worker with a coordinator does.
+import { readFileSync } from "node:fs";
 import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", icons: {} as Record<string, string> };
+const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", silent: "", icons: {} as Record<string, string>, runs: [] as { id: string; name: string }[] };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
+/** A kind of run a plugin of the worker's makes, by its own mark. */
+export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", svg: readFileSync(new URL("../../plugins/provision-github/src/github.svg", import.meta.url), "utf8"), png: readFileSync(new URL("fixtures/github-mark.png", import.meta.url), "base64") };
+/** The run going from the start. */
+export const RUN = { id: "a1b2c3d4e5f60718", name: "github-login" };
 /** Each worker's OS. */
 const OS: Record<string, string> = { [WORKER.id]: "linux", [VM.id]: "macos" };
 
@@ -57,7 +65,35 @@ export function resetFleet() {
   fleet.vm = "linked";
   fleet.paired = false;
   fleet.iconRefuse = "";
+  fleet.silent = "";
   fleet.icons = {};
+  fleet.runs = [];
+}
+
+/** Whether workers make runs here. */
+export const makesRuns = (): boolean => fleet.runs.length > 0;
+
+/** The name of a new run of `project`: the first of `github-PROJECT`, `github-PROJECT-2` and on that none has. */
+export function freeRun(project: string): string {
+  const base = `${RUN_KIND.kind}-${project.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? base : `${base}-${n}`;
+    if (!fleet.runs.some((run) => run.name === name)) return name;
+  }
+}
+
+/** Whether the run `name` is a worker already. */
+export const runGoing = (name: string): boolean => fleet.runs.some((run) => run.name === name);
+
+/** The run `name` as a worker, made when there is none: every app hears of it. */
+export function runNamed(name: string): { id: string; name: string } {
+  const going = fleet.runs.find((run) => run.name === name);
+  if (going) return going;
+  const run = name === RUN.name ? RUN : { id: `run-${name}`, name };
+  fleet.on = true;
+  fleet.runs.push(run);
+  emitWorkers();
+  return run;
 }
 
 type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { id?: string; topic?: string | null; ts?: number }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
@@ -82,12 +118,13 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
   };
 }
 
-/** The coordinator's workers; `own`: as a worker's app names them, without endpoints. */
+/** The coordinator's workers; `own`: as a worker's app names them, without endpoints, and none linked while the coordinator is down. */
 const workers = (own = false) =>
   ([
     { ...WORKER, url: fleet.url, state: "linked" },
     { ...VM, state: fleet.vm },
-  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
+    ...fleet.runs.map((run) => ({ ...run, state: "linked", run: RUN_KIND })),
+  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id] ?? "linux", ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}), ...(own && fleet.down ? { state: "unreachable" } : {}) }));
 
 /** Whether the endpoint socket `ws` is on is worker desk's own app. */
 const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;
@@ -151,6 +188,7 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
   if (has("early")) fleet.early = true;
   if (has("paired")) fleet.paired = true;
   if (has("icon-refuse")) fleet.iconRefuse = url.searchParams.get("icon-refuse") ?? "";
+  if (has("silent")) fleet.silent = url.searchParams.get("silent") ?? "";
   if (has("empty")) emit({ type: "workers", workers: [] });
   if (has("left")) {
     fleet.on = false;
@@ -174,6 +212,9 @@ export function fleetWorker(name: string): string | undefined {
   if (!fleet.on) return undefined;
   return workers().find((w) => w.name === name)?.state;
 }
+
+/** The worker whose runs a schedule's `history` lacks, as `/fleet?silent` names it. */
+export const silentWorker = (): string => fleet.silent;
 
 /** The worker the coordinator's app is relayed through, as `own_worker`; none without a fleet. */
 export function relayWorker(): string | undefined {

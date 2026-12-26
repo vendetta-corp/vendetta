@@ -5,7 +5,8 @@
 //! own with no coordinator (`crate::tools::pipe::library`).
 
 use super::*;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
+use vendetta_base::source::Source;
 use vendetta_library::{
     File,
     entries::{Library, McpEntry, SkillEntry},
@@ -15,9 +16,9 @@ use vendetta_library::{
 };
 use vendetta_protocol::rpc::library::{
     Confirmed, Gets, McpAdd, McpImport, McpImported, McpList, McpListing, McpLoginBegin,
-    McpLoginFinish, McpLoginStarted, McpRemove, McpRow, ReviewedFile, ReviewedSkill, SkillImport,
-    SkillImported, SkillInstall, SkillList, SkillListing, SkillRemove, SkillReview, SkillReviewed,
-    SkillRow, SkillUpdate, SkillsInstalled, SkipSet, Skipped, SkippedImport,
+    McpLoginFinish, McpLoginStarted, McpRemove, McpRow, McpState, ReviewedFile, ReviewedSkill,
+    SkillImport, SkillImported, SkillInstall, SkillList, SkillListing, SkillRemove, SkillReview,
+    SkillReviewed, SkillRow, SkillUpdate, SkillsInstalled, SkipSet, Skipped, SkippedImport,
 };
 use vendetta_protocol::rpc::plugins::Done;
 
@@ -63,7 +64,7 @@ fn row(entry: &SkillEntry) -> SkillRow {
         description: entry.description.clone(),
         hash: entry.hash.clone(),
         bytes: entry.bytes,
-        source: entry.source.clone(),
+        source: entry.source().map(|source| source.text),
         git_ref: entry.git_ref.clone(),
         commit: entry.commit.clone(),
         live: entry
@@ -120,18 +121,34 @@ fn skip_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value
     })?)
 }
 
-fn fetched(source: &str, git_ref: Option<&str>, live: bool) -> Result<Fetched> {
+/// `source` read. One given without a login, as a listing shows it, has that
+/// of the installed skill it names ([`Source::signed_in`]).
+fn fetched(source: &str, git_ref: Option<&str>, live: bool, library: &Library) -> Result<Fetched> {
     if live {
         source::read_live(source)
     } else {
-        source::fetch(source, git_ref, &staging())
+        source::fetch(
+            &Source::parse(source, git_ref)?.signed_in(sources(library)),
+            &staging(),
+        )
     }
+}
+
+/// What every installed skill was given with.
+fn sources(library: &Library) -> impl Iterator<Item = (Source, i64)> {
+    let skills = library.skills.iter();
+    skills.filter_map(|skill| Some((skill.source()?, skill.installed_ms)))
 }
 
 /// A live folder to install: no folder it holds a skill in is one a harness scans
 /// (a parent such as `~/.claude` holds them below it).
-fn installable(source: &str, git_ref: Option<&str>, live: bool) -> Result<Fetched> {
-    let fetched = fetched(source, git_ref, live)?;
+fn installable(
+    source: &str,
+    git_ref: Option<&str>,
+    live: bool,
+    library: &Library,
+) -> Result<Fetched> {
+    let fetched = fetched(source, git_ref, live, library)?;
     if live {
         let (home, config) = vendetta_library::import::homes()?;
         for skill in &fetched.skills {
@@ -207,8 +224,8 @@ fn reviewed(skill: &Candidate, library: &Library) -> Result<ReviewedSkill> {
 /// A source's skills read whole: anyone may read before the owner decides.
 fn skill_review(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: SkillReview = serde_json::from_value(arguments)?;
-    let fetched = fetched(&args.source, args.git_ref.as_deref(), args.live)?;
     let library = library()?;
+    let fetched = fetched(&args.source, args.git_ref.as_deref(), args.live, &library)?;
     Ok(serde_json::to_value(SkillReviewed {
         source: fetched.text.clone(),
         git_ref: fetched.git_ref.clone(),
@@ -226,7 +243,7 @@ fn put(skill: &Candidate, fetched: &Fetched, mode: &str, live: bool) -> Result<S
         "name": skill.name,
         "mode": mode,
         "description": skill.description,
-        "source": (!live).then(|| fetched.text.clone()),
+        "source": (!live).then_some(&fetched.given),
         "ref": fetched.git_ref,
         "commit": fetched.commit,
         "live_path": live.then(|| skill.folder.display().to_string()),
@@ -239,7 +256,8 @@ fn put(skill: &Candidate, fetched: &Fetched, mode: &str, live: bool) -> Result<S
 fn skill_install(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner_decision(name)?;
     let args: SkillInstall = serde_json::from_value(arguments)?;
-    let fetched = installable(&args.source, args.git_ref.as_deref(), args.live)?;
+    let library = library()?;
+    let fetched = installable(&args.source, args.git_ref.as_deref(), args.live, &library)?;
     if !args.live {
         let commit = args
             .commit
@@ -249,7 +267,6 @@ fn skill_install(control: &mut Control, name: &str, arguments: Value) -> Result<
     }
     let picks = fetched.pick(&args.names)?;
     let confirmed = confirms(&args.confirm);
-    let library = library()?;
     // All or none: a refusal on the last skill leaves the first uninstalled.
     source::unique(picks.iter().map(|skill| skill.name.as_str()))?;
     for skill in &picks {
@@ -285,17 +302,16 @@ fn skill_update(control: &mut Control, name: &str, arguments: Value) -> Result<V
         args.name
     );
     let source = entry
-        .source
-        .as_deref()
+        .source()
         .with_context(|| format!("{} is read live: there is nothing to fetch", args.name))?;
-    let fetched = fetched(source, entry.git_ref.as_deref(), false)?;
+    let fetched = source::fetch(&source, &staging())?;
     fetched.at(&args.commit)?;
     let skill = fetched
         .pick(std::slice::from_ref(&args.name))
         .with_context(|| {
             format!(
-                "{source} no longer holds {}: remove it or install another",
-                args.name
+                "{} no longer holds {}: remove it or install another",
+                source.text, args.name
             )
         })?;
     let skill = skill[0];
@@ -334,9 +350,10 @@ fn skill_list(_control: &mut Control, _name: &str, arguments: Value) -> Result<V
 fn mcp_row(entry: &McpEntry) -> McpRow {
     McpRow {
         name: entry.name.clone(),
-        url: entry.url.clone(),
+        url: vendetta_library::mcp::shown_url(&entry.url),
         headers: entry.headers.clone(),
         oauth: entry.oauth,
+        state: McpState::default(),
         gets: Gets::default(),
     }
 }
@@ -359,9 +376,44 @@ fn mcp_remove(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     Ok(serde_json::to_value(Done {})?)
 }
 
+/// The library and each server's state, as the tools plugin's gateway knows
+/// it. When that plugin does not answer, the library it last kept on this
+/// host, no state, and why; a coordinator's library is not here to read.
+fn servers() -> Result<(Library, BTreeMap<String, McpState>, Option<String>)> {
+    let error = match call(json!({"op": "list"}), &[]) {
+        Ok((reply, _)) => {
+            let library = serde_json::from_value(reply["library"].clone())
+                .context("The library's listing")?;
+            // A state this worker does not know is that server's alone.
+            let states = reply["states"].as_object().map(|states| {
+                states
+                    .iter()
+                    .filter_map(|(name, state)| {
+                        Some((name.clone(), serde_json::from_value(state.clone()).ok()?))
+                    })
+                    .collect()
+            });
+            let older = states.is_none().then(|| {
+                "The tools plugin is an older version that does not say: update Vendetta where it runs"
+                    .to_owned()
+            });
+            return Ok((library, states.unwrap_or_default(), older));
+        }
+        Err(error) => error,
+    };
+    let kept = vendetta_protocol_rt::state_directory().join("tools/library.json");
+    if !vendetta_base::enrollment::enrolled()
+        && kept.is_file()
+        && let Ok(library) = Library::load(&kept)
+    {
+        return Ok((library, BTreeMap::new(), Some(format!("{error:#}"))));
+    }
+    Err(error.context("The MCP servers and their state are unknown"))
+}
+
 fn mcp_list(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: McpList = serde_json::from_value(arguments)?;
-    let library = library()?;
+    let (library, states, unavailable) = servers()?;
     let store = sharing();
     Ok(serde_json::to_value(McpListing {
         revision: library.revision,
@@ -371,9 +423,11 @@ fn mcp_list(_control: &mut Control, _name: &str, arguments: Value) -> Result<Val
             .iter()
             .map(|entry| McpRow {
                 gets: gets(&library.skip, &store, &format!("mcp:{}", entry.name)),
+                state: states.get(&entry.name).copied().unwrap_or_default(),
                 ..mcp_row(entry)
             })
             .collect(),
+        unavailable,
     })?)
 }
 
@@ -660,6 +714,8 @@ fn mcp_import(control: &mut Control, name: &str, arguments: Value) -> Result<Val
         .map(|(name, why)| SkippedImport { name, why })
         .collect();
     let mut installed = Vec::new();
+    // As the library holds them: a row's URL is only for showing.
+    let mut added_urls = Vec::new();
     for server in found {
         let request = McpAdd {
             name: server.name.clone(),
@@ -675,7 +731,10 @@ fn mcp_import(control: &mut Control, name: &str, arguments: Value) -> Result<Val
                 .context("The library's entry")
         });
         match added {
-            Ok(entry) => installed.push(mcp_row(&entry)),
+            Ok(entry) => {
+                installed.push(mcp_row(&entry));
+                added_urls.push((entry.name, entry.url));
+            }
             Err(error) => skipped.push(SkippedImport {
                 name: server.name,
                 why: format!("{error:#}"),
@@ -687,14 +746,14 @@ fn mcp_import(control: &mut Control, name: &str, arguments: Value) -> Result<Val
     } else {
         // Only after the library listed them.
         let held = library()?;
-        let names: Vec<&String> = installed
+        let names: Vec<&String> = added_urls
             .iter()
-            .filter(|row| {
+            .filter(|(name, url)| {
                 held.mcp
                     .iter()
-                    .any(|entry| entry.name == row.name && entry.url == row.url)
+                    .any(|entry| entry.name == *name && entry.url == *url)
             })
-            .map(|row| &row.name)
+            .map(|(name, _)| name)
             .collect();
         harness_remove(control, json!({"op": "remove", "servers": names}))
     };
@@ -742,6 +801,90 @@ mod live {
                 &path(),
                 &serde_json::to_vec(&live).unwrap_or_default(),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `mcp_list` over a state folder of its own, holding a library of one server.
+    fn listed(state: &std::path::Path) -> Value {
+        let instance = vendetta_instance::Instance::new("mcp-list");
+        instance.set_var("XDG_STATE_HOME", state);
+        instance.run(|| {
+            let host = vendetta_agents::terminals::terminal::open(Some(state.join("no-tmux")));
+            mcp_list(&mut Control::new(host.unwrap()), "mcp_list", json!({})).unwrap()
+        })
+    }
+
+    fn kept() -> Value {
+        json!({"revision": 3, "mcp": [
+            {"name": "shop", "url": "https://mcp.example.com/mcp?api_key=hunter2"},
+            {"name": "wiki", "url": "https://wiki.example.com/mcp"},
+        ]})
+    }
+
+    #[test]
+    fn a_server_has_the_state_the_tools_plugin_says() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let tools = dir.path().join("vendetta/tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(tools.join("library.sock")).unwrap();
+        std::thread::spawn(move || {
+            let newer = json!({"shop": "refused", "wiki": "a_state_of_a_newer_plugin"});
+            for states in [newer, json!({}), Value::Null] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                wire::read_frame(&mut reader).unwrap();
+                wire::read_frame(&mut reader).unwrap();
+                let reply = json!({"library": kept(), "states": states});
+                wire::write_frame(&mut stream, &reply, &[]).unwrap();
+            }
+        });
+        for (state, older) in [("refused", false), ("unknown", false), ("unknown", true)] {
+            let listing = listed(dir.path());
+            assert_eq!(listing["servers"][0]["state"], state, "{listing}");
+            assert_eq!(listing["servers"][1]["state"], "unknown", "{listing}");
+            let why = listing["unavailable"].as_str();
+            assert_eq!(why.is_some_and(|why| why.contains("older")), older);
+            assert!(!listing.to_string().contains("hunter2"), "{listing}");
+        }
+    }
+
+    /// With no tools plugin the servers it kept are listed, none as fine.
+    #[test]
+    fn with_no_tools_plugin_every_state_is_unknown() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let tools = dir.path().join("vendetta/tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join("library.json"), kept().to_string()).unwrap();
+        let listing = listed(dir.path());
+        assert_eq!(listing["servers"][0]["name"], "shop");
+        assert_eq!(listing["servers"][0]["state"], "unknown");
+        let why = listing["unavailable"].as_str().unwrap();
+        assert!(why.starts_with("The tools plugin is not running"), "{why}");
+        assert!(!listing.to_string().contains("hunter2"), "{listing}");
+    }
+
+    #[test]
+    fn a_listed_source_has_no_user_info_and_is_reviewed_as_it_was_given() {
+        let given = "https://me:pw@h.dev/o/skills//notes";
+        let library: Library = serde_json::from_value(json!({"skills": [
+            {"name": "local", "hash": "a", "bytes": 1},
+            {"name": "notes", "hash": "b", "bytes": 1, "source": given},
+        ]}))
+        .unwrap();
+        let shown = row(&library.skills[1]).source.unwrap();
+        assert_eq!(shown, "https://h.dev/o/skills//notes");
+        // Fetched, the URL git is given has the login.
+        for (source, login) in [(shown.as_str(), true), ("https://h.dev/o/other", false)] {
+            let source = Source::parse(source, None).unwrap();
+            let source = source.signed_in(sources(&library));
+            assert_eq!(source.fetched().contains("me:pw@"), login);
         }
     }
 }

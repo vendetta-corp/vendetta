@@ -25,18 +25,23 @@
 # a check that runs rootless Podman (`dirs = "real"` in tests/map.toml). A check fails when its
 # workers leave sockets or locks in the real runtime folder's vendetta/.
 #
-# iOS checks (isim, swift, xcodebuild) run up to VENDETTA_IOS_SLOTS (3) at once across checkouts,
+# iOS checks (isim, swift, xcodebuild, capture/ios) run up to VENDETTA_IOS_SLOTS (3) at once across checkouts,
 # one at a time per checkout: each checkout builds into and runs from its own target/ios-linux,
 # and every isim process has its own device data and memory cap. Web e2e runs up to
 # VENDETTA_WEB_SLOTS (2) at once, each on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT,
 # E2E_WEB_PORT and E2E_WEBKIT_PORT unless they are set.
 #
 # This becomes the command, so it ends as that does. The slot is held a moment longer, until what a
-# check or a build left running is ended and named, but daemons other checkouts share and
-# containers: those are for who started them to remove.
+# check or a build left running is ended, but daemons other checkouts share and containers: those
+# are for who started them to remove. What was ended is named once the slot is free.
 # Any other command, such as a script that starts a server, may leave what it likes; nothing left
 # keeps the slot. In a check, `env -u VENDETTA_TEST_RUN` starts what is to stay.
 set -u
+# A stream the caller closed is /dev/null from here on, for the command too: the next file opened,
+# such as a slot's lock, would take its number and be replaced or written to as that stream.
+: 3>&2 || exec 2>/dev/null
+{ : 3<&0; } 2>/dev/null || exec 0</dev/null
+{ : 3>&1; } 2>/dev/null || exec 1>/dev/null
 # Every check runs in the user's vendetta_tests.slice at idle CPU priority (it gets only CPU
 # nothing else wants), the lowest IO weight, and never more than a quarter of the cores in all,
 # so a host full of tests never loads the owner's desktop or games, and a runaway test meets the
@@ -233,7 +238,7 @@ if [ "${1:-}" = "--integration" ]; then
   given "$@"
   check
   case "$*" in
-    *isim*|*swift*|*xcodebuild*) lock=ios ;;
+    *isim*|*swift*|*xcodebuild*|*capture/ios/*) lock=ios ;;
     # A Python check (a .py file however it is run, or pytest) is an integration test with
     # folders of its own, whatever its name: tests/proton_pass_e2e.py is no web check. Not by
     # the interpreter's name: run.py's stamp on macOS runs python3 before every command.

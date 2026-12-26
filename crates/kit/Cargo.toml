@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-kit"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Client logic shared by the Vendetta web and iOS apps"
 license = "AGPL-3.0-only"
@@ -28,6 +28,7 @@ vendetta-app-wire = { path = "../app-wire" }
 vendetta-list-order = { path = "../list-order" }
 vendetta-plugin-ui = { path = "../plugin-ui" }
 flate2.workspace = true
+pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1.13"

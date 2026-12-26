@@ -59,11 +59,7 @@ pub fn launch_session_view(project: &str) -> KitSessionView {
     let project: launch::LaunchProject = serde_json::from_str(project).unwrap_or_default();
     KitSessionView {
         short_path: launch::short_path(&project.cwd),
-        places: project
-            .places
-            .iter()
-            .map(|place| launch::place_view(place, &project.name, project.chats))
-            .collect(),
+        places: project.views(),
         offers_places: project.offers_places(),
         picks_place: project.picks_place(),
     }
@@ -305,6 +301,8 @@ pub struct KitRequestWords {
     pub offline: String,
     pub timed_out: String,
     pub dropped: String,
+    pub again_once: String,
+    pub again_twice: String,
     pub fetch_timeout_ms: i64,
 }
 
@@ -314,6 +312,8 @@ pub fn request_words() -> KitRequestWords {
         offline: requests::OFFLINE.into(),
         timed_out: requests::TIMED_OUT.into(),
         dropped: requests::DROPPED.into(),
+        again_once: requests::AGAIN_ONCE.into(),
+        again_twice: requests::AGAIN_TWICE.into(),
         fetch_timeout_ms: requests::FETCH_TIMEOUT_MS,
     }
 }

@@ -200,7 +200,7 @@ mod tests {
         let prompt = "Look\n\nVendetta page marks: the owner marked 3 places on pages. Act on each numbered note.\n\n\
             Mark 1 on \"change ab r2 · a.rs\", old 41 to new 42\n\
             - Page: diff change-ab-r2 \"h:2:0:0:0\" lines 1-3\n\
-            - Lines:\n  - x\n\
+            - Lines:\n  > - x\n\
             - Note: \"Use \\\"config\\\"\"\n\n\
             Mark 2 on \"other\"\n- Page: notes p1 \"n\"\n- Note: \"skip\"\n\n\
             Mark 3 on \"change ab r2 · a.rs\"\n- Page: diff change-ab \"f:2:0\"\n- Note: \"Split\"";

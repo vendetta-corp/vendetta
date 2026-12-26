@@ -1,6 +1,7 @@
 //! Router integration through the native app transport.
 
 use super::*;
+use crate::app_devices::now_ms;
 
 fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
@@ -439,6 +440,125 @@ fn each_open_approvals_card_comes_back_after_the_app_restarts_and_is_answered_th
     let shown = cards(&hub);
     assert_eq!(shown[1]["approval"]["decision"], "allowed");
     assert!(shown[0]["approval"].get("decision").is_none());
+}
+
+/// On a worker's own app, a question and an approval of another worker's agent
+/// are answered in its chat, naming that agent.
+#[test]
+fn another_workers_question_and_approval_are_answered_on_a_workers_own_app() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (desk, vm) = ("00112233aabbccdd", "8899aabbccddeeff");
+    {
+        let mut harness = harness.lock();
+        let agent = &mut harness.agents[0];
+        agent["id"] = json!("live-a");
+        for (field, inner) in [
+            (
+                "process_key",
+                vendetta_protocol::process_key("boot", "claude", 7, "11"),
+            ),
+            (
+                "conversation_key",
+                vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a"),
+            ),
+        ] {
+            agent[field] = json!(vendetta_protocol::worker_key(vm, &inner).unwrap());
+        }
+        agent["worker"] = json!({"id": vm, "name": "vm"});
+    }
+    hub.lock().set_worker_id(Some(desk.into()));
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    assert!(hub.lock().elsewhere(&topic));
+    pending_question(&harness);
+    router.tick().unwrap();
+    for label in ["1", "Submit", "Send", "Done"] {
+        if app_press(&hub, &topic, label) {
+            router.tick().unwrap();
+        }
+    }
+    let called = |method: &str| -> Vec<Value> {
+        let harness = harness.lock();
+        let calls = harness.calls.iter().filter(|(name, _)| name == method);
+        calls.map(|(_, params)| params.clone()).collect()
+    };
+    let answered = called("answer_agent_question");
+    assert_eq!(answered.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(answered[0]["id"], "live-a");
+    {
+        let mut harness = harness.lock();
+        harness.questions.clear();
+        harness.agents[0]["question_pending"] = json!(false);
+        harness.agents[0]["state"] = json!("approval");
+        harness.approvals = vec![json!({"id": "a".repeat(32), "tool": "Bash",
+            "input": {"command": "make"}, "full": {"command": "make"}, "whole": true, "reason": null})];
+    }
+    router.tick().unwrap();
+    assert!(
+        app_press(&hub, &topic, "Allow once"),
+        "{:?}",
+        app_messages(&hub)
+    );
+    router.tick().unwrap();
+    let allowed = called("answer_agent_approval");
+    assert_eq!(allowed.len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(allowed[0]["id"], "live-a");
+    assert_eq!(allowed[0]["approval_id"], "a".repeat(32));
+}
+
+/// A chat of a run's agent takes a message, and once the run ended and its
+/// worker left the fleet, one sent again reaches no agent and says why.
+#[test]
+fn a_message_to_a_run_that_ended_goes_nowhere_and_says_so() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let run = "8899aabbccddeeff";
+    let worker = |state: &str| json!({"id": run, "name": "github-fix", "state": state});
+    {
+        let mut h = harness.lock();
+        for (field, inner) in [
+            (
+                "process_key",
+                vendetta_protocol::process_key("boot", "claude", 7, "11"),
+            ),
+            (
+                "conversation_key",
+                vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a"),
+            ),
+        ] {
+            h.agents[0][field] = json!(vendetta_protocol::worker_key(run, &inner).unwrap());
+        }
+        h.agents[0]["worker"] = json!({"id": run, "name": "github-fix"});
+        h.workers = Some(json!({"workers": [worker("linked")]}));
+    }
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let sent = || {
+        let harness = harness.lock();
+        let calls = harness.calls.iter();
+        calls.filter(|(name, _)| name == "send_message").count()
+    };
+    app_text(&hub, &topic, "to the run");
+    router.tick().unwrap();
+    assert_eq!(sent(), 1);
+    // What the chat says of one sent while the run is `state`, or gone.
+    let mut again = |workers: Value| {
+        harness.lock().agents.clear();
+        harness.lock().workers = Some(json!({ "workers": workers }));
+        router.tick().unwrap();
+        app_text(&hub, &topic, "again");
+        router.tick().unwrap();
+        let said = app_messages(&hub).pop().unwrap();
+        assert_eq!(said["outcome"], "rejected", "{said}");
+        said["reason"].as_str().unwrap().to_owned()
+    };
+    let away = again(json!([worker("unreachable")]));
+    assert!(
+        away.contains("github-fix, which can't be reached"),
+        "{away}"
+    );
+    let ended = again(json!([]));
+    assert!(ended.contains("conversation is gone"), "{ended}");
+    assert_eq!(sent(), 1);
 }
 
 /// Each open dialog has its card: a subagent's says who asks, and is answered as the agent's own.
@@ -1009,8 +1129,8 @@ fn app_chats_show_the_prompt_of_a_turn_too_short_to_be_seen_running() {
     app_text(&hub, &topic, "hello from the app");
     router.tick().unwrap();
     harness.lock().transcript_history = vec![
-        json!({"owner":true,"text":"hello from the app","ts_ms":1_700_000_000_000_i64,"key":7}),
-        json!({"owner":true,"text":"Typed in the terminal","ts_ms":1_700_000_002_000_i64,"key":8}),
+        json!({"owner":true,"text":"hello from the app","ts_ms":now_ms(),"key":7}),
+        json!({"owner":true,"text":"Typed in the terminal","ts_ms":now_ms() + 2_000,"key":8}),
     ];
     harness.lock().batches.insert(
         Some("baseline".into()),
@@ -1165,6 +1285,89 @@ fn a_team_update_the_worker_no_longer_lists_keeps_the_origin_its_history_names()
     );
     assert_eq!(notice["format"], "markdown");
     assert!(by_text("Typed").get("origin").is_none());
+}
+
+/// The owner's messages in the chat, as their texts.
+fn app_owner_texts(hub: &crate::app::Hub) -> Vec<String> {
+    app_messages(hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .map(|message| message["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn app_chats_keep_messages_a_turn_joined_as_they_were_sent() {
+    // Claude's Mod submits the prompts it held as one, a blank line between
+    // them. The worker may no longer list them, or be another one.
+    let two: &[&str] = &["Forgejo should have them", "Or proton pass"];
+    let three: &[&str] = &["First\n\nwith a second paragraph", "Second", "Third"];
+    for (sent, listed) in [(two, true), (three, true), (two, false), (three, false)] {
+        let (_directory, harness, hub, mut router) = app_fixture("running");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        for text in sent {
+            app_text(&hub, &topic, text);
+            router.tick().unwrap();
+        }
+        let prompts: Vec<String> = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_message")
+            .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(prompts.len(), sent.len(), "{prompts:?}");
+        {
+            let mut h = harness.lock();
+            h.prompts = prompts
+                .iter()
+                .filter(|_| listed)
+                .enumerate()
+                .map(|(index, text)| {
+                    json!({"prompt":format!("p{index}"),"conversation_key":"conversation-a",
+                        "delivery":"read",
+                        "text_hash":vendetta_protocol::reference::prompt_hash(text)})
+                })
+                .collect();
+            h.transcript_history = vec![json!({"owner":true,"text":prompts.join("\n\n"),
+                "ts_ms":now_ms(),"key":7})];
+        }
+        commentary(&harness, "turn-1", "On it");
+        router.tick().unwrap();
+        assert_eq!(prompt_reads(&harness), 1);
+        assert_eq!(app_owner_texts(&hub), sent);
+    }
+}
+
+#[test]
+fn app_history_shows_each_prompt_a_turn_joined_with_its_sender() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let hash = vendetta_protocol::reference::prompt_hash;
+    let update = "Vendetta team update\n\n- \"web\" finished.";
+    let sent = [update, "Ship it", "Then tag it"];
+    {
+        let mut h = harness.lock();
+        h.transcript_history = vec![json!({"owner":true,"text":sent.join("\n\n"),
+            "ts_ms":1_700_000_000_000_i64,"key":499,
+            "origin":{"kind":"worker","name":"Team update"}})];
+        h.prompts = sent
+            .iter()
+            .map(|text| {
+                let kind = if *text == update { "worker" } else { "owner" };
+                json!({"prompt":text,"conversation_key":"conversation-a","delivery":"read",
+                    "origin":{"kind":kind},"text_hash":hash(text)})
+            })
+            .collect();
+    }
+    router.tick().unwrap();
+    // A fresh chat has none of them: each shows, in the order sent.
+    assert_eq!(app_owner_texts(&hub), sent);
+    let origins: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .map(|message| message["origin"]["kind"].clone())
+        .collect();
+    assert_eq!(origins, [json!("worker"), Value::Null, Value::Null]);
 }
 
 /// What the core sends for the app's progress content, which always selects
@@ -2211,6 +2414,32 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     assert!(receiver.try_recv().is_err());
 }
 
+/// Another worker's timer counts on while that worker is away, and stops once it
+/// left the fleet: nothing is there to ring it.
+#[test]
+fn an_app_timer_of_a_worker_that_left_the_fleet_stops() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let mut read = |alerts: Vec<Value>, workers: Value| {
+        harness.lock().alerts = alerts;
+        harness.lock().workers = Some(json!({ "workers": workers }));
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+        let messages = app_messages(&hub);
+        let timer = messages.iter().find(|shown| shown.get("timer").is_some());
+        timer.unwrap()["timer"]["state"].clone()
+    };
+    let mut timer = listed_alert(4, "Rest", "bell", Some("conversation-a"), 90_000, "pending");
+    timer["worker"] = json!("00112233aabbccdd");
+    let known = json!([{"id": "00112233aabbccdd", "name": "svc-a", "state": "unreachable"}]);
+    assert_eq!(read(vec![timer], known.clone()), "running");
+    assert_eq!(read(vec![], known.clone()), "running");
+    assert_eq!(read(vec![], known), "running");
+    assert_eq!(read(vec![], json!([])), "cancelled");
+}
+
 #[test]
 fn app_root_chat_alerts_and_timers_name_their_source() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
@@ -2618,7 +2847,7 @@ fn app_history_over_its_budget_shows_on_a_later_tick() {
     };
     assert_eq!(shown(&hub), 0, "the first tick copies only its budget");
     router.tick().unwrap();
-    assert_eq!(harness.lock().history_reads, 2);
+    assert_eq!(harness.lock().history_reads, 1, "shown from the one read");
     assert_eq!(shown(&hub), 6);
     assert!(app_messages(&hub).iter().all(|message| {
         message["blobs"]
@@ -3020,7 +3249,7 @@ Video 1 intro.mp4
         owner: true,
         anchor: None,
         text: sent[0].clone(),
-        ts_ms: 1_700_000_000_000,
+        ts_ms: now_ms(),
         key: 7,
         response: false,
         thinking: false,
@@ -4255,6 +4484,224 @@ fn app_secret_cards_settle_when_the_request_ends_elsewhere() {
     assert_eq!(secret_cards(&hub).len(), 2);
 }
 
+/// A worker that misses a read, or takes a decision and says nothing, reports no
+/// change once it answers again: it is asked again after a while, not before.
+#[test]
+fn a_worker_that_missed_a_read_is_asked_again_with_nothing_reported() {
+    const WORKER: &str = "00112233aabbccdd";
+    let instance = vendetta_instance::Instance::new("secrets retry");
+    let _entered = instance.enter();
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let retry = |ms: &str| instance.set_var("VENDETTA_TEST_SECRETS_RETRY_MS", ms);
+    let reads = || harness.lock().secret_reads.len();
+    retry("600000");
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let first = reads();
+    let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().secrets_unanswered.clear();
+    router.tick().unwrap();
+    assert_eq!(reads(), first, "asked again before its time");
+    assert!(secret_cards(&hub).is_empty());
+
+    // A change is read at once, whatever waits; it still does not answer.
+    harness.lock().secret_requests.clear();
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    retry("0");
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(reads(), first + 1);
+    // Its time is up: read again with nothing reported, and its card shows.
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().secrets_unanswered.clear();
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 1);
+    let whole = reads();
+    router.tick().unwrap();
+    assert_eq!(reads(), whole, "every worker answered");
+
+    // It may have decided, and answers no read just after.
+    harness.lock().refuse_secret_decide =
+        Some("worker_uncertain: the link ended; it may have been decided".into());
+    assert!(app_press(&hub, &topic, "Once"));
+    router.tick().unwrap();
+    assert!(secret_cards(&hub)[0].get("buttons").is_none());
+    let open = std::mem::take(&mut harness.lock().secret_requests);
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 1);
+    // Open there still, its request has a card again.
+    harness.lock().secret_requests = open;
+    harness.lock().secrets_unanswered.clear();
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 2);
+    assert!(cards[1].get("buttons").is_some(), "{}", cards[1]);
+}
+
+/// A worker that is not linked was asked nothing: no read follows until its link's
+/// event.
+#[test]
+fn a_worker_that_is_not_linked_is_read_again_only_when_something_is_reported() {
+    const WORKER: &str = "00112233aabbccdd";
+    let instance = vendetta_instance::Instance::new("secrets unlinked");
+    let _entered = instance.enter();
+    instance.set_var("VENDETTA_TEST_SECRETS_RETRY_MS", "0");
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    harness.lock().secrets_unlinked = true;
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(harness.lock().secret_reads.len(), 1);
+
+    let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().secrets_unanswered.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(harness.lock().secret_reads.len(), 2);
+    assert_eq!(secret_cards(&hub).len(), 1);
+}
+
+/// What cannot be sealed to the agent's worker stays here: its card waits, and
+/// the owner is told why.
+#[test]
+fn an_answer_that_cannot_be_sealed_leaves_its_card_and_says_why() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let id = vendetta_protocol::worker_prompt("00112233aabbccdd", "r-0011223344556677");
+    harness.lock().secret_requests = vec![secret_request(&id, false)];
+    harness.lock().refuse_secret_decide =
+        Some("secrets_unsealed: its worker has no key to seal what you type to".into());
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert!(app_press(&hub, &topic, "Once"));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+    assert!(cards[0]["secret"]["decision"].is_null(), "{}", cards[0]);
+    let told: Vec<Value> = std::mem::take(&mut hub.lock().direct)
+        .into_iter()
+        .map(|direct| direct.payload)
+        .collect();
+    let why = "Nothing was sent: its worker has no key to seal what you type to.";
+    assert!(told.iter().any(|toast| toast["text"] == why), "{told:?}");
+}
+
+#[test]
+fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
+    const WORKER: &str = "00112233aabbccdd";
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let id = vendetta_protocol::worker_prompt(WORKER, "r8");
+    let mut request = secret_request(&id, false);
+    request["requester"]["worker"] = json!("studio");
+    let reread = |router: &mut Router| {
+        inbox.push(secrets_changed());
+        router.tick().unwrap();
+        secret_cards(&hub)
+    };
+    harness.lock().secret_requests = vec![request.clone(), secret_request("r9", false)];
+    let cards = reread(&mut router);
+    assert_eq!(cards.len(), 2);
+    let text = cards[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Agent “Release” (omp, project, on studio) asks for a secret"),
+        "{text}"
+    );
+    assert_eq!(cards[0]["secret"]["requester"]["worker"], "studio");
+
+    // Its worker does not answer: its card waits, and this worker's own, gone, is settled.
+    harness.lock().secret_requests.clear();
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    let cards = reread(&mut router);
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+    assert_eq!(cards[1]["secret"]["decision"], json!({"state": "closed"}));
+    // A press decides nothing, and leaves the card as it is. It asks for that one
+    // request, so a card of this worker's own waits for no other's.
+    harness.lock().secret_reads.clear();
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread(&mut router);
+    assert!(
+        harness
+            .lock()
+            .secret_reads
+            .contains(&json!({"request": id}))
+    );
+    assert!(harness.lock().secret_decisions.is_empty());
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+
+    // It answers, and goes before the decision leaves.
+    harness.lock().secret_requests = vec![request];
+    harness.lock().secrets_unanswered.clear();
+    harness.lock().refuse_secret_decide =
+        Some("worker_unreachable: studio is not linked to the coordinator now".into());
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread(&mut router);
+    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
+
+    // The link ends with the decision on its way: whether it was made is unknown.
+    // Open there still, the request gets a new card, and a late tap on the first
+    // one decides nothing.
+    harness.lock().refuse_secret_decide =
+        Some("worker_uncertain: worker_unreachable: the link ended; it may have run".into());
+    let first = reread(&mut router).remove(0);
+    assert!(app_press(&hub, &topic, "Once"));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards[0]["secret"]["decision"], json!({"state": "closed"}));
+    assert_eq!(cards.len(), 3);
+    harness.lock().refuse_secret_decide = None;
+    let once = first["buttons"][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|button| button["text"] == "Once")
+        .unwrap();
+    let (message, data) = (
+        first["id"].as_str().unwrap(),
+        once["data"].as_str().unwrap(),
+    );
+    let late = hub.press(7, Some(topic.clone()), message, data, None, None);
+    assert!(late.is_err());
+    reread(&mut router);
+    assert!(harness.lock().secret_decisions.is_empty());
+
+    // Decided once, however often it is tapped.
+    assert!(app_press(&hub, &topic, "Once"));
+    assert!(app_press(&hub, &topic, "Once"));
+    let cards = reread(&mut router);
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": id, "allow": true, "scope": "once"})]
+    );
+    assert_eq!(
+        cards[2]["secret"]["decision"],
+        json!({"state": "allowed", "scope": "once"})
+    );
+    assert_eq!(cards.len(), 3);
+}
+
 #[test]
 fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
@@ -4267,18 +4714,20 @@ fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
         let mut h = harness.lock();
         // Each prompt with the sharer's worker's line naming who sent it.
         h.transcript_history = vec![
-            json!({"owner":true,"text":"Vendetta: from \"Ana\".\nhi","ts_ms":1_700_000_000_000_i64,"key":7}),
-            json!({"owner":false,"text":"Hello Ana","ts_ms":1_700_000_000_500_i64,"key":8}),
-            json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":1_700_000_001_000_i64,"key":9}),
+            json!({"owner":true,"text":"Vendetta: from \"Ana\".\nhi","ts_ms":now_ms(),"key":7}),
+            json!({"owner":false,"text":"Hello Ana","ts_ms":now_ms() + 500,"key":8}),
+            json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":now_ms() + 1_000,"key":9}),
         ];
-        // The worker lists his prompt as the newest with these words: her line
-        // still says hers is hers.
-        let hash = vendetta_protocol::reference::prompt_hash("hi");
+        // The worker lists hers as she reached it, another person: her line
+        // says it is hers here.
+        let hash = vendetta_protocol::reference::prompt_hash;
         h.prompts = vec![
             json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
-                "origin":{"kind":"person","name":"Georgi"},"text_hash":hash}),
+                "origin":{"kind":"person","name":"Georgi"},
+                "text_hash":hash("Vendetta: from \"Georgi\".\nhi")}),
             json!({"prompt":"p1","conversation_key":"conversation-a","changed_ms":1,
-                "origin":{"kind":"app"},"text_hash":hash}),
+                "origin":{"kind":"person","name":"Ana"},
+                "text_hash":hash("Vendetta: from \"Ana\".\nhi")}),
         ];
         h.batches.insert(
             Some("baseline".into()),
@@ -4305,5 +4754,174 @@ fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
     assert_eq!(
         theirs[0]["origin"],
         json!({"kind":"person","name":"Georgi"})
+    );
+}
+
+#[test]
+fn this_persons_message_in_a_chat_shared_with_them_shows_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let asked = "Vendetta: make the header smaller";
+    app_text(&hub, &topic, asked);
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        // As the sharer's worker writes a person's prompt.
+        h.transcript_history = vec![
+            json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n> {asked}"),
+                "ts_ms":now_ms(),"key":7}),
+            json!({"owner":false,"text":"Done","ts_ms":now_ms() + 500,"key":8}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Smaller")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let owner: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .collect();
+    assert_eq!(owner.len(), 1, "{owner:?}");
+    assert_eq!(owner[0]["text"], asked);
+}
+
+#[test]
+fn a_mention_in_a_shared_chat_shows_to_both_without_its_references() {
+    use vendetta_protocol::{prompt_lines::written, rpc::conversation as rpc};
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let block = format!(
+        "{}\n- @Photo 1: the photo attached to this message",
+        crate::app_wire::REFERENCES_START
+    );
+    let (hers, his) = ("Circle @Photo 1", "Crop @Photo 1");
+    let message = |words: &str| format!("{words}\n\n{block}");
+    app_text(&hub, &topic, &message(hers));
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        // Each as the sharer's worker writes a person's from their app.
+        let entry = |name: &str, words: &str, ts: i64, key: u64| {
+            let origin = rpc::Origin {
+                via: Some(rpc::Via {
+                    kind: rpc::ViaKind::App,
+                    name: None,
+                }),
+                ..rpc::Origin::of(rpc::OriginKind::Person, Some(name.into()))
+            };
+            json!({"owner":true,"ts_ms":ts,"key":key,
+                "text":format!("Vendetta: from \"{name}\".\n{}", written(&origin, &message(words)))})
+        };
+        h.transcript_history = vec![
+            entry("Ana", hers, now_ms(), 7),
+            json!({"owner":false,"text":"Done","ts_ms":now_ms() + 500,"key":8}),
+            entry("Georgi", his, now_ms() + 1_000, 9),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Cropped")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let mut shown: Vec<String> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .map(|message| {
+            let text = message["text"].as_str().unwrap();
+            let (words, links) = vendetta_kit::mentions::shown(text)
+                .unwrap_or_else(|| panic!("its references read back: {text}"));
+            assert_eq!(links.len(), 1, "{links:?}");
+            words
+        })
+        .collect();
+    shown.sort();
+    assert_eq!(shown, [hers, his]);
+}
+
+#[test]
+fn a_prompt_with_a_sender_line_takes_the_rest_of_its_sender_from_the_worker() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let hash = vendetta_protocol::reference::prompt_hash;
+    let daily = "Vendetta: from \"Ana\".\nWhat is new today?";
+    {
+        let mut h = harness.lock();
+        h.transcript_history =
+            vec![json!({"owner":true,"text":daily,"ts_ms":1_700_000_001_000_i64,"key":8})];
+        // The schedule, which its line does not name.
+        h.prompts = vec![
+            json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
+                "origin":{"kind":"schedule","name":"daily"},"text_hash":hash(daily)}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Done")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let origin = |text: &str| {
+        app_messages(&hub)
+            .into_iter()
+            .find(|message| message["from"] == "owner" && message["text"] == text)
+            .unwrap_or_else(|| panic!("{text}"))["origin"]
+            .clone()
+    };
+    assert_eq!(
+        origin("What is new today?"),
+        json!({"kind":"schedule","name":"daily"})
+    );
+}
+
+#[test]
+fn a_shared_chats_team_update_is_vendettas_and_the_owners_quoted_line_shows_once() {
+    use vendetta_protocol::prompt_lines::TEAM_UPDATE;
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let asked = TEAM_UPDATE;
+    app_text(&hub, &topic, asked);
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.transcript_history = vec![
+            json!({"owner":true,"text":format!("> {asked}"),"ts_ms":now_ms(),"key":7}),
+            json!({"owner":false,"text":"News of your team","ts_ms":now_ms() + 500,"key":8}),
+            json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n{TEAM_UPDATE}\n\n- x"),
+                "ts_ms":now_ms() + 1_000,"key":9,
+                "origin":{"kind":"worker","name":"Team update"}}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Noted")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let owner: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .collect();
+    assert_eq!(owner.len(), 2, "{owner:?}");
+    let (update, own): (Vec<&Value>, Vec<&Value>) = owner
+        .iter()
+        .partition(|message| message.get("origin").is_some());
+    assert_eq!(own[0]["text"], asked);
+    assert_eq!(
+        update[0]["origin"],
+        json!({"kind":"worker","name":"Team update"})
+    );
+    assert!(
+        update[0]["text"].as_str().unwrap().starts_with(TEAM_UPDATE),
+        "{owner:?}"
     );
 }

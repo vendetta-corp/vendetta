@@ -1,17 +1,19 @@
 //! Codex: session roots and headers, resume arguments, transcript records,
 //! progress, models, and slash commands.
 
-mod blocker;
 mod commands;
 mod composer;
+mod field;
 mod hooks;
 mod models;
+mod questions;
 mod server;
 mod shown;
 mod status;
 mod subagents;
 mod tools;
 mod usage;
+mod view;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -65,16 +67,12 @@ impl Plugin for Codex {
         Some(hooks::SETTINGS)
     }
 
-    fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
-        blocker::blocker(screen)
-    }
-
     fn holds(
         &self,
         screen: &vendetta_harness::native::Drawn,
         text: &str,
-    ) -> Option<vendetta_harness::native::Typed> {
-        composer::typed(screen, text)
+    ) -> Option<vendetta_harness::native::Holds> {
+        composer::holds(screen, text)
     }
 
     fn hook_status(&self, event: &str, value: &Value) -> Option<HookStatus> {
@@ -128,6 +126,7 @@ impl Plugin for Codex {
                 LaunchInstructions,
                 // Its SessionStart hook runs with its first prompt.
                 IdleUntilRecorded,
+                TerminalHolds,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["codex"]),
@@ -347,11 +346,34 @@ impl Plugin for Codex {
     fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
         value["payload"]["id"]
             .as_str()
+            .or_else(|| Some(questions::aside(value)?.0))
             .or_else(|| value["id"].as_str())
     }
 
     fn user_text(&self, value: &Value) -> Option<String> {
         prompt_text(prompt(value)?)
+    }
+
+    /// Codex then puts what it had not read back in its composer, or forgets it.
+    fn stops_turn(&self, value: &Value) -> bool {
+        value["type"] == "event_msg" && value["payload"]["type"] == "turn_aborted"
+    }
+
+    /// Esc has a turn end at once for all that waited behind it.
+    fn joins_queued(&self) -> bool {
+        true
+    }
+
+    fn history_text(&self, value: &Value) -> Option<String> {
+        questions::answered(&self.user_text(value)?)
+    }
+
+    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
+        if questions::aside(value).is_some() {
+            (&value["payload"]["item"]["content"], "Text")
+        } else {
+            (&value["payload"]["content"], "output_text")
+        }
     }
 
     /// The prompt's event, never the instructions it logs as user messages.
@@ -428,8 +450,10 @@ impl Plugin for Codex {
         }
     }
 
+    /// Also what it says beside its turn, which goes on.
     fn is_final_record(&self, value: &Value) -> bool {
-        value["payload"]["role"] == "assistant" && value["payload"]["phase"] == "final_answer"
+        (value["payload"]["role"] == "assistant" && value["payload"]["phase"] == "final_answer")
+            || questions::aside(value).is_some()
     }
 
     fn turn_event(&self, value: &Value, _offset: u64) -> TurnEvent {
@@ -596,27 +620,26 @@ fn prompt_text(said: &Value) -> Option<String> {
 }
 
 fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message> {
-    if value["type"] != "response_item" {
-        return None;
-    }
     let payload = &value["payload"];
-    if payload["type"] != "message"
-        || payload["role"] != "assistant"
-        || payload["phase"] != "final_answer"
+    let (id, text) = if let Some((id, text)) = questions::aside(value) {
+        (Some(id), text)
+    } else if value["type"] == "response_item"
+        && payload["type"] == "message"
+        && payload["role"] == "assistant"
+        && payload["phase"] == "final_answer"
     {
+        let blocks = payload["content"].as_array()?.iter();
+        let text = blocks
+            .filter(|block| block["type"] == "output_text")
+            .filter_map(|block| block["text"].as_str());
+        (payload["id"].as_str(), text.collect())
+    } else {
         return None;
-    }
-    let text = payload["content"]
-        .as_array()?
-        .iter()
-        .filter(|block| block["type"] == "output_text")
-        .filter_map(|block| block["text"].as_str())
-        .collect::<String>();
+    };
     if text.trim().is_empty() {
         return None;
     }
-    let id = payload["id"]
-        .as_str()
+    let id = id
         .or_else(|| value["id"].as_str())
         .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
         .map(str::to_owned)
@@ -629,6 +652,7 @@ fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         final_reference: None,
         schedule_run: None,
         error: false,
+        record: None,
     })
 }
 

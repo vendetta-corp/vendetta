@@ -421,14 +421,10 @@ fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
 fn a_library_change_is_the_owners_decision() {
     vendetta_layers_testing::serve();
     // Each call, and what it reaches past the owner's check: the library, which
-    // no plugin runs here, or for an install the source it fetches first.
+    // no plugin runs here.
     let library = "The tools plugin is not running";
     let calls = [
-        (
-            "skill_install",
-            json!({"source": "/x"}),
-            "Fetching file:///x",
-        ),
+        ("skill_install", json!({"source": "/x"}), library),
         ("skill_update", json!({"name": "x", "commit": "0"}), library),
         ("skill_remove", json!({"name": "x"}), library),
         (
@@ -458,6 +454,31 @@ fn a_library_change_is_the_owners_decision() {
         let relayed = format!("{:#}", relay.call(method, params.clone()).unwrap_err());
         assert!(relayed.starts_with(past), "{method}: {relayed}");
     }
+}
+
+/// A harness whose plugin is not installed waits for an install, not a declaration.
+#[test]
+fn an_undeclared_harness_is_one_whose_plugin_is_installed() {
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[harnesses.codex]\ncommand = ['/bin/sh']\n[harnesses.agy]\ncommand = ['/bin/sh']\n\
+         [harnesses.omp]\ncommand = ['/no/omp']\n[plugins.harness-agy]\ncommand = ['stand-in']\n",
+    )
+    .unwrap();
+    vendetta_base::config::set_running(Some(path));
+    let config = vendetta_base::config::load_current().unwrap();
+    vendetta_agents::agents::harnesses::configure(&config.harnesses);
+    let (_dir, mut control) = plugin_control(true);
+    let listed = control.call("harnesses", json!({})).unwrap();
+    // Codex's binary is not beside this test's; agy's table names its own.
+    assert_eq!(listed["undeclared"], json!(["agy"]), "{listed}");
+    let unfound = listed["unfound"].as_array().unwrap();
+    assert!(
+        unfound.contains(&json!({"id": "omp", "program": "/no/omp"})),
+        "{listed}"
+    );
 }
 
 /// What the harnesses hold, and taking it into the library, are the owner's
@@ -740,6 +761,12 @@ fn deletion_transitions_validate_before_touching_the_journal() {
 }
 
 #[test]
+#[ignore = "a child that lives until its stdin closes"]
+fn waits_for_stdin() {
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[test]
 fn final_reads_and_replacement_checks_validate_their_arguments() {
     vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
@@ -778,6 +805,59 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
     assert!(
         control
             .call("process_replaced", json!({"previous":"only"}))
+            .is_err()
+    );
+    // Never saved: no file named for it where the harness, or the live process
+    // that left it, keeps sessions.
+    let own = vendetta_protocol_rt::dirs::of_test_process("home").join(".fixture/sessions");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(dir.path().join("agent/sessions")).unwrap();
+    let mut agent = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "control::methods::tests::waits_for_stdin",
+            "--ignored",
+        ])
+        .env("FIXTURE_AGENT_DIR", dir.path().join("agent"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = agent.id();
+    // Just after spawn returns, its environment can still read as empty.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while vendetta_protocol_rt::process::environment(pid).is_none_or(|read| read.is_empty()) {
+        assert!(std::time::Instant::now() < deadline, "the child never ran");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let strict = vendetta_layers_testing::STRICT;
+    let id = "0f6c2a9e-5b1d-4c7e-9a43-2d8e6b1f7c05";
+    let conversation = vendetta_protocol::conversation_key("", strict, 0, "", id);
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let boot = vendetta_ui_common::process::boot_id();
+    let running = vendetta_protocol::process_key(boot, strict, pid, &start);
+    let replaced = vendetta_protocol::process_key(boot, strict, pid, "1");
+    for (key, process, unsaved) in [
+        (conversation.as_str(), running.as_str(), true),
+        (conversation.as_str(), replaced.as_str(), false),
+        (conversation.as_str(), "not a key", false),
+        ("not a key", running.as_str(), false),
+    ] {
+        let arguments = json!({"conversation_key": key, "process_key": process});
+        assert_eq!(
+            control.call("conversation_unsaved", arguments).unwrap(),
+            json!({"unsaved": unsaved}),
+            "{key} {process}"
+        );
+    }
+    drop(agent.stdin.take());
+    let _ = agent.wait();
+    assert!(
+        control
+            .call(
+                "conversation_unsaved",
+                json!({"conversation_key": conversation})
+            )
             .is_err()
     );
     // Proven gone: a process of another boot, or a sandbox's whose project
@@ -904,6 +984,7 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     let pane = |session: &str| Pane {
         pid,
@@ -928,13 +1009,16 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
     let identity = Control::identity(Some(&before), &before.agents[0]);
     let id = control.handle(identity.clone());
     shown(&mut control, "before");
-    assert_eq!(control.live_agent(&key(&identity)), Some((id, pid)));
+    assert_eq!(
+        control.live_agent(&key(&identity)).unwrap(),
+        Some((id, pid))
+    );
     // /clear: the same process, its pane, and its executable, another session.
     shown(&mut control, "after");
-    assert_eq!(control.live_agent(&key(&identity)), None);
+    assert_eq!(control.live_agent(&key(&identity)).unwrap(), None);
     let after = pane("after");
     let now = Control::identity(Some(&after), &after.agents[0]);
-    let found = control.live_agent(&key(&now)).unwrap();
+    let found = control.live_agent(&key(&now)).unwrap().unwrap();
     assert!(
         control.agents[&found.0] == now,
         "the fresh handle is the new session's"
@@ -1107,6 +1191,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
@@ -1171,7 +1256,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 170);
+    assert_eq!(seen.len(), 171);
 }
 
 #[test]
@@ -1297,6 +1382,28 @@ fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
         .call("deliver_first", json!({"agent": own, "wait_ms": 10}))
         .unwrap();
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+}
+
+#[test]
+fn a_first_message_goes_to_the_launched_agent_of_a_pane_with_several() {
+    let key = vendetta_protocol::process_key("boot", "claude", 2, "1");
+    let agent = |provider: &str, process: &str| {
+        json!({"provider": provider, "process_key": process,
+            "conversation_key": "", "server_key": "s", "pane": "%1"})
+    };
+    let found = |agents: &[Value]| {
+        super::handoff::launched(agents, &[&key], Some(("s", "%1")))
+            .map(|agent| agent["process_key"].clone())
+    };
+    let (omp, other) = (agent("omp", "omp"), agent("claude", "other"));
+    // By its key, wherever it is listed among the pane's agents.
+    let own = agent("claude", &key);
+    assert_eq!(found(&[omp.clone(), other.clone(), own]), Some(json!(key)));
+    // Listed as another process: the only agent of its harness there.
+    assert_eq!(found(&[omp.clone(), other.clone()]), Some(json!("other")));
+    // Never another harness's, nor a guess between two.
+    assert_eq!(found(std::slice::from_ref(&omp)), None);
+    assert_eq!(found(&[other.clone(), agent("claude", "third")]), None);
 }
 
 #[test]
@@ -2167,6 +2274,14 @@ struct Prompting {
     unread: std::ops::Range<usize>,
     prompt: String,
     did: Vec<String>,
+    /// What fails when it is typed.
+    fails: &'static str,
+}
+
+fn menu() -> vendetta_harness::native::Blocker {
+    vendetta_harness::native::Blocker::Unknown {
+        text: "Select Model".into(),
+    }
 }
 
 impl Asking {
@@ -2177,6 +2292,7 @@ impl Asking {
             unread: 0..0,
             prompt: prompt.into(),
             did: Vec::new(),
+            fails: "",
         })))
     }
 
@@ -2185,26 +2301,53 @@ impl Asking {
         self
     }
 
-    fn holds(&self, text: &str) -> Result<Option<vendetta_harness::native::Typed>> {
-        use vendetta_harness::native::Typed;
+    fn fails(self, typed: &'static str) -> Self {
+        self.0.lock().unwrap().fails = typed;
+        self
+    }
+
+    fn holds(&self, text: &str) -> Result<Option<vendetta_harness::native::Holds>> {
+        use vendetta_harness::native::Holds;
         let mut its = self.0.lock().unwrap();
         its.looks += 1;
         if its.unread.contains(&its.looks) {
             return Err(anyhow::anyhow!("cannot be read").context(InputBlockReason::ScreenUnread));
         }
         if its.looks >= its.opens {
-            return Ok(None);
+            return Ok(Some(Holds::View(menu())));
         }
         if its.prompt.is_empty() {
-            return Ok(Some(Typed::Absent));
+            return Ok(Some(Holds::Empty));
         }
-        Ok((its.prompt == text).then_some(Typed::InPrompt))
+        Ok(Some(if its.prompt == text {
+            Holds::Text
+        } else {
+            Holds::Draft {
+                command: false,
+                starts: if text.starts_with(&its.prompt) {
+                    its.prompt.len()
+                } else {
+                    0
+                },
+            }
+        }))
     }
 
     /// What typing `text` there answers, and all that was typed.
     fn takes(&self, text: &str, shows: impl Fn() -> bool) -> (String, Vec<String>) {
+        self.takes_asked(text, shows, false)
+    }
+
+    /// The same, its title saying whether it `asks` its owner.
+    fn takes_asked(
+        &self,
+        text: &str,
+        shows: impl Fn() -> bool,
+        asks: bool,
+    ) -> (String, Vec<String>) {
         let holds = |text: &str| self.holds(text);
-        let took = super::conversation::submit_seen(self, text, None, holds, shows, false);
+        let took =
+            super::conversation::submit_seen(self, text, None, holds, (shows, || asks), false);
         let said = match took {
             Ok(Ok(())) => "sent".to_owned(),
             Ok(Err(error)) => error.to_string(),
@@ -2221,12 +2364,14 @@ impl vendetta_agents::terminals::terminal::Input for Asking {
     fn key(&self, key: vendetta_agents::terminals::terminal::KeyPress) -> Result<()> {
         let mut its = self.0.lock().unwrap();
         its.did.push(key.key);
+        ensure!(its.did.last().unwrap() != its.fails, "lost");
         its.prompt.clear();
         Ok(())
     }
     fn paste(&self, text: &str) -> Result<()> {
         let mut its = self.0.lock().unwrap();
         its.did.push(text.into());
+        ensure!(text != its.fails, "lost");
         if its.looks < its.opens {
             its.prompt.push_str(text);
         }
@@ -2257,7 +2402,7 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let held = format!("{:?}", InputBlockReason::TerminalPrompt);
     assert_eq!(
         Asking::new(1, "").takes("/status", shows),
-        (held.clone(), nothing.clone())
+        (held, nothing.clone())
     );
     // Looked at before the paste, then until it stands there, then once more.
     for opens in 2..4 {
@@ -2265,8 +2410,25 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
         assert!(said.starts_with("Not sent"), "{opens}: {said}");
         assert_eq!(did, ["/status"], "{opens}");
     }
+    // An MCP server's form comes with no wait, so between the last look and the
+    // Enter too: never told as sent. A command opens its own.
+    for (text, asks, sent) in [
+        ("go on", false, false),
+        ("/home/me/app/log says why", false, false),
+        ("/compact", true, false),
+        ("/compact", false, true),
+    ] {
+        let (said, did) = Asking::new(4, "").takes_asked(text, shows, asks);
+        assert_eq!(said == "sent", sent, "{text}: {said}");
+        assert!(
+            sent || said.contains("Enter may have answered it"),
+            "{said}"
+        );
+        assert_eq!(did.last().unwrap(), "enter");
+    }
     let draft = Asking::new(9, "half a message").takes("/status", shows);
-    assert_eq!(draft, (held, nothing.clone()), "a draft is left alone");
+    let half = format!("{:?}", InputBlockReason::TerminalDraft);
+    assert_eq!(draft, (half, nothing.clone()), "a draft is left alone");
     let unknown = format!("{:?}", InputBlockReason::ConversationUnknown);
     assert_eq!(
         Asking::new(9, "").takes("/status", || false),
@@ -2278,10 +2440,48 @@ fn enter_never_goes_to_a_question_that_opened_as_a_command_was_typed() {
     let (said, did) = Asking::new(9, "").takes("/status", leaves);
     assert!(said.starts_with("Not sent"), "{said}");
     assert_eq!(did, ["/status"]);
+    // Shown again, its prompt holds the paste alone: taken back, nothing went,
+    // and the message can be sent again.
+    let asked = std::cell::Cell::new(0);
+    let returns = || asked.replace(asked.get() + 1) != 1;
+    let (said, did) = Asking::new(99, "").takes("/status", returns);
+    assert_eq!(said, format!("{:?}", InputBlockReason::TerminalUnknown));
+    assert!(
+        did[1..].iter().all(|key| key == "u" || key == "k"),
+        "{did:?}"
+    );
+    // The path of an image would be taken for the image.
+    for (text, first, rest) in [
+        ("/tmp/shot.png", "/tmp/shot.pn", "g"),
+        ("shot.png", "shot.pn", "g "),
+        ("'/tmp/a shot.png'", "'/tmp/a shot.png", "' "),
+        ("/tmp/a\\ shot.png", "/tmp/a\\ shot.pn", "g "),
+    ] {
+        let (said, did) = Asking::new(9, "").takes(text, shows);
+        assert_eq!(said, "sent", "{text}");
+        assert_eq!(did, [first, rest, "enter"], "{text}");
+    }
+    let (_, did) = Asking::new(9, "").takes("read a/b.png, please", shows);
+    assert_eq!(did[0], "read a/b.png, please ");
     // A space ends what a list under the prompt would complete.
     for text in ["see @src", "@src", "/review it", "over\\"] {
         let (said, did) = Asking::new(9, "").takes(text, shows);
         assert_eq!((said.as_str(), &did[0]), ("sent", &format!("{text} ")));
+    }
+}
+
+/// A paste or an Enter that fails may have reached the terminal: it says so, and
+/// the next send looks for what is left.
+#[test]
+fn typing_that_fails_never_passes_for_nothing_typed() {
+    let _entered = typing_quickly();
+    for (text, fails, says) in [
+        ("/status", "enter", "The terminal did not take"),
+        ("/status", "/status", "Not sent"),
+        ("/tmp/shot.png", "g", "Not sent"),
+    ] {
+        let (said, _) = Asking::new(99, "").fails(fails).takes(text, || true);
+        assert!(said.starts_with(says), "{text} {fails}: {said}");
     }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-library"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The owner's library of skills and MCP servers: entries, content hashes, the read-only store, and the secret scan"
 license = "AGPL-3.0-only"
@@ -20,3 +20,4 @@ vendetta-protocol-rt = { path = "../protocol-rt" }
 
 [dev-dependencies]
 tempfile.workspace = true
+vendetta-instance = { path = "../instance" }

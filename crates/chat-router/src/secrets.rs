@@ -27,8 +27,11 @@ use vendetta_protocol::secrets::{
 
 /// Vaults a save's card offers at most.
 const MAX_VAULTS: usize = 10;
-/// A failed read waits this long before the next.
-const RETRY: Duration = Duration::from_secs(30);
+/// A failed read, or one some worker was asked and did not answer, waits this long
+/// before the next, or `VENDETTA_TEST_SECRETS_RETRY_MS` in a test.
+fn retry() -> Duration {
+    crate::timer("SECRETS_RETRY", Duration::from_secs(30))
+}
 /// Characters a title, vault, or name shows at most.
 const MAX_NAME: usize = 100;
 /// Characters a reason or command shows at most.
@@ -46,6 +49,9 @@ pub(super) struct Secrets {
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
     retry_at: Option<Instant>,
+    /// A worker asked did not answer the last read: read again then, though nothing
+    /// is reported. A change meanwhile is read at once, as is a worker linked again.
+    again_at: Option<Instant>,
 }
 
 impl Secrets {
@@ -74,7 +80,7 @@ pub(super) struct SecretMenu {
 }
 
 enum Read {
-    Requests(Vec<SecretRequest>),
+    Requests(contract::RequestsAnswer),
     /// This platform's approvals are off at the worker.
     Off,
     Failed,
@@ -83,12 +89,17 @@ enum Read {
 use vendetta_protocol::now_ms;
 
 impl Router {
-    fn read_secret_requests(&mut self) -> Read {
+    /// The open requests, or `only` that one, which its worker alone is asked for
+    /// when it is this one's.
+    fn read_secret_requests(&mut self, only: Option<&str>) -> Read {
         if self.active().is_err() {
             return Read::Failed;
         }
-        match self.control.call(contract::SECRET_REQUESTS, json!({})) {
-            Ok(value) => serde_json::from_value(value["requests"].clone())
+        let args = contract::RequestsArgs {
+            request: only.map(str::to_owned),
+        };
+        match self.control.call(contract::SECRET_REQUESTS, json!(args)) {
+            Ok(value) => serde_json::from_value(value)
                 .map(Read::Requests)
                 .unwrap_or(Read::Failed),
             Err(error)
@@ -104,7 +115,8 @@ impl Router {
 
     /// Reads the open requests after the worker reports a change, or a card
     /// passes its expiry: shows a card for each new one, and settles each card
-    /// whose request ended. A failed read is retried after a while.
+    /// whose request ended. A failed read is retried after a while, and so is one
+    /// that some worker was asked and did not answer.
     pub(super) fn deliver_secrets(&mut self) {
         if !self.secrets.enabled {
             return;
@@ -116,26 +128,36 @@ impl Router {
             .secret_cards
             .iter()
             .any(|card| card.expires_ms > read_ms && card.expires_ms <= now);
-        if self.secrets.read && !self.secrets.due && !expiring
+        let again = self.secrets.again_at.is_some_and(|at| Instant::now() >= at);
+        if self.secrets.read && !self.secrets.due && !expiring && !again
             || self.secrets.retry_at.is_some_and(|at| Instant::now() < at)
         {
             return;
         }
         self.secrets.due = false;
-        let requests = match self.read_secret_requests() {
-            Read::Requests(requests) => requests,
-            Read::Off => Vec::new(),
+        let answer = match self.read_secret_requests(None) {
+            Read::Requests(answer) => answer,
+            Read::Off => contract::RequestsAnswer::default(),
             Read::Failed => {
                 self.secrets.due = true;
-                self.secrets.retry_at = Some(Instant::now() + RETRY);
+                self.secrets.retry_at = Some(Instant::now() + retry());
                 return;
             }
         };
         self.secrets.retry_at = None;
         self.secrets.read = true;
         self.secrets.read_ms = now;
+        // One that is not linked is reported once it is.
+        let missed = answer.unanswered.iter().any(|silent| silent.asked);
+        self.secrets.again_at = missed.then(|| Instant::now() + retry());
+        let requests = &answer.requests;
         let mut grants = None;
+        // Another worker's request, while that worker does not answer: open still,
+        // as far as is known, until its time is up.
         for card in self.state.secret_cards.clone() {
+            if answer.silent(&card.request).is_some() && card.expires_ms > now {
+                continue;
+            }
             if requests.iter().any(|request| request.id == card.request) {
                 // A card the transport lost, as the app's after a restart, comes again.
                 if self
@@ -152,12 +174,16 @@ impl Router {
             let decision = self.ended(&card, now, &mut grants);
             self.settle_secret(&card, decision);
         }
-        self.secrets.open = requests
-            .iter()
-            .map(|request| (request.id.clone(), request.clone()))
-            .collect();
+        self.secrets
+            .open
+            .retain(|id, _| answer.silent(id).is_some());
+        self.secrets.open.extend(
+            requests
+                .iter()
+                .map(|request| (request.id.clone(), request.clone())),
+        );
         let _ = self.save();
-        for request in &requests {
+        for request in requests {
             if self
                 .state
                 .secret_cards
@@ -169,7 +195,7 @@ impl Router {
             if self.show_secret(request).is_err() {
                 // Tried again at the next change; an uncertain send stays pending.
                 self.secrets.due = true;
-                self.secrets.retry_at = Some(Instant::now() + RETRY);
+                self.secrets.retry_at = Some(Instant::now() + retry());
                 break;
             }
         }
@@ -374,8 +400,16 @@ impl Router {
             self.callback_refusal(update, GONE);
             return Ok(());
         };
-        let request = match self.read_secret_requests() {
-            Read::Requests(requests) => requests.into_iter().find(|r| r.id == card.request),
+        let request = match self.read_secret_requests(Some(&card.request)) {
+            Read::Requests(answer) => {
+                let silent = answer.silent(&card.request).is_some();
+                let open = answer.requests.into_iter().find(|r| r.id == card.request);
+                if open.is_none() && card.expires_ms > now_ms() && silent {
+                    self.callback_refusal(update, AWAY);
+                    return Ok(());
+                }
+                open
+            }
             Read::Off => None,
             Read::Failed => {
                 self.callback_refusal(
@@ -459,6 +493,15 @@ impl Router {
         let answer = self
             .control
             .call(contract::SECRET_DECIDE, serde_json::to_value(&args)?);
+        // Another worker may have taken a minute over it.
+        self.beat();
+        // Refused before it left: the request is as open as it was.
+        if let Some(why) = answer.as_ref().err().and_then(unsent) {
+            self.state.secret_cards.push(card);
+            self.save()?;
+            self.callback_refusal(update, &why);
+            return Ok(());
+        }
         let expired = answer.as_ref().err().is_some_and(|error| {
             error
                 .chain()
@@ -485,13 +528,34 @@ impl Router {
             Err(_) if expired => {
                 self.callback_refusal(update, "This request expired. Nothing was decided.")
             }
-            Err(_) => self.callback_refusal(
-                update,
-                "The decision's outcome is unknown; check `vendetta secret requests` in a terminal.",
-            ),
+            Err(_) => {
+                // Open still, it gets a card of its own, once its worker says so.
+                self.secrets.due = true;
+                self.callback_refusal(
+                    update,
+                    "The decision's outcome is unknown; check `vendetta secret requests` in a terminal.",
+                )
+            }
         }
         Ok(())
     }
+}
+
+const AWAY: &str =
+    "The agent's worker cannot be reached now. Nothing was decided; try again once it is back.";
+
+/// What to say of a decision that failed before anything was sent, when it did.
+fn unsent(error: &anyhow::Error) -> Option<String> {
+    error.chain().map(ToString::to_string).find_map(|cause| {
+        if cause.starts_with("worker_unreachable: ") {
+            return Some(AWAY.to_owned());
+        }
+        (ErrorCode::of(&cause) == Some(ErrorCode::Unsealed)).then(|| {
+            let (_, why) = cause.split_once(": ").unwrap_or_default();
+            // Telegram's answer to a press is 200 characters at most.
+            format!("Nothing was sent: {}.", shown(why, 170))
+        })
+    })
 }
 
 fn decision(state: wire::SecretState) -> wire::SecretDecision {
@@ -580,7 +644,7 @@ pub(crate) fn shown(text: &str, max: usize) -> String {
 
 /// The agent, as the card's first line names it: its title quoted as its
 /// own words, so a title such as "You" can't read as the owner, then its
-/// provider, project, sandbox, and person.
+/// provider, project, sandbox, worker when another than this one, and person.
 fn who(agent: &contract::AgentRef, text: &mut StyledText) {
     match agent.title.as_deref().map(|title| shown(title, MAX_NAME)) {
         Some(title) if !title.is_empty() => {
@@ -606,6 +670,7 @@ fn who(agent: &contract::AgentRef, text: &mut StyledText) {
     detail(text, "", &agent.provider);
     detail(text, "", &agent.project);
     detail(text, "sandbox ", &agent.sandbox);
+    detail(text, "on ", &agent.worker);
     detail(text, "for ", &agent.person);
     if !first {
         text.push(")");
@@ -775,6 +840,7 @@ fn wire_card(
             provider: name(&agent.provider),
             project: name(&agent.project),
             sandbox: name(&agent.sandbox),
+            worker: name(&agent.worker),
             person: name(&agent.person),
         },
         items: request

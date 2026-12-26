@@ -18,7 +18,6 @@
 
 ## Validation
 
-`cargo nextest run -p vendetta-scopes`. `tests/agent_scopes.py` runs at Deploy, not in the
-gate. `VENDETTA_TEST_SCOPES=1` turns the plugin on in every owned test worker: after a change
+`cargo nextest run -p vendetta-scopes`; `tests/agent_scopes.py`. `VENDETTA_TEST_SCOPES=1` turns the plugin on in every owned test worker: after a change
 here run `tests/tmux_teams.py`, `tests/chats.py`, `tests/claude_master_start.py`,
-`tests/coordinator_master.py`, and `tests/kitty_host.py` with it on and off.
+`tests/coordinator_master.py`, and `tests/kitty_terminal.py` with it on and off.

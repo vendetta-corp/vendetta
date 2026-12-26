@@ -1,7 +1,7 @@
 //! `vendetta sandbox project` subcommands (`add`, `remove`, `set`, `list`)
 //! and VM/container size configuration.
 
-use super::{Sandboxes, lifecycle::status_entries};
+use super::{Of, Sandboxes, lifecycle::status_entries};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ pub enum ProjectCommand {
         /// An empty repository in ~/projects/NAME.
         #[arg(long)]
         new: bool,
-        /// Clone URL into ~/projects/NAME.
+        /// Clone URL into ~/projects/NAME; "-" reads the URL from stdin.
         #[arg(long, value_name = "URL")]
         clone: Option<String>,
         /// With --existing, make a folder that is not a git repository one first:
@@ -45,9 +45,8 @@ pub enum ProjectCommand {
         /// A VM's OS disk, thin, as 40G ([vms] disk by default).
         #[arg(long)]
         disk: Option<String>,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Remove a sandbox project: its container, volumes, and clone, and its
     /// folder when Vendetta made it (new or cloned). The plan says first what
@@ -67,9 +66,8 @@ pub enum ProjectCommand {
         /// Confirm without a terminal, as typing NAME would.
         #[arg(long, value_name = "NAME")]
         confirm: Option<String>,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Change a sandbox project: the tags agents select its sandbox by, and
     /// its size, applied when its sandbox is next recreated.
@@ -91,9 +89,8 @@ pub enum ProjectCommand {
     },
     /// The sandbox projects, as JSON.
     List {
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
 }
 
@@ -136,6 +133,25 @@ pub(super) fn set_size(
     Ok(())
 }
 
+/// `--clone`'s URL: `given`, or for `-` the line `input` holds.
+pub(in crate::people::sandboxes) fn clone_url(
+    given: &str,
+    input: impl std::io::BufRead,
+) -> Result<String> {
+    use std::io::BufRead;
+    if given != "-" {
+        return Ok(given.to_owned());
+    }
+    let mut line = String::new();
+    input
+        .take(4096)
+        .read_line(&mut line)
+        .context("Reading the URL from stdin")?;
+    let url = line.trim();
+    ensure!(!url.is_empty(), "--clone - reads the URL from stdin");
+    Ok(url.to_owned())
+}
+
 pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
     use super::super::container::{self, Source};
     match command {
@@ -159,7 +175,7 @@ pub(super) fn project(config: Option<PathBuf>, command: ProjectCommand) -> Resul
                     Source::New(name.clone().context("--new needs the project's name")?)
                 }
                 (_, _, Some(url)) => Source::Clone {
-                    url,
+                    url: clone_url(&url, std::io::stdin().lock())?,
                     name: name.clone(),
                 },
                 _ => bail!("Say where the project comes from: --existing, --new, or --clone"),

@@ -13,6 +13,7 @@ pub mod cli;
 pub mod client;
 pub mod exec;
 mod github_app;
+mod handing;
 pub mod methods;
 mod origin;
 pub mod plugin_api;
@@ -23,13 +24,16 @@ mod sight;
 pub mod store;
 pub mod sweep;
 
+pub use requests::OPEN_TOTAL;
+
 mod decide;
 mod policy_ops;
 mod reveal;
 mod save;
 mod save_target;
 use anyhow::{Result, bail, ensure};
-use requests::{Decision, Held, Open, Requests, Resolved};
+use requests::{Added, Decision, Held, Open, Requests, Resolved};
+use sha2::{Digest, Sha256};
 use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
@@ -184,6 +188,7 @@ pub(crate) fn creates_vault(scheme: &str, agent: bool, forwarded: bool, admin: b
 }
 
 pub use asks::Command;
+pub use handing::Handing;
 pub(crate) use sight::Sight;
 pub use sight::{Asker, Context, Given, target_of};
 
@@ -282,7 +287,8 @@ pub trait OwnerAgents: Send + Sync {
 
 pub(crate) use vendetta_protocol::now_ms;
 
-/// A new id: `prefix` and 16 random hex digits.
+/// A new id: `prefix` and 16 random hex digits, a request's as
+/// `vendetta_protocol::secrets::valid_request_id` knows it.
 pub(crate) fn new_id(prefix: &str) -> String {
     let mut bytes = [0u8; 8];
     let read = std::fs::File::open("/dev/urandom")
@@ -307,6 +313,17 @@ pub fn coded(code: ErrorCode, words: &str) -> anyhow::Error {
         words
     };
     anyhow::anyhow!("{}: {words}", code.as_str())
+}
+
+/// A whole command, of which a card shows at most [`MAX_COMMAND`] characters, hashed
+/// word by word; `None` for none.
+pub(crate) fn command_hash(command: &[String]) -> Option<[u8; 32]> {
+    let mut digest = Sha256::new();
+    for word in command {
+        digest.update(word.len().to_le_bytes());
+        digest.update(word);
+    }
+    (!command.is_empty()).then(|| digest.finalize().into())
 }
 
 /// At most `max` characters, control characters as spaces.
@@ -512,6 +529,7 @@ impl Secrets {
             actor,
             items: Vec::new(),
             granted: None,
+            also: Vec::new(),
             scope: None,
             program: None,
             origin: None,
@@ -553,15 +571,14 @@ impl Secrets {
                             project: None,
                             sandbox: None,
                             person: None,
+                            worker: None,
                         }),
                         Subject::Project { .. } => Actor::Owner,
                     };
                     let mut entry = Self::entry(AuditAction::Expire, actor, "ok");
                     entry.items = grant_items(&grant.items);
                     entry.scope = Some(grant.scope);
-                    entry.granted = Some(GrantedBy::Grant {
-                        grant: grant.id.clone(),
-                    });
+                    entry.granted = Some(GrantedBy::grant(&grant.id));
                     let _ = store.audit(entry);
                 }
                 let pruned = store.prune(now_ms, |_| false);
@@ -584,6 +601,29 @@ impl Secrets {
     }
 
     // ---- Methods ----
+
+    /// Puts `open` before the owner and `entry` in the audit: true with it; else false
+    /// with the open request its call waits on, neither audited nor alerted again.
+    pub(crate) fn add_request(&self, open: Open, entry: AuditEntry) -> Result<(Open, bool)> {
+        let added = self.with_store(|store| {
+            let added = self.requests.add(open);
+            if matches!(added, Added::New(_)) {
+                self.audit(store, entry);
+            }
+            Ok(added)
+        })?;
+        match added {
+            Added::New(open) => {
+                self.changed(&[Changed::Requests, Changed::Audit]);
+                Ok((*open, true))
+            }
+            Added::Again(same) => Ok((*same, false)),
+            Added::Full => Err(error(
+                ErrorCode::Failed,
+                "too many requests wait for the owner already; wait for the owner's answer to them before asking for more",
+            )),
+        }
+    }
 
     pub(crate) fn open_request(
         &self,
@@ -646,16 +686,12 @@ impl Secrets {
             command,
             scopes,
         };
-        self.with_store(|store| {
-            let mut entry = Self::entry(AuditAction::Request, request.requester.clone(), "pending");
-            entry.items = audit_items(&items);
-            if let Some(save) = &request.save {
-                entry.items.push(save_item(save));
-            }
-            entry.reason = reason;
-            self.audit(store, entry);
-            Ok(())
-        })?;
+        let mut entry = Self::entry(AuditAction::Request, request.requester.clone(), "pending");
+        entry.items = audit_items(&items);
+        if let Some(save) = &request.save {
+            entry.items.push(save_item(save));
+        }
+        entry.reason = reason;
         let open = Open {
             request,
             items,
@@ -664,12 +700,18 @@ impl Secrets {
             held,
             vault: None,
             answer: None,
+            handing: false,
+            command: command_hash(&ask.command),
             waiting: 0,
+            counted: false,
+            unheard: false,
             used: false,
-            from: None,
+            from: Vec::new(),
         };
-        self.requests.add(open.clone());
-        self.changed(&[Changed::Requests, Changed::Audit]);
+        let (open, new) = self.add_request(open, entry)?;
+        if !new {
+            return Ok(open);
+        }
         let what = match &open.request.save {
             Some(save) => format!("asks to save {} to {}", save.title, save.vault.name),
             None => {
@@ -716,7 +758,15 @@ impl Secrets {
     /// still exist and cover the items (a once grant used, or one revoked,
     /// no longer reads), else it is expired.
     pub(crate) fn await_decision(&self, open: Open, until: Instant, stop: &AtomicBool) -> Asked {
-        let decision = self.requests.wait(&open.request.id, until, stop);
+        let decision = self
+            .requests
+            .wait(&open.request.id, open.counted, until, stop);
+        // Decided as its caller went: nobody was told.
+        if decision.is_none()
+            && let Some((open, allowed)) = self.requests.take_unheard(&open.request.id)
+        {
+            self.notice(&open, allowed);
+        }
         let (state, granted) = match decision {
             None => (RequestState::Pending, None),
             Some(Decision::Allowed(granted)) => (RequestState::Granted, Some(granted)),
@@ -794,6 +844,12 @@ pub(crate) fn audit_items(items: &[Resolved]) -> Vec<AuditItem> {
         .collect()
 }
 
+#[cfg(test)]
+mod grant_tests;
+#[cfg(test)]
+mod handing_tests;
+#[cfg(test)]
+mod open_tests;
 #[cfg(test)]
 mod plugin_tests;
 #[cfg(test)]

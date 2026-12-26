@@ -13,6 +13,8 @@ use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS, RequestResult};
 use vendetta_kit::chat_row::Busy;
 use vendetta_kit::connect::{Endpoints, Worker};
 use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
+use vendetta_kit::start::{KitStartPlace, start_place, start_view};
+use vendetta_ui_common::icons::IconSet;
 
 mod outgoing;
 pub(crate) use outgoing::Arrived;
@@ -89,6 +91,8 @@ pub(crate) struct Info {
     pub error: Option<String>,
     /// When the last read went.
     pub asked_ms: i64,
+    /// Its topic's `choice_ms` as the last read went.
+    pub choice_ms: Option<i64>,
 }
 
 struct Request {
@@ -97,6 +101,8 @@ struct Request {
     /// unanswered (docs/app-protocol.md, Requests): its frame, and whether
     /// it went again.
     again: Option<(Value, bool)>,
+    /// The worker that served directly when it went; none for the paired server.
+    server: Option<String>,
 }
 
 /// A `tool_detail` request in flight: a read, so one refused as busy goes
@@ -114,6 +120,8 @@ struct ToolAsk {
 struct Unanswered {
     frame: Value,
     again: bool,
+    /// The worker that served directly then; none for the paired server.
+    server: Option<String>,
 }
 
 pub(crate) struct Model {
@@ -153,6 +161,8 @@ pub(crate) struct Model {
     pub toast: Option<(String, bool)>,
     /// An agent whose chat to open once the app lists it: a new one.
     pub wanted: Option<(super::KeyNames, std::time::Instant)>,
+    /// Chats deleted while connected, for the chooser's rows to drop.
+    pub deleted: Vec<super::ChatName>,
     /// This worker's id in its coordinator's fleet, which wraps its
     /// conversations' keys there.
     pub own_worker: Option<String>,
@@ -216,6 +226,7 @@ impl Model {
             outbox: Vec::new(),
             toast: None,
             wanted: None,
+            deleted: Vec::new(),
             own_worker: None,
             resume,
             unanswered: HashMap::new(),
@@ -277,11 +288,38 @@ impl Model {
         self.endpoints.as_ref().and_then(Endpoints::direct)
     }
 
-    /// The icon of a chat's worker, as the kit picks it from the worker's OS
-    /// and the owner's choice; none off a coordinator.
-    pub(crate) fn worker_icon(&self, topic: &Topic) -> Option<String> {
-        let worker = topic.worker.as_ref()?;
-        let known = self.workers.iter().find(|known| known.id == worker.id);
+    /// Where a chat's agent runs, or its start will (`start_place`).
+    pub(crate) fn place(&self, topic: &Topic) -> KitStartPlace {
+        let to = topic.start.as_ref().map(|s| start_place(s, &self.workers));
+        if let Some(to) = to.filter(|to| to.host.is_some()) {
+            return to;
+        }
+        let worker = topic.worker.as_ref();
+        let known = worker.and_then(|w| self.workers.iter().find(|known| known.id == w.id));
+        KitStartPlace {
+            host: known
+                .map(|known| &known.name)
+                .or_else(|| worker.map(|worker| &worker.name))
+                .cloned(),
+            sandbox: None,
+            run: known.and_then(|known| known.run.clone()),
+        }
+    }
+
+    /// What stands for the computer `place` names: a run's mark, else its
+    /// worker's icon; none where fonts lack it.
+    pub(crate) fn mark(&self, place: &KitStartPlace, icons: &IconSet) -> Option<String> {
+        if let Some(run) = &place.run {
+            return icons.glyph(&run.glyph).map(str::to_owned);
+        }
+        icons.worker(&self.worker_icon(place)?).map(str::to_owned)
+    }
+
+    /// The icon of the worker `place` names, as the kit picks it from the
+    /// worker's OS and the owner's choice; none off a coordinator.
+    pub(crate) fn worker_icon(&self, place: &KitStartPlace) -> Option<String> {
+        let host = place.host.as_ref()?;
+        let known = self.workers.iter().find(|known| known.name == *host);
         Some(vendetta_kit::names::worker_icon(
             known.map_or("", |known| known.os.as_str()),
             known.and_then(|known| known.icon.clone()),
@@ -338,13 +376,7 @@ impl Model {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in dropped {
-                self.settle(
-                    &id,
-                    Err((
-                        "The connection dropped before Vendetta replied.".into(),
-                        true,
-                    )),
-                );
+                self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
             }
             for (_, ToolAsk { topic, key, .. }) in self.tool_detail_requests.drain() {
                 if let Some(ui) = self.chats.get_mut(&topic)
@@ -366,7 +398,7 @@ impl Model {
         }
         if link == Link::Online && self.link != Link::Online {
             self.link = link;
-            self.send_unanswered();
+            changed.open |= self.send_unanswered();
             self.resume_uploads();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
@@ -385,8 +417,23 @@ impl Model {
     }
 
     /// Sends, stops, and interrupts the last connection wrote and heard
-    /// nothing of go again once, under the same IDs.
-    fn send_unanswered(&mut self) {
+    /// nothing of go again once, under the same IDs. Another server never had
+    /// them, and would run what the last one ran already: there they are not
+    /// confirmed. Whether one was a message.
+    fn send_unanswered(&mut self) -> bool {
+        let server = self.server();
+        self.unanswered.retain(|_, held| held.server == server);
+        let keep = self.held();
+        let failed = !self.chat.fail_unconfirmed_except(&keep).is_empty();
+        let elsewhere: Vec<String> = self
+            .requests
+            .iter()
+            .filter(|(_, request)| request.again.is_some() && request.server != server)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in elsewhere {
+            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+        }
         let ids: Vec<String> = self.unanswered.keys().cloned().collect();
         for client_id in ids {
             let sending = self
@@ -412,6 +459,12 @@ impl Model {
                 self.outbox.push(frame.clone());
             }
         }
+        failed
+    }
+
+    /// The worker serving directly, by its ID; none for the paired server.
+    fn server(&self) -> Option<String> {
+        self.direct().map(|worker| worker.id)
     }
 
     /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
@@ -435,8 +488,6 @@ impl Model {
         if matches!(frame["type"].as_str(), Some("ui" | "ui_action_result")) {
             return self.plugin_frame(frame);
         }
-        let effects = vendetta_kit::passed::expand(self.chat.apply(frame), frame);
-        let mut changed = self.changes();
         let events: Vec<&Value> = if frame["type"] == "events" {
             frame["events"]
                 .as_array()
@@ -445,6 +496,15 @@ impl Model {
         } else {
             vec![frame]
         };
+        // Named before the engine drops it.
+        for event in events.iter().filter(|e| e["type"] == "topic_deleted") {
+            let topic = event["topic"]
+                .as_str()
+                .and_then(|id| self.chat.state.topics.get(id));
+            self.deleted.extend(topic.map(super::ChatName::of));
+        }
+        let effects = vendetta_kit::passed::expand(self.chat.apply(frame), frame);
+        let mut changed = self.changes();
         for effect in effects {
             changed.merge(self.effect(effect, frame, &events));
         }
@@ -845,6 +905,7 @@ impl Model {
             Request {
                 kind,
                 again: again.then_some((frame, false)),
+                server: self.server(),
             },
         );
     }
@@ -959,7 +1020,10 @@ impl Model {
         if self.requests.values().any(|r| r.kind == asking) {
             return;
         }
-        self.infos.entry(topic.to_owned()).or_default().asked_ms = super::now_ms();
+        let choice_ms = self.topic(topic).and_then(|t| t.choice_ms);
+        let info = self.infos.entry(topic.to_owned()).or_default();
+        info.asked_ms = super::now_ms();
+        info.choice_ms = choice_ms;
         self.request(
             asking,
             json!({"type": "agents", "action": "info", "args": {"topic": topic}}),
@@ -1144,6 +1208,7 @@ impl Model {
             Request {
                 kind: Pending::People(topic.to_owned()),
                 again: None,
+                server: None,
             },
         );
     }
@@ -1188,6 +1253,7 @@ impl Model {
             Request {
                 kind: Pending::Commands(topic.to_owned()),
                 again: None,
+                server: None,
             },
         );
     }
@@ -1400,6 +1466,23 @@ impl Model {
         {
             self.load_older(&topic);
         }
+    }
+
+    /// Starts a failed start's agent again, in its chat; false when it offers none.
+    pub(crate) fn retry_start(&mut self, topic: &str) -> bool {
+        let start = self.topic(topic).and_then(|t| t.start.as_ref());
+        if !start.is_some_and(|start| start_view(start, now_ms()).retry) {
+            return false;
+        }
+        if !self.pending_actions(topic).iter().any(|a| a == "retry") {
+            self.agent_action(
+                topic,
+                "retry",
+                json!({"topic": topic}),
+                ToastSubject::default(),
+            );
+        }
+        true
     }
 
     /// Retry on a chat whose history read failed: the server reads it again,

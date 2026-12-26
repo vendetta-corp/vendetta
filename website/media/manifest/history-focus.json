@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/history-focus-dark.png",
   "srcLight": "/media/history-focus-light.png",
-  "width": 1838,
+  "width": 2000,
   "height": 1400,
-  "alt": "History in the sidebar: live and ended conversations newest first, and an ended one open beside it",
+  "alt": "History in place of the chat list: live and ended conversations newest first, and an ended one open beside it",
   "frame": "browser"
 }

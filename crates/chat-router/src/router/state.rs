@@ -79,6 +79,9 @@ pub struct State {
     /// never its reason or command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) secret_cards: Vec<secrets::SecretMenu>,
+    /// The owner's messages that wait for their agent: IDs, never text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) waiting: Vec<super::receipts::Followed>,
     /// Which write of this file it is: its cursors file applies only to the
     /// write it names (`cursors.rs`).
     #[serde(default)]
@@ -284,6 +287,8 @@ pub(super) fn private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Past any checksum of a reply: one not known only gives the reply up, and keeps its chat.
+const MAX_FINGERPRINT: usize = 8192;
 pub(super) fn bounded(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
@@ -306,6 +311,21 @@ impl Topic {
     pub(crate) fn forget_delivery(&mut self) {
         self.cursor = None;
         self.final_reference = None;
+    }
+
+    /// Its chat is of `agent`'s conversation from now on: links made for the
+    /// one it was of never open it.
+    pub(crate) fn hold(&mut self, agent: &super::Agent) {
+        self.conversation_key.clone_from(&agent.conversation_key);
+        self.early_keys.clone_from(&agent.early_keys);
+        self.process_key_spent = agent.process_key_spent;
+    }
+
+    /// Its chat goes on as another conversation's, read from the start.
+    pub(crate) fn start_over(&mut self) {
+        self.forget_delivery();
+        self.supported = None;
+        self.progress.clear();
     }
 }
 
@@ -707,6 +727,7 @@ impl State {
                 ),
                 None => ensure!(
                     matches!(topic.pending, Some(Pending::Create))
+                        || topic.deleted
                         || recovery::quarantined_create(topic),
                     "Unbound topic lacks its creation intent"
                 ),
@@ -722,11 +743,9 @@ impl State {
                         && messages.insert(&progress.message_id)
                         && progress.chunks <= progress.total_chunks
                         && progress.total_chunks <= 65536
-                        && matches!(progress.fingerprint.len(), 16 | 64)
-                        && progress
-                            .fingerprint
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit()),
+                        && bounded(&progress.fingerprint, MAX_FINGERPRINT)
+                        && progress.listed <= progress.chunks
+                        && progress.footer.len() <= MAX_FINGERPRINT,
                     "Invalid reply chunk progress"
                 );
             }

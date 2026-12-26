@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -44,12 +44,15 @@ are disconnected within seconds.
 
 A `hello` with `live_diffs: false` gets no [live edits](#live-edits).
 
-A `hello` may list `known`, the content keys (`same`) of messages the client
-holds, each as `CONVERSATION/KEY`, where `CONVERSATION` is the chat's `fleet_key`,
-else its id (empty for the root chat), newest first, at most 10,000: a snapshot
-then leaves out transcript history whose keys it all knows in that conversation,
-since the client keeps its own copy; the same text in another chat still comes.
-After a plugin restart, or a refresh, that is most of a snapshot.
+A `hello` may list `known`, the messages the client holds, newest first, at most
+10,000, each as `CONVERSATION/MESSAGE`, where `CONVERSATION` is the chat's `fleet_key`,
+else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
+entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's message
+`LIVE`), and `KEY@MS` for another live one: a content key (`same`) and its time, `KEY@MS+`
+for an agent's. The snapshot and the histories
+read after it then leave out the transcript entries it holds, since the client keeps its own
+copy; the same words said again are another entry and still come. After a plugin restart, or
+a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
@@ -72,7 +75,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
-20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
+20 newest `messages`, `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` and `self_worker` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -81,26 +84,31 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos, videos, and voice
-recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
-history is read again from its conversation's transcript, an exited one's too, so a
-device paired later sees it; a read that fails, as while a sandbox restarts, is tried
-again after 30 s, then less often, up to hourly. Meanwhile the chat's topic carries
-`history: "failed"`: clients show "Couldn't load this chat's history" with Retry, above
-any messages it has, never an empty chat. Retry sends `retry_history {topic}`, which has
-no reply: the topic reads `retrying` while the server reads it again at once, then loses
-`history` and the messages arrive, or reads `failed` again.
+recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, histories
+are read again from the conversations' transcripts, a few at a time: the chats an app
+opens first (`presence`), then running agents' chats, then the exited ones that are unread
+or were active in the last day. The rest follow slowly, one at a time, and of these only the
+newest message comes until an app opens the chat or takes part in it. Until it is read, the
+chat's topic carries `history: "retrying"`; a read that fails makes it `failed` and is tried
+again after 30 s, then less often, up to hourly, or once its worker can be reached.
+Clients show "Loading history", or "Couldn't load this chat's history" with Retry, below
+any messages the chat has, and never call such a chat empty. Retry sends
+`retry_history {topic}`, which has no reply: the topic reads `retrying` while the server
+reads it at once. Once read, it loses `history` and the messages arrive, without those
+the client's `known` said it holds.
 
-A snapshot's `older` lists the chats whose older messages the server holds
-past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
+A snapshot's `older` lists the chats with older messages past those 20, in the server's memory
+or their transcript, by topic, `""` for the root chat, and `joined` those of them where nothing
+is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
 not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone, after the events of what it holds; `more` says it holds older ones still. A client asks when the
+that connection alone, after the events of what it holds; `more` says there are older ones still. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
-holding none of its messages, and when a snapshot's oldest
-message in an `older` chat is newer than the newest it held before: it asks
-before that message until it reaches what it held or `more` is false, so a
-reconnect leaves no gap.
+holding none of its messages, and when a chat a snapshot or `messages` event lists as
+`older` is not `joined`: it asks before the oldest message that came until it reaches what it
+held or `more` is false, so a reconnect leaves no gap. A lone reply it got live before its
+history came says nothing of what is before it, so that doesn't count as held.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -135,9 +143,10 @@ Events (`type`):
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
   person's chats. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH`
-  names it ([References](#references)), absent while the chat has no conversation bound:
+  names it ([References](#references)), absent while the chat has no conversation bound
+  or links do not name it (its `process_key_spent`, [Protocol](/building/protocol/)):
   only links go by it, since a session's copies in other places share it;
-  `fleet_key`, absent then too, names this chat alone, alike on every endpoint of a
+  `fleet_key`, absent with no conversation bound too, names this chat alone, alike on every endpoint of a
   coordinator's fleet ([Workers](#workers)), and changes when its worker joins or leaves
   one; `command {looking_at}` names it by that. `created_ms` is when the chat's conversation was created, as the
   worker's listings give it ([`created_ms`](/building/protocol/#methods)), else when the chat was made.
@@ -155,7 +164,9 @@ Events (`type`):
   `turn_started_ms` (live, never history), when its turn began by the worker, kept through
   approvals and questions: its working line's elapsed time counts from it on every client and
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
-  plain text after the effort, absent where it reports none; `team_working` is
+  plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
+  when its model or effort last changed outside a turn: read `agents` `info` again once it
+  moves; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
   a turn to end or decides what may be sent; `starting` is an
@@ -191,7 +202,8 @@ Events (`type`):
   updates setting: `true` when its replies to team updates alert the owner as any reply
   does, `false` while they are quiet (a muted manager's always are); a `topic` event
   follows each change, live or exited. Clients show a member beneath each of its managers, marked there with
-  the other managers' names. `pins` lists the pages pinned to the chat in the
+  the other managers' names. A chat keeps its place in a team while its
+  host, or its manager's, is unreachable. `pins` lists the pages pinned to the chat in the
   order they were pinned, each `{page,title,blob}`: `page` is the page's file
   name without `.html`, kept as the agent rewrites the page; `title` its
   `<title>` or readable file name; `blob` the ID `fetch` returns its current
@@ -225,17 +237,17 @@ Events (`type`):
   an older build of its harness than a launch starts now: clients show "Claude 2.1.330 ·
   update available" (the kit's `update_label`) with Restart: see `restart`.
   `history`, live state, is `failed` while the chat's history could not be read from its
-  transcript, and `retrying` once the owner pressed Retry, until it is read (absent) or
-  fails again: see [Synchronization](#synchronization).
+  transcript, and `retrying` while it is not read yet, as after a restart, until it is read
+  (absent) or fails: see [Synchronization](#synchronization).
   `ended`, live state, only on an `exited` chat, is why its conversation can't continue
   (its saved conversation or its project is gone), the sentence a `send` to it would be
   refused with: clients show it with Delete in place of the composer. The server reads
   this again every ten minutes.
-  `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
+  `declared` `{folder,worker?,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](/running/project-file/) declares: it always runs, a stop pauses it,
   `idle_stopped` says its file let it stop while idle and a message starts it, and
   `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
-  declared badge, and Start (`agents` `start_declared {folder,id}`) while paused,
+  declared badge, and Start (`agents` `start_declared {folder,at?,id}`) while paused,
   idle-stopped, or failed.
   `sandbox` `{name,state}`, only for an agent in a [sandbox](/running/sandboxes/),
   names it, with `state` `running`, `stopped` (its conversations are exited until
@@ -258,14 +270,20 @@ Events (`type`):
   show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
   agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
-  `start` `{phase,reason?,since_ms,retry?,manager?}`, only on a new agent's chat until the
+  `start` `{phase,reason?,since_ms,step?,steps?,place?,run?,retry?,manager?}`, only on a new agent's chat until the
   agent is ready (see [A new agent's start](#a-new-agents-start)).
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
   edited}`: a running turn's change at its end (see below).
 - `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
-- `messages` `{messages}`: a conversation's transcript history, added at once.
+- `messages` `{messages, topic?, catch_up?, older?, joined?, between?, copies?}`: a conversation's
+  transcript history, added at once. With `catch_up` it is what the client lacks of a history just
+  read, `older` and `joined` as in a snapshot. `between`: the server holds more after its first
+  message, so what the client lacks before its own comes by `older`. `copies` `{MESSAGE: ENTRY}`,
+  also in an `older_result`, says which entry each live message stands for.
+- `receipt` `{topic?,id,receipt?,cancellable?}`: what became of an owner message the server no
+  longer holds, as after its restart, on the devices that do.
 - `buttons_cleared` `{topic,id,answerable?}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
   a refused message's `reason` follows in a second `outcome`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
@@ -306,7 +324,13 @@ Send now: `press` with `data: "n:cancel"` takes it back, never sent, and its
 receipt becomes `cancelled`; a toast says how it went, or that it already went.
 Codex and omp take a mid-turn message into their own queue at once, so theirs
 are never cancellable. Each change comes as an `edit`; one without `receipt` is
-untracked or no longer known.
+untracked or no longer known. The server follows what waits over its restart by ID, though it
+forgets the message: a `receipt` event tells what it learns, and a snapshot's `waiting` lists
+`{topic?,id,receipt,cancellable?}` for every message that waits, and is sent even when empty. One a client holds as waiting
+that a snapshot neither carries as waiting nor lists waits no longer: it loses its receipt and
+Cancel, never to be shown as read or sent again by itself. So does one a `buttons_cleared`
+names, as when Cancel is pressed on one nobody follows. When the agent's worker no longer knows
+what became of one, the chat says that it may still be delivered.
 Photos and albums carry none, nor do history copies; a slash command only while the agent's harness holds it mid-turn, as Claude's does.
 `reason`, on a `rejected` owner message, says why the worker refused it; clients show
 it from the message's failure mark. The chat gets no notice for it, nor for a
@@ -418,8 +442,9 @@ joins the same way once the plugin sees its turn running or its reply. Their IDs
 restarts. They never count as unread and never trigger a push. Each message
 carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
-message is that message, so clients drop it, and a live message replaces history
-copies it shares a key with. `fixtures/app/` holds generated frame sequences
+message is that message, so clients drop it, and a live message replaces the history
+copy it shares a key with: one each, the nearest in time, since the same words said again are
+another message. `copy_of` on a live message names its entry. `fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
@@ -449,8 +474,8 @@ In this order:
 - Projects with none: those shared with this person while the share is received, by name;
   this person's sandbox projects, in the sandbox list's order (`sandbox projects`); every
   other group of their own with no chats, by name; projects only the history knows (its
-  exited conversations), the newest updated first; then projects only a `vendetta.toml`
-  names, in `project_files` order.
+  exited conversations, less those another person shares), the newest updated first; then
+  projects only a `vendetta.toml` names, in `project_files` order.
 
 How a sandbox project's sandbox is (building, stopped, …) stays the clients' to show, from
 its group's `sandbox`, else the sandbox list and jobs, by the section's title.
@@ -543,7 +568,7 @@ Needs you rows first.
 `self_worker`, on `snapshot` and `welcome`, is the id of the worker this endpoint is: a
 worker's own app while it has a coordinator, linked or not. Absent on the coordinator's app
 and on a worker with no coordinator. A server naming `self_worker` is a worker: a client
-paired with it never falls back from it, and reads its `workers` for showing only.
+paired with it never falls back from it, and reads its `workers` for showing and for which are in reach.
 
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
 coordinator every chat names one, even while the link is down: its own chats `self_worker`
@@ -557,15 +582,16 @@ On a coordinator's app, `agents projects` names every place by its worker: the w
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, os, icon?, url?, state}]`: every worker of the server's
+`workers` is `[{id, name, os, icon?, run?, url?, state}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `os` is
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
-`apple` for `macos` and `linux` for any other. `url` is its endpoint's `wss://…/v1`, only
+`apple` for `macos` and `linux` for any other. `run`, on a run's worker, is its kind as
+`projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
 on the coordinator's app, absent for a worker with no app endpoint and for a
 [host](/running/hosts/) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
-heard from the coordinator: while its link is down, every other worker reads `unreachable`.
+heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
 drops off or its icon changes.
 
@@ -575,7 +601,10 @@ is listed and in its header; its icon goes with the name where a worker is picke
 A device paired with the coordinator is paired with each worker too: while the coordinator
 does not answer, a client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
-the client spent suspended or hidden is no silence: back, it tries the coordinator first. It
+the client spent suspended, hidden, or without a network is no silence: back, it tries the
+coordinator first, or, while a worker serves it, at once beside that worker. Workers last heard
+`unreachable` are tried after the others. Until a connection was answered or failed since, it
+says that it connects, and a list that reads every worker `unreachable` marks none so. It
 keeps the coordinator's last `workers` for that, across its own restarts too: a worker that
 list gives no `url` is not tried any more, and a direct worker's list, which has none,
 neither takes a `url` away nor adds one.
@@ -594,19 +623,17 @@ swapped for another. The kit holds such a chat's messages by `fleet_key` until a
 snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
 
-A chat is out of reach, and read-only, while the client is on a worker (paired with it, or
-direct to it while the coordinator is down) and the chat's `worker` is another, or while the
-client is on the coordinator and its `worker` reads `unreachable` (the kit's
-`worker_unreachable`). Such a chat stays listed, marked unreachable with no state; it opens
-and reads, older messages load, its photos and videos play, and the owner may pin it, mute
-it, and mark it read. Clients take no input there: no composer (the kit's `unreachable_note`
-in its place), no answers to questions or approvals, and none of the menu's changing actions
-(the kit's `chat_menu`). A worker refuses each of them for another worker's chat before
-anything runs, with the message "This chat's worker can't be reached from here." and
-`reason: "worker_unreachable"`: `send` with `send_failed`, and `press`, a changing `queue`
-edit, and every changing `agents` request naming the chat (rename, delete, stop,
-interrupt, restart, keep, ephemeral, picture, model, managers, team changes, …) with an
-`error`. `mute` and `read` stay the owner's own and run.
+A worker's app takes everything for another worker's chat that the coordinator's app does: the
+worker passes it on through the coordinator to the one that runs the agent, which confirms it.
+
+A chat is out of reach, and read-only, while its `worker` reads `unreachable` and is not the one
+serving the client (the kit's `worker_unreachable`). Such a chat stays listed, marked
+unreachable with no state; it opens and reads, older messages load, its photos and videos play,
+and the owner may pin it, mute it, and mark it read. Clients take no input there: no composer
+(the kit's `unreachable_note` in its place, which names the worker with no link to the
+coordinator: that one, or the one serving the client), no answers to questions or approvals, and none of the menu's changing actions (the
+kit's `chat_menu`). What is sent all the same comes to nothing, with that reason: a message as a
+notice in the chat, a request as its `error`, `reason: "worker_unreachable"`.
 
 A chat of a worker that left or was removed is no longer the fleet's, and snapshots list
 it no more. A worker that joins again with its identity is the same worker, with its id
@@ -735,8 +762,18 @@ stores nothing, and a call for Telegram or Discord is never made. `detail` is
 `{key, name, status, input, input_truncated?, output?, output_truncated?}`:
 
 - `status`: `running` (no result yet), `ok`, or `failed`.
-- `input`: what the tool was given, pretty-printed: a command as typed, arguments as
-  indented JSON; at most 16 KiB from its start.
+- `input`: what the tool was given, as fields to draw in order, each `{label, text,
+  style, short?, depth}`:
+  - `label` is the argument's name, or an array item's number from 1; empty when the
+    whole input is one string, such as a patch.
+  - `text` is the value with real line breaks and quotes. An array of one-line values is
+    one field, a line each (a `command` given as words is joined by spaces). An object or
+    other array has an empty `text`, and its parts follow one `depth` deeper.
+  - `style` is `code` (commands, paths, patches: monospaced) or `prose` (words; a value
+    that is not `short` is Markdown).
+  - `short` values sit beside their labels, and come first at each depth.
+  - At most 200 fields and 16 KiB of labels and values; `input_truncated` says the rest
+    was left out.
 - `output`: what it returned as text, the last 40 lines and 4 KiB; absent while it
   runs. `output_truncated` says the start was left out.
 - `detail` is absent when the call can no longer be read: its harness keeps no
@@ -826,6 +863,9 @@ runs; one it can no longer send shows as not sent.
 Clients send an unanswered text send, `stop`, or `interrupt` again once when
 they reconnect, under the same ID, and a send with attachments too, under its
 uploads' same IDs: an upload the server still holds whole needs no bytes again.
+Only the server they went to knows them, so one that connects to another
+([Workers](#workers)) sends none again, shows them as not confirmed, and warns
+that one the owner sends again may run twice.
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
 nothing for 70 seconds; a pong to its ping counts, so a client with nothing to say stays
@@ -910,8 +950,11 @@ A dialog a Claude Code session waits on in its terminal (Claude's own prompts, a
 server's request, or a picker or view someone opened there) comes as the chat's
 question card when Vendetta can type its answer, and a message sent meanwhile waits
 behind it. One read off the terminal's screen offers its numbered options, then
-`Cancel (Esc)`, or its screen text with `Dismiss (Esc)`, then `Leave it`, which
-drops the card until the next message finds the terminal still held. A view that
+`Cancel (Esc)`, or its screen text with `Dismiss (Esc)` or the key that closes it, then `Leave it`, which
+drops the card until the next message finds the terminal still held; one that takes the
+owner's own words takes them as any question does. A message that finds Codex's terminal
+held by what no card can show, such as a draft in its message box, waits too, and the
+chat says why. A view that
 only shows (`/mcp`, settings) is closed for the next message instead, which is
 followed by `Closed /mcp's panel in the terminal.` Any other comes once as a plain
 message: `Claude is asking in its terminal: QUESTION`, then each choice on a line of
@@ -954,8 +997,8 @@ its own words, never the reason or command. `secret`:
 
 - `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms`,
   when it expires undecided, 10 minutes after it was made.
-- `requester` `{name, provider?, project?, sandbox?, person?}`: the agent, `name` its
-  title.
+- `requester` `{name, provider?, project?, sandbox?, worker?, person?}`: the agent, `name` its
+  title, `worker` the name of another worker it runs on.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
 - `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new
@@ -1291,9 +1334,9 @@ Vendetta page marks: the owner marked 2 places on pages. Act on each numbered no
 Mark 1 on "change c-7f3a r3 · src/auth.rs", new 42 to new 44
 - Page: diff change-c7f3a-r3 "h:2:0" lines 4-6
 - Lines:
-  + let retry = 3;
-    let wait = 100;
-  + loop {
+  > + let retry = 3;
+  >   let wait = 100;
+  > + loop {
 - Note: "Read this from the config"
 
 Mark 2 on "change c-7f3a r3 · src/auth.rs"
@@ -1301,7 +1344,7 @@ Mark 2 on "change c-7f3a r3 · src/auth.rs"
 - Note: "Split this file"
 ```
 
-The item and node are JSON strings. `Lines` gives each line as the node's `lines` hold
+The item and node are JSON strings. `Lines` quotes each line as the node's `lines` hold
 it, a tag and its text, cut at 300 characters. A page's root may name `chat_key`, a
 conversation; devices get it as `chat`, its topic, the chat the marks go to. The owner's message carries `page_marks`, each `{number, plugin, page,
 item, where?, note}` (`where` its labels, such as `new 42 to new 44`), and its history
@@ -1337,16 +1380,18 @@ starting from the newest one its runs started), `reuse_from` (a conversation key
 `session_id`. `list` shows a reusing schedule's agent as its record's `conversation`, and their
 reply as its own `conversation`. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
-that chat as `topic`. A schedule with `source` `{kind: "file", folder, id, agent?}` comes from a
+that chat as `topic`. With a coordinator, `history` holds every worker's runs; `missing` then says
+in a sentence each which workers did not answer, their runs not in it. A client shows those lines, and does not
+say that the schedule has not run. A schedule with `source` `{kind: "file", folder, id, agent?}` comes from a
 project's `vendetta.toml`: clients show it read-only; `update` and `delete` refuse it with
 `read_only`, while `enable`, `disable`, and `run` work.
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
-`project_files`, each with its `hash` and `trusted` (whether its folder is trusted: offer Trust only when false with no `error`, Untrust only when true); each schedule's `cwd` absolute; each agent with its `provider`, `model`, `effort`, `manages`, and declared `manager`'s id; each schedule with its timing and target but no prompt; each pending item with its agent or schedule: what the dialogs list), `trust_project {folder, trusted, hash}`,
-`approve_project_item {folder, kind, id, hash}`, both refused with `changed` when the file
+`project_files`, each with the `worker` that runs it, its `hash` and `trusted` (whether its folder is trusted: offer Trust only when false with no `error`, Untrust only when true); each schedule's `cwd` absolute; each agent with its `provider`, `model`, `effort`, `manages`, and declared `manager`'s id; each schedule with its timing and target but no prompt; its `workflows`; each pending item with its agent or schedule: what the dialogs list), `trust_project {folder, at?, trusted, hash}`,
+`approve_project_item {folder, at?, kind, id, hash}`, both refused with `changed` when the file
 differs from the `hash` the device showed, and when it does not check,
 (an agent or schedule a trusted file added, which waits until approved), and
-`start_declared {folder, id}` are the owner's; Telegram and Discord offer none of them. While a device is connected, the
+`start_declared {folder, at?, id}`, `at` the file's `worker`, are the owner's; Telegram and Discord offer none of them. While a device is connected, the
 server sends a `project_files {files}` event, the same list, whenever the core reports a
 file found, edited, or trusted, or a declared agent's state changing, so trust prompts and
 declared states update without asking; a batch keeps only the last one.
@@ -1415,11 +1460,10 @@ while they run as one plain message.
 
 ### Providers
 
-What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)):
-Settings → **Connections** (Simple and Advanced) draws each `connections` contribution's
-page inline, own ones under "Yours" and the admin's under "From the admin" (by the
-origin of its `provider` node), "Nothing to connect here yet." without any; New project
-offers each `new_project` contribution as a source. No client names a provider.
+What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)),
+which `vendetta providers` reads: `connect` and `disconnect` each `connections`
+contribution, `items` each `new_project` one. The apps draw neither slot. No client names
+a provider.
 
 The `provider` node: `{name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
 state: {status, account?, detail?, flow?}, actions: [{id, on}], items?}`.
@@ -1480,9 +1524,6 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   newlines for a `multiline` one); nothing else reaches the plugin. `choice` is the picked choice of the node's
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
-
-The admin's Claude login, its expiry and each sandbox's and person's use of it, is the
-`claude-proxy` plugin's `settings` page (`claude-login`).
 
 ### Queue
 
@@ -1640,14 +1681,19 @@ again after every chat's state change, mostly to the same ~30 KB.
 
 `agents` actions map to the agent tools: `projects` (`list_projects`, replied as
 `{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
-checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}]}`: every
+checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}], runs?:[{kind, name, glyph, svg, png}]}`: every
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
 could start on, `default_place` first, each a host (`kind` `host`, also when absent) or a
-project's `sandbox` (`on`, the worker it is on; none for this one), with its checkout there, else `clonable` when a
+project's `sandbox` (`on`, the worker it is on; none for this one) or a new `run` (below), with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
 coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and
-worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
+worktrees, `gone` once its folder is; a `run` place is a machine a plugin starts for the agent: `runs` has its
+kind, the last part of `place`, in words (`name`, "Acme run": offer a "New Acme run") with its mark,
+one colour to tint as text, `svg` or `png` (96×96, base64); `create` takes the `place` for a run
+named after the project, or the `place` with `-NAME` added (`a-z 0-9 -`, at most 63 in all) for the run of
+that name; not `clonable`, `reason` says why; a run already going is a `host` place by its worker's name,
+its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is only a new or ended run's), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
@@ -1702,12 +1748,21 @@ it makes the new agent's chat in the project's group and replies at once with
 `CreatedAgent` `{topic}`; clients open that chat. The agent starts after the reply, and
 the chat's `topic` carries `start` until it is ready:
 
-- `phase` `launching`: the worker is starting its process. `state` is `starting`.
+- `phase` `launching`: the worker is starting its process. `state` is `starting`. While its
+  place is made first, `steps` are that job's and `step` the one it is on: a run's `create`,
+  `enroll`, `linked`; a clone's `clone`; a sandbox's, as its [job](/building/protocol/#jobs) has them.
 - `waiting`: its process runs and does not take input yet. `state` is `starting`.
 - `needs_you`: a provider dialog in its terminal waits for the owner, such as trusting
   the folder or a setup question; `reason` is the sentence to show. `state` is `starting`.
 - `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
   is `exited`.
+
+`place` is where the agent will run, on every phase, a failed one and its Retry too: another
+worker by its name, a sandbox as its chat's place reads (`WORKER/SANDBOX`, or `SANDBOX` off a
+coordinator), a run by its name once its job has one. It is absent on this computer's own. For a run
+made for the agent `run` is its kind, as `projects` has it in `runs`: draw its mark from it
+until `workers` lists the run. A start that joins a run already going has no `run`: that run's mark
+comes from the `run` of the worker `place` names in `workers`. The kit's `start_place` gives either.
 
 `since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
 its first message went, `start` is gone and the chat shows the agent's own state
@@ -1732,7 +1787,10 @@ agent's input.
 `retry {topic}` runs a failed start again in the same chat and replies `RetriedStart`
 `{topic}`; it is refused unless `start` is `failed` with `retry`. The server picks what
 runs: a process of the start that still runs is waited on again, else the agent is
-started again with the same choices. The first message goes with it. Failures that offer
+started again with the same choices. A start that never read its process waits on the
+agent listed in its pane, and starts nothing unless exactly one is listed. A check the server
+cannot make fails the start again. The first message goes with it. An agent Retry starts
+takes the chat over from the one before it, which exited. Failures that offer
 Retry: the launch was refused, the process exited before it took input, it took no input
 within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
 and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
@@ -1922,7 +1980,9 @@ A reference link names an agent's chat or one final reply in it:
   worker of a coordinator, and for a person it is shared with. A hash of the
   key with any of those around it names the conversation too, wherever its key
   still carries them. A topic's `fleet_key` as `HASH` opens that chat alone, never a
-  copy of its session in another place: an alert's link has it.
+  copy of its session in another place: an alert's link has it. A link made before
+  the agent had a session, by its process key, opens the conversation that agent
+  then began, and no other.
 - `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.

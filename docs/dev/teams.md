@@ -34,7 +34,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 - Manager updates (`Teams.team_updates`, off by default) and each manager's override (`Team.team_updates`, always explicit; a global change leaves it) live in `teams.json`; `Teams::alerts` is the effective value, read when an update is sent. A muted manager's turn is always quiet. With it on, a manager's reply to a team update alerts like any reply.
 - Unless its updates alert, a manager turn a notice starts is quiet (`quiet` on `list_agents`, until the next turn starts or a minute past its end): its reply alerts nobody unless the manager flags it (`vendetta agent notify`). A turn anyone else prompts is never quiet.
 - A finished turn, question, or error a manager was told of and has not acted on (prompt, answer, interrupt, close, rename, release, deletion, or an owner prompt) brings one reminder `[teams] remind_after` later (default 15m, `off` never); a newer event replaces it. Memory only.
-- A member whose turn ends with background work running reads running (`background` in the listing, or omp's journal). Managers hear it once that work ends, or after `[teams] hold_background` (default 30m) naming the jobs still running; a newer event replaces it, and the next finished turn says how many it replaced. A finished turn is relayed once (`relay::first_telling`); the owner hears of it only then.
+- A member whose turn ends with background work running reads running (`background` in the listing, or omp's journal). Managers hear it once that work ends, or `[teams] hold_background` (default 30m) after the turn's end, a worker restart between or not, naming the jobs still running; a newer event replaces it, and the next finished turn says how many it replaced. A finished turn is relayed once (`relay::first_telling`); the owner hears of it only then.
 - A member idle with nothing to do (no team at work, nothing asked, not kept) past `[teams] idle_after` (default 2h) is marked `idle_member_ms`, shown on the Overview, and listed to each manager in one update per idle stretch. A manager's act on it, or `vendetta agent ack`, counts as told.
 - A manager in no team that exits with members left alerts the owner; a muted one's exit tells its managers how many it left.
 
@@ -47,7 +47,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it. `world::team_create` holds the team change back with `VENDETTA_TEST_JOIN_HOLD_MS`.
+`world::team_create` holds the team change back with `VENDETTA_TEST_JOIN_HOLD_MS`.
 
 ### Managing
 

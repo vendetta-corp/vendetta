@@ -42,6 +42,7 @@ const MAX_WATCHED: usize = 256;
 pub enum Request {
     Hello,
     Locate(SessionRef),
+    Unsaved(SessionProcess),
     Messages(MessagesRead),
     PrepareInput(MessagesRead),
     Progress(ProgressRead),
@@ -94,6 +95,7 @@ impl Request {
         match self {
             Self::Hello => "hello",
             Self::Locate(_) => "locate",
+            Self::Unsaved(_) => "unsaved",
             Self::Messages(_) => "messages",
             Self::PrepareInput(_) => "prepare_input",
             Self::Progress(_) => "progress",
@@ -144,6 +146,7 @@ impl Request {
         match self {
             Self::Hello => limits(64, 4 * KIB, 2),
             Self::Locate(_) | Self::Peek(_) => limits(8 * KIB, 256 * KIB, 2),
+            Self::Unsaved(_) => limits(8 * KIB, 64, 5),
             Self::Messages(_) | Self::Progress(_) => {
                 limits(64 * KIB, vendetta_protocol::MAX_FRAME, 10)
             }
@@ -162,7 +165,8 @@ impl Request {
             Self::InterruptStep { .. } => limits(256 * KIB, KIB, 2),
             Self::ClearKey { .. } => limits(256 * KIB, 64, 2),
             Self::Typed { .. } => limits(320 * KIB, KIB, 2),
-            Self::Holds { .. } => limits(MIB, KIB, 2),
+            // A view says up to what the screen does.
+            Self::Holds { .. } => limits(MIB, 64 * KIB, 2),
             Self::Watch { .. } => limits(256 * KIB, 64, 2),
             Self::Clients(_) => limits(MIB, 256 * KIB, 3),
             Self::EndTurn(_) => limits(8 * KIB, 64, 5),
@@ -379,6 +383,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
     match request {
         Request::Hello => json(harness.hello()?),
         Request::Locate(session) => json(harness.locate(&session)?),
+        Request::Unsaved(session) => json(harness.unsaved(&session)?),
         Request::Messages(read) => json(harness.messages(&read)?),
         Request::PrepareInput(read) => json(harness.prepare_input(&read)?),
         Request::Progress(read) => json(harness.progress(&read)?),
@@ -596,6 +601,9 @@ macro_rules! by_requests {
         fn locate(&self, session: &SessionRef) -> Result<Option<Located>> {
             self.call(&Request::Locate(session.clone()))
         }
+        fn unsaved(&self, session: &SessionProcess) -> Result<bool> {
+            self.call(&Request::Unsaved(session.clone()))
+        }
         fn messages(&self, read: &MessagesRead) -> Result<Messages> {
             self.call(&Request::Messages(read.clone()))
         }
@@ -717,7 +725,7 @@ macro_rules! by_requests {
                 text: text.to_owned(),
             })
         }
-        fn holds(&self, screen: &Drawn, text: &str) -> Result<Option<crate::native::Typed>> {
+        fn holds(&self, screen: &Drawn, text: &str) -> Result<Option<crate::native::Holds>> {
             self.call(&Request::Holds {
                 screen: screen.clone(),
                 text: text.to_owned(),

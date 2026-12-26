@@ -1,10 +1,10 @@
 // Agent Markdown: headings, lists, quotes, tables, tool lines, and code with
 // copy. Long text shows a part (the start, or for live progress the end).
-import { agentLine, agentLineLabel } from "../model/command";
+import { agentLine } from "../model/command";
 import { AgentRow, UnknownAgentRow, useAgentRow, useInCommand } from "./AgentRow";
 import { Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
-import { type MarkdownBlock, type Rendered, rendered } from "../kit/markdown";
+import { type Callout, linked, type MarkdownBlock, type Rendered, rendered, type Run } from "../kit/markdown";
 import { codeTokens } from "../kit/rust";
 import { photoLink } from "../kit/mentions";
 import { type MentionLink, type ToolKind, kindOf } from "../kit/models";
@@ -20,35 +20,32 @@ function highlight(code: string, language?: string): ReactNode[] {
 
 export type LinkHandler = (href: string, event: React.MouseEvent) => boolean;
 
-/** Inline Markdown: code, bold, italic, strikethrough, links, and bare web and email addresses. */
-export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): ReactNode[] {
+/** Runs as the kit styled them; a link's, in as many styles as its text has, are one link. */
+export function drawRuns(runs: readonly Run[], onLink?: LinkHandler): ReactNode[] {
   const out: ReactNode[] = [];
-  const pattern =
-    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|vendetta:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*[^\s<>().,;:!?'\"])?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi;
-  let last = 0;
-  let k = 0;
-  const key = () => `${keyPrefix}${k++}`;
-  for (const match of text.matchAll(pattern)) {
-    const index = match.index ?? 0;
-    if (index > last) out.push(text.slice(last, index));
-    last = index + match[0].length;
-    const [, , code, imageAlt, imageSrc, linkText, linkHref, , strong, strike, em, em2, url, email] = match;
-    if (code !== undefined) {
-      const shown = code.trim() ? code.replace(/^ (.*) $/, "$1") : code;
-      // Code that is one link, as agents often quote them, still opens it.
-      const only = shown.match(/^(https?:\/\/[^\s<>()]+|vendetta:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*)?)$/i);
-      out.push(only ? <Anchor key={key()} href={only[1]} onLink={onLink}><code>{shown}</code></Anchor> : <code key={key()}>{shown}</code>);
-    }
-    else if (imageSrc) out.push(<Anchor key={key()} href={imageSrc} onLink={onLink}>{imageAlt || imageSrc}</Anchor>);
-    else if (linkHref) out.push(<Anchor key={key()} href={linkHref} onLink={onLink}>{inline(linkText, onLink, key())}</Anchor>);
-    else if (strong !== undefined) out.push(<strong key={key()}>{inline(strong, onLink, key())}</strong>);
-    else if (strike !== undefined) out.push(<s key={key()}>{inline(strike, onLink, key())}</s>);
-    else if (em !== undefined || em2 !== undefined) out.push(<em key={key()}>{inline(em ?? em2, onLink, key())}</em>);
-    else if (url) out.push(<Anchor key={key()} href={url} onLink={onLink}>{url}</Anchor>);
-    else if (email) out.push(<Anchor key={key()} href={`mailto:${email}`} onLink={onLink}>{email}</Anchor>);
+  for (let at = 0; at < runs.length; ) {
+    const { link } = runs[at];
+    let end = at + 1;
+    while (link !== undefined && runs[end]?.link === link) end++;
+    if (link === undefined) out.push(styled(runs[at], at));
+    else
+      out.push(
+        <Anchor key={at} href={link} onLink={onLink}>
+          {runs.slice(at, end).map(styled)}
+        </Anchor>,
+      );
+    at = end;
   }
-  if (last < text.length) out.push(text.slice(last));
   return out;
+}
+
+function styled(run: Run, key: number): ReactNode {
+  let node: ReactNode = run.text;
+  if (run.code) node = <code key={key}>{node}</code>;
+  if (run.strike) node = <s key={key}>{node}</s>;
+  if (run.italic) node = <em key={key}>{node}</em>;
+  if (run.bold) node = <strong key={key}>{node}</strong>;
+  return node;
 }
 
 /** Plain text whose `@Name`s link to the agents and tasks they name, and its addresses as links. `text` may be the start of the shown text. */
@@ -91,20 +88,10 @@ export function mentionMarkdown(text: string, mentions: readonly MentionLink[]):
 
 /** Plain text with its bare web and email addresses as links. */
 export function linkified(text: string, onLink?: LinkHandler): ReactNode[] {
-  const out: ReactNode[] = [];
-  let last = 0;
-  let k = 0;
-  for (const match of text.matchAll(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|vendetta:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*[^\s<>().,;:!?'\"])?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi)) {
-    const index = match.index ?? 0;
-    if (index > last) out.push(text.slice(last, index));
-    last = index + match[0].length;
-    const [, url, email] = match;
-    out.push(<Anchor key={k++} href={url ?? `mailto:${email}`} onLink={onLink}>{match[0]}</Anchor>);
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+  return drawRuns(linked(text), onLink);
 }
 
+/** A link the kit let through (`markdown::link_target`), or one of the message's own mentions. */
 function Anchor({ href, children, onLink }: { href: string; children: ReactNode; onLink?: LinkHandler }) {
   const reference = parseReference(href);
   if (reference) {
@@ -145,15 +132,15 @@ function Anchor({ href, children, onLink }: { href: string; children: ReactNode;
       </a>
     );
   }
-  const safe = /^(https?:|mailto:|file:)/i.test(href) ? href : undefined;
-  if (!safe) return <span className="link-text">{children}</span>;
+  // A `vendetta://` link this client has no screen for.
+  if (/^vendetta:/i.test(href)) return <>{children}</>;
   return (
     <a
-      href={safe}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       onClick={(event) => {
-        if (onLink?.(safe, event)) event.preventDefault();
+        if (onLink?.(href, event)) event.preventDefault();
       }}
     >
       {children}
@@ -225,40 +212,62 @@ export function ToolLine({ name, detail, done, title, className }: { name: strin
   );
 }
 
-/** In the command screen, a paragraph or list item that is one agent's link is that agent's live row. */
-function AgentLine({ text, children }: { text: string; children: ReactNode }) {
-  const hash = agentLine(text);
-  const topic = useAgentRow(hash);
-  const inCommand = useInCommand();
-  if (topic && hash) return <AgentRow topic={topic} />;
-  // One this client has no chat for: a quiet line, never the raw address.
-  if (hash && inCommand) return <UnknownAgentRow label={agentLineLabel(text)} />;
-  return <>{children}</>;
+/** The agent a paragraph is one link to. */
+function agentAlone(runs: readonly Run[]): string | undefined {
+  const link = runs[0]?.link;
+  return link !== undefined && runs.every((run) => run.link === link) ? agentLine(link) : undefined;
 }
 
-function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQuotes?: boolean; onLink?: LinkHandler; index: number }) {
-  // This device with tool calls hidden shows only what the agent says.
-  const hidesTools = useApp((s) => !s.toolCallsShown);
+/** In the command screen, a paragraph that is one agent's link is that agent's live row. */
+function AgentParagraph({ hash, runs, onLink }: { hash: string; runs: Run[]; onLink?: LinkHandler }) {
+  const { link } = runs[0];
+  const topic = useAgentRow(hash);
+  const inCommand = useInCommand();
+  if (topic) return <AgentRow topic={topic} />;
+  if (inCommand) {
+    // One this client has no chat for: a quiet line, never the raw address.
+    const label = runs.map((run) => run.text).join("").trim();
+    return <UnknownAgentRow label={label === link ? undefined : label} />;
+  }
+  return <p>{drawRuns(runs, onLink)}</p>;
+}
+
+const CALLOUTS: Record<Callout, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" };
+
+function drawBlocks(blocks: readonly MarkdownBlock[], dimQuotes?: boolean, onLink?: LinkHandler): ReactNode[] {
+  return blocks.map((block, index) => drawBlock(block, index, dimQuotes, onLink));
+}
+
+/** A tool call, unless this device hides them and shows only what the agent says. */
+function ToolCall({ name, detail }: { name: string; detail?: string }) {
+  return useApp((s) => s.toolCallsShown) ? <ToolLine name={name} detail={detail} /> : null;
+}
+
+function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLink?: LinkHandler): ReactNode {
   switch (block.type) {
     case "heading": {
       const Tag = (block.level <= 2 ? "h4" : "h5") as "h4";
-      return <Tag className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{inline(block.text, onLink, `h${index}`)}</Tag>;
+      return <Tag key={key} className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{drawRuns(block.runs, onLink)}</Tag>;
     }
-    case "paragraph":
-      return (
-        <AgentLine text={block.text}>
-          <p>{inline(block.text, onLink, `p${index}`)}</p>
-        </AgentLine>
-      );
+    case "paragraph": {
+      const hash = agentAlone(block.runs);
+      if (hash) return <AgentParagraph key={key} hash={hash} runs={block.runs} onLink={onLink} />;
+      return <p key={key}>{drawRuns(block.runs, onLink)}</p>;
+    }
     case "code":
-      return <CodeBlock language={block.language} code={block.text} />;
+      return <CodeBlock key={key} language={block.language} code={block.text} />;
     case "quote":
-      return <blockquote className={cx(dimQuotes && "is-dim")}>{inline(block.text, onLink, `q${index}`)}</blockquote>;
+      return (
+        <blockquote key={key} className={cx(dimQuotes && "is-dim", block.callout && `md-callout md-callout--${block.callout}`)}>
+          {block.callout && <p className="md-callout__name">{CALLOUTS[block.callout]}</p>}
+          {drawBlocks(block.blocks, dimQuotes, onLink)}
+        </blockquote>
+      );
     case "list":
       return (
-        <ul className="md-list">
+        <ul key={key} className={cx("md-list", block.joined && "md-list--joined")}>
           {block.items.map((item, i) => (
-            <li key={i} style={{ paddingInlineStart: item.depth * 18 }}>
+            <li key={i}>
               {item.checked !== undefined ? (
                 <span className={cx("md-check", item.checked && "is-done")} aria-label={item.checked ? "Done" : "Open"} role="img">
                   {item.checked ? <Check size={11} strokeWidth={3} /> : null}
@@ -266,21 +275,19 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
               ) : (
                 <span className="md-marker">{item.marker}</span>
               )}
-              <span className="md-item">
-                <AgentLine text={item.text}>{inline(item.text, onLink, `l${index}-${i}`)}</AgentLine>
-              </span>
+              <div className="md-item">{drawBlocks(item.blocks, dimQuotes, onLink)}</div>
             </li>
           ))}
         </ul>
       );
     case "table":
       return (
-        <div className="md-table">
+        <div key={key} className="md-table">
           <table>
             <thead>
               <tr>
                 {block.header.map((cell, i) => (
-                  <th key={i}>{inline(cell, onLink, `th${index}-${i}`)}</th>
+                  <th key={i}>{drawRuns(cell, onLink)}</th>
                 ))}
               </tr>
             </thead>
@@ -288,7 +295,7 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
               {block.rows.map((row, r) => (
                 <tr key={r}>
                   {row.map((cell, c) => (
-                    <td key={c}>{inline(cell, onLink, `td${index}-${r}-${c}`)}</td>
+                    <td key={c}>{drawRuns(cell, onLink)}</td>
                   ))}
                 </tr>
               ))}
@@ -297,9 +304,9 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
         </div>
       );
     case "rule":
-      return <hr />;
+      return <hr key={key} />;
     case "tool":
-      return hidesTools ? null : <ToolLine name={block.name} detail={block.detail} />;
+      return <ToolCall key={key} name={block.name} detail={block.detail} />;
   }
 }
 
@@ -352,9 +359,7 @@ export const Markdown = memo(function Markdown({
           Earlier updates
         </MoreButton>
       )}
-      {shown.map((block, index) => (
-        <Block key={index} block={block} dimQuotes={dimQuotes} onLink={onLink} index={index} />
-      ))}
+      {drawBlocks(shown, dimQuotes, onLink)}
       {collapsible && !(collapsed && tail) && (
         <MoreButton expand={!!collapsed} onClick={onToggle!}>
           {collapsed ? "Show more" : "Show less"}

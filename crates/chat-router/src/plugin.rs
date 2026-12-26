@@ -8,11 +8,12 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::Duration,
 };
 use vendetta_protocol::Master;
-use vendetta_protocol_rt::Client;
+use vendetta_protocol_rt::{Heartbeat, Kept};
 
 pub use vendetta_protocol::CONFIG_ENV;
 
@@ -36,9 +37,10 @@ pub fn load<T: DeserializeOwned>(
         return parse("", plugin);
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-    vendetta_protocol_rt::config::read_plugin(&path, &raw, plugin, |raw| {
-        let loaded =
-            parse::<T>(raw, plugin).with_context(|| format!("Parse {}", path.display()))?;
+    vendetta_protocol_rt::config::read_plugin(&path, &raw, plugin, |text| {
+        let loaded = read::<T>(text, plugin).map_err(|(table, error)| {
+            vendetta_protocol_rt::config::misread(&error, &table, &path, &raw, text)
+        })?;
         if let Some(settings) = &loaded.settings {
             validate(settings, &loaded.master)?;
         }
@@ -51,9 +53,22 @@ pub fn load<T: DeserializeOwned>(
 /// only the core reads but `secret_approvals`
 /// ([`vendetta_protocol::config::hidden_from_plugin`]).
 pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> {
-    let mut file: toml::Table = toml::from_str(raw)?;
+    read(raw, plugin).map_err(|(table, error)| match table.as_str() {
+        "" => vendetta_protocol_rt::config::unread(&error, raw),
+        _ => anyhow::Error::from(error).context(format!("[{table}]")),
+    })
+}
+
+/// [`parse`], its error with the dotted table it is in: none when `raw` is no TOML.
+fn read<T: DeserializeOwned>(
+    raw: &str,
+    plugin: &str,
+) -> Result<Loaded<T>, (String, toml::de::Error)> {
+    let mut file: toml::Table = toml::from_str(raw).map_err(|error| (String::new(), error))?;
     let master = match file.remove("master") {
-        Some(master) => master.try_into().context("[master]")?,
+        Some(master) => master
+            .try_into()
+            .map_err(|error| ("master".to_owned(), error))?,
         None => Master::default(),
     };
     let settings = match file
@@ -68,7 +83,7 @@ pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> 
             Some(
                 table
                     .try_into()
-                    .with_context(|| format!("[plugins.{plugin}]"))?,
+                    .map_err(|error| (format!("plugins.{plugin}"), error))?,
             )
         }
         None => None,
@@ -180,20 +195,31 @@ pub fn serve(
     let control = vendetta_protocol_rt::control_socket()?;
     vendetta_protocol_rt::exit_on_panic();
     vendetta_protocol_rt::watch_termination()?;
-    let health = Client::connect(&control, plugin)?;
-    health.call("report_health", serde_json::json!({"state":"starting"}))?;
+    let mut health = Kept::start(control.clone(), plugin, |client| {
+        client.call("report_health", serde_json::json!({"state":"starting"}))?;
+        Ok(())
+    })?;
     let directory = vendetta_protocol_rt::notifications_directory();
     vendetta_protocol_rt::private_state_directory(&directory)?;
     service::start(&control, plugin, apps, directory.clone())?;
     let runtime = start(&Serving { control, directory })?;
-    let mut reported = "starting";
-    while !vendetta_protocol_rt::terminating() {
+    // What each connection's worker was told last.
+    let mut reported = (health.client().clone(), "starting");
+    let heartbeat = Heartbeat::new(format!("{plugin} health"), Duration::from_secs(120));
+    while health.running(&heartbeat)? {
         let state = runtime.as_ref().map_or("running", Runtime::status);
-        if state != reported {
-            health.call("report_health", serde_json::json!({"state":state}))?;
-            reported = state;
+        let client = health.client();
+        if !Arc::ptr_eq(client, &reported.0) {
+            reported = (client.clone(), "starting");
         }
-        ensure!(!health.closed(), "Control connection closed");
+        if state != reported.1 && !client.closed() {
+            let told = client.call("report_health", serde_json::json!({"state":state}));
+            // Lost with its connection, it is told again on the next.
+            if told.is_ok() || !client.closed() {
+                told?;
+                reported.1 = state;
+            }
+        }
         thread::sleep(Duration::from_millis(250));
     }
     drop(runtime);

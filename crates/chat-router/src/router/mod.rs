@@ -32,12 +32,6 @@ const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
 const MAX_PROJECTS: usize = 4096;
 pub(crate) const TOPICS_PER_TICK: usize = 8;
-/// Exited chats whose history a tick reads from their transcripts.
-const EXITED_HISTORY_PER_TICK: usize = 2;
-/// A chat whose history could not be read asks again after this, doubling
-/// with each failure up to `HISTORY_RETRY_MAX`.
-const HISTORY_RETRY: Duration = Duration::from_secs(30);
-const HISTORY_RETRY_MAX: Duration = Duration::from_secs(3600);
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 /// Prompts and final replies read for a new turn's prompts: its own and the
@@ -48,6 +42,10 @@ const MAX_QUESTION_MENUS: usize = 128;
 /// How long `services` saying whether tasks are served is trusted.
 const TASKS_RECHECK: Duration = Duration::from_secs(10);
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
+/// A worker whose agent's read failed after this long is asked nothing for as long, doubled up
+/// to `SILENT_MOST` times it. `VENDETTA_TEST_ROUTER_READ_MS` in a test.
+const SLOW_READ: Duration = Duration::from_secs(5);
+const SILENT_MOST: u32 = 12;
 // Helper handoffs and tool starts report Unknown for under a second.
 pub(crate) const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
 /// How long a /delete waits for the stopped conversation to read exited in
@@ -104,6 +102,8 @@ mod delivery_timeout;
 mod events;
 #[path = "../fence_expiry.rs"]
 mod fence_expiry;
+#[path = "../histories.rs"]
+mod histories;
 #[path = "../idle_timeout.rs"]
 mod idle_timeout;
 #[path = "../input/mod.rs"]
@@ -238,17 +238,35 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
+    /// The workers that did not answer a read, until when none waits for them, and that pause.
+    silent: HashMap<String, (Instant, Duration)>,
+    /// The conversations the last reconcile found listed.
+    listed: HashSet<String>,
+    /// Those gone from the listing since, until the history records their
+    /// exit: since when, and when it was last asked.
+    left: HashMap<String, (Instant, Option<Instant>)>,
+    /// How often it is asked again while it does not.
+    pub(crate) left_retry: std::time::Duration,
     /// The title each chat's agent had when its chat was last synced, by
     /// conversation key: one that changed since is synced first.
     synced_titles: HashMap<String, String>,
     /// The owner name each exited chat was last archived under, by
     /// conversation key: one that changed since is archived first.
     archived_names: HashMap<String, String>,
-    /// Conversations whose transcript history this process already showed.
+    /// When the worker last gave no proof that a conversation a process left
+    /// was never saved; asked again after [`SAVED_RECHECK`], as it also
+    /// answers so while it can't tell.
+    saved: HashMap<String, Instant>,
+    /// Conversations whose chat the platform would not delete: since when.
+    undeletable: HashMap<String, Instant>,
+    /// Chats told after a restart of input that was lost: kept while this
+    /// process runs, so the notice is read.
+    recovered: Vec<Destination>,
+    /// The coordinator's enrolled workers as last asked, and when.
+    enrolled: Option<(Instant, Option<HashSet<String>>)>,
+    /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
-    /// Conversations whose history could not be read: when to ask again, and
-    /// how many reads failed in a row (`HistoryRetry`).
-    history_retry: HashMap<String, (Instant, u32)>,
+    histories: histories::Histories,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
     harnesses: vendetta_protocol::Harnesses,
@@ -284,6 +302,18 @@ pub struct Router {
     /// Conversations whose terminal held a message with a dialog only its
     /// screen shows (Codex): looked at each tick until it closes.
     screen_held: HashSet<String>,
+    /// Those of them no card can show, and why: a draft half written in the
+    /// message box, or a screen its harness does not know.
+    uncarded: HashMap<String, vendetta_protocol::InputBlockReason>,
+    /// The message each conversation last tried again after it waited, and how
+    /// often in a row since a terminal refused it that then read as free.
+    retried: HashMap<String, (i64, u32)>,
+    /// When each terminal was last read for its card or for what waits on it.
+    terminal_read: HashMap<String, std::time::Instant>,
+    /// How often that is while nothing waits behind a card, and while a
+    /// message waits that no card can show for.
+    pub(crate) card_every: std::time::Duration,
+    pub(crate) uncarded_every: std::time::Duration,
     /// Conversations with messages waiting on a terminal's dialog that cannot
     /// be checked: since when, `None` once the chat was told of that card.
     unread_held: HashMap<String, Option<std::time::Instant>>,
@@ -445,6 +475,7 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -480,6 +511,7 @@ impl Router {
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
         let service = transport.platform().to_owned();
+        let receipts = receipts::Receipts::restored(&state);
         Ok(Self {
             store,
             state,
@@ -504,10 +536,18 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
+            silent: HashMap::new(),
+            listed: HashSet::new(),
+            left: HashMap::new(),
+            left_retry: std::time::Duration::from_secs(1),
             synced_titles: HashMap::new(),
             archived_names: HashMap::new(),
+            saved: HashMap::new(),
+            undeletable: HashMap::new(),
+            recovered: Vec::new(),
+            enrolled: None,
             history_shown: HashSet::new(),
-            history_retry: HashMap::new(),
+            histories: histories::Histories::default(),
             harnesses: Default::default(),
             harnesses_read: false,
             next_topic: 0,
@@ -520,6 +560,11 @@ impl Router {
             dialogs: HashMap::new(),
             left_dialogs: HashMap::new(),
             screen_held: HashSet::new(),
+            uncarded: HashMap::new(),
+            retried: HashMap::new(),
+            terminal_read: HashMap::new(),
+            card_every: std::time::Duration::from_secs(5),
+            uncarded_every: std::time::Duration::from_secs(1),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
             lost_wait: waiting::LOST_WAIT,
@@ -575,7 +620,7 @@ impl Router {
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
-            receipts: receipts::Receipts::default(),
+            receipts,
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
@@ -856,7 +901,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.control.call(name, args) {
+        match self.asked(name, args) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -864,6 +909,46 @@ impl Router {
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
         }
+    }
+
+    /// Once a worker took `SLOW_READ` to answer nothing, no other read waits for it until its
+    /// pause is over: its chats alone wait.
+    fn asked(&mut self, name: &str, args: Value) -> Result<Value> {
+        let lane = match is_observation(name) || name == "prepare_agent_messages" {
+            true => self.lane_asked(&args),
+            false => String::new(),
+        };
+        if lane.is_empty() {
+            return self.control.call(name, args);
+        }
+        let slow = vendetta_protocol::deadline("ROUTER_READ", SLOW_READ);
+        let pause = match self.silent.get(&lane) {
+            Some((due, _)) if Instant::now() < *due => {
+                let said = format!("No answer to {name}: its worker gave none lately");
+                return Err(vendetta_protocol_rt::Uncertain(said).into());
+            }
+            Some((_, pause)) => (*pause * 2).min(slow * SILENT_MOST),
+            None => slow,
+        };
+        let began = Instant::now();
+        let answer = self.control.call(name, args);
+        if answer.is_err() && began.elapsed() >= slow {
+            self.silent.insert(lane, (Instant::now() + pause, pause));
+        } else {
+            self.silent.remove(&lane);
+        }
+        answer
+    }
+
+    /// Where the agent a call names runs, by its conversation or its handle.
+    fn lane_asked(&self, args: &Value) -> String {
+        let named = args["conversation_key"].as_str();
+        let key = named.or_else(|| {
+            let id = args["id"].as_str()?;
+            let mut handles = self.handles.iter();
+            handles.find_map(|(key, agent)| (agent.id == id).then_some(key.as_str()))
+        });
+        key.map(histories::lane_of).unwrap_or_default()
     }
 
     /// A read of the worker that gives up after `timeout`.
@@ -1208,6 +1293,7 @@ fn is_observation(method: &str) -> bool {
             "agent_info"
                 | "agent_notes"
                 | "alerts"
+                | "conversation_unsaved"
                 | "coordinator_status"
                 | "harnesses"
                 | "idle_agent_status"

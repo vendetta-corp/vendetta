@@ -14,6 +14,9 @@ enum ChatBubble {
     static func above(first: Bool) -> CGFloat { first ? 14 : 6 }
     /// Between one block of a message and the next.
     static let gap: CGFloat = 10
+    /// Between the blocks of a quote or a list's item, and between one item and the next.
+    static let innerGap: CGFloat = 6
+    static let itemGap: CGFloat = 4
 
     /// A row UIKit draws: one message and what draws around it.
     struct Row: Equatable {
@@ -109,12 +112,11 @@ enum ChatBubble {
 
     /// One part of a row's content, top to bottom.
     enum Part {
-        case kicker(NSAttributedString)
+        /// A small heading, and what VoiceOver says for it when not its text.
+        case kicker(NSAttributedString, spoken: String? = nil)
         case text(NSAttributedString, top: CGFloat)
         /// Text on at most so many lines.
         case lines(NSAttributedString, Int)
-        case quote(NSAttributedString)
-        case list([(marker: NSAttributedString, indent: CGFloat, text: NSAttributedString)])
         case tools([NSAttributedString])
         case code(language: NSAttributedString, code: NSAttributedString, raw: String)
         case table([[NSAttributedString]])
@@ -123,6 +125,20 @@ enum ChatBubble {
         case plan([Phase])
         case rule
         case more(title: String, expand: Bool)
+        /// One of these in a quote or a list's item.
+        indirect case nested(Part, Nest)
+    }
+
+    /// Where a part stands in the quotes and items around it.
+    struct Nest {
+        /// How far in its content starts.
+        var left: CGFloat = 0
+        /// The markers of the items it is the first of, and where each starts.
+        var markers: [(text: NSAttributedString, x: CGFloat)] = []
+        /// The bars of the quotes it is in; one that `joins` goes on from the part before.
+        var bars: [(x: CGFloat, color: UIColor, joins: Bool)] = []
+        /// From the part before it, where not `ChatBubble.gap`.
+        var gap: CGFloat?
     }
 
     /// A plan's phase: its name, when the plan has several, and its items.
@@ -214,14 +230,12 @@ enum ChatBubble {
         return content
     }
 
-    /// UIKit's `NSKernAttributeName` for Apple and `isim`.
-    private static let kern: NSAttributedString.Key = {
-        #if !(targetEnvironment(simulator) && arch(x86_64))
-            .kern
-        #else
-            NSAttributedString.Key("NSKern")
-        #endif
-    }()
+    /// An empty stretch in a line of text. Never a letter's kern: UIKit adds that after the letter, isim before it.
+    @MainActor private static func gap(_ width: CGFloat) -> NSAttributedString {
+        let attachment = NSTextAttachment(image: UIImage())
+        attachment.bounds = CGRect(x: 0, y: 0, width: width, height: 1)
+        return NSAttributedString(attachment: attachment)
+    }
 
     @MainActor private static func uiColor(_ color: Color, dark: Bool) -> UIColor {
         var env = EnvironmentValues()
@@ -300,9 +314,31 @@ enum ChatBubble {
         var parts: [Part] = []
         if collapsible && row.collapsed && tail { parts.append(.more(title: "Earlier updates", expand: true)) }
         let shown = row.collapsed ? range.map { rendered.blocks[$0] } ?? rendered.blocks[...] : rendered.blocks[...]
-        for run in MarkdownView.runs(shown, hidingTools: row.hidesToolCalls) {
+        var nest = Nest()
+        add(shown, to: &parts, nest: &nest, secondary: false, row)
+        if collapsible && !(row.collapsed && tail) {
+            parts.append(.more(title: row.collapsed ? "Show more" : "Show less", expand: row.collapsed))
+        }
+        return parts
+    }
+
+    /// Blocks as parts, each where `nest` puts it: the first takes its markers and gap, and what
+    /// follows only its place and bars.
+    @MainActor private static func add(
+        _ blocks: some Sequence<RenderedMarkdown.Block>, to parts: inout [Part], nest: inout Nest, secondary: Bool, _ row: Row
+    ) {
+        func put(_ part: Part) {
+            let plain = nest.left == 0 && nest.markers.isEmpty && nest.bars.isEmpty && nest.gap == nil
+            parts.append(plain ? part : .nested(part, nest))
+            nest.markers = []
+            nest.gap = nil
+            for index in nest.bars.indices { nest.bars[index].joins = true }
+        }
+        let outermost = nest.left == 0
+        for (index, run) in MarkdownView.runs(blocks, hidingTools: row.hidesToolCalls).enumerated() {
+            if index > 0 && !outermost { nest.gap = innerGap }
             if run.count > 1 || run[0].isTool {
-                parts.append(.tools(run.compactMap { block in
+                put(.tools(run.compactMap { block in
                     guard case .tool(let name, let detail) = block.kind else { return nil }
                     return toolLine(name, detail, dark: row.dark)
                 }))
@@ -311,16 +347,41 @@ enum ChatBubble {
             switch run[0].kind {
             case .heading(let level, let text):
                 let font = level <= 2 ? TextFont(style: .headline) : TextFont(bold: true)
-                parts.append(.text(rich(text, font), top: 2))
+                put(.text(rich(text, font, secondary: secondary), top: 2))
             case .paragraph(let text):
-                parts.append(.text(rich(text), top: 0))
-            case .quote(let text):
-                parts.append(.quote(rich(text, secondary: true)))
-            case .list(let items):
-                parts.append(.list(items.map { item in (marker(item, dark: row.dark), CGFloat(item.depth) * 16, rich(item.text, secondary: item.checked == true)) }))
+                put(.text(rich(text, secondary: secondary), top: 0))
+            case .quote(let callout, let blocks):
+                let left = nest.left
+                nest.bars.append((x: left, color: callout?.bar ?? Quiet.rule2UI, joins: false))
+                nest.left = left + 12
+                if let callout {
+                    put(.text(NSAttributedString(string: callout.name, attributes: [
+                        .font: UIFont.second(.semibold), .foregroundColor: callout.ink,
+                    ]), top: 0))
+                    nest.gap = innerGap
+                } else if blocks.isEmpty {
+                    put(.text(rich(AttributedString(" ")), top: 0))
+                }
+                add(blocks, to: &parts, nest: &nest, secondary: secondary || callout == nil, row)
+                nest.bars.removeLast()
+                nest.left = left
+                nest.gap = nil
+            case .list(let items, let joined):
+                let left = nest.left
+                if joined && index > 0 { nest.gap = itemGap }
+                for (index, item) in items.enumerated() {
+                    if index > 0 { nest.gap = itemGap }
+                    let marker = marker(item, dark: row.dark)
+                    nest.markers.append((text: marker, x: left))
+                    nest.left = left + TextMeasure.size(marker, width: 100_000).width + 6
+                    if item.blocks.isEmpty { put(.text(rich(AttributedString(" ")), top: 0)) }
+                    add(item.blocks, to: &parts, nest: &nest, secondary: secondary || item.checked == true, row)
+                }
+                nest.left = left
+                nest.gap = nil
             case .code(let language, let code, let highlighted):
                 let caption = UIFont.preferredFont(forTextStyle: .caption1)
-                parts.append(.code(
+                put(.code(
                     language: NSAttributedString(string: language ?? "code", attributes: [
                         .font: caption, .foregroundColor: Quiet.mutedUI,
                     ]),
@@ -329,17 +390,13 @@ enum ChatBubble {
                 func cells(_ cells: [AttributedString], header: Bool) -> [NSAttributedString] {
                     cells.map { rich($0, TextFont(style: .footnote, bold: header), secondary: header) }
                 }
-                parts.append(.table([cells(header, header: true)] + rows.map { cells($0, header: false) }))
+                put(.table([cells(header, header: true)] + rows.map { cells($0, header: false) }))
             case .rule:
-                parts.append(.rule)
+                put(.rule)
             case .tool:
                 break
             }
         }
-        if collapsible && !(row.collapsed && tail) {
-            parts.append(.more(title: row.collapsed ? "Show more" : "Show less", expand: row.collapsed))
-        }
-        return parts
     }
 
     /// Plain text, its start with Show more once it is long.
@@ -422,9 +479,9 @@ enum ChatBubble {
     /// `ProgressHeading`: the word, 6 points, then the figures.
     @MainActor private static func heading(_ done: UInt32, _ total: UInt32) -> Part {
         let heading = NSMutableAttributedString(string: "Progress", attributes: [.font: kickerFont, .foregroundColor: Quiet.mutedUI])
-        heading.addAttribute(kern, value: 6, range: NSRange(location: heading.length - 1, length: 1))
+        heading.append(gap(6))
         heading.append(NSAttributedString(string: "\(done)/\(total)", attributes: [.font: timeFont, .foregroundColor: Quiet.mutedUI]))
-        return .kicker(heading)
+        return .kicker(heading, spoken: "Progress \(done) of \(total)")
     }
 
     /// A plan's items as `ProgressItemRow` draws them, under their phases' names when there are several.
@@ -460,7 +517,7 @@ enum ChatBubble {
         func title(_ icon: String, _ words: String) -> NSAttributedString {
             let footnote = UIFont.preferredFont(forTextStyle: .footnote)
             let line = NSMutableAttributedString(attributedString: symbol(icon, .preferredFont(forTextStyle: .caption2), Quiet.mutedUI, dark: row.dark))
-            line.append(NSAttributedString(string: " ", attributes: [.font: footnote, kern: 4 - (" " as NSString).size(withAttributes: [.font: footnote]).width]))
+            line.append(gap(4))
             line.append(NSAttributedString(string: words, attributes: [.font: footnote, .foregroundColor: Quiet.mutedUI]))
             return line
         }
@@ -572,7 +629,7 @@ enum ChatBubble {
         let color = Quiet.ink2UI
         let font = UIFont.second(.medium)
         let line = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
-        line.addAttribute(kern, value: 4, range: NSRange(location: line.length - 1, length: 1))
+        line.append(gap(4))
         let caption = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold)
         line.append(symbol(expand ? "chevron.down" : "chevron.up", caption, color, dark: dark))
         return line

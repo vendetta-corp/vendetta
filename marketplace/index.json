@@ -344,7 +344,7 @@
     {
       "id": "gym-log",
       "name": "Gym log",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "summary": "Log a session set by set; rest timers and the session sent to your trainer.",
       "icon": "list",
       "tags": [
@@ -361,13 +361,13 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "4d603362a1826e7f4965abede7cd95c146279f1a0c8496daac146e9f19a54ccc",
-          "size": 3507
+          "sha256": "cf4a8c9595e322ed148061c24b9f758c541732d584887921b7808c2438f34c6c",
+          "size": 3506
         },
         {
           "path": "app.js",
-          "sha256": "11b7531ed667342904072ee8e958c86f50340b5d35bb74e7eda1fd9b98dfd9b6",
-          "size": 9786
+          "sha256": "8ad911c2b330dff7bf621cfc4c72c45ca4a231b779924af82cfc81fee6af8895",
+          "size": 9766
         },
         {
           "path": "core.js",

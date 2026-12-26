@@ -31,10 +31,10 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
-use vendetta_protocol::{Event, Frame};
+use vendetta_protocol::{Event, Frame, rpc::coordinator::COORDINATOR_UNREACHABLE};
 use vendetta_protocol_rt::Uncertain;
 use wire::{Line, Own};
 
@@ -50,6 +50,32 @@ const LOCAL_WRITE: Duration = Duration::from_secs(5);
 /// Connections to the coordinator's proxies open at once on one link: as
 /// many as a worker's target takes of both (`plugins/claude-proxy`).
 pub(crate) const PIPES: usize = 192;
+
+/// How long the other end has to answer a channel's hello.
+/// `VENDETTA_TEST_LINK_HELLO_MS` in a test.
+fn hello_time() -> Duration {
+    vendetta_protocol::deadline("LINK_HELLO", Duration::from_secs(10))
+}
+
+/// A call that was never sent: the link is down, or the other end gave its
+/// channel no hello. In the words of a worker, whose other end is the
+/// coordinator; there it is a worker (`route.rs`, which says so).
+#[derive(Debug)]
+pub struct Unsent(String);
+
+impl Unsent {
+    pub fn why(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{COORDINATOR_UNREACHABLE}: {}", self.0)
+    }
+}
+
+impl std::error::Error for Unsent {}
 
 enum Reply {
     Done(Value),
@@ -106,6 +132,11 @@ pub struct Link {
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
+    /// Lines and pings heard from the peer.
+    heard: AtomicU64,
+    /// `heard` when a channel's hello went unanswered: nothing more is asked of a peer that
+    /// hangs until it is heard again, so it costs each caller nothing.
+    hung: Mutex<Option<u64>>,
     /// Connections to the coordinator's proxies, the worker's end opening them.
     pipes: Arc<Pipes>,
     /// Written whenever a line is queued, so [`drive`] sends it at once
@@ -150,6 +181,8 @@ impl Link {
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
+                heard: AtomicU64::new(0),
+                hung: Mutex::default(),
                 pipes: {
                     let this = this.clone();
                     Pipes::with_most(
@@ -191,7 +224,7 @@ impl Link {
     }
 
     fn send_bytes(&self, line: Vec<u8>) -> Result<()> {
-        ensure!(!self.closed(), "coordinator_unreachable: the link is down");
+        ensure!(!self.closed(), Unsent("the link is down".into()));
         let size = line.len();
         let queued = self.queued.fetch_add(size, Ordering::AcqRel) + size;
         if queued > self.bound || self.out.try_send(line).is_err() {
@@ -201,7 +234,7 @@ impl Link {
             } else {
                 self.close();
             }
-            bail!("coordinator_unreachable: the link stopped reading");
+            bail!(Unsent("the link stopped reading".into()));
         }
         // Full, it is awake already.
         let _ = (&self.wake.1).write(&[0]);
@@ -477,9 +510,27 @@ impl Link {
         self.lease_for_caller(false)
     }
 
+    pub(super) fn hear(&self) {
+        self.heard.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The peer left a hello unanswered.
+    pub fn unanswered(&self) {
+        *self.hung.lock().unwrap() = Some(self.heard.load(Ordering::Acquire));
+    }
+
+    /// Whether the peer left a hello unanswered and was not heard since.
+    pub fn hangs(&self) -> bool {
+        *self.hung.lock().unwrap() == Some(self.heard.load(Ordering::Acquire))
+    }
+
     /// A channel of this end's, said hello on, noting whether the caller is
-    /// an owner worker.
+    /// an owner worker. [`Unsent`] when no hello came back.
     pub fn lease_for_caller(self: &Arc<Self>, owner_caller: bool) -> Result<Lease> {
+        ensure!(
+            self.closed() || !self.hangs(),
+            Unsent("The other side did not answer in time".into())
+        );
         let c = self
             .channels
             .allocate()
@@ -498,8 +549,19 @@ impl Link {
         } else {
             json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
         };
-        self.request(c, "hello", hello, Duration::from_secs(10))
-            .map_err(|error| anyhow!("{error:#}"))?;
+        let (began, whole) = (Instant::now(), hello_time());
+        self.request(c, "hello", hello, whole).map_err(|error| {
+            match error.downcast::<Uncertain>() {
+                Ok(unanswered) => {
+                    // A caller with less time left says nothing of the peer.
+                    if began.elapsed() >= whole {
+                        self.unanswered();
+                    }
+                    Unsent(unanswered.0).into()
+                }
+                Err(error) => error,
+            }
+        })?;
         Ok(lease)
     }
 
@@ -679,8 +741,9 @@ impl Lease {
 }
 
 impl Drop for Lease {
+    /// Nothing of its own waits by now, and its number may be another's lease
+    /// as soon as the peer hears: it touches the channel no more.
     fn drop(&mut self) {
         let _ = self.link.send(&Line::Close { c: self.c });
-        self.link.fail_channel(self.c, "Channel closed");
     }
 }

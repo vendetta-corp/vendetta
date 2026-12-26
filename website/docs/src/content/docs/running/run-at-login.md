@@ -76,6 +76,12 @@ Both are detached, and a repeated start is harmless.
 
 Each starts at login, is kept alive, and carries the `PATH` you ran `install.sh` with. Rerun `install.sh` after changing your `PATH` or installing a provider somewhere new.
 
+Their logs are files only you can read ([where they are](/running/troubleshooting/)):
+
+```sh
+tail -f ~/.local/state/vendetta/notifications/worker.log
+```
+
 To stop one until the next login or install:
 
 ```sh

@@ -172,11 +172,12 @@ def shown(window):
 
 
 def drawn(window):
-    """The same with its colours, each row ending in a carriage return, and its cursor."""
+    """The same with its colours, each row ending in a carriage return, its cursor,
+    and the title its program set, which one the owner gave the window hides."""
     screen, lines = window.screen, []
     screen.as_text_non_visual(lines.append, True, True)
     return {'text': ''.join(lines), 'width': screen.columns, 'height': screen.lines, 'cursor_x': screen.cursor.x,
-            'cursor_y': screen.cursor.y, 'cursor_visible': screen.cursor_visible}
+            'cursor_y': screen.cursor.y, 'cursor_visible': screen.cursor_visible, 'title': window.child_title}
 
 
 @result_handler(no_ui=True)

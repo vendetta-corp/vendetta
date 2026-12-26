@@ -1,6 +1,9 @@
 //! The hub's state: its bounded, resumable event log, messages, blobs, and
 //! snapshots, and the deltas a message's edits send.
+use super::histories::note_copies;
+use super::known::Known;
 use super::*;
+use std::borrow::Cow;
 
 /// A replayable event's text, deflated once it is no longer among the newest.
 pub(super) enum Event {
@@ -204,15 +207,15 @@ pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-/// Transcript history the device holds in the same conversation, which a
-/// snapshot leaves out: the same text in another chat never does.
-fn held(known: &HashSet<String>, conversation: &str, message: &wire::Message) -> bool {
-    message.history
-        && !message.same.is_empty()
-        && message
-            .same
-            .iter()
-            .all(|key| known.contains(&wire::known_key(conversation, key)))
+/// The owner's message as one that waits for its agent, while it does.
+fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
+    let waits = message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting);
+    waits.then(|| wire::MessageReceipt {
+        topic: message.topic.clone(),
+        id: message.id.clone(),
+        receipt: message.receipt,
+        cancellable: message.cancellable,
+    })
 }
 
 impl State {
@@ -257,9 +260,14 @@ impl State {
         if self.workers == workers {
             return;
         }
+        self.hold_list();
+        let places = self.placements_shown();
         self.workers = workers;
         let event = json!({"type": "workers", "workers": self.workers});
         self.emit(event);
+        // A host's reach moves what is kept of its chats' teams.
+        self.places_moved(&places);
+        self.release_list();
     }
 
     pub(crate) fn emit(&mut self, event: Value) {
@@ -335,8 +343,9 @@ impl State {
         &self,
         device: &str,
         features: wire::Features,
-        known: &HashSet<String>,
+        known: &Known,
     ) -> wire::Snapshot {
+        let (messages, joined) = self.snapshot_messages(known);
         wire::Snapshot {
             epoch: self.epoch.clone(),
             seq: self.seq,
@@ -351,22 +360,13 @@ impl State {
                 .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
-            messages: self
-                .messages
-                .iter()
-                .flat_map(|(topic, messages)| {
-                    let conversation = self.known_conversation(topic.as_deref());
-                    messages
-                        .iter()
-                        .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
-                        .filter(move |message| !held(known, &conversation, message))
-                        .cloned()
-                })
-                .collect(),
+            messages: messages.into_iter().map(Cow::into_owned).collect(),
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
+            joined,
+            waiting: self.snapshot_waiting(),
             workers: self.workers.clone(),
             self_worker: self.worker_id.clone(),
             list: self.list.clone(),
@@ -380,8 +380,9 @@ impl State {
         &self,
         device: &str,
         features: wire::Features,
-        known: &HashSet<String>,
+        known: &Known,
     ) -> String {
+        let (messages, joined) = self.snapshot_messages(known);
         #[derive(Serialize)]
         struct Frame<'a> {
             #[serde(rename = "type")]
@@ -393,13 +394,16 @@ impl State {
             harnesses: &'a [wire::Harness],
             groups: Vec<wire::Group>,
             topics: Vec<wire::Topic>,
-            messages: Vec<&'a wire::Message>,
+            messages: Vec<Cow<'a, wire::Message>>,
             root_read: String,
             queues: Vec<wire::Queue>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             progress: Vec<wire::AgentProgress>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            joined: Vec<String>,
+            waiting: Vec<wire::MessageReceipt>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             workers: &'a [wire::WorkerAddress],
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -424,21 +428,13 @@ impl State {
                 .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
-            messages: self
-                .messages
-                .iter()
-                .flat_map(|(topic, messages)| {
-                    let conversation = self.known_conversation(topic.as_deref());
-                    messages
-                        .iter()
-                        .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
-                        .filter(move |message| !held(known, &conversation, message))
-                })
-                .collect(),
+            messages,
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
+            joined,
+            waiting: self.snapshot_waiting(),
             workers: &self.workers,
             self_worker: self.worker_id.as_deref(),
             list: self.list.clone(),
@@ -447,22 +443,100 @@ impl State {
         serde_json::to_string(&frame).expect("wire types serialize")
     }
 
+    /// The messages a snapshot carries, without the transcript history the device holds, and
+    /// the chats that go on before them where nothing between is missing on the device.
+    fn snapshot_messages(&self, known: &Known) -> (Vec<Cow<'_, wire::Message>>, Vec<String>) {
+        let mut sent = Vec::new();
+        let mut joined = Vec::new();
+        for (topic, messages) in &self.messages {
+            let skipped = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+            let all = messages.iter();
+            let messages = messages.iter().skip(skipped);
+            // None of the live ones is an entry that shows beside them.
+            let live = messages.clone().filter(|message| !message.history);
+            let live: HashSet<&String> = live.flat_map(|message| &message.same).collect();
+            let apart = |message: &wire::Message| {
+                message.history && message.same.iter().any(|key| live.contains(key))
+            };
+            let goes_on = skipped > 0 || topic.as_deref().is_some_and(|topic| self.goes_on(topic));
+            let conversation = self.known_conversation(topic.as_deref());
+            // What it said more than once, it may have said before those sent.
+            let overlap = match known.texts(&conversation).exact {
+                true => known.overlap(&conversation, all, goes_on),
+                false => known.overlap(&conversation, messages.clone(), goes_on),
+            };
+            let joined_here = match overlap.exact {
+                true => overlap.settles(messages.clone()),
+                false => overlap.joined,
+            };
+            if joined_here && goes_on {
+                joined.push(topic.clone().unwrap_or_default());
+            }
+            let lacking = messages.filter(|message| !overlap.holds(message));
+            sent.extend(lacking.map(|message| {
+                let new = !overlap.any() && apart(message);
+                let trusted = overlap.joined || overlap.exact;
+                if !(new || overlap.again(message) || trusted && apart(message)) {
+                    return Cow::Borrowed(message);
+                }
+                let mut message = message.clone();
+                message.same.clear();
+                Cow::Owned(message)
+            }));
+        }
+        joined.sort();
+        (sent, joined)
+    }
+
     /// The conversation a `hello`'s `known` keys of a chat's messages name:
     /// its `fleet_key`, the same on every endpoint, else its id.
-    fn known_conversation(&self, topic: Option<&str>) -> String {
+    pub(super) fn known_conversation(&self, topic: Option<&str>) -> String {
         topic.map_or_else(String::new, |topic| {
             self.topic_fleet_key(topic)
                 .unwrap_or_else(|| topic.to_owned())
         })
     }
 
-    /// The chats a snapshot lists that hold more messages than it carries.
+    /// Every owner message that waits for its agent: those held here, and those only
+    /// the router still follows.
+    fn snapshot_waiting(&self) -> Vec<wire::MessageReceipt> {
+        let held = self.messages.values().flatten().filter_map(waiting_receipt);
+        let mut waiting: Vec<_> = held.chain(self.followed.iter().cloned()).collect();
+        waiting.sort_by(|a, b| (&a.topic, &a.id).cmp(&(&b.topic, &b.id)));
+        waiting
+    }
+
+    /// An owner message that waits and is no longer held here.
+    pub(super) fn followed(
+        &self,
+        topic: &Option<String>,
+        id: &str,
+    ) -> Option<&wire::MessageReceipt> {
+        self.followed
+            .iter()
+            .find(|held| held.topic == *topic && held.id == id)
+    }
+
+    /// The router's word on an owner message no longer held here, as after a
+    /// restart: kept while it waits, and told to the devices that hold it.
+    pub(super) fn follow_by_id(&mut self, receipt: wire::MessageReceipt) {
+        self.followed
+            .retain(|held| held.topic != receipt.topic || held.id != receipt.id);
+        self.emit(wire::frame("receipt", &receipt));
+        if receipt.receipt == Some(wire::Receipt::Waiting) {
+            self.followed.push(receipt);
+        }
+    }
+
+    /// The chats a snapshot lists that have more messages than it carries, here or in their
+    /// transcripts.
     fn snapshot_older(&self) -> Vec<String> {
         let mut older: Vec<String> = self
             .messages
             .iter()
             .filter(|(topic, messages)| {
-                messages.len() > SNAPSHOT_MESSAGES
+                (messages.len() > SNAPSHOT_MESSAGES
+                    || topic.as_deref().is_some_and(|topic| self.goes_on(topic)))
                     && topic.as_ref().is_none_or(|topic| {
                         self.persisted
                             .topics
@@ -477,12 +551,10 @@ impl State {
     }
 
     /// The reply to `older`: up to `limit` of a chat's messages ordered
-    /// before `before`, oldest first, as clients order them.
-    pub(crate) fn older(&self, request: wire::Older) -> Value {
-        let limit = request
-            .limit
-            .map_or(50, |limit| limit as usize)
-            .clamp(1, wire::MAX_OLDER);
+    /// before `before`, oldest first, as clients order them. None while its transcript is read
+    /// for them, as nothing held here is that old.
+    pub(crate) fn older(&mut self, connection: u64, request: wire::Older) -> Option<Value> {
+        let limit = older_limit(&request);
         // An empty `before` is from a device holding none of the chat: the newest.
         let before = if request.before.is_empty() {
             u64::MAX
@@ -497,8 +569,12 @@ impl State {
             .filter(|message| order_key(message) < before)
             .collect();
         found.sort_by_key(|message| order_key(message));
-        let more = found.len() > limit;
-        let messages = found[found.len().saturating_sub(limit)..]
+        // What is not read of its transcript yet may be older still.
+        let on = request.topic.as_deref().is_some_and(|topic| {
+            self.goes_on(topic) || !found.is_empty() && self.histories.state(topic).is_some()
+        });
+        let more = found.len() > limit || on;
+        let messages: Vec<_> = found[found.len().saturating_sub(limit)..]
             .iter()
             .map(|message| {
                 let mut message = (*message).clone();
@@ -506,16 +582,13 @@ impl State {
                 message
             })
             .collect();
-        wire::frame(
-            "older_result",
-            &wire::OlderResult {
-                request: request.request,
-                topic: request.topic,
-                before: request.before,
-                messages,
-                more,
-            },
-        )
+        if messages.is_empty() && self.want_page(connection, &request) {
+            return None;
+        }
+        let copies = self.copies_beside(&request.topic, &messages);
+        let mut result = older_result(request, messages, more);
+        note_copies(&mut result, copies);
+        Some(result)
     }
 
     /// The Progress of each chat a snapshot lists.
@@ -540,9 +613,9 @@ impl State {
     pub(crate) fn snapshot_json(&self) -> Value {
         let frame = wire::frame(
             "snapshot",
-            &self.snapshot("device", wire::Features::default(), &HashSet::new()),
+            &self.snapshot("device", wire::Features::default(), &Known::default()),
         );
-        let text = self.snapshot_text("device", wire::Features::default(), &HashSet::new());
+        let text = self.snapshot_text("device", wire::Features::default(), &Known::default());
         assert_eq!(
             serde_json::from_str::<Value>(&text).unwrap(),
             frame,
@@ -600,8 +673,16 @@ impl State {
                 .map_or(0, |index| index + 1);
             messages.insert(at, message);
         }
+        let mut gone = Vec::new();
         while messages.len() > MAX_TOPIC_MESSAGES {
-            messages.pop_front();
+            // One that still waits is followed on by its ID.
+            let oldest = messages.pop_front();
+            self.followed
+                .extend(oldest.as_ref().and_then(waiting_receipt));
+            gone.extend(oldest);
+        }
+        for message in gone {
+            self.let_go(&message);
         }
     }
 
@@ -625,6 +706,7 @@ impl State {
         crate::app_wire::derive(&mut message);
         self.link_refs(&mut message);
         self.push_quiet(message.clone());
+        self.stand_for(&message.topic, &message.id);
         self.emit(json!({"type": "message", "message": message}));
     }
 
@@ -674,6 +756,7 @@ impl State {
         if let Some(stored) = self.message_mut(topic, id) {
             stored.refs = message.refs.clone();
         }
+        self.stand_for(topic, id);
         match before.and_then(|before| progress_delta(&before, &message)) {
             Some(delta) => self.emit(wire::frame("progress", &delta)),
             None => self.emit(json!({"type": "edit", "message": message})),
@@ -831,8 +914,31 @@ impl State {
     }
 }
 
+/// How many messages an `older` request takes.
+pub(super) fn older_limit(request: &wire::Older) -> usize {
+    let limit = request.limit.map_or(50, |limit| limit as usize);
+    limit.clamp(1, wire::MAX_OLDER)
+}
+
+pub(super) fn older_result(
+    request: wire::Older,
+    messages: Vec<wire::Message>,
+    more: bool,
+) -> Value {
+    wire::frame(
+        "older_result",
+        &wire::OlderResult {
+            request: request.request,
+            topic: request.topic,
+            before: request.before,
+            messages,
+            more,
+        },
+    )
+}
+
 /// Where clients place a message: by its numeric ID, else just after its time.
-fn order_key(message: &wire::Message) -> u64 {
+pub(super) fn order_key(message: &wire::Message) -> u64 {
     match message.id.parse::<u64>() {
         Ok(id) if id > 0 => id,
         _ => (message.ts.max(0) as u64)

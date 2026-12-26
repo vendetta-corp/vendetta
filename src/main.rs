@@ -541,6 +541,12 @@ fn run() -> Result<()> {
     } else if cfg!(target_os = "macos") {
         // macOS starts them with 256, which agents and connections pass.
         vendetta_protocol_rt::raise_open_files();
+        // launchd keeps no log of them.
+        vendetta_protocol_rt::keep_log(&match words[0].as_str() {
+            "notify" => vendetta_protocol_rt::notifications_directory().join("worker.log"),
+            "schedule" => vendetta_protocol_rt::state_directory().join("schedules/scheduler.log"),
+            _ => vendetta_coordinator::coordinator::state_directory().join("coordinator.log"),
+        });
     }
     control::methods::install_handles();
     vendetta_projects::above::install();

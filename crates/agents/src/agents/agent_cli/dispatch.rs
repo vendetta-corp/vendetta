@@ -6,8 +6,8 @@ use super::format::{
 };
 use super::resolve::{
     RESUME_READY, Scope, Target, checkout_here, conversation, conversations, default_provider,
-    handle, listed_key, listed_keys, live_or_exited, resolve, resolve_entry, resolve_id,
-    resume_for_input,
+    handle, listed_key, listed_keys, live_or_exited, project_id, resolve, resolve_entry,
+    resolve_id, resume_for_input,
 };
 use super::{Command, CreateArgs, PlanAction, ServiceCommand};
 use anyhow::{Context, Result, bail, ensure};
@@ -100,7 +100,7 @@ fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
     let matches = |entry: &Value| -> bool {
         let key = entry["conversation_key"].as_str().unwrap_or_default();
         if let Some(reference) = &reference {
-            return reference::names_here(key, own.as_deref(), &reference.hash);
+            return reference::names_entry(entry, own.as_deref(), &reference.hash);
         }
         let title = entry["title"].as_str().unwrap_or_default();
         // A harness's status mark leads some titles: `✳ Fix login`.
@@ -142,7 +142,7 @@ fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
 /// How often a launch that clones first asks whether the clone is done.
 const CLONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
-fn run(client: &Client, command: Command) -> Result<Value> {
+pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
     // The conversation whose final replies the result lists, for their links.
     let mut replies = None;
     let (method, arguments) = match command {
@@ -187,6 +187,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             let (id, conversation) = resolve_entry(client, &agent, Scope::Conversation)?;
             replies = Some(conversation);
             typed(ReadAgentHistory {
+                before_ms: None,
                 id: handle(id)?,
                 limit,
                 responses,
@@ -379,12 +380,20 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             // Neither a project nor a cwd: a chat, in a folder of its own.
             // A project here starts in its checkout the worker picks, the
             // main one over a worktree; one with no record, in this folder.
+            // On another place, the project by its record: it knows its
+            // checkout, and this folder is not there.
+            let elsewhere = place.as_deref().is_some_and(|place| place != HOST);
+            let project_id = match &project {
+                Some(project) if elsewhere && cwd.is_none() => project_id(client, project)?,
+                _ => None,
+            };
+            let project = project.filter(|_| project_id.is_none());
             let cwd = match (cwd, &project) {
                 (Some(cwd), _) => Some(std::path::absolute(cwd)?),
                 (None, Some(project)) => Some(
-                    match place.as_deref().is_none_or(|place| place == HOST) {
-                        true => checkout_here(client, project)?,
-                        false => None,
+                    match elsewhere {
+                        false => checkout_here(client, project)?,
+                        true => None,
                     }
                     .map_or_else(std::env::current_dir, Ok)?,
                 ),
@@ -400,6 +409,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("cwd", json!(cwd)),
                     ("provider", json!(provider)),
                     ("project", json!(project)),
+                    ("project_id", json!(project_id)),
                     ("placement", json!(placement)),
                     ("place", json!(place)),
                     ("terminal", json!(terminal)),
@@ -577,6 +587,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     Err(error) => return Err(error),
                 },
                 caller: super::named_agent(),
+                exited: false,
             })?
         }
         Command::Options => typed(LaunchOptions {})?,
@@ -625,9 +636,9 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             client.call(method, arguments)
         }
     };
-    // A launch on a place with no checkout clones one first, then starts there.
+    // A launch on a place not made yet, a clone or a run, has it made first.
     let mut value = if method == "create_agent" {
-        vendetta_protocol::rpc::projects::create_after_clone(ask, arguments, CLONE_POLL)?
+        vendetta_protocol::rpc::projects::create_after_job(ask, arguments, CLONE_POLL, |_| {})?
     } else {
         ask(method, arguments)?
     };

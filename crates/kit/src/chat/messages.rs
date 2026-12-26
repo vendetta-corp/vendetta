@@ -2,13 +2,14 @@
 
 use super::Chat;
 use super::state::{
-    Changes, FORMAT, MAX_MESSAGES, State, UNCONFIRMED, delivery, key, later, reason, same_content,
+    Changes, FORMAT, MAX_MESSAGES, PAIRED, State, UNCONFIRMED, delivery, key, later, reason, sent,
     sort_key,
 };
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use vendetta_app_wire as wire;
+use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
 
 /// Whether a message adds to a chat's unread count; a muted chat's own replies
 /// never do, since the owner muted them.
@@ -78,14 +79,21 @@ impl Chat {
             .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
     }
 
-    /// Content keys (`same`) of the messages held, each with its chat's
-    /// conversation (`app_wire::known_key`), newest first, at most `limit`: a
-    /// `hello` lists them as `known`, so a snapshot leaves out the transcript
-    /// history held here, never the same text in another chat.
+    /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
+    /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
+    /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is
+    /// known to show it and `#ID+LIVE` where the owner's message LIVE is; another live message by its content keys (`same`) and time,
+    /// `KEY@MS`, a running turn's with a `+`.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
         let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.ts));
-        all.into_iter()
+        all.retain(|m| m.delivery != Some(Delivery::Rejected));
+        let mut chats = HashSet::new();
+        let (newest, rest): (Vec<&Message>, Vec<&Message>) =
+            all.into_iter().partition(|m| chats.insert(&m.topic));
+        newest
+            .into_iter()
+            .chain(rest)
             .flat_map(|m| {
                 let conversation = m.topic.as_deref().map_or("", |topic| {
                     self.state
@@ -94,10 +102,25 @@ impl Chat {
                         .and_then(|t| t.fleet_key.as_deref())
                         .unwrap_or(topic)
                 });
-                m.same
-                    .iter()
-                    .flatten()
-                    .map(move |key| vendetta_app_wire::known_key(conversation, key))
+                let turn = m.format == wire::TextFormat::Progress;
+                let entries = m.history.then_some(m.id.as_str());
+                let entries: Vec<&str> = entries.into_iter().chain(m.copies.ids()).collect();
+                let live = entries.is_empty() || turn && !m.history;
+                // One a reply shows says nothing of the prompt before it; which prompt shows one
+                // is named, as the server may know better by now.
+                let shown = match (m.history, m.from) {
+                    (true, _) => String::new(),
+                    (false, Sender::Agent) => "+".to_owned(),
+                    (false, Sender::Owner) => format!("+{}", m.id),
+                };
+                let entries = entries.into_iter().map(|id| format!("#{id}{shown}"));
+                let mark = if turn { "+" } else { "" };
+                let same = m.same.iter().flatten().filter(|_| live);
+                let same = same.map(|key| format!("{key}@{}{mark}", m.ts));
+                entries
+                    .chain(same)
+                    .map(|key| vendetta_app_wire::known_key(conversation, &key))
+                    .collect::<Vec<_>>()
             })
             .take(limit)
             .collect()
@@ -257,23 +280,71 @@ impl Chat {
         self.changes.chat(&k).updated.insert(id.to_owned());
     }
 
+    /// Changes the owner's copy of a send. One in a chat set aside
+    /// (`unclaimed`) changes too, and shows so once a chat claims it.
     pub(super) fn update_local(&mut self, client_id: &str, change: impl FnOnce(&mut Message)) {
-        for (k, list) in self.state.messages.iter_mut() {
-            if let Some(message) = list
-                .iter_mut()
-                .find(|m| m.client_id.as_deref() == Some(client_id) && m.from == Sender::Owner)
-            {
-                change(message);
-                let id = message.id.clone();
-                self.changes
-                    .messages
-                    .entry(k.clone())
-                    .or_default()
-                    .updated
-                    .insert(id);
-                return;
-            }
+        let own =
+            |m: &&mut Message| m.client_id.as_deref() == Some(client_id) && m.from == Sender::Owner;
+        let shown = self
+            .state
+            .messages
+            .iter_mut()
+            .find_map(|(k, list)| Some((k, list.iter_mut().find(own)?)));
+        if let Some((k, message)) = shown {
+            change(message);
+            let id = message.id.clone();
+            self.changes
+                .messages
+                .entry(k.clone())
+                .or_default()
+                .updated
+                .insert(id);
+        } else if let Some(message) = self.state.unclaimed.values_mut().flatten().find(own) {
+            change(message);
         }
+    }
+
+    /// Notes the server a send is written to (`server`: the worker serving
+    /// directly, none for the paired one), the only one that knows its ID. One
+    /// that waited for its link may read as not confirmed by then.
+    pub fn went_to(&mut self, client_id: &str, server: Option<&str>) {
+        let server = server.unwrap_or(PAIRED);
+        let noted = |m: &Message| {
+            let on_its_way = m.delivery == Some(Delivery::Sending)
+                || m.delivery == Some(Delivery::Failed) && m.error.as_deref() == Some(UNCONFIRMED);
+            !on_its_way || m.went_to.last().is_some_and(|last| last == server)
+        };
+        if !self.find_local(client_id).is_some_and(noted) {
+            self.update_local(client_id, |m| {
+                m.went_to.retain(|to| to != server);
+                m.went_to.push(server.to_owned());
+            });
+        }
+    }
+
+    /// Fails a send that did not leave this device, saying `why`. One that
+    /// went to a server before, unanswered, may have run there: it stays not
+    /// confirmed.
+    pub fn fail_local(&mut self, client_id: &str, why: &str) {
+        self.update_local(client_id, |m| {
+            let why = if m.went_to.is_empty() {
+                why
+            } else {
+                UNCONFIRMED
+            };
+            m.delivery = Some(Delivery::Failed);
+            m.error = Some(why.to_owned());
+            m.refusal = None;
+        });
+    }
+
+    /// Keeps where these unanswered sends went, as they leave the chat to go again.
+    fn keep_unanswered(&mut self, gone: impl Fn(&Message) -> bool) {
+        let gone = self.state.messages.values().flatten().filter(|m| gone(m));
+        let went = gone
+            .filter(|m| !m.went_to.is_empty())
+            .filter_map(|m| Some((m.client_id.clone()?, m.went_to.clone())));
+        self.unanswered.extend(went);
     }
 
     /// Inserts or replaces each message in order by ID; owner echoes replace
@@ -290,12 +361,10 @@ impl Chat {
         for (k, batch) in batches {
             let mut list = self.state.messages.remove(&k).unwrap_or_default();
             let change = self.changes.messages.entry(k.clone()).or_default();
-            // A large batch looks up IDs and live content by hash, built once.
+            // A large batch looks up IDs by hash, built once.
             let hashed = batch.len() >= 16;
             let mut positions: Option<HashMap<String, usize>> = None;
-            let mut live: Option<HashSet<String>> = None;
             let mut sorted = true;
-            let mut removed = false;
             let mut appended: Vec<String> = Vec::new();
             fn position(
                 list: &[Message],
@@ -316,6 +385,11 @@ impl Chat {
                     .get(id)
                     .copied()
             }
+            let mut batch = batch;
+            let copied = settle_copies(&mut list, &mut batch);
+            let before = list.len();
+            list.retain(|m| !(m.history && copied.contains(&m.id)));
+            let mut removed = list.len() != before;
             for mut message in batch {
                 // Nothing to show; an edit that empties a message removes it.
                 if message.is_hidden() {
@@ -326,40 +400,9 @@ impl Chat {
                     }
                     continue;
                 }
-                // Transcript history and live delivery can carry the same message.
-                if message.history {
-                    let repeats = if hashed {
-                        let live = live.get_or_insert_with(|| {
-                            list.iter()
-                                .filter(|m| !m.history)
-                                .flat_map(|m| m.same.iter().flatten().cloned())
-                                .collect()
-                        });
-                        message.same.iter().flatten().any(|s| live.contains(s))
-                    } else {
-                        list.iter().any(|m| !m.history && same_content(m, &message))
-                    };
-                    if repeats {
-                        // A corrected copy of a history message that matches a live one also retires the earlier copy.
-                        if let Some(index) = position(&list, &mut positions, hashed, &message.id)
-                            && list[index].history
-                        {
-                            list.remove(index);
-                            positions = None;
-                            removed = true;
-                        }
-                        continue;
-                    }
-                } else if message.same.as_ref().is_some_and(|s| !s.is_empty()) {
-                    let before = list.len();
-                    list.retain(|m| !(m.history && same_content(m, &message)));
-                    if list.len() != before {
-                        positions = None;
-                        removed = true;
-                    }
-                    if let Some(live) = live.as_mut() {
-                        live.extend(message.same.iter().flatten().cloned());
-                    }
+                // A live message shows it.
+                if message.history && copied.contains(&message.id) {
+                    continue;
                 }
                 if let Some(index) = position(&list, &mut positions, hashed, &message.id) {
                     let previous = &list[index];
@@ -437,6 +480,7 @@ impl Chat {
             return false;
         };
         message.delivery = Some(Delivery::Sending);
+        message.went_to = self.unanswered.remove(client_id).unwrap_or_default();
         self.upsert_all(vec![message]);
         true
     }
@@ -455,23 +499,21 @@ impl Chat {
             {
                 return;
             }
-            let message = &mut list[index];
-            if message.id.starts_with("local-") {
-                message.id = id.to_owned();
-            }
-            // Vendetta took it, whatever this device last feared.
-            if message.delivery == Some(Delivery::Failed) {
-                message.delivery = Some(Delivery::Queued);
-                message.error = None;
-            } else {
-                message.delivery = later(message.delivery, Some(Delivery::Queued));
-            }
+            let waited = !sent(&list[index]);
+            taken(&mut list[index], id);
+            let at = sort_key(&list[index]);
             list.sort_by_key(sort_key);
             let change = self.changes.messages.entry(k.clone()).or_default();
             change.reordered = true;
             change.updated.insert(id.to_owned());
+            let k = k.clone();
+            if waited {
+                self.early_from(k, at);
+            }
             return;
         }
+        // In a chat set aside: it shows as taken once a chat claims it.
+        self.update_local(client_id, |m| taken(m, id));
     }
 
     /// Sends still waiting to hear whether Vendetta took them, but for those
@@ -479,28 +521,38 @@ impl Chat {
     /// connection and send once they end. Returns their client IDs.
     pub fn fail_unconfirmed_except(&mut self, keep: &[String]) -> Vec<String> {
         let mut failed = Vec::new();
-        for (k, list) in self.state.messages.iter_mut() {
-            for m in list.iter_mut().filter(|m| {
-                m.from == Sender::Owner
-                    && m.delivery == Some(Delivery::Sending)
-                    && !m.client_id.as_ref().is_some_and(|id| keep.contains(id))
-            }) {
+        let mut fail = |m: &mut Message| {
+            let waits = m.from == Sender::Owner
+                && m.delivery == Some(Delivery::Sending)
+                && !m.client_id.as_ref().is_some_and(|id| keep.contains(id));
+            if waits {
                 m.delivery = Some(Delivery::Failed);
                 m.error = Some(UNCONFIRMED.to_owned());
                 failed.extend(m.client_id.clone());
-                self.changes
-                    .messages
-                    .entry(k.clone())
-                    .or_default()
-                    .updated
-                    .insert(m.id.clone());
             }
+            waits
+        };
+        for (k, list) in self.state.messages.iter_mut() {
+            for m in list {
+                if fail(m) {
+                    self.changes
+                        .messages
+                        .entry(k.clone())
+                        .or_default()
+                        .updated
+                        .insert(m.id.clone());
+                }
+            }
+        }
+        for m in self.state.unclaimed.values_mut().flatten() {
+            fail(m);
         }
         failed
     }
 
     /// Removes these messages, such as the owner's copy of a send that goes again.
     pub fn remove(&mut self, topic: Option<&str>, ids: &[String]) {
+        self.keep_unanswered(|m| ids.contains(&m.id));
         let k = key(topic);
         let Some(list) = self.state.messages.get_mut(&k) else {
             return;
@@ -518,6 +570,7 @@ impl Chat {
 
     /// Removes a failed message, as the owner discarded it or it goes again under its ID.
     pub fn discard(&mut self, client_id: &str) {
+        self.keep_unanswered(|m| m.client_id.as_deref() == Some(client_id));
         let keys: Vec<String> = self.state.messages.keys().cloned().collect();
         for k in keys {
             let list = self.state.messages.get_mut(&k).expect("a held chat");
@@ -660,10 +713,132 @@ impl Chat {
     }
 }
 
+/// Transcript history and live delivery can carry the same message: the live one shows. The IDs
+/// of the entries, of a chat's `list` and of the `batch` that joins it, a live message stands
+/// for; each stands for its own alone, the same words said again are another message.
+fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> HashSet<String> {
+    let at: HashMap<&str, usize> = if batch.len() < 16 {
+        HashMap::new()
+    } else {
+        let list = list.iter().enumerate();
+        list.map(|(at, m)| (m.id.as_str(), at)).collect()
+    };
+    let hashed = batch.len() >= 16;
+    let held = |id: &str| match hashed {
+        true => at.get(id).copied(),
+        false => list.iter().position(|m| m.id == id),
+    };
+    // What each live message of the batch stood for as it was held.
+    let before: Vec<Option<usize>> = batch.iter().map(|m| held(&m.id)).collect();
+    drop(at);
+    let mut replaced = HashSet::new();
+    for (message, before) in batch.iter_mut().zip(&before) {
+        if message.history {
+            continue;
+        }
+        if let Some(before) = *before {
+            replaced.insert(before);
+            message.copies = list[before].copies.clone();
+        }
+        if let Some(entry) = &message.copy_of
+            && !message.copies.has(entry)
+        {
+            let same = message.same.clone().unwrap_or_default();
+            // A turn stands for more than its last; the server knows an owner's better.
+            if message.from == Sender::Owner {
+                message.copies = Copies::default();
+            }
+            message.copies.add(&same, entry);
+        }
+    }
+    // One that was refused is in no transcript.
+    let live = |m: &Message| !m.history && !m.is_hidden() && m.delivery != Some(Delivery::Rejected);
+    let mut lives: Vec<(bool, usize)> = Vec::new();
+    // Without an entry to judge, what is held live has no part in it.
+    let entries = batch.iter().any(|m| m.history);
+    let held = list.iter().enumerate().filter(|_| entries);
+    lives.extend(
+        held.filter(|(at, m)| live(m) && !replaced.contains(at))
+            .map(|(at, _)| (false, at)),
+    );
+    let first = lives.len();
+    let brought = batch.iter().enumerate();
+    lives.extend(brought.filter(|(_, m)| live(m)).map(|(at, _)| (true, at)));
+    let message = |(brought, at): (bool, usize)| match brought {
+        true => &batch[at],
+        false => &list[at],
+    };
+    let mut copies: Vec<Copies> = lives.iter().map(|m| message(*m).copies.clone()).collect();
+    let mut copied: HashSet<String> = copies
+        .iter()
+        .flat_map(Copies::ids)
+        .map(str::to_owned)
+        .collect();
+    let shown: Vec<Shown> = lives.iter().map(|m| shown(message(*m))).collect();
+    // An entry held as it comes was judged when it came.
+    let fresh = |(m, before): (&Message, &Option<usize>)| {
+        m.history
+            && !m.is_hidden()
+            && !copied.contains(&m.id)
+            && before.is_none_or(|before| list[before].same != m.same)
+    };
+    let judge = |entries: Vec<&Message>, live: &[Shown], copies: &mut [Copies], early| {
+        let shown: Vec<Shown> = entries.iter().map(|m| self::shown(m)).collect();
+        let paired = pair(&shown, live, copies, early);
+        let paired = entries.iter().zip(paired);
+        paired
+            .filter_map(|(m, live)| live.map(|_| m.id.clone()))
+            .collect::<Vec<String>>()
+    };
+    let entries = batch.iter().zip(&before).filter(|m| fresh(*m));
+    let entries = entries.map(|(m, _)| m).collect();
+    let mut found = judge(entries, &shown, &mut copies, EARLY_MS);
+    // Those held already, against what the batch brings: a prompt sent now is none of them.
+    if first < lives.len() {
+        let entries = list
+            .iter()
+            .filter(|m| m.history && m.same.is_some() && !copied.contains(&m.id))
+            .collect();
+        found.extend(judge(entries, &shown[first..], &mut copies[first..], 0));
+    }
+    copied.extend(found);
+    for ((brought, at), copies) in lives.into_iter().zip(copies) {
+        match brought {
+            true => batch[at].copies = copies,
+            false => list[at].copies = copies,
+        }
+    }
+    copied
+}
+
+fn shown(message: &Message) -> Shown<'_> {
+    Shown {
+        id: &message.id,
+        from: message.from,
+        format: message.format,
+        ts: message.ts,
+        same: message.same.as_deref().unwrap_or_default(),
+    }
+}
+
 /// Messages moved to the chat `to`.
 pub(super) fn retopic(messages: Vec<Message>, to: &str) -> impl Iterator<Item = Message> + '_ {
     messages.into_iter().map(move |mut message| {
         message.topic = Some(to.to_owned());
         message
     })
+}
+
+/// Vendetta took a send as message `id`, whatever this device last feared.
+fn taken(message: &mut Message, id: &str) {
+    if message.id.starts_with("local-") {
+        message.id = id.to_owned();
+    }
+    message.went_to.clear();
+    if message.delivery == Some(Delivery::Failed) {
+        message.delivery = Some(Delivery::Queued);
+        message.error = None;
+    } else {
+        message.delivery = later(message.delivery, Some(Delivery::Queued));
+    }
 }

@@ -1,6 +1,7 @@
 //! Action, schedule, task, and page request dispatch and worker RPC calls.
 use super::super::*;
 use super::spawn_request_as;
+use vendetta_protocol::rpc::schedules::ScheduleRuns;
 
 /// Identifies an action, schedule, or task request across dispatch and background execution.
 pub(super) struct ActionCall<'a> {
@@ -75,10 +76,20 @@ pub(super) fn command_request(
             request,
             action,
             move |worker| {
-                if action_name == "stop" {
-                    stop_agent(worker, &conversation)
-                } else if action_name == "force_stop" {
-                    force_stop_agent(worker, &conversation)
+                if action_name != "interrupt" {
+                    let (done, process) = if action_name == "stop" {
+                        stop_agent(worker, &conversation)?
+                    } else {
+                        force_stop_agent(worker, &conversation)?
+                    };
+                    // Its agent exited, unless the Stop only reached it.
+                    if done["stopping"] != true
+                        && let Some(topic) = &topic
+                    {
+                        worker.hub.lock().mark_stopped(topic, &process);
+                        worker.hub.changed.notify_all();
+                    }
+                    Ok(done)
                 } else {
                     let done = interrupt_turn(worker, &conversation)?;
                     // The chat keeps where its turn was cut short, for every device and reload.
@@ -437,6 +448,21 @@ pub(in super::super) fn chat_commands(value: &Value, harnesses: &[wire::Harness]
     })
 }
 
+/// `schedule_history`'s workers that did not answer, as the sentences apps show
+/// for the runs missing here (`missing`).
+fn name_missing_runs(answer: &mut Value) -> Result<()> {
+    let Some(unanswered) = answer
+        .as_object_mut()
+        .and_then(|answer| answer.remove("unanswered"))
+    else {
+        return Ok(());
+    };
+    let runs: ScheduleRuns = serde_json::from_value(json!({"unanswered": unanswered}))
+        .context("Invalid schedule history")?;
+    answer["missing"] = json!(runs.missing());
+    Ok(())
+}
+
 /// Runs one scheduler or hub call off the connection thread and answers that
 /// connection alone. A call is sent once: a reply lost after the request went
 /// out is reported as uncertain, and the owner decides what happens next.
@@ -460,10 +486,14 @@ pub(in super::super) fn spawn_call(
         } else {
             CALL_TIMEOUT
         };
-    // Calls that wait on an agent's terminal or first prompt run on their
-    // own connection, so the app's other calls do not wait behind them.
+    // Calls that wait on an agent's terminal, its first prompt, or every other
+    // worker run on their own connection, so the app's other calls do not wait
+    // behind them.
     let alone = (method == "create_agent" && arguments["manager"] == true)
-        || matches!(method, "set_agent_choice" | "send_message");
+        || matches!(
+            method,
+            "set_agent_choice" | "send_message" | "schedule_history"
+        );
     spawn_request_as(
         shared,
         connection,
@@ -479,6 +509,7 @@ pub(in super::super) fn spawn_call(
                 client(worker)?.call_timeout(method, arguments, timeout)?
             };
             if method == "schedule_history" {
+                name_missing_runs(&mut value)?;
                 link_chats(
                     worker,
                     &mut value["history"],

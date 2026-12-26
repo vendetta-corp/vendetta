@@ -76,6 +76,49 @@ struct KeptMark: View {
     }
 }
 
+/// Marks an agent its project's vendetta.toml declares, which auto-delete leaves alone.
+struct DeclaredMark: View {
+    var declared: WireDeclared?
+    /// Off where the row says its state itself.
+    var state = true
+
+    var body: some View {
+        if let declared {
+            NameMark(symbol: "doc.badge.gearshape", label: Self.label(declared, state: state), id: "declared-mark")
+        }
+    }
+
+    /// With why it is stopped where `state`; a failed start has a warning of its own, which says so.
+    static func label(_ declared: WireDeclared, state: Bool) -> String {
+        let why = state && declared.failed == nil ? declared.stateLabel : nil
+        return ["Declared in vendetta.toml", why].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// What stays true of a chat, on its row and in its header: muted, declared in a file, kept or ephemeral. All
+/// follow its name; on a phone the name keeps `muted` alone, and the others (`stays`) follow the place under it.
+struct ChatMarks: View {
+    var topic: Topic
+    /// Names its bell for its row.
+    var row = false
+    var only: Part? = nil
+
+    enum Part { case muted, stays }
+
+    /// Whether it has any of `stays`.
+    static func stays(_ topic: Topic) -> Bool { topic.declared != nil || topic.kept || topic.ephemeral }
+    /// Whether it has any.
+    static func any(_ topic: Topic) -> Bool { topic.muted || stays(topic) }
+
+    var body: some View {
+        if topic.muted, only != .stays { MutedMark(topic: row ? topic.id : nil) }
+        if only != .muted {
+            DeclaredMark(declared: topic.declared)
+            KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
+        }
+    }
+}
+
 /// The mark after a muted agent's name, whose chat notifies no one but for its alerts.
 struct MutedMark: View {
     var topic: String? = nil
@@ -84,9 +127,10 @@ struct MutedMark: View {
 }
 
 /// A worker's icon, as the kit names it (`workerIcon`): a built-in one as its symbol, or
-/// the owner's emoji.
+/// the owner's emoji; a run's as its kind's own mark.
 struct WorkerGlyph: View {
     var icon: String
+    var run: WireRunKind? = nil
     var size: CGFloat = 12
 
     /// The SF Symbol of a built-in icon; nil for an emoji.
@@ -118,7 +162,9 @@ struct WorkerGlyph: View {
     }
 
     var body: some View {
-        if let symbol = Self.symbol(icon) {
+        if let run {
+            RunMark(run: run, size: size)
+        } else if let symbol = Self.symbol(icon) {
             Image(systemName: symbol).font(.system(size: size, weight: .regular))
         } else {
             Text(icon).font(.system(size: size))

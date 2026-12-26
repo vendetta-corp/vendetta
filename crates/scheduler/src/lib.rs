@@ -37,8 +37,8 @@ pub use cli::{Cli, cli};
 pub use commands::{Command, ScheduleArgs, command, request, request_confirmed, serve};
 pub use dispatch::{DispatchUncertain, MAX_HOOK_DATA, Trigger, trigger, uncertain};
 pub use state::{
-    SCHEDULE_PREFIX, conversation_of, normalize_at, normalize_given_at, records, schedule_id,
-    snapshot, validate, validate_prompt,
+    SCHEDULE_PREFIX, conversation_of, normalize_at, normalize_given_at, private, records,
+    schedule_id, snapshot, validate, validate_prompt,
 };
 pub use sync::{
     Change, Claimed, Committed, MAX_PLUGIN_SCHEDULES, cache, left, plugin_remove, plugin_upsert,
@@ -91,6 +91,12 @@ pub trait Agents {
     /// coordinator's, and `state.json` caches them. None alone.
     fn coordinated(&self) -> Option<String> {
         None
+    }
+    /// The worker's answer to `method`, which asks the other workers too; `None`
+    /// without a coordinator, or when no worker runs here.
+    fn ask_worker(&self, method: &str, params: Value) -> Result<Option<Value>> {
+        let _ = (method, params);
+        Ok(None)
     }
     /// Records `changes` with the coordinator first: the changed records as
     /// it keeps them, or why not (`coordinator_unreachable`, `schedule_conflict`).

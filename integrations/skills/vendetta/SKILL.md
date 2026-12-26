@@ -13,8 +13,8 @@ phone.
 ## What they see
 
 - Your final reply, as a chat message rendered as Markdown: headings, lists,
-  tables, links, code. Lead with the result. Keep paragraphs short and tables
-  narrow enough for a phone.
+  tables, links, code, callouts (`> [!WARNING]`). Lead with the result. Keep
+  paragraphs short and tables narrow enough for a phone.
 - While you work: your commentary between tool calls, your thinking, and your
   Progress (your todo list).
 - For any multi-step task, keep your Progress current with your harness's todo
@@ -262,7 +262,8 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   words they will read; keep it short and free of anything secret. The call waits 90 s (`--wait SECONDS`, up to 600); unanswered,
   it prints a request id and exits 75. You get a message when they decide; then run the
   same command again with `--request ID`. If they deny it, don't ask again unless they
-  say so.
+  say so. If it says too many requests wait for the owner, ask for nothing more until they
+  answer.
 - A grant usually covers this conversation, so later commands run at once.
 - `save` makes a new item from stdin, or with `--from -- CMD` from that command's
   output, which you never see: use it for a token you mint. CMD runs only once the vault
@@ -343,13 +344,13 @@ the shape of what that command prints, generated from Vendetta's protocol, as do
 [command reference](https://docs.vendetta.sh/running/commands/). The ones read most:
 
 <!-- generated: agent-output -->
-- `agent list` (`list_agents`): `{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}`
+- `agent list` (`list_agents`): `{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}`
 - `agent find`: `{matches: [entry]}`, each entry as `list` or `history` gives it, with its `link`
-- `agent history` (`list_history`): `{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}`
+- `agent history` (`list_history`): `{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}`
 - `agent team` (`team`): `{choices: {NAME: {effort, model}}, manager, members}`
 - `agent question` (`read_agent_question`): `{id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}`
 - `agent transcript` (`read_agent_history`): `{messages: [{anchor, error, hidden, interrupted, joined, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, record, response, text, thinking, ts_ms}], supported}`
-- `agent wait` (`wait_for_agent`): `{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}`
+- `agent wait` (`wait_for_agent`): `{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}`
 - `agent info` (`agent_info`): `{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], login: {provider, source}, logins: [{provider, source}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}`
 - `agent delete` (`delete_agent`): `{agent, continues, deleted, reason, rejected, topics}`
 <!-- /generated -->

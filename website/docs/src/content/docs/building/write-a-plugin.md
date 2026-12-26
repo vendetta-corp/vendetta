@@ -186,7 +186,7 @@ The first request on a connection is `hello`:
 
 ```json
 {"type":"request","id":1,"method":"hello","params":{"plugin":"notes","protocol":1}}
-{"type":"response","id":1,"result":{"protocol":1,"tmux_socket":"/tmp/tmux-1000/default","version":"0.1.0","build":"…"}}
+{"type":"response","id":1,"result":{"protocol":1,"tmux_socket":"/tmp/tmux-1000/default","version":"0.3.0","build":"…"}}
 ```
 
 The reply names the worker's version and build. `plugin` is a label. The worker knows the plugin by its process: the PID and start time of the exact program it started. A wrapper script must `exec` the plugin, or the worker supervises the wrapper and refuses the calls only a supervised plugin may make, `report_health` among them.
@@ -224,7 +224,7 @@ Plugins put UI into the apps as data. The apps and the chooser draw it with thei
 
 The Clear button's `on` is `{"action": "clear"}`. A press reaches the plugin as a `ui_call {call, plugin}` event on the `ui_calls` topic. `ui_take` gives `{call, page, node, action, args, context, caller}`, with `action` and `args` exactly as the plugin published them, so a device can name a node and nothing more. `ui_reply` answers, here with a `notice` the app shows. `confirm` is a sentence the app asks before it calls.
 
-[Plugin UI](/building/plugin-ui/) lists every slot, layout, and element. Beyond `nav`, a plugin can put a row in the apps' Settings that opens a settings page of switches, give a row its own actions menu, copy text to the clipboard with `{copy}`, and hand New agent or a running agent a `draft` to send. The forges and secrets pages are built from these.
+[Plugin UI](/building/plugin-ui/) lists every slot, layout, and element. Beyond `nav`, a plugin can give a row its own actions menu, copy text to the clipboard with `{copy}`, and hand New agent or a running agent a `draft` to send. The forges page is built from these.
 
 ## Reacting to events
 

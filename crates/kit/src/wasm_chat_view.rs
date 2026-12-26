@@ -146,6 +146,12 @@ pub fn markdown_rendered(text: &str) -> String {
     serde_json::to_string(&crate::excerpt::rendered(text)).unwrap_or_default()
 }
 
+/// Plain text with its bare addresses as links, as JSON runs (`markdown::linked`).
+#[wasm_bindgen(js_name = markdownLinked)]
+pub fn markdown_linked(text: &str) -> String {
+    serde_json::to_string(&crate::markdown::linked(text)).unwrap_or_default()
+}
+
 /// The reference a link names, as JSON `{hash, anchor?}` (`crate::references`).
 #[wasm_bindgen(js_name = referenceParse)]
 pub fn reference_parse(link: &str) -> Option<String> {

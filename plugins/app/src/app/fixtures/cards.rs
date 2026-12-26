@@ -369,6 +369,7 @@ pub(super) fn secrets() -> Value {
         provider: Some("claude".into()),
         project: Some("vendetta".into()),
         sandbox: None,
+        worker: None,
         person: None,
     };
     let card = |id: &str, text: &str, secret: wire::SecretCard| {

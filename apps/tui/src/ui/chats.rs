@@ -57,6 +57,9 @@ impl App {
             return Some(live_key(&entry.provider, entry.pid, &entry.session_id));
         }
         let row = self.rows.get(self.selected)?;
+        if let Some(key) = row.key.strip_prefix(ENDED_ROW) {
+            return Some(key.to_owned());
+        }
         row.agents
             .first()
             .and_then(|index| self.unplaced.get(*index))
@@ -96,7 +99,7 @@ impl App {
     /// The conversation key of a live agent: a sandbox's, a shared one's or
     /// another worker's as wrapped here, since its session alone may also be
     /// this host's.
-    fn agent_key(&self, agent: &vendetta_protocol::agent::Agent) -> String {
+    pub(super) fn agent_key(&self, agent: &vendetta_protocol::agent::Agent) -> String {
         match self.sandbox(agent.pid) {
             Some(sandbox) => sandbox.conversation_key.clone(),
             None => {
@@ -339,6 +342,38 @@ impl App {
     pub(super) fn name_chats_worker(&mut self) {
         if let (Some(chats), Some(id)) = (self.chats.as_mut(), &self.teams.own_worker_id) {
             chats.set_own_worker(id);
+        }
+    }
+
+    /// Drops the ended rows of chats deleted in Chats or on another device,
+    /// before `ended_chats` is read again.
+    pub(super) fn forget_deleted_chats(&mut self) {
+        let Some(gone) = self.chats.as_mut().map(ChatView::take_deleted) else {
+            return;
+        };
+        if gone.is_empty() {
+            return;
+        }
+        let own = self.chats_own_worker();
+        let keys: Vec<String> = self
+            .teams
+            .ended
+            .iter()
+            .filter(|chat| {
+                let names = KeyNames::of(&chat.conversation_key, own);
+                gone.iter().any(|gone| names.is(gone))
+                    // Another chat of it may stay, as the app made two one.
+                    && self
+                        .chats
+                        .as_ref()
+                        .is_none_or(|chats| chats.conversation_topic(&chat.conversation_key).is_none())
+            })
+            .map(|chat| chat.conversation_key.clone())
+            .collect();
+        if !keys.is_empty() {
+            self.deleted_chats.extend(keys);
+            self.rows_stale = true;
+            self.settle_rows();
         }
     }
 

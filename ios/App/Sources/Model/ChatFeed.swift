@@ -103,6 +103,8 @@ final class ChatFeed {
     /// What those are worded from (`AppModel.refreshWords`).
     struct Said: Equatable {
         var place: PlacePart.Facts
+        /// The kind of run its host is.
+        var run: WireRunKind?
         var words: RowWords.Facts
         var strip: StripLine.Facts
     }
@@ -113,8 +115,9 @@ final class ChatFeed {
         guard said != next else { return }
         let old = said
         said = next
-        if old?.place != next.place {
-            let place = PlacePart.line(next.place)
+        if old?.place != next.place || old?.run != next.run {
+            var place = PlacePart.line(next.place)
+            if let host = place.firstIndex(where: { $0.kind == .host }) { place[host].run = next.run }
             if self.place != place { self.place = place }
         }
         if old?.words != next.words {
@@ -328,12 +331,12 @@ final class ChatFeed {
         if self.look != look { self.look = look }
     }
 
-    /// The change on its way to the chat, as its header's spinner names it
-    /// (`chat_row::look`'s mark); nil while none is.
-    private(set) var busy: String?
+    /// What its header shows after the name (`chat_row::look`'s mark): its failed start, or the
+    /// change on its way to the chat; nil while neither is.
+    private(set) var headMark: RowLook.Mark?
 
-    func showBusy(_ busy: String?) {
-        if self.busy != busy { self.busy = busy }
+    func showHead(_ mark: RowLook.Mark?) {
+        if headMark != mark { headMark = mark }
     }
 
     /// The chat's row menu, swipes and Stop, as the kit lists them: plain values

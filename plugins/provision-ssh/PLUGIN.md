@@ -4,7 +4,7 @@ summary: Sandboxes on another host you reach over SSH
 category: People, sandboxes and hosts
 platforms: linux, macos
 requires: SSH to a host with Docker or Podman
-media: ssh-sandbox-focus
+media: pick-place-focus
 docs: running/sandboxes#on-another-host
 ---
 

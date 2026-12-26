@@ -18,10 +18,18 @@ const CLOSING: Duration = Duration::from_secs(5);
 /// How often it is looked at while it runs.
 const LOOK: Duration = Duration::from_millis(100);
 
+/// The wrapper of [`wrap_for_group`], which ends with this process. On Linux it is
+/// signalled then, and stops its scope before its group; the watcher of an `OwnedChild`
+/// would kill it in the middle of that. Elsewhere there is no such signal, and no scope.
+#[cfg(target_os = "linux")]
+type Wrapper = std::process::Child;
+#[cfg(not(target_os = "linux"))]
+type Wrapper = vendetta_protocol_rt::child::OwnedChild;
+
 /// Its group is killed as it is dropped, however it ended; it is waited for only
 /// then, so that its pid, which names the group, is still its own.
 struct ProbeGroup {
-    child: std::process::Child,
+    child: Wrapper,
     unit: Option<String>,
 }
 
@@ -149,11 +157,11 @@ fn start(inner: Command, unit: &str, stdin: Stdio, stdout: Stdio) -> Result<Prob
     let scoped = vendetta_instance::own_unit(inner, unit);
     let unit = scope_unit(&scoped);
     let mut command = wrap_for_group(scoped, unit.as_deref());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.stdin(stdin).stdout(stdout).stderr(Stdio::null());
     // It ends with the plugin: left running, it writes into the state the worker leaves.
     #[cfg(target_os = "linux")]
-    {
+    let child = {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let parent = std::process::id() as libc::pid_t;
         unsafe {
             std::os::unix::process::CommandExt::pre_exec(&mut command, move || {
@@ -165,12 +173,10 @@ fn start(inner: Command, unit: &str, stdin: Stdio, stdout: Stdio) -> Result<Prob
                 Ok(())
             });
         }
-    }
-    let child = command
-        .stdin(stdin)
-        .stdout(stdout)
-        .stderr(Stdio::null())
-        .spawn()?;
+        command.spawn()?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let child = Wrapper::spawn(&mut command)?;
     Ok(ProbeGroup { child, unit })
 }
 

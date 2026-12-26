@@ -268,7 +268,7 @@ struct ChatActions: ViewModifier {
         case .stopManaging: modals?.dialog = .dissolve(topic: topic.id, title: title)
         case .retry: Task { await model.retryStart(topic: topic.id) }
         case .start:
-            if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
+            if let declared = topic.declared { Task { await model.startDeclared(declared) } }
         case .restart:
             Task {
                 if await model.restart(topic: topic.id) { modals?.dialog = .restart(topic.id) }
@@ -522,7 +522,7 @@ struct ChatPictureSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    RowMark(symbol: info?.master == true ? "crown" : info?.picture == nil ? "person" : nil, picture: info?.picture, size: 96)
+                    RowMark(symbol: info?.master == true ? "crown" : "person", picture: info?.picture, size: 96)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                 }

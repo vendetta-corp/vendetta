@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -149,8 +149,8 @@ same. It takes no `source` or `path`, and can't be removed.
 A workflow's text reaches your agents as your own instructions, so nothing applies before
 you have read it: `install` prints the whole of it and pins the commit you saw. `update`
 fetches it again, shows what changed, and moves to the new commit once you confirm; until
-then the old one applies. Only you install, update, change, or remove one, at your terminal
-or in the Vendetta app; agents may `review` and `show`.
+then the old one applies. Only you install, update, change, or remove one, at your terminal;
+agents may `review` and `show`.
 
 `vendetta workflow fork NAME DIR` copies an installed workflow into a folder of yours and
 reads it from there, live, to change any part of it.

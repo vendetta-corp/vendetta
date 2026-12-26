@@ -125,6 +125,10 @@ fn blob_ids_name_pages_inside_the_folder_only() {
     ] {
         assert_eq!(page_name(bad), None, "{bad}");
     }
+    for end in wire::LINE_BREAKS {
+        let bad = format!("p0011223344556677.a{end}b");
+        assert_eq!(page_name(&bad), None, "{bad:?}");
+    }
 }
 
 #[test]
@@ -375,7 +379,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     let entry = crate::HistoryEntry {
         owner: true,
         text: prompt,
-        ts_ms: 1_700_000_000_000,
+        ts_ms: crate::app_devices::now_ms(),
         key: 3,
         response: false,
         thinking: false,
@@ -542,4 +546,32 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
         );
     }
     Hub::open(directory.path().to_path_buf()).unwrap();
+}
+
+#[test]
+fn a_saved_page_whose_name_opens_nothing_is_forgotten() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    let kept = |state: &State| {
+        let pages: Vec<String> = state
+            .persisted
+            .page_chats
+            .iter()
+            .map(|chat| chat.page.clone())
+            .collect();
+        (state.persisted.topics[&chat].pins.clone(), pages)
+    };
+    let names = ["tracker".to_owned(), "a\u{2028}b".to_owned()];
+    {
+        let mut state = hub.lock();
+        for name in &names {
+            state.page_seen(name, Some(&chat));
+        }
+        state.set_pins(&chat, names.to_vec()).unwrap();
+        assert_eq!(kept(&state), (names.to_vec(), names.to_vec()));
+    }
+    let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
+    let one = names[..1].to_vec();
+    assert_eq!(kept(&reopened.lock()), (one.clone(), one));
 }

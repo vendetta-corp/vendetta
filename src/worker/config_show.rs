@@ -5,6 +5,7 @@
 use crate::config_keys::{Node, dotted};
 use anyhow::{Result, bail};
 use std::path::Path;
+use vendetta_base::project_identity::without_login;
 use vendetta_base::settings::shared::{Layers, leaves, lookup};
 
 /// The lines `config show` prints for the config at `config`.
@@ -76,7 +77,8 @@ fn unset(key: &str, node: Node) -> String {
     }
 }
 
-/// `KEY = VALUE  # SOURCE`; a password or token is said to be set, never printed.
+/// `KEY = VALUE  # SOURCE`; a password or token is said to be set, never printed,
+/// and a URL is printed without its login.
 fn line(key: &str, value: &toml::Value, source: &str) -> String {
     let parts = crate::config_keys::parts(key).unwrap_or_default();
     let node = crate::config_keys::node(&parts);
@@ -85,7 +87,7 @@ fn line(key: &str, value: &toml::Value, source: &str) -> String {
     }
     let value = match value {
         toml::Value::Table(table) if table.is_empty() => "{}".to_owned(),
-        value => toml::Value::to_string(value),
+        value => without_login(&value.to_string()),
     };
     format!("{key} = {value}  # {source}")
 }
@@ -136,12 +138,28 @@ mod tests {
             "{table:?}"
         );
         assert!(lines(&config, Some("no.such")).is_err());
+        // A URL without its login.
+        std::fs::write(
+            &config,
+            "[plugins.notes]\nsource = 'https://me:invented-pw@h.dev/o/notes'\n\
+             mirrors = ['https://t@h.dev/a', 'git@h.dev:o/b']\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lines(&config, Some("plugins.notes")).unwrap()[..2],
+            [
+                "plugins.notes.mirrors = [\"https://h.dev/a\", \"git@h.dev:o/b\"]  # this worker",
+                "plugins.notes.source = \"https://h.dev/o/notes\"  # this worker",
+            ]
+        );
         for text in [
             "[harnesses.claude.env]\nAPI_KEY = 'sk-1'\n",
             // A token where a reference belongs, or in a list of tables.
             "[plugins.telegram]\ntoken = { secret = 'sk-1' }\n",
             "[plugins.telegram]\ntoken = { env = 'sk-1' }\n",
             "[[plugins.mine.accounts]]\ntoken = 'sk-1'\n",
+            // White space in a URL's login.
+            "[plugins.mine]\nurl = 'https://me:a sk-1@h.dev/o'\n",
         ] {
             std::fs::write(&config, text).unwrap();
             let shown = lines(&config, None).unwrap().join("\n");

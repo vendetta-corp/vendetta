@@ -8,7 +8,7 @@ The page draws only what the state holds: each session is a new state, never a n
 ## The state
 
 `vendetta apps use` prints the state file. You write every key but `log` and `glance`;
-the page writes only those: `glance` is the line a Home Screen pin shows ("Arms + Core ·
+the page writes only those: `glance` is a line that sums up the session ("Arms + Core ·
 9/22 sets"), which you may set for a new session. Write a temporary file and rename it over the state file. The
 open page follows the state file: what you write shows without reopening.
 

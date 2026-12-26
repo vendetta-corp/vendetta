@@ -218,6 +218,7 @@ impl Driver {
             match socket.read() {
                 Ok(Message::Text(text)) => {
                     self.heard = Instant::now();
+                    link.hear();
                     busy = true;
                     let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
                     match link.received(line)? {
@@ -230,6 +231,7 @@ impl Driver {
                 Ok(Message::Close(_)) => return Ok(Pass::Ended),
                 Ok(_) => {
                     self.heard = Instant::now();
+                    link.hear();
                     busy = true;
                 }
                 Err(tungstenite::Error::Io(error)) if waits(&error) => {}

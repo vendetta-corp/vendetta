@@ -28,6 +28,16 @@ impl Router {
             .any(|send| send.update.sequence == sequence)
     }
 
+    /// Whether the update `sequence` is being sent or transcribed off the
+    /// router's thread, or waits behind one that is.
+    pub(in super::super) fn in_flight(&self, sequence: i64) -> bool {
+        let sending = self.sending.iter().map(|send| (&send.update, &send.held));
+        let spoken = self.spoken.iter().map(|send| (&send.update, &send.held));
+        sending.chain(spoken).any(|(update, held)| {
+            update.sequence == sequence || held.iter().any(|held| held.sequence == sequence)
+        })
+    }
+
     pub(in super::super) fn is_stop_command(&self, update: &Incoming) -> bool {
         update.callback.is_none()
             && update.voice.is_none()
@@ -334,10 +344,12 @@ impl Router {
                 receipt["reason"].clone(),
             )
             .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
-            // A dialog holds its terminal: its card, the message behind it.
+            // Something holds its terminal: its card, the message behind it. An
+            // approval its state does not tell of is seen there alone too.
+            let unsaid = reason == vendetta_protocol::InputBlockReason::Approval
+                && current.state != AgentState::Approval;
             if !deleted
-                && reason == vendetta_protocol::InputBlockReason::TerminalPrompt
-                && images_empty
+                && (reason.holds_terminal() || unsaid)
                 && let Some(index) = index
                 && self.held_by_dialog(index, current, update)?
             {
@@ -421,9 +433,13 @@ impl Router {
         {
             self.notice(&update.destination, output)?;
         }
-        // A photo's batch has no read to follow.
-        if images_empty && let Some(message) = update.message_id.as_deref() {
-            self.follow_prompt(&update.destination, message, &receipt);
+        if let Some(message) = update.message_id.as_deref() {
+            if images_empty {
+                self.follow_prompt(&update.destination, message, &receipt);
+            } else {
+                // A photo's batch has no read to follow.
+                self.end_held(&update.destination, message, None);
+            }
         }
         if let Some(pending) = update
             .marks

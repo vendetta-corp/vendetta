@@ -15,10 +15,6 @@ runs with no table; Proton Pass is turned on with its table:
 [plugins.proton-pass]
 ```
 
-Or press **Turn on Proton Pass** in the app, under Sharing → Passwords, which adds that
-table. The same page lists every credential Vendetta knows of, by name only: config's
-references and commands, and the items in the vaults agents see.
-
 It signs in with a Proton Pass token of its own; [Plugins](plugins.md) lists its
 settings. Any other password manager plugin is asked nothing until you confirm it with
 `vendetta secret confirm`, as below, and again whenever its command changes. Check it:
@@ -87,9 +83,8 @@ plugin can't start and you get an alert. Confirm in a terminal:
 vendetta secret confirm
 ```
 
-or with Confirm in Sharing → Passwords. An agent that changed the config runs
-`vendetta secret confirm` itself: you get a card in its chat in the apps and the chooser,
-listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
+An agent that changed the config runs `vendetta secret confirm` itself: you get a card in
+its chat in the apps and the chooser, listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
 asking. Pointing a plugin at another item, naming a new one, or changing the `command`
 of a table that names one waits for you again. A coordinator's references are confirmed
 on the worker that reads them ([Coordinator](coordinator.md#the-coordinators-config)). A plugin reads only the references in its
@@ -109,7 +104,7 @@ item = "pass://Agents/GitHub PAT"       # read without asking
 projects = ["vendetta"]                 # every project when left out
 ```
 
-Sharing → Passwords edits the same list; the two add up. An agent asking for an item in
+An agent asking for an item in
 another vault is told it doesn't exist, and you see no card.
 
 Changes to `[secrets]` that let agents do more (a vault, an allow entry, YOLO) wait for
@@ -135,8 +130,15 @@ The reason and command are the agent's own words. Your choice:
 | Project | every agent of the project | the hours you pick, 7 days at most |
 | Always | every agent of the project | you remove it from the allow list |
 
+A command that reads several items uses up every Once approval it relies on, all together or
+none. When it cannot have got a value, as when the vault is locked, the approvals stay good until
+they expire. An item that a longer approval, the allow list or YOLO covers uses up no Once.
+
 A save shows the vault it goes to; pick another before you approve. A card nobody
-answers expires after 10 minutes. From a terminal:
+answers expires after 10 minutes. One agent has at most 16 cards open (a sandbox's agents
+together), and all agents of a worker 64: past that a new request is refused until you answer. The
+same request made again waits on its open card, unless another command still waits on it or it
+is about to expire. From a terminal:
 
 ```sh
 vendetta secret requests                     # open cards
@@ -145,8 +147,18 @@ vendetta secret decide ID --allow --scope project --minutes 120   # 480 by defau
 vendetta secret decide ID --deny
 ```
 
+With a [coordinator](coordinator.md), cards of agents on every worker show in each app, chat, and
+chooser, naming the worker, and your answer goes there. While that worker is out of reach its cards
+wait, and nothing is decided; `vendetta secret requests` and the chooser's list name it.
+
+In a terminal opened over ssh from another machine, these commands and the chooser show and decide
+only the cards of agents on the worker you are logged in to, and say so. Answer the others in an
+app, or in a terminal on the machine whose agent asks. This prevents accidents; it is not a security
+boundary.
+
 Telegram and Discord show cards unless their table says `secret_approvals = false`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.
+With a coordinator, one turned off on a worker shows no card of that worker's agents anywhere.
 
 ### Asks
 

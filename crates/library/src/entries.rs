@@ -1,10 +1,11 @@
-//! What the coordinator keeps (`library.json`, no credential in it) and
-//! what it pushes to workers: the manifest, with no server's URL, headers,
-//! or tokens.
+//! What the coordinator keeps (`library.json`, no credential in it but one the
+//! owner gave in a skill's source) and what it pushes to workers: the
+//! manifest, with no server's URL, headers, or tokens.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use vendetta_base::source::Source;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Live {
@@ -20,7 +21,7 @@ pub struct SkillEntry {
     pub bytes: u64,
     #[serde(default)]
     pub description: String,
-    /// As the owner gave it, which `update` fetches again.
+    /// As the owner gave it, its login too: read it with [`SkillEntry::source`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
@@ -33,6 +34,13 @@ pub struct SkillEntry {
     pub builtin: bool,
     #[serde(default)]
     pub installed_ms: i64,
+}
+
+impl SkillEntry {
+    /// Where it was fetched from, which `update` fetches again.
+    pub fn source(&self) -> Option<Source> {
+        Source::parse(self.source.as_deref()?, self.git_ref.as_deref()).ok()
+    }
 }
 
 /// An MCP server: a URL, header values holding `vendetta secret`

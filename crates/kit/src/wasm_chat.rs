@@ -310,6 +310,7 @@ fn topic(t: &Topic) -> Value {
     set("backgroundSinceMs", json!(t.background_since_ms));
     set("turnStartedMs", json!(t.turn_started_ms));
     set("permissionMode", json!(t.permission_mode));
+    set("choiceMs", json!(t.choice_ms));
     set("stoppingMs", json!(t.stopping_ms));
     set("staleBuild", json!(t.stale_build));
     set("history", json!(t.history));
@@ -595,6 +596,28 @@ impl WebChatEngine {
         report(&mut self.chat, vec![], false, Map::new())
     }
 
+    /// Notes the server a send is written to (`Chat::went_to`).
+    #[wasm_bindgen(js_name = wentTo)]
+    pub fn went_to(&mut self, client_id: &str, server: Option<String>) -> String {
+        self.chat.went_to(client_id, server.as_deref());
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Fails a send that did not leave this browser (`Chat::fail_local`).
+    #[wasm_bindgen(js_name = failLocal)]
+    pub fn fail_local(&mut self, client_id: &str, why: &str) -> String {
+        self.chat.fail_local(client_id, why);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Whether Send again may run a send twice (`Message::may_run_twice`).
+    #[wasm_bindgen(js_name = mayRunTwice)]
+    pub fn may_run_twice(&self, client_id: &str, server: Option<String>) -> bool {
+        self.chat
+            .find_local(client_id)
+            .is_some_and(|m| m.may_run_twice(server.as_deref()))
+    }
+
     /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.
     #[wasm_bindgen(js_name = failUnconfirmed)]
     pub fn fail_unconfirmed(&mut self, keep: Vec<String>) -> String {
@@ -638,6 +661,12 @@ impl WebChatEngine {
     #[wasm_bindgen(js_name = loadingOlder)]
     pub fn loading_older(&self, topic: Option<String>) -> bool {
         self.chat.loading_older(topic.as_deref())
+    }
+
+    /// What is held, for a hello's `known` (`Chat::known_keys`).
+    #[wasm_bindgen(js_name = knownKeys)]
+    pub fn known_keys(&self) -> Vec<String> {
+        self.chat.known_keys(chat::KNOWN_KEYS)
     }
 
     #[wasm_bindgen(js_name = markRead)]

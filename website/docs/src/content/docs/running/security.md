@@ -69,7 +69,7 @@ Tokens for all of these are named in the config as an environment variable, a co
 - Telegram and Discord accept input only from the owner ID in the config.
 
 :::caution
-A paired device of yours can do what you can in the apps, including adding and removing people and their sandboxes. Revoke a lost device at once.
+A paired device of yours can start and prompt your agents and answer their approvals, so it reaches whatever they can on this computer. Revoke a lost device at once: `vendetta app devices`, then `vendetta app revoke ID`.
 :::
 
 ## Approvals

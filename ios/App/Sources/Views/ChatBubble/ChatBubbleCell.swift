@@ -143,6 +143,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         if let frame = layout.more {
             UIView.performWithoutAnimation {
                 more.setAttributedTitle(ChatBubble.moreTitle(row.collapsed ? "Show less" : "Show more", expand: !row.collapsed, dark: row.dark), for: .normal)
+                more.accessibilityLabel = row.collapsed ? "Show less" : "Show more"
                 more.layoutIfNeeded()
             }
             more.frame = frame
@@ -170,7 +171,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         if row.thinking {
             // One element, as SwiftUI combines it, that opens and closes.
             holder.isAccessibilityElement = true
-            holder.accessibilityLabel = text.texts.map(\.text.string).joined(separator: ", ")
+            holder.accessibilityLabel = text.texts.map(\.text.spoken).joined(separator: ", ")
             holder.accessibilityCustomActions = [
                 UIAccessibilityCustomAction(name: row.collapsed ? "Collapse" : "Expand") { [weak self] _ in
                     self?.think()
@@ -249,20 +250,19 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             scrollCount += 1
             return view
         }
-        for (part, placed) in zip(content.parts, layout.parts) {
+        for bar in layout.bars { shape(bar.frame, bar.color, radius: 1) }
+        for (whole, placed) in zip(content.parts, layout.parts) {
+            let (part, nest) = whole.unnested
+            for (marker, frame) in zip(nest.markers, placed.itemMarkers) {
+                texts.append(.init(text: marker.text, frame: frame, width: layout.columnWidth))
+            }
             switch part {
-            case .kicker(let value), .text(let value, _):
+            case .kicker(let value, let spoken):
+                texts.append(.init(text: value, frame: placed.frame, spoken: spoken))
+            case .text(let value, _):
                 texts.append(.init(text: value, frame: placed.frame))
             case .lines(let value, let lines):
                 texts.append(.init(text: value, frame: placed.frame, lines: lines))
-            case .quote(let value):
-                if let frame = placed.bar { shape(frame, Quiet.rule2UI, radius: 1) }
-                texts.append(.init(text: value, frame: placed.frame))
-            case .list(let items):
-                for (item, (marker, frame)) in zip(items, zip(placed.markers, placed.items)) {
-                    texts.append(.init(text: item.marker, frame: marker, width: layout.columnWidth))
-                    texts.append(.init(text: item.text, frame: frame))
-                }
             case .changes(let lines):
                 for (line, (marker, frame)) in zip(lines, zip(placed.markers, placed.items)) {
                     texts.append(.init(text: line.mark, frame: marker))
@@ -303,6 +303,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                             button.layoutIfNeeded()
                         }
                         button.frame = frame
+                        button.accessibilityLabel = link.title.spoken
                         button.accessibilityIdentifier = link.identifier
                         linked.append(link)
                     }
@@ -375,10 +376,13 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                 button.isHidden = false
                 UIView.performWithoutAnimation {
                     button.setAttributedTitle(ChatBubble.moreTitle(title, expand: expand, dark: row?.dark ?? false), for: .normal)
+                    button.accessibilityLabel = title
                     button.layoutIfNeeded()
                 }
                 button.frame = placed.frame
                 buttonCount += 1
+            case .nested:
+                break
             }
         }
         text.set(texts)
@@ -395,7 +399,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         guard linked.indices.contains(button.tag) else { return }
         Haptics.select()
         let link = linked[button.tag]
-        if actions?.open(link.url, link.refs) != true { UIApplication.shared.open(link.url) }
+        if actions?.open(link.url, link.refs) != true { MessageLink.open(link.url) }
     }
 
     @objc private func replyItem(_ button: UIButton) {
@@ -417,21 +421,55 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak button] in button?.setImage(ChatBubble.copyIcon(false), for: .normal) }
     }
 
+    /// A link of the row: its menu's identifier while it is held.
+    private final class HeldLink: NSObject, NSCopying {
+        /// Its message's ID.
+        let message: String
+        let link: TextTiles.Link
+        /// The texts it is in, and the view they show through.
+        let tiles: TextTiles
+        let clip: UIView
+
+        init(message: String, link: TextTiles.Link, tiles: TextTiles, clip: UIView) {
+            self.message = message
+            self.link = link
+            self.tiles = tiles
+            self.clip = clip
+        }
+
+        func copy(with zone: NSZone? = nil) -> Any { self }
+    }
+
     /// The link under a point in the row.
-    private func link(at point: CGPoint) -> URL? {
-        if !label.isHidden, let url = label.link(at: holder.convert(point, to: label)) { return url }
+    private func link(at point: CGPoint) -> HeldLink? {
+        guard let row else { return nil }
+        func held(_ tiles: TextTiles, _ clip: UIView) -> HeldLink? {
+            tiles.link(at: holder.convert(point, to: tiles)).map { HeldLink(message: row.message.id, link: $0, tiles: tiles, clip: clip) }
+        }
+        if !label.isHidden, let link = held(label, label) { return link }
         guard body.bounds.contains(holder.convert(point, to: body)) else { return nil }
-        if let url = text.link(at: holder.convert(point, to: text)) { return url }
+        if let link = held(text, body) { return link }
         for scroll in scrolls where !scroll.view.isHidden {
-            if let url = scroll.text.link(at: holder.convert(point, to: scroll.text)) { return url }
+            if let link = held(scroll.text, scroll.view) { return link }
         }
         return nil
     }
 
+    /// A held link alone, lifted from where it shows; nil (the whole row) for the message's own
+    /// menu, and once the cell no longer draws the link.
+    private func preview(_ identifier: any NSCopying) -> UITargetedPreview? {
+        guard let held = identifier as? HeldLink, held.message == row?.message.id, holder.window != nil, !held.clip.isHidden,
+            let (words, rect) = held.tiles.drawn(held.link)
+        else { return nil }
+        let shown = holder.convert(rect, from: held.tiles).intersection(holder.convert(held.clip.bounds, from: held.clip))
+        guard !shown.isEmpty else { return nil }
+        return LinkText.Coordinator.lifted(words, accent: Quiet.mineUI, from: shown, in: holder)
+    }
+
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
         guard let row else { return }
-        if let url = link(at: recognizer.location(in: holder)) {
-            open(url, row.message)
+        if let held = link(at: recognizer.location(in: holder)) {
+            open(held.link.url, row.message)
         } else if row.thinking {
             think()
         }
@@ -448,7 +486,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             actions?.chat(String(url.absoluteString.dropFirst("vendetta-chat:".count)))
             return
         }
-        if actions?.open(url, message.refs) != true { UIApplication.shared.open(url) }
+        if actions?.open(url, message.refs) != true { MessageLink.open(url) }
     }
 
     func contextMenuInteraction(
@@ -456,8 +494,9 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     ) -> UIContextMenuConfiguration? {
         guard let row else { return nil }
         let message = row.message
-        if let url = link(at: location), url.scheme != "vendetta-chat" {
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        if let held = link(at: location), held.link.url.scheme != "vendetta-chat" {
+            let url = held.link.url
+            return UIContextMenuConfiguration(identifier: held, previewProvider: nil) { [weak self] _ in
                 UIMenu(children: LinkText.Coordinator.actions(for: url) { self?.open(url, message) })
             }
         }
@@ -490,6 +529,20 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             }
             return UIMenu(children: items)
         }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        preview(identifier)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        preview(identifier)
     }
 
     private func share(_ text: String) {

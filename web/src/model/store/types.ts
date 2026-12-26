@@ -10,7 +10,7 @@ import { uploads as uploaded } from "../upload";
 
 export const FETCH_PREFIX = "fetch:";
 /** What a request without a reply says, and how long a fetch waits (the kit's `requests`). */
-export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; fetchTimeoutMs: number };
+export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; againTwice: string; fetchTimeoutMs: number };
 
 /** Hears a page's new saved value. */
 export type PageStateListener = (value: unknown) => void;
@@ -67,8 +67,8 @@ export function routePath(route: Route): string {
   }
 }
 
-/** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "voice", "shortcuts"]);
+/** Routes an app link names: `vendetta://<route>` as iOS takes them, and items; the kit allows no message a link that does more than open one. */
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -236,6 +236,9 @@ export type LostSend = { client_id: string; id: string; topic?: string | null };
 
 /** A send's uploads' IDs, from its client ID, so sending it again finds what Vendetta holds (1 to 64 characters). */
 export const uploadId = (clientId: string, index: number) => `${clientId}-${index}`;
+
+/** What a page hears of its send when nothing confirmed it. */
+export const PAGE_SEND_DROPPED = "The connection dropped before Vendetta replied; check the chat before sending again.";
 
 /** Why a failed send of a page's marks does not go again from its chat. */
 export const PAGE_MARKS_AGAIN = "Send the marks again from their page.";

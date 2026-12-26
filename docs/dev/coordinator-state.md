@@ -19,7 +19,7 @@ These rules are the owner's: change them only when asked.
   worker's, changes refused while it is down, reads from the worker's copy. A worker's own
   housekeeping (renames, ended processes) touches only its own keys.
 - The teams copy also holds the global Manager updates setting (`Teams.team_updates`, not a key: a link's first merge ORs it) and each team's override (`Team.team_updates`).
-- `shared_set` is refused when it drops a team managed on another worker or that team's members there.
+- `shared_set` is refused when it drops a team managed on another worker of the owner's or that team's members there; a contained worker's, when it changes more than its own agents' (`hosts.md`).
 - A joined worker's team and mute changes are made on the copy last heard, held in memory with its
   version (never the file, which a failed write leaves behind).
 - Places: `projects::places` is the one reading of a place across workers (`WORKER[/SANDBOX]`;
@@ -46,7 +46,3 @@ These rules are the owner's: change them only when asked.
   `crates/scheduler` (`fires_here`, `Agents::claim`, `sync_claims` on relink).
 - Shared settings: `coordinator::settings`, `worker::shared_settings`, layers in
   `vendetta_protocol::config`, shareable keys in `settings::shared`, one-key edits in `settings::edit`.
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).

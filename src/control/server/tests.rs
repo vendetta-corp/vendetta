@@ -75,11 +75,17 @@ fn a_status_stamp_from_the_records_written_matches_a_full_read() {
     let running = status_stamp_of(&mut read, &paths(&[&one]));
     assert_ne!(running, idle);
     assert_eq!(status_stamp(&mut read, &folders), running);
+    // Its model or effort changed, and nothing else.
+    let mut record: Value = serde_json::from_slice(&fs::read(&one).unwrap()).unwrap();
+    record["choice_ms"] = json!(7);
+    fs::write(&one, record.to_string()).unwrap();
+    let switched = status_stamp_of(&mut read, &paths(&[&one]));
+    assert_ne!(switched, running);
     // A record removed, and one added.
     fs::remove_file(&two).unwrap();
     write(&three, "idle", 1);
     let after = status_stamp_of(&mut read, &paths(&[&two, &three]));
-    assert_ne!(after, running);
+    assert_ne!(after, switched);
     assert_eq!(status_stamp(&mut read, &folders), after);
 }
 
@@ -1681,91 +1687,110 @@ fn an_agents_subscriber_lets_that_processs_unsubscribed_connections_share_recent
     assert_eq!(vendetta_protocol_rt::process::opens(), before);
 }
 
-#[test]
-fn service_call_over_coordinator_link_requires_linked_owner() {
+/// What a worker answers `method` over its coordinator's link, for one of the
+/// owner's own workers or another's.
+fn over_the_coordinators_link(
+    linked_owner: bool,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
     vendetta_layers_testing::serve();
     let directory = vendetta_layers_testing::tempdir().unwrap();
     let no_tmux = directory.path().join("no-tmux");
-    let supervision = Supervision::default();
-    let hub = Arc::new(Mutex::new(Hub::default()));
-    let stop = Arc::new(AtomicBool::new(false));
-
-    let run_case = |owner_caller: bool| -> String {
-        let (server_stream, mut client_stream) = UnixStream::pair().unwrap();
-        let mut reader = BufReader::new(client_stream.try_clone().unwrap());
-        let no_tmux = no_tmux.clone();
-        let hub = hub.clone();
-        let supervision = supervision.clone();
-        let stop = stop.clone();
-        let handle = thread::spawn(move || {
-            let _ = serve_as(
-                server_stream,
-                &no_tmux,
-                &hub,
-                std::process::id(),
-                &supervision,
-                &stop,
-                true,
-            );
-        });
-
-        vendetta_protocol::write_frame(
-            &mut client_stream,
-            &Frame::Request {
-                id: 1,
-                method: "hello".into(),
-                params: json!({
-                    "protocol": vendetta_protocol::PROTOCOL,
-                    "plugin": "coordinator",
-                    "owner_caller": owner_caller,
-                }),
-            },
-        )
-        .unwrap();
-        match vendetta_protocol::read_frame(&mut reader).unwrap().unwrap() {
+    let (server_stream, mut client) = UnixStream::pair().unwrap();
+    let mut reader = BufReader::new(client.try_clone().unwrap());
+    let serving = thread::spawn(move || {
+        let _ = serve_as(
+            server_stream,
+            &no_tmux,
+            &Arc::new(Mutex::new(Hub::default())),
+            std::process::id(),
+            &Supervision::default(),
+            &Arc::new(AtomicBool::new(false)),
+            true,
+        );
+    });
+    let hello = json!({
+        "protocol": vendetta_protocol::PROTOCOL,
+        "plugin": "coordinator",
+        "owner_caller": linked_owner,
+    });
+    let mut answered = Err(String::new());
+    for (id, method, params) in [(1, "hello", hello), (2, method, params)] {
+        let method = method.into();
+        vendetta_protocol::write_frame(&mut client, &Frame::Request { id, method, params })
+            .unwrap();
+        answered = match vendetta_protocol::read_frame(&mut reader).unwrap().unwrap() {
             Frame::Response {
-                id: 1,
-                result: Some(_),
+                result: Some(result),
                 ..
-            } => {}
-            other => panic!("unexpected hello reply: {other:?}"),
-        }
-
-        vendetta_protocol::write_frame(
-            &mut client_stream,
-            &Frame::Request {
-                id: 2,
-                method: "service_call".into(),
-                params: json!({
-                    "service": "telegram-group",
-                    "method": "post",
-                    "args": {},
-                }),
-            },
-        )
-        .unwrap();
-        let err = match vendetta_protocol::read_frame(&mut reader).unwrap().unwrap() {
+            } => Ok(result),
             Frame::Response {
-                id: 2,
-                error: Some(err),
-                ..
-            } => err,
-            other => panic!("unexpected service_call reply: {other:?}"),
+                error: Some(error), ..
+            } => Err(error),
+            other => panic!("unexpected reply: {other:?}"),
         };
-        drop(client_stream);
-        drop(reader);
-        handle.join().unwrap();
-        err
+        assert!(id == 2 || answered.is_ok(), "{answered:?}");
+    }
+    drop((client, reader));
+    serving.join().unwrap();
+    answered
+}
+
+#[test]
+fn service_call_over_coordinator_link_requires_linked_owner() {
+    let call = |linked_owner| {
+        let params = json!({"service": "telegram-group", "method": "post", "args": {}});
+        over_the_coordinators_link(linked_owner, "service_call", params).unwrap_err()
     };
-
-    let non_owner = run_case(false);
-    assert!(non_owner.starts_with("owner_only:"), "{non_owner}");
-
-    let linked_owner = run_case(true);
+    let refused = call(false);
+    assert!(refused.starts_with("owner_only:"), "{refused}");
+    let passed = call(true);
     assert!(
-        !linked_owner.starts_with("owner_only:"),
-        "linked owner should pass coordinator owner_only check: {linked_owner}"
+        !passed.starts_with("owner_only:"),
+        "linked owner should pass coordinator owner_only check: {passed}"
     );
+}
+
+/// Another of the owner's workers shows this one's cards and passes on what
+/// the owner decides: nothing else of its secrets crosses, and nothing for a
+/// worker that is not the owner's.
+#[test]
+fn over_the_coordinators_link_secrets_are_only_the_cards_and_their_decisions() {
+    let decide = json!({"request": "none", "allow": false, "passed": {}});
+    let cards = [
+        ("secret_requests", json!({"passed": {}})),
+        ("secret_decide", decide),
+    ];
+    for (method, params) in cards.clone() {
+        let refused = over_the_coordinators_link(false, method, params).unwrap_err();
+        assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+        // Whoever asks there is said, never taken for the owner.
+        let unsaid = json!({"request": "none", "allow": false});
+        let refused = over_the_coordinators_link(true, method, unsaid).unwrap_err();
+        assert!(refused.contains("says who asks"), "{method}: {refused}");
+    }
+    let [(requests, none), (decide, gone)] = cards;
+    let listed = over_the_coordinators_link(true, requests, none).unwrap();
+    assert_eq!(listed, json!({"requests": []}));
+    let plain = json!({"request": "none", "allow": true, "value": "typed", "passed": {}});
+    let refused = over_the_coordinators_link(true, decide, plain).unwrap_err();
+    assert!(refused.contains("crosses sealed"), "{refused}");
+    let gone = over_the_coordinators_link(true, decide, gone).unwrap_err();
+    assert!(gone.starts_with("secrets_expired"), "{gone}");
+    for (method, params) in [
+        ("secret_reveal", json!({"references": ["local://a/b"]})),
+        ("secret_search", json!({"query": ""})),
+        ("secret_status", json!({})),
+        ("secret_grants", json!({})),
+        ("secret_policy", json!({})),
+        ("secret_policy_set", json!({"policy": {}})),
+        ("secret_run", json!({"method": "workflows"})),
+        ("plugin_secret_read", json!({"reference": "local://a/b"})),
+    ] {
+        let refused = over_the_coordinators_link(true, method, params).unwrap_err();
+        assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+    }
 }
 
 #[test]
@@ -2357,4 +2382,39 @@ fn a_coordinator_plugin_asks_whether_its_reference_is_confirmed() {
     owner("secret_policy_confirm", json!({"hash": pending["hash"]}));
     assert_eq!(ask("tools")["confirmed"], true);
     assert_eq!(ask("ntfy")["confirmed"], true);
+}
+
+/// What the coordinator passes on runs as the owner's here, so this worker
+/// asks who is behind it: no secret is any other worker's to ask for, and
+/// its cards and what names it by `at` are the owner's workers' alone.
+#[test]
+fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_workers() {
+    use crate::control::methods::Control;
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let link = |linked_owner: bool| {
+        Control::new(host.clone())
+            .owner(vendetta_agents::agents::owner::Owner::Always)
+            .coordinator_link(true)
+            .linked_owner(linked_owner)
+    };
+    let refused = |control: &Control, method: &str| {
+        super::auth::refuse_linked(control, method)
+            .is_err_and(|error| format!("{error:#}").starts_with("owner_only: "))
+    };
+    for method in ["secret_reveal", "secret_policy", "secret_search"] {
+        assert!(refused(&link(false), method), "{method}");
+        assert!(refused(&link(true), method), "{method}");
+    }
+    let at_a_worker = vendetta_protocol::reach::at_a_worker();
+    for method in at_a_worker.chain(["secret_decide", "secret_requests"]) {
+        assert!(refused(&link(false), method), "{method}");
+        assert!(!refused(&link(true), method), "{method}");
+    }
+    // Any other call, and one of this worker's own, is decided where it is served.
+    assert!(!refused(&link(false), "list_agents"));
+    let own = Control::new(host.clone());
+    assert!(!refused(&own, "secret_reveal") && !refused(&own, "host_list"));
 }

@@ -25,8 +25,10 @@ pub fn mark(id: &str, prompt: &str) -> String {
     }
 }
 
-/// The schedule id a text starts with, and the text after its line.
+/// The schedule id a text starts with, after a shared conversation's sender
+/// line, and the text after its line.
 pub fn parse(text: &str) -> Option<(&str, &str)> {
+    let text = crate::sharing::read_sender(text).map_or(text, |(_, rest)| rest);
     let (id, rest) = text.strip_prefix(PREFIX)?.split_once(']')?;
     (carried(id) && (rest.is_empty() || rest.starts_with('\n')))
         .then(|| (id, rest.strip_prefix('\n').unwrap_or(rest)))
@@ -48,6 +50,10 @@ mod tests {
             Some(("personal-hub-ab12", "Remind the owner"))
         );
         assert_eq!(parse("[vendetta-schedule x]"), Some(("x", "")));
+        assert_eq!(
+            parse("Vendetta: from \"Ana\".\n[vendetta-schedule x]\nGo"),
+            Some(("x", "Go"))
+        );
         assert_eq!(mark("has space", "p"), "p");
         assert_eq!(mark("", "p"), "p");
         for text in [

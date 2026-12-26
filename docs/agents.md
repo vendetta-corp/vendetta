@@ -84,6 +84,17 @@ chooser, the apps, or `vendetta agent create`, by a schedule or a project file, 
 Master, whose own `[master.start] arguments` come after them. Sandboxes, people's agents, and
 your other hosts never take them.
 
+**A harness missing from New agent.** The worker looks for its program on its own `PATH`,
+which launchd and systemd may keep shorter than your shell's. `vendetta status` names each
+program the worker does not find, and exits 1. That includes a harness you never installed
+but turned on with a `[plugins.harness-ID]` table: turn it off with
+`vendetta plugin disable harness-ID`. For one you have, give its full path:
+
+```toml
+[harnesses.codex]
+command = ["/Users/ana/.npm-global/bin/codex"]
+```
+
 To have a provider's agents run without asking (YOLO), give it these. Tools are then
 approved automatically, and Codex runs without its sandbox: use it only in projects you
 trust.
@@ -128,14 +139,14 @@ Claude's startup message says whether it is on.
 - `models` replaces the models offered at creation and in a chat's model switch. Unset,
   Claude offers the newest model of each family on the login its agents start on (this
   host's own, as its `/model` picker lists them, or the coordinator's), Codex what its
-  `/model` lists, omp the models its last session started could run, and OpenCode none.
-  Claude's and Codex's lists are renewed when something asks for them and they are an hour
-  old, without using a model: that ask gets the list as it was, and one after the renewal
-  the new list. The chooser asks every few seconds. The iPhone app and the web client ask
-  each time you open a new chat, and again when they reconnect, so after a quiet spell a new
-  model may show only the second time. Codex's list waits while its login is within an hour
-  of its expiry, until Codex refreshes it. Offline, the last lists stay. Any model may be
-  typed.
+  `/model` lists, omp the models it can run on its logins, and OpenCode none.
+  Claude's, Codex's and omp's lists are renewed when something asks for them and they are an
+  hour old, without using a model: that ask gets the list as it was, and one after the renewal
+  the new list. omp's renewal also runs the `!command`s its `models.yml` takes keys from. The
+  chooser asks every few seconds. The iPhone app and the web client ask each time you open a
+  new chat, and again when they reconnect, so after a quiet spell a new model may show only
+  the second time. Codex's list waits while its login is within an hour of its expiry, until
+  Codex refreshes it. Offline, the last lists stay. Any model may be typed.
 - `command` is the program this host runs for the harness, then any arguments that lead
   every launch. A name is found on `PATH`. Launches, schedules, project agents, team
   members, and the Master use it. A harness whose program is missing is not offered.
@@ -165,9 +176,9 @@ Claude's own APIs, and bridges its questions and permission dialogs.
   overload) is continued after 5 s, 30 s, and 2 min.
 - **Background work.** A turn that ends while its subagents, background tasks, or
   background commands run reads running until they end; the apps say "Background ·
-  2 jobs · 12m". You hear it finished only then; its manager hears at once. On Linux, a
-  background command that listens on a TCP port for 5 s is a server and leaves the agent
-  ready.
+  2 jobs · 12m". You hear it finished only then; its manager hears at once. In Claude
+  Code and omp, a background command that listens on a TCP port for 5 s is a server and
+  leaves the agent ready.
 
 ## Restart
 
@@ -269,7 +280,9 @@ vendetta agent keep KEY...             # never auto-delete these; unkeep undoes 
 ```
 
 **P** in the chooser and **Keep** in the apps and `/keep` in messaging do the same. A kept
-conversation shows a bookmark.
+conversation shows a bookmark: in the apps, after its name (on a phone, under it) on its row and in
+its chat's header, where an ephemeral one shows a flame and an agent its `vendetta.toml` declares a
+file with a gear.
 
 ### Ephemeral chats
 

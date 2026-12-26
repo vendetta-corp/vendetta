@@ -3,8 +3,9 @@
 //! there first, or a refusal before anything starts. A place is `host` or a
 //! project sandbox. A sandbox holds its own project's clone: a project with
 //! none yet gets a container of its own, named after it, made from its
-//! origin. Clones run as jobs the apps follow; the launch is asked again
-//! once one is done.
+//! origin. A run (`vendetta_people::hosts::runs`) is a new host, made for the
+//! launch: `KIND`, or `KIND-NAME` for the one of that name. Clones and runs are
+//! made as jobs the apps follow; the launch is asked again once one is done.
 
 use super::identity;
 use anyhow::{Context, Result, bail, ensure};
@@ -14,7 +15,11 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vendetta_protocol::rpc::projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals};
+use vendetta_people::hosts::runs;
+use vendetta_protocol::rpc::{
+    hosts::RunKind,
+    projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals},
+};
 
 /// How long a remote has to answer `ls-remote` before a clone.
 const REACH: Duration = Duration::from_secs(10);
@@ -38,6 +43,13 @@ pub enum Decision {
     CloneHost { url: String, into: PathBuf },
     /// Makes the project's own container, cloned from its origin, first.
     CreateContainer { url: String, name: String },
+    /// Makes a run of the project's repository first: the one named, else one
+    /// named after the agent's `--name`, else after the project.
+    CreateRun {
+        kind: RunKind,
+        name: Option<String>,
+        repository: String,
+    },
 }
 
 /// What placing reads, once for a listing of every project or a launch:
@@ -53,6 +65,8 @@ pub struct Known {
     clones: std::collections::HashMap<String, String>,
     served: std::cell::OnceCell<Vec<String>>,
     urls: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
+    /// The kinds of run this worker makes.
+    runs: Vec<RunKind>,
 }
 
 impl Known {
@@ -85,6 +99,7 @@ impl Known {
             links,
             served: std::cell::OnceCell::new(),
             urls: std::cell::RefCell::default(),
+            runs: runs::kinds(),
         }
     }
 
@@ -99,6 +114,7 @@ impl Known {
             clones: std::collections::HashMap::new(),
             served: std::cell::OnceCell::from(Vec::new()),
             urls: std::cell::RefCell::default(),
+            runs: Vec::new(),
         }
     }
 
@@ -124,6 +140,21 @@ impl Known {
 
     fn served_hosts(&self) -> &[String] {
         self.served.get_or_init(served_hosts)
+    }
+
+    /// The kinds of run this worker makes, as clients show them.
+    pub fn run_kinds(&self) -> Vec<vendetta_app_wire::RunKind> {
+        self.runs.clone()
+    }
+
+    /// The repository a run of `record` is of: its clone URL, no login in it.
+    /// None for one with no remote, or a sandbox's own project.
+    fn repository(&self, record: &ProjectRecord) -> Option<String> {
+        let url = record
+            .id
+            .starts_with("git:")
+            .then(|| self.clone_url(record));
+        Some(identity::split_login(&url??).0)
     }
 
     fn clone_url(&self, record: &ProjectRecord) -> Option<String> {
@@ -158,7 +189,7 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
 }
 
 /// The URL a clone of the project comes from: a host checkout's origin as it
-/// is written, else the id's, over https.
+/// is written, its login too, else the id's, over https.
 pub fn clone_url(record: &ProjectRecord) -> Option<String> {
     let Some(normalized) = record.id.strip_prefix("git:") else {
         // A sandbox project's, which its sandbox is made from.
@@ -203,6 +234,19 @@ fn refused(code: &str, why: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{code}: {why}")
 }
 
+/// Why no run was begun, by a code of a start's refusal in place of its own:
+/// no agent started, so a launch may be asked again.
+fn unmade(error: anyhow::Error) -> anyhow::Error {
+    let said = format!("{error:#}");
+    match said.split_once(": ") {
+        Some((refusals::PLACE_UNKNOWN, _)) => error,
+        Some((code, why)) if code.contains('_') && !code.contains(' ') => {
+            refused(refusals::UNREACHABLE, why)
+        }
+        _ => refused(refusals::UNREACHABLE, said),
+    }
+}
+
 /// What launching `record` on `place` does, from what is known now: nothing
 /// is run, so it serves listings as well as launches.
 pub fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Decision> {
@@ -224,6 +268,24 @@ pub fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Deci
     }
     let sandbox = known.sandboxes.iter().any(|name| name == place);
     let own = own_container(record).is_some_and(|name| name == place);
+    if place != HOST
+        && !sandbox
+        && !own
+        && let Some((kind, name)) = runs::parse_in(&known.runs, place)
+    {
+        if let Some(name) = &name {
+            runs::check_name(&kind, name)?;
+        }
+        let repository = known.repository(record).ok_or_else(|| {
+            let why = format!("{} has no remote a run could check out", record.name);
+            refused(refusals::NO_CHECKOUT, why)
+        })?;
+        return Ok(Decision::CreateRun {
+            kind,
+            name,
+            repository,
+        });
+    }
     if place != HOST && !sandbox && !own {
         return Err(refused(
             refusals::PLACE_UNKNOWN,
@@ -336,6 +398,21 @@ pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
     {
         names.push(own);
     }
+    let runs: Vec<PlaceChoice> = known
+        .runs
+        .iter()
+        .filter(|kind| !names.contains(&kind.kind))
+        .filter_map(|kind| {
+            let support = runs::offer(kind, &known.repository(record)?)?;
+            Some(PlaceChoice {
+                place: kind.kind.clone(),
+                kind: vendetta_protocol::rpc::projects::PlaceKind::Run,
+                clonable: support.available,
+                reason: support.reason.filter(|_| !support.available),
+                ..PlaceChoice::default()
+            })
+        })
+        .collect();
     names
         .into_iter()
         .map(|place| {
@@ -377,10 +454,12 @@ pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
                     choice.clonable = true;
                     choice.hosts = known.hosts().0;
                 }
+                Ok(Decision::CreateRun { .. }) => {}
                 Err(error) => choice.reason = Some(format!("{error:#}")),
             }
             choice
         })
+        .chain(runs)
         .collect()
 }
 
@@ -411,22 +490,26 @@ fn reachable(url: &str) -> Result<()> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE");
-    let ran = vendetta_people::people::sandboxes::provisioner::bounded(command, REACH)
-        .map_err(|error| refused(refusals::UNREACHABLE, format!("{url}: {error:#}")))?;
-    if !ran.success() {
-        return Err(refused(
+    let unreachable = |why: &str| {
+        refused(
             refusals::UNREACHABLE,
-            format!(
-                "{url}: {}",
-                ran.stderr
-                    .trim()
-                    .lines()
-                    .last()
-                    .unwrap_or("it did not answer")
-            ),
-        ));
+            identity::split_login(url).0 + ": " + &identity::without_login(why),
+        )
+    };
+    let ran = vendetta_people::people::sandboxes::provisioner::bounded(command, REACH)
+        .map_err(|error| unreachable(&format!("{error:#}")))?;
+    if !ran.success() {
+        let last = ran.stderr.trim().lines().last();
+        return Err(unreachable(last.unwrap_or("it did not answer")));
     }
     Ok(())
+}
+
+/// Whether a launch by `args` may make a run: one named by its kind, which
+/// costs its account and so is asked for by the owner or a manager alone.
+pub fn may_make_run(args: &Value) -> bool {
+    let place = args["place"].as_str().filter(|place| *place != HOST);
+    place.is_some_and(|place| runs::parse(place).is_some())
 }
 
 /// What a launch by record became.
@@ -434,7 +517,7 @@ pub enum Placed {
     /// The launch, now naming its checkout: `cwd`, and `project` as its
     /// session; `extra` goes into a check's answer.
     Launch { args: Value, extra: Value },
-    /// The answer: a check's, or the clone job started, nothing launched.
+    /// The answer: a check's, or the job making the place, nothing launched.
     Answer(Value),
 }
 
@@ -519,6 +602,19 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         }
         Ok(decision)
     });
+    // Listings show what its provisioner last said; a launch asks it.
+    let decision = decision.and_then(|decision| {
+        if let Decision::CreateRun {
+            kind,
+            name,
+            repository,
+        } = &decision
+            && name.as_deref().and_then(runs::making).is_none()
+        {
+            runs::check(kind, repository).map_err(unmade)?;
+        }
+        Ok(decision)
+    });
     let decision = match decision {
         Ok(decision) => decision,
         Err(error) if check => {
@@ -558,6 +654,7 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             })
         }
         Decision::CloneHost { url, into } => {
+            let clone = shown_clone(&url, json!({"into": into}));
             ensure!(
                 !into.exists(),
                 "{}: {} is already there and is no checkout of {}",
@@ -566,19 +663,43 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 record.name
             );
             if check {
-                return Ok(Placed::Answer(json!({"checked": true, "place": place,
-                    "clone": {"url": url, "into": into}})));
+                return Ok(Placed::Answer(
+                    json!({"checked": true, "place": place, "clone": clone}),
+                ));
             }
             reachable(&url)?;
             let job = clone_on_host(&record, &url, &into)?;
             Ok(Placed::Answer(
-                json!({"job": job, "place": place, "clone": {"url": url, "into": into}}),
+                json!({"job": job, "place": place, "clone": clone}),
+            ))
+        }
+        Decision::CreateRun {
+            kind,
+            name,
+            repository,
+        } => {
+            if check {
+                return Ok(Placed::Answer(
+                    json!({"checked": true, "place": place, "run": kind}),
+                ));
+            }
+            let agent = args["name"].as_str().filter(|name| !name.trim().is_empty());
+            let job = runs::make(runs::New {
+                kind: &kind,
+                name,
+                words: agent.unwrap_or(&record.name),
+                repository,
+                project: Some(record.id.clone()),
+            })
+            .map_err(unmade)?;
+            Ok(Placed::Answer(
+                json!({"place": job.target, "job": job, "run": kind}),
             ))
         }
         Decision::CreateContainer { url, name } => {
             let clone = match &on_host {
-                Some(on_host) => json!({"url": url, "host": on_host}),
-                None => json!({"url": url}),
+                Some(on_host) => shown_clone(&url, json!({"host": on_host})),
+                None => shown_clone(&url, json!({})),
             };
             if check {
                 return Ok(Placed::Answer(
@@ -593,6 +714,12 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             ))
         }
     }
+}
+
+/// An answer's `clone`: `at` with the URL cloned, never the login in it.
+fn shown_clone(url: &str, mut at: Value) -> Value {
+    at["url"] = json!(identity::split_login(url).0);
+    at
 }
 
 /// `git clone URL INTO` with the owner's own credentials, as a job; the
@@ -653,6 +780,30 @@ mod tests {
     }
 
     #[test]
+    fn a_run_not_begun_is_refused_by_one_code() {
+        for (said, refused) in [
+            (
+                "No workflow on main",
+                "project_unreachable: No workflow on main",
+            ),
+            (
+                "host_busy: svc-x could not be ended yet",
+                "project_unreachable: svc-x could not be ended yet",
+            ),
+            (
+                "place_unknown: a new svc is named svc-NAME",
+                "place_unknown: a new svc is named svc-NAME",
+            ),
+            (
+                "No route to desk: timed out",
+                "project_unreachable: No route to desk: timed out",
+            ),
+        ] {
+            assert_eq!(unmade(anyhow::anyhow!(said)).to_string(), refused);
+        }
+    }
+
+    #[test]
     fn a_checkout_there_runs_there_under_its_name() {
         let api = record(
             "git:h.dev/o/api",
@@ -675,6 +826,79 @@ mod tests {
                 path: "/s/lab/lab".into()
             }
         );
+    }
+
+    /// A provisioner of runs that can start none of `api` now.
+    struct Service;
+
+    impl vendetta_provision::Provisioner for Service {
+        fn call(&self, _: vendetta_provision::Call) -> Result<Value> {
+            bail!("It makes no sandboxes")
+        }
+
+        fn host(&self, call: vendetta_provision::host::HostCall) -> Result<Value> {
+            let vendetta_provision::host::HostRequest::Check { repositories } = call.request else {
+                bail!("Only asked to check")
+            };
+            assert_eq!(repositories, ["https://h.dev/o/api"], "with no login in it");
+            Ok(json!({"https://h.dev/o/api": {"available": false, "reason": "No workflow"}}))
+        }
+    }
+
+    impl vendetta_provision::InProcess for Service {
+        fn stream(&self, _: vendetta_provision::Request) -> Result<std::os::unix::net::UnixStream> {
+            bail!("It runs no command")
+        }
+    }
+
+    #[test]
+    fn a_kind_of_run_is_a_place_of_the_repositories_it_can_start() {
+        vendetta_provision::install("svc", std::sync::Arc::new(Service));
+        let api = record("git:h.dev/o/api", &[]);
+        let mut known = Known::of(&["svc-box"]);
+        known.runs = vec![RunKind {
+            kind: "svc".into(),
+            name: "Service run".into(),
+            ..RunKind::default()
+        }];
+        let url = "https://me:hunter2@h.dev/o/api".to_owned();
+        known.urls.borrow_mut().insert(api.id.clone(), Some(url));
+        let run = |name: Option<&str>| Decision::CreateRun {
+            kind: known.runs[0].clone(),
+            name: name.map(str::to_owned),
+            repository: "https://h.dev/o/api".into(),
+        };
+        assert_eq!(decide(&api, "svc", &known).unwrap(), run(None));
+        assert_eq!(decide(&api, "svc-x", &known).unwrap(), run(Some("svc-x")));
+        let refused = |record: &ProjectRecord, place: &str| {
+            decide(record, place, &known).unwrap_err().to_string()
+        };
+        // A sandbox called so is that sandbox, and a name no host has is none.
+        assert!(refused(&api, "svc-box").starts_with(refusals::NO_CHECKOUT));
+        let odd = refused(&api, "svc-Fix_Login");
+        assert!(odd.contains("a-z, 0-9 and '-'"), "{odd}");
+        assert!(refused(&api, "svcs").starts_with(refusals::PLACE_UNKNOWN));
+        let local = record("local:box:1", &[]);
+        assert!(refused(&local, "svc").starts_with(refusals::NO_CHECKOUT));
+
+        // Listed once its provisioner answered, and only for a repository.
+        let listed = |record: &ProjectRecord| {
+            let places = places(record, &known);
+            places.into_iter().find(|place| place.place == "svc")
+        };
+        assert_eq!(listed(&api), None);
+        runs::refresh();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let place = loop {
+            if let Some(place) = listed(&api) {
+                break place;
+            }
+            assert!(std::time::Instant::now() < end, "never listed");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(place.kind, vendetta_protocol::rpc::projects::PlaceKind::Run);
+        assert!(!place.clonable && place.reason.is_some(), "{place:?}");
+        assert_eq!(listed(&local), None);
     }
 
     #[test]
@@ -717,6 +941,25 @@ mod tests {
         let error = decide(&api, "api", &sandboxes).unwrap_err().to_string();
         assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
         assert_eq!(clone_url(&api).as_deref(), Some("https://h.dev/o/api"));
+    }
+
+    #[test]
+    fn an_answer_and_a_refusal_name_the_url_without_its_user_info() {
+        let url = "https://me:pw@127.0.0.1:1/o/api";
+        assert_eq!(
+            shown_clone(url, json!({"host": "lab"})),
+            json!({"url": "https://127.0.0.1:1/o/api", "host": "lab"})
+        );
+        // Nothing listens there.
+        let error = reachable(url).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
+        assert!(error.contains("https://127.0.0.1:1/o/api: "), "{error}");
+        assert!(!error.contains("me:pw"), "{error}");
+        // White space in its password, which git refuses: shown without it too.
+        assert_eq!(
+            shown_clone("https://me:p w@h.dev/o/api", json!({})),
+            json!({"url": "https://h.dev/o/api"})
+        );
     }
 
     #[test]

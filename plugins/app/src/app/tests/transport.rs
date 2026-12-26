@@ -390,6 +390,11 @@ fn history_shows_owner_prompts_as_written() {
             Some("Arms \"+\" core".to_owned())
         ))
     );
+    let ends: String = wire::LINE_BREAKS.iter().collect();
+    let title = format!("a{ends}b");
+    let named = page_prompt(&title, Path::new(&format!("/pages{ends}/a.html")), "x");
+    assert_eq!(named.split(wire::LINE_BREAKS).count(), 2, "{named:?}");
+    assert_eq!(owner_text(&named), Some(("x".to_owned(), Some(title))));
     let replied = format!(
         "Replied-to message from the agent (quoted context):\n\"Log it\"\n\nCurrent message:\n{page}"
     );
@@ -570,4 +575,36 @@ fn a_turn_that_only_edits_still_splits_into_responses() {
     let message = hub.lock().message_json(&topic, &id).unwrap();
     assert_eq!(message["text"], "");
     assert_eq!(message["responses"].as_array().unwrap().len(), 1);
+}
+
+/// What the router asks which of two chats of one conversation was written to
+/// last: the newest live, read or unread message, never what history showed.
+#[test]
+fn a_chats_activity_is_its_newest_message() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    assert_eq!(app.chat_activity(&destination), None);
+    app.show_history(
+        &destination,
+        &[crate::HistoryEntry {
+            owner: false,
+            response: false,
+            thinking: false,
+            text: "said".into(),
+            key: 1,
+            ts_ms: i64::MAX / 2_000,
+            anchor: None,
+            origin: None,
+            files: Vec::new(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(app.chat_activity(&destination), None);
+    let sent = app
+        .send_tracked(&destination, &rendered(json!({"text":"reply"})))
+        .unwrap();
+    assert_eq!(app.chat_activity(&destination), sent.parse().ok());
+    let thread = destination.thread.clone().unwrap();
+    hub.lock().persisted.topics.get_mut(&thread).unwrap().read = u64::MAX / 2;
+    assert_eq!(app.chat_activity(&destination), Some(u64::MAX / 2));
 }

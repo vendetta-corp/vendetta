@@ -559,7 +559,7 @@ fn marks_on_a_diff_are_picked_written_and_sent_to_its_agent_as_the_apps_send_the
         text.starts_with(
             "Two things\n\nVendetta page marks: the owner marked 1 place on pages. Act on each numbered note.\n\n\
              Mark 1 on \"change 1 r2 · src/auth.rs\", old 41 to new 41\n\
-             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  -     let n = 2;\n  + ?let n = 3;"
+             - Page: diff change-1 \"h:0:0\" lines 1-2\n- Lines:\n  > -     let n = 2;\n  > + ?let n = 3;"
         ),
         "{text}"
     );
@@ -839,7 +839,7 @@ fn with_secrets() -> (Screen, mpsc::SyncSender<Read>, Log) {
     let (mut screen, sender, log) = screen();
     sender
         .send(Read {
-            secrets: Some(crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap()),
+            secrets: Some(crate::secrets_ui::parse(crate::secrets_ui::tests::listed()).unwrap()),
             ..Read::default()
         })
         .unwrap();
@@ -858,14 +858,22 @@ fn settled(screen: &mut Screen) {
 
 /// `secrets_ui`'s first request, asked by `conversation`.
 fn request_from(conversation: &str) -> vendetta_protocol::secrets::SecretRequest {
-    let mut request = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed())
+    let mut request = crate::secrets_ui::parse(crate::secrets_ui::tests::listed())
         .unwrap()
+        .requests
         .remove(0);
     let vendetta_protocol::secrets::Actor::Agent(agent) = &mut request.requester else {
         panic!("an agent asks");
     };
     agent.conversation_key = conversation.into();
     request
+}
+
+fn asked(requests: Vec<SecretRequest>) -> RequestsAnswer {
+    RequestsAnswer {
+        requests,
+        ..RequestsAnswer::default()
+    }
 }
 
 fn called(log: &Log, method: &str) -> bool {
@@ -954,7 +962,7 @@ fn an_ask_is_typed_masked_on_its_card_and_sent_with_enter() {
     });
     sender
         .send(Read {
-            secrets: Some(vec![ask]),
+            secrets: Some(asked(vec![ask])),
             ..Read::default()
         })
         .unwrap();
@@ -1135,7 +1143,7 @@ fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
                 },
                 Ok(Some(page)),
             )),
-            secrets: Some(vec![request_from("c:ask")]),
+            secrets: Some(asked(vec![request_from("c:ask")])),
             ..Read::default()
         })
         .unwrap();
@@ -1161,7 +1169,7 @@ fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
     // Gone, the request gives the card back to the approval, after a moment.
     sender
         .send(Read {
-            secrets: Some(Vec::new()),
+            secrets: Some(asked(Vec::new())),
             ..Read::default()
         })
         .unwrap();
@@ -1438,7 +1446,7 @@ fn a_request_arriving_just_before_a_key_takes_none() {
     // The owner reads the question and presses 1 as a request comes.
     sender
         .send(Read {
-            secrets: Some(vec![request_from("c:ask")]),
+            secrets: Some(asked(vec![request_from("c:ask")])),
             ..Read::default()
         })
         .unwrap();
@@ -1505,8 +1513,8 @@ fn an_ask_closes_when_its_node_changes() {
 #[test]
 fn a_tenth_vault_is_picked_with_the_arrows() {
     let (mut screen, sender, log) = screen();
-    let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
-    let save = requests[1].save.as_mut().unwrap();
+    let mut requests = crate::secrets_ui::parse(crate::secrets_ui::tests::listed()).unwrap();
+    let save = requests.requests[1].save.as_mut().unwrap();
     save.vaults = (1..=10)
         .map(|n| vendetta_protocol::secrets::VaultName {
             id: format!("v{n}"),
@@ -1544,8 +1552,8 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
     if let vendetta_protocol::secrets::Actor::Agent(agent) = &mut hidden.requester {
         agent.title = Some("Sandbox builder".into());
     }
-    let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
-    requests.push(hidden);
+    let mut requests = crate::secrets_ui::parse(crate::secrets_ui::tests::listed()).unwrap();
+    requests.requests.push(hidden);
     sender
         .send(Read {
             secrets: Some(requests),
@@ -1587,6 +1595,37 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
     // The notice counts what is left.
     until(&mut screen, |screen| !screen.decided.is_empty());
     assert!(draw(&screen, 140, 40).contains("3 secret requests"));
+}
+
+#[test]
+fn a_silent_workers_card_stays_and_the_list_names_the_worker() {
+    const STUDIO: &str = "00112233aabbccdd";
+    let (mut screen, sender, _log) = screen();
+    let mut read = |answer: Value| {
+        let secrets = Some(crate::secrets_ui::parse(answer).unwrap());
+        let read = Read {
+            secrets,
+            ..Read::default()
+        };
+        sender.send(read).unwrap();
+        screen.poll();
+        settled(&mut screen);
+        let count = draw(&screen, 140, 40);
+        screen.show(LOCAL, "requests");
+        (count, draw(&screen, 140, 40))
+    };
+    let mut asked = request_from("c:one");
+    asked.id = vendetta_protocol::worker_prompt(STUDIO, &asked.id);
+    asked.expires_ms = vendetta_protocol::now_ms() + 60_000;
+    read(json!({"requests": [asked]}));
+    let silent = json!([{"id": STUDIO, "name": "studio", "why": "Did not answer: too slow"}]);
+    let (count, list) = read(json!({"requests": [], "unanswered": silent}));
+    assert!(count.contains("1 secret request"), "{count}");
+    assert!(list.contains("First worker"), "{list}");
+    assert!(list.contains("studio did not answer"), "{list}");
+    let (count, list) = read(json!({"requests": []}));
+    assert!(!count.contains("secret request"), "{count}");
+    assert!(!list.contains("studio"), "{list}");
 }
 
 #[test]

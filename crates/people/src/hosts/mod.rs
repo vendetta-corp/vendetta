@@ -1,12 +1,13 @@
-//! Hosts this worker makes as VMs, each with a worker that joins the
-//! owner's coordinator (docs/hosts.md; Forgejo #61, #62). The VMs are a
-//! host provisioner's (`vendetta-provision-{vm,microvm} host`); the core
+//! Hosts this worker makes, VMs and runs (`runs.rs`), each with a worker that
+//! joins the owner's coordinator (docs/hosts.md; Forgejo #61, #62). They are a
+//! host provisioner's (`vendetta-provision-KIND host`); the core
 //! keeps their records (`made.rs`), runs each change as a job, and hands the
 //! coordinator's single-use code to the provisioner's `create` only, on its
 //! stdin, never an argv, a log, or a job's steps.
 
 pub mod cli;
 pub mod made;
+pub mod runs;
 pub mod vms;
 
 use crate::people::admin::jobs::{self, Kind};
@@ -19,16 +20,16 @@ use std::{
 };
 use vendetta_protocol::rpc::{
     hosts::{
-        CoordinatorInviteFor, CoordinatorProvisioned, CoordinatorRemoveProvisioned, HOST_BUSY,
-        HOST_NEEDS_COORDINATOR, HostCreate, HostEntry, HostOptionList, Hosts, ProvisionedWorker,
-        ProvisionedWorkers,
+        CoordinatorCancelInvite, CoordinatorInviteFor, CoordinatorProvisioned,
+        CoordinatorRemoveProvisioned, HOST_BUSY, HOST_NEEDS_COORDINATOR, HostCreate, HostEntry,
+        HostOptionList, Hosts, ProvisionedWorker, ProvisionedWorkers, RunKind,
     },
     people::{Job, JobResult, Made as JobMade},
 };
 use vendetta_provision::vm_settings::VmSettings;
 use vendetta_provision::{
     Status,
-    host::{Enroll, HostInfo, HostRequest, HostSpec},
+    host::{Enroll, HOST_LOOPBACK, HostInfo, HostRequest, HostSpec},
 };
 
 pub(crate) const CREATE_STEPS: [&str; 5] = ["image", "disks", "boot", "enroll", "linked"];
@@ -36,6 +37,8 @@ const START_STEPS: [&str; 2] = ["start", "linked"];
 const STOP_STEPS: [&str; 1] = ["stop"];
 const UPDATE_STEPS: [&str; 4] = ["image", "stop", "update", "start"];
 const DESTROY_STEPS: [&str; 3] = ["leave", "destroy", "forget"];
+/// A run's machine could join again until it is ended.
+const DESTROY_RUN_STEPS: [&str; 3] = ["destroy", "leave", "forget"];
 
 /// Making a host's disks and starting it: a base made from the image the
 /// first time takes the longest.
@@ -47,8 +50,7 @@ const STOP_DEADLINE: Duration = Duration::from_secs(90);
 const LINK_WAIT: Duration = Duration::from_secs(3 * 60);
 
 vendetta_instance::instance_local! {
-    /// The host being made now: one at a time, since the coordinator keeps
-    /// one pending invite.
+    /// The VM being made now: one at a time.
     static CREATING: Mutex<Option<String>> = Mutex::new(None);
 }
 
@@ -130,13 +132,54 @@ fn provisioned() -> Vec<ProvisionedWorker> {
     if !vendetta_base::link::linked() {
         return Vec::new();
     }
+    ask_provisioned().unwrap_or_default()
+}
+
+fn ask_provisioned() -> Result<Vec<ProvisionedWorker>> {
+    let asked = serde_json::to_value(CoordinatorProvisioned {})?;
+    let answer = vendetta_base::link::coordinator_call("coordinator_provisioned", asked)?;
+    Ok(serde_json::from_value::<ProvisionedWorkers>(answer)?.workers)
+}
+
+/// Removes worker `id`, one this worker made, from the coordinator.
+fn leave(id: &str) -> Result<()> {
     vendetta_base::link::coordinator_call(
-        "coordinator_provisioned",
-        serde_json::to_value(CoordinatorProvisioned {}).unwrap_or_default(),
+        "coordinator_remove_provisioned",
+        serde_json::to_value(CoordinatorRemoveProvisioned { id: id.to_owned() })?,
     )
-    .and_then(|answer| Ok(serde_json::from_value::<ProvisionedWorkers>(answer)?))
-    .map(|answer| answer.workers)
-    .unwrap_or_default()
+    .context("Removing its worker from the coordinator")?;
+    Ok(())
+}
+
+/// `[coordinator] url`, as it is written.
+fn coordinator_url(config: &vendetta_base::config::Config) -> Result<String> {
+    config
+        .coordinator
+        .as_ref()
+        .map(|coordinator| coordinator.url.clone())
+        .with_context(|| format!("{HOST_NEEDS_COORDINATOR}: no [coordinator] url"))
+}
+
+/// The coordinator's single-use code for host `name`'s worker.
+fn invite(name: &str, parent: &str, run: Option<RunKind>) -> Result<String> {
+    let asked = serde_json::to_value(CoordinatorInviteFor {
+        name: name.to_owned(),
+        provisioned_by: parent.to_owned(),
+        run,
+    })?;
+    let answer = vendetta_base::link::coordinator_call("coordinator_invite_for", asked)
+        .context("The coordinator's invite")?;
+    let invitation: vendetta_protocol::rpc::coordinator::Invitation =
+        serde_json::from_value(answer)?;
+    Ok(invitation.code)
+}
+
+/// Ends the code [`invite`] gave for host `name`, if any.
+fn cancel_invite(name: &str) -> Result<()> {
+    let asked = serde_json::to_value(CoordinatorCancelInvite { name: name.into() })?;
+    vendetta_base::link::coordinator_call("coordinator_cancel_invite", asked)
+        .context("Ending its invite at the coordinator")?;
+    Ok(())
 }
 
 /// `host_options`.
@@ -178,11 +221,9 @@ fn provisioner_hosts(
 pub fn list() -> Result<Hosts> {
     let context = Context::load()?;
     let records = made::read(&context.state)?;
-    let kinds: Vec<&str> = vms::KINDS
-        .iter()
-        .copied()
-        .filter(|kind| records.values().any(|made| made.kind == *kind))
-        .collect();
+    let kinds: std::collections::BTreeSet<&str> =
+        records.values().map(|made| made.kind.as_str()).collect();
+    let kinds: Vec<&str> = kinds.into_iter().collect();
     let found = provisioner_hosts(&context, &kinds);
     let workers = provisioned();
     let busy = BUSY.lock().unwrap().clone();
@@ -242,7 +283,7 @@ fn entry(
 /// agents in its user's default tmux server; Claude
 /// from the coordinator's proxy, never a login of its own; a full VM host's
 /// sandboxes in its rootless Podman, the only runtime its image has; a micro
-/// VM host runs agents only.
+/// VM host and a run have agents only.
 pub(crate) fn guest_config(kind: &str, tags: &[String]) -> String {
     let mut config = String::from("[plugins.terminal-tmux]\n\n[claude]\nlogin = \"coordinator\"\n");
     if !tags.is_empty() {
@@ -251,7 +292,7 @@ pub(crate) fn guest_config(kind: &str, tags: &[String]) -> String {
             serde_json::to_string(tags).unwrap_or_else(|_| "[]".into())
         ));
     }
-    let runtime = if kind == "microvm" { "none" } else { "podman" };
+    let runtime = if kind == "vm" { "podman" } else { "none" };
     config.push_str(&format!("\n[sandboxes]\nruntime = \"{runtime}\"\n"));
     config
 }
@@ -319,12 +360,12 @@ pub fn create(args: HostCreate) -> Result<Job> {
         valid_name(&args.name),
         "A host's name is 1 to 63 of a-z, 0-9, and '-', starting with a letter"
     );
+    vendetta_base::settings::sandboxes::validate_tags("tags", &args.tags)?;
     ensure!(
         vms::KINDS.contains(&args.kind.as_str()),
         "A host is a vm or a microvm, not {}",
         args.kind
     );
-    vendetta_base::settings::sandboxes::validate_tags("tags", &args.tags)?;
     let context = Context::load()?;
     let (cpus, memory, disk) = sizes(context.vms(), &args.size)?;
     let parent = coordinator()?;
@@ -357,6 +398,7 @@ pub fn create(args: HostCreate) -> Result<Job> {
         tags: args.tags.clone(),
         worker_id: None,
         created_ms: vendetta_protocol::now_ms_i64(),
+        ending: false,
     };
     run_job(&job, name.clone(), move |step| {
         let result = make(&context, &parent, &name, made, step);
@@ -396,15 +438,13 @@ fn coordinator_loopback(config: &vendetta_base::config::Config) -> bool {
 }
 
 /// The coordinator's URL as the VM reaches it, and whether that is through
-/// this host's loopback. A coordinator listens on loopback; one on this host
-/// is reached from the VM through passt, which gives the guest this host's
-/// default gateway and, for such a host only, takes the guest's connections
-/// to it to this host's loopback.
-fn guest_url(url: &str, gateway: Option<std::net::Ipv4Addr>) -> Result<(String, bool)> {
+/// this host's loopback: a coordinator listens on loopback, and one on this
+/// host is reached from the VM at the address its network takes there.
+fn guest_url(url: &str) -> Result<(String, bool)> {
     let Some((scheme, host, port, path)) = parse_url(url) else {
         return Ok((url.to_owned(), false));
     };
-    // passt maps the IPv4 gateway to 127.0.0.1, never to ::1.
+    // That address leads to 127.0.0.1, never to ::1.
     if host == "[::1]" {
         bail!(
             "{HOST_NEEDS_COORDINATOR}: the coordinator is at {url}, which a VM cannot reach; give it a 127.0.0.1 address"
@@ -413,29 +453,8 @@ fn guest_url(url: &str, gateway: Option<std::net::Ipv4Addr>) -> Result<(String, 
     if !is_loopback_host(host) {
         return Ok((url.to_owned(), false));
     }
-    let gateway = gateway.with_context(|| {
-        format!(
-            "{HOST_NEEDS_COORDINATOR}: the coordinator is at {url} on this host, which a VM reaches through this host's default gateway, and there is none"
-        )
-    })?;
-    let url = match port {
-        Some(port) => format!("{scheme}://{gateway}:{port}{path}"),
-        None => format!("{scheme}://{gateway}{path}"),
-    };
-    Ok((url, true))
-}
-
-/// The IPv4 default gateway in `/proc/net/route`'s text.
-fn default_gateway(routes: &str) -> Option<std::net::Ipv4Addr> {
-    routes.lines().skip(1).find_map(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (destination, gateway) = (fields.get(1)?, fields.get(2)?);
-        (*destination == "00000000" && *gateway != "00000000")
-            .then(|| u32::from_str_radix(gateway, 16).ok())
-            .flatten()
-            // The kernel prints the address as a native u32 of its network-order bytes.
-            .map(|raw| std::net::Ipv4Addr::from(raw.to_ne_bytes()))
-    })
+    let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+    Ok((format!("{scheme}://{HOST_LOOPBACK}{port}{path}"), true))
 }
 
 /// The steps of a create: image, disks and boot, enrollment, link.
@@ -450,29 +469,8 @@ fn make(
     let image = host_image(&context.config, &made.kind)?;
     step("disks");
     let driver = vms::driver(context.vms(), &made.kind)?;
-    let url = context
-        .config
-        .coordinator
-        .as_ref()
-        .map(|coordinator| coordinator.url.clone())
-        .with_context(|| format!("{HOST_NEEDS_COORDINATOR}: no [coordinator] url"))?;
-    let (url, host_loopback) = guest_url(
-        &url,
-        std::fs::read_to_string("/proc/net/route")
-            .ok()
-            .as_deref()
-            .and_then(default_gateway),
-    )?;
-    let invitation: vendetta_protocol::rpc::coordinator::Invitation = serde_json::from_value(
-        vendetta_base::link::coordinator_call(
-            "coordinator_invite_for",
-            serde_json::to_value(CoordinatorInviteFor {
-                name: name.to_owned(),
-                provisioned_by: parent.to_owned(),
-            })?,
-        )
-        .context("The coordinator's invite")?,
-    )?;
+    let (url, host_loopback) = guest_url(&coordinator_url(&context.config)?)?;
+    let code = invite(name, parent, None)?;
     create_vm(
         &driver,
         &context.state,
@@ -481,7 +479,7 @@ fn make(
         image,
         Enroll {
             url,
-            code: invitation.code,
+            code,
             worker_name: name.to_owned(),
             tags: made.tags.clone(),
         },
@@ -489,7 +487,7 @@ fn make(
     )?;
     step("boot");
     step("enroll");
-    let worker = linked(name, step)?;
+    let worker = linked(name, &Waiting::of_vm(name), step, &mut || Ok(()))?;
     made::update(&context.state, |records| {
         if let Some(record) = records.get_mut(name) {
             record.worker_id = Some(worker);
@@ -520,6 +518,8 @@ fn create_vm(
         cpus: made.cpus,
         memory: made.memory.clone(),
         disk: made.disk.clone(),
+        repository: None,
+        version: None,
         config: guest_config(&made.kind, &made.tags),
         enroll,
         host_loopback,
@@ -541,37 +541,30 @@ fn create_vm(
     Ok(())
 }
 
-/// `method` on the fleet's worker `at`, through the coordinator: the
-/// caller is the owner, which the asking worker checked; `at` is dropped
-/// from what that worker is given.
-pub fn elsewhere(at: &str, method: &str, mut params: Value) -> Result<Value> {
-    if let Some(params) = params.as_object_mut() {
-        params.remove("at");
-    }
-    vendetta_base::link::ask_coordinator(
-        "fleet_host",
-        json!({"worker": at, "method": method, "params": params}),
-        FLEET_TIME,
-    )
-    .map_err(|error| {
-        if vendetta_base::link::linked() {
-            error
-        } else {
-            anyhow::anyhow!(
-                "{}: {at} is another worker, and the coordinator cannot be reached",
-                vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
-            )
-        }
-    })
+/// How long a host's worker has to link, and where to look when it does not.
+struct Waiting {
+    most: Duration,
+    hint: String,
 }
 
-/// How long a host call on another worker may take: each answers at once,
-/// its work a job.
-const FLEET_TIME: Duration = Duration::from_secs(60);
+impl Waiting {
+    fn of_vm(name: &str) -> Self {
+        Self {
+            most: LINK_WAIT,
+            hint: format!(": see its console with vendetta host shell {name}"),
+        }
+    }
+}
 
-/// Waits for the host's worker to join and link: its id.
-fn linked(name: &str, step: &dyn Fn(&str)) -> Result<String> {
-    let wait = test_ms("VENDETTA_TEST_HOST_LINK_MS").unwrap_or(LINK_WAIT);
+/// Waits for the host's worker to join and link: its id. `up` fails the wait
+/// once there is nothing left to wait for.
+fn linked(
+    name: &str,
+    waiting: &Waiting,
+    step: &dyn Fn(&str),
+    up: &mut dyn FnMut() -> Result<()>,
+) -> Result<String> {
+    let wait = test_ms("VENDETTA_TEST_HOST_LINK_MS").unwrap_or(waiting.most);
     let end = Instant::now() + wait;
     let mut joined = false;
     loop {
@@ -586,16 +579,17 @@ fn linked(name: &str, step: &dyn Fn(&str)) -> Result<String> {
         }
         if Instant::now() >= end {
             bail!(
-                "{name} is up, but its worker did not {} in {} s: see its console with \
-                 vendetta host shell {name}",
+                "{name} is up, but its worker did not {} in {} s{}",
                 if joined {
                     "link"
                 } else {
                     "join the coordinator"
                 },
-                wait.as_secs()
+                wait.as_secs(),
+                waiting.hint
             );
         }
+        up()?;
         std::thread::sleep(Duration::from_millis(500));
     }
 }
@@ -605,6 +599,17 @@ fn record(name: &str) -> Result<(Context, made::Made)> {
     let made = made::read(&context.state)?
         .remove(name)
         .with_context(|| format!("No host {name} was made here"))?;
+    Ok((context, made))
+}
+
+/// [`record`] of a VM: a run is only made and destroyed.
+fn record_vm(name: &str) -> Result<(Context, made::Made)> {
+    let (context, made) = record(name)?;
+    ensure!(
+        !made.is_run(),
+        "{}: {name} is a run: it is only destroyed",
+        vendetta_provision::host::NOT_SUPPORTED
+    );
     Ok((context, made))
 }
 
@@ -620,7 +625,7 @@ fn refuse_busy(name: &str) -> Result<()> {
 pub fn start(name: &str) -> Result<Job> {
     require_admin("host_start")?;
     refuse_busy(name)?;
-    let (context, made) = record(name)?;
+    let (context, made) = record_vm(name)?;
     let host_loopback = coordinator_loopback(&context.config);
     let job = jobs::begin(Kind::HostStart, None, name, &START_STEPS)?;
     let host = name.to_owned();
@@ -634,7 +639,7 @@ pub fn start(name: &str) -> Result<Job> {
             CREATE_DEADLINE,
         )?;
         if made.worker_id.is_some() && vendetta_base::link::linked() {
-            linked(&host, step)?;
+            linked(&host, &Waiting::of_vm(&host), step, &mut || Ok(()))?;
         }
         Ok(None)
     })?;
@@ -645,7 +650,7 @@ pub fn start(name: &str) -> Result<Job> {
 pub fn stop(name: &str) -> Result<Job> {
     require_admin("host_stop")?;
     refuse_busy(name)?;
-    let (context, made) = record(name)?;
+    let (context, made) = record_vm(name)?;
     let job = jobs::begin(Kind::HostStop, None, name, &STOP_STEPS)?;
     let host = name.to_owned();
     run_job(&job, host.clone(), move |step| {
@@ -699,13 +704,18 @@ fn refuse_running_agents(name: &str, made: &made::Made) -> Result<()> {
     let Some(id) = &made.worker_id else {
         return Ok(());
     };
-    refuse_busy_with(name, &agents_on(id)?)
+    refuse_busy_with(name, made.is_run(), &agents_on(id)?)
 }
 
-fn refuse_busy_with(name: &str, running: &[String]) -> Result<()> {
+fn refuse_busy_with(name: &str, run: bool, running: &[String]) -> Result<()> {
+    let whole = if run {
+        "cancel it at its service: it is removed within about two minutes".to_owned()
+    } else {
+        format!("the whole host: `vendetta host stop {name}`")
+    };
     ensure!(
         running.is_empty(),
-        "{HOST_BUSY}: agents run on {name}: {}. Stop them first",
+        "{HOST_BUSY}: agents run on {name}: {}. Stop them first, or {whole}",
         running.join(", ")
     );
     Ok(())
@@ -716,7 +726,7 @@ fn refuse_busy_with(name: &str, running: &[String]) -> Result<()> {
 pub fn update(name: &str) -> Result<Job> {
     require_admin("host_update")?;
     refuse_busy(name)?;
-    let (context, made) = record(name)?;
+    let (context, made) = record_vm(name)?;
     refuse_running_agents(name, &made)?;
     let host_loopback = coordinator_loopback(&context.config);
     let job = jobs::begin(Kind::HostUpdate, None, name, &UPDATE_STEPS)?;
@@ -757,24 +767,47 @@ pub fn update(name: &str) -> Result<Job> {
 }
 
 /// `host_destroy`: refused while its worker's agents run; then it leaves
-/// the coordinator, its VM and disks go, and its record.
+/// the coordinator, its VM and disks go, and its record. A run its service
+/// says is over is never refused: its worker may be any machine that kept the
+/// token. One whose provisioner is not installed any more is only forgotten.
 pub fn destroy(name: &str) -> Result<Job> {
     require_admin("host_destroy")?;
     refuse_busy(name)?;
     let (context, made) = record(name)?;
-    refuse_running_agents(name, &made)?;
-    let job = jobs::begin(Kind::HostDestroy, None, name, &DESTROY_STEPS)?;
+    if let Err(busy) = refuse_running_agents(name, &made)
+        && !(made.is_run() && runs::is_over(name, &made.kind))
+    {
+        return Err(busy);
+    }
+    let orphan = made.is_run() && !runs::has(&made.kind);
+    let steps = match (made.is_run(), orphan) {
+        (false, _) => &DESTROY_STEPS[..],
+        (true, false) => &DESTROY_RUN_STEPS[..],
+        (true, true) => &DESTROY_RUN_STEPS[1..],
+    };
+    let mut job = jobs::begin(Kind::HostDestroy, None, name, steps)?;
+    if orphan {
+        let title = format!(
+            "Forgetting {name}: the plugin that made it, {}, is not installed, so it may go on \
+             at its service",
+            made.kind
+        );
+        job.title = Some(title.clone());
+        jobs::update(&job.id, |job| job.title = Some(title));
+    }
     let host = name.to_owned();
     run_job(&job, host.clone(), move |step| {
+        if orphan {
+            return runs::remove(&context, &host, &made, None, step).map(|()| None);
+        }
+        if made.is_run() {
+            return runs::end(&context, &host, &made, step).map(|()| None);
+        }
         step("leave");
         if let Some(id) = &made.worker_id
             && provisioned().iter().any(|worker| &worker.id == id)
         {
-            vendetta_base::link::coordinator_call(
-                "coordinator_remove_provisioned",
-                serde_json::to_value(CoordinatorRemoveProvisioned { id: id.clone() })?,
-            )
-            .context("Removing its worker from the coordinator")?;
+            leave(id)?;
         }
         step("destroy");
         vms::driver(context.vms(), &made.kind)?

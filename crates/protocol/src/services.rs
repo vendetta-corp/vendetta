@@ -48,6 +48,27 @@ pub const BOUND_TOPICS: &str = "bound_topics";
 /// pair --json` makes; `url` is the loopback `ws://HOST:PORT/v1` a client on
 /// this host reaches.
 pub const PAIR: &str = "pair";
+/// `ended_chats {}`, owner-only, in the service of a plugin that serves the
+/// apps: `{chats: [EndedChat]}`, the exited chats its chat list holds, in list
+/// order, at most [`MAX_ENDED_CHATS`].
+pub const ENDED_CHATS: &str = "ended_chats";
+pub const MAX_ENDED_CHATS: usize = 2000;
+
+/// An exited chat the apps list ([`ENDED_CHATS`]), whatever its age or worker.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedChat {
+    pub conversation_key: String,
+    pub title: String,
+    /// Its project as the list titles it, and that project's record.
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    /// The fleet worker it ran on, when not this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+}
 
 /// An app endpoint a plugin runs: where it listens and the address it gives
 /// devices, which the worker may move ([`ENDPOINT`]).

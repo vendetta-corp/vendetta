@@ -15,7 +15,7 @@ import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, re
 import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
-import { FETCH_PREFIX, type LostSend, PASSED_ON, REQUESTS, currentPath } from "./types";
+import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -161,6 +161,11 @@ export class ConnectionSlice {
     this.kept = [];
     await keptVoice.save([]);
     this.state = chat.emptyState();
+    // Nothing on its way to this server goes to the next one paired. Their
+    // messages went with the state, so none is saved again as failed.
+    this.unanswered.clear();
+    for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
+    for (const [id, pending] of [...this.requests]) if (pending.again) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     this.tasks = undefined;
     this.schedules = undefined;
     this.history = undefined;
@@ -223,7 +228,7 @@ export class ConnectionSlice {
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       // A stop or an interrupt goes again once on the next, as a send does.
       for (const [id, pending] of [...this.requests]) if (!pending.again || pending.again.sent) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
-      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied; check the chat before sending again." });
+      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: PAGE_SEND_DROPPED });
       // Uploads resume from what Vendetta holds once a connection is back.
       this.videoUploads.dropped();
     }
@@ -270,7 +275,8 @@ export class ConnectionSlice {
   /**
    * Sends, stops, and interrupts the last connection wrote and heard nothing
    * of go again once, under the same IDs: Vendetta answers one it had with its
-   * first reply and runs nothing twice.
+   * first reply and runs nothing twice. Another server never had them, and would
+   * run what the last one ran already: there they read as not confirmed.
    */
   sendUnanswered(this: AppStore) {
     for (const [clientId, held] of [...this.unanswered]) {
@@ -279,13 +285,18 @@ export class ConnectionSlice {
         this.unanswered.delete(clientId);
         continue;
       }
+      if (held.server !== this.direct?.id) {
+        this.unanswered.delete(clientId);
+        this.failLocal(clientId, UNCONFIRMED);
+        continue;
+      }
       held.again = true;
       void this.sendOwned(held.frame, clientId, true);
     }
     for (const [id, pending] of [...this.requests]) {
       if (!pending.again || pending.again.sent) continue;
       pending.again.sent = true;
-      if (!this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
+      if (pending.again.server !== this.direct?.id || !this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     }
   }
 

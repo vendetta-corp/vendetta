@@ -243,28 +243,9 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// Content keys of the messages held, each as `CONVERSATION/KEY` with its
-    /// chat's `fleet_key`, else its id (empty for the root chat), newest first:
-    /// a snapshot leaves out transcript history the app already has in that
-    /// conversation, never the same text in another chat.
-    public func knownKeys(limit: Int = 8000) -> [String] {
-        // Only each keyed message's time and keys are sorted, not whole messages.
-        var held: [(ts: Int64, same: [String])] = []
-        for list in messages.values {
-            for message in list {
-                guard let same = message.same, !same.isEmpty else { continue }
-                let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
-                held.append((message.ts, same.map { "\(conversation)/\($0)" }))
-            }
-        }
-        held.sort { $0.ts > $1.ts }
-        var keys: [String] = []
-        for entry in held {
-            keys += entry.same
-            if keys.count >= limit { break }
-        }
-        return Array(keys.prefix(limit))
-    }
+    /// What is held, as a hello's `known` says it: the server sends only the transcript
+    /// history missing here.
+    public func knownKeys() -> [String] { engine.engine.knownKeys() }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
     static func each<T: Decodable>(_ json: JSON, _ type: T.Type) -> [T] {
@@ -326,6 +307,26 @@ public struct ChatState: Codable, Equatable, Sendable {
     public mutating func failingUnconfirmed(except keep: [String] = []) -> (clients: [String], changes: Changes) {
         let failed = own().failUnconfirmed(keep: keep)
         return (failed.clients, take(failed.report))
+    }
+
+    /// Notes the server a send is written to, the only one that knows its ID:
+    /// the worker serving directly, or the paired one.
+    @discardableResult
+    public mutating func wentTo(clientId: String, server: String?) -> Changes {
+        take(own().wentTo(clientId: clientId, server: server))
+    }
+
+    /// Fails a send that did not leave this device; one that went before,
+    /// unanswered, stays not confirmed.
+    @discardableResult
+    public mutating func failLocal(clientId: String, why: String) -> Changes {
+        take(own().failLocal(clientId: clientId, why: why))
+    }
+
+    /// Whether Send again may run it twice: `server` serves now, not the one
+    /// it went to, which never confirmed it.
+    public func mayRunTwice(clientId: String, server: String?) -> Bool {
+        engine.engine.mayRunTwice(clientId: clientId, server: server)
     }
 
     /// A local placeholder for a message being sent; `page` is the title of

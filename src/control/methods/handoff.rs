@@ -5,6 +5,7 @@ use super::{
     ensure, may_take_input, process_gone, thread, workflows,
 };
 use serde_json::{Value, json};
+use vendetta_protocol::prompt_lines::Own;
 
 /// How one prompt names the conversation it goes to.
 pub(super) struct Named {
@@ -66,6 +67,32 @@ fn not_ready(who: &str, blocked: &Value) -> String {
     format!("The {who} is not taking input yet. {why}")
 }
 
+/// The launched agent among `agents`: the one listed under one of `keys`.
+/// A harness may list another process in the launch's pane, so without one,
+/// the agent of the keys' harness there, while it is the only one.
+pub(super) fn launched<'a>(
+    agents: &'a [Value],
+    keys: &[&str],
+    pane: Option<(&str, &str)>,
+) -> Option<&'a Value> {
+    let keyed = agents.iter().find(|agent| {
+        keys.iter()
+            .any(|key| agent["process_key"] == *key || agent["conversation_key"] == *key)
+    });
+    keyed.or_else(|| {
+        let (server, pane) = pane?;
+        let provider = keys
+            .iter()
+            .find_map(|key| vendetta_protocol::key_provider(key));
+        let mut here = agents.iter().filter(|agent| {
+            agent["server_key"] == server
+                && agent["pane"] == pane
+                && provider.is_none_or(|provider| agent["provider"] == provider)
+        });
+        here.next().filter(|_| here.next().is_none())
+    })
+}
+
 /// A launch's server key and pane, where its agent is listed.
 pub(super) fn launch_pane(
     receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
@@ -104,7 +131,7 @@ pub(super) fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<S
 
 impl Control {
     pub(in crate::control) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, false, "Team change", None, &[])
+        self.tell(manager, text, false, Own::TeamChange, None, &[])
     }
 
     /// [`tell_manager`] with a new manager's brief, which names the manager
@@ -117,7 +144,7 @@ impl Control {
         images: &[vendetta_media::Image],
     ) -> Option<String> {
         let text = &workflows::with_preamble(self, manager, text);
-        self.tell(manager, text, false, "Manager brief", request, images)
+        self.tell(manager, text, false, Own::ManagerBrief, request, images)
     }
 
     /// Who a `create_agent` starts the agent for: the manager the worker's own
@@ -218,19 +245,15 @@ impl Control {
         result
     }
 
-    /// Sends `text` to the listed agent `id` as the worker, named `name`,
-    /// through `send_message`'s guards: a project file agent's brief.
-    pub(crate) fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value> {
-        self.sending_as = Some(vendetta_agents::agents::prompts::Origin::of(
-            vendetta_agents::agents::prompts::OriginKind::Worker,
-            Some(name.to_owned()),
-        ));
-        let sent = self.call(
-            "send_message",
-            json!({"id": id, "text": text, "require_idle": false}),
-        );
-        self.sending_as = None;
-        sent
+    /// Sends `text` to the listed agent `id` as the worker, as its prompt
+    /// `own`, through `send_message`'s guards: a project file agent's brief.
+    pub(crate) fn send_as_worker(&mut self, id: &str, text: &str, own: Own) -> Result<Value> {
+        self.as_own(own, |control| {
+            control.call(
+                "send_message",
+                json!({"id": id, "text": text, "require_idle": false}),
+            )
+        })
     }
 
     /// Sends `text` to the listed agent `id` as the supervised plugin whose
@@ -273,16 +296,16 @@ impl Control {
         }
     }
 
-    /// Sends the running Master `text` as the worker, under `name`, through
+    /// Sends the running Master `text` as the worker, as its prompt `own`, through
     /// `send_message`'s guards: the reason it was not taken, or `None`.
-    pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
+    pub(crate) fn tell_master(&mut self, text: &str, own: Own) -> Option<String> {
         // Another worker runs the Master: the prompt goes there.
         if let vendetta_base::enrollment::MasterPlace::Elsewhere(_) =
             vendetta_base::enrollment::master_place()
         {
             return match crate::worker::fleet::master_call(
                 "master_feed",
-                json!({"text": text, "name": name}),
+                json!({"text": text, "name": own.name()}),
             ) {
                 Ok(answer) => answer["refused"].as_str().map(str::to_owned),
                 Err(error) => Some(format!("{error:#}")),
@@ -295,7 +318,7 @@ impl Control {
             let Some(id) = self.master_handle(project)? else {
                 return Ok(Some("The Master is not running".into()));
             };
-            let sent = self.send_as_worker(&id, text, name)?;
+            let sent = self.send_as_worker(&id, text, own)?;
             Ok((sent["submitted"] != true).then(|| {
                 InputBlockReason::told(&sent)
                     .unwrap_or("The Master did not take the prompt")
@@ -308,7 +331,7 @@ impl Control {
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, true, "Team update", None, &[])
+        self.tell(manager, text, true, Own::TeamUpdate, None, &[])
     }
 
     /// What Vendetta sends a manager never names it, but for the owner's
@@ -318,7 +341,7 @@ impl Control {
         manager: &str,
         text: &str,
         update: bool,
-        name: &str,
+        own: Own,
         request: Option<&str>,
         images: &[vendetta_media::Image],
     ) -> Option<String> {
@@ -328,7 +351,7 @@ impl Control {
                 "fleet_call",
                 json!({"key": manager, "history": false, "method": "team_update",
                        "params": {"manager": manager, "text": text, "update": update,
-                                  "name": name, "request": request}}),
+                                  "name": own.name(), "request": request}}),
                 std::time::Duration::from_secs(120),
             ) {
                 Ok(answer) => answer["refused"].as_str().map(str::to_owned),
@@ -344,17 +367,13 @@ impl Control {
                     vendetta_harness::native::Naming::From(request.to_owned())
                 }),
         );
-        self.sending_as = Some(vendetta_agents::agents::prompts::Origin::of(
-            vendetta_agents::agents::prompts::OriginKind::Worker,
-            Some(name.to_owned()),
-        ));
         // The key quiet turns are kept under: the listed conversation's.
         let mut keyed = manager.to_owned();
-        let result = (|| -> Result<Option<String>> {
+        let result = self.as_own(own, |control| -> Result<Option<String>> {
             // A manager recording its conversation moves to a new handle:
             // refused before anything was typed, it is found again.
             for _ in 0..3 {
-                let listing = self.call("list_agents", json!({}))?;
+                let listing = control.call("list_agents", json!({}))?;
                 let Some(agent) = listing["agents"]
                     .as_array()
                     .into_iter()
@@ -393,12 +412,12 @@ impl Control {
                     }
                 }
                 let sent = if images.is_empty() {
-                    self.call(
+                    control.call(
                         "send_message",
                         json!({"id": id, "text": text, "require_idle": false}),
                     )?
                 } else {
-                    self.send_image(&id, images, text)?
+                    control.send_image(&id, images, text)?
                 };
                 if sent["submitted"] == true {
                     if loud {
@@ -411,7 +430,7 @@ impl Control {
                 let reason = sent["reason"].as_str().unwrap_or_default();
                 let moved = (json!(reason) == json!(InputBlockReason::Unavailable)
                     || reason == vendetta_agents::agents::listed::Stale.to_string())
-                    && self.resolve(&id).is_err();
+                    && control.resolve(&id).is_err();
                 if !moved {
                     return Ok(Some(
                         InputBlockReason::told(&sent)
@@ -423,8 +442,7 @@ impl Control {
             Ok(Some(
                 "The manager moved to a new handle while it was told".into(),
             ))
-        })();
-        self.sending_as = None;
+        });
         self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
@@ -557,11 +575,8 @@ impl Control {
                 .call("list_agents", json!({}))
                 .ok()
                 .and_then(|listing| {
-                    listing["agents"]
-                        .as_array()?
-                        .iter()
-                        .find(|agent| agent["pane"] == pane && agent["server_key"] == server)
-                        .cloned()
+                    let agents = listing["agents"].as_array()?;
+                    launched(agents, &[&key, started], Some((server, pane))).cloned()
                 });
             if let Some(agent) = found {
                 let conversation = agent["conversation_key"].as_str().unwrap_or_default();
@@ -782,11 +797,13 @@ impl Control {
         images: Vec<vendetta_media::Image>,
     ) {
         use vendetta_protocol::rpc::launch::FirstOutcome;
-        // The agent runs already: whoever asked, its prompt is not lost.
+        // The agent runs already: whoever asked, its prompt is not lost. One
+        // that cannot be told now is no owner.
         use vendetta_agents::agents::prompts::{Origin, OriginKind};
         let origin = self
             .prompt_origin(None)
-            .unwrap_or_else(|_| Origin::of(OriginKind::Worker, None));
+            .unwrap_or_else(|_| Origin::of(OriginKind::Agent, None));
+        let as_written = self.already_written();
         let terminals = self.terminals.clone();
         let key = started.to_owned();
         let prompt = prompt.to_owned();
@@ -798,6 +815,7 @@ impl Control {
                 let _ended = Ended(hold);
                 let mut control = Control::new(terminals).local_only();
                 control.sending_as = Some(origin);
+                control.as_written = as_written;
                 let pane = pane
                     .as_ref()
                     .map(|(server, pane)| (server.as_str(), pane.as_str()));
@@ -982,17 +1000,8 @@ impl Control {
                 .call("list_agents", json!({}))
                 .ok()
                 .and_then(|listing| {
-                    listing["agents"]
-                        .as_array()?
-                        .iter()
-                        .find(|agent| {
-                            agent["process_key"] == key
-                                || agent["conversation_key"] == key
-                                || pane.is_some_and(|(server, pane)| {
-                                    agent["server_key"] == server && agent["pane"] == pane
-                                })
-                        })
-                        .cloned()
+                    let agents = listing["agents"].as_array()?;
+                    launched(agents, &[key], pane).cloned()
                 });
             match found {
                 None => {

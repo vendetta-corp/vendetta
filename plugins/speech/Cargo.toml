@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-speech"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Transcription and narration for Vendetta, served to its plugins through the worker"
 license = "AGPL-3.0-only"

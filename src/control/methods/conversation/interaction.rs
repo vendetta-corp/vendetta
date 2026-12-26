@@ -1,6 +1,7 @@
 //! Reading and answering agent questions, permission approvals, and terminal dialogs.
 
 use super::super::*;
+use vendetta_agents::agents::dialogs::asks_natively;
 use vendetta_protocol::rpc::conversation::{
     AgentApproval, AgentDialog, AgentQuestion, AnswerAgentApproval, AnswerAgentDialog,
     AnswerAgentQuestion, ApprovalAnswered, DialogAnswered, QuestionAnswered, ReadAgentApproval,
@@ -58,12 +59,13 @@ pub(super) fn read_agent_approval(
     })?)
 }
 
-/// A dialog a Mod-bridged agent waits on in its terminal that its bridge did
-/// not raise (Claude's own confirmations, an MCP server's request), for the
+/// A dialog an agent waits on in its terminal that no bridge raised (Claude's
+/// own confirmations, an MCP server's request, all that Codex shows), for the
 /// owner to read: `{id, dialog}`, `dialog` null when none is open, `unread`
-/// when that is not known. Its
-/// `answer` says how the owner can answer it from an app, absent where only
-/// the terminal can: an agent in no pane, or a dialog typed into once.
+/// when that is not known, and `held` why nothing may be typed there though
+/// none is. Its `answer` says how the owner can answer it from an app, absent
+/// where only the terminal can: an agent in no pane, or a dialog typed into
+/// that stayed open.
 pub(super) fn read_agent_dialog(
     control: &mut Control,
     _name: &str,
@@ -91,15 +93,21 @@ pub(super) fn read_agent_dialog(
     } else {
         agent.state != State::Approval && typed
     };
-    let (dialog, unread) = if open && !agent.question_pending {
-        vendetta_agents::agents::dialogs::shown(&agent, &start, pane.as_ref(), &*control.terminals)?
+    use vendetta_agents::agents::dialogs::{Open, shown};
+    let Open {
+        dialog,
+        unread,
+        held,
+    } = if open && !asks_natively(&agent) {
+        shown(&agent, &start, pane.as_ref(), &*control.terminals)?
     } else {
-        (None, false)
+        Open::default()
     };
     Ok(serde_json::to_value(AgentDialog {
         id: args.id,
         dialog,
         unread,
+        held,
     })?)
 }
 
@@ -155,7 +163,7 @@ pub(super) fn answer_agent_dialog(
         .clone();
     if (bridged && !may_ask(&agent, &start))
         || (!bridged && agent.state == State::Approval)
-        || agent.question_pending
+        || asks_natively(&agent)
     {
         return refused("closed");
     }
@@ -172,6 +180,7 @@ pub(super) fn answer_agent_dialog(
         Outcome::Refused(reason) => refused(reason),
         Outcome::NotClosed => answered(false, false, Some("not_closed")),
         Outcome::Left => answered(false, false, Some("left")),
+        Outcome::NotTaken => refused("not_taken"),
     }
 }
 

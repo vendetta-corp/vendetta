@@ -110,7 +110,7 @@ impl HistoryEntry {
 impl From<wire::HistoryEntry> for HistoryEntry {
     fn from(entry: wire::HistoryEntry) -> Self {
         let origin = (entry.owner && !entry.response && !entry.thinking && !entry.hidden)
-            .then(|| prompt_origin(&entry.text))
+            .then(|| vendetta_protocol::prompt_lines::read(&entry.text))
             .flatten();
         Self {
             owner: entry.owner,
@@ -128,26 +128,6 @@ impl From<wire::HistoryEntry> for HistoryEntry {
             joined: entry.joined,
         }
     }
-}
-
-/// Who sent a prompt whose text says so: the worker's team update or command feed, or a
-/// plugin schedule's marked run.
-fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
-    use crate::agents::prompts::{Origin, OriginKind};
-    if crate::agents::relay::is_notice(text) {
-        return Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
-    }
-    if crate::agents::command_feed::is_prompt(text) {
-        return Some(Origin::of(OriginKind::Worker, Some("Command feed".into())));
-    }
-    if crate::agents::limit_resume::is_prompt(text) {
-        return Some(Origin::of(
-            OriginKind::Worker,
-            Some("Usage limit reset".into()),
-        ));
-    }
-    vendetta_protocol::schedule_run::parse(text)
-        .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))
 }
 
 fn keeps_transcripts(provider: &str) -> bool {
@@ -181,10 +161,12 @@ pub fn history(
             hidden: false,
         },
         None,
+        None,
     )
 }
 
-/// [`history`] with the chosen content, of an agent whose process started at `started_ms`.
+/// [`history`] with the chosen content, of an agent whose process started at `started_ms`,
+/// up to `before_ms`.
 pub fn history_of(
     provider: &str,
     session_id: &str,
@@ -192,6 +174,7 @@ pub fn history_of(
     limit: usize,
     content: HistoryContent,
     started_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Option<Vec<HistoryEntry>>> {
     if !keeps_transcripts(provider) {
         return Ok(None);
@@ -201,6 +184,7 @@ pub fn history_of(
         limit,
         content,
         started_ms,
+        before_ms,
     })?;
     Ok(entries.map(|entries| entries.into_iter().map(HistoryEntry::from).collect()))
 }

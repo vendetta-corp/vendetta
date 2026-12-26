@@ -10,10 +10,10 @@ These rules are the owner's: change them only when asked.
 
 - A worker installs only a release signed by a key the owner approved, with every digest
   matching, and runs none of its code before those checks.
-- A rollout updates the coordinator, then every enrolled worker together, and rolls every one
+- A rollout updates the coordinator, then every worker of the owner's together, and rolls every one
   back (the coordinator first) if any fails its health check: one link protocol, never version skew.
-- A host a worker made publishes no release: its upload is refused, and its key is not among
-  those the coordinator installs from (`Registry::release_keys`).
+- A host a worker made has no part in it (`Rollout.left_out` names it) and publishes no release:
+  its key is not among `Registry::release_keys`.
 - Updates default to `notify`.
 - `integrations/binaries.txt` is the one list of what an install holds: install.sh installs from
   it and a release packs it. A binary taken off it gets a `gone NAME` line, so an install removes it.
@@ -27,6 +27,5 @@ These rules are the owner's: change them only when asked.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it
-(`tests/map.toml`). Owned installs use `VENDETTA_INSTALL_PREFIX`. `install.sh` or `binaries.txt`
+Owned installs use `VENDETTA_INSTALL_PREFIX`. `install.sh` or `binaries.txt`
 changes also run `python3 tests/install_binary.py`.

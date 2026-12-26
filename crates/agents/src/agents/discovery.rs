@@ -102,6 +102,7 @@ pub(super) struct Signal {
     pub(super) auth_failed: Option<vendetta_protocol::AuthFailed>,
     pub(super) background: Option<vendetta_protocol::agent::BackgroundWork>,
     pub(super) permission_mode: Option<String>,
+    pub(super) choice_ms: Option<i64>,
     /// The harness's id of the turn its record belongs to.
     pub(super) turn: Option<String>,
 }
@@ -758,6 +759,7 @@ impl Monitor {
                 signal.updated_ms = hook.updated_ms;
                 signal.limit_resets_ms = hook.limit_resets_ms;
                 signal.permission_mode = hook.permission_mode.clone();
+                signal.choice_ms = hook.choice_ms;
                 signal.turn = hook.turn.clone().filter(|id| turns::token(id));
                 signal.approval_ms = hook.approval_ms;
                 signal.auth_failed = hook.auth_failed;
@@ -872,6 +874,7 @@ impl Monitor {
                     background: signal.background,
                     turn_started_ms,
                     permission_mode: signal.permission_mode,
+                    choice_ms: signal.choice_ms,
                 },
                 ancestry,
                 terminal,

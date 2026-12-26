@@ -302,6 +302,7 @@ fn a_never_declared_harness_is_starting_only_while_its_on_demand_plugin_runs() {
     // A call wakes only the one that runs while asked for.
     assert!(wake("agy"));
     assert!(!wake("claude"));
+    assert_eq!(never_declared(), plugins);
     assert!(!running("agy"));
     // As the worker stops its plugins nothing is starting and no call wakes
     // one, so none waits; configuring them again, as a start does, undoes it.

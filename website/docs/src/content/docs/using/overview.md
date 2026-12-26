@@ -1,7 +1,7 @@
 ---
 title: "Overview"
 description: "The overview shows your agents in four lanes: Needs you, Working, Ready, and Ended today, ordered with the newest reply or finished turn first."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -76,7 +76,7 @@ card to open it.
 
 ![The overview dashboard on an iPhone](../../../assets/product/ios-dashboard.png)
 
-The iPhone and iPad apps' **Overview** (Advanced mode) shows the lanes; the web client's
+The iPhone and iPad apps' **Overview**, in More, shows the lanes; the web client's
 Home with no chat open is described in [apps](/using/apps/#web-client), and the lanes stay at
 **Overview** in its Ctrl+K actions. Answer a question or an approval on its card; one with more
 steps opens its chat. Click or tap a card to open its chat; hover, or hold on the iPhone,

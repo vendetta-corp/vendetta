@@ -40,6 +40,7 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
 
 fn host() -> Host {
     Host {
+        first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
             pid: 1,
@@ -61,7 +62,7 @@ fn host() -> Host {
             shown: Vec::new(),
             subagents: Vec::new(),
             usage: None,
-            stopped: false,
+            effort: None,
             approvals: Vec::new(),
             dialog: None,
             unseen: None,
@@ -85,6 +86,11 @@ fn host() -> Host {
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,
+        held: None,
+        header: None,
+        switching: None,
+        switches: Default::default(),
+        choice_ms: None,
     }
 }
 #[test]
@@ -365,7 +371,8 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
         vec![Background {
             id: "bjob".into(),
             kind: BackgroundKind::Shell,
-            serving: false
+            serving: false,
+            commands: Vec::new(),
         }]
     );
     assert_eq!(kept.background_shown().state, State::Running);
@@ -867,34 +874,340 @@ fn usage_is_served_with_the_claude_configuration_it_counts_for() {
     assert_eq!(usage(&host), Value::Null, "stale");
 }
 #[test]
-fn inspection_tells_a_stop_from_the_terminal() {
+fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     let dir = tempfile::tempdir().unwrap();
+    let catalogs = dir.path().join("cache/model-catalog");
+    fs::create_dir_all(&catalogs).unwrap();
+    fs::write(
+        catalogs.join("cc.json"),
+        json!({"fetchedAt":1,"catalog":{"config":{"models":[
+            {"id":"claude-fable-5-1","name":"Fable 5.1","runtime":{"default_effort":"high","effort_levels":["low","medium","high","xhigh","max"]}},
+            {"id":"claude-haiku-4-5","name":"Haiku 4.5","runtime":{}}]}}})
+        .to_string(),
+    )
+    .unwrap();
+    // As Claude publishes it, for a session with no account's own.
+    fs::write(
+        catalogs.join("published.json"),
+        json!({"fetchedAt":2,"document":{"surfaces":{"cc":{"model_selector_config":[{"id":"cc","models":[
+            {"id":"claude-sonnet-4-6","name":"Sonnet 4.6","runtime":{"default_effort":"high","effort_levels":["low","medium","high","max"]}}]}]}}}})
+        .to_string(),
+    )
+    .unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let stopped = |host: &Host| {
+    let mut seq = 1;
+    let mut say = |host: &mut Host, effort: Value| {
+        seq += 1;
+        let state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        host.control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+    };
+    let mut runs = |header: Value| {
+        say(&mut host, header);
+        let running = host
+            .snapshot
+            .as_ref()?
+            .effort
+            .as_ref()?
+            .running(Some(dir.path()));
+        Some((running.model, running.effort))
+    };
+    let on = |model: &str, effort: Option<&str>| Some((model.into(), effort.map(Into::into)));
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","level":"max"})),
+        on("Fable 5.1", Some("max"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1"})),
+        on("Fable 5.1", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1 (1M context)"})),
+        on("Fable 5.1 (1M context)", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","cap":"medium"})),
+        on("Fable 5.1", Some("medium"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","cap":"max"})),
+        on("Fable 5.1", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    // Asked for by the environment, it is lowered to one the model takes.
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","wanted":"xhigh"})),
+        on("Fable 5.1", Some("xhigh"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6","wanted":"xhigh"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6","wanted":"max","cap":"xhigh"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Haiku 4.5","wanted":"xhigh"})),
+        on("Haiku 4.5", None)
+    );
+    assert_eq!(
+        runs(json!({"model":"Opus 9","wanted":"xhigh"})),
+        on("Opus 9", None)
+    );
+    // Without effort, or in no catalog: none is made up.
+    assert_eq!(runs(json!({"model":"Haiku 4.5"})), on("Haiku 4.5", None));
+    assert_eq!(
+        runs(json!({"model":"Opus 9","cap":"low"})),
+        on("Opus 9", None)
+    );
+    // What this build cannot read is left out, and the state holds.
+    assert_eq!(runs(json!({"model":"Fable 5.1","level":"extreme"})), None);
+    assert_eq!(runs(json!({"model":""})), None);
+
+    say(&mut host, json!({"model":"Fable 5.1","level":"low"}));
+    let running = |host: &Host| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
-            op: Operation::Inspect,
+            op: Operation::Usage,
         };
         let mut response = host.response();
-        assert_eq!(host.operation(request, &mut response).unwrap(), None);
-        response["stopped"].clone()
+        host.operation(request, &mut response).unwrap();
+        response["running"].clone()
     };
-    let state = |seq: u64, stopped: Option<bool>| {
-        let mut state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
-        if let Some(stopped) = stopped {
-            state["stopped"] = json!(stopped);
-        }
-        serde_json::to_vec(&state).unwrap()
-    };
-    host.control("/state", &state(2, Some(true))).unwrap();
-    assert_eq!(stopped(&host), json!(true));
-    host.control("/state", &state(3, None)).unwrap();
-    assert_eq!(stopped(&host), json!(false));
-    host.control("/state", &state(4, Some(true))).unwrap();
+    assert_eq!(running(&host), json!({"model":"Fable 5.1","effort":"low"}));
     host.healthy = None;
-    assert_eq!(stopped(&host), json!(false), "stale");
+    assert_eq!(running(&host), Value::Null, "stale");
+}
+/// A helper of the session `session`, and the transcript its switches are read from.
+struct Switched {
+    dir: tempfile::TempDir,
+    host: Host,
+    seq: u64,
+}
+impl Switched {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("session.jsonl"), "").unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        Self { dir, host, seq: 1 }
+    }
+    /// As Claude records a command's output, `ago` milliseconds before now.
+    fn output(&self, text: &str, ago: i64) {
+        let at = chrono::Utc::now() - chrono::Duration::milliseconds(ago);
+        let line = json!({"type":"user","isSidechain":false,"sessionId":"session","timestamp":at.to_rfc3339(),
+            "message":{"role":"user","content":format!("<local-command-stdout>{text}</local-command-stdout>")}});
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(self.dir.path().join("session.jsonl"))
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+    fn header(&mut self, effort: Value) {
+        self.seq += 1;
+        let state = json!({"v":1,"seq":self.seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        self.host
+            .control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        self.host.switches.transcript = Some(self.dir.path().join("session.jsonl"));
+    }
+    fn told(&self) -> Option<i64> {
+        serde_json::from_slice::<HookRecord>(&fs::read(&self.host.hook).unwrap())
+            .unwrap()
+            .choice_ms
+    }
+    /// What the record tells after the next look.
+    fn look(&mut self) -> Option<i64> {
+        if let Some(switching) = &mut self.host.switching {
+            switching.look = Instant::now();
+        }
+        self.host.settle_switch().unwrap();
+        self.told()
+    }
+    /// The same once it waits no longer.
+    fn wait_out(&mut self) -> Option<i64> {
+        self.host.switching.as_mut().unwrap().until = Instant::now();
+        self.look()
+    }
+}
+/// The record tells of a switch only once the transcript does: an app that then
+/// reads `agent_info` never gets the model or effort from before.
+#[test]
+fn a_switch_is_told_once_the_transcript_names_it() {
+    let mut s = Switched::new();
+    // What a helper first reads is no switch.
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), None);
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), None);
+
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(s.look(), None, "not in the transcript yet");
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let first = s.look().unwrap();
+    assert!(s.host.switching.is_none());
+
+    // An earlier line of the same kind is not this one.
+    s.output("Set effort level to high (this session only)", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    assert_eq!(s.look(), Some(first));
+    s.output("Set effort level to max (this session only)", 0);
+    let second = s.look().unwrap();
+    assert!(second > first);
+
+    // Any other state keeps it.
+    s.host.healthy = None;
+    s.host.persist().unwrap();
+    assert_eq!(s.told(), Some(second));
+}
+#[test]
+fn a_line_already_counted_is_not_the_next_switchs() {
+    let mut s = Switched::new();
+    // Recorded before the agent restarted on another model.
+    s.output("Set model to `Opus 5.6`", 60_000);
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), before, "the line is the earlier process's");
+    s.output("Set model to `Opus 5.6`", 0);
+    let first = s.look();
+    assert!(first > before);
+
+    // The header may move with no line, as a level the environment sets does.
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    let second = s.look();
+    assert!(second > first);
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    let third = s.wait_out();
+    assert!(third > second);
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    assert_eq!(s.look(), third, "the line was the switch's before");
+    s.output("Set effort level to max", 0);
+    assert!(s.look() > third);
+}
+#[test]
+fn a_line_that_comes_late_is_told_again() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    let first = s.wait_out();
+    assert!(first > before, "told all the same");
+    assert_eq!(s.look(), first);
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let second = s.look();
+    assert!(second > first, "agent_info has it only now");
+    assert!(s.host.switching.is_none());
+
+    // One that never comes is looked for no longer than that.
+    s.header(json!({"model":"Haiku 4.5","unknown":true}));
+    let third = s.wait_out();
+    assert!(third > second);
+    assert_eq!(s.wait_out(), third);
+    assert!(s.host.switching.is_none());
+}
+#[test]
+fn a_model_and_effort_switched_together_are_told_at_once() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.output("Set model to `Sonnet 5.6`", 0);
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    let first = s.look();
+    assert!(first > before);
+    assert!(s.host.switching.is_none());
+
+    // The header names each in turn, before either line is there: one change.
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.output("Set effort level to low", 0);
+    assert_eq!(
+        s.look(),
+        first,
+        "agent_info still has the model from before"
+    );
+    s.output("Set model to `Opus 5.6`", 0);
+    assert!(s.look() > first);
+}
+#[test]
+fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let told = s.look();
+    assert!(told.is_some());
+    // A deploy replaces the helper.
+    let replace = |s: &mut Switched| {
+        let mut next = host();
+        next.hook = s.host.hook.with_extension("next.json");
+        next.observed = carried(&[(s.host.hook.clone(), true)], 1, "1");
+        next.choice_ms = next.observed.as_ref().and_then(|was| was.choice_ms);
+        s.host = next;
+        next_ms();
+    };
+    replace(&mut s);
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(s.look(), told);
+    assert_eq!(s.wait_out(), told, "nothing changed");
+    assert!(s.host.switching.is_none());
+
+    // Switched as no helper ran.
+    replace(&mut s);
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    assert!(s.look() > told);
+}
+/// Without `CLAUDE_CONFIG_DIR`, Claude keeps its transcripts in the home folder.
+#[test]
+fn a_transcript_is_found_in_the_home_folder_and_where_the_config_is_set() {
+    let home = tempfile::tempdir().unwrap();
+    let id = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    let place = |root: &Path| {
+        let project = root.join("projects/-work");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join(format!("{id}.jsonl")),
+            format!(
+                "{}\n",
+                json!({"type":"user","sessionId":id,"isSidechain":false,"cwd":root,"uuid":"message",
+                    "parentUuid":null,"message":{"role":"user","content":"synthetic"}})
+            ),
+        )
+        .unwrap();
+        fs::canonicalize(project.join(format!("{id}.jsonl"))).unwrap()
+    };
+    let (usual, set) = (
+        place(&home.path().join(".claude")),
+        place(&home.path().join("set")),
+    );
+    // SAFETY: each test runs in its own process, before any thread of it reads these.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::remove_var("CLAUDE_CONFIG_DIR");
+    }
+    let found = |path: Option<PathBuf>| path.map(|path| fs::canonicalize(path).unwrap());
+    assert_eq!(found(super::wire::transcript(id)), Some(usual.clone()));
+    // So a prompt sent mid-turn is looked for in Claude's queue there too.
+    assert_eq!(
+        found(Queued::new(id).map(|queued| queued.path)),
+        Some(usual)
+    );
+    // SAFETY: as above.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", home.path().join("set")) };
+    assert_eq!(found(super::wire::transcript(id)), Some(set));
 }
 #[test]
 fn a_mod_from_another_release_keeps_its_session_linked() {
@@ -950,8 +1263,8 @@ fn http_rejects_ambiguous_framing() {
     }
 }
 #[test]
-fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
-    for status in ["taken", "after_turn"] {
+fn what_was_left_unsent_is_refused_with_why() {
+    for status in ["taken", "after_turn", "stopped"] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -974,7 +1287,7 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
         std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
-        assert_eq!(reply["rejected"], true, "nothing was interrupted");
+        assert_eq!(reply["rejected"], true, "nothing was sent");
         assert_eq!(reply["error"], status);
     }
 }
@@ -1441,6 +1754,137 @@ fn poll_never_dispatches_an_expired_queued_command() {
     assert_eq!(receipt["rejected"], true);
     assert_ne!(receipt["submitted"], true);
 }
+fn waiting() -> Pending {
+    let (stream, _client) = UnixStream::pair().unwrap();
+    Pending {
+        id: "0123456789abcdef0123456789abcdef".into(),
+        session_id: "session".into(),
+        command: Some(json!({"op":"submit","text":"synthetic"})),
+        stream,
+        deadline: Instant::now() + Duration::from_secs(5),
+        dispatched: false,
+        queued: None,
+        submit: true,
+        approval: None,
+    }
+}
+/// What the helper answered on a held poll, `None` while it is still open.
+fn answered(mod_end: &mut UnixStream) -> Option<Value> {
+    if !readable(mod_end) {
+        return None;
+    }
+    let mut reply = String::new();
+    // A held poll's answer closes its connection.
+    mod_end.read_to_string(&mut reply).unwrap();
+    let (_, body) = reply.split_once("\r\n\r\n").unwrap();
+    Some(serde_json::from_str(body).unwrap())
+}
+#[test]
+fn a_poll_is_held_only_as_asked_with_a_known_state_and_no_command() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let wait = br#"{"v":1,"session_id":"session","wait":true}"#;
+    let at_once = br#"{"v":1,"session_id":"session"}"#;
+    let reply = host.control("/poll", wait).unwrap();
+    assert!(host.holds("/poll", wait, &reply));
+    assert!(!host.holds("/poll", at_once, &reply));
+    host.pending = Some(waiting());
+    let reply = host.control("/poll", wait).unwrap();
+    assert_eq!(reply["command"]["op"], "submit");
+    assert!(!host.holds("/poll", wait, &reply));
+    // With no state known it is answered at once, and the Mod sends it.
+    host.pending = None;
+    host.snapshot = None;
+    let reply = host.control("/poll", wait).unwrap();
+    assert!(reply["again"].is_null());
+    assert!(!host.holds("/poll", wait, &reply));
+}
+#[test]
+fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
+    let mut host = host();
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.healthy = Some(Instant::now() - FRESH * 2);
+    assert!(!host.fresh());
+    host.hold(stream);
+    host.release();
+    assert!(host.fresh() && host.held.is_some());
+    assert!(answered(&mut mod_end).is_none());
+    host.pending = Some(waiting());
+    host.release();
+    let reply = answered(&mut mod_end).unwrap();
+    assert!(reply["command"].is_null() && reply["again"] == true);
+    // A Mod that never asks again took nothing: the command settles rejected.
+    assert!(!host.pending.as_ref().unwrap().dispatched && host.held.is_none());
+    // It was there until now: its next poll has the usual time to come.
+    assert!(host.fresh());
+    host.healthy = Some(Instant::now() - FRESH);
+    assert!(!host.fresh());
+}
+#[test]
+fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_claude() {
+    let mut host = host();
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    host.held.as_mut().unwrap().deadline = Instant::now();
+    host.release();
+    let reply = answered(&mut mod_end).unwrap();
+    assert!(reply["command"].is_null() && reply["again"] == true);
+
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    host.invalidate();
+    assert_eq!(answered(&mut mod_end).unwrap()["again"], true);
+    assert!(!host.fresh());
+
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    host.suspended();
+    assert!(host.held.is_none() && host.fresh());
+    assert_eq!(mod_end.read(&mut [0]).unwrap(), 0);
+    // One already gone moves nothing: the time since runs on.
+    host.healthy = Some(Instant::now() - FRESH);
+    host.suspended();
+    assert!(!host.fresh());
+
+    // Closed by Claude, its command waits for the next poll.
+    let (stream, mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    drop(mod_end);
+    host.pending = Some(waiting());
+    host.release();
+    assert!(host.held.is_none() && host.fresh());
+    assert!(!host.pending.as_ref().unwrap().dispatched);
+}
+/// A turn may be over in the Mod while this helper still reads it running: the
+/// command then runs at once there, and outlasts what a prompt is given.
+#[test]
+fn a_slash_command_has_its_time_in_a_running_turn_too_and_says_how_long() {
+    for (state, text, time) in [
+        (State::Idle, "/compact", SLASH_TIME),
+        (State::Running, "/compact", SLASH_TIME),
+        (State::Running, "synthetic", COMMAND_TIME),
+    ] {
+        let fixture = SocketFixture::new();
+        let mut host = host();
+        host.hook = fixture.directory.join("native.json");
+        host.snapshot.as_mut().unwrap().state = state;
+        let (stream, mut client) = UnixStream::pair().unwrap();
+        let request = json!({"v": 1, "op": "submit", "identity": host.identity, "text": text, "require_idle": false});
+        writeln!(client, "{request}").unwrap();
+        host.external(stream).unwrap();
+        let poll = host
+            .control("/poll", br#"{"v":1,"session_id":"session"}"#)
+            .unwrap();
+        assert_eq!(poll["command"]["text"], text);
+        let left = poll["command"]["left_ms"].as_u64().unwrap();
+        let whole = time.as_millis() as u64;
+        assert!(
+            left <= whole && left > whole / 2,
+            "{state:?} {text}: {left}"
+        );
+    }
+}
 #[test]
 fn expired_busy_submit_is_accepted_only_by_one_new_native_enqueue_row() {
     let fixture = SocketFixture::new();
@@ -1559,6 +2003,7 @@ fn listener_wait_wakes_for_either_endpoint() {
         wait_listeners(
             control.listener.as_ref().unwrap(),
             external.listener.as_ref().unwrap(),
+            None,
             Instant::now() + Duration::from_secs(1),
         )
         .unwrap();
@@ -1590,6 +2035,13 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
     assert_eq!(wake_deadline(&host, health), expiry);
     let sooner = Instant::now();
     assert_eq!(wake_deadline(&host, sooner), sooner);
+    // A held poll is freshness itself: its own end counts instead.
+    host.pending = None;
+    host.healthy = Some(Instant::now() - FRESH);
+    host.hold(UnixStream::pair().unwrap().0);
+    assert_eq!(wake_deadline(&host, health), health);
+    let end = host.held.as_ref().unwrap().deadline;
+    assert_eq!(wake_deadline(&host, end + FRESH), end);
 }
 #[test]
 fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
@@ -1704,6 +2156,24 @@ fn companion_replacement_is_preserved_with_external_provenance() {
     assert!(fixture.path.with_extension("owner").exists());
     assert!(control.exists());
     assert!(control.with_extension("owner").exists());
+}
+/// A Claude's one record names its first session after `/clear` too, over a
+/// helper restart: a link made before it had a session is never the second's.
+#[test]
+fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    let prefix = native::record_prefix(ID, 1, "1");
+    host.hook = dir.path().join(format!("{prefix}4000001-1.json"));
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    assert_eq!(host.identity.session_id, "replacement");
+    let sessions = native::sessions_of(dir.path(), ID, 1, "1");
+    assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
+    assert!(native::sessions_of(dir.path(), ID, 1, "2").is_empty());
+    let next = dir.path().join(format!("{prefix}4000002-1.json"));
+    let prior = earlier(dir.path(), 1, "1", &next);
+    let first = first_session(&prior, 1, "1");
+    assert_eq!(first.as_deref(), Some("session"));
 }
 #[test]
 fn unknown_keeps_the_last_known_time_and_state() {

@@ -17,6 +17,7 @@ const pane: SlabDef = { cap: "agent-question", frame: "terminal", label: "omp" }
 
 export const developers: FilmDef = {
   slug: "film-developers",
+  tone: "#3ecf8e",
   alt: "A developer's day with several agents: the chooser in a terminal lists them, one stops to ask a question, the question is answered on a phone, an approval is allowed, a line of a diff is marked and a new agent started there, and back at the desk the answer is in the agent's terminal and the chooser shows it working again",
   poster: 22,
   shots: [
@@ -59,7 +60,7 @@ export const developers: FilmDef = {
       land: [32, 38, 44],
       heroes: [
         { slab: { cap: "approval", frame: "phone" }, w: 500, tallW: 641, from: 2.6, label: "Read the command, allow it once" },
-        { slab: { cap: "change-diff", frame: "browser" }, w: 1120, tallW: 1040, from: 3.5, rate: 1.5, label: "Read the diff and mark a line" },
+        { slab: { cap: "change-diff", frame: "browser" }, w: 1120, tallW: 1040, from: 4.3, rate: 1.5, label: "Read the diff and mark a line" },
         { slab: { cap: "new-agent", frame: "phone" }, w: 500, tallW: 641, from: 3.1, label: "Start a new agent from the phone" },
       ],
     },

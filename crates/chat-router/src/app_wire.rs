@@ -24,6 +24,7 @@ pub fn media_key(anchor: &str, blob: &str) -> String {
 pub(crate) fn declared_from_info(declared: &vendetta_protocol::Declared) -> Declared {
     Declared {
         folder: declared.folder.clone(),
+        worker: declared.worker.clone(),
         id: declared.id.clone(),
         paused: declared.paused,
         idle_stopped: declared.idle_stopped,
@@ -36,6 +37,7 @@ pub fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared> {
     let declared = entry.get("declared")?;
     Some(Declared {
         folder: declared["folder"].as_str()?.to_owned(),
+        worker: declared["worker"].as_str().map(str::to_owned),
         id: declared["id"].as_str()?.to_owned(),
         paused: declared["paused"] == true,
         idle_stopped: declared["idle_stopped"] == true,
@@ -176,7 +178,7 @@ pub(crate) fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom
 }
 
 /// A worker entry's `shared`, when it names its sharer.
-pub(crate) fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
+pub fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
     let shared: vendetta_protocol::Shared =
         serde_json::from_value(entry.get("shared")?.clone()).ok()?;
     (vendetta_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())
@@ -261,6 +263,16 @@ fn shown(message: &Message) -> Vec<&str> {
     vec![text]
 }
 
+/// The owner's `text` as their agent gets it: first in a chat of their own,
+/// then in one shared with them, where they are a person to its sharer's worker.
+pub fn as_sent(text: &str) -> [String; 2] {
+    use vendetta_protocol::{
+        prompt_lines::written,
+        rpc::conversation::{Origin, OriginKind},
+    };
+    [Origin::owner(), Origin::of(OriginKind::Person, None)].map(|from| written(&from, text))
+}
+
 /// Fills what the server derives from the content: links, references
 /// (without their chats, which the hub knows), and match keys.
 pub fn derive(message: &mut Message) {
@@ -303,6 +315,16 @@ pub fn derive(message: &mut Message) {
         .iter()
         .map(|text| text.trim())
         .filter(|text| !text.is_empty())
+        .flat_map(|text| {
+            // The owner's words match as their agent's transcript shows them.
+            let mut texts = if sender == "owner" {
+                as_sent(text).to_vec()
+            } else {
+                vec![text.to_owned()]
+            };
+            texts.dedup();
+            texts
+        })
         .map(|text| {
             let digest = Sha256::digest(format!("{sender}\n{text}"));
             digest[..8]

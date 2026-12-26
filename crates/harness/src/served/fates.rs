@@ -14,8 +14,14 @@ pub fn input_digest(text: &str) -> u64 {
     crate::hash_bytes(text.trim().as_bytes())
 }
 
+/// How many lines [`input_digest`]'s text has.
+pub fn input_lines(text: &str) -> usize {
+    text.trim().lines().count()
+}
+
 /// Whether the transcript past `watch.offset` has a user-input record whose
-/// text has `watch.digest`, and the offset past its last whole line read.
+/// text has `watch.digest`, or one of a turn stopped before it, and the offset
+/// past its last whole line read.
 pub(super) fn user_input_since(kit: &Kit, watch: &InputWatch) -> Result<InputSeen> {
     let mut file = std::fs::File::open(&watch.path)?;
     let length = file.metadata()?.len();
@@ -29,12 +35,14 @@ pub(super) fn user_input_since(kit: &Kit, watch: &InputWatch) -> Result<InputSee
     let mut reader = std::io::BufReader::new(file.take(MAX_READ));
     let mut at = offset;
     let mut line = Vec::new();
+    let mut stopped = false;
     loop {
         line.clear();
         let read = reader.read_until(b'\n', &mut line)?;
         if read == 0 || line.last() != Some(&b'\n') {
             return Ok(InputSeen {
                 found: false,
+                stopped,
                 offset: at,
             });
         }
@@ -44,46 +52,67 @@ pub(super) fn user_input_since(kit: &Kit, watch: &InputWatch) -> Result<InputSee
         };
         if kit
             .user_text(&record)
-            .is_some_and(|text| holds(&text, watch.digest, kit.joins_queued()))
+            .is_some_and(|text| holds(&text, watch, kit.joins_queued()))
         {
             return Ok(InputSeen {
                 found: true,
+                stopped: false,
                 offset: at,
             });
         }
+        stopped |= kit.stops_turn(&record);
     }
 }
 
-/// Lines of a joined record looked through for a prompt.
-const MAX_JOINED_LINES: usize = 64;
+/// The most bytes hashed to look through a joined record.
+const MAX_HASHED: usize = 16 * 1024 * 1024;
 
-/// Whether `text` is the prompt with `digest`, or, `joined` (prompts queued
+/// Whether `text` is the prompt watched for, or, `joined` (prompts queued
 /// behind a turn recorded as one, line by line), holds it as a run of its lines.
-fn holds(text: &str, digest: u64, joined: bool) -> bool {
-    if input_digest(text) == digest {
+fn holds(text: &str, watch: &InputWatch, joined: bool) -> bool {
+    if input_digest(text) == watch.digest {
         return true;
     }
-    if !joined {
+    if !joined || watch.lines == 0 {
         return false;
     }
-    let lines: Vec<&str> = text.lines().take(MAX_JOINED_LINES).collect();
-    (0..lines.len()).any(|start| {
-        (start + 1..=lines.len()).any(|end| input_digest(&lines[start..end].join("\n")) == digest)
-    })
+    let lines: Vec<&str> = text.lines().collect();
+    let mut hashed = 0;
+    lines
+        .windows(watch.lines)
+        .map(|run| run.join("\n"))
+        .take_while(|run| {
+            hashed += run.len();
+            hashed <= MAX_HASHED
+        })
+        .any(|run| input_digest(&run) == watch.digest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn watch(text: &str) -> InputWatch {
+        InputWatch {
+            path: "/t".into(),
+            offset: 0,
+            digest: input_digest(text),
+            lines: input_lines(text),
+        }
+    }
+
     #[test]
     fn a_joined_record_holds_each_prompt_it_joined() {
-        let joined = "are u using it\nare u using it\nline one\nline two";
-        assert!(holds(joined, input_digest("are u using it"), true));
-        assert!(holds(joined, input_digest("line one\nline two"), true));
-        assert!(holds(joined, input_digest(joined), false));
-        assert!(!holds(joined, input_digest("are u using it"), false));
-        assert!(!holds(joined, input_digest("never sent"), true));
+        let long: Vec<String> = (0..300).map(|line| format!("line {line}")).collect();
+        let long = long.join("\n");
+        let joined = format!("are u using it\nare u using it\nline one\nline two\n{long}\nlast");
+        for prompt in ["are u using it", " line one\nline two ", &long, "last"] {
+            assert!(holds(&joined, &watch(prompt), true), "{prompt}");
+            assert!(!holds(&joined, &watch(prompt), false), "{prompt}");
+        }
+        assert!(holds(&joined, &watch(&joined), false));
+        assert!(!holds(&joined, &watch("never sent"), true));
+        assert!(!holds("one", &watch("one\ntwo"), true));
     }
 
     #[test]

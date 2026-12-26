@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::{Command, Target};
+use crate::app_wire::quoted_json;
 
 impl Router {
     /// The prompt built from the input and its media, and its guarded submission.
@@ -72,13 +73,13 @@ impl Router {
                 prompt.push_str(&format!(
                     "Album member {} caption (quoted): {}\n",
                     number + 1,
-                    serde_json::to_string(member.text.as_deref().unwrap_or_default())?
+                    quoted_json(member.text.as_deref().unwrap_or_default())
                 ));
                 if let Some(reply) = &member.reply_photo {
                     prompt.push_str(&format!(
                         "Member {} replied-to image caption (quoted): {}\n",
                         number + 1,
-                        serde_json::to_string(reply.caption.as_deref().unwrap_or_default())?
+                        quoted_json(reply.caption.as_deref().unwrap_or_default())
                     ));
                 }
             }
@@ -86,7 +87,7 @@ impl Router {
         if let Some(reply) = &update.reply_photo {
             prompt = format!(
                 "Image 1 is the replied-to image. Original caption (quoted):\n{}\n\nCurrent message{}:\n{prompt}",
-                serde_json::to_string(reply.caption.as_deref().unwrap_or_default())?,
+                quoted_json(reply.caption.as_deref().unwrap_or_default()),
                 if update.photo.is_some() {
                     " (image 2 is attached)"
                 } else {
@@ -281,6 +282,7 @@ impl Router {
             let image = match self.transport.unrecorded().download(photo) {
                 Ok(image) => image,
                 Err(error) => {
+                    self.active()?;
                     delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
                     return self.rejected_input(update, Refusal::UnreadablePhoto, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
                 }
@@ -358,13 +360,13 @@ impl Router {
         if let Some(transcript) = reply_transcript {
             prompt = format!(
                 "Replied-to voice message (transcribed, quoted context):\n{}\n\nCurrent message:\n{prompt}",
-                serde_json::to_string(&transcript)?
+                quoted_json(&transcript)
             );
         }
         for (number, transcript) in album_reply_transcripts {
             prompt.push_str(&format!(
                 "\nAlbum member {number} replied-to voice (transcribed, quoted context): {}\n",
-                serde_json::to_string(&transcript)?
+                quoted_json(&transcript)
             ));
         }
         // A replied-to text message is quoted once, however many album members
@@ -390,7 +392,7 @@ impl Router {
                 );
             }
             let author = if reply.owner { "the user" } else { "the agent" };
-            let quote = serde_json::to_string(&quote)?;
+            let quote = quoted_json(&quote);
             if number == 0 {
                 prompt = format!(
                     "Replied-to message from {author} (quoted context):\n{quote}\n\nCurrent message:\n{prompt}"

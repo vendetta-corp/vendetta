@@ -239,9 +239,25 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
         !files(&b).contains_key(&path(&b_checkout)),
         "B reads a project file A runs"
     );
-    a.owner(
+    // B lists it as A's, in its overview too, and the owner trusts it from there.
+    let from_b = wait(
+        || format!("B lists A's project file: {:?}", files(&b)),
+        || files(&b).remove(&folder),
+    );
+    assert_eq!(from_b["worker"], "a", "{from_b}");
+    assert_eq!(from_b["hash"], found["hash"]);
+    let shown = b.call("overview", json!({}))["project_files"].clone();
+    assert!(
+        shown.as_array().unwrap().iter().any(|file| {
+            file["folder"] == folder.as_str()
+                && file["worker"] == "a"
+                && file["state"] == "untrusted"
+        }),
+        "{shown}"
+    );
+    b.owner(
         "trust_project",
-        json!({"folder": folder, "trusted": true, "hash": found["hash"]}),
+        json!({"folder": folder, "at": "a", "trusted": true, "hash": found["hash"]}),
     );
     wait(
         || format!("the declared agent runs: {}", remote(&a, &folder)),
@@ -250,6 +266,28 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     assert_eq!(remote(&a, &folder)["place"], "b");
     let on_b = agents(&b).len();
     assert_eq!(on_b, before + 2, "{:?}", agents(&b));
+    // B lists it as its own agent, by its own key, and asks A to start it by
+    // the folder alone.
+    let listed = wait(
+        || format!("B lists its agent: {}", remote(&b, &folder)),
+        || Some(remote(&b, &folder)).filter(|agent| agent["state"] == "running"),
+    );
+    assert_eq!(listed["place"], "host", "{listed}");
+    assert!(
+        agents(&b)
+            .iter()
+            .any(|agent| agent["conversation_key"] == listed["conversation_key"]),
+        "{listed}"
+    );
+    let started = b.owner("start_declared", json!({"folder": folder, "id": "remote"}));
+    assert_eq!(started["started"], true, "{started}");
+    let refused = b
+        .try_owner("start_declared", json!({"folder": folder, "id": "nobody"}))
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("declares no agent nobody"),
+        "{refused:#}"
+    );
 
     // The file's workflow, applied by A, reaches B's own agent in its checkout.
     let mine = agents(&b)
@@ -285,6 +323,36 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     assert_eq!(remote(&a, &folder)["place"], "b");
     assert_eq!(agents(&b).len(), on_b, "{:?}", agents(&b));
     assert_eq!(agents(&a).len(), 1, "{:?}", agents(&a));
+
+    // Started on B by A's agent: its first message there is that agent's.
+    let mine = agents(&a)[0]["pid"].as_u64().unwrap() as u32;
+    let line = format!("{}created]", vendetta_protocol::prompt_lines::COMMAND_MODE);
+    let created =
+        a.0.as_agent(
+            &a.0.agent_at(mine),
+            "create_agent",
+            json!({"provider": "fixture", "project_id": ID, "place": "b", "prompt": line}),
+        )
+        .unwrap();
+    let new = wait(
+        || format!("A's agent's launch starts on B: {created}"),
+        || {
+            agents(&b)
+                .into_iter()
+                .find(|agent| agent["pane"] == created["pane"])
+        },
+    );
+    let new = b.0.agent_at(new["pid"].as_u64().unwrap() as u32);
+    wait(
+        || format!("its first message there: {:?}", new.received()),
+        || {
+            // After the workflows that go with a first message.
+            let received = new.received();
+            let last = received.first()?.lines().last()?;
+            (last == format!("> {line}")).then_some(())
+        },
+    );
+    let on_b = agents(&b).len();
 
     // The coordinator down: what it holds is refused; a new checkout is kept and merged on relink.
     coordinator.cut();

@@ -101,6 +101,10 @@ pub struct AgentDialog {
     pub dialog: Option<crate::Dialog>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// Why nothing can be typed there though no dialog is open: a draft in its
+    /// message box, or a screen not recognised (Codex).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<InputBlockReason>,
 }
 
 /// Ends an agent's running turn, as Escape or Ctrl+C does.
@@ -328,7 +332,10 @@ pub enum SendRefusal {
 /// What [`SetAgentChoice`] did.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChoiceSet {
-    pub id: String,
+    /// The agent's handle; null for another worker's or a sandbox's asked by
+    /// its conversation key.
+    #[serde(default)]
+    pub id: Option<String>,
     pub changed: bool,
     /// Not finished: it may yet change, ask, or be refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -462,6 +469,9 @@ pub struct AgentMessage {
     /// Its harness's own words for why the turn ended without a reply.
     #[serde(default, skip_serializing_if = "off")]
     pub error: bool,
+    /// The record it was read from: `read_agent_history` gives the same `ts_ms` and `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<crate::relayed::Record>,
 }
 
 /// An agent's progress since a cursor.
@@ -589,7 +599,8 @@ pub struct AnswerAgentDialog {
 request!(AnswerAgentDialog = "answer_agent_dialog" => DialogAnswered);
 
 /// What [`AnswerAgentDialog`] did: `answered` once its Mod saw it closed;
-/// `rejected` when nothing was typed; neither when it was typed and the
+/// `rejected` when nothing was typed, or its field did not take what was
+/// (`not_taken`); neither when it was typed and the
 /// dialog was not seen closing (`not_closed`), the terminal's from then.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DialogAnswered {
@@ -636,6 +647,9 @@ pub struct ReadAgentHistory {
     /// also say whether they `joined` a turn.
     #[serde(default, skip_serializing_if = "off")]
     pub hidden: bool,
+    /// Only entries up to this time, the newest of them: the page before one read earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
 }
 
 request!(ReadAgentHistory = "read_agent_history" => AgentHistory);

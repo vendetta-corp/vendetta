@@ -241,15 +241,10 @@ impl IconSet {
         let Some(icon) = icon else {
             return (self.get(Icon::Agent), AGENT_COLOR);
         };
-        let nerd = match self.mode {
-            Icons::Nerd => true,
-            Icons::Text => false,
-            Icons::Auto => self.coverage.covers(&icon.glyph),
-        };
-        let label = match (nerd && !icon.glyph.is_empty(), icon.fallback.is_empty()) {
-            (true, _) => icon.glyph.as_str(),
-            (false, false) => icon.fallback.as_str(),
-            (false, true) => self.get(Icon::Agent),
+        let label = match (self.glyph(&icon.glyph), icon.fallback.is_empty()) {
+            (Some(glyph), _) => glyph,
+            (None, false) => icon.fallback.as_str(),
+            (None, true) => self.get(Icon::Agent),
         };
         (label, Rgb::parse(&icon.color).unwrap_or(AGENT_COLOR))
     }
@@ -261,12 +256,18 @@ impl IconSet {
         let Some((_, glyph)) = WORKER_GLYPHS.iter().find(|(name, _)| *name == icon) else {
             return Some(icon).filter(|icon| !icon.is_empty());
         };
+        self.glyph(glyph)
+    }
+
+    /// A Nerd Font glyph someone else declares, such as a kind of run's, where
+    /// fonts have it.
+    pub fn glyph<'a>(&self, glyph: &'a str) -> Option<&'a str> {
         let nerd = match self.mode {
             Icons::Nerd => true,
             Icons::Text => false,
             Icons::Auto => self.coverage.covers(glyph),
         };
-        nerd.then_some(*glyph)
+        (nerd && !glyph.is_empty()).then_some(glyph)
     }
 
     pub fn state(&self, state: State) -> &'static str {
@@ -335,6 +336,11 @@ mod tests {
         let text = IconSet::resolve(Icons::Text, Coverage::default());
         assert_eq!(text.worker("apple"), None);
         assert_eq!(text.worker("🦊"), Some("🦊"));
+        // One declared elsewhere, as a kind of run's.
+        assert_eq!(icons.glyph("\u{f179}"), Some("\u{f179}"));
+        assert_eq!(icons.glyph("\u{f09b}"), None);
+        assert_eq!(text.glyph("\u{f179}"), None);
+        assert_eq!(icons.glyph(""), None);
     }
 
     #[test]

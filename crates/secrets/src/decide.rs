@@ -8,6 +8,7 @@ use crate::{
 use anyhow::{Result, bail, ensure};
 use vendetta_protocol::{
     now_ms,
+    prompt_lines::{SECRETS, one_line},
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
         ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, ErrorCode, Grant, GrantItem,
@@ -168,11 +169,7 @@ impl Secrets {
                 let id = grant.id.clone();
                 store.grants.push(grant);
                 store.save_grants()?;
-                (
-                    Some(id.clone()),
-                    GrantedBy::Grant { grant: id },
-                    Changed::Grants,
-                )
+                (Some(id.clone()), GrantedBy::grant(id), Changed::Grants)
             };
             let mut entry = Self::entry(AuditAction::Allow, decider.clone(), "ok");
             entry.items = audit_items(&open.items);
@@ -268,7 +265,7 @@ impl Secrets {
         })?;
         let Some(settled) = self.requests.settle_save(
             &args.request,
-            Decision::Allowed(GrantedBy::Grant { grant: id.clone() }),
+            Decision::Allowed(GrantedBy::grant(id.clone())),
             now,
             Some(vault),
         ) else {
@@ -299,14 +296,15 @@ impl Secrets {
                 ConfirmSubject::OwnerAgents => "[owner] agents_may",
                 ConfirmSubject::Command => confirm.title.as_str(),
             };
+            let what = one_line(what);
             let text = if allowed && confirm.subject == ConfirmSubject::Command {
                 format!(
-                    "Vendetta: the owner allowed {what} (request {id}); run the command again with --request {id}."
+                    "{SECRETS} the owner allowed {what} (request {id}); run the command again with --request {id}."
                 )
             } else if allowed {
-                format!("Vendetta: the owner confirmed {what} (request {id}).")
+                format!("{SECRETS} the owner confirmed {what} (request {id}).")
             } else {
-                format!("Vendetta: the owner did not confirm {what} (request {id}).")
+                format!("{SECRETS} the owner did not confirm {what} (request {id}).")
             };
             if let Some(notify) = self.notify.lock().unwrap().as_ref() {
                 notify(&agent.conversation_key, &text);
@@ -323,14 +321,15 @@ impl Secrets {
                 .collect::<Vec<_>>()
                 .join(", "),
         };
+        let what = one_line(&what);
         let text = if allowed {
             format!(
-                "Vendetta: the owner allowed your secret request {id} ({}); run the command again with --request {id}.",
+                "{SECRETS} the owner allowed your secret request {id} ({}); run the command again with --request {id}.",
                 cut(&what, 120)
             )
         } else {
             format!(
-                "Vendetta: the owner denied your secret request {id} ({}).",
+                "{SECRETS} the owner denied your secret request {id} ({}).",
                 cut(&what, 120)
             )
         };

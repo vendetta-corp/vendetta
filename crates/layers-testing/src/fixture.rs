@@ -228,6 +228,9 @@ impl Plugin for Fixture {
         }
         arguments
     }
+    fn stops_turn(&self, value: &Value) -> bool {
+        value["type"] == "stopped"
+    }
     fn user_text(&self, value: &Value) -> Option<String> {
         let message = &value["message"];
         if value["type"] != "message" || message["role"] != "user" {
@@ -420,6 +423,7 @@ fn content(value: &Value, context: &ParseContext<'_>, is_final: bool) -> Result<
         final_reference: None,
         schedule_run: None,
         error: false,
+        record: None,
     }))
 }
 

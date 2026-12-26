@@ -255,7 +255,7 @@ pub(crate) enum Incoming {
     Frame(Value),
     /// The kit's endpoints as they stand: which serves now, the paired
     /// worker, and the fleet's workers, for what is out of reach.
-    Endpoint(Reach),
+    Endpoint(Box<Reach>),
     /// The device was paired: its token is kept, or `error` says why not.
     Paired {
         error: Option<String>,
@@ -394,6 +394,15 @@ pub(crate) fn first_frame(
             }
             hello
         }
+    }
+}
+
+/// The newest `workers` event in `frame`, alone or in an `events` batch.
+fn workers_event(frame: &Value) -> Option<&Value> {
+    let named = |event: &&Value| event["type"] == "workers";
+    match frame["events"].as_array() {
+        Some(events) if frame["type"] == "events" => events.iter().rev().find(named),
+        _ => Some(frame).filter(named),
     }
 }
 
@@ -575,7 +584,7 @@ impl Connection {
         }
         let _ = self
             .reporter
-            .report(Incoming::Endpoint(Reach(self.endpoints.clone())));
+            .report(Incoming::Endpoint(Box::new(Reach(self.endpoints.clone()))));
         target.url
     }
 
@@ -677,8 +686,11 @@ impl Connection {
                     .flatten();
                 let _ = self.reporter.report(Incoming::Paired { error });
             }
-            if matches!(kind.as_str(), "snapshot" | "welcome" | "workers") {
-                self.workers_named(&frame, &kind, !authenticated && kind != "workers");
+            if matches!(kind.as_str(), "snapshot" | "welcome") {
+                self.endpoints.serving(frame["self_worker"].as_str());
+                self.workers_named(&frame, !authenticated);
+            } else if let Some(event) = workers_event(&frame) {
+                self.workers_named(event, false);
             }
             if !authenticated && matches!(kind.as_str(), "snapshot" | "welcome") {
                 authenticated = true;
@@ -714,25 +726,22 @@ impl Connection {
         }
     }
 
-    /// What a `snapshot`, `welcome`, or `workers` frame says of the fleet:
-    /// its workers, and, but for `workers`, the endpoint's `self_worker`.
-    fn workers_named(&mut self, frame: &Value, kind: &str, answered: bool) {
+    /// The workers a `snapshot`, `welcome`, or `workers` event names;
+    /// `answered` by the endpoint's first frame.
+    fn workers_named(&mut self, frame: &Value, answered: bool) {
         let workers = workers_of(
             frame,
             self.settings.own_worker.as_deref(),
             self.settings.local.as_deref(),
         );
         let endpoints = &mut self.endpoints;
-        if kind != "workers" {
-            endpoints.serving(frame["self_worker"].as_str());
-        }
         endpoints.workers(workers);
         if answered {
             endpoints.answered(now_ms());
         }
         let _ = self
             .reporter
-            .report(Incoming::Endpoint(Reach(endpoints.clone())));
+            .report(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     }
 
     /// While a worker serves: once due, a trial connection to the
@@ -1112,5 +1121,33 @@ mod tests {
         reported(&session, |incoming| {
             matches!(incoming, Incoming::Link(Link::Online))
         });
+    }
+
+    /// The server sends events made close together in one frame.
+    #[test]
+    fn workers_named_in_a_batch_of_events_are_heard_as_alone() {
+        let (_listener, mut served, session) = linked();
+        let workers = |state: &str| {
+            json!({"type": "workers", "workers": [
+                {"id": "w1", "name": "box", "state": "linked"},
+                {"id": "w2", "name": "pi", "state": state}
+            ]})
+        };
+        let batch = |state: &str| {
+            json!({"type": "events", "seq": 9, "events": [
+                {"type": "typing", "topic": "t"}, workers(state), {"type": "typing", "topic": "t"}
+            ]})
+        };
+        for (frame, away) in [
+            (workers("linked"), false),
+            (batch("unreachable"), true),
+            (batch("linked"), false),
+        ] {
+            say(&mut served, &frame);
+            reported(&session, |incoming| {
+                matches!(incoming, Incoming::Endpoint(reach)
+                    if reach.0.has_workers() && reach.0.worker_unreachable(Some("w2")) == away)
+            });
+        }
     }
 }

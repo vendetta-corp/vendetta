@@ -27,9 +27,9 @@ pub struct PersistedTurn {
     #[serde(default)]
     pub replied: bool,
     pub started_ms: u64,
-    /// `prompt_hash`es of the group's prompt: hashes, never its text.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prompt_hashes: Vec<String>,
+    /// The `prompt_hash` of the group's prompt, never its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_before: Option<PromptBefore>,
     #[serde(default)]

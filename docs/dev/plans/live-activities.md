@@ -212,9 +212,9 @@ the new extension in the same IPA; no review step is involved for internal teste
   The app reports its push-to-start token and each activity's key and update token in the
   `live` frame (`App/Sources/Model/LiveActivities.swift`) once `features.live_activities`
   says the server takes it. Its bundle ID is the app's plus `.widgets`, with the App Group
-  (`group.` plus the app's bundle ID) for the Home Screen pins widget beside the activities
-  (`docs/dev/apps.md`); `scripts/sign-ipa.sh` signs it with `widget.mobileprovision` (an identity
-  secret's `widget_profile`), whose App Group it takes, and leaves it out without one.
+  (`group.` plus the app's bundle ID) its profile carries (`docs/dev/apps-ios-build.md`);
+  `scripts/sign-ipa.sh` signs it with `widget.mobileprovision` (an identity secret's
+  `widget_profile`), whose App Group it takes, and leaves it out without one.
 
 ## Tests
 

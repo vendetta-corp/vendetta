@@ -149,6 +149,17 @@ impl Team {
         self.worker.as_agent(&self.owner, method, params)
     }
 
+    /// Its worker restarted, as a deploy does.
+    fn restarted(self) -> Self {
+        let worker = self.worker.restart(&[]).unwrap();
+        let listener = worker.subscribed(&[Topic::Notifications]);
+        Self {
+            worker,
+            _listener: listener,
+            ..self
+        }
+    }
+
     pub(super) fn agent(&self, name: &str) -> &Agent {
         &self.agents[name]
     }
@@ -883,14 +894,130 @@ fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_wai
 }
 
 #[test]
+fn a_held_turn_outlives_a_worker_restart_and_is_told_once() {
+    let team = Team::start("", &["manager", "finisher", "approver"]);
+    team.assign("manager", &["finisher", "approver"]);
+    team.worker
+        .configure("[teams]\nhold_background = \"5s\"\n")
+        .unwrap();
+    team.run("finisher");
+    team.worker
+        .reply(team.agent("finisher"), "RELAY_OVER_RESTART");
+    let before = team.typed("manager").len();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": [{"id": "b1", "kind": "shell"}]}),
+    );
+    team.worker.seen_ended(team.agent("finisher"));
+    let team = team.restarted();
+    let told = team.typed_after("manager", before, "the held turn", |text| {
+        text.contains("RELAY_OVER_RESTART")
+    });
+    assert!(
+        told.contains("finished its turn; 1 background job still running: [reply]"),
+        "{told}"
+    );
+    // Told before the next restart, its work's end tells it no second time.
+    team.worker.seen_told(team.agent("finisher"));
+    let told_at = team.typed("manager").len();
+    let team = team.restarted();
+    wait("the finisher is listed", || {
+        team.state("finisher") == "running"
+    });
+    let updated_ms = team.listed("finisher")["updated_ms"].clone();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": [], "updated_ms": updated_ms}),
+    );
+    wait("the background work ends", || {
+        team.state("finisher") == "idle"
+    });
+    team.turn("approver", "RELAY_AFTER_RESTARTS");
+    let later = team.typed_after("manager", told_at, "the later notice", |text| {
+        text.split_once("RELAY_AFTER_RESTARTS")
+            .is_some_and(|(_, after)| after.contains(ENDS))
+    });
+    assert!(
+        !later.contains("RELAY_OVER_RESTART"),
+        "told again:\n{later}"
+    );
+}
+
+#[test]
+fn a_held_turn_whose_next_runs_at_a_restart_is_counted_in_the_nexts_update() {
+    let team = Team::start("", &["manager", "finisher"]);
+    team.assign("manager", &["finisher"]);
+    team.run("finisher");
+    team.worker
+        .reply(team.agent("finisher"), "RELAY_HELD_FIRST");
+    let before = team.typed("manager").len();
+    let work = json!([{"id": "b1", "kind": "shell"}]);
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": work}),
+    );
+    team.worker.seen_owed(team.agent("finisher"));
+    // Twice, the next turn running on.
+    team.run("finisher");
+    let team = team.restarted().restarted();
+    wait("the finisher runs on", || {
+        team.state("finisher") == "running"
+    });
+    team.worker.seen_running(team.agent("finisher"));
+    // More than how far apart one end may be dated.
+    // sleep-ok: two ends' times are apart, which no event says.
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
+    team.worker.reply(team.agent("finisher"), "RELAY_NEXT");
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": []}),
+    );
+    let told = team.typed_after("manager", before, "the next turn's update", |text| {
+        text.contains("RELAY_NEXT")
+    });
+    assert!(
+        told.contains("(after 1 earlier turn ended with work running, untold)"),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_restart_before_the_managers_hear_of_an_approval_alerts_the_owner_no_second_time() {
+    let team = Team::placed_with(
+        "",
+        &["manager", "approver"],
+        |worker, _| (worker.dir.join("work"), None),
+        &[("VENDETTA_TEST_RELAY_WINDOW_MS", "3000")],
+    );
+    team.assign("manager", &["approver"]);
+    team.run("approver");
+    let before = team.typed("manager").len();
+    team.set(
+        "approver",
+        json!({"state": "approval", "detail": "Run the build?"}),
+    );
+    wait("the owner hears", || team.alerted("approver").len() == 1);
+    team.worker.seen_owed(team.agent("approver"));
+    assert_eq!(team.typed("manager").len(), before, "its managers wait");
+    let told = team.alerted("approver");
+    let team = team.restarted();
+    team.typed_after("manager", before, "the approval's update", |text| {
+        text.contains("waits on a permission dialog")
+    });
+    let again: Vec<Value> = team.alerted("approver");
+    let again = again.iter().filter(|alert| !told.contains(alert)).count();
+    assert_eq!(again, 0);
+}
+
+#[test]
 fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_next_replaces_it() {
     let team = Team::start("", &["manager", "finisher", "approver"]);
     team.assign("manager", &["finisher", "approver"]);
     team.worker
-        .configure("[teams]\nhold_background = \"1s\"\n")
+        .configure("[teams]\nhold_background = \"2s\"\n")
         .unwrap();
     let key = &team.key;
-    let hold = std::time::Duration::from_secs(1);
+    let hold = std::time::Duration::from_secs(2);
 
     // Told only after the hold, with what still runs; it reads running meanwhile.
     team.set(

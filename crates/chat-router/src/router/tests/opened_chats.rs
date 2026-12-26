@@ -66,15 +66,88 @@ fn an_opened_chat_binds_again_after_its_old_topic_was_deleted() {
             .insert("process-b".into(), crate::Opened::Bind(opened.clone()));
     }
     router.tick().unwrap();
-    let bound: Vec<_> = router
-        .state
-        .topics
-        .iter()
-        .filter(|topic| !topic.deleted)
+    assert_released(&router, 0);
+    let topic = &router.state.topics[1];
+    assert!(!topic.deleted);
+    assert_eq!(topic.conversation_key, "conversation-b");
+    assert_eq!(topic.destination.as_ref(), Some(&opened));
+    assert_eq!(harness.lock().creates, 0);
+}
+
+/// Topic `index` gave its chat up and stays as a deleted record.
+fn assert_released(router: &Router, index: usize) {
+    assert_eq!(router.state.topics.len(), 2, "the old record stays");
+    let topic = &router.state.topics[index];
+    assert_eq!(topic.conversation_key, "conversation-a");
+    assert!(topic.deleted);
+    assert_eq!(topic.destination, None);
+}
+
+/// An agent a Retry starts, listed in place of the first one of its chat.
+fn retried(harness: &Arc<Mutex<Harness>>, opened: &crate::Destination) {
+    let mut retried = agent("idle");
+    retried["process_key"] = json!("process-b");
+    retried["conversation_key"] = json!("conversation-b");
+    retried["session_id"] = json!("session-b");
+    retried["pane"] = json!("%2");
+    let mut harness = harness.lock();
+    harness.agents = vec![retried];
+    harness.opened.clear();
+    harness
+        .opened
+        .insert("process-b".into(), crate::Opened::Bind(opened.clone()));
+}
+
+#[test]
+fn a_retried_agent_takes_over_its_chat_from_one_that_exited() {
+    let (directory, harness, mut router) = fixture("idle");
+    let opened = destination(Some("t7"));
+    harness
+        .lock()
+        .opened
+        .insert("process-a".into(), crate::Opened::Bind(opened.clone()));
+    router.tick().unwrap();
+    retried(&harness, &opened);
+    harness
+        .lock()
+        .replaced
+        .push(("process-a".into(), "process-b".into()));
+    router.tick().unwrap();
+    assert_released(&router, 0);
+    assert_eq!(router.state.topics[1].conversation_key, "conversation-b");
+    assert_eq!(router.state.topics[1].destination.as_ref(), Some(&opened));
+    assert_eq!(harness.lock().creates, 0, "no second chat");
+    // It takes the chat's input, after a restart too.
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    assert_eq!(router.state.topics.len(), 2);
+    harness
+        .lock()
+        .updates
+        .push((1, "Go on".into(), opened.clone(), true));
+    router.tick().unwrap();
+    let sent: Vec<_> = mutations(&harness)
+        .into_iter()
+        .filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| args["text"].clone())
         .collect();
-    assert_eq!(bound.len(), 1);
-    assert_eq!(bound[0].conversation_key, "conversation-b");
-    assert_eq!(bound[0].destination.as_ref(), Some(&opened));
+    assert_eq!(sent, ["Go on"]);
+}
+
+#[test]
+fn a_chat_whose_agent_still_runs_is_not_taken_over() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let opened = destination(Some("t7"));
+    harness
+        .lock()
+        .opened
+        .insert("process-a".into(), crate::Opened::Bind(opened.clone()));
+    router.tick().unwrap();
+    retried(&harness, &opened);
+    // Its bind is refused, which the tick records and goes on from.
+    let _ = router.tick();
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].conversation_key, "conversation-a");
     assert_eq!(harness.lock().creates, 0);
 }
 
@@ -209,4 +282,62 @@ fn a_chat_held_from_before_a_reset_state_is_bound_again_and_replays_nothing() {
         "its old replies stay as the chat shows them"
     );
     assert_eq!(router.state.topics[0].cursor.as_deref(), Some("end"));
+}
+
+#[test]
+fn a_record_that_gave_its_chat_up_keeps_receipts_naming_it() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let opened = destination(Some("t7"));
+    harness
+        .lock()
+        .opened
+        .insert("process-a".into(), crate::Opened::Bind(opened.clone()));
+    router.tick().unwrap();
+    let receipt = json!({
+        "pending": serde_json::to_value(Pending::Input { sequence: 0 }).unwrap(),
+        "provider": router.state.topics[0].provider,
+        "conversation_key": "conversation-a",
+        "process_key": "process-a",
+        "destination": opened,
+        "consumed_offset": null,
+        "retired_at_ms": 1,
+        "disposition": "without_replay",
+    });
+    let topic = &mut router.state.topics[0];
+    topic
+        .retired_operations
+        .push(serde_json::from_value(receipt).unwrap());
+    topic.deleted = true;
+    topic.destination = None;
+    // Only the owner's own chats keep receipts.
+    router.state.platform = "app".into();
+    crate::router::recovery::validate_receipt(&router.state, &router.state.topics[0]).unwrap();
+    router.state.topics[0].deleted = false;
+    assert!(
+        crate::router::recovery::validate_receipt(&router.state, &router.state.topics[0]).is_err(),
+        "a live topic's receipts name its own chat"
+    );
+    // Resumed into another chat, its receipts follow it there.
+    router.state.platform = "fake messaging".into();
+    router.state.topics[0].deleted = true;
+    let mut resumed = agent("idle");
+    resumed["process_key"] = json!("process-c");
+    {
+        let mut harness = harness.lock();
+        harness.agents = vec![resumed];
+        harness.opened.clear();
+        harness.opened.insert(
+            "process-c".into(),
+            crate::Opened::Bind(destination(Some("t9"))),
+        );
+        harness
+            .replaced
+            .push(("process-a".into(), "process-c".into()));
+    }
+    router.tick().unwrap();
+    router.state.platform = "app".into();
+    let topic = &router.state.topics[0];
+    assert_eq!(topic.destination, Some(destination(Some("t9"))));
+    assert_eq!(topic.retired_operations.len(), 1);
+    crate::router::recovery::validate_receipt(&router.state, topic).unwrap();
 }

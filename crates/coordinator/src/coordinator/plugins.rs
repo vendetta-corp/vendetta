@@ -9,8 +9,9 @@
 //! names `relay:NAME`, which that worker serves as the plugin
 //! `coordinator-NAME` with the plugin's rights, seeing the whole fleet. The
 //! coordinator answers `list_workers` itself. When that worker's link ends,
-//! so does the plugin's connection, and the plugin connects again, to the
-//! next linked worker.
+//! so does the plugin's connection, never the plugin: it connects again
+//! (`vendetta_protocol_rt::Kept`), to the next linked worker. One that hangs is
+//! passed over.
 //!
 //! The app's paired devices (docs/dev/coordinator-apps.md, "Devices"): the
 //! Master's worker's own are adopted into the coordinator's app when it
@@ -33,7 +34,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::deletions::{BoundChatsDeleted, DeletedConversation};
 use vendetta_protocol::{Frame, rpc::coordinator::ListWorkersReply};
@@ -222,9 +223,9 @@ fn app(words: &[&str]) -> Result<()> {
 }
 
 /// The linked worker a plugin's connection goes to: the Master's, as the
-/// coordinator resolves it (`master.rs`), when linked; else the first
-/// enrolled that is.
-fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
+/// coordinator resolves it (`master.rs`), when linked; then the others in the
+/// order they enrolled. One that hangs comes last.
+fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
     let linked = |id: &str| {
         coordinator
             .router
@@ -233,19 +234,73 @@ fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
             .filter(|link| !link.closed())
     };
     let master = coordinator.master.resolve(&coordinator.registry);
-    if let Some(master) = master
-        && let Some(link) = linked(&master.id)
-    {
-        return Some((master.id, link));
-    }
     let mut records = coordinator.registry.records();
     records.sort_by_key(|record| record.enrolled_ms);
-    records.into_iter().find_map(|record| {
-        record
-            .provisioned_by
-            .is_none()
-            .then(|| linked(&record.id).map(|link| (record.id.clone(), link)))
-            .flatten()
+    let others = records
+        .into_iter()
+        .filter(|record| record.provisioned_by.is_none())
+        .map(|record| record.id);
+    let master = master.map(|master| master.id);
+    let mut workers: Vec<(String, Arc<super::link::Link>)> = Vec::new();
+    for id in master.into_iter().chain(others) {
+        if !workers.iter().any(|(listed, _)| *listed == id)
+            && let Some(link) = linked(&id)
+        {
+            workers.push((id, link));
+        }
+    }
+    workers.sort_by_key(|(_, link)| link.hangs());
+    workers
+}
+
+fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
+    linked(coordinator).into_iter().next()
+}
+
+/// A worker's answer to a relayed connection's hello.
+enum Hello {
+    /// Its end, and what it sends.
+    Taken(UnixStream, BufReader<UnixStream>),
+    Refused(String),
+}
+
+/// How long a worker has to answer that hello. `VENDETTA_TEST_RELAY_HELLO_MS` in a test.
+fn relay_hello_time() -> Duration {
+    vendetta_protocol::deadline("RELAY_HELLO", Duration::from_secs(5))
+}
+
+/// Opens a channel to a worker for `plugin`; an error is its link's, or its silence.
+fn relayed(
+    coordinator: &Coordinator,
+    plugin: &str,
+    link: &Arc<super::link::Link>,
+) -> Result<Hello> {
+    let mut channel = link.open_stream()?;
+    let (began, whole) = (Instant::now(), relay_hello_time());
+    channel.set_read_timeout(Some(whole))?;
+    let mut from_worker = BufReader::new(channel.try_clone()?);
+    vendetta_protocol::write_frame(
+        &mut channel,
+        &Frame::Request {
+            id: 0,
+            method: "hello".into(),
+            params: relay_hello(coordinator, plugin, false),
+        },
+    )?;
+    let answer = vendetta_protocol::read_frame(&mut from_worker);
+    if answer.is_err() {
+        if began.elapsed() >= whole {
+            link.unanswered();
+        }
+        let _ = channel.shutdown(std::net::Shutdown::Both);
+    }
+    Ok(match answer? {
+        Some(Frame::Response { error: None, .. }) => {
+            channel.set_read_timeout(None)?;
+            Hello::Taken(channel, from_worker)
+        }
+        None => bail!("its link ended"),
+        other => Hello::Refused(format!("{other:?}")),
     })
 }
 
@@ -461,6 +516,12 @@ pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) ->
     let deleted: Vec<DeletedConversation> = serde_json::from_value(params["deleted"].clone())
         .context("fleet_chats_deleted names the conversations deleted")?;
     ensure!(deleted.len() <= 256, "At most 256 conversations");
+    ensure!(
+        !coordinator.registry.provisioned(caller)
+            || coordinator.deleted_chats.takes(caller, &deleted),
+        "{}: too many deleted chats of worker {caller} wait",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+    );
     coordinator.deleted_chats.add(
         deleted
             .into_iter()
@@ -535,32 +596,30 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
         refuse("hello must come first".into());
         return Ok(());
     }
-    let Some((worker, link)) = pick(coordinator) else {
-        refuse("coordinator_unreachable: no worker is linked; try again".into());
-        return Ok(());
-    };
-    let channel = link.open_stream()?;
-    channel.set_read_timeout(Some(Duration::from_secs(15)))?;
-    let mut to_worker = channel.try_clone()?;
-    let mut from_worker = BufReader::new(channel.try_clone()?);
-    vendetta_protocol::write_frame(
-        &mut to_worker,
-        &Frame::Request {
-            id: 0,
-            method: "hello".into(),
-            params: relay_hello(coordinator, plugin, false),
-        },
-    )?;
-    match vendetta_protocol::read_frame(&mut from_worker)? {
-        Some(Frame::Response { error: None, .. }) => {}
-        other => {
-            refuse(format!(
-                "coordinator_unreachable: worker {worker} refused the relay: {other:?}"
-            ));
-            return Ok(());
+    // One that hangs, or whose link just ended, holds the plugin up no longer than its
+    // hello: the next takes it.
+    let mut found = None;
+    let mut why = "no worker is linked".to_owned();
+    for (worker, link) in linked(coordinator) {
+        match relayed(coordinator, plugin, &link) {
+            Ok(Hello::Taken(channel, from_worker)) => {
+                found = Some((worker, link, channel, from_worker));
+                break;
+            }
+            Ok(Hello::Refused(answer)) => {
+                refuse(format!(
+                    "coordinator_unreachable: worker {worker} refused the relay: {answer}"
+                ));
+                return Ok(());
+            }
+            Err(error) => why = format!("worker {worker} did not answer: {error:#}"),
         }
     }
-    channel.set_read_timeout(None)?;
+    let Some((worker, link, channel, mut from_worker)) = found else {
+        refuse(format!("coordinator_unreachable: {why}; try again"));
+        return Ok(());
+    };
+    let mut to_worker = channel.try_clone()?;
     // The plugin's own hello: the worker answers it.
     vendetta_protocol::write_frame(&mut to_worker, &Frame::Request { id, method, params })?;
     let back = {

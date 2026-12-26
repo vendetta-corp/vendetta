@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/media-viewer-focus-dark.png",
   "srcLight": "/media/media-viewer-focus-light.png",
-  "width": 1838,
-  "height": 1400,
+  "width": 1840,
+  "height": 1320,
   "alt": "The media viewer on an agent's screenshot, with Mark, zoom, and download",
   "frame": "browser"
 }

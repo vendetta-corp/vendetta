@@ -71,3 +71,29 @@ test("Cancel shows only while Vendetta can keep the prompt, waits for the answer
   await waitFor(() => expect(receipt()).toHaveTextContent(/^Read$/));
   await waitFor(() => expect(toast()).toHaveTextContent("It already went to the agent."));
 });
+
+test("a prompt that waited over a restart keeps its card only while Vendetta still follows it", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await user.type(composer(), "Sent before the restart");
+  await user.keyboard("{Enter}");
+  const receipt = () => mine("Sent before the restart")?.querySelector(".receipt");
+  await waitFor(() => expect(receipt()).toHaveTextContent(/^Read$/));
+  await waitFor(() => expect(agentSaid("Here is my answer to Sent before the restart")).toBe(true));
+  await mock("/receipt?topic=t4&receipt=waiting&cancellable");
+  await waitFor(() => expect(all(".queued__card", chat())).toHaveLength(1));
+  // Vendetta forgot the message, but its router still follows it by its ID.
+  const hellos = sentFrames(["hello"]);
+  const restarted = async (query: string) => {
+    const before = hellos.length;
+    await mock(`/restart?forget=t4${query}`);
+    await waitFor(() => expect(hellos.length).toBeGreaterThan(before));
+  };
+  await restarted("&follow");
+  await waitFor(() => expect(within(chat()).getByTestId("cancel-waiting")).toBeEnabled());
+  expect(receipt()).toHaveTextContent("Queued");
+  // Nobody follows it: no card, no count, and no word on its delivery.
+  await restarted("");
+  await waitFor(() => expect(all(".queued__card", chat())).toHaveLength(0));
+  expect(mine("Sent before the restart")).toBeDefined();
+  expect(receipt()).toBeNull();
+});

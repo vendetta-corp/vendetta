@@ -21,10 +21,13 @@ pub mod ui;
 
 pub use config::{
     Plugin, Plugins, WithCommands, apps_plugin, configured, enabled_plugins, enabled_plugins_where,
-    harness_plugin_names, harness_plugins, installed_harness_ids, pairing, sibling, valid_name,
-    validate, with_commands, with_defaults, without_host_plugins,
+    harness_plugin_names, harness_plugins, harness_plugins_off, installed_harness_ids, pairing,
+    sibling, valid_name, validate, with_commands, with_defaults, with_harnesses,
+    without_host_plugins,
 };
-pub use demand::{as_shipped, demand, is_enabled, on_demand, secrets_plugin, secrets_plugins};
+pub use demand::{
+    as_shipped, demand, hold, is_enabled, on_demand, release, secrets_plugin, secrets_plugins,
+};
 pub use manifest::{
     APP, LEASES, Manifest, SPEECH, shipped_alert_plugins, shipped_manifest, shipped_with_settings,
 };

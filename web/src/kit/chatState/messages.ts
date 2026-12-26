@@ -3,17 +3,9 @@ import type { Message } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, call, engineOf, key } from "./engine";
 
-/** Content keys of the messages held, each with its chat's conversation (its
- *  `fleet_key`, else its id), newest first: a snapshot leaves out transcript
- *  history the client already has, never the same text in another chat. */
-export function knownKeys(state: ChatState, limit = 8000): string[] {
-  const all = Object.values(state.messages).flat().sort((a, b) => b.ts - a.ts);
-  return all
-    .flatMap((m) => {
-      const conversation = m.topic === undefined ? "" : (state.topics[m.topic]?.fleetKey ?? m.topic);
-      return (m.same ?? []).map((key) => `${conversation}/${key}`);
-    })
-    .slice(0, limit);
+/** What is held, as a hello's `known` says it: the server sends only the transcript history missing here. */
+export function knownKeys(state: ChatState): string[] {
+  return engineOf(state).knownKeys();
 }
 
 export function find(state: ChatState, topic: string | undefined, messageId: string): Message | undefined {
@@ -67,6 +59,21 @@ export function removeWhere(state: ChatState, topic: string | undefined, matches
 export function failUnconfirmed(state: ChatState, uploading: string[] = []): [ChatState, string[]] {
   const [next, report] = call(state, (e) => e.failUnconfirmed(uploading));
   return [next, report.failed ?? []];
+}
+
+/** Notes the server a send is written to, the only one that knows its ID: the worker serving directly, or the paired one. */
+export function wentTo(state: ChatState, clientId: string, server?: string): ChatState {
+  return call(state, (e) => e.wentTo(clientId, server))[0];
+}
+
+/** Fails a send that did not leave this browser; one that went before, unanswered, stays not confirmed. */
+export function failLocal(state: ChatState, clientId: string, why: string): ChatState {
+  return call(state, (e) => e.failLocal(clientId, why))[0];
+}
+
+/** Whether Send again may run it twice: `server` serves now, not the one it went to, which never confirmed it. */
+export function mayRunTwice(state: ChatState, clientId: string, server?: string): boolean {
+  return engineOf(state).mayRunTwice(clientId, server);
 }
 
 /** The owner's message a send placed in the chat, until Vendetta confirms it. */
