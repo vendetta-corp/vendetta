@@ -460,7 +460,8 @@ fn a_purge_names_what_is_beside_the_clone() {
     let refused = all.nothing("demo").unwrap_err().to_string();
     assert!(
         refused.starts_with(
-            "In demo's ~/projects, some of it could not be read (it takes too long): work there \
+            "In demo, not all of the other folders could be read in time: everything in them goes. \
+             In demo's ~/projects, some of it could not be read (it takes too long): work there \
              that is nowhere else would be lost. In demo's ~/projects/notes, 3 files in no \
              repository go too. In demo's ~/projects/shop, 1 change not committed would be lost. "
         ),
@@ -474,25 +475,26 @@ fn a_purge_names_what_is_beside_the_clone() {
         ),
         "{refused}"
     );
-    // One it had no time for is asked about by its name, and so is work in one that was read.
+    // Once one was not read in time the consent is to all of them, whichever it was; else to each.
     let agreed = |left: &Left| {
-        (left.losses("demo").into_iter())
-            .filter_map(|loss| loss.agreed)
-            .collect::<Vec<_>>()
+        let agreed = left.losses("demo").into_iter();
+        let mut agreed: Vec<_> = agreed.filter_map(|loss| loss.agreed).collect();
+        agreed.dedup();
+        agreed
     };
-    let late = |name, count| {
-        let unread = Loose {
-            unread: Some("it takes too long".to_owned()),
-            ..Loose::default()
-        };
-        agreed(&with(vec![
-            ("~/projects/a", changes(count)),
-            (name, unread),
-        ]))
+    let unread = |why: &str| Loose {
+        unread: Some(why.to_owned()),
+        ..Loose::default()
     };
-    assert_eq!(late("~/projects/b", 1), late("~/projects/b", 1));
-    assert_ne!(late("~/projects/b", 1), late("~/projects/c", 1));
-    assert_ne!(late("~/projects/b", 1), late("~/projects/b", 2));
+    let read = |name, why, count| {
+        let shop = ("~/projects/a", changes(count));
+        agreed(&with(vec![shop, (name, unread(why))]))
+    };
+    let late = super::super::clone::LATE;
+    assert_eq!(read("~/projects/b", late, 1), read("~/projects/c", late, 2));
+    let damaged = "git cannot read it whole";
+    assert_ne!(read("b", damaged, 1), read("b", damaged, 2));
+    assert_ne!(read("b", damaged, 1), read("c", damaged, 1));
     // No text of a sandbox's reaches the terminal as it came.
     let mut failed = Left::default();
     failed.missed("changes", &anyhow::anyhow!("in \u{1b}[2Ja\u{9b}b"));

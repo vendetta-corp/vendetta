@@ -166,11 +166,11 @@ lends() {
 }
 unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
 count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }
-# In a project's folder this is the owner's git: for another repository there it runs no filter, the owner's neither, as
-# one may do what that repository's own config says.
+# In a project's folder this is the owner's git. Only that folder itself, by its path, keeps its filters: what any other
+# there says of its repository is its own word, and a filter of the owner's may do what its config says.
 tame() {
   [ "$what" = folder ] || return 0
-  [ -z "$root" ] || [ "$(git -C "$at" rev-parse --path-format=absolute --git-common-dir)" != "${own%/worktrees/*}" ] || return 0
+  [ -z "$root" ] || [ "$at" != "$here" ] || return 0
   n=${GIT_CONFIG_COUNT:-0}
   filters=$(git -C "$at" config --name-only --get-regexp "^filter[.]") || [ "$?" = 1 ] || return 1
   while IFS= read -r key; do
@@ -403,6 +403,8 @@ LIST
   case $t in //*) say "other folders" "$(why "${t#//}")" ;; *) say "$t" "files $n" ;; esac
 done
 echo end"#;
+/// Why [`ALL`] did not read what it had no time for.
+pub(crate) const LATE: &str = "it takes too long";
 /// How long [`ALL`] reads, from its start: a little less than a call to a
 /// running sandbox may take.
 const BESIDE_TIME: &str = "25";

@@ -280,6 +280,14 @@ impl Left {
                 agreed: None,
             });
         }
+        // Which ones it had no time for differs from one reading to the next: one
+        // consent is then to all of them.
+        let late = self.late(place);
+        losses.extend(late.iter().map(|late| Loss {
+            said: late.clone(),
+            agreed: Some(late.clone()),
+        }));
+        let first = losses.len();
         for (name, loose) in &self.beside {
             let one = Self {
                 loose: loose.clone(),
@@ -291,7 +299,23 @@ impl Left {
                 one.losses(&format!("{place}'s {name}"))
             });
         }
+        for loss in &mut losses[first..] {
+            if late.is_some() && loss.agreed.is_some() {
+                loss.agreed.clone_from(&late);
+            }
+        }
         losses
+    }
+
+    /// Said once some of what is beside the clone in `place` was not read in time.
+    fn late(&self, place: &str) -> Option<String> {
+        let late = |loose: &Loose| loose.unread.as_deref() == Some(clone::LATE);
+        self.beside.values().any(late).then(|| {
+            format!(
+                "In {place}, not all of the other folders could be read in time: everything in \
+                 them goes"
+            )
+        })
     }
 
     /// Refuses while anything that needs consent would be lost, or could not be
@@ -301,7 +325,11 @@ impl Left {
         let none = losses.iter().all(|loss| loss.agreed.is_none());
         // No fetch brings what is beside the clone.
         let beside = format!("In {name}'s ");
-        let agreed = |loss: &Loss| (loss.agreed.as_ref()).is_some_and(|it| it.starts_with(&beside));
+        let late = self.late(name);
+        let agreed = |loss: &Loss| {
+            let agreed = loss.agreed.as_ref();
+            agreed.is_some_and(|it| it.starts_with(&beside) || late.as_ref() == Some(it))
+        };
         let brings = if losses.iter().any(agreed) {
             "its clone's branches, and only those; push the rest from inside it."
         } else {

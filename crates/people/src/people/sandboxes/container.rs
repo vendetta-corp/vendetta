@@ -701,10 +701,12 @@ fn losing(folder: Option<&Path>, left: &cli::Left) -> Vec<cli::Loss> {
     losing
 }
 
-/// What of it needs consent.
+/// What of it needs consent, one that several share once.
 fn agreed(losing: &[cli::Loss]) -> Vec<String> {
     let agreed = losing.iter().filter_map(|loss| loss.agreed.clone());
-    agreed.collect()
+    let mut agreed: Vec<String> = agreed.collect();
+    agreed.dedup();
+    agreed
 }
 
 /// The plan names its project, whether its folder goes, and a digest of the
@@ -1232,6 +1234,25 @@ mod tests {
             "In the sandbox's chats, 2 files in no repository go too"
         );
         assert!(agreed(&files).is_empty());
+        // Whichever were not read in time, the plan is one, and says so.
+        let late = |names: &[&str]| {
+            let unread = crate::people::sandboxes::clone::Loose {
+                unread: Some(crate::people::sandboxes::clone::LATE.to_owned()),
+                ..Default::default()
+            };
+            let beside = names
+                .iter()
+                .map(|name| ((*name).to_owned(), unread.clone()));
+            let left = cli::Left {
+                beside: beside.collect(),
+                ..Default::default()
+            };
+            agreed(&losing(None, &left))
+        };
+        let said = "In the sandbox, not all of the other folders could be read in time: \
+                    everything in them goes";
+        assert_eq!(late(&["~/projects/a", "~/projects/b"]), [said]);
+        assert_eq!(late(&["~/projects/c"]), [said]);
     }
 
     #[test]

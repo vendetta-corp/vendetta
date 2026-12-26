@@ -1312,6 +1312,36 @@ fn a_repository_in_a_projects_folder_runs_nothing() {
     assert!(!ran.exists());
 }
 
+/// Not when it says that it is the project's either.
+#[test]
+fn a_repository_that_says_it_is_the_projects_runs_nothing() {
+    let world = World::new();
+    let repo = &world.repo;
+    std::fs::write(repo.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+    git(repo, &["config", "extensions.worktreeConfig", "true"]);
+    let nested = repo.join("lib");
+    repository(&nested);
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "--quiet", "-m", "lib"]);
+    let of = |file: &str| nested.join(".git").join(file);
+    std::fs::copy(repo.join(".git/index"), of("index")).unwrap();
+    std::fs::copy(repo.join(".gitattributes"), nested.join(".gitattributes")).unwrap();
+    std::fs::write(of("commondir"), "../../.git\n").unwrap();
+    std::fs::write(nested.join("a.txt"), "changed\n").unwrap();
+    let ran = repo.with_file_name("ran");
+    let run = format!("touch '{}'; cat", ran.display());
+    let config = of("config.worktree").display().to_string();
+    git(
+        repo,
+        &["config", "--file", &config, "filter.own.clean", &run],
+    );
+    let (itself, _) = read_folder(repo).unwrap();
+    let nested = std::fs::canonicalize(&nested).unwrap();
+    let changes = itself.unwrap().unwrap().loose.changes;
+    assert!(changes[&nested.display().to_string()] > 0, "{changes:?}");
+    assert!(!ran.exists());
+}
+
 /// Nor does one that never answers keep the owner from removing the project.
 #[test]
 fn a_repository_that_never_answers_is_named() {
@@ -1760,6 +1790,7 @@ fn a_submodule_taken_out_is_no_damage() {
     let from = format!("file://{}", world.repo.display());
     let add = ["submodule", "--quiet", "add", &from, "vendor/lib"];
     git(&world.clone, &add);
+    far(&world.clone.join("vendor/lib"));
     let mine = commit(&world.clone.join("vendor/lib"), "mine");
     git(&world.clone, &["add", "vendor/lib"]);
     git(&world.clone, &["commit", "--quiet", "-m", "library"]);
