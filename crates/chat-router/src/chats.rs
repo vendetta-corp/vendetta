@@ -8,7 +8,7 @@ use super::{Agent, Router, Topic, bounded};
 use crate::{Chat, Destination};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -203,17 +203,9 @@ fn standing(
 
 impl Router {
     /// Tells the transport its bound chats after any change: live agents'
-    /// flags from `agents`, exited ones' from history. A failed history read,
-    /// or a relay that does not say which worker it is, changes nothing this time.
+    /// flags from `agents`, exited ones' from history. A failed history read
+    /// changes nothing this time.
     pub(super) fn sync_chats(&mut self, agents: &[Agent]) {
-        if self.fleet_id.is_none()
-            && (0..self.state.topics.len()).any(|index| {
-                let topic = &self.state.topics[index];
-                bound(topic) && listing(agents, topic).is_none() && self.elsewhere(index)
-            })
-        {
-            return;
-        }
         let exited = if self
             .state
             .topics
@@ -384,63 +376,79 @@ impl Router {
         }
     }
 
-    /// Why each bound exited chat this worker's listings leave out can't
-    /// continue, by conversation: those its history no longer resumes, read
-    /// together, each again after [`ENDED_RECHECK`], or [`UNHEARD_RECHECK`].
-    /// Another worker's, person's, or sandbox's is theirs to say; a failed read
-    /// changes nothing.
+    /// Why each bound exited chat the listings leave out can't continue, by
+    /// conversation: those its worker's history no longer resumes, each worker's
+    /// read together, each again after [`ENDED_RECHECK`], or [`UNHEARD_RECHECK`].
+    /// A person's or sandbox's is theirs to say, and in a worker's own chats
+    /// another worker's too; a worker that did not answer changes nothing.
     fn ended_chats(
         &mut self,
         agents: &[Agent],
         listed: &HashMap<String, Flags>,
     ) -> HashMap<String, &'static str> {
+        use vendetta_protocol::{on_its_worker, worker_identity};
+        let away = self.transport.capabilities().away_from_worker;
         let unlisted: HashMap<String, String> = self
             .state
             .topics
             .iter()
-            .enumerate()
-            .filter(|(index, topic)| {
-                bound(topic) && listing(agents, topic).is_none() && !self.elsewhere(*index)
+            .filter(|topic| {
+                let key = &topic.conversation_key;
+                let own = on_its_worker(key);
+                bound(topic)
+                    && !listed.contains_key(key)
+                    && listing(agents, topic).is_none()
+                    && (away || worker_identity(key).is_none())
+                    && vendetta_protocol::sandbox_identity(own).is_none()
+                    && vendetta_protocol::peer_identity(own).is_none()
             })
-            .map(|(_, topic)| (topic.conversation_key.clone(), topic.process_key.clone()))
-            .filter(|(key, _)| {
-                !listed.contains_key(key)
-                    && vendetta_protocol::worker_identity(key).is_none()
-                    && vendetta_protocol::sandbox_identity(key).is_none()
-                    && vendetta_protocol::peer_identity(key).is_none()
-            })
+            .map(|topic| (topic.conversation_key.clone(), topic.process_key.clone()))
             .collect();
         self.chats.ended.retain(|key, _| unlisted.contains_key(key));
         let now = Instant::now();
-        let due: Vec<&String> = unlisted
-            .keys()
-            .filter(|key| {
-                self.chats
-                    .ended
-                    .get(*key)
-                    .is_none_or(|(_, again)| now >= *again)
-            })
-            .take(MAX_ENDED_READ)
-            .collect();
-        if !due.is_empty()
-            && let Ok(history) = self.call(
-                "list_history",
-                json!({"conversation_keys": due, "limit": 2000}),
-            )
-            && let Some(entries) = history["entries"].as_array()
-        {
+        let due = unlisted.keys().filter(|key| {
+            self.chats
+                .ended
+                .get(*key)
+                .is_none_or(|(_, again)| now >= *again)
+        });
+        let mut by_worker: HashMap<Option<&str>, Vec<&String>> = HashMap::new();
+        for key in due.take(MAX_ENDED_READ) {
+            let worker = worker_identity(key).map(|(worker, _)| worker);
+            by_worker.entry(worker).or_default().push(key);
+        }
+        for (worker, keys) in by_worker {
+            let history = (worker.is_none() || self.worker_away(keys[0]).is_none())
+                .then(|| {
+                    self.call(
+                        "list_history",
+                        json!({"conversation_keys": keys, "limit": 2000}),
+                    )
+                    .ok()
+                })
+                .flatten();
+            let entries = history
+                .as_ref()
+                .and_then(|history| history["entries"].as_array());
             let resumes: std::collections::HashSet<&str> = entries
-                .iter()
+                .into_iter()
+                .flatten()
                 .filter_map(|entry| entry["conversation_key"].as_str())
+                // Every worker is asked for one that names none.
+                .map(|key| worker.map_or_else(|| on_its_worker(key), |_| key))
                 .collect();
-            for key in due {
-                let listed = resumes.contains(key.as_str());
-                let elsewhere = !listed && self.another_workers(key, &history);
-                let why = (!listed && !elsewhere).then(|| self.ended_sentence(&unlisted[key]));
-                let after = if elsewhere {
-                    UNHEARD_RECHECK
+            let whole = entries.is_some()
+                && history
+                    .as_ref()
+                    .is_some_and(|history| history["incomplete"] != true);
+            for key in keys {
+                let (why, after) = if resumes.contains(key.as_str()) {
+                    (None, ENDED_RECHECK)
+                } else if whole {
+                    (Some(self.ended_sentence(&unlisted[key])), ENDED_RECHECK)
                 } else {
-                    ENDED_RECHECK
+                    let before = self.chats.ended.get(key).and_then(|(why, _)| *why);
+                    (before, UNHEARD_RECHECK)
                 };
                 self.chats.ended.insert(key.clone(), (why, now + after));
             }
@@ -452,37 +460,9 @@ impl Router {
             .collect()
     }
 
-    /// Whether the plain `key`, which `history`'s entries do not resume, may
-    /// still be another worker's, seen from the coordinator's app: a chat with
-    /// no worker recorded is not one [`Self::follow_relay`] can move. The
-    /// worker the answer names it under is recorded, so the next tick moves it;
-    /// with none, an `incomplete` answer may lack the worker that holds it.
-    pub(super) fn another_workers(&mut self, key: &str, history: &Value) -> bool {
-        if !self.transport.capabilities().away_from_worker {
-            return false;
-        }
-        let holder = history["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| entry["conversation_key"].as_str())
-            .filter_map(vendetta_protocol::worker_identity)
-            .find(|(_, own)| *own == key)
-            .map(|(worker, _)| worker.to_owned());
-        let mut unrecorded = false;
-        for topic in &mut self.state.topics {
-            if bound(topic) && topic.conversation_key == key {
-                match &holder {
-                    Some(worker) => topic.worker = Some(worker.clone()),
-                    None => unrecorded |= topic.worker.is_none(),
-                }
-            }
-        }
-        if holder.is_some() {
-            // Which worker this is, so the next tick can move the chat.
-            self.learn_fleet();
-        }
-        holder.is_some() || (unrecorded && history["incomplete"] == true)
+    /// The sentence `ended_chats` last found for conversation `key`.
+    pub(super) fn ended_already(&self, key: &str) -> Option<&'static str> {
+        self.chats.ended.get(key).and_then(|(why, _)| *why)
     }
 
     /// Why a conversation its history no longer resumes can't continue, said

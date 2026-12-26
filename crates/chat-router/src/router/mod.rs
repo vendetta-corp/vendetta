@@ -107,6 +107,8 @@ mod idle_timeout;
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../names.rs"]
+pub mod names;
 #[path = "../pages.rs"]
 mod pages;
 #[path = "../progress.rs"]
@@ -261,8 +263,6 @@ pub struct Router {
     /// Chats told after a restart of input that was lost: kept while this
     /// process runs, so the notice is read.
     recovered: Vec<Destination>,
-    /// The coordinator's enrolled workers as last asked, and when.
-    enrolled: Option<(Instant, Option<HashSet<String>>)>,
     /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
     histories: histories::Histories,
@@ -311,6 +311,15 @@ pub struct Router {
     /// The message each conversation last tried again after it waited, and how
     /// often in a row since a terminal refused it that then read as free.
     retried: HashMap<String, (i64, u32)>,
+    /// How the message being tried again waited, by conversation, for when it
+    /// has to wait on.
+    waited: Option<(String, waiting::Wait)>,
+    /// The pause after the first try that an agent refused though it read as
+    /// ready; it doubles with each.
+    pub(crate) retry_after: std::time::Duration,
+    /// The message that last restored each conversation whose agent had exited
+    /// by itself while it waited.
+    restored: HashMap<String, i64>,
     /// When each terminal was last read for its card or for what waits on it.
     terminal_read: HashMap<String, std::time::Instant>,
     /// How often that is while nothing waits behind a card, and while a
@@ -322,6 +331,14 @@ pub struct Router {
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long input waits, for what no card tells of, before a chat that
+    /// marks no message says so.
+    pub(crate) passing_wait: std::time::Duration,
+    /// Each `/stop` sent while its agent's state was not known, by
+    /// conversation: carried out once it is (`waiting.rs`).
+    held_stops: HashMap<String, waiting::HeldStop>,
+    /// How long that is waited for.
+    pub(crate) stop_wait: std::time::Duration,
     /// How long held input waits for an agent nothing lists or proves gone.
     pub(crate) lost_wait: std::time::Duration,
     /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
@@ -403,7 +420,8 @@ pub struct Router {
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
-    /// last said; on the coordinator's app, the worker it is relayed through.
+    /// last said: links name its own agents by it. None in the coordinator's
+    /// app, where every key says its computer.
     fleet_id: Option<String>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
@@ -547,7 +565,6 @@ impl Router {
             saved: HashMap::new(),
             undeletable: HashMap::new(),
             recovered: Vec::new(),
-            enrolled: None,
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
             harnesses: Default::default(),
@@ -566,11 +583,17 @@ impl Router {
             screen_held: HashSet::new(),
             uncarded: HashMap::new(),
             retried: HashMap::new(),
+            waited: None,
+            retry_after: std::time::Duration::from_secs(1),
+            restored: HashMap::new(),
             terminal_read: HashMap::new(),
             card_every: std::time::Duration::from_secs(5),
             uncarded_every: std::time::Duration::from_secs(1),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            passing_wait: std::time::Duration::from_secs(5),
+            held_stops: HashMap::new(),
+            stop_wait: std::time::Duration::from_secs(30),
             lost_wait: waiting::LOST_WAIT,
             outlived: HashSet::new(),
             last_master: None,
@@ -899,6 +922,9 @@ impl Router {
 
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        if let Some(refused) = self.unnamed_target(name, &args) {
+            return Err(refused);
+        }
         self.asked(name, |router| {
             router.heard(name, args, crate::backend::CALL)
         })
@@ -1209,7 +1235,7 @@ pub fn status(state: AgentState) -> &'static str {
             "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."
         }
         AgentState::Unknown => {
-            "Agent state is unknown. Inspect its provider terminal; messaging input and interrupts are blocked."
+            "What the agent is doing is not known this moment. Messages and /stop wait until it is."
         }
         AgentState::Running => "Agent is running.",
         AgentState::Input => "Agent is waiting for input. Reply in its topic to send a message.",

@@ -35,7 +35,142 @@ fn outlived_stop(agent: &Agent) -> bool {
         .is_some_and(|since| vendetta_protocol::now_ms_i64().saturating_sub(since) >= most)
 }
 
+/// Whether a worker's refusal, nothing typed, passes by itself: the state not
+/// known this moment, the harness's bridge settling, or no reason at all.
+pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bool {
+    use vendetta_protocol::InputBlockReason::{NativeInspection, UnknownState};
+    matches!(reason, None | Some(NativeInspection | UnknownState))
+}
+
+/// Why an agent takes no message now.
+#[derive(Clone, Copy)]
+pub(super) enum Block {
+    /// Its worker did not answer the look.
+    Unread,
+    /// As its worker says; `None` when it names no reason.
+    Reason(Option<vendetta_protocol::InputBlockReason>),
+}
+
+/// How the messages held for a conversation wait: carried over when the first
+/// is tried and has to wait again.
+#[derive(Default)]
+pub(super) struct Wait {
+    /// What for, as the messages show it.
+    pub(super) why: Option<String>,
+    /// Since when, for what no card or notice of its own tells of.
+    pub(super) since: Option<Instant>,
+    /// Whether the chat was told of a wait that should pass by itself, and of
+    /// one that may need the owner.
+    pub(super) told: [bool; 2],
+    /// Whether it ever waited so: then `/stop` drops it, as the chat is told,
+    /// also where that ends no agent.
+    pub(super) stop_drops: bool,
+    /// Before this the first is not tried again.
+    pub(super) next_try: Option<Instant>,
+}
+
+/// The longest pause between two tries of a message its ready agent refuses.
+const MOST_BETWEEN_TRIES: Duration = Duration::from_secs(30);
+
+/// The pause after `times` such tries in a row: `first`, then double each time.
+pub(super) fn between_tries(first: Duration, times: u32) -> Duration {
+    let doubled = 2_u32.saturating_pow(times.saturating_sub(1));
+    first.saturating_mul(doubled).min(MOST_BETWEEN_TRIES)
+}
+
+/// A `/stop` that waits until its agent's state is known.
+pub(super) struct HeldStop {
+    update: Incoming,
+    pub(super) process_key: String,
+    since: Instant,
+}
+
 impl Router {
+    /// Takes a `/stop` for an agent whose state is not known this moment: what
+    /// waited for it is dropped at once, and the stop follows as soon as it is.
+    pub(super) fn hold_stop(&mut self, update: &Incoming, agent: &Agent) -> Result<()> {
+        let key = agent.conversation_key.clone();
+        let dropped = self.drop_waiting(&key)?;
+        let stop = HeldStop {
+            update: update.clone(),
+            process_key: agent.process_key.clone(),
+            since: Instant::now(),
+        };
+        if let Some(earlier) = self.held_stops.insert(key.clone(), stop) {
+            self.release_held_input(&key, earlier.update.sequence);
+        }
+        self.record_held_input(&key, &update.destination, update.sequence)?;
+        let dropped = dropped.map_or(String::new(), |dropped| format!("{dropped} "));
+        self.notice(
+            &update.destination,
+            &format!("{dropped}The stop follows as soon as Vendetta sees what the agent is doing."),
+        )
+    }
+
+    /// Carries out each `/stop` that waited, once its agent's state is known or
+    /// it is no longer that agent's. What was sent after it goes on waiting: for
+    /// the agent, or for its exit when the stop ends it. One waited for in vain
+    /// is said.
+    pub(super) fn retry_stops(&mut self) -> Result<()> {
+        if self.held_stops.is_empty() {
+            return Ok(());
+        }
+        let agents = self.discover()?;
+        let keys: Vec<String> = self.held_stops.keys().cloned().collect();
+        for key in keys {
+            let stop = &self.held_stops[&key];
+            let unknown = agents.iter().any(|agent| {
+                agent.conversation_key == key
+                    && agent.process_key == stop.process_key
+                    && agent.state == AgentState::Unknown
+                    && !stopping(agent)
+            });
+            if unknown && stop.since.elapsed() < self.stop_wait {
+                continue;
+            }
+            let stop = self.held_stops.remove(&key).unwrap();
+            self.release_held_input(&key, stop.update.sequence);
+            self.save()?;
+            if unknown {
+                self.notice(&stop.update.destination, "Not stopped: Vendetta still can't see what the agent is doing. Send /stop to try again.")?;
+                continue;
+            }
+            // The stop drops what waits, but not what was sent after it.
+            let later = self.held_prompts.remove(&key);
+            let update = stop.update;
+            self.refused = None;
+            self.state.update = Some(UpdateClaim {
+                sequence: update.sequence,
+                destination: update.destination.clone(),
+            });
+            self.save()?;
+            let mut result = self.handle_input(&update, None);
+            if let Some(mut later) = later {
+                // Refused, the stop ended nothing: they wait for the agent.
+                let ends = self.state.topics.iter().any(|topic| {
+                    topic.conversation_key == key
+                        && matches!(topic.pending, Some(Pending::Terminate { .. }))
+                });
+                later.after_exit = ends || self.stopped(&later.process_key);
+                self.held_prompts.insert(key.clone(), later);
+            }
+            if let Err(error) = &result {
+                self.active()?;
+                delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
+                if self.release_unconfirmed(&update, error)? {
+                    result = Ok(());
+                }
+            }
+            self.settle_held(&key, &update);
+            self.state.update = None;
+            self.save()?;
+            if result.is_err() && !self.notice_pending(&update.destination) {
+                self.notice(&update.destination, "The /stop could not be completed and will not be repeated by itself. Check the agent before you send it again.")?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a Stop ended `process`, or is ending it now. One that outlived
     /// its stop is not being ended, also while a listing misses it.
     pub(super) fn stopped(&mut self, process: &str) -> bool {
@@ -76,6 +211,17 @@ impl Router {
             .process_gone(process)
             .ended
             .is_some_and(EndedBy::restart)
+    }
+
+    /// Whether `process`, of the conversation `key`, is gone with no Stop or
+    /// restart that brings it back, so that `update`, which waited for it,
+    /// restores the conversation.
+    pub(super) fn restores_exited(&mut self, key: &str, process: &str, update: &Incoming) -> bool {
+        let gone = self.control.process_gone(process);
+        match gone.ended {
+            Some(ended) => ended == EndedBy::Unresumed,
+            None => gone.gone && self.restores_once(key, update.sequence),
+        }
     }
 
     /// Whether a chat bound to the conversation and process `before` is bound to
@@ -174,7 +320,8 @@ impl Router {
             .sending
             .iter_mut()
             .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
-        for update in held.chain(spoken).chain(sending) {
+        let stops = self.held_stops.values_mut().map(|stop| &mut stop.update);
+        for update in held.chain(spoken).chain(sending).chain(stops) {
             moved(&mut update.destination);
         }
     }
@@ -339,12 +486,6 @@ impl Router {
         Ok(())
     }
 
-    /// Whether both name one process, each as some worker's relay lists it.
-    pub(super) fn same_process(&self, one: &str, other: &str) -> bool {
-        let relay = self.fleet_id.as_deref();
-        topics::fleet_form(one, relay) == topics::fleet_form(other, relay)
-    }
-
     /// What becomes of the input held in the conversation `key`, whose process
     /// is not the one agent `listed` there; `alone`, one agent runs it.
     fn lost(&mut self, key: &str, listed: Option<&Agent>, alone: bool) -> Lost {
@@ -368,7 +509,9 @@ impl Router {
         }
         // A restart resumes the conversation itself: a second resume would compete.
         if gone.gone && listed.is_none() && !restarted {
-            return if carried {
+            let first = self.held_prompts[key].updates.front();
+            let sequence = first.map(|update| update.sequence);
+            return if carried || sequence.is_some_and(|first| self.restores_once(key, first)) {
                 Lost::Send
             } else {
                 Lost::Drop("The agent exited before what waited here could go.")
@@ -384,6 +527,22 @@ impl Router {
         } else {
             Lost::Drop("The agent can no longer be found.")
         }
+    }
+
+    /// Whether the message `sequence`, which waited in the conversation `key`,
+    /// restores it now that its agent exited by itself: once for each message,
+    /// so one whose agent exits each time starts no more of them.
+    fn restores_once(&mut self, key: &str, sequence: i64) -> bool {
+        let known = self.state.topics.iter().position(|topic| {
+            topic.conversation_key == key
+                && !topic.deleted
+                && !topic.superseded
+                && topic.session_known
+        });
+        if known.is_none_or(|index| self.resume_held(index)) {
+            return false;
+        }
+        self.restored.insert(key.to_owned(), sequence) != Some(sequence)
     }
 
     /// Settles the input held in the conversation `key` for a process that no
@@ -413,17 +572,9 @@ impl Router {
             }
             return Ok(false);
         };
-        // What this relay says of its process may be of another worker's.
-        if listed.is_none() && self.elsewhere(index) {
+        // Which worker to ask of its process is not known.
+        if listed.is_none() && self.unnamed(index) {
             return Ok(false);
-        }
-        // The same process, listed from another worker's side now.
-        if let Some(agent) = listed.filter(|_| alone)
-            && self.same_process(&agent.process_key, &self.held_prompts[key].process_key)
-        {
-            let process = agent.process_key.clone();
-            self.held_prompts.get_mut(key).unwrap().process_key = process;
-            return Ok(true);
         }
         match self.lost(key, listed, alone) {
             Lost::Wait => Ok(false),

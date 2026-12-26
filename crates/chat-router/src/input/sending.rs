@@ -340,10 +340,11 @@ impl Router {
             && receipt["rejected"] == true
         {
             self.clear_pending_input(key, update.sequence);
-            let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
+            let given = serde_json::from_value::<Option<vendetta_protocol::InputBlockReason>>(
                 receipt["reason"].clone(),
             )
-            .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
+            .unwrap_or(Some(vendetta_protocol::InputBlockReason::Unavailable));
+            let reason = given.unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             // Something holds its terminal: its card, the message behind it. An
             // approval its state does not tell of is seen there alone too.
             let unsaid = reason == vendetta_protocol::InputBlockReason::Approval
@@ -371,6 +372,16 @@ impl Router {
                     }))
             {
                 return self.hold_behind_approval(update, current);
+            }
+            // It passes by itself: held as data, nothing waits for it. One sent
+            // off this thread may have had a /stop since, which it must not outlive.
+            if !deleted
+                && waiting::passing(given)
+                && !self.has(current.provider.as_str(), Capability::ScreenPrompts)
+                && let Some(index) = index
+                && self.hold_passing(index, update, current, waiting::Block::Reason(given))?
+            {
+                return Ok(());
             }
             self.refuse_input(update, Refusal::Worker(reason))?;
             if deleted {

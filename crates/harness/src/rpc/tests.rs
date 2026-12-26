@@ -108,6 +108,41 @@ impl Harness for Echo {
         }
         Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
     }
+    fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        let record = |said| LogRecord {
+            source: read.session.session_id.clone(),
+            part: 1,
+            ts_ms: 2,
+            said,
+        };
+        Ok(Some(LogPart {
+            path: read.session.hint.clone().unwrap_or_default(),
+            from: read.offset,
+            to: read.offset + 1,
+            mark: read.mark,
+            more: true,
+            records: vec![
+                record(LogSaid::Prompt {
+                    text: "do it".into(),
+                    images: Vec::new(),
+                    command: false,
+                }),
+                record(LogSaid::Call {
+                    name: "Ask".into(),
+                    asks: Some(Asks::Question),
+                    input: serde_json::json!({"a": 1}),
+                }),
+                record(LogSaid::Result {
+                    call: "c".into(),
+                    failed: true,
+                    answer: Some("yes".into()),
+                }),
+                record(LogSaid::Notice {
+                    what: Noted::SentBack,
+                }),
+            ],
+        }))
+    }
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         Ok(Some(Peek {
             path: session.hint.clone().unwrap_or_default(),
@@ -503,6 +538,13 @@ fn every_call_answers_over_the_socket_as_in_process() {
             harness.history(&history).unwrap(),
             local.history(&history).unwrap()
         );
+        let log = LogRead {
+            session: session("s1"),
+            offset: 7,
+            mark: u64::MAX,
+        };
+        // It says nothing of what differs: these have words in them.
+        assert!(harness.log_part(&log).unwrap() == local.log_part(&log).unwrap());
         assert_eq!(
             harness.peek(&session("s1")).unwrap(),
             local.peek(&session("s1")).unwrap()

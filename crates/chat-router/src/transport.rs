@@ -977,6 +977,16 @@ pub trait Transport: Send {
     fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Shows on the owner's waiting message what it waits for, in words, until
+    /// its delivery is next told. True when shown.
+    fn input_waits(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _why: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
     /// A web link that opens `page` of the pages folder in this transport's own
@@ -1121,11 +1131,6 @@ pub trait Transport: Send {
         anyhow::bail!("Native status presentation is not supported by this transport")
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
-    /// The newest message the chat at `destination` is known to hold, by an ID
-    /// that grows with time; none where the platform does not keep one.
-    fn chat_activity(&self, _destination: &Destination) -> Option<u64> {
-        None
-    }
     /// The router's bound agent chats, after each change: the conversation
     /// each shows, whether its agent is muted, and whether it is kept from
     /// auto-delete or when that deletes it.

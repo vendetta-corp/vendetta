@@ -89,10 +89,21 @@ fn writer() {
         let name = format!("{seed}-{step}");
         match random.below(10) {
             0..=3 => {
-                let from = log.read_to("main", "session").unwrap();
+                let from = log.read_to("main", "session").unwrap().offset;
                 let to = from + 1 + random.below(20).cast_signed();
                 let lines: Vec<Entry> = (from..to).map(line).collect();
-                log.append("main", &lines, Some(("session", to))).unwrap();
+                log.append(
+                    "main",
+                    &lines,
+                    Some((
+                        "session",
+                        ReadTo {
+                            offset: to,
+                            mark: 0,
+                        },
+                    )),
+                )
+                .unwrap();
                 say(format!("read {to}"));
             }
             4..=8 => {
@@ -240,7 +251,7 @@ fn killed_at_random_moments_it_keeps_every_acknowledged_row_once() {
         }
 
         // The session's lines are there up to exactly the saved offset: rows and offset are one.
-        let offset = log.read_to("main", "session").unwrap();
+        let offset = log.read_to("main", "session").unwrap().offset;
         assert!(offset >= read_to);
         let lines = rows().filter_map(|row| row.source.as_ref()?.id.strip_prefix("line-"));
         let lines: Vec<i64> = lines.map(|line| line.parse().unwrap()).collect();

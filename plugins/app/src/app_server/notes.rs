@@ -3,7 +3,7 @@
 //! composer's `@`; `add` writes a note through this person's own worker, which
 //! passes it to the sharer's. A note never reaches the agent.
 
-use super::{CALL_TIMEOUT, Lane, Shared, chat_binding, client, spawn_request};
+use super::{CALL_TIMEOUT, Lane, Shared, chat_conversation, client, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -20,8 +20,7 @@ pub(super) fn request(
     let action = frame.action.unwrap_or_default();
     let args = frame.args;
     let topic = args.topic.as_deref().context("Missing chat")?;
-    let conversation = chat_binding(shared, topic)
-        .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+    let conversation = chat_conversation(shared, topic)?
         .context("not_shared: only a shared chat has notes between people")?;
     let call = match action.as_str() {
         "people" => ("chat_people", json!({"conversation_key": conversation})),

@@ -42,6 +42,9 @@ pub struct Card {
     pub waits: Waits,
     /// A queue item handed to the agent, whose turn is still going.
     pub sending: bool,
+    /// What it waits for, in place of "Queued", where Vendetta knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub actions: Vec<Action>,
 }
 
@@ -91,6 +94,7 @@ pub fn cards(
                 text: shown_text(&m.text),
                 waits: Waits::Harness,
                 sending: false,
+                reason: m.reason.clone(),
                 actions,
             }
         })
@@ -105,6 +109,7 @@ pub fn cards(
                 text: shown_text(&item.text),
                 waits: Waits::Queue,
                 sending,
+                reason: None,
                 // The agent has the one it is sending.
                 actions: if sending {
                     Vec::new()
@@ -184,6 +189,22 @@ mod tests {
             vec![Action::Remove]
         );
         assert_eq!(cards(None, &messages, true, false).cards[1].actions, vec![]);
+    }
+
+    /// Only while it waits: a later receipt drops what it waited for.
+    #[test]
+    fn a_waiting_message_says_what_it_waits_for() {
+        let with = |receipt: &str| {
+            Message::from_json(json!({
+                "id": "1", "from": "owner", "ts": 1, "kind": "text", "format": "plain", "text": "hi",
+                "receipt": receipt, "reason": "Waiting: Claude is between two steps", "rev": 1,
+            }))
+            .unwrap()
+        };
+        let queued = cards(None, &[with("waiting")], false, false);
+        let why = Some("Waiting: Claude is between two steps");
+        assert_eq!(queued.cards[0].reason.as_deref(), why);
+        assert_eq!(with("read").reason, None);
     }
 
     #[test]

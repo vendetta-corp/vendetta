@@ -336,6 +336,9 @@ impl Transport for FakeTransport {
         self.0.lock().placed_first.push(destination.clone());
         Ok(())
     }
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        self.0.lock().opened_histories.clone()
+    }
     fn opened_for(&mut self, agent: &Agent) -> crate::Opened {
         self.0
             .lock()
@@ -391,13 +394,6 @@ impl Transport for FakeTransport {
         harness.confirmed_names.push(name.into());
         ensure!(!harness.fail_confirm, "confirmation read failed");
         Ok(harness.remote_name.as_deref() == Some(name))
-    }
-    fn chat_activity(&self, destination: &Destination) -> Option<u64> {
-        let harness = self.0.lock();
-        harness
-            .activity
-            .get(destination.thread.as_deref()?)
-            .copied()
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         let mut harness = self.0.lock();
@@ -515,6 +511,19 @@ impl Transport for FakeTransport {
             return Ok(false);
         }
         harness.cancellables.push(message_id.into());
+        Ok(true)
+    }
+    fn input_waits(
+        &mut self,
+        _destination: &Destination,
+        message_id: &str,
+        why: &str,
+    ) -> Result<bool> {
+        let mut harness = self.0.lock();
+        if !harness.holds_behind_questions {
+            return Ok(false);
+        }
+        harness.waits.push((message_id.into(), why.into()));
         Ok(true)
     }
     fn edit(

@@ -66,6 +66,12 @@ pub struct Followed {
     message: String,
 }
 
+impl Followed {
+    pub(super) fn destination(&self) -> &Destination {
+        &self.destination
+    }
+}
+
 impl Receipts {
     /// Follows on what `state` kept, but for a deleted chat's.
     pub(super) fn restored(state: &super::State) -> Self {
@@ -476,6 +482,12 @@ impl Router {
         {
             self.end_held(&update.destination, message, None);
         }
+    }
+
+    /// Whether the owner's message shows that it waits here.
+    pub(super) fn shows_held(&self, destination: &Destination, message: &str) -> bool {
+        let mut held = self.receipts.held.iter();
+        held.any(|(to, id)| to == destination && id == message)
     }
 
     fn forget_held(&mut self, destination: &Destination, message: &str) -> bool {

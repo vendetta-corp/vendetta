@@ -35,7 +35,8 @@ rustix = { version = "1.1", features = ["event", "net"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
-serde_json = "1"
+# Declared here, or only the programs built beside a crate that asks for it read a number exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 similar = "2"
 strsim = "0.11"
 sha2 = "0.10"

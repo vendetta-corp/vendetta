@@ -61,9 +61,6 @@ impl Router {
         let discovery = self.discover_observed();
         crate::trace::phase("discovery");
         if let Ok(agents) = &discovery {
-            if let Err(error) = self.follow_relay(agents) {
-                blocked.push(say("relay", &error));
-            }
             self.settle_interrupts(agents)?;
         }
         if let Err(error) = &discovery {
@@ -225,6 +222,7 @@ impl Router {
         self.refused = None;
         self.finish_albums()?;
         self.refused = None;
+        self.retry_stops()?;
         self.retry_held_prompts()?;
         self.refused = None;
         // Delivery failures are conversation-local. Only incomplete global input
@@ -388,7 +386,7 @@ impl Router {
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
             self.active()?;
-            if !unique(agents, agent) || self.deletion_names(&agent.conversation_key, None) {
+            if !unique(agents, agent) || self.deletion_names(&agent.conversation_key) {
                 continue;
             }
             let key = agent.conversation_key.clone();

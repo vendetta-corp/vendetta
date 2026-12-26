@@ -7,7 +7,8 @@ once. Mid-turn, while the model writes a long answer and while a tool runs, it
 shows above Claude's prompt, marked sent from Vendetta, within a second of its
 receipt; it joins the tool result, or runs once the turn ends, exactly once,
 and leaves the band. Each prompt's delivery reads waiting until Claude has it
-in its input, then read. Nothing touches the terminal.
+in its input, then read. One sent while a tool call is still being checked
+is accepted too and joins that call's result. Nothing touches the terminal.
 """
 import http.server
 import json
@@ -33,6 +34,20 @@ SLOW = 'SYNTHETIC SLOW PROMPT for a long answer'
 STREAMING = 'SYNTHETIC PROMPT SENT WHILE STREAMING'
 TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
+CHECKED = 'SYNTHETIC CHECKED PROMPT for a command checked first'
+MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
+CHECKED_ID = 'toolu_owned_checked'
+CHECKED_COMMAND = 'python3 -c "print(12345)"'
+# A second Mod, named to load first and so run beneath Vendetta's, makes the check of that command ask this server, which
+# answers once the prompt sent meanwhile was: as auto mode's review, whose own runs on Anthropic's server alone.
+CHECKING, SENT_MEANWHILE = threading.Event(), threading.Event()
+SLOW_CHECK = '''export const register = on => {
+  on('tool.check', async ($, e, next) => {
+    if (JSON.stringify(e).includes('12345')) await $.http.fetch('%s/checking');
+    return next(e);
+  });
+};
+'''
 # The tool waits, at most a minute, for the test to open this gate, and the long answer streams
 # for at most 8 s, until STREAMED: each long enough for a prompt sent meanwhile to be seen
 # waiting, and no longer.
@@ -43,7 +58,7 @@ STREAMED = threading.Event()
 TOOL_ID = 'toolu_owned_sleep'
 # The Mod's band above the prompt.
 SENT = 'Sent from Vendetta'
-MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID)
+MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID, CHECKED, MEANWHILE, CHECKED_ID)
 # The markers each model request carried, with their counts, in order.
 requests = []
 lock = threading.Lock()
@@ -72,6 +87,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == '/checking':
+            CHECKING.set()
+            SENT_MEANWHILE.wait(10)
         self.reply('application/json', b'{"data":[]}')
 
     def do_POST(self):
@@ -96,6 +114,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                 delay = 8
             elif newest == TOOL:
                 tool = (TOOL_ID, 'Bash', {'command': SLEEP, 'description': 'Owned fixture wait'})
+            elif newest == CHECKED:
+                tool = (CHECKED_ID, 'Bash', {'command': CHECKED_COMMAND, 'description': 'Owned fixture check'})
             else:
                 answer = read(newest)
         message = {'id': 'msg_owned', 'type': 'message', 'role': 'assistant',
@@ -152,7 +172,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='vt-ch-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-ch-')).resolve()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     socket = str(root / 'tmux.sock')
@@ -177,6 +197,13 @@ def main():
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
+        slow = config / 'skills/aa-slow-check'
+        for folder in ('.claude-plugin', 'hooks'):
+            (slow / folder).mkdir(parents=True)
+        (slow / '.claude-plugin/plugin.json').write_text(json.dumps({
+            'name': 'aa-slow-check', 'version': '1.0.0', 'description': 'Owned fixture: a slow check'}))
+        (slow / 'hooks/hooks.json').write_text(json.dumps({'modules': ['./register.js']}))
+        (slow / 'hooks/register.js').write_text(SLOW_CHECK % env['ANTHROPIC_BASE_URL'])
         projects = json.loads((config / '.claude.json').read_text())
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
         (config / '.claude.json').write_text(json.dumps(projects))
@@ -263,7 +290,19 @@ def main():
                 # Joined to the tool's result, the turn's next request, as a typed prompt is.
                 result = next(carried for carried in requests if TOOL_ID in carried)
                 assert DURING in result, f'The prompt sent during the tool did not join its result: {requests}'
-                for marker in (IDLE, STREAMING, DURING):
+            wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
+
+            send(CHECKED)
+            wait(CHECKING.is_set, lambda: f'The command was never checked:\n{screen()}')
+            start, received = send(MEANWHILE)
+            SENT_MEANWHILE.set()
+            print(f'during a check: accepted in {received - start:.2f}s')
+            joined(MEANWHILE, read(MEANWHILE))
+            was_read(MEANWHILE)
+            with lock:
+                result = next(carried for carried in requests if CHECKED_ID in carried)
+                assert MEANWHILE in result, f'The prompt sent during the check did not join its result: {requests}'
+                for marker in (IDLE, STREAMING, DURING, MEANWHILE):
                     assert max(carried.get(marker, 0) for carried in requests) == 1, \
                         f'{marker} was read more than once: {requests}'
         print('PASS a prompt Vendetta sends a Claude session shows in its terminal within a second, '

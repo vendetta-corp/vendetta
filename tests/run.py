@@ -303,9 +303,10 @@ def workspace():
     """The workspace's packages from cargo metadata: {name: (home, edition)}, {name: direct
     dependents} and the names of those with a library, or None when cargo cannot tell."""
     if not _WORKSPACE:
-        done = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked', '--offline'],
-                              cwd=ROOT, capture_output=True, text=True)
-        if done.returncode:
+        done = shutil.which('cargo') and subprocess.run(
+            ['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked', '--offline'],
+            cwd=ROOT, capture_output=True, text=True)
+        if not done or done.returncode:
             _WORKSPACE.append(None)
         else:
             packages = json.loads(done.stdout)['packages']
@@ -784,13 +785,19 @@ def gate(before):
         base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
         core = [word.removeprefix('web/') for entry in config['test'] if entry.get('core')
                 for word in shlex.split(entry['run']) if word.endswith('.spec.ts')]
-        narrowed = []
+        every, narrowed = selected, []
+        if args.group:
+            # Another job's checks are not narrowed here: it has the programs that takes (bun, cargo).
+            selected = [(entry, why) for entry, why in selected if group(entry, tier) in args.group]
         for entry, why in selected:
             if entry.get('impact') == 'isim':
                 entry = narrow_isim(entry, base, [] if args.changed else list(args.paths))
             elif entry.get('impact'):
+                if not (args.group or args.plan or shutil.which('bun')):  # those fail: their jobs must have it
+                    print(f'Skipped, needs bun, not installed here: {entry["run"]}')
+                    continue
                 entry = narrow(entry, base, [] if args.changed else list(args.paths),
-                               [other for other, _ in selected if other is not entry], core,
+                               [other for other, _ in every if other is not entry], core,
                                [name for name in quarantined if name.endswith('.spec.ts')] if tier != 'nightly' or args.after_gate else [],
                                whole=args.after_gate)
                 if entry is None:
