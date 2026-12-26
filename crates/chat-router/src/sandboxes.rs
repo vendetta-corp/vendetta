@@ -99,13 +99,13 @@ pub(super) fn final_conversation(reference: &vendetta_protocol::FinalReference) 
         None => own,
     };
     match &reference.worker {
-        Some(worker) => vendetta_protocol::worker_key(worker, &shared),
+        Some(worker) => vendetta_protocol::relayed_key(worker, &shared),
         None => Some(shared),
     }
 }
 
 /// A delivered final's reference as a topic under `key` names its
-/// conversation: its worker follows the key's, as the relay moved; none when
+/// conversation: its worker is the key's; none when
 /// `key` names another conversation.
 pub(super) fn final_for_key(
     reference: &vendetta_protocol::FinalReference,

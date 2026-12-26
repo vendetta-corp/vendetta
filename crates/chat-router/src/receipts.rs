@@ -66,6 +66,12 @@ pub struct Followed {
     message: String,
 }
 
+impl Followed {
+    pub(super) fn destination(&self) -> &Destination {
+        &self.destination
+    }
+}
+
 impl Receipts {
     /// Follows on what `state` kept, but for a deleted chat's.
     pub(super) fn restored(state: &super::State) -> Self {

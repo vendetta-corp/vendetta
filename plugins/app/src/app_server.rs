@@ -112,6 +112,8 @@ pub(crate) struct Options {
     /// Follow the worker's people, shares, plugin pages, and harnesses: off
     /// for unit tests' stand-in workers, which record every call.
     pub watch_worker: bool,
+    /// The coordinator's own app (`coordinator::own_app`).
+    pub coordinator: bool,
 }
 
 /// The endpoint's state, once it runs, for the service's owner methods.
@@ -144,6 +146,8 @@ pub fn chats_call(method: &str, args: &Value) -> Result<Value> {
 struct Shared {
     hub: Arc<Hub>,
     idle: Duration,
+    /// The coordinator's own app, where every key names its computer.
+    coordinator: bool,
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
@@ -307,6 +311,7 @@ pub(crate) fn start(
     let shared = Arc::new(Shared {
         hub,
         idle: options.idle,
+        coordinator: options.coordinator,
         narrator: Mutex::new(narrator),
         rewrite: options.rewrite.clone(),
         directory: options.directory.clone(),

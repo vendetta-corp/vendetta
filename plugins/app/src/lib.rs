@@ -263,6 +263,7 @@ pub fn start(
         has_master: master.on(),
         idle: app_server::IDLE,
         watch_worker: true,
+        coordinator: app_server::coordinator::own_app(),
     });
     // References that open nowhere else link to the web client there.
     let public_url = Some(settings.public_url.clone());

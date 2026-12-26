@@ -50,11 +50,32 @@ pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, V
     Ok((method, arguments))
 }
 
-/// The app router's binding of a chat to its conversation.
-pub(super) fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
-    bindings(shared)
-        .remove(topic)
-        .filter(|binding| binding["conversation_key"].as_str().is_some())
+/// The conversation behind a chat, as a call to a worker names it; none when
+/// the chat has none. Every call about a chat gets its key here.
+pub(super) fn chat_conversation(shared: &Shared, topic: &str) -> Result<Option<String>> {
+    let saved = cached_bindings(shared);
+    let bound = saved.topics.get(topic);
+    match bound.and_then(|binding| binding["conversation_key"].as_str()) {
+        Some(key) => target(shared, key).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// A saved `key` as a call's target. In the coordinator's app one that names
+/// no computer is none: the worker the call reaches would take it for its own
+/// copy of the conversation.
+pub(super) fn target(shared: &Shared, key: &str) -> Result<String> {
+    if shared.coordinator && vendetta_protocol::worker_identity(key).is_none() {
+        let state = shared.hub.lock();
+        let away = state.workers.iter();
+        let away: Vec<&str> = away
+            .filter(|worker| worker.state != wire::WorkerState::Linked)
+            .map(|worker| worker.name.as_str())
+            .collect();
+        let sentence = crate::router::names::unnamed_sentence(&away);
+        bail!("worker_unreachable: Nothing was done. {sentence}.");
+    }
+    Ok(key.to_owned())
 }
 
 /// The conversation behind a chat to `stop` or `interrupt`. Either is the
@@ -63,12 +84,7 @@ pub(super) fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
 /// router holds settles once the turn or the process ends.
 pub(super) fn stop_args(shared: &Shared, args: &Value, action: &str) -> Result<String> {
     let topic = args["topic"].as_str().context("Missing chat")?;
-    let binding = chat_binding(shared, topic)
-        .with_context(|| format!("That chat has no agent to {action}"))?;
-    Ok(binding["conversation_key"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned())
+    chat_conversation(shared, topic)?.with_context(|| format!("That chat has no agent to {action}"))
 }
 
 /// Sets a chat's picture: `{topic, emoji}`, `{topic, image, mime}` with the
@@ -102,16 +118,7 @@ pub(super) fn set_avatar(shared: &Shared, args: &Value) -> Result<()> {
 /// A rename names the conversation behind an app chat, or one `history` lists.
 pub(super) fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
     let name = args["name"].as_str().context("Missing name")?;
-    let conversation = match args["topic"].as_str() {
-        Some(topic) => chat_binding(shared, topic)
-            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
-            .context("That chat has no conversation to name")?,
-        None => args["conversation_key"]
-            .as_str()
-            .filter(|key| !key.is_empty())
-            .context("Missing chat")?
-            .to_owned(),
-    };
+    let conversation = chat_or_key(shared, args, "name")?;
     Ok(json!({"conversation_key": conversation, "name": name}))
 }
 
@@ -119,9 +126,8 @@ pub(super) fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
 pub(super) fn mute_args(shared: &Shared, args: &Value) -> Result<MuteAgents> {
     let topic = args["topic"].as_str().context("Missing chat")?;
     let muted = args["muted"].as_bool().context("Missing muted")?;
-    let conversation = chat_binding(shared, topic)
-        .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
-        .context("That chat has no agent to mute")?;
+    let conversation =
+        chat_conversation(shared, topic)?.context("That chat has no agent to mute")?;
     Ok(MuteAgents {
         agents: vec![conversation],
         muted,
@@ -148,19 +154,19 @@ pub(super) fn tool_detail(
     topic: Option<&str>,
     key: &str,
 ) -> Result<Option<wire::ToolDetail>> {
-    let Some(binding) = topic.and_then(|topic| chat_binding(shared, topic)) else {
+    let Some(topic) = topic else {
         return Ok(None);
     };
-    let conversation = binding["conversation_key"]
-        .as_str()
-        .context("That chat has no conversation")?;
+    let Some(conversation) = chat_conversation(shared, topic)? else {
+        return Ok(None);
+    };
     // A connection of its own for this read: the worker answers a connection's
     // calls in turn, so it must never hold up the shared one (`MAX_TOOL_READS`
     // bounds how many there are).
     let own = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
     let reply = own.request_timeout(
         &vendetta_protocol::rpc::conversation::ReadAgentTool {
-            conversation_key: conversation.to_owned(),
+            conversation_key: conversation,
             key: key.to_owned(),
         },
         Duration::from_secs(8),
@@ -175,9 +181,8 @@ pub(super) fn pin_args(
 ) -> Result<vendetta_protocol::rpc::teams::SetPin> {
     let topic = args["topic"].as_str().context("Missing chat")?;
     let pinned = args["pinned"].as_bool().context("Missing pinned")?;
-    let conversation = chat_binding(shared, topic)
-        .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
-        .context("That chat has no agent to pin")?;
+    let conversation =
+        chat_conversation(shared, topic)?.context("That chat has no agent to pin")?;
     Ok(vendetta_protocol::rpc::teams::SetPin {
         agent: Some(conversation),
         pinned,
@@ -220,8 +225,8 @@ pub(super) fn reorder_args(
     anyhow::ensure!(!topics.is_empty(), "Name at least one chat to reorder");
     let mut agents = Vec::with_capacity(topics.len());
     for topic in topics {
-        if let Some(conversation) = chat_binding(shared, topic)
-            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+        // One whose computer isn't known keeps its place, as one unbound does.
+        if let Ok(Some(conversation)) = chat_conversation(shared, topic)
             && !agents.contains(&conversation)
         {
             agents.push(conversation);
@@ -276,7 +281,7 @@ pub(super) fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
 pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // Another person's agent: only they delete it.
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can delete its agents. Nothing was deleted."
     );
     let reply = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?.call_timeout(
@@ -472,14 +477,15 @@ pub(super) fn attachments(
 /// The conversation behind a chat, or the one `history` lists by its key.
 pub(super) fn chat_or_key(shared: &Shared, args: &Value, what: &str) -> Result<String> {
     match args["topic"].as_str() {
-        Some(topic) => chat_binding(shared, topic)
-            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+        Some(topic) => chat_conversation(shared, topic)?
             .with_context(|| format!("That chat has no conversation to {what}")),
-        None => Ok(args["conversation_key"]
-            .as_str()
-            .filter(|key| !key.is_empty())
-            .context("Missing chat")?
-            .to_owned()),
+        None => target(
+            shared,
+            args["conversation_key"]
+                .as_str()
+                .filter(|key| !key.is_empty())
+                .context("Missing chat")?,
+        ),
     }
 }
 
@@ -515,16 +521,11 @@ pub(super) fn chat_conversations(
         .as_array()
         .with_context(|| format!("Missing {what}"))?;
     ensure!(topics.len() <= 64, "At most 64 chats at once");
-    let bindings = bindings(shared);
     topics
         .iter()
         .map(|topic| {
             let topic = topic.as_str().context("Invalid chat")?;
-            bindings
-                .get(topic)
-                .and_then(|binding| binding["conversation_key"].as_str())
-                .map(str::to_owned)
-                .context("A chosen chat has no agent conversation")
+            chat_conversation(shared, topic)?.context("A chosen chat has no agent conversation")
         })
         .collect()
 }
@@ -625,9 +626,8 @@ pub(super) fn set_team_updates_args(shared: &Shared, args: &Value) -> Result<Val
     let Some(topic) = args["topic"].as_str() else {
         return Ok(json!({"on": on}));
     };
-    let conversation = chat_binding(shared, topic)
-        .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
-        .context("That chat has no manager to set")?;
+    let conversation =
+        chat_conversation(shared, topic)?.context("That chat has no manager to set")?;
     Ok(json!({"agent": conversation, "on": on}))
 }
 
@@ -646,11 +646,8 @@ pub(super) fn set_choice_args(shared: &Shared, args: &Value) -> Result<Value> {
 /// The conversation behind a chat, for `agent_info` and `agent_commands`.
 pub(super) fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?;
-    let conversation = bindings(shared)
-        .get(topic)
-        .and_then(|binding| binding["conversation_key"].as_str())
-        .map(str::to_owned)
-        .context("That chat has no conversation")?;
+    let conversation =
+        chat_conversation(shared, topic)?.context("That chat has no conversation")?;
     Ok(json!({ "conversation_key": conversation }))
 }
 
@@ -668,7 +665,7 @@ pub(super) const MAX_SEND_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, String)> {
     // Another person's agent: only they stop it, and nothing is sent.
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can stop its agents. Nothing was stopped."
     );
     let client = client(shared)?;
@@ -718,7 +715,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, 
 pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, String)> {
     const UNDONE: &str = "Nothing was force stopped.";
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can stop its agents. {UNDONE}"
     );
     let client = client(shared)?;
@@ -756,7 +753,7 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
 pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) -> Result<Value> {
     const UNDONE: &str = "Nothing was restarted.";
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can restart its agents. {UNDONE}"
     );
     let client = client(shared)?;
@@ -800,6 +797,12 @@ pub(super) fn look(
     client
         .call_timeout(method, json!({}), CALL_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("{error}. {undone}"))
+}
+
+/// Whether `conversation` is one another person shares.
+fn shared_by_another(conversation: &str) -> bool {
+    let own = vendetta_protocol::on_its_worker(conversation);
+    vendetta_protocol::peer_identity(own).is_some()
 }
 
 /// Refuses what changes the agent of a chat whose worker is out of reach: the

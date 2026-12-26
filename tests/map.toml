@@ -111,7 +111,7 @@ note = "macOS's paths forced on Linux: tests/slot without nproc/flock/systemd, t
 [[test]]
 run = "python3 tests/warm_worktrees.py"
 paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/crate_cache.py", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py", "tests/portable_tools.py"]
-note = "A new worktree's target/debug seeded from a warm one; our crates compile at one fixed path. Builds nothing."
+note = "A new worktree's target/debug seeded from a warm one; our crates compile at one fixed path. A small project, really built: no stale unit ends in a seeded checkout."
 
 [[test]]
 run = "python3 tests/compile_cache.py"

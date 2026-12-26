@@ -403,7 +403,7 @@ pub(crate) mod tests {
     }
 
     fn persons(key: &str) -> bool {
-        vendetta_protocol::peer_identity(key).is_some()
+        vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(key)).is_some()
     }
 
     /// A launch runs on while its place answers, and is given up where it hangs, or where

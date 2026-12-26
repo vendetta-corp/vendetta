@@ -143,6 +143,8 @@ pub struct Coordinator {
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
     pub app_relay: std::sync::Mutex<Option<super::plugins::AppRelay>>,
+    /// The one worker all of a plugin's connections go to, by plugin.
+    pub relays: super::plugins::Relays,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
@@ -255,6 +257,7 @@ pub fn serve() -> Result<()> {
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
+        relays: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
@@ -379,6 +382,8 @@ pub fn serve() -> Result<()> {
                 } else {
                     Duration::ZERO
                 });
+                // Held while they start: a coordinator that stops meanwhile waits, then ends them.
+                let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
                 if stopping().is_some() {
                     return;
                 }
@@ -388,13 +393,7 @@ pub fn serve() -> Result<()> {
                     &coordinator.supervision,
                     super::plugins::Group::Linked,
                 ) {
-                    Ok(supervisor) => {
-                        coordinator
-                            .plugins_supervisor
-                            .lock()
-                            .unwrap()
-                            .push(supervisor);
-                    }
+                    Ok(supervisor) => supervisors.push(supervisor),
                     Err(error) => {
                         eprintln!("Coordinator: its plugins did not start: {error:#}");
                         std::process::exit(1);

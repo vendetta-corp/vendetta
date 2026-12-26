@@ -365,10 +365,10 @@ impl State {
             eprintln!("{platform} messaging: conversation {hash}'s delivered final {what}");
             topic.final_reference = moved;
         }
-        for key in self.drop_retired_twins() {
+        for key in self.drop_retired() {
             let hash = vendetta_protocol::reference::key_hash(&key);
             eprintln!(
-                "{platform} messaging: dropped conversation {hash}'s retired second topic, which shared its key"
+                "{platform} messaging: dropped conversation {hash}'s retired topic, which shared its key"
             );
         }
         self.drop_orphan_idle_records();
@@ -416,11 +416,10 @@ impl State {
         Err(error)
     }
 
-    /// A retired second topic of a conversation (deleted, superseded, settled)
-    /// whose key another topic now holds goes, as the conversation's topic
-    /// takes back the form of its key the retired one kept: no two topics
-    /// share a key. Returns the keys of the topics dropped.
-    pub(crate) fn drop_retired_twins(&mut self) -> Vec<String> {
+    /// A retired topic of a conversation (deleted, superseded, settled) whose
+    /// key another topic now holds goes, as the conversation has a chat again:
+    /// no two topics share a key. Returns the keys of the topics dropped.
+    pub(crate) fn drop_retired(&mut self) -> Vec<String> {
         let retired = |topic: &Topic| topic.deleted && topic.superseded && topic.pending.is_none();
         // Each key's holder: a topic not retired before a retired one, else the first.
         let mut holders: HashMap<&str, usize> = HashMap::new();
