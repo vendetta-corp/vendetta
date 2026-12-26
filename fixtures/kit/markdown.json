@@ -20,7 +20,7 @@
   {"text": "- a\n  - nested\n    - deeper\n* star\n+ plus",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "nested"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "deeper"}]}]}]}]}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "star"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "plus"}]}]}]}]},
   {"text": "1) paren\n12345. five digits\n1234. four",
-   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "paren"}]}]}]}, {"type": "list", "items": [{"marker": "12345.", "blocks": [{"type": "paragraph", "runs": [{"text": "five digits"}]}]}, {"marker": "12346.", "blocks": [{"type": "paragraph", "runs": [{"text": "four"}]}]}]}]},
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "paren"}]}]}]}, {"type": "list", "items": [{"marker": "12345.", "blocks": [{"type": "paragraph", "runs": [{"text": "five digits"}]}]}, {"marker": "1234.", "blocks": [{"type": "paragraph", "runs": [{"text": "four"}]}]}]}]},
   {"text": "- [ ] todo\n- [X] Done\n- [x]no space",
    "blocks": [{"type": "list", "items": [{"marker": "", "checked": false, "blocks": [{"type": "paragraph", "runs": [{"text": "todo"}]}]}, {"marker": "", "checked": true, "blocks": [{"type": "paragraph", "runs": [{"text": "Done"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "[x]no space"}]}]}]}]},
   {"text": "> q1\npara after quote",
@@ -184,5 +184,7 @@
   {"text": "- [link]: x\n\n> [^a]: x",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "[link]: x"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "[^a]: x"}]}]}]},
   {"text": "See [the log][1].\n\n[1]: https://a.io/log\n[2]: https://a.io/b",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the log", "link": "https://a.io/log"}, {"text": "."}]}, {"type": "paragraph", "runs": [{"text": "[2]: "}, {"text": "https://a.io/b", "link": "https://a.io/b"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the log", "link": "https://a.io/log"}, {"text": "."}]}, {"type": "paragraph", "runs": [{"text": "[2]: "}, {"text": "https://a.io/b", "link": "https://a.io/b"}]}]},
+  {"text": "1. yes\n3. no\n4. later",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "yes"}]}]}, {"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "no"}]}]}, {"marker": "4.", "blocks": [{"type": "paragraph", "runs": [{"text": "later"}]}]}]}]}
 ]

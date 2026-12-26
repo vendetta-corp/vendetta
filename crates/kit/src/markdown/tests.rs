@@ -378,6 +378,30 @@ fn a_line_that_defines_no_link_is_text() {
     assert_eq!(said(apart), "[r]: https://a.ioBash[r]");
 }
 
+fn markers(text: &str) -> Vec<String> {
+    let blocks = blocks(text);
+    let items = blocks.iter().filter_map(|block| match block {
+        Block::List { items } => Some(items),
+        _ => None,
+    });
+    items.flatten().map(|item| item.marker.clone()).collect()
+}
+
+#[test]
+fn list_numbers_are_as_written() {
+    for (text, shown) in [
+        ("1. yes\n3. no\n4. later", vec!["1.", "3.", "4."]),
+        ("1. a\n1. b\n1. c", vec!["1.", "2.", "3."]),
+        ("1. a\n1. b\n2. c", vec!["1.", "2.", "3."]),
+        ("3. a\n2. b\n1. c", vec!["3.", "2.", "1."]),
+        ("0. a\n1. b", vec!["0.", "1."]),
+        ("1. a\n\n4. b", vec!["1.", "4."]),
+        ("08. a\n09. b", vec!["08.", "09."]),
+    ] {
+        assert_eq!(markers(text), shown, "{text:?}");
+    }
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {

@@ -83,7 +83,8 @@ pub(super) fn line(line: &str) -> Vec<TextRun> {
 enum Level {
     Quote(Option<Callout>, Vec<Block>),
     List {
-        next: Option<u64>,
+        /// The number the last item was written with, and the one it shows.
+        number: Option<(u64, u64)>,
         apart: bool,
         items: Vec<BlockItem>,
     },
@@ -221,13 +222,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn item(&mut self) -> Level {
-        let marker = match self.levels.last_mut() {
-            Some(Level::List {
-                next: Some(next), ..
-            }) if self.deeper == 0 => {
-                *next += 1;
-                format!("{}.", *next - 1)
+    /// The item written at `at`, under its own number; one written with the number before it, as
+    /// `1.` on every line, counts on.
+    fn item(&mut self, at: usize) -> Level {
+        let source = self.text[at..].trim_start();
+        let digits = source.bytes().take_while(u8::is_ascii_digit).count();
+        let written = source[..digits].parse::<u64>().ok();
+        let marker = match (self.levels.last_mut(), written) {
+            (Some(Level::List { number, .. }), Some(written)) if self.deeper == 0 => {
+                let shown = match *number {
+                    Some((before, shown)) if written >= before && written <= shown => shown + 1,
+                    _ => written,
+                };
+                *number = Some((written, shown));
+                if shown == written {
+                    format!("{}.", &source[..digits])
+                } else {
+                    format!("{shown}.")
+                }
             }
             _ => "•".to_owned(),
         };
@@ -283,13 +295,13 @@ impl<'a> Reader<'a> {
             }
             Tag::Heading { .. } | Tag::HtmlBlock => self.paragraph(),
             Tag::BlockQuote(kind) => self.enter(Level::Quote(kind.map(callout), Vec::new())),
-            Tag::List(next) => self.enter(Level::List {
-                next,
+            Tag::List(_) => self.enter(Level::List {
+                number: None,
                 apart: false,
                 items: Vec::new(),
             }),
             Tag::Item => {
-                let item = self.item();
+                let item = self.item(range.start);
                 self.enter(item);
             }
             Tag::CodeBlock(kind) => {
