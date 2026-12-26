@@ -36,8 +36,8 @@ pub(super) fn divider(header: &str, line: &str, last: bool) -> Option<String> {
     (led || last && (line.contains('|') || line.len() > 2)).then(|| "|-".repeat(columns) + "|")
 }
 
-/// Whether the text's last line is the start of a list or a rule under a paragraph, `-`, and not
-/// yet the line that makes the paragraph a heading.
+/// Whether a line under a paragraph is too short to make it a heading: the start of a list or a
+/// rule still being typed, or the `--` before a signature.
 pub(super) fn underline(line: &str) -> bool {
     matches!(line.trim(), "-" | "--" | "=" | "==")
 }

@@ -336,6 +336,8 @@ impl Lines {
         let item = marker(body);
         // The next item of a list, or a paragraph's next line that may yet become one.
         let next_item = item.is_some() && self.list.is_some() && columns < 2;
+        let typing = self.after_text && !next_item && half_typed::underline(unquoted(&line).1);
+        let item = item.filter(|_| !typing);
         if columns < 2 {
             if let Some(at) = item {
                 let gap = body[at..].len() - body[at..].trim_start_matches(' ').len();
@@ -381,7 +383,6 @@ impl Lines {
         let html = line[at..].strip_prefix('<').is_some_and(|rest| {
             rest.starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c))
         });
-        let typing = next.is_none() && self.after_text && !next_item && half_typed::underline(rest);
         let bracket = if fence.is_none() && line[at..].starts_with('[') {
             Bracket::of(&line[at..])
         } else {

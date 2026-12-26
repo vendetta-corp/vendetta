@@ -478,6 +478,27 @@ fn only_an_address_loses_its_brackets() {
     );
 }
 
+#[test]
+fn an_underline_has_three_marks() {
+    for text in [
+        "Thanks,\n--\nGeorgi",
+        "a\n-\nb",
+        "a\n==\nb",
+        "a\n=",
+        "> a\n> --\n> b",
+    ] {
+        assert!(
+            !format!("{:?}", blocks(text)).contains("Heading"),
+            "{text:?}"
+        );
+        assert_eq!(said(text), text.replace("> ", ""));
+    }
+    assert!(matches!(
+        blocks("a\n---").as_slice(),
+        [Block::Heading { .. }]
+    ));
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
