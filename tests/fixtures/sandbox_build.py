@@ -3,10 +3,10 @@
 `vendetta sandbox image build --local` copies the running vendetta and the vendetta-terminal-tmux,
 vendetta-diff, vendetta-apps, vendetta-harness-claude, vendetta-harness-omp, vendetta-harness-codex, and
 vendetta-harness-agy beside it into the image, so they must run on its
-Fedora. A host with a newer glibc builds binaries the image cannot run, so this builds those from this tree
+Fedora. A host with a newer glibc builds binaries the image cannot run, so there this builds those from this tree
 with the itest profile in the image's own Rust base (the Dockerfile's `build` stage, as CI
-does), into `target/sandbox/itest`, and puts them in `target/sandbox/bin` beside links to
-every other `target/itest` binary: tests run that folder's vendetta, on the host and in the
+does), into `target/sandbox/itest`; on any other, as GitHub's Ubuntu, it takes the itest build's. It puts
+them in `target/sandbox/bin` beside links to every other `target/itest` binary: tests run that folder's vendetta, on the host and in the
 image alike. Run it after the itest build; Podman, else Docker."""
 
 import os
@@ -34,10 +34,39 @@ def base():
     return re.search(r'^FROM (\S+) AS build$', dockerfile, re.M).group(1)
 
 
+def runs_in_image(runtime):
+    """Whether what this host builds runs in the image: its glibc is no newer than the image's."""
+    dockerfile = (build.ROOT / 'integrations/sandbox/Dockerfile').read_text()
+    image = re.search(r'^FROM (\S+) AS sandbox$', dockerfile, re.M).group(1)
+    said = subprocess.run([runtime, 'run', '--rm', '--entrypoint', 'getconf', image, 'GNU_LIBC_VERSION'],
+                          stdout=subprocess.PIPE, text=True)
+    there, here = (tuple(map(int, re.findall(r'\d+', text))) for text in (said.stdout, os.confstr('CS_GNU_LIBC_VERSION') or ''))
+    print(f'sandbox_build: glibc {here} here, {there} in the image')
+    return bool(here) and here <= there
+
+
 def main():
     runtime = shutil.which('podman') or shutil.which('docker')
     if not runtime:
         sys.exit('sandbox_build: needs Podman or Docker')
+    built = Path(build.BIN)
+    if not runs_in_image(runtime):
+        build_in_base(runtime)
+        built = TARGET / 'itest'
+
+    bin_dir = SANDBOX_BIN
+    if bin_dir.exists():
+        shutil.rmtree(bin_dir)
+    bin_dir.mkdir(parents=True)
+    for path in Path(build.BIN).iterdir():
+        if path.is_file() and os.access(path, os.X_OK) and path.name not in IMAGE_BINARIES:
+            (bin_dir / path.name).symlink_to(path)
+    for name in IMAGE_BINARIES:
+        shutil.copy2(built / name, bin_dir / name)
+    print(f'sandbox binaries in {bin_dir}')
+
+
+def build_in_base(runtime):
     cargo_home = TARGET / 'cargo-home'
     cargo_home.mkdir(parents=True, exist_ok=True)
     # Rootless Podman's root is this user; Docker's runs as this user.
@@ -52,17 +81,6 @@ def main():
         '-w', '/src', base(),
         'cargo', 'build', '--profile', 'itest', '--locked', *packages,
     ], check=True)
-
-    bin_dir = SANDBOX_BIN
-    if bin_dir.exists():
-        shutil.rmtree(bin_dir)
-    bin_dir.mkdir(parents=True)
-    for path in Path(build.BIN).iterdir():
-        if path.is_file() and os.access(path, os.X_OK) and path.name not in IMAGE_BINARIES:
-            (bin_dir / path.name).symlink_to(path)
-    for name in IMAGE_BINARIES:
-        shutil.copy2(TARGET / 'itest' / name, bin_dir / name)
-    print(f'sandbox binaries in {bin_dir}')
 
 
 if __name__ == '__main__':

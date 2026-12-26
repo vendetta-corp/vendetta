@@ -15,7 +15,7 @@ All team calls go through `project_reconcile::place_in_team`, the worker's own `
 
 ## Identity
 
-- A binding takes the pane root's process key at once and the conversation key when discovery names it. Later starts resume exactly that `session_id` through the launch journal's `ResumeGuard`, with the file's current model and effort. Nothing is adopted by name, cwd, or title.
+- A binding takes the pane root's process key at once and the conversation key when discovery names it. Later starts resume exactly that `session_id` through the launch journal's `ResumeGuard`, with the file's current model and effort.
 - Check what can fail before the host is asked to launch. Any error after that, a fresh agent that never shows, or a `starting` left by a stopped worker leaves the outcome unknown: never repeat it; the agent turns failed (`start_uncertain`) until the owner starts it. An agent that exits before its provider names its conversation turns `start_uncertain` too, never a fresh one beside it.
 - A resumed agent that never shows goes back on the backoff; the resume journal refuses while anything runs that conversation or the last pane root lives.
 - The start fence is set under the store's lock only while the binding is as the pass saw it, so a pause, deletion, or failure since wins. A start writes back only while its fence is its own, and stops waiting once paused or its fence is gone.

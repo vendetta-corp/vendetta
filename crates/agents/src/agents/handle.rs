@@ -46,6 +46,22 @@ pub struct Open {
     pub prompts: Option<Arc<Mutex<crate::agents::prompts::Prompts>>>,
 }
 
+/// Who restarts an agent, and what for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartBy {
+    /// The owner; with `force` mid-turn or with a question open.
+    Owner { force: bool },
+    /// The worker, onto what the harness loads now.
+    Worker,
+    /// The worker, to repair one it launched: one started by hand is refused
+    /// with [`BY_HAND`]. `failed_since`: its last turn ended on a refused
+    /// login, and the newest prompt it read since then is sent again.
+    Repair { failed_since: Option<i64> },
+}
+
+/// How the refusal to repair an agent someone started by hand starts.
+pub const BY_HAND: &str = "by_hand:";
+
 /// What agents call on a control handle.
 pub trait Handle {
     fn call(&mut self, name: &str, arguments: Value) -> Result<Value>;
@@ -60,7 +76,7 @@ pub trait Handle {
         String,
     )>;
     fn integration_replaced(&mut self, id: &str) -> bool;
-    fn restart(&mut self, id: &str, force: bool, failed_since: Option<i64>) -> Result<Restarted>;
+    fn restart(&mut self, id: &str, by: RestartBy) -> Result<Restarted>;
     fn send_as(
         &mut self,
         id: &str,

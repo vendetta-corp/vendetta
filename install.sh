@@ -176,6 +176,8 @@ install_launch_agent() (
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>5</integer>
+    <!-- Its plugins have 20 s to end. -->
+    <key>ExitTimeOut</key><integer>35</integer>
     <!-- Agents and tmux servers the worker started outlive it. -->
     <key>AbandonProcessGroup</key><true/>
 </dict>
@@ -183,9 +185,10 @@ install_launch_agent() (
 PLIST
     "$binary" "$name" stop >/dev/null 2>&1 || true
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    # bootout returns before the job is gone; a bootstrap then fails with 5 (Input/output error).
+    # bootout returns before the job is gone, which may take its ExitTimeOut; a bootstrap then
+    # fails with 5 (Input/output error).
     local tries
-    for tries in $(seq 50); do
+    for tries in $(seq 400); do
         launchctl print "$domain/$label" >/dev/null 2>&1 || break
         sleep 0.1
     done
@@ -445,7 +448,7 @@ present_plugins() {
             fi
         done < <(group_lines "$list" "$name")
     done < <(plugin_groups "$list")
-    (IFS=,; printf '%s\n' "${chosen[*]}")
+    (IFS=,; printf '%s\n' "${chosen[*]-}")
 }
 
 # Every group but the core, comma-separated.
@@ -461,9 +464,10 @@ all_plugins() {
 # one of them needs added, each said on stderr. An unknown name fails.
 resolve_plugins() (
     set -euo pipefail
+    # ${list[@]+...}: macOS's bash 3.2 calls an empty list unset.
     local list="$1" chosen=() word group name default label kind needed added=1
     IFS=, read -r -a words <<<"${2// /}"
-    for word in "${words[@]}"; do
+    for word in ${words[@]+"${words[@]}"}; do
         [[ -z "$word" || "$word" == core || "$word" == none ]] && continue
         group="$(group_of "$list" "$word")"
         if [[ -z "$group" ]]; then
@@ -474,7 +478,7 @@ resolve_plugins() (
     done
     while [[ -n "$added" ]]; do
         added=""
-        for group in "${chosen[@]}"; do
+        for group in ${chosen[@]+"${chosen[@]}"}; do
             while read -r kind needed _; do
                 [[ "$kind" == needs ]] || continue
                 if [[ " ${chosen[*]} " != *" $needed "* ]]; then
