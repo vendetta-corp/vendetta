@@ -105,6 +105,33 @@ fn a_stop_from_elsewhere_drops_what_waited_and_says_so() {
     }
 }
 
+/// A `/stop` that waited and was then refused ended nothing: what was sent after
+/// it waits for the agent, and a stop from elsewhere drops it.
+#[test]
+fn a_stop_from_elsewhere_drops_what_waited_behind_a_refused_stop() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    harness.lock().holds_behind_questions = true;
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("unknown");
+    for (sequence, text) in [(1, "/stop"), (2, "later")] {
+        say(&harness, &router, sequence, text);
+        router.tick().unwrap();
+    }
+    harness.lock().agents[0]["state"] = json!("approval");
+    router.tick().unwrap();
+    assert_eq!(said(&harness, "so it was not ended"), 1);
+    assert_eq!(router.held_prompts["conversation-a"].len(), 1);
+    ending(&harness, "stopped");
+    exited(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(said(&harness, DROPPED), 1, "{:?}", sent_text(&harness));
+    assert_eq!(cancelled(&harness), ["2"]);
+    assert!(sent_prompts(&harness).is_empty());
+    assert!(resume_calls(&harness).is_empty());
+}
+
 /// A message sent after the stop is no part of it: it restores the conversation,
 /// at once or once the process has exited, whatever waited before it.
 #[test]
