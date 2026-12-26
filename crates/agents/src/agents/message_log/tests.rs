@@ -717,7 +717,7 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         desk.write(&[desk.record("ask", "assistant", "tool_use", ask)]);
         let mut keeper = desk.keeper();
         desk.read(&mut keeper);
-        let told = || used::told(&desk.claude, &key(), asked_ms).unwrap();
+        let told = || used::told(&desk.claude, &key(), None, asked_ms).unwrap();
         assert_eq!(told(), Some(false), "before {what}");
         record["timestamp"] = json!(LATER);
         desk.write(&[record]);
@@ -725,4 +725,21 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         desk.read(&mut keeper);
         assert_eq!(told(), Some(counts), "{what}, in the log");
     }
+}
+
+/// The log opens a while after the worker started, and a transcript can be in any folder.
+#[test]
+fn whether_a_chat_was_used_is_told_by_the_named_transcript_or_not_at_all() {
+    let desk = Desk::new("log-used-named");
+    let _entered = desk.instance.enter();
+    // Nobody ran it from the default folder.
+    let config = desk.folder.path().join("config");
+    desk.instance.set_var("CLAUDE_CONFIG_DIR", &config);
+    let told = |named, at| used::told(&desk.claude, &key(), named, at);
+    let file = desk.transcript();
+    told(Some(&file), 0).expect_err("the named one is gone");
+    told(None, 0).expect_err("nothing is known of it");
+    desk.write(&desk.turn("one"));
+    assert_eq!(told(Some(&file), 0).unwrap(), Some(true));
+    assert_eq!(told(Some(&file), i64::MAX).unwrap(), Some(false));
 }
