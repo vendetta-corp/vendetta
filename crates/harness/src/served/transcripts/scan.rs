@@ -474,6 +474,13 @@ pub(super) fn scan(
                 final_reference,
                 schedule_run: result.schedule_run.clone(),
                 error: value.as_ref().is_some_and(|value| provider.is_error(value)),
+                record: value.as_ref().and_then(stamp).and_then(|stamp| {
+                    let at = chrono::DateTime::parse_from_rfc3339(stamp).ok()?;
+                    Some(vendetta_protocol::relayed::Record {
+                        ts_ms: at.timestamp_millis(),
+                        key: line_hash,
+                    })
+                }),
             });
             if end < message_len {
                 result.text_offset = end;
@@ -621,6 +628,7 @@ fn unreadable_record(offset: u64, what: &str, schedule_run: Option<String>) -> M
         final_reference: None,
         schedule_run,
         error: false,
+        record: None,
     }
 }
 

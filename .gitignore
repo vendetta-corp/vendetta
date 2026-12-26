@@ -1,5 +1,6 @@
 /target/
 /node_modules/
+*.tsbuildinfo
 __pycache__/
 *.py[cod]
 *.p12

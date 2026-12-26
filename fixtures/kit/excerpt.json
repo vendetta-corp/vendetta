@@ -7,7 +7,8 @@
     {"name": "whole blocks from the start", "lengths": [200, 100, 200, 300], "limit": 350, "shown": {"start": 0, "end": 2, "collapsible": true}},
     {"name": "at least one block", "lengths": [900, 100], "limit": 300, "shown": {"start": 0, "end": 1, "collapsible": true}},
     {"name": "tail keeps the end", "lengths": [300, 200, 100, 100], "limit": 250, "tail": true, "shown": {"start": 2, "end": 4, "collapsible": true}},
-    {"name": "just past the slack", "lengths": [301], "limit": 100, "shown": {"start": 0, "end": 1, "collapsible": true}},
+    {"name": "just past the slack", "lengths": [150, 151], "limit": 100, "shown": {"start": 0, "end": 1, "collapsible": true}},
+    {"name": "one block hides nothing", "lengths": [301], "limit": 100, "shown": {"start": 0, "end": 1, "collapsible": false}},
     {"name": "exactly the slack", "lengths": [150, 150], "limit": 100, "shown": {"start": 0, "end": 2, "collapsible": false}}
   ],
   "short": [

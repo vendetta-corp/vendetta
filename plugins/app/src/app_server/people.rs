@@ -2,7 +2,7 @@
 //! `people`; each project another person shares with them, as a group here,
 //! from its `shares`; and the owner's project pins (`projects` `pin`).
 
-use super::{CALL_TIMEOUT, Shared, client, resubscribe, spawn_request};
+use super::{CALL_TIMEOUT, Lane, Shared, client, resubscribe, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ pub(super) fn request(
     spawn_request(
         shared,
         connection,
-        Some(device.to_owned()),
+        Some(Lane::of(device)),
         "projects",
         request,
         action,

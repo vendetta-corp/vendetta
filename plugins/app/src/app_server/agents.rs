@@ -282,7 +282,7 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
     let reply = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?.call_timeout(
         "delete_agent",
         json!({"agent": conversation}),
-        RUN_TIMEOUT,
+        run_time(),
     )?;
     if reply["rejected"] == true {
         let reason = reply["reason"].as_str().unwrap_or("It was refused");
@@ -685,7 +685,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, 
         .call_timeout(
             "close_agent",
             json!({"id": id, "guard_state": true}),
-            RUN_TIMEOUT,
+            run_time(),
         )
         .map_err(|error| unsent(&error, "Nothing was stopped.").unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
@@ -729,7 +729,7 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
         ))
     };
     let receipt = client
-        .call_timeout("kill_agent", json!({"id": id}), RUN_TIMEOUT)
+        .call_timeout("kill_agent", json!({"id": id}), run_time())
         .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());
@@ -770,7 +770,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
         .call_timeout(
             "restart_agent",
             json!({"id": id, "force": force}),
-            RUN_TIMEOUT,
+            run_time(),
         )
         .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {

@@ -109,10 +109,7 @@ impl Chat {
                 effects
             }
             "older_result" => self.apply_older(frame),
-            "message_copy" => {
-                self.apply_copy(frame);
-                vec![]
-            }
+            "message_copy" => self.apply_copy(frame),
             "welcome" => {
                 self.state.awaiting.clear();
                 self.forget_requests();

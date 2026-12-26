@@ -2,6 +2,7 @@
 //! behind a call given up on every later one would wait: another connection takes its place. The
 //! agent and history handles the router holds stay good, though each is its connection's own.
 
+use crate::backend::Whom;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -130,15 +131,16 @@ impl Line {
         opened.map_err(|error| anyhow::anyhow!("The worker takes no new connection: {error:#}"))
     }
 
-    /// The process or conversation a call with `args` is about, by its key.
-    pub(crate) fn about(&self, args: &Value) -> Option<String> {
+    /// Whom a call with `args` is about.
+    pub(crate) fn about(&self, args: &Value) -> Option<Whom> {
         let now = self.now.lock().unwrap();
         let named = args["id"]
             .as_str()
             .and_then(|id| now.given.get(id).or_else(|| now.before.get(id)));
+        let agent = || args["agent"].as_str().map(|key| Whom::from((key, key)));
         named
-            .map(|named| named.process.clone())
-            .or_else(|| args["agent"].as_str().map(str::to_owned))
+            .map(|named| Whom::from((named.conversation.as_str(), named.process.as_str())))
+            .or_else(agent)
     }
 
     /// Calls `name` on `client`, a handle in `args` being the router's own.
@@ -350,79 +352,134 @@ pub(crate) mod tests {
         let _ = free.send(());
     }
 
-    /// A launch that runs on while its place answers, and one whose place hangs.
+    /// A worker whose launches never end by themselves, but for one whose place, asked by
+    /// `question`, answered it six times.
+    fn launching(socket: &Path, entry: Value, question: Option<&'static str>) -> Arc<Mutex<Seen>> {
+        let (free, held) = mpsc::channel();
+        let held = std::sync::Mutex::new(held);
+        let seen = Arc::new(Mutex::new(Seen::new()));
+        let told = seen.clone();
+        serve(
+            socket,
+            Arc::new(move |number, method, args| {
+                let mut seen = told.lock().unwrap();
+                seen.push((number, method.to_owned(), args.clone()));
+                let asked = |name: &str| seen.iter().filter(|call| call.1 == name).count();
+                let questions = asked(method);
+                drop(seen);
+                match method {
+                    "list_history" => {
+                        let mut entry = entry.clone();
+                        entry["id"] = json!(format!("entry-{number}"));
+                        Ok(json!({"entries": [entry]}))
+                    }
+                    "resume_agent" if args["id"] != format!("entry-{number}") => {
+                        Err("Unknown handle".into())
+                    }
+                    "resume_agent" | "start_master" | "create_agent" => {
+                        wait(&held);
+                        Ok(json!({"id": args["id"], "target": "a:b.c"}))
+                    }
+                    "agent_info" | "process_gone" if question == Some(method) => {
+                        if questions == 6 {
+                            free.send(()).unwrap();
+                        }
+                        Ok(json!({}))
+                    }
+                    // This worker's own word, of whichever person's it is.
+                    "process_gone" if entry["process_key"].as_str().is_some_and(persons) => {
+                        Ok(json!({"gone": false}))
+                    }
+                    "agent_info" | "process_gone" => {
+                        wait(&held);
+                        Ok(json!({}))
+                    }
+                    "read_agent" => Ok(json!({})),
+                    _ => Err("Unknown method".into()),
+                }
+            }),
+        );
+        seen
+    }
+
+    fn persons(key: &str) -> bool {
+        vendetta_protocol::peer_identity(key).is_some()
+    }
+
+    /// A launch runs on while its place answers, and is given up where it hangs, or where
+    /// nobody can be asked.
     #[test]
     fn a_launch_is_waited_for_as_long_as_its_place_answers() {
+        // SAFETY: each test runs in a process of its own, set before its threads.
         unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ALIVE_MS", "20") };
-        for hangs in [false, true] {
+        type Launch = fn(&Backend, Whom) -> Result<Value>;
+        let resume: Launch = |backend, whom| {
+            let listed = json!({"conversation_key": whom.conversation});
+            let history = backend.call("list_history", listed)?;
+            backend.call("resume_agent", json!({"id": history["entries"][0]["id"]}))
+        };
+        let master: Launch = |backend, whom| backend.start_master(Some(whom));
+        let saved = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "saved");
+        let workers = vendetta_protocol::worker_key("00112233aabbccdd", &saved).unwrap();
+        let shared = vendetta_protocol::sandbox_key("groceries", &saved).unwrap();
+        let shared = vendetta_protocol::peer_key("ana", &shared).unwrap();
+        let new: Launch =
+            |backend, _| backend.call("create_agent", json!({"project": "groceries"}));
+        // Which launch, whose, and the question its place answers, if it does.
+        type Case<'a> = (&'a str, Launch, &'a str, Option<&'static str>);
+        let cases: [Case<'_>; 8] = [
+            ("resume_agent", resume, &workers, Some("process_gone")),
+            ("resume_agent", resume, &shared, Some("agent_info")),
+            ("start_master", master, &workers, Some("process_gone")),
+            ("resume_agent", resume, &workers, None),
+            ("resume_agent", resume, &shared, None),
+            ("start_master", master, &workers, None),
+            // Nobody to ask.
+            (
+                "start_master",
+                |backend, _| backend.start_master(None),
+                "",
+                None,
+            ),
+            ("create_agent", new, "", None),
+        ];
+        for (method, launch, key, question) in cases {
             let directory = tempfile::tempdir().unwrap();
             let socket = directory.path().join("control.sock");
-            let (free, held) = mpsc::channel();
-            let held = std::sync::Mutex::new(held);
-            let seen = Arc::new(Mutex::new(Seen::new()));
-            let told = seen.clone();
-            let entry = |number: usize| {
-                let saved = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "saved");
-                let key = vendetta_protocol::worker_key("00112233aabbccdd", &saved).unwrap();
-                json!({"id": format!("entry-{number}"), "conversation_key": key, "process_key": key})
-            };
-            serve(
-                &socket,
-                Arc::new(move |number, method, args| {
-                    let mut seen = told.lock().unwrap();
-                    seen.push((number, method.to_owned(), args.clone()));
-                    let questions = seen.iter().filter(|call| call.1 == "process_gone").count();
-                    drop(seen);
-                    match method {
-                        "list_history" => Ok(json!({"entries": [entry(number)]})),
-                        "resume_agent" if args["id"] == format!("entry-{number}") => {
-                            wait(&held);
-                            Ok(json!({"id": args["id"], "target": "a:b.c"}))
-                        }
-                        "process_gone" if hangs => {
-                            wait(&held);
-                            Ok(json!({}))
-                        }
-                        "process_gone" => {
-                            if questions == 6 {
-                                free.send(()).unwrap();
-                            }
-                            Ok(json!({}))
-                        }
-                        "read_agent" => Ok(json!({})),
-                        _ => Err("Unknown handle".into()),
-                    }
-                }),
-            );
+            let entry = json!({"conversation_key": key, "process_key": key});
+            let seen = launching(&socket, entry, question);
             let mut backend = connected(&socket);
             let heartbeat = Arc::new(vendetta_protocol_rt::Heartbeat::new(
                 "router",
                 Duration::from_secs(3600),
             ));
             backend.watch(heartbeat.clone());
-            let key = entry(0)["conversation_key"].clone();
-            let history = backend
-                .call("list_history", json!({"conversation_key": key}))
-                .unwrap();
-            let id = history["entries"][0]["id"].clone();
-            let resumed = backend.call("resume_agent", json!({"id": id}));
-            assert!(heartbeat.quiet() < Duration::from_secs(5));
-            match resumed {
-                Ok(receipt) => assert_eq!(receipt, json!({"id": id, "target": "a:b.c"})),
+            let began = Instant::now();
+            let launched = launch(&backend, Whom::from((key, key)));
+            let what = format!("{method} of {key}, asked by {question:?}");
+            assert!(heartbeat.quiet() < Duration::from_secs(5), "{what}");
+            match launched {
+                Ok(receipt) => {
+                    assert_eq!(receipt["target"], "a:b.c", "{what}");
+                    assert!(question.is_some(), "{what}");
+                }
                 Err(error) => {
-                    assert!(hangs);
-                    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+                    assert!(question.is_none(), "{what}: {error:#}");
+                    assert!(vendetta_protocol_rt::uncertain(&error), "{what}: {error:#}");
+                    assert!(began.elapsed() < Duration::from_secs(10), "{what}");
                 }
             }
             // One given up on holds up none after it.
             backend.call("read_agent", json!({})).unwrap();
             let seen = seen.lock().unwrap();
-            assert_eq!(seen.last().unwrap().0 != 0, hangs);
+            assert_eq!(seen.last().unwrap().0 != 0, question.is_none(), "{what}");
             // It ran where its handle is known: nobody was asked for that first.
-            let launches = seen.iter().filter(|call| call.1 == "resume_agent");
-            assert_eq!(launches.map(|call| call.0).collect::<Vec<_>>(), [0]);
-            let listings = seen.iter().filter(|call| call.1 == "list_history");
-            assert_eq!(listings.count(), 1);
+            let launches = seen.iter().filter(|call| call.1 == method);
+            assert_eq!(
+                launches.map(|call| call.0).collect::<Vec<_>>(),
+                [0],
+                "{what}"
+            );
         }
     }
 }

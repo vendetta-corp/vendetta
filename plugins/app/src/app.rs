@@ -364,10 +364,9 @@ pub(crate) struct State {
     pictures: HashMap<String, String>,
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
-    /// The chats whose history could not be read, or is read again at Retry.
-    history: HashMap<String, wire::TopicHistory>,
-    /// The chats whose Retry the router has not taken yet.
-    history_retries: Vec<String>,
+    histories: histories::Histories,
+    /// The transcript entries each live message stands for, by its ID.
+    copies: HashMap<String, vendetta_app_wire::copies::Copies>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -563,6 +562,7 @@ impl Hub {
             .filter(|topic| topic.muted && !topic.deleted)
             .map(|topic| topic.id.clone())
             .collect();
+        let histories = histories::Histories::restarted(&persisted.topics);
         Ok(Self {
             taken: Mutex::new(None),
             state: Mutex::new(State {
@@ -639,8 +639,8 @@ impl Hub {
                 known_projects: Default::default(),
                 pictures: HashMap::new(),
                 ended: HashMap::new(),
-                history: HashMap::new(),
-                history_retries: Vec::new(),
+                histories,
+                copies: HashMap::new(),
                 deletes: HashMap::new(),
                 sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),
@@ -818,6 +818,8 @@ pub(crate) struct App {
     alerting: bool,
     /// What is delivered now is a worker's note: a quiet message, never unread.
     note: bool,
+    /// The transcript record of the reply delivered next.
+    record: Option<vendetta_protocol::relayed::Record>,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
     /// Each reply video decided in this process, by chat, reply, and file.
@@ -889,6 +891,9 @@ mod command;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
+pub(crate) mod histories;
+mod known;
+pub(crate) use known::Known;
 mod live_diffs;
 pub(crate) use live_diffs::without_edits;
 pub(crate) mod ledger;

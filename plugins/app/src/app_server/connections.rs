@@ -105,13 +105,13 @@ impl Connections {
         let Some((entry, from)) = handle else {
             return self
                 .history()?
-                .call_timeout("resume_agent", args, RUN_TIMEOUT);
+                .call_timeout("resume_agent", args, run_time());
         };
         let client = self.for_resume(&entry, from.as_ref())?;
         if !from.is_some_and(|from| Arc::ptr_eq(&from, &client)) {
             args["id"] = handle_there(&client, &entry)?;
         }
-        client.call_timeout("resume_agent", args, RUN_TIMEOUT)
+        client.call_timeout("resume_agent", args, run_time())
     }
 
     /// The connection `entry` is resumed on, and was before: the one its handle is `from`, unless

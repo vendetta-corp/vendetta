@@ -243,28 +243,9 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// Content keys of the messages held, each as `CONVERSATION/KEY` with its
-    /// chat's `fleet_key`, else its id (empty for the root chat), newest first:
-    /// a snapshot leaves out transcript history the app already has in that
-    /// conversation, never the same text in another chat.
-    public func knownKeys(limit: Int = 8000) -> [String] {
-        // Only each keyed message's time and keys are sorted, not whole messages.
-        var held: [(ts: Int64, same: [String])] = []
-        for list in messages.values {
-            for message in list {
-                guard let same = message.same, !same.isEmpty else { continue }
-                let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
-                held.append((message.ts, same.map { "\(conversation)/\($0)" }))
-            }
-        }
-        held.sort { $0.ts > $1.ts }
-        var keys: [String] = []
-        for entry in held {
-            keys += entry.same
-            if keys.count >= limit { break }
-        }
-        return Array(keys.prefix(limit))
-    }
+    /// What is held, as a hello's `known` says it: the server sends only the transcript
+    /// history missing here.
+    public func knownKeys() -> [String] { engine.engine.knownKeys() }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
     static func each<T: Decodable>(_ json: JSON, _ type: T.Type) -> [T] {

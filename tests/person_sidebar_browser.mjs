@@ -2,11 +2,12 @@
 // tests/person_sidebar.py. One browser profile across calls, so what the page keeps
 // (IndexedDB, localStorage) carries from one step to the next as it does on a device.
 //   node tests/person_sidebar_browser.mjs URL TOKEN PROFILE start SECTION PROMPT
-//     "+" on the section labelled SECTION, and in New chat if it opens the first message PROMPT
+//     "+" on the section labelled SECTION, and in New agent if it opens the first message PROMPT
 //     and Start: prints {topic, dialog}, topic null when no chat opened within 90 s
 //   node tests/person_sidebar_browser.mjs URL TOKEN PROFILE read SHOT
 //     the rendered sidebar, saved to SHOT: prints {master, sections: [{label, rows}]}
 import { chromium } from "../web/node_modules/playwright-core/index.mjs";
+import { ADD, MESSAGE, ONLINE, PREFS, SCREEN, SECTION, SIDEBAR, START, drawn } from "../web/src/test/personSidebar.ts";
 
 const [url, token, profile, action, ...rest] = process.argv.slice(2);
 const LINK_MS = Number(process.env.VENDETTA_TEST_LINK_MS) || 60_000;
@@ -26,32 +27,32 @@ try {
   page.on("websocket", (ws) => {
     const keep = (dir) => ({ payload }) => {
       const text = String(payload);
-      if (/"agents(_result)?"|"error"/.test(text) && text.length < 4000) frames.push(`${dir} ${text}`);
+      if (/"action":"create"|"type":"error"/.test(text)) frames.push(`${dir} ${text.slice(0, 600)}`);
     };
     ws.on("framesent", keep(">"));
     ws.on("framereceived", keep("<"));
   });
   await page.goto(url);
   const server = url.replace(/^http/, "ws").replace(/\/?$/, "/v1");
-  await page.evaluate(([server, token]) => {
+  await page.evaluate(([server, token, prefs]) => {
     localStorage.setItem("vendetta.credentials", JSON.stringify({ server, token }));
-    localStorage.setItem("vendetta.simple", "false");
-  }, [server, token]);
+    for (const [name, value] of Object.entries(prefs)) localStorage.setItem(`vendetta.${name}`, value);
+  }, [server, token, PREFS]);
   await page.reload();
-  await page.locator(".link-dot.link-online").first().waitFor({ state: "attached", timeout: LINK_MS });
-  const sidebar = page.locator("nav.sidebar");
-  await sidebar.locator("section.group").first().waitFor({ timeout: LINK_MS });
+  await page.locator(ONLINE).first().waitFor({ state: "attached", timeout: LINK_MS });
+  const sidebar = page.locator(SIDEBAR);
+  await sidebar.locator(SECTION).first().waitFor({ timeout: LINK_MS });
   if (action === "start") {
     const [label, prompt] = rest;
-    const section = sidebar.locator(`section.group[aria-label="${label}"]`);
-    await section.getByRole("button", { name: /^Start an agent in / }).click();
-    // A project of one's own opens New chat; a shared one starts at its sharer's at once, and its
+    const section = sidebar.locator(`${SECTION}[aria-label="${label}"]`);
+    await section.getByRole("button", { name: ADD }).click();
+    // A project of one's own opens New agent; a shared one starts at its sharer's at once, and its
     // chat opens once Vendetta replies. The test reads the new chat from the endpoint either way.
-    const screen = page.getByRole("dialog", { name: "New chat" });
+    const screen = page.getByRole("dialog", { name: SCREEN, exact: true });
     const opened = await screen.waitFor({ timeout: 10_000 }).then(() => true, () => false);
     if (opened) {
-      await screen.getByRole("textbox", { name: "First message" }).fill(prompt);
-      await screen.getByRole("button", { name: /^Start in / }).click();
+      await screen.getByRole("textbox", { name: MESSAGE }).fill(prompt);
+      await screen.getByRole("button", { name: START }).click();
       await screen.waitFor({ state: "hidden", timeout: 60_000 });
     }
     // Until its reply opens the chat, the page stays.
@@ -60,19 +61,9 @@ try {
     console.log(JSON.stringify({ topic: shown ? decodeURIComponent(shown[1]) : null, dialog: opened, frames }));
   } else if (action === "read") {
     // What is drawn now: the test reads again until it settles.
-    const drawn = await sidebar.evaluate((nav) => {
-      const row = (a) => ({ topic: decodeURIComponent(a.getAttribute("href").slice("#/topic/".length)), text: a.innerText.replace(/\s+/g, " ").trim() });
-      const rows = [...nav.querySelectorAll('a[href^="#/topic/"]')];
-      return {
-        master: rows.filter((a) => !a.closest("section.group") && !a.closest(".hit")).map(row),
-        sections: [...nav.querySelectorAll("section.group")].map((s) => ({
-          label: s.getAttribute("aria-label"),
-          rows: [...s.querySelectorAll('a[href^="#/topic/"]')].map(row),
-        })),
-      };
-    });
+    const view = await sidebar.evaluate(drawn);
     await sidebar.screenshot({ path: rest[0] });
-    console.log(JSON.stringify(drawn));
+    console.log(JSON.stringify(view));
   } else {
     throw new Error(`unknown action ${action}`);
   }

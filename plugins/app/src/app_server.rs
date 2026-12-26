@@ -56,6 +56,8 @@ const REVALIDATE: Duration = Duration::from_secs(5);
 const REVALIDATE: Duration = Duration::from_millis(200);
 /// Request calls running at once, across all connections; more wait their turn.
 const MAX_CALLS: usize = 8;
+/// Of those, changes: a few that take minutes, as starts of agents, hold up no read.
+const MAX_CHANGES: usize = 5;
 /// Calls waiting across all connections; past it a request is refused `busy`.
 const MAX_WAITING: usize = 128;
 /// Calls one connection may have waiting, so one device cannot starve others.
@@ -81,7 +83,10 @@ fn frame_time() -> Duration {
 }
 /// What starts or ends an agent, a manual run included: past what the worker
 /// gives another worker or a sandbox for it, so none is told as unknown while it runs.
-const RUN_TIMEOUT: Duration = Duration::from_secs(190);
+/// `VENDETTA_TEST_APP_RUN_MS` in a test.
+fn run_time() -> Duration {
+    vendetta_protocol::deadline("APP_RUN", Duration::from_secs(190))
+}
 /// Failed authentications tolerated per window before all attempts wait.
 const FAILURES: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
