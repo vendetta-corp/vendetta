@@ -2802,7 +2802,7 @@ test('after Escape the owner\'s message stands in Claude\'s prompt until it is e
     await escape();
     assert.equal(await type(2, ' go on\nwith @src '), 'accepted');
     assert.equal(settles.at(-1).delivery, 'waiting');
-    assert.equal(box.text, 'go on\nwith @src ');
+    assert.deepEqual([box.text, box.cursor], ['go on\nwith @src', 0]);
     assert.equal(await type(3, 'another'), 'rejected', 'one at a time');
     await enter('go on\nwith @src');
     assert.deepEqual([box.text, box.cursor], ['half a thought', 4]);
@@ -2845,7 +2845,7 @@ test('a message Claude\'s prompt cannot take whole, or as a message, leaves the 
   assert.equal(await typed('hello', { change: ({ prompt, box }) => {
     const { fill } = prompt;
     prompt.fill = async input => { const put = await fill(input); if (input.text !== 'draft') { box.text = 'cut'; put.text = 'cut'; } return put; };
-    prompt.read = async () => ({ text: box.text === 'cut' ? 'hello ' : box.text, cursor: 0 });
+    prompt.read = async () => ({ text: box.text === 'cut' ? 'hello' : box.text, cursor: 0 });
   } }), 'stopped');
   assert.equal(await typed('hello', { change: ({ bridge }) => { bridge.state = 'running'; bridge.currentTurn = 'turn'; } }), 'rejected');
 });
@@ -2866,7 +2866,7 @@ test('a message not entered is taken back out: by the worker, or by itself; one 
     return { ...f, box, timers, said, withdraw };
   };
   const back = await start();
-  assert.equal(back.box.text, 'hello ');
+  assert.equal(back.box.text, 'hello');
   assert.equal(await back.withdraw(), 'accepted');
   assert.deepEqual([back.box.text, back.box.cursor], ['draft', 2]);
   const late = await start();

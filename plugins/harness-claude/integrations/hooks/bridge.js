@@ -1557,8 +1557,9 @@ export class NativeBridge {
         // Whatever becomes of the worker, no message of ours is left there.
         typing.timer = api.clock.after(TYPING_MS, () => void this.untype(api, typing, true)
           .then(back => back && this.delivered(api, [typing.id], 'dropped')).catch(() => {}));
-        // A space ends what a list under the prompt completes, which Enter would pick from.
-        const box = await api.prompt.fill({ text: slash && !slash.args.trim() ? text : `${text} `, mode: 'replace' });
+        // From its start, a long one shows Claude's `❯`, which the worker looks for, and no
+        // list under the prompt opens for Enter to pick from.
+        const box = await api.prompt.fill({ text, mode: 'replace', ...(slash ? {} : { cursor: 0 }) });
         if (box?.isFilled && drawn(box.text) === typing.drawn && this.typing === typing) status = 'accepted';
         else {
           if (box?.refusal === 'dialog') this.forgetTyping(typing);
