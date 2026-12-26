@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -72,7 +72,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
-20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
+20 newest `messages`, `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` and `self_worker` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -270,6 +270,8 @@ Events (`type`):
   edited}`: a running turn's change at its end (see below).
 - `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
+- `receipt` `{topic?,id,receipt?,cancellable?}`: what became of an owner message the server no
+  longer holds, as after its restart, on the devices that do.
 - `buttons_cleared` `{topic,id,answerable?}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
   a refused message's `reason` follows in a second `outcome`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
@@ -310,7 +312,13 @@ Send now: `press` with `data: "n:cancel"` takes it back, never sent, and its
 receipt becomes `cancelled`; a toast says how it went, or that it already went.
 Codex and omp take a mid-turn message into their own queue at once, so theirs
 are never cancellable. Each change comes as an `edit`; one without `receipt` is
-untracked or no longer known.
+untracked or no longer known. The server follows what waits over its restart by ID, though it
+forgets the message: a `receipt` event tells what it learns, and a snapshot's `waiting` lists
+`{topic?,id,receipt,cancellable?}` for every message that waits, and is sent even when empty. One a client holds as waiting
+that a snapshot neither carries as waiting nor lists waits no longer: it loses its receipt and
+Cancel, never to be shown as read or sent again by itself. So does one a `buttons_cleared`
+names, as when Cancel is pressed on one nobody follows. When the agent's worker no longer knows
+what became of one, the chat says that it may still be delivered.
 Photos and albums carry none, nor do history copies; a slash command only while the agent's harness holds it mid-turn, as Claude's does.
 `reason`, on a `rejected` owner message, says why the worker refused it; clients show
 it from the message's failure mark. The chat gets no notice for it, nor for a

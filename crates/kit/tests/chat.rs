@@ -799,3 +799,117 @@ fn a_gap_is_filled_from_messages_the_chat_does_not_hold() {
     chat.apply(&older("200", 101..200, true));
     assert_eq!(ids(&chat).len(), 100);
 }
+
+/// A snapshot of a server started as `epoch`, holding `messages` of chat t1.
+fn restarted(epoch: &str, messages: &[Value]) -> Value {
+    let mut frame = snapshot(epoch, 0..0, false);
+    frame["messages"] = json!(messages);
+    frame
+}
+
+/// The owner's message as the server that took it shows it, waiting for its agent.
+fn waits(id: &str) -> Value {
+    json!({"id": id, "topic": "t1", "from": "owner", "ts": 1, "kind": "text",
+        "format": "plain", "text": format!("text {id}"), "outcome": "accepted",
+        "receipt": "waiting", "cancellable": true, "rev": 1})
+}
+
+fn cards(chat: &Chat) -> Vec<(String, usize)> {
+    let queued = chat.queued(Some("t1"), false, false);
+    let card = |c: &vendetta_kit::queued::Card| (c.id.clone(), c.actions.len());
+    queued.cards.iter().map(card).collect()
+}
+
+/// Issue 879: a restarted server forgot the message, so nothing would ever settle it.
+#[test]
+fn a_waiting_message_a_new_servers_snapshot_leaves_out_is_no_longer_queued() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("102")]));
+    assert_eq!(cards(&chat).len(), 2);
+    chat.take_changes();
+    chat.apply(&restarted("e2", &[waits("102")]));
+    assert_eq!(
+        cards(&chat),
+        [("102".into(), 1)],
+        "one counts, as one waits"
+    );
+    // It stays in the chat, never as read, and the apps are told to draw it again.
+    let held = chat.find(Some("t1"), "101").unwrap();
+    assert_eq!((held.receipt, held.cancellable), (None, false));
+    assert_eq!(held.delivery, Some(Delivery::Accepted));
+    assert!(chat.take_changes().messages["t1"].updated.contains("101"));
+}
+
+#[test]
+fn buttons_cleared_ends_a_messages_wait() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101")]));
+    chat.apply(&json!({"type": "buttons_cleared", "seq": 2, "topic": "t1", "id": "101"}));
+    assert!(cards(&chat).is_empty());
+    let held = chat.find(Some("t1"), "101").unwrap();
+    assert_eq!((held.receipt, held.cancellable), (None, false));
+}
+
+/// A restarted server knows only the ID of a message its router still follows.
+#[test]
+fn a_message_the_server_follows_by_id_keeps_its_card_and_cancel() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("102")]));
+    let mut again = restarted("e2", &[]);
+    again["waiting"] =
+        json!([{"topic": "t1", "id": "101", "receipt": "waiting", "cancellable": true}]);
+    chat.apply(&again);
+    assert_eq!(cards(&chat), [("101".into(), 1)]);
+    // The router learns of the other a moment later, first without Cancel.
+    chat.apply(
+        &json!({"type": "receipt", "seq": 2, "topic": "t1", "id": "102", "receipt": "waiting"}),
+    );
+    assert_eq!(cards(&chat), [("101".into(), 1), ("102".into(), 0)]);
+    chat.apply(
+        &json!({"type": "receipt", "seq": 3, "topic": "t1", "id": "101", "receipt": "cancelled"}),
+    );
+    chat.apply(&json!({"type": "receipt", "seq": 4, "topic": "t1", "id": "102"}));
+    assert!(cards(&chat).is_empty());
+}
+
+/// A server from before `waiting` says nothing of a message past those its snapshot carries:
+/// that one keeps its card, and one the snapshot leaves out from among them loses it.
+#[test]
+fn a_server_that_lists_no_waiting_messages_settles_only_what_its_snapshot_covers() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("205")]));
+    let mut old = snapshot("e1", 200..205, true);
+    chat.apply(&old);
+    assert_eq!(cards(&chat), [("101".into(), 1)]);
+    // Listed, even with nothing in it, it speaks for the whole chat.
+    old["waiting"] = json!([]);
+    chat.apply(&old);
+    assert!(cards(&chat).is_empty());
+}
+
+/// Another endpoint, a worker in its coordinator's place, never had the message; back on the
+/// coordinator it waits again. A chat set aside meanwhile keeps no card either.
+#[test]
+fn a_waiting_message_waits_only_on_the_server_that_follows_it() {
+    let named = |epoch: &str, id: &str, key: Option<&str>, messages: &[Value]| {
+        let mut frame = restarted(epoch, messages);
+        frame["topics"][0]["id"] = json!(id);
+        if let Some(key) = key {
+            frame["topics"][0]["fleet_key"] = json!(key);
+        }
+        frame
+    };
+    let mut chat = Chat::new();
+    chat.apply(&named("coordinator", "t1", Some("a"), &[waits("101")]));
+    chat.apply(&named("desk", "t9", Some("a"), &[]));
+    assert!(chat.queued(Some("t9"), false, false).cards.is_empty());
+    assert_eq!(chat.find(Some("t9"), "101").unwrap().receipt, None);
+    chat.apply(&named("coordinator", "t1", Some("a"), &[waits("101")]));
+    assert_eq!(cards(&chat).len(), 1);
+    // Set aside by a server that names no key yet, then claimed.
+    chat.apply(&named("new", "t5", None, &[]));
+    let mut topic = named("new", "t5", Some("a"), &[])["topics"][0].clone();
+    topic["title"] = json!("t");
+    chat.apply(&json!({"type": "topic", "seq": 2, "topic": topic}));
+    assert_eq!(chat.find(Some("t5"), "101").unwrap().receipt, None);
+}
