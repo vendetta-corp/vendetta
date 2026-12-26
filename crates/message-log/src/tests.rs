@@ -407,10 +407,11 @@ fn deleting_works_on_a_full_disk() {
     let mut log = Log::open(&folder, room).unwrap();
     log.put_chat(&chat("a")).unwrap();
     assert!(folder.join("room-for-deleting").exists());
+    let mut rest = fs::File::create(disk.join("rest")).unwrap();
     let mut stored = 0;
     let full = loop {
         let mut row = entry(&stored.to_string(), Kind::Reply);
-        row.content.text = "x".repeat(60_000);
+        row.content.text = "x".repeat(400_000);
         match log.append("a", &[row], None) {
             Ok(()) => stored += 1,
             Err(error) => break error,
@@ -418,7 +419,6 @@ fn deleting_works_on_a_full_disk() {
     };
     assert!(matches!(full, Error::DiskFull), "{full:?}");
     assert_eq!(drawn(&log, "a").len(), stored);
-    let mut rest = fs::File::create(disk.join("rest")).unwrap();
     while io::Write::write_all(&mut rest, &[1; 512]).is_ok() {}
     log.delete_chat("a").unwrap();
     assert!(metadata(folder.join("log.db")).unwrap().len() < 200_000);

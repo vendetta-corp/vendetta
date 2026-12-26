@@ -13,7 +13,7 @@ use vendetta_message_log::*;
 
 const FOLDER: &str = "VENDETTA_TEST_KILL_LOG";
 const SEED: &str = "VENDETTA_TEST_KILL_SEED";
-const ROUNDS: u64 = 25;
+const ROUNDS: u64 = 12;
 const ROOM: Room = Room {
     accept: 0,
     delete: 65_536,

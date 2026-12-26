@@ -5,8 +5,11 @@ use crate::{Log, chat_no, is_gone, next_rev, types::*, write::by_key};
 use rusqlite::OptionalExtension;
 use std::{collections::HashSet, fs, io};
 
-/// Rows removed at once, so that a long chat never fills the write-ahead log.
-const AT_ONCE: i64 = 1000;
+/// How much is removed at once. Every page wiped or moved passes through the write-ahead log, which
+/// has only the room set aside to grow into on a full disk.
+const ROWS: i64 = 1000;
+const BYTES: i64 = 2_000_000;
+const PAGES: i64 = 500;
 
 impl Log {
     /// Deletes `chat`; only its id stays, as deleted, also of one this log never had. On a full
@@ -87,11 +90,7 @@ impl Log {
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for no in left {
-            while self.db.execute(
-                "DELETE FROM row WHERE id IN (SELECT id FROM row WHERE chat = ?1 LIMIT ?2)",
-                (no, AT_ONCE),
-            )? > 0
-            {}
+            while self.remove_some(no)? {}
             let writing = self.begin()?;
             writing.execute("DELETE FROM row_file WHERE chat = ?1", [no])?;
             writing.execute("DELETE FROM session_file WHERE chat = ?1", [no])?;
@@ -99,6 +98,30 @@ impl Log {
             writing.commit()?;
         }
         self.tidy()
+    }
+
+    /// Removes the next rows of a deleted chat, and says whether there were any.
+    fn remove_some(&self, no: i64) -> Result<bool> {
+        let mut next = self.db.prepare_cached(
+            "SELECT key, octet_length(text) + coalesce(octet_length(data), 0) FROM row
+             WHERE chat = ?1 ORDER BY key LIMIT ?2",
+        )?;
+        let mut next = next.query((no, ROWS))?;
+        let (mut last, mut bytes) = (None, 0);
+        while bytes < BYTES
+            && let Some(row) = next.next()?
+        {
+            last = Some(row.get::<_, i64>(0)?);
+            bytes += row.get::<_, i64>(1)?;
+        }
+        drop(next);
+        let Some(last) = last else {
+            return Ok(false);
+        };
+        self.db
+            .prepare_cached("DELETE FROM row WHERE chat = ?1 AND key <= ?2")?
+            .execute((no, last))?;
+        Ok(true)
     }
 
     /// Removes files no row names, gives free pages back, and empties the write-ahead log, which
@@ -128,11 +151,24 @@ impl Log {
                 }
             }
         }
-        // It frees a page a step, so it is stepped to its end.
-        let mut vacuum = self.db.prepare("PRAGMA incremental_vacuum")?;
-        let mut steps = vacuum.raw_query();
-        while steps.next()?.is_some() {}
-        drop(steps);
+        let free = |log: &Self| -> Result<i64> {
+            let count = "PRAGMA freelist_count";
+            Ok(log.db.query_row(count, [], |row| row.get(0))?)
+        };
+        let mut left = free(self)?;
+        while left > 0 {
+            // It frees a page a step, so it is stepped to its end.
+            let mut vacuum = self
+                .db
+                .prepare(&format!("PRAGMA incremental_vacuum({PAGES})"))?;
+            let mut steps = vacuum.raw_query();
+            while steps.next()?.is_some() {}
+            let now = free(self)?;
+            if now >= left {
+                break;
+            }
+            left = now;
+        }
         let busy: bool = self
             .db
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
