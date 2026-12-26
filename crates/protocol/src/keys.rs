@@ -106,12 +106,28 @@ pub fn worker_key(id: &str, inner: &str) -> Option<String> {
     .then(|| serialized_key("worker", &[id, inner]))
 }
 
-/// The worker and its own key, for a [`worker_key`].
+/// [`worker_key`], and one for a key of a person who shares with that worker,
+/// which it passes on to the coordinator's plugins alone ([`crate::computers`]).
+pub fn relayed_key(id: &str, inner: &str) -> Option<String> {
+    worker_key(id, inner).or_else(|| {
+        (crate::rpc::coordinator::valid_worker_id(id) && peer_identity(inner).is_some())
+            .then(|| serialized_key("worker", &[id, inner]))
+    })
+}
+
+/// The worker and its own key, for a [`worker_key`] or a [`relayed_key`].
 pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
     let [id, inner] = serialized_parts::<2>(key, "worker")?;
     (crate::rpc::coordinator::valid_worker_id(id)
-        && (inner_key(inner) || sandbox_identity(inner).is_some()))
+        && (inner_key(inner)
+            || sandbox_identity(inner).is_some()
+            || peer_identity(inner).is_some()))
     .then_some((id, inner))
+}
+
+/// `key` as its own worker has it: without the worker it names, if any.
+pub fn on_its_worker(key: &str) -> &str {
+    worker_identity(key).map_or(key, |(_, own)| own)
 }
 
 /// The id of prompt or secret request `id` of the worker enrolled as `worker`,
@@ -187,6 +203,13 @@ mod tests {
             None
         );
         assert_eq!(worker_identity(&sandbox), None);
+        // A person's comes so to the coordinator's plugins alone.
+        let peer = peer_key("ana", &sandbox).unwrap();
+        let relayed = relayed_key(id, &peer).unwrap();
+        assert_eq!(worker_identity(&relayed), Some((id, peer.as_str())));
+        assert_eq!(on_its_worker(&relayed), peer);
+        assert_eq!(on_its_worker(&peer), peer);
+        assert_eq!(relayed_key(id, &direct), None);
     }
 
     #[test]
