@@ -26,7 +26,7 @@ These rules are the owner's: change them only when asked.
   this account only; the tools plugin's `shared/` is never the mirror's. Git sockets stay across
   link drops and restarts; a connection while unlinked ends at once. Leaving removes them.
 - The worker keeps the coordinator's whole word (`Word`), said once a link, for targets it does
-  not know yet too (a person's sandboxes, until their worker lists them); `refresh` serves those
+  not know yet too; `refresh` serves those
   it has. A listener handed over waits for its target while the word names it, or none came yet.
 - Unreadable config: your own sandboxes stay as last read; people, sharing, and logins are read
   live, so one taken away goes at once. Unreadable people or sharing: no person's sandbox is
