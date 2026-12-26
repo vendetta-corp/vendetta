@@ -8,10 +8,10 @@ import XCTest
 /// How a chat row draws what the kit reads: blocks in list items and quotes, callouts, and links.
 @MainActor
 final class MarkdownRowTests: XCTestCase {
-    private func row(_ text: String) throws -> ChatBubble.Row {
-        let message = Message(id: "m", topic: "t", from: .agent, ts: 1, kind: .text, text: text, format: .markdown)
+    private func row(_ text: String, id: String = "m") throws -> ChatBubble.Row {
+        let message = Message(id: id, topic: "t", from: .agent, ts: 1, kind: .text, text: text, format: .markdown)
         return try XCTUnwrap(ChatBubble.Row(
-            message: message, look: kitLooks([message])["m"]!, day: nil, collapsed: false, active: false,
+            message: message, look: kitLooks([message])[id]!, day: nil, collapsed: false, active: false,
             hidesToolCalls: false, sender: nil))
     }
 
@@ -91,5 +91,37 @@ final class MarkdownRowTests: XCTestCase {
         let linked = value.runs.filter { $0.link != nil }.map { String(value[$0.range].characters) }
         XCTAssertTrue(linked.contains("ok") && linked.contains("mail"))
         XCTAssertFalse(linked.contains("js") || linked.contains("ent"))
+    }
+
+    /// What a growing reply costs per update, and opening 60 replies. Set VENDETTA_BENCHMARK=1
+    /// (TEST_RUNNER_VENDETTA_BENCHMARK=1 for xcodebuild) and build for release.
+    func testWhatReadingARowCosts() throws {
+        guard ProcessInfo.processInfo.environment["VENDETTA_BENCHMARK"] != nil else {
+            throw XCTSkip("set VENDETTA_BENCHMARK=1 to time the rows")
+        }
+        func time(_ work: () throws -> Void) rethrows -> Double {
+            let start = DispatchTime.now().uptimeNanoseconds
+            try work()
+            return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+        }
+        for name in ["rich", "plain"] {
+            let reply = try String(contentsOf: TestFiles.url("markdown/\(name).md"), encoding: .utf8)
+            let bytes = Array(reply.utf8)
+            // Texts and ids nobody has seen, so nothing comes from a cache.
+            var parse = 0.0, whole = 0.0, count = 0.0
+            for end in stride(from: 24, to: bytes.count, by: 72) {
+                let text = String(decoding: bytes[..<end], as: UTF8.self) + "\u{200b}"
+                parse += time { _ = RenderedMarkdown.of(text) }
+                let row = try row(text + "x", id: UUID().uuidString)
+                whole += time { _ = ChatBubble.height(row, width: 390) }
+                count += 1
+            }
+            let opened = try (0..<5).map { round in
+                let rows = try (0..<60).map { try row("Message \($0) of \(round)\n\n" + reply, id: UUID().uuidString) }
+                return time { for row in rows { _ = ChatBubble.height(row, width: 390) } }
+            }.sorted()[2]
+            print(String(format: "benchmark %@ reply: parse and style %.2f ms, whole row %.2f ms per update; 60 opened %.0f ms",
+                         name as NSString, parse / count, whole / count, opened))
+        }
     }
 }

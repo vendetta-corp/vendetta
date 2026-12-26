@@ -865,6 +865,14 @@ before = ["web"]
 needs = "Chrome"
 
 [[test]]
+run = "cd web && bun run e2e e2e/markdown-perf.spec.ts --project=chrome"
+tier = "nightly"
+exclusive = true  # timing, beside no other web check; the full suite leaves it out
+paths = []
+before = ["web"]
+needs = "Chrome"
+
+[[test]]
 run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
 tier = "nightly"
 exclusive = true  # timing, beside no other web check; the full suite leaves it out

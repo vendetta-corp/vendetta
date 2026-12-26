@@ -3,6 +3,9 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+#[path = "../../examples/markdown_bench/hostile.rs"]
+mod hostile;
+
 fn paragraph(text: &str) -> Vec<TextRun> {
     match blocks(text).as_slice() {
         [Block::Paragraph { runs }] => runs.clone(),
@@ -780,58 +783,14 @@ fn nesting_ends_where_clients_can_draw_it() {
 /// Each took seconds, or would, when tried against everything before it.
 #[test]
 fn time_grows_with_the_text_alone() {
-    const SIZE: usize = 256 * 1024;
-    let many = |unit: &str| unit.repeat(SIZE / unit.len());
-    let half = SIZE / 2;
-    let texts = [
-        many("*a_ "),
-        many("*_"),
-        many("- ").replace(
-            "- - - - - - - - - - - - - - -",
-            "- - - - - - - - - - - - - - a",
-        ),
-        "- ".repeat(half / 2) + "a\n" + &"\n".repeat(half),
-        " - ".repeat(half / 3) + "#" + &"\n".repeat(half),
-        "http://a".to_owned() + &";".repeat(SIZE),
-        many("www.a "),
-        many("vendetta://1/"),
-        many("[a]: b\n"),
-        many("[a]: https://a.io\n"),
-        (0..SIZE / 24)
-            .map(|k| format!("[a{k}]: https://a.io\n"))
-            .collect(),
-        "a\n    ```\n".to_owned() + &many("\n[a]: https://a.io\n"),
-        many("[\n"),
-        many("\\*"),
-        many("\\\\"),
-        many("**a:**b"),
-        many("a\n     b\n"),
-        many("1. a\n\n"),
-        many("a\n3. b\n"),
-        many("[](https://a.io)"),
-        many("a@"),
-        many("<!-- "),
-        many("["),
-        many("|a|b\n|-\n"),
-        "- ".repeat(half / 2) + "```\n" + &"a\n".repeat(half / 2),
-        format!(
-            "[{}](https://{})",
-            "**a** ".repeat(half / 6),
-            "x".repeat(half)
-        ),
-        format!(
-            "[r]: https://{}\n\n{}",
-            "x".repeat(4_000),
-            "[r] ".repeat(SIZE / 4)
-        ),
-    ];
-    for text in texts {
+    for text in hostile::texts(128 * 1024) {
         let start = Instant::now();
         let json = serde_json::to_string(&blocks(&text)).unwrap();
         inline(&text);
         linked(&text);
         without_tool_calls(&text);
-        let (head, took) = (&text[..20], start.elapsed());
+        let took = start.elapsed();
+        let head: String = text.chars().take(20).collect();
         assert!(took < Duration::from_secs(5), "{head:?} took {took:?}");
         assert!(
             json.len() < 40 * text.len(),

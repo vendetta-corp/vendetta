@@ -18,7 +18,7 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 - The link (`link.rs`), request retries (`requests.rs`) and the endpoint switch (`carry_switch.rs`) hold no socket or timer: each app owns those and asks the kit what to send, wait and keep. Web takes plain `ws://` to loopback always; iOS only when a DEBUG build allows it.
 - A chat's rows come with each shown message's look (`row_look.rs`: card, run, day, quote, cut, footer), worked out when its messages change; the apps draw it and never decide it per row. Its days follow the day starts each app's calendar works out for the chat's messages (`row_look::day_of`).
 - What a chat shows of the agent's work (view modes, folded tool runs) is `transcript.rs`; the pinned plan, queued cards, answer receipts and numbered question keys are `plan_bar.rs`, `queued.rs`, `question.rs`. Apps draw them and never decide.
-- `fixtures/kit/*.json` are the kit's cases (`cargo test -p vendetta-kit`). Engine timing: `cargo run --release -p vendetta-kit --example chat_bench -- SNAPSHOT.json`, VendettaKit's `EngineBenchmarkTests`.
+- `fixtures/kit/*.json` are the kit's cases (`cargo test -p vendetta-kit`). Engine timing: `cargo run --release -p vendetta-kit --example chat_bench -- SNAPSHOT.json`, VendettaKit's `EngineBenchmarkTests`. Markdown timing: `--example markdown_bench`, `web/e2e/markdown-perf.spec.ts`, `MarkdownRowTests`.
 
 ### Server
 

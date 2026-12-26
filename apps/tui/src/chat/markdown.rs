@@ -661,6 +661,31 @@ pub(crate) mod tests {
             .unwrap_or_else(|| panic!("no span {content:?} in {:?}", text(lines)))
     }
 
+    /// What each update of a growing reply costs: `cargo test --release -p vendetta-tui
+    /// a_growing_reply_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a benchmark"]
+    fn a_growing_reply_costs() {
+        for (name, reply) in [
+            (
+                "rich",
+                include_str!("../../../../fixtures/markdown/rich.md"),
+            ),
+            (
+                "plain",
+                include_str!("../../../../fixtures/markdown/plain.md"),
+            ),
+        ] {
+            let cuts = (24..reply.len()).step_by(24);
+            let (count, start) = (cuts.len(), std::time::Instant::now());
+            for at in cuts {
+                std::hint::black_box(markdown_lines(&reply[..at], 100));
+            }
+            let each = start.elapsed().as_secs_f64() * 1e3 / count as f64;
+            println!("benchmark {name} reply: {each:.3} ms per update");
+        }
+    }
+
     #[test]
     fn headings_are_bold_and_the_first_underlined() {
         let lines = markdown_lines("# Title\n\n## Part\n\nBody", 40);
