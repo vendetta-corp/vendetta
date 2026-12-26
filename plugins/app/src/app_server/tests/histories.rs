@@ -645,7 +645,7 @@ fn measures_a_restart() {
             }
         }
         println!(
-            "behind={behind}: list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {} transcripts read; cpu {} ms; peak {} MB",
+            "behind={behind}: list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {} transcripts read; cpu {:.0} ms; peak {} MB",
             app.read().len(),
             cpu_ms() - cpu,
             peak_mb(),
@@ -662,9 +662,9 @@ fn usage() -> libc::rusage {
     }
 }
 
-fn cpu_ms() -> i64 {
+fn cpu_ms() -> f64 {
     let usage = usage();
-    let ms = |time: libc::timeval| time.tv_sec as i64 * 1000 + time.tv_usec as i64 / 1000;
+    let ms = |time: libc::timeval| time.tv_sec as f64 * 1e3 + time.tv_usec as f64 / 1e3;
     ms(usage.ru_utime) + ms(usage.ru_stime)
 }
 
@@ -674,5 +674,5 @@ fn peak_mb() -> i64 {
     } else {
         1 << 10
     };
-    usage().ru_maxrss as i64 / unit
+    usage().ru_maxrss / unit
 }
