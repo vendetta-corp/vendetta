@@ -13,7 +13,7 @@ use super::super::Kit;
 use super::history::{history_prompt, history_response, history_thinking};
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
-use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted};
+use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince};
 use crate::{HiddenInput, LogOnly, NotYet, ParseContext, hash_bytes};
 
 /// How much of a transcript one call reads, past which it ends with the line it is in.
@@ -110,6 +110,60 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
     }))
 }
 
+/// Whether the transcript has anything said to the agent after `since.at_ms`. It is read whole;
+/// an error is that it can't be told, as by a record nobody knows, or one still being written.
+pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
+    let path = provider
+        .resolve(&since.session_id, Some(&since.path))?
+        .context("Its transcript is not there")?;
+    let mut reader = BufReader::new(File::open(&path)?);
+    let mut line = Vec::new();
+    let mut unknown = None;
+    let mut at = 0;
+    loop {
+        line.clear();
+        let count = (&mut reader)
+            .take(MAX_LINE_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)? as u64;
+        if count == 0 {
+            break;
+        }
+        ensure!(
+            line.ends_with(b"\n"),
+            "A record is too long, or not whole yet"
+        );
+        let value: Value = serde_json::from_slice(&line).context("A record is not readable")?;
+        let context = ParseContext {
+            line_start: at,
+            line_hash: 0,
+            blob_root: None,
+            text_end: usize::MAX,
+        };
+        at += count;
+        if provider.quiet(&value) || stamp_ms(&value).is_some_and(|ms| ms <= since.at_ms) {
+            continue;
+        }
+        if stamp_ms(&value).is_some()
+            && let Ok(said) = said(provider, &value, &context)
+            && said.iter().any(|(_, said)| said.told())
+        {
+            return Ok(true);
+        }
+        unknown.get_or_insert(at);
+    }
+    ensure!(
+        unknown.is_none(),
+        "A record that ends at byte {} is of no known kind",
+        unknown.unwrap_or_default()
+    );
+    Ok(false)
+}
+
+fn stamp_ms(value: &Value) -> Option<i64> {
+    let stamp = chrono::DateTime::parse_from_rfc3339(stamp(value)?).ok()?;
+    Some(stamp.timestamp_millis())
+}
+
 /// A hash of the transcript's last bytes before `end`, as this reader makes it.
 fn mark(file: &File, end: u64) -> Result<u64> {
     let length = end.min(MARK_BYTES);
@@ -155,9 +209,7 @@ fn add(
             || provider.fallback_id(context.line_start, context.line_hash),
             str::to_owned,
         );
-    let ts_ms = stamp(value)
-        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
-        .map_or(0, |stamp| stamp.timestamp_millis());
+    let ts_ms = stamp_ms(value).unwrap_or(0);
     for (part, (id, said)) in (0..).zip(said) {
         let (source, part) = match id {
             Some(id) => (id, 0),

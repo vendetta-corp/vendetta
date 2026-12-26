@@ -111,6 +111,9 @@ impl Harness for Echo {
     fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
         Ok((session.session_id == "s1").then_some(8))
     }
+    fn said_since(&self, since: &SaidSince) -> Result<bool> {
+        Ok(since.at_ms == 7)
+    }
     fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
         let record = |said| LogRecord {
             source: read.session.session_id.clone(),
@@ -552,6 +555,14 @@ fn every_call_answers_over_the_socket_as_in_process() {
         };
         // It says nothing of what differs: these have words in them.
         assert!(harness.log_part(&log).unwrap() == local.log_part(&log).unwrap());
+        for at_ms in [7, 8] {
+            let since = SaidSince {
+                session_id: "s1".into(),
+                path: "/t".into(),
+                at_ms,
+            };
+            assert_eq!(harness.said_since(&since).unwrap(), at_ms == 7);
+        }
         assert_eq!(
             harness.peek(&session("s1")).unwrap(),
             local.peek(&session("s1")).unwrap()
