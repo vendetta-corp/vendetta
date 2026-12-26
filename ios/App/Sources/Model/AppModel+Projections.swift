@@ -24,8 +24,8 @@ extension AppModel {
         listing = Listing(chat, list: heldList)
     }
 
-    /// What a row reads of the kit once for each value, its harness's name and a
-    /// manager's colour, and the listing's tree a manager's header counts its team
+    /// What a row reads of the kit once for each value, its harness's name, a manager's
+    /// colour and why a declared agent is stopped, and the listing's tree a manager's header counts its team
     /// in, asked as the listing, history, harnesses or colours change: never as a
     /// row first draws.
     func warmRows() {
@@ -34,6 +34,7 @@ extension AppModel {
         for topic in listing.topics.values {
             if let provider = topic.provider { _ = KnownHarnesses.name(provider) }
             _ = managerColor(topic)
+            _ = topic.declared?.stateLabel
         }
         for entry in history {
             _ = KnownHarnesses.name(entry.provider)
