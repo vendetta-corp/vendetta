@@ -106,7 +106,7 @@ note = "An owned worker keeps VENDETTA_TEST_HARNESS_HOME: no test env filter str
 [[test]]
 run = "python3 tests/portable_tools.py"
 paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/portable_tools.py"]
-note = "macOS's paths forced on Linux: tests/slot without nproc/flock/systemd, the reaper through ps."
+note = "A Mac's share of cores and memory for builds; macOS's paths forced on Linux: tests/slot without nproc/flock/systemd, the reaper through ps."
 
 [[test]]
 run = "python3 tests/warm_worktrees.py"
