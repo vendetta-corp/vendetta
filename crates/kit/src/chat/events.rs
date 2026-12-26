@@ -13,11 +13,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use vendetta_app_wire as wire;
 use vendetta_app_wire::copies::Copies;
 
-/// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
-/// maybe before the prompt it answers, and from `early` on others may be missing between any two.
+/// Whether nothing said before `m` is missing where it is held: a live message, the owner's too,
+/// may come before what was said earlier elsewhere, and from `early` on others may be missing
+/// between any two.
 fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
     let early = early.is_some_and(|(at, _)| sort_key(m) >= *at);
-    sent(m) && !early && (m.history || m.from == Sender::Owner)
+    sent(m) && !early && m.history
 }
 
 impl Chat {
@@ -338,7 +339,7 @@ impl Chat {
         let early = self.state.early.get(k);
         let settled = |m: &Message| (settles(m, early).then(|| sort_key(m)), sort_key(m));
         let (settled, held): (Vec<_>, Vec<_>) = before.map(settled).unzip();
-        // Holding replies alone, what is missing may be between any of them.
+        // Holding live ones alone, what is missing may be between any of them.
         let settled = settled.into_iter().flatten().max();
         if let Some(held) = settled.or_else(|| held.into_iter().min()) {
             let boundary = self.state.gaps.get(k).map_or(held, |&at| at.min(held));
@@ -551,7 +552,10 @@ impl Chat {
         // One asked for before the gap was there says nothing of it.
         let end = self.state.gap_ends.get(&k);
         if end.is_none_or(|(_, end)| *end == result.before) {
-            if !result.more || oldest.is_none_or(|oldest| oldest <= boundary) {
+            // The server says where it meets what is held whole; one that came early may not be.
+            let joined = frame.get("joined") == Some(&Value::Bool(true));
+            let met = joined && !self.state.early.contains_key(&k);
+            if !result.more || met || oldest.is_none_or(|oldest| oldest <= boundary) {
                 self.close_gap(&k);
                 return vec![];
             }

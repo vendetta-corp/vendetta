@@ -102,13 +102,14 @@ or their transcript, by topic, `""` for the root chat, and `joined` those of the
 is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
-not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone, after the events of what it holds; `more` says there are older ones still. A client asks when the
+not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more, joined?}`, oldest first, to
+that connection alone, after the events of what it holds; `more` says there are older ones still, `joined`
+that the client lacks nothing before these. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
 holding none of its messages, and when a chat a snapshot or `messages` event lists as
 `older` is not `joined`: it asks before the oldest message that came until it reaches what it
-held or `more` is false, so a reconnect leaves no gap. A lone reply it got live before its
-history came says nothing of what is before it, so that doesn't count as held.
+held, or `joined` is true or `more` false, so a reconnect leaves no gap. A live message, the
+owner's too, says nothing of what is before it, so only a transcript entry counts as held.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -834,7 +835,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
-| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
+| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more, joined?}` ([Synchronization](#synchronization)) |
 | `retry_history {topic}` | none; the topic's `history` ([Synchronization](#synchronization)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
