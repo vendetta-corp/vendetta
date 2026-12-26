@@ -76,6 +76,40 @@ fn agent(process: &str, conversation: &str, chat: Option<&str>) -> crate::router
     .unwrap()
 }
 
+/// A chat whose launch's receipt names `process`, in `pane`.
+fn open_started(fixture: &Fixture, process: &str, pane: &str) -> String {
+    fixture
+        .hub
+        .lock()
+        .open_chat(
+            "p",
+            None,
+            "Claude",
+            crate::app::StartRecord {
+                phase: crate::app_wire::StartPhase::Waiting,
+                reason: None,
+                since_ms: 0,
+                retry: false,
+                manager: false,
+                step: None,
+                steps: Vec::new(),
+                place: None,
+                run: None,
+                choices: json!({}),
+            },
+            crate::app::LaunchRecord {
+                provider: "omp".into(),
+                process_key: Some(process.into()),
+                conversation_key: Some("conv".into()),
+                pane: Some(pane.into()),
+                server_key: Some("server".into()),
+                ..Default::default()
+            },
+            "c-1".into(),
+        )
+        .unwrap()
+}
+
 /// The id the agent of `topic` carries.
 fn carried(fixture: &Fixture, topic: &str) -> String {
     fixture.hub.lock().agent_chat(topic).unwrap()
@@ -156,13 +190,19 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         opened(&agent("proc-1", "conv-1", None)),
         crate::Opened::Bind(place.clone())
     );
+    let mut child = agent("child", "child", Some(&chat));
+    child.pane = "%10".into();
     assert_eq!(
-        opened(&agent("child", "child", Some(&chat))),
+        opened(&child),
         crate::Opened::BindAfter {
-            destination: place,
+            destination: place.clone(),
             started: "proc-1".into()
         }
     );
+    // Where a script runs the harness, the receipt names the script: the agent
+    // is its child, in the pane the launch made.
+    child.pane = "%9".into();
+    assert_eq!(opened(&child), crate::Opened::Bind(place));
     wait_until("the first message", || {
         fixture
             .hub
@@ -284,6 +324,88 @@ fn a_failed_start_shows_why_and_retry_starts_it_again_in_the_same_chat() {
 }
 
 #[test]
+fn a_script_on_another_computer_gives_its_agent_the_chat() {
+    const WORKER: &str = "00112233aabbccdd";
+    let fixture = fixture_with(None);
+    let key = |pid| {
+        let process = vendetta_protocol::process_key("boot", "omp", pid, "9");
+        vendetta_protocol::worker_key(WORKER, &process).unwrap()
+    };
+    let topic = open_started(&fixture, &key(7), "%9");
+    let chat = carried(&fixture, &topic);
+    let there = |worker: &str, pane: &str| {
+        let mut agent = agent(&key(8), "conv", Some(&chat));
+        (agent.pane, agent.server_key) = (String::new(), None);
+        agent.worker = Some(
+            serde_json::from_value(json!({"id": worker, "name": "lab", "pane": pane})).unwrap(),
+        );
+        fixture.hub.lock().opened_for(&agent)
+    };
+    assert!(matches!(there(WORKER, "%9"), crate::Opened::Bind(_)));
+    let after = |opened| matches!(opened, crate::Opened::BindAfter { .. });
+    assert!(after(there(WORKER, "%10")));
+    // A pane of that name on this or a third computer is another's.
+    assert!(after(there("ffeeddccbbaa9988", "%9")));
+    assert!(after(fixture.hub.lock().opened_for(&agent(
+        "here",
+        "here",
+        Some(&chat)
+    ))));
+}
+
+#[test]
+fn a_retry_waits_on_the_process_that_began_first() {
+    let fixture_agents = |chat: &Value| {
+        let entry = |pid: u32, start: &str, created: i64| {
+            json!({"chat": chat, "created_ms": created, "conversation_key": "",
+                "process_key": vendetta_protocol::process_key("boot", "claude", pid, start)})
+        };
+        // The child took up a conversation older than its parent's.
+        json!({"agents": [entry(70, "1000", 5), entry(60, "999", 50)]})
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let given = Arc::new(Mutex::new(Value::Null));
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => {
+            *given.lock().unwrap() = params["chat"].clone();
+            Some(Ok(
+                json!({"provider":"claude","server_key":"server","pane":"%3"}),
+            ))
+        }
+        "list_agents" => Some(Ok(fixture_agents(&given.lock().unwrap()))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the failure", || {
+        start(&fixture, &topic).is_some_and(|start| start["phase"] == "failed")
+    });
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+    );
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let calls = calls.lock().unwrap().clone();
+    let (_, delivered) = calls.iter().find(|(m, _)| m == "deliver_first").unwrap();
+    assert_eq!(
+        delivered["agent"],
+        vendetta_protocol::process_key("boot", "claude", 60, "999")
+    );
+}
+
+#[test]
 fn a_start_whose_process_was_never_read_retries_without_a_second_agent() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
@@ -383,36 +505,7 @@ fn a_start_whose_process_was_never_read_retries_without_a_second_agent() {
 #[test]
 fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
     let fixture = fixture_with(None);
-    let topic = fixture
-        .hub
-        .lock()
-        .open_chat(
-            "p",
-            None,
-            "Claude",
-            crate::app::StartRecord {
-                phase: crate::app_wire::StartPhase::Waiting,
-                reason: None,
-                since_ms: 0,
-                retry: false,
-                manager: false,
-                step: None,
-                steps: Vec::new(),
-                place: None,
-                run: None,
-                choices: json!({}),
-            },
-            crate::app::LaunchRecord {
-                provider: "omp".into(),
-                process_key: Some("proc".into()),
-                conversation_key: Some("conv".into()),
-                pane: Some("%9".into()),
-                server_key: Some("server".into()),
-                ..Default::default()
-            },
-            "c-1".into(),
-        )
-        .unwrap();
+    let topic = open_started(&fixture, "proc", "%9");
     let chat = carried(&fixture, &topic);
     let mut state = fixture.hub.lock();
     let report = |state: &mut crate::app::State, conversation: &str| {

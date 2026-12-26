@@ -72,6 +72,22 @@ impl LaunchRecord {
     fn bound(&self, bound: Option<&String>) -> bool {
         bound.is_some() && bound != self.replaces.as_ref()
     }
+
+    /// Whether `agent` runs in the pane this launch made, on whichever computer that is.
+    fn shows(&self, agent: &crate::router::Agent) -> bool {
+        let Some(pane) = self.pane.as_deref().filter(|pane| !pane.is_empty()) else {
+            return false;
+        };
+        let started = self.process_key.as_deref();
+        match (
+            &agent.worker,
+            started.and_then(vendetta_protocol::worker_identity),
+        ) {
+            (Some(worker), Some((id, _))) => worker.id == id && worker.pane == pane,
+            (None, None) => agent.pane == pane && agent.server_key == self.server_key,
+            _ => false,
+        }
+    }
 }
 
 /// A start's first message as the worker takes it, kept in memory only.
@@ -343,7 +359,8 @@ impl State {
 
     /// The chat opened for an agent the router would give one: the one whose launch's
     /// receipt names its process, which an agent that can't say its chat's id is known by,
-    /// else the one whose id it carries.
+    /// else the one whose id it carries, at once in the receipt's own pane: where a script
+    /// runs the harness, the receipt names the script.
     pub(crate) fn opened_for(&self, agent: &crate::router::Agent) -> crate::Opened {
         let launched = || {
             let topics = self.persisted.topics.values().filter(|meta| !meta.deleted);
@@ -365,11 +382,11 @@ impl State {
         } else if let Some((meta, launch)) = carried() {
             // What the agent starts inherits its id.
             match &launch.process_key {
-                Some(started) => crate::Opened::BindAfter {
+                Some(started) if !launch.shows(agent) => crate::Opened::BindAfter {
                     destination: destination(meta),
                     started: started.clone(),
                 },
-                None => crate::Opened::Bind(destination(meta)),
+                _ => crate::Opened::Bind(destination(meta)),
             }
         } else if let Some(meta) = self.held_for(agent) {
             crate::Opened::Adopt(destination(meta))

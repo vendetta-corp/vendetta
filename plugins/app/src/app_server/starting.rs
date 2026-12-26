@@ -415,6 +415,16 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     deliver(shared, topic, &launch, record.manager)
 }
 
+/// When the process a key names began, by its computer's count; one that can't
+/// be read sorts last.
+fn process_start(key: &str) -> u64 {
+    let key = vendetta_protocol::worker_identity(key).map_or(key, |(_, inner)| inner);
+    let key = vendetta_protocol::sandbox_identity(key).map_or(key, |(_, inner)| inner);
+    vendetta_protocol::process_identity(key)
+        .and_then(|(.., start)| start.parse().ok())
+        .unwrap_or(u64::MAX)
+}
+
 /// Whether the agent an earlier start began still runs: its process, or, where
 /// that was never read, the agent listed with the chat's id, whose keys
 /// `launch` takes. Anything short of an answer ends the start: taken as no, it
@@ -444,9 +454,11 @@ fn still_runs(
         .map_err(|error| failed(format!("{error:#}")))?;
     let listed = ask("list_agents", json!({}))?;
     let agents = listed["agents"].as_array().into_iter().flatten();
-    // What the agent started carries its id too, and began after it.
+    // What the agent started carries its id too, and its process began after it,
+    // whatever the age of the conversation it runs.
     let theirs = agents.filter(|agent| agent["chat"] == *chat);
-    let Some(agent) = theirs.min_by_key(|agent| agent["created_ms"].as_i64()) else {
+    let began = |agent: &&Value| process_start(agent["process_key"].as_str().unwrap_or_default());
+    let Some(agent) = theirs.min_by_key(began) else {
         if launch.pane.is_none() {
             return Ok(false);
         }
