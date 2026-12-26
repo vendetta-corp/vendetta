@@ -1,5 +1,16 @@
 //! Which chats' earlier messages are read from their transcripts: messages live in memory, so
 //! after a restart every chat says its history is not read yet, until the router read it.
+//!
+//! | A chat's history is | Shown | Moves on when |
+//! |---|---|---|
+//! | not read, waiting | `retrying` | the router reads it: opened ones first, idle ones last |
+//! | not read, failed | `failed` | its pause ends, its worker is back, Retry, or it is opened |
+//! | read whole | nothing | never; what came since the read is caught up on when the link is back |
+//! | read, its newest message kept | nothing | opened, or any message of it: read again whole |
+//!
+//! Only a read moves a chat to the last two. Live messages come in each state, and a restart
+//! puts every chat in the first. `every_app_has_every_message_once_whatever_happened` walks
+//! random orders of these.
 use super::known::Known;
 use super::state::{older_limit, older_result, order_key};
 use super::*;
@@ -538,6 +549,15 @@ impl State {
         {
             messages.retain(|message| !(message.history && gone.contains(&message.id)));
         }
+    }
+
+    /// Whether the chat has messages from before `batch`, held here or in its transcript.
+    pub(super) fn before(&self, topic: &Option<String>, batch: &[wire::Message]) -> bool {
+        let first = batch.first().map(order_key);
+        let held = self.messages.get(topic).and_then(VecDeque::front);
+        held.zip(first)
+            .is_some_and(|(held, first)| order_key(held) < first)
+            || topic.as_deref().is_some_and(|topic| self.goes_on(topic))
     }
 
     /// Whether the chat holds messages after `first`, not of `batch`, that a snapshot of it

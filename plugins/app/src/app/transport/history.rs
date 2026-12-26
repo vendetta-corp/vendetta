@@ -381,6 +381,7 @@ impl App {
         // instead of scrolling through it message by message.
         if !batch.is_empty() {
             let between = state.between(&topic, &batch);
+            let older = state.before(&topic, &batch);
             for message in &batch {
                 state.push_quiet(message.clone());
             }
@@ -400,7 +401,7 @@ impl App {
                 if between {
                     event["between"] = json!(true);
                 }
-                if topic.as_deref().is_some_and(|topic| state.goes_on(topic)) {
+                if older {
                     event["older"] = json!(true);
                 }
             }
