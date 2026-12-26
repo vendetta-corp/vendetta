@@ -232,16 +232,27 @@ struct SettingsView: View {
         if !model.liveStatusOn {
             return "Status off: only agents' own activities show, such as a training's rest timer."
         }
-        if model.away {
-            return "Your coordinator keeps the status up to date while this iPhone is connected to another computer."
+        // The coordinator's, whichever computer is on screen.
+        if let computers = model.computers, model.away {
+            if !computers.reported {
+                return "Not registered with your coordinator yet: this iPhone tries again when you open the app."
+            }
+            if computers.coordinator.liveSupported, computers.coordinator.liveRegistration?.start != true {
+                return "Registered with your coordinator. Until iOS gives this iPhone a start token, the status starts only while the app is connected to it."
+            }
+            return liveServerNote(computers.coordinator)
         }
         if model.link != .online {
             return "Not registered yet: this iPhone registers when it connects to Vendetta."
         }
-        if !model.liveSupported {
+        return liveServerNote(model)
+    }
+
+    private func liveServerNote(_ server: AppModel) -> LocalizedStringKey {
+        if !server.liveSupported {
             return "Vendetta on your computer can't show Live Activities: it needs APNs set up."
         }
-        switch model.liveRegistration {
+        switch server.liveRegistration {
         case .some((start: true, _)):
             return "Registered with Vendetta. Your agents' status stays on the Lock Screen and in the Dynamic Island, and starts again by itself."
         case .some((start: false, _)):

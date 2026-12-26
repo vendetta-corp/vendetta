@@ -33,14 +33,20 @@ extension AppModel {
         ProjectColor.warm()
         // Sends the agent accepted while the app was away settle from the saved state.
         if !markSends.isEmpty { settleAcceptedMarks() }
-        // Live Activities are the paired server's, which pushes them for every computer.
-        if !VendettaApp.testing, !away { liveActivities.begin { [weak self] in self?.sendLiveActivities() } }
+        if !VendettaApp.testing {
+            liveActivities.begin { [weak self, weak computers] in
+                if let computers { computers.tokensChanged() } else { self?.sendLiveActivities() }
+            }
+        }
         guard session == nil, let credentials = keychain.load() else { return }
         connect(url: address(credentials), credentials: .token(credentials.token))
     }
 
     /// Whether this is a chosen computer other than the paired server.
     var away: Bool { chosen?.isPaired == false }
+
+    /// Whether this is the computer on screen, not one connected behind it.
+    var shown: Bool { computers.map { $0.model === self } ?? true }
 
     /// Where this device's token is taken: the chosen computer, else the paired server.
     func address(_ credentials: StoredCredentials) -> URL { away ? chosen?.url ?? credentials.server : credentials.server }
@@ -68,7 +74,7 @@ extension AppModel {
         speaker.stop()
         setForeground(false)
         // The share sheet offers no chat of the computer left; what it was given for one waits for that computer.
-        if let queue = computers?.shares() {
+        if shown, let queue = computers?.shares() {
             computers?.keepShares(in: queue, for: self)
             try? queue.saveTargets(ShareTargets(master: nil, recent: [], projects: []))
         }
@@ -120,6 +126,8 @@ extension AppModel {
         direct = nil
         workerLinks = [:]
         pairedWorker = endpoints.pairedWorker()
+        sessions += 1
+        let run = sessions
         let session = Session(
             factory: factory, url: url, credentials: credentials,
             resume: { [weak self] in
@@ -131,12 +139,75 @@ extension AppModel {
                 return state?.knownKeys() ?? []
             },
             endpoints: endpoints,
-            onEndpoint: { [weak self] worker in await self?.endpointChanged(worker, endpoints) },
+            onEndpoint: { [weak self] worker in await self?.of(run) { $0.endpointChanged(worker, endpoints) } },
             liveDiffs: { Self.liveDiffsOn },
-            onFrame: { [weak self] frame, text in await self?.handle(frame, text: text) },
-            onState: { [weak self] state in await self?.linkChanged(state) })
+            onFrame: { [weak self] frame, text in await self?.take(frame, text: text, from: run) },
+            onState: { [weak self] state in await self?.of(run) { $0.linkChanged(state) } })
         self.session = session
         Task { await session.start() }
+    }
+
+    /// What a session says once it was stopped or replaced comes too late: a welcome then would send again what waits
+    /// for the next one.
+    private func of(_ run: Int, _ hear: @MainActor (AppModel) -> Void) {
+        if session != nil, run == sessions { hear(self) }
+    }
+
+    func take(_ frame: JSON, text: String?, from run: Int) {
+        of(run) { $0.handle(frame, text: text) }
+    }
+
+    /// Tells this server the tokens it reaches this iPhone by, while another computer is on screen: over a connection
+    /// of its own, so nothing that waits here is sent and no chat changes. True once the server has them.
+    func report(_ push: (token: String, sandbox: Bool)?) async -> Bool {
+        guard let credentials = keychain.load() else { return false }
+        let (frames, feed) = AsyncStream.makeStream(of: JSON.self)
+        let session = Session(
+            factory: factory, url: credentials.server, credentials: .token(credentials.token),
+            resume: { [weak self] in await MainActor.run { (self?.state.epoch ?? "", self?.state.seq ?? 0) } },
+            known: { [weak self] in
+                let state = await MainActor.run { self?.chat.reading }
+                return state?.knownKeys() ?? []
+            },
+            onFrame: { frame, _ in feed.yield(frame) },
+            onState: { if case .refused = $0 { feed.finish() } })
+        await session.start()
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(10))
+            feed.finish()
+        }
+        defer {
+            limit.cancel()
+            Task { await session.stop() }
+        }
+        for await frame in frames {
+            for event in frame["type"] == "events" ? frame["events"].array ?? [] : [frame] {
+                switch event["type"].string {
+                case "snapshot", "welcome":
+                    if let push, await !session.send(Self.pushFrame(push), saysLost: true) { return false }
+                    liveSupported = event["features"]["live_activities"].bool == true
+                    if liveSupported {
+                        guard await session.send(liveActivities.frame, saysLost: true) else { return false }
+                    } else if push == nil {
+                        return true
+                    }
+                case "push_registered" where !liveSupported: return true
+                case "live_registered":
+                    takeLiveRegistration(event)
+                    return true
+                default: break
+                }
+            }
+        }
+        return false
+    }
+
+    private func takeLiveRegistration(_ frame: JSON) {
+        liveRegistration = (frame["start"].bool == true, frame["status"].bool != false)
+    }
+
+    static func pushFrame(_ push: (token: String, sandbox: Bool)) -> JSON {
+        ["type": "push_token", "token": .string(push.token), "sandbox": .bool(push.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]
     }
 
     /// Reloads everything from the server, for a reply the app may have
@@ -553,8 +624,9 @@ extension AppModel {
             // A dropped connection took this phone out of command mode.
             if command != nil { sendCommandFrame() }
             takeShares()
-            if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
+            if let pushToken { send(Self.pushFrame(pushToken)) }
             sendLiveActivities()
+            if shown { computers?.report() }
         case .refused(let code, let message):
             let saved = hasCredentials ? keychain.load() : nil
             // Refused by a chosen computer, the pairing stays: it says so, and never goes back by itself.
@@ -635,7 +707,7 @@ extension AppModel {
         }
         if !clears.isEmpty, !VendettaApp.testing { DeliveredNotices.remove(clears) { [away, id = chosen?.id] in !away || $0 == id } }
         if let registered = events.last(where: { $0["type"] == "live_registered" }) {
-            liveRegistration = (registered["start"].bool == true, registered["status"].bool != false)
+            takeLiveRegistration(registered)
         }
         if let latest = events.last(where: { ["snapshot", "welcome", "workers"].contains($0["type"].string ?? "") }) {
             // An empty list keeps the links and names known, as the session's endpoints do.
@@ -901,6 +973,8 @@ extension AppModel {
     /// had them, and would run what the last one ran already: there they are
     /// not confirmed.
     private func sendUnansweredAgain() {
+        // Connected behind another computer for a moment only: what waits here waits for this one to be chosen.
+        guard shown else { return }
         // Vendetta forgets a send's ID after a day: one held longer waits for the owner.
         let forgotten = left.map { Date().timeIntervalSince($0) > 23 * 3600 } ?? false
         left = nil

@@ -10,6 +10,7 @@ final class ComputersTests: XCTestCase {
     private var directory: URL!
     private var keychain: MemoryCredentialStore!
     private var defaults: UserDefaults!
+    private var launched: [Computers] = []
     private let suite = "computers-tests"
     private let desk = "00112233aabbccdd"
 
@@ -26,11 +27,16 @@ final class ComputersTests: XCTestCase {
     }
 
     override func tearDown() {
+        // Left connected, they would come back during a later test.
+        launched.forEach { $0.model.leave() }
+        launched = []
         MockFleet.on = false
         MockFleet.setDown(false)
         MockFleet.resetTimers()
         MockSocket.cutSends = []
         MockSocket.uploads = MockUploads()
+        (MockSocket.showsLive, MockSocket.tokens) = (false, [])
+        AppModel.pushMoment = 3_000_000_000
         defaults.removePersistentDomain(forName: suite)
         UserDefaults.standard.removePersistentDomain(forName: "vendetta-computer-\(desk)")
         try? FileManager.default.removeItem(at: directory)
@@ -38,7 +44,7 @@ final class ComputersTests: XCTestCase {
 
     /// A launch, with what this device kept before.
     private func launch() -> Computers {
-        Computers(factory: MockServer(), keychain: keychain, defaults: defaults, paths: { nil }) { [directory, defaults] computer in
+        let computers = Computers(factory: MockServer(), keychain: keychain, defaults: defaults, paths: { nil }) { [directory, defaults] computer in
             var stores = ComputerStores.at(directory!, computer)
             if computer.isPaired {
                 stores.defaults = defaults!
@@ -46,6 +52,8 @@ final class ComputersTests: XCTestCase {
             }
             return stores
         }
+        launched.append(computers)
+        return computers
     }
 
     private func until(_ what: String, _ check: () -> Bool) async {
@@ -214,6 +222,106 @@ final class ComputersTests: XCTestCase {
         XCTAssertTrue(queue.pendingShares().isEmpty)
     }
 
+    /// Taken, its files still being prepared as the owner goes elsewhere.
+    func testAShareBeingPreparedGoesOnceToItsOwnComputer() async throws {
+        let computers = await started()
+        let home = computers.model
+        let queue = ShareQueue(root: directory.appendingPathComponent("Share"))
+        computers.shares = { queue }
+        let note = directory.appendingPathComponent("note.txt")
+        try Data("notes".utf8).write(to: note)
+        let share = try queue.begin()
+        try share.add(file: note)
+        try share.commit(target: .chat(id: "t-running"), caption: "shared words")
+        home.takeShares()
+        XCTAssertTrue(queue.pendingShares().isEmpty, "taken")
+        XCTAssertNil(message(home, "shared words"), "not sent yet")
+        computers.choose(try worker(computers, desk))
+        XCTAssertFalse(computers.keepsShare(share.id, from: home))
+        XCTAssertTrue(computers.keepsShare(share.id, from: computers.model), "the coordinator's, should the app end now")
+        await online(computers)
+        computers.model.takeShares()
+        await until("prepared") { self.message(home, "shared words") != nil }
+        XCTAssertNil(message(computers.model, "shared words"))
+        computers.choose(computers.all[0])
+        await until("it went") { self.message(home, "shared words")?.delivery == .accepted }
+        XCTAssertEqual(sends("shared words"), 1)
+        XCTAssertFalse(queue.holds(share.id))
+    }
+
+    /// An answer from the lock screen connects to the coordinator behind the computer on screen, whose shares these are.
+    func testALockScreenAnswerLeavesTheSharesToTheComputerOnScreen() async throws {
+        let computers = await started()
+        let home = computers.model
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        let queue = ShareQueue(root: directory.appendingPathComponent("Share"))
+        computers.shares = { queue }
+        computers.model.saveShareTargets()
+        let offered = queue.targets()
+        XCTAssertFalse(offered.recent.isEmpty)
+        let share = try queue.begin()
+        try share.commit(target: .chat(id: "t-running"), caption: "for desk")
+        let answer = Task { await computers.answer(topic: "t-running", message: "gone", data: "x") }
+        await until("connected behind") { home.isOnline }
+        XCTAssertEqual(queue.pendingShares().map(\.id), [share.id])
+        _ = await answer.value
+        XCTAssertNil(home.session)
+        XCTAssertEqual(queue.pendingShares().map(\.id), [share.id])
+        XCTAssertFalse(computers.keepsShare(share.id, from: computers.model))
+        XCTAssertEqual(queue.targets(), offered)
+        computers.model.takeShares()
+        await until("it went") { self.message(computers.model, "for desk")?.delivery == .accepted }
+        XCTAssertNil(message(home, "for desk"))
+    }
+
+    /// The coordinator updates the lock screen and notifies, so it hears of new tokens though another computer is on screen.
+    func testTheCoordinatorHearsNewTokensWhileAnotherComputerIsChosen() async throws {
+        MockSocket.showsLive = true
+        let computers = await started()
+        let home = computers.model
+        MockSocket.cutSends = [.unheard]
+        home.send(text: "waits", topic: "t-running")
+        await until("it went, and its link dropped") { self.sends("waits") == 1 && !home.isOnline }
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        await until("told once connected") { computers.reported }
+        func told(_ type: String) -> [JSON] { MockSocket.tokens.filter { !$0.worker && $0.frame["type"].string == type }.map(\.frame) }
+        MockSocket.tokens = []
+        MockFleet.setDown(true)
+        computers.model.registerPush(token: Data([0xab, 0xcd]), sandbox: true)
+        await until("it says it has not") { !computers.reported }
+        XCTAssertTrue(told("push_token").isEmpty)
+        MockFleet.setDown(false)
+        computers.tokensChanged()
+        await until("told") { computers.reported }
+        XCTAssertEqual(told("push_token").last?["token"].string, "abcd")
+        XCTAssertFalse(told("live").isEmpty)
+        XCTAssertFalse(MockSocket.tokens.contains { $0.worker && $0.frame["type"] == "live" }, "desk updates none")
+        XCTAssertEqual(home.liveRegistration?.start, true)
+        XCTAssertEqual(computers.name, "desk")
+        XCTAssertNil(home.session)
+        XCTAssertEqual(sends("waits"), 1, "what waits there still waits")
+    }
+
+    /// Left just as the link comes up, its welcome is read too late.
+    func testAWelcomeAfterLeavingDoesNotUseUpTheResend() async throws {
+        let computers = await started()
+        let home = computers.model
+        MockSocket.cutSends = [.unheard]
+        home.send(text: "left early", topic: "t-running")
+        await until("it went, and its link dropped") { self.sends("left early") == 1 && !home.isOnline }
+        let late = home.sessions
+        computers.choose(try worker(computers, desk))
+        // On screen again, so only the session tells the late welcome from its own.
+        computers.choose(computers.all[0])
+        let welcome: JSON = ["type": "welcome", "epoch": "mock", "seq": .number(Double(home.state.seq)), "device": "mock-device"]
+        home.take(welcome, text: welcome.serialized(), from: late)
+        XCTAssertEqual(home.unanswered.values.map(\.resent), [false])
+        await until("it went") { self.message(home, "left early")?.delivery == .accepted }
+        XCTAssertEqual(sends("left early"), 2)
+    }
+
     func testAChosenCoordinatorIsNeverLeftByItselfAndSaysItCantBeReached() async throws {
         let computers = await started()
         computers.choose(computers.all[0])
@@ -270,6 +378,34 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(computers.name, "Coordinator")
         XCTAssertEqual(computers.model.path, [.topic("t-lead")])
         XCTAssertEqual(computers.model.toast?.text, "Switched to Coordinator to open this chat")
+    }
+
+    /// Before a choice the app moves by itself, and a tapped push chooses nothing.
+    func testATappedPushChoosesNoComputerBeforeTheOwnerDid() async throws {
+        let computers = await started()
+        let model = computers.model
+        model.openPush(["topic": "t-new", "worker": desk])
+        XCTAssertTrue(computers.model === model)
+        XCTAssertNil(model.chosen)
+        XCTAssertNotNil(model.pendingPush, "it waits for its chat")
+        XCTAssertNil(launch().model.chosen, "none kept")
+        model.openPush(["topic": "t-lead", "fleet_key": "fleet-t-lead", "worker": desk])
+        XCTAssertEqual(model.path, [.topic("t-lead")])
+    }
+
+    /// The chosen computer has a moment to list a chat just started.
+    func testAPushForANewChatWaitsAMomentBeforeItSwitches() async throws {
+        let computers = await started()
+        computers.choose(try worker(computers, desk))
+        let chosen = computers.model
+        XCTAssertTrue(chosen.state.topics.isEmpty)
+        chosen.openPush(["topic": "t-other", "fleet_key": "fleet-t-coach"])
+        XCTAssertTrue(computers.model === chosen)
+        await until("listed, and open") { chosen.path == [.topic("t-coach")] }
+        AppModel.pushMoment = 100_000_000
+        chosen.openPush(["topic": "t-lead", "fleet_key": "fleet-t-unlisted"])
+        XCTAssertTrue(computers.model === chosen)
+        await until("switched") { computers.name == "Coordinator" }
     }
 
     func testAChosenComputerThatRefusesKeepsThePairing() async throws {

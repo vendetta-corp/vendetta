@@ -414,6 +414,8 @@ final class AppModel {
     var sharedProject: String?
     /// The shares it came in, whole on disk until the form that takes them is done with them.
     @ObservationIgnored var sharedTaken: [(queue: ShareQueue, share: TakenShare)] = []
+    /// The sessions made so far: only the last one's frames count, and only until it is stopped.
+    @ObservationIgnored var sessions = 0
     /// What an earlier run of the app left unsent was put back.
     @ObservationIgnored var sharesRestored = false
     var tasks: TaskList? {
@@ -642,7 +644,7 @@ final class AppModel {
     @ObservationIgnored var sendsOut: [String: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored var pushToken: (token: String, sandbox: Bool)?
     /// The Live Activities this phone shows, reported to the server.
-    @ObservationIgnored let liveActivities = LiveActivities()
+    @ObservationIgnored var liveActivities = LiveActivities()
     /// `features.live_activities`, from this connection's snapshot, welcome, or features event.
     var liveSupported = false
     /// What the server holds for this device after its last `live` frame:

@@ -228,6 +228,7 @@ extension AppModel {
             backgrounded = nil
             takeShares()
             ensureLiveStatus()
+            computers?.report()
             if away > 5, let session {
                 let known = offersKnown
                 offersKnown = false
@@ -339,7 +340,8 @@ extension AppModel {
     func registerPush(token: Data, sandbox: Bool) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
         pushToken = (hex, sandbox)
-        if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
+        if isOnline { send(Self.pushFrame((hex, sandbox))) }
+        if away { computers?.tokensChanged() }
     }
 
     /// The `live` frame, once the server says it takes it (`features.live_activities`).
@@ -386,23 +388,23 @@ extension AppModel {
     /// just started, opens once it is, unless the owner went elsewhere meanwhile.
     func openPush(_ target: PushTarget) {
         // Another computer's: its chat as listed here, else there.
-        if let sender = computers?.sender(of: target) {
-            guard case .open(let topic) = listed(target, foreign: true) else { computers?.follow(target, to: sender); return }
-            show(.topic(topic))
-            return
-        }
+        let sender = computers?.sender(of: target)
         pendingPush?.expiry.cancel()
         pendingPush = nil
-        if case .open(let topic) = target.resolve(in: state) {
+        if case .open(let topic) = listed(target, foreign: sender != nil) {
             show(.topic(topic))
             return
         }
+        // Its id is the sender's own: without a key it can never be listed here.
+        if let sender, target.fleetKey == nil { computers?.follow(target, to: sender); return }
         let from = here()
         let expiry = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
+            // A chat just started may be this computer's too, which lists it in a moment.
+            try? await Task.sleep(nanoseconds: sender == nil ? Self.pushWaitLimit : Self.pushMoment)
             guard !Task.isCancelled, let self, self.pendingPush?.target == target else { return }
             self.pendingPush = nil
             guard self.stayed(from) else { return }
+            if let sender { self.computers?.follow(target, to: sender); return }
             self.toast = Toast(
                 text: self.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat",
                 isError: true)
@@ -483,9 +485,13 @@ extension AppModel {
     /// How long a tapped push waits for its chat to be listed.
     static var pushWaitLimit: UInt64 = 30_000_000_000
 
+    /// How long the chosen computer has to list the chat of another's push before the app switches.
+    nonisolated(unsafe) static var pushMoment: UInt64 = 3_000_000_000
+
     /// A waiting push's chat is listed now.
     func openPendingPush() {
-        guard let pending = pendingPush, case .open(let topic) = pending.target.resolve(in: state) else { return }
+        guard let pending = pendingPush else { return }
+        guard case .open(let topic) = listed(pending.target, foreign: computers?.sender(of: pending.target) != nil) else { return }
         pending.expiry.cancel()
         pendingPush = nil
         if stayed(pending.from) { show(.topic(topic)) }

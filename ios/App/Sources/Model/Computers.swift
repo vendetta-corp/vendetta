@@ -1,6 +1,7 @@
 import Foundation
 import LiveActivity
 import ShareQueue
+import UIKit
 import VendettaKit
 
 /// What the app can connect to: the server it is paired with, or a worker that server's coordinator named.
@@ -69,6 +70,16 @@ final class Computers {
     /// What other apps shared with this one; none in tests that name no queue.
     @ObservationIgnored var shares: () -> ShareQueue? = { VendettaApp.testing || VendettaApp.hostsUnitTests ? nil : .shared() }
 
+    /// What an earlier run of the app left unsent was put back: once a run, as what is taken now is being sent.
+    @ObservationIgnored var sharesRestored = false
+    /// The iPhone's Live Activities, one list for every model: the coordinator updates them whichever is on screen.
+    @ObservationIgnored private let live = LiveActivities()
+    /// Whether the coordinator has this iPhone's tokens, told while another computer is on screen.
+    private(set) var reported = false
+    /// They changed since it was told, or it was not told yet.
+    @ObservationIgnored private var due = true
+    @ObservationIgnored private var reporting: Task<Void, Never>?
+
     init(
         factory: SocketFactory, keychain: CredentialStore, defaults: UserDefaults = .standard,
         paths: @escaping () -> PathSource? = { SystemPathSource() },
@@ -91,6 +102,7 @@ final class Computers {
         model = make(shown, chosen)
         models[shown.id] = model
         model.computers = self
+        model.liveActivities = live
     }
 
     /// The server this device is paired with: the coordinator, once it named its workers.
@@ -140,9 +152,14 @@ final class Computers {
         if next !== model {
             let left = model
             let foreground = left.foreground
+            if !left.away {
+                reported = left.isOnline && (left.liveRegistration != nil || !left.liveSupported)
+                due = !reported
+            }
             left.leave()
             next.foreground = foreground
             next.pushToken = left.pushToken
+            next.liveStatusOn = left.liveStatusOn
             model = next
         }
         next.hold(computer)
@@ -166,10 +183,14 @@ final class Computers {
 
     /// The shares waiting for one of `model`'s chats stay its own: another computer has other chats by those ids.
     func keepShares(in queue: ShareQueue, for model: AppModel) {
-        let waiting = queue.pendingShares().filter { if case .chat = $0.target { true } else { false } }.map(\.id)
-        let kept = defaults.dictionary(forKey: Self.sharesKey) as? [String: String] ?? [:]
+        keep(queue.pendingShares().filter { if case .chat = $0.target { true } else { false } }.map(\.id), in: queue, for: model)
+    }
+
+    /// Notes `ids` as `model`'s, but for those another computer has; those gone from the queue are forgotten.
+    func keep(_ ids: [String], in queue: ShareQueue, for model: AppModel) {
+        let kept = (defaults.dictionary(forKey: Self.sharesKey) as? [String: String] ?? [:]).filter { queue.holds($0.key) }
         let id = model.chosen?.id ?? Computer.paired
-        defaults.set(Dictionary(uniqueKeysWithValues: waiting.map { ($0, kept[$0] ?? id) }), forKey: Self.sharesKey)
+        defaults.set(kept.merging(ids.map { ($0, id) }) { had, _ in had }, forKey: Self.sharesKey)
     }
 
     /// Whether the share waits for another computer than `model`'s.
@@ -182,12 +203,15 @@ final class Computers {
         if let model = models[computer.id] { return model }
         let model = make(computer, computer)
         model.computers = self
+        model.liveActivities = live
         models[computer.id] = model
         return model
     }
 
-    /// The computer a push came from, when it is another than the one shown.
+    /// The computer a push came from, when it is another than the one chosen. None before a choice: the app moves by
+    /// itself then, and a tap chooses nothing for the owner.
     func sender(of target: PushTarget) -> Computer? {
+        guard model.chosen != nil else { return nil }
         let sender: Computer
         switch target.sender {
         case .here: return nil
@@ -208,6 +232,43 @@ final class Computers {
         choose(sender)
         model.openPush(PushTarget(topic: target.topic, fleetKey: target.fleetKey))
         model.toast = AppModel.Toast(text: "Switched to \(sender.name) to open this chat", stays: true)
+    }
+
+    /// The coordinator's model, whose Live Activities these are.
+    var coordinator: AppModel { held(home) }
+
+    /// A token or a Live Activity changed: the coordinator hears it, on the app's link or on one of its own.
+    func tokensChanged() {
+        guard model.away else { return model.sendLiveActivities() }
+        due = true
+        report()
+    }
+
+    /// While another computer is on screen, tells the coordinator what it has not heard. One that can't be reached is
+    /// tried again when the app comes back or connects, and at the next change.
+    func report() {
+        guard model.away, due, reporting == nil, !VendettaApp.testing else { return }
+        var awake = UIBackgroundTaskIdentifier.invalid
+        func rest() {
+            UIApplication.shared.endBackgroundTask(awake)
+            awake = .invalid
+        }
+        // iOS runs the app only for a moment when the server starts an activity.
+        awake = UIApplication.shared.beginBackgroundTask(withName: "Tokens") { rest() }
+        reporting = Task {
+            // An activity and its token come one after the other.
+            try? await Task.sleep(for: .milliseconds(300))
+            while model.away, due {
+                due = false
+                reported = await coordinator.report(model.pushToken)
+                if !reported {
+                    due = true
+                    break
+                }
+            }
+            reporting = nil
+            rest()
+        }
     }
 
     /// The lock screen's answers run here, even when iOS started the app only for one: installed at launch, before

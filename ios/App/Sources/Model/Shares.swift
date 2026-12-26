@@ -7,28 +7,32 @@ import UniformTypeIdentifiers
 /// the App Group for a chat or a new chat, and the chats it offers, which the
 /// app lists for it.
 extension AppModel {
+    private var shareQueue: ShareQueue? { computers?.shares() ?? .shared() }
+
     /// Sends what the extension left. A chat's share goes once Vendetta is
     /// online, so it is never failed as offline; a new chat's opens the new
     /// chat screen with its files, caption, and project. Files are prepared
     /// as the composer prepares them: videos as videos, large files uploaded.
-    func takeShares(from queue: ShareQueue? = .shared()) {
-        guard hasCredentials, let queue else { return }
+    /// Only the computer on screen takes shares: one connected behind it, to answer from the lock screen, has other chats.
+    func takeShares(from named: ShareQueue? = nil) {
+        guard hasCredentials, shown, let queue = named ?? shareQueue else { return }
         queue.prune()
-        if !sharesRestored {
+        if !(computers?.sharesRestored ?? sharesRestored) {
             sharesRestored = true
+            computers?.sharesRestored = true
             queue.restore()
         }
         let from = sharedFrom ?? here()
         var waits = false
         for record in queue.pendingShares() {
-            if case .chat = record.target {
-                // Another computer's chat: it waits for that one.
-                if computers?.keepsShare(record.id, from: self) == true { continue }
-                if !isOnline {
-                    waits = true
-                    continue
-                }
+            // Another computer's: it waits for that one.
+            if computers?.keepsShare(record.id, from: self) == true { continue }
+            if case .chat = record.target, !isOnline {
+                waits = true
+                continue
             }
+            // Noted first: ended while its files are prepared, the next launch puts it back for this computer.
+            computers?.keep([record.id], in: queue, for: self)
             guard let taken = queue.take(record.id) else { continue }
             preparing += 1
             Task {
@@ -113,7 +117,7 @@ extension AppModel {
     /// Lists the Master, the chats most recently active, and the projects a
     /// new chat can start in, for the extension to offer.
     func saveShareTargets() {
-        guard hasCredentials, synced, let queue = ShareQueue.shared() else { return }
+        guard hasCredentials, synced, shown, let queue = shareQueue else { return }
         let tree = listing.tree(exited: false)
         let master = tree.master.map { ShareTargets.Chat(id: $0.id, title: "Master") }
         let recent = listing.topics.values
