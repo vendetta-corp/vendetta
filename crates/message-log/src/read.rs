@@ -163,7 +163,7 @@ fn chats(db: &Connection, which: &str, params: impl Params) -> Result<Vec<(i64, 
 pub(crate) fn rows(db: &Connection, which: &str, params: impl Params) -> Result<Vec<Row>> {
     let mut statement = db.prepare_cached(&format!("{ROW} {which}"))?;
     let mut files = db.prepare_cached(
-        "SELECT file.hash, file.size, file.type FROM row_file JOIN file USING (hash)
+        "SELECT file.hash, file.size, row_file.type FROM row_file JOIN file USING (hash)
          WHERE row_file.chat = ?1 AND row_file.key = ?2 ORDER BY row_file.place",
     )?;
     let mut found = statement.query(params)?;

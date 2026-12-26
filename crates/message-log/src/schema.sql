@@ -49,8 +49,7 @@ CREATE TABLE row (
 -- Pictures, voice and documents: the bytes are in `files/HASH` beside the database.
 CREATE TABLE file (
     hash TEXT PRIMARY KEY,
-    size INTEGER NOT NULL,
-    type TEXT NOT NULL
+    size INTEGER NOT NULL
 ) WITHOUT ROWID;
 
 CREATE TABLE row_file (
@@ -58,6 +57,7 @@ CREATE TABLE row_file (
     key   INTEGER NOT NULL,
     place INTEGER NOT NULL,
     hash  TEXT NOT NULL,
+    type  TEXT NOT NULL,
     PRIMARY KEY (chat, key, place)
 ) WITHOUT ROWID;
 CREATE INDEX row_file_hash ON row_file (hash);

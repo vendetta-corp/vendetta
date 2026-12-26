@@ -186,6 +186,15 @@ fn a_row_that_says_more_keeps_its_place() {
     assert!(after.rev > before.rev);
     assert_eq!(after.files.len(), 2);
     assert_eq!(log.file(&after.files[1].hash).unwrap().unwrap(), b"2");
+
+    // The same bytes under another type are another row's own business.
+    let mut other = entry("other", Kind::File);
+    other.content.files = vec![picture(b"1")];
+    other.content.files[0].media_type = "text/plain".into();
+    log.append("a", std::slice::from_ref(&other), None).unwrap();
+    let at = log.position().unwrap();
+    log.append("a", &[tool, other], None).unwrap();
+    assert_eq!(log.position().unwrap(), at);
 }
 
 #[test]

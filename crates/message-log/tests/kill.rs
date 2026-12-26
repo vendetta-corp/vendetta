@@ -85,7 +85,7 @@ fn writer() {
     let mut out = std::io::stderr();
     let mut say = |what: String| out.write_all(format!("done {what}\n").as_bytes()).unwrap();
     log.put_chat(&chat("main")).unwrap();
-    for step in 0.. {
+    for step in 0..u32::MAX {
         let name = format!("{seed}-{step}");
         match random.below(10) {
             0..=3 => {
@@ -143,6 +143,7 @@ fn killed(folder: &Path, seed: u64, random: &mut Random) -> Vec<String> {
     for _ in 0..random.below(12) {
         said.push(lines.next().expect("the writer goes on").unwrap());
     }
+    // sleep-ok: the random moment itself; nothing is waited for
     std::thread::sleep(Duration::from_micros(random.below(15_000)));
     writer.kill().unwrap();
     writer.wait().unwrap();

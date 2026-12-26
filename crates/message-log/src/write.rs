@@ -269,12 +269,12 @@ fn attach(db: &Connection, folder: &Path, no: i64, key: i64, files: &[NewFile]) 
         if !fs::metadata(&path).is_ok_and(|there| there.len() == new.bytes.len() as u64) {
             vendetta_safe_fs::write_private(&path, &new.bytes)?;
         }
+        db.prepare_cached("INSERT INTO file (hash, size) VALUES (?1, ?2) ON CONFLICT DO NOTHING")?
+            .execute((&file.hash, file.size))?;
         db.prepare_cached(
-            "INSERT INTO file (hash, size, type) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            "INSERT INTO row_file (chat, key, place, hash, type) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?
-        .execute((&file.hash, file.size, &file.media_type))?;
-        db.prepare_cached("INSERT INTO row_file (chat, key, place, hash) VALUES (?1, ?2, ?3, ?4)")?
-            .execute((no, key, place, &file.hash))?;
+        .execute((no, key, place, &file.hash, &file.media_type))?;
     }
     Ok(())
 }
