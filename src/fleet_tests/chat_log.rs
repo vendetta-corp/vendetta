@@ -22,6 +22,8 @@ fn texts(page: &LogPage) -> Vec<&str> {
 
 #[test]
 fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off() {
+    // What is deleted and still has its transcript is not read again.
+    timers(&[("MESSAGE_LOG_LIST", "300")]);
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (bridge, socket) = (
         scratch.path().join("bridge.py"),
@@ -38,7 +40,7 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     let id = b.join(&coordinator, "b");
     let (mut one, before) = agent(&b, "before", "said-before-clear");
     copies.same(&b, &id, &["said-before-clear"]);
-    let after = clear(&b, &mut one, "said-after-clear");
+    let after = clear(&b, &mut one, "after", "said-after-clear");
     copies.same(&b, &id, &["said-before-clear", "said-after-clear"]);
     let relayed = connect(&socket);
 

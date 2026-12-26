@@ -8,7 +8,10 @@
 
 pub(super) mod reading;
 
-use super::{link::Link, serve::Coordinator};
+use super::{
+    link::{Link, Unsent},
+    serve::Coordinator,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -20,7 +23,10 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, Room, Watch};
-use vendetta_protocol::{conversation_identity, rpc::teams::AgentDeleted, worker_identity};
+use vendetta_protocol::{
+    WORKER_STARTING, conversation_identity, rpc::teams::AgentDeleted, worker_identity,
+};
+use vendetta_protocol_rt::Uncertain;
 
 /// Below this much free no rows and files are taken, so the coordinator's own state still fits.
 /// Each copy sets a little aside for deleting.
@@ -34,6 +40,9 @@ const LOOK: Duration = Duration::from_secs(60);
 const WAITING: usize = 8192;
 /// How long a worker has to delete one: it may have to stop the agent first.
 const DELETE: Duration = Duration::from_secs(120);
+/// How often it is asked on one link, and how long after it did not answer.
+const ASKS: u32 = 5;
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// A copy, once its worker or the owner needed it.
 type Open = Arc<Mutex<Option<Copied>>>;
@@ -390,7 +399,7 @@ pub(super) fn linked(logs: &Arc<MessageLogs>, id: &str, link: Arc<Link>) {
             for deletion in waiting {
                 if let Err(error) = delete_there(&logs, &link, &deletion) {
                     // It waits for the next link.
-                    eprintln!("Coordinator: worker {id} did not delete an agent: {error:#}");
+                    eprintln!("Coordinator: a deletion on worker {id} waits: {error:#}");
                 }
             }
             // It asks again what to do: send one it kept, or hear of the deletions after these.
@@ -406,22 +415,56 @@ fn now_ms() -> i64 {
     since.map_or(0, |since| since.as_millis() as i64)
 }
 
-fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Result<()> {
-    // The owner asked, as only they can.
-    let mut lease = link.lease_for_caller(true)?;
-    // Not when: their clocks may differ.
-    let ago = now_ms().saturating_sub(deletion.at_ms);
-    let asked = json!({"agent": deletion.agent, "exited": deletion.exited, "asked_ms_ago": ago});
-    let answer = lease.call("delete_agent", asked, DELETE);
-    drop(lease);
-    let kept = match answer {
-        Ok(answer) => {
-            let answer: AgentDeleted = serde_json::from_value(answer)?;
-            (!answer.deleted).then(|| answer.reason.unwrap_or_else(|| "It was refused".into()))
+/// Asks a worker to delete one, again where it did not answer. An error is that the link ended.
+fn ask(link: &Arc<Link>, deletion: &Deletion) -> Result<Result<Value>> {
+    for no in 0..ASKS {
+        if no > 0 {
+            std::thread::sleep(vendetta_protocol::timer("DELETION_AGAIN", ASK_AGAIN));
         }
+        // The owner asked, as only they can.
+        let error = match link.lease_for_caller(true) {
+            Ok(mut lease) => {
+                // Not when: their clocks may differ.
+                let ago = now_ms().saturating_sub(deletion.at_ms);
+                let asked = json!({
+                    "agent": deletion.agent, "exited": deletion.exited, "asked_ms_ago": ago,
+                });
+                let timeout = vendetta_protocol::deadline("DELETION", DELETE);
+                match lease.call("delete_agent", asked, timeout) {
+                    Err(error)
+                        if error.is::<Uncertain>()
+                            || error.is::<Unsent>()
+                            || error.to_string().starts_with(WORKER_STARTING) =>
+                    {
+                        error
+                    }
+                    answer => return Ok(answer),
+                }
+            }
+            Err(error) => error,
+        };
+        ensure!(!link.closed(), error);
+    }
+    Ok(Err(anyhow!("It gave no answer {ASKS} times")))
+}
+
+fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Result<()> {
+    let answer = ask(link, deletion)?.and_then(|answer| {
+        let answer: AgentDeleted = serde_json::from_value(answer)?;
+        Ok((!answer.deleted).then(|| answer.reason.unwrap_or_else(|| "It was refused".into())))
+    });
+    let kept = match answer {
+        Ok(kept) => kept,
         // It is there no more.
         Err(error) if error.to_string().starts_with("unknown_agent") => None,
-        Err(error) => return Err(error),
+        // Why may name files, and stays here.
+        Err(error) => {
+            eprintln!(
+                "Coordinator: worker {} could not delete an agent: {error:#}",
+                deletion.worker
+            );
+            Some("It could not be deleted there".into())
+        }
     };
     let Some(reason) = kept else {
         return logs.change(|waiting| waiting.retain(|one| one != deletion));

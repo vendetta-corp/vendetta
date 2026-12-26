@@ -17,11 +17,12 @@ In the VM, as `owner`, with Claude Code's binary copied in, and a PATH that
 has its system tools made macOS's (no `timeout`, `nproc`, `setsid`, `flock`,
 `tac`, `sha256sum`; `dd`, `chmod`, `sed -i`, `stat`, `date`, `install`, `cp`,
 `mv`, `readlink`, `grep`, `xargs`, `base64`, `mktemp`, `head` refusing their
-GNU-only forms, each refusal logged), by PATH and by /usr/bin path alike: clone main
-and, at a terminal, `bash install.sh` as docs/install.md says, building from nothing:
+GNU-only forms, each refusal logged), by PATH and by /usr/bin path alike: at a terminal,
+`curl vendetta.sh/install.sh | bash` as docs/install.md says (integrations/get.sh), its release
+this commit's own: the archives scripts/release/pack.sh makes, of the test build, served here.
 Enter at the plugin picker, yes to the worker's service. Then: exactly the defaults
 installed (tmux detected, Kitty not), the record, the worker running; `vendetta plugin
-install` building a group (and what it needs), `remove` and `uninstall` taking only the
+install` adding a group (and what it needs), `remove` and `uninstall` taking only the
 group named; a rerun keeping the choice; `install.sh --all` (any error fails); the
 worker's unit as docs/notifications.md says, up again after a reboot. A sandbox project
 added on the VM with `--host`, its agent answering through the link, back by itself
@@ -36,23 +37,28 @@ reinstalled; `install.sh --uninstall` leaving only the config and chats and the
 owner's own hooks, and `--purge` those too. Every macOS-shim refusal fails the run.
 
 The VM's packages are installed once into a provisioned copy of the cloud image
-(~/.cache/vendetta-tests/fleet-vm-provisioned-KEY.qcow2, KEY naming the image and the package list;
-its users, keys, and machine id are made fresh each run), and its Rust toolchain lives on a cache
-disk kept between runs (~/.cache/vendetta-tests/fleet-vm-cache.qcow2); Vendetta builds from nothing
-each run.
+(~/.cache/vendetta-tests/fleet-vm-ready-KEY.qcow2, KEY naming the image and the package list;
+its users, keys, and machine id are made fresh each run).
 Skipped without /dev/kvm, qemu, or xorriso.
 
-With --release TAG, the install part alone, from GitHub release TAG, as vendetta.sh/install.sh
-does (integrations/get.sh, at a terminal), with no Rust in the VM: plugins are downloaded.
+With --source, all of it on a clone of main, `bash install.sh` building Vendetta from nothing: over an
+hour on four cores, so only the whole nightly runs it. Its Rust toolchain lives on a cache disk kept
+between runs (~/.cache/vendetta-tests/fleet-vm-cache.qcow2).
 
-Usage: tests/fleet_vm.py [--keep] [--no-shim] [--runtime docker|podman] [--release TAG]
+With --release TAG, the install part alone, from GitHub release TAG.
+
+Usage: tests/fleet_vm.py [--keep] [--no-shim] [--runtime docker|podman]
+                          [--source | --archives DIR | --release TAG]
   --keep     keep everything running at the end until SCRATCH/done exists, and the folder;
              without it, a failed run keeps only the .log files in SCRATCH
   --no-shim  run with the VM's own GNU tools
+  --archives a build.yml artifact's folder (gh run download RUN -n vendetta-COMMIT) in place of the test
+             build, which a host with a glibc newer than the VM's needs
   --runtime  this host's runtime for the sandbox image (podman by default; docker builds leave the tests slice)
 """
 import argparse
 import contextlib
+import functools
 import hashlib
 import http.server
 import json
@@ -87,13 +93,19 @@ GIT_TOKEN = forge.TOKENS[0]
 MARK = 'http'
 BOOT_S = int(os.environ.get('VENDETTA_TEST_VM_BOOT_MS', '900000')) / 1000
 BUILD_S = int(os.environ.get('VENDETTA_TEST_VM_BUILD_MS', '5400000')) / 1000
-CPUS = os.environ.get('VENDETTA_TEST_VM_CPUS', '8')
-MEMORY = os.environ.get('VENDETTA_TEST_VM_MEMORY', '10240')
+# As many as it may use here (nproc counts the tests slice's quota): a guest with more stalls for minutes.
+CPUS = os.environ.get('VENDETTA_TEST_VM_CPUS') or str(
+    max(2, min(8, int(subprocess.run(['nproc'], capture_output=True, text=True).stdout)))
+    if shutil.which('nproc') else 2)
+MEMORY = os.environ.get('VENDETTA_TEST_VM_MEMORY', '6144')
+BUILD_MEMORY = os.environ.get('VENDETTA_TEST_VM_MEMORY', '10240')
+VM_GLIBC = (2, 41)
 CACHE = Path.home() / '.cache/vendetta-tests/fleet-vm-cache.qcow2'
 # What docs/sandboxes.md says a remote needs, for `admin`'s sandbox, among them.
-PACKAGES = ['git', 'tmux', 'build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev',
-            'curl', 'ca-certificates', 'python3', 'dbus-user-session', 'podman', 'uidmap', 'passt',
-            'fuse-overlayfs', 'catatonit', 'ffmpeg']
+PACKAGES = ['git', 'tmux', 'libasound2t64', 'libpipewire-0.3-0t64', 'curl', 'ca-certificates', 'python3', 'dbus-user-session',
+            'podman', 'uidmap', 'passt', 'fuse-overlayfs', 'catatonit', 'ffmpeg']
+# What a build from source needs too.
+BUILD_PACKAGES = ['build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev']
 IMAGE_URL = 'https://cloud.debian.org/images/cloud/trixie/latest'
 IMAGE_NAME = 'debian-13-genericcloud-amd64.qcow2'
 PATH = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
@@ -220,14 +232,16 @@ def base_image():
     return image
 
 
-def provisioned_image():
-    """The cloud image with PACKAGES installed, made once by a boot that installs them and powers
+def provisioned_image(packages):
+    """The cloud image with `packages` installed, made once by a boot that installs them and powers
     off: each run's cloud-init then only updates the package lists. Its cloud-init instance is
     another's and its machine id empty, so a run's VM makes its users, keys, and machine id anew."""
     base = base_image()
-    key = hashlib.sha256(json.dumps([str(base), base.stat().st_size, int(base.stat().st_mtime), PACKAGES])
+    key = hashlib.sha256(json.dumps([str(base), base.stat().st_size, int(base.stat().st_mtime), packages])
                          .encode()).hexdigest()[:12]
-    image = Path.home() / f'.cache/vendetta-tests/fleet-vm-provisioned-{key}.qcow2'
+    # Each list's own name: a new image takes the place of the last of its list.
+    kind = 'fleet-vm-provisioned' if packages != PACKAGES else 'fleet-vm-ready'
+    image = Path.home() / f'.cache/vendetta-tests/{kind}-{key}.qcow2'
     if image.is_file():
         return image
     with tempfile.TemporaryDirectory(prefix='vfp-', dir=image.parent) as folder:
@@ -240,7 +254,7 @@ def provisioned_image():
             '#cloud-config',
             'users: []',
             'package_update: true',
-            f'packages: [{", ".join(PACKAGES)}]',
+            f'packages: [{", ".join(packages)}]',
             'runcmd:',
             '  - apt-get clean',
             '  - truncate -s 0 /etc/machine-id',
@@ -257,9 +271,9 @@ def provisioned_image():
              '-netdev', 'user,id=n0', '-device', 'virtio-net-pci,netdev=n0',
              '-display', 'none', '-serial', f'file:{root / "serial.log"}', '-no-reboot'], timeout=BOOT_S)
         serial = (root / 'serial.log').read_text(errors='replace')
-        assert 'finished at' in serial and 'Failed to install packages' not in serial, \
+        assert 'finished at' in serial and 'attempting to install packages' not in serial, \
             f'provisioning the VM image did not finish:\n{serial[-4000:]}'
-        for old in image.parent.glob('fleet-vm-provisioned-*.qcow2'):
+        for old in image.parent.glob(f'{kind}-*.qcow2'):
             old.unlink()
         disk.rename(image)
     return image
@@ -276,14 +290,16 @@ def run(command, check=True, timeout=120, **options):
 class Vm:
     """The fresh host: `admin` for setup only, `owner` the person installing Vendetta."""
 
-    def __init__(self, root):
+    def __init__(self, root, builds=False):
         self.root = root
+        self.builds = builds
+        packages = PACKAGES + (BUILD_PACKAGES if builds else [])
         self.port = free_port()
         for key in ('host_key', 'client_key'):
             run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
-        run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(provisioned_image()),
+        run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(provisioned_image(packages)),
              str(root / 'disk.qcow2'), '32G'])
-        if not CACHE.exists():
+        if builds and not CACHE.exists():
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             run(['qemu-img', 'create', '-q', '-f', 'qcow2', str(CACHE), '40G'])
         client = (root / 'client_key.pub').read_text().strip()
@@ -304,15 +320,15 @@ class Vm:
             '  ed25519_private: |',
             *[f'    {line}' for line in host_key.splitlines()],
             f'  ed25519_public: {(root / "host_key.pub").read_text().strip()}',
-            'fs_setup:',
-            '  - {label: vcache, filesystem: ext4, device: /dev/vdb, overwrite: false}',
-            'mounts:',
-            '  - [/dev/vdb, /cache, ext4, "defaults,nofail", "0", "2"]',
+            *(['fs_setup:',
+               '  - {label: vcache, filesystem: ext4, device: /dev/vdb, overwrite: false}',
+               'mounts:',
+               '  - [/dev/vdb, /cache, ext4, "defaults,nofail", "0", "2"]'] if builds else []),
             'package_update: true',
-            f'packages: [{", ".join(PACKAGES)}]',
+            f'packages: [{", ".join(packages)}]',
             'runcmd:',
             # The owner's toolchain and target outlive the VM; the owner never sees /cache.
-            '  - mkdir -p /cache/owner && chown owner:owner /cache/owner',
+            *(['  - mkdir -p /cache/owner && chown owner:owner /cache/owner'] if builds else []),
             '  - loginctl enable-linger owner',
             # `admin` the sandbox remote, as docs/sandboxes.md sets one up.
             '  - loginctl enable-linger admin',
@@ -344,9 +360,9 @@ class Vm:
 
     def start(self):
         run(['qemu-system-x86_64', '-name', 'vendetta-fleet-vm', '-machine', 'q35,accel=kvm', '-cpu', 'host',
-             '-smp', CPUS, '-m', MEMORY,
+             '-smp', CPUS, '-m', BUILD_MEMORY if self.builds else MEMORY,
              '-drive', f'file={self.root / "disk.qcow2"},if=virtio,discard=unmap',
-             '-drive', f'file={CACHE},if=virtio,discard=unmap',
+             *(['-drive', f'file={CACHE},if=virtio,discard=unmap'] if self.builds else []),
              '-drive', f'file={self.root / "seed.iso"},if=virtio,media=cdrom,readonly=on',
              '-netdev', f'user,id=n0,hostfwd=tcp:127.0.0.1:{self.port}-:22', '-device', 'virtio-net-pci,netdev=n0',
              '-display', 'none', '-serial', f'file:{self.root / "serial.log"}',
@@ -390,7 +406,7 @@ class Vm:
     def kill(self):
         # The cache disk outlives the VM: flushed and unmounted first, so the next run reads it whole.
         with contextlib.suppress(Exception):
-            self.ssh('sync; sudo umount -l /cache; sudo systemctl poweroff', user='admin', check=False, timeout=30)
+            self.ssh('sync; sudo umount -l /cache 2>/dev/null; sudo systemctl poweroff', user='admin', check=False, timeout=30)
             waiting.wait(lambda: not Path(f'/proc/{int((self.root / "qemu.pid").read_text())}').exists(),
                          'the VM did not power off', timeout=60)
         try:
@@ -463,7 +479,41 @@ class Model:
             return any(needle in request['last'] for request in self.requests)
 
 
-def install(vm, scratch, release):
+def pack(out):
+    """This commit's archives in OUT, as build.yml makes them: scripts/release/pack.sh, of the test build
+    (stripped, as a release is) and a stand-in web client."""
+    tree, programs = out / 'tree', out / 'programs'
+    programs.mkdir(parents=True)
+    for name in ('integrations', 'marketplace', 'scripts/release'):
+        shutil.copytree(ROOT / name, tree / name, symlinks=True)
+    for name in ('install.sh', 'config.example.toml', 'LICENSE'):
+        shutil.copy2(ROOT / name, tree / name)
+    (tree / 'web/dist').mkdir(parents=True)
+    (tree / 'web/dist/index.html').write_text('<!doctype html><title>Vendetta</title>\n')
+    for line in (ROOT / 'integrations/plugins.txt').read_text().splitlines():
+        words = line.split()
+        if words[:1] != ['bin'] or '-' in words[2:]:
+            continue
+        if (build.BIN / words[1]).is_file():
+            run(['strip', '-o', str(programs / words[1]), str(build.BIN / words[1])])
+        elif any(word.startswith('when=') for word in words):
+            # Needs GTK 4.20, which the VM lacks: packed, never installed there.
+            (programs / words[1]).write_text('not built\n')
+    archives = out / 'archives'
+    script = str(tree / 'scripts/release/pack.sh')
+    run(['bash', script, 'binaries', str(archives), 'x86_64-unknown-linux-gnu', str(programs)], timeout=600)
+    run(['bash', script, 'kit', str(archives)])
+    (archives / 'SHA256SUMS').write_text(''.join(
+        f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in sorted(archives.glob('*.tar.gz'))))
+    return archives
+
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *arguments):
+        pass
+
+
+def install(vm, scratch, release, exports):
     """As a new person at a terminal: install.sh, its plugins added and removed, and a rerun.
     Returns the installer and the install.sh it leaves behind."""
     installer = f'VENDETTA_VERSION={release} bash ~/get.sh' if release else 'bash install.sh'
@@ -471,7 +521,7 @@ def install(vm, scratch, release):
     how = f'release {release}' if release else 'from nothing'
 
     def sh(command, check=True, timeout=120, tty=False, input=None):
-        return vm.ssh(f'{PATH}; {TERMINAL}; cd ~/vendetta && {command}', check=check, timeout=timeout, tty=tty,
+        return vm.ssh(f'{PATH}; {exports}; cd ~/vendetta && {command}', check=check, timeout=timeout, tty=tty,
                       input=input)
 
     def binaries():
@@ -505,7 +555,7 @@ def install(vm, scratch, release):
                  'the worker never answered', timeout=60)
     print('PASS the worker runs as its service and answers')
 
-    # Adding a group builds it from the checkout; one that needs another adds that too.
+    # Adding a group downloads it, or builds it from the checkout; one that needs another adds that too.
     added = sh('vendetta plugin install discord --yes', timeout=BUILD_S, check=False)
     assert added.returncode == 0, f'plugin install discord:\n{added.stdout}\n{added.stderr}'
     assert 'vendetta-discord' in binaries()
@@ -548,11 +598,11 @@ path.write_text(json.dumps(value))
 EOF'''
 
 
-def uninstall(vm, installer, script, release):
+def uninstall(vm, installer, script, release, exports):
     """install.sh --uninstall: Vendetta's pieces go, the owner's own hooks, config, and chats
     stay; --purge takes the rest."""
     def sh(command, check=True, timeout=120):
-        return vm.ssh(f'{PATH}; {TERMINAL}; cd ~/vendetta && {command}', check=check, timeout=timeout)
+        return vm.ssh(f'{PATH}; {exports}; cd ~/vendetta && {command}', check=check, timeout=timeout)
     sh(OWNERS_HOOK)
     removed = sh(f'{script} --uninstall --yes', check=False, timeout=180)
     assert removed.returncode == 0, f'install.sh --uninstall failed:\n{removed.stdout}\n{removed.stderr}'
@@ -691,7 +741,10 @@ def main():
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--no-shim', action='store_true')
     parser.add_argument('--runtime', choices=['docker', 'podman'], default='podman')
-    parser.add_argument('--release', help='install GitHub release TAG in place of building main, and stop there')
+    how = parser.add_mutually_exclusive_group()
+    how.add_argument('--source', action='store_true', help='build main from nothing in the VM')
+    how.add_argument('--archives', type=Path, help="install a build.yml artifact's folder")
+    how.add_argument('--release', help='install GitHub release TAG, and stop there')
     options = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
     if not os.access('/dev/kvm', os.R_OK | os.W_OK) or not shutil.which('qemu-system-x86_64') \
@@ -706,6 +759,9 @@ def main():
         assert boxes.BINARY.is_file() and boxes.BINARY.with_name('vendetta-provision-ssh').is_file(), \
             f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {boxes.BINARY}'
         assert shutil.which(options.runtime), f'{options.runtime} builds the sandbox image here'
+    libc = tuple(map(int, re.findall(r'\d+', os.confstr('CS_GNU_LIBC_VERSION') or '')))
+    assert options.source or options.archives or options.release or libc <= VM_GLIBC, \
+        f'What this host builds needs glibc {libc}, newer than the VM\'s {VM_GLIBC}: give --archives or --source'
     # The commit tested, read at the start: what changes while the VM boots is not in it.
     # This checkout's HEAD when clean, else main.
     clean = not run(['git', '-C', str(ROOT), 'status', '--porcelain']).stdout.strip()
@@ -817,14 +873,27 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         arch_cli('mcp', 'add', 'cstand', f'http://127.0.0.1:{stand_port_file.read_text()}/mcp')
         print('PASS an owned coordinator with the Claude, git, and tools proxies; worker arch joined')
 
+        # What it installs: this commit's archives, served as a release's are.
+        release, exports = options.release, TERMINAL
+        if not options.source and not release:
+            started = time.monotonic()
+            archives = options.archives or pack(scratch / 'pack')
+            files = http.server.ThreadingHTTPServer(
+                ('127.0.0.1', 0), functools.partial(Files, directory=str(archives.resolve())))
+            threading.Thread(target=files.serve_forever, daemon=True).start()
+            stack.callback(files.shutdown)
+            release = 'v0.0.0-fleet-vm'
+            exports += f' VENDETTA_RELEASE_URL=http://10.0.2.2:{files.server_address[1]}'
+            print(f'PASS the archives are ready in {time.monotonic() - started:.0f} s')
+
         # The fresh host.
         vm_root = scratch / 'vm'
         vm_root.mkdir(mode=0o700)
         started = time.monotonic()
-        vm = Vm(vm_root)
+        vm = Vm(vm_root, builds=options.source)
         print(f'PASS the VM booted and provisioned in {time.monotonic() - started:.0f} s')
         vm.ssh('mkdir -p ~/.local/bin')
-        if options.release:
+        if release:
             vm.copy(ROOT / 'integrations/get.sh', 'get.sh')
             vm.ssh('mkdir -p ~/vendetta')
         else:
@@ -849,9 +918,9 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
             vm.ssh('sudo sh -s', user='admin', input=SHIM)
         path = PATH
         (vm_root / 'path').write_text(path)
-        installer, script = install(vm, scratch, options.release)
+        installer, script = install(vm, scratch, release, exports)
         if options.release:
-            uninstall(vm, installer, script, options.release)
+            uninstall(vm, installer, script, release, exports)
             failed = False
             return
 
@@ -860,7 +929,7 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         vm.ssh('chmod 755 ~/.local/bin/claude && ~/.local/bin/claude --version')
         # Everything, for the fleet: any error fails.
         started = time.monotonic()
-        installed = vm.ssh(f'cd ~/vendetta && {path} bash install.sh --all', timeout=BUILD_S, check=False)
+        installed = vm.ssh(f'{path}; {exports}; cd ~/vendetta && {installer} --all', timeout=BUILD_S, check=False)
         (scratch / 'install-all.log').write_text(installed.stdout + installed.stderr)
         assert installed.returncode == 0, f'install.sh --all failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
         noted = [line for line in (installed.stdout + installed.stderr).splitlines()
@@ -1048,7 +1117,7 @@ EOF''')
         answered(key_of(json.loads(done.stdout)), 'VM-PONG-reinstalled')
         print('PASS the Mod removed with rm -rf ~/.claude/skills/vendetta, reinstalled, and a new agent answers')
 
-        uninstall(vm, installer, script, None)
+        uninstall(vm, installer, script, release, exports)
 
         refusals = shim_log()
         assert not refusals, f'GNU-only calls the macOS shim refused:\n{refusals}'

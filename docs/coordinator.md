@@ -681,10 +681,10 @@ coordinator's `local://`.
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
-delete the chat, also when its computer is off: the computer deletes its own once it is back, and an
-alert tells you if it kept the agent, as when anything was said to it since (by you, a schedule,
-another agent, or Vendetta going on after a usage limit), or when it can't tell: delete it again to
-remove it. Claude's own files are never touched. You are alerted once when a
+delete the chat, also when its computer is off. That computer deletes its own once it is back, if the
+chat is proved unused since; otherwise it stays, and an alert tells you: delete it again to remove
+it. Anything said to it is use (by you, a schedule, another agent, or Vendetta going on after a usage
+limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
 Only your own app reads them. Other people's chats and those of hosts your workers made are not copied.

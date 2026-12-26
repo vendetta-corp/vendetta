@@ -103,6 +103,18 @@ pub fn publish_with(publisher: Publisher) {
     let _ = PUBLISH.set(publisher);
 }
 
+/// Whether the log has a chat of `conversation`.
+pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
+    let Some((harness, session)) = conversation_identity(conversation) else {
+        return Ok(false);
+    };
+    let Some(log) = copier::await_log()? else {
+        return Ok(false);
+    };
+    let kept = copier::lock(&log).has_conversation(harness, session)?;
+    Ok(kept)
+}
+
 /// Rests, or until a deletion is noted.
 fn rest(time: Duration) {
     let noted = NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -401,7 +413,10 @@ impl Keeper {
         } else if all {
             self.failed = true;
         }
+        // Newest first: one its process left by `/clear` or `/resume` comes after what it runs.
+        let mut run = HashSet::new();
         for entry in entries {
+            let runs = run.insert(entry.agent_key());
             if entry.elsewhere() || self.without.contains(&entry.provider) {
                 continue;
             }
@@ -415,7 +430,7 @@ impl Keeper {
             let path = named.or(known);
             let target = Target {
                 path,
-                live: !entry.process_exited(),
+                live: runs && !entry.process_exited(),
                 updated_ms: entry.updated_ms,
                 project: entry.project,
                 title: entry.title,

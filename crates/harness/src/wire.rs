@@ -173,6 +173,15 @@ pub struct LogRead {
     pub mark: u64,
 }
 
+/// The transcript at exactly `path`, and a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaidSince {
+    pub session_id: String,
+    pub path: PathBuf,
+    pub at_ms: i64,
+}
+
 /// What one part of a transcript says.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

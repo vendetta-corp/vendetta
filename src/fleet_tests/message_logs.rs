@@ -2,7 +2,7 @@
 //! the chat whoever was off, and nobody else's to write.
 
 use super::*;
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicUsize};
 use vendetta_message_log::{Copied, Log, Room, Row};
 
 const ROOM: Room = Room {
@@ -30,18 +30,27 @@ pub(super) fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::A
     (agent, conversation)
 }
 
-/// The owner's `/clear` in `agent`, started in the folder `before`: its process goes on to a new
-/// conversation, which says `text`.
-pub(super) fn clear(worker: &Worker, agent: &mut crate::world::Agent, text: &str) -> String {
-    agent.session = "after".into();
-    let sessions = (worker.0.agents_dir()).join("fixture-home/sessions/fixture");
-    let header = json!({"type": "session", "id": "after", "cwd": worker.0.dir.join("before")});
-    std::fs::write(sessions.join("1_after.jsonl"), format!("{header}\n")).unwrap();
+/// `/clear` in `agent`, whose process goes on as conversation `after`, which says `text`.
+pub(super) fn clear(
+    worker: &Worker,
+    agent: &mut crate::world::Agent,
+    after: &str,
+    text: &str,
+) -> String {
+    let sessions = worker.0.agents_dir().join("fixture-home/sessions/fixture");
+    let folder = worker.0.dir.join(&agent.session);
+    let header = json!({"type": "session", "id": after, "cwd": folder});
+    std::fs::write(
+        sessions.join(format!("1_{after}.jsonl")),
+        format!("{header}\n"),
+    )
+    .unwrap();
+    agent.session = after.into();
     worker.0.reply(agent, text);
     let now = chrono::Utc::now().timestamp_millis();
-    let status = json!({"session_id": "after", "updated_ms": now});
+    let status = json!({"session_id": after, "updated_ms": now});
     worker.0.status(agent, status);
-    vendetta_protocol::conversation_key("", "fixture", 0, "", "after")
+    vendetta_protocol::conversation_key("", "fixture", 0, "", after)
 }
 
 /// A folder's files, copied: the log in it is open.
@@ -177,6 +186,8 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
 
 #[test]
 fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
+    // What is deleted and still has its transcript is not read again.
+    timers(&[("MESSAGE_LOG_LIST", "300")]);
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "");
@@ -197,6 +208,10 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     let (working, turn) = agent(&b, "working", "in-a-turn");
     b.0.prompt_record(&working, "asked-before-the-delete");
     b.0.status(&working, json!({"state": "running"}));
+    // Two left by `/clear`, whose processes go on as others.
+    let (mut goes, left) = agent(&b, "left", "left-by-clear");
+    let (mut used_too, left_used) = agent(&b, "left-used", "left-and-used");
+    let before = used_too.session.clone();
     // One that exited, deleted from the chooser's list of those.
     let (ended, exited) = agent(&b, "ended", "exited-before");
     ended.kill();
@@ -221,8 +236,13 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
             "restarted-by-vendetta",
             "asked-before-the-delete",
             "exited-before",
+            "left-by-clear",
+            "left-and-used",
         ],
     );
+    clear(&b, &mut goes, "left-after", "after-the-first");
+    clear(&b, &mut used_too, "left-used-after", "after-the-second");
+    copies.same(&b, &id, &["after-the-first", "after-the-second"]);
 
     coordinator.cut();
     wait(
@@ -241,7 +261,9 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         a.0.as_agent(&caller, "delete_agent", asked.clone())
             .unwrap();
     assert_eq!(by_agent["rejected"], true, "{by_agent}");
-    for key in [&first, &kept, &used, &idle, &restart, &turn] {
+    for key in [
+        &first, &kept, &used, &idle, &restart, &turn, &left, &left_used,
+    ] {
         let deleted = a.owner("delete_agent", json!({"agent": there(key)}));
         assert_eq!(deleted["deleted"], true, "{deleted}");
         assert!(deleted["continues"].as_str().unwrap().contains("is off"));
@@ -255,6 +277,7 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         assert!(!copies.holds(text), "{text}");
     }
     let untouched = [
+        "left-by-clear",
         "stopped-for-idle",
         "restarted-by-vendetta",
         "asked-before-the-delete",
@@ -267,6 +290,8 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     assert!(holds(&log, "goes-while-off"));
     // The owner goes on with one there.
     b.0.reply(&again, "after-the-delete");
+    used_too.session = before;
+    b.0.reply(&used_too, "after-the-delete-too");
     // Vendetta stops one that idles, and restarts another; a turn ends.
     let stop = |agent: crate::world::Agent| {
         b.0.run(|| {
@@ -313,17 +338,37 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     copies.same(
         &b,
         &id,
-        &["kept-after-all", "before-the-delete", "after-the-delete"],
+        &[
+            "kept-after-all",
+            "before-the-delete",
+            "after-the-delete",
+            "left-and-used",
+            "after-the-delete-too",
+            "after-the-first",
+            "after-the-second",
+        ],
     );
+    let agents = b.call("list_agents", json!({}));
+    let runs = |pid| {
+        let mut agents = agents["agents"].as_array().unwrap().iter();
+        agents.any(|one| one["pid"] == pid)
+    };
+    assert!(runs(goes.pid) && runs(used_too.pid), "{agents}");
     wait(
         || "the owner is told".into(),
         || {
             let alerts = b.call("alerts", json!({})).to_string();
             let told = |why: &str| alerts.contains(&format!("Not deleted: {why}"));
-            (told("it is kept") && told("it was used after that;")).then_some(())
+            let used = alerts
+                .matches("Not deleted: it was used after that;")
+                .count();
+            (told("it is kept") && used == 2).then_some(())
         },
     );
     assert!(!copies.holds("goes-while-off"));
+    for text in untouched {
+        assert!(!holds(&log, text) && !copies.holds(text), "{text}");
+    }
     wait(
         || "no deletion waits".into(),
         || {
@@ -331,6 +376,50 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
             (waiting.ok()? == "[]").then_some(())
         },
     );
+}
+
+/// A worker that does not answer is asked again on the same link, and one that can't delete a chat
+/// keeps it: the owner is told, and nothing waits.
+#[test]
+fn a_deletion_that_fails_there_waits_for_no_other_link() {
+    timers(&[("DELETION", "500"), ("DELETION_AGAIN", "50")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let conversation = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let there = vendetta_protocol::worker_key(&b.id, &conversation).unwrap();
+    let deleted = a.owner("delete_agent", json!({ "agent": there }));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+
+    let (asked, alerts) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let _link = b.link(&coordinator, {
+        let (asked, alerts) = (asked.clone(), alerts.clone());
+        Arc::new(move |method, params| match method {
+            "delete_agent" if asked.fetch_add(1, Ordering::SeqCst) == 0 => {
+                std::thread::sleep(Duration::from_millis(1500));
+                Ok(json!({}))
+            }
+            "delete_agent" => bail!("no-words-of-this-error"),
+            "alert" => {
+                alerts.lock().unwrap().push(params["text"].to_string());
+                Ok(json!({}))
+            }
+            _ => bail!("The stand-in serves no {method}"),
+        })
+    });
+    let told = wait(
+        || "the owner is told".into(),
+        || alerts.lock().unwrap().first().cloned(),
+    );
+    assert!(
+        told.contains("Not deleted: it could not be deleted there; delete it again"),
+        "{told}"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that
@@ -345,7 +434,7 @@ fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
     let (mut one, before) = agent(&a, "before", "kept-before-clear");
     a.owner("keep_agents", json!({"agents": [before], "kept": true}));
 
-    let after = clear(&a, &mut one, "goes-after-clear");
+    let after = clear(&a, &mut one, "after", "goes-after-clear");
     copies.same(&a, &id, &["kept-before-clear", "goes-after-clear"]);
     a.owner(
         "ephemeral_agents",

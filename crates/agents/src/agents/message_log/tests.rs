@@ -672,11 +672,13 @@ fn a_chat_that_cannot_be_read_is_not_said_to_be_gone() {
 }
 
 /// Whether a chat deleted while its computer was off was used since: anything said to it counts,
-/// whoever said it, and nothing that comes by itself. The same of what the log has read, and of
-/// what it has yet to.
+/// whoever said it, and nothing known to come by itself; of the rest it can't be told. The same of
+/// what the log has read, and of what it has yet to.
 #[test]
 fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
     const DELETED: &str = "2026-10-13T18:00:00.000Z";
+    const USED: Option<bool> = Some(true);
+    const UNUSED: Option<bool> = Some(false);
     const LATER: &str = "2026-10-13T18:00:01.000Z";
     let asked_ms = chrono::DateTime::parse_from_rfc3339(DELETED).unwrap();
     let asked_ms = asked_ms.timestamp_millis();
@@ -707,26 +709,38 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         )
     };
     let line = |line: &str| user(&format!("{line}\nGo on"));
+    let denied = "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nNo";
+    let failed = |text: &str| {
+        let result = json!([{"type": "tool_result", "tool_use_id": "asked", "is_error": true,
+            "content": text}]);
+        shape.record("later", "user", "", result)
+    };
+    let approved = |text: &str| {
+        let result = json!([{"type": "tool_result", "tool_use_id": "asked", "content": text}]);
+        shape.record("later", "user", "", result)
+    };
+    let queue =
+        |text: &str| json!({"type": "queue-operation", "operation": "enqueue", "content": text});
     let cases = [
-        ("the owner's prompt", true, user("Go on")),
+        ("the owner's prompt", USED, user("Go on")),
         (
             "a schedule's",
-            true,
+            USED,
             line("Vendetta: from the schedule \"Nightly\"."),
         ),
         (
             "a teammate's",
-            true,
+            USED,
             line("Vendetta: from the agent \"Lead\"."),
         ),
         (
             "a prompt by Vendetta's app",
-            true,
+            USED,
             with(user("Go on"), by_vendetta.clone()),
         ),
         (
             "one sent into a turn",
-            true,
+            USED,
             shape.record(
                 "later",
                 "user",
@@ -737,40 +751,40 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         ),
         (
             "one typed into a turn",
-            true,
+            USED,
             with(user(""), queued("prompt")),
         ),
         (
             "a skill",
-            true,
+            USED,
             user(
                 "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the diff</command-args>",
             ),
         ),
-        ("a command", true, user(model)),
+        ("a command", USED, user(model)),
         (
             "a command by Vendetta's app",
-            true,
+            USED,
             with(user(model), by_vendetta.clone()),
         ),
         (
             "a command kept as a system line",
-            true,
+            USED,
             with(
                 user(""),
                 system("local_command", "<command-name>/rename</command-name>"),
             ),
         ),
-        ("a shell line", true, user("<bash-input>ls</bash-input>")),
+        ("a shell line", USED, user("<bash-input>ls</bash-input>")),
         (
             "an answer to a question",
-            true,
+            USED,
             result(json!({"toolUseResult": {"answers": {"Which?": "Blue"}}})),
         ),
-        ("another session's message", true, peer(false)),
+        ("another session's message", USED, peer(false)),
         (
             "Vendetta's own command",
-            false,
+            UNUSED,
             with(
                 user(
                     "<command-name>/reload-plugins</command-name>\n<command-args>--force</command-args>",
@@ -780,12 +794,12 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         ),
         (
             "a shell line's output",
-            false,
+            UNUSED,
             user("<bash-stdout>a.txt</bash-stdout>"),
         ),
         (
             "a command's output",
-            false,
+            UNUSED,
             with(
                 user(""),
                 system(
@@ -796,24 +810,24 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         ),
         (
             "a finished task's notice",
-            false,
+            UNUSED,
             user("<task-notification><tool-use-id>asked</tool-use-id></task-notification>"),
         ),
         (
             "one that came in a turn",
-            false,
+            UNUSED,
             with(user(""), queued("task-notification")),
         ),
-        ("a subagent's report", false, peer(true)),
+        ("a subagent's report", UNUSED, peer(true)),
         (
             "a compaction's summary",
-            false,
+            UNUSED,
             with(user("So far"), json!({"isCompactSummary": true})),
         ),
-        ("a tool's result", false, result(json!({}))),
+        ("a tool's result", UNUSED, result(json!({}))),
         (
             "a stopped turn",
-            false,
+            UNUSED,
             shape.record(
                 "later",
                 "user",
@@ -823,7 +837,7 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         ),
         (
             "the end of a turn",
-            false,
+            UNUSED,
             shape.record(
                 "later",
                 "assistant",
@@ -831,9 +845,38 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
                 json!([{"type": "text", "text": "Done"}]),
             ),
         ),
+        ("a tool that failed", UNUSED, failed("Exit code 1")),
+        ("a tool denied with words", None, failed(denied)),
+        (
+            "a plan approved and edited",
+            None,
+            approved("Go on.\n\nThe plan as the user edited it:\nLess"),
+        ),
+        (
+            "a notice that waits",
+            UNUSED,
+            queue("<task-notification>Done</task-notification>"),
+        ),
+        ("words that wait", None, queue("Go on")),
+        (
+            "words after a reminder",
+            None,
+            user("<system-reminder>Be brief</system-reminder>\nGo on"),
+        ),
+        ("a kind nobody knows", None, json!({"type": "novel"})),
+        (
+            "a system line nobody knows",
+            None,
+            with(user(""), system("novel", "Go on")),
+        ),
+        (
+            "an attachment nobody knows",
+            None,
+            json!({"type": "attachment", "attachment": {"type": "novel"}}),
+        ),
         (
             "how long it took",
-            false,
+            UNUSED,
             with(user(""), system("turn_duration", "")),
         ),
     ];
@@ -846,28 +889,85 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         desk.write(&[desk.record("ask", "assistant", "tool_use", ask)]);
         let mut keeper = desk.keeper();
         desk.read(&mut keeper);
-        let told = || used::told(&desk.claude, &key(), None, asked_ms).unwrap();
-        assert_eq!(told(), Some(false), "before {what}");
+        let told = || used::told(&desk.claude, &key(), asked_ms).ok();
+        assert_eq!(told(), UNUSED, "before {what}");
         record["timestamp"] = json!(LATER);
         desk.write(&[record]);
-        assert_eq!(told(), Some(counts), "{what}, in the transcript");
+        assert_eq!(told(), counts, "{what}, in the transcript");
         desk.read(&mut keeper);
-        assert_eq!(told(), Some(counts), "{what}, in the log");
+        assert_eq!(told(), counts, "{what}, in the log");
     }
 }
 
-/// The log opens a while after the worker started, and a transcript can be in any folder.
+/// Every transcript the history or the log names has to be there and be read to its end; one not
+/// written since the Delete is, whatever its harness.
 #[test]
-fn whether_a_chat_was_used_is_told_by_the_named_transcript_or_not_at_all() {
+fn whether_a_chat_was_used_is_told_by_every_transcript_named_or_not_at_all() {
+    const DELETED: i64 = 1_800_000_000_000;
     let desk = Desk::new("log-used-named");
     let _entered = desk.instance.enter();
     // Nobody ran it from the default folder. The tests run in a process each.
     unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", desk.folder.path().join("config")) };
-    let told = |named, at| used::told(&desk.claude, &key(), named, at);
+    let told = || used::told(&desk.claude, &key(), DELETED);
     let file = desk.transcript();
-    told(Some(&file), 0).expect_err("the named one is gone");
-    told(None, 0).expect_err("nothing is known of it");
+    told().expect_err("nothing is known of it");
+    let older = desk
+        .folder
+        .path()
+        .join("older")
+        .join(file.file_name().unwrap());
+    fs::create_dir_all(older.parent().unwrap()).unwrap();
+    let entries = [(&older, 1), (&file, 2)].map(|(path, at)| {
+        json!({"boot": "earlier", "server": "", "pane": "%1", "tmux_session": "$1",
+            "provider": key().0, "pid": 4_190_000 + at, "process_start": "99",
+            "session_id": SESSION, "state": "idle", "detail": "", "updated_ms": at,
+            "title": "", "project": "", "tab": "", "cwd": "", "session_file": path})
+    });
+    fs::create_dir_all(history::directory()).unwrap();
+    fs::write(
+        history::directory().join("journal.json"),
+        json!(entries).to_string(),
+    )
+    .unwrap();
+    let written = |path: &Path, at_ms: i64| {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(at_ms.cast_unsigned());
+        fs::File::options()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    };
+    told().expect_err("neither is there");
     desk.write(&desk.turn("one"));
-    assert_eq!(told(Some(&file), 0).unwrap(), Some(true));
-    assert_eq!(told(Some(&file), i64::MAX).unwrap(), Some(false));
+    fs::copy(&file, &older).unwrap();
+    written(&older, DELETED - 1);
+    written(&file, DELETED);
+    assert!(!told().unwrap(), "all is from before");
+
+    let whole = fs::read(&file).unwrap();
+    let ends = |what: &str, bytes: &[u8], with: &[u8]| {
+        fs::write(&file, [bytes, with].concat()).unwrap();
+        written(&file, DELETED);
+        told().expect_err(what);
+    };
+    ends("its last line has no end", &whole[..whole.len() - 1], b"");
+    ends("a line is no record", &whole, b"{]\n");
+    let long = vec![b' '; 16 * 1024 * 1024 + 1];
+    ends("a line is too long", &whole, &[&long[..], b"\n"].concat());
+    // Not written since, it says nothing later whatever is in it.
+    written(&file, DELETED - 1);
+    assert!(!told().unwrap());
+    fs::remove_file(&older).unwrap();
+    told().expect_err("the older one is gone");
+
+    // As is one only the log names.
+    fs::remove_dir_all(history::directory()).unwrap();
+    fs::write(&file, &whole).unwrap();
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    written(&file, DELETED - 1);
+    assert!(!told().unwrap());
+    fs::remove_file(&file).unwrap();
+    told().expect_err("the log's is gone");
 }

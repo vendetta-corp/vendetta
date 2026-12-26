@@ -6,6 +6,7 @@ mod blocker;
 mod commands;
 mod composer;
 mod models;
+mod quiet;
 pub mod reload;
 mod titles;
 mod tools;
@@ -561,6 +562,10 @@ impl Plugin for Claude {
 
     fn keeps_log(&self) -> bool {
         true
+    }
+
+    fn quiet(&self, value: &Value) -> bool {
+        quiet::quiet(value)
     }
 
     fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {

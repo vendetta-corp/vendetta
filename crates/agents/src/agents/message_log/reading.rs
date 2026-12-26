@@ -176,18 +176,6 @@ fn wait(log: &Arc<Mutex<Log>>) -> Result<MutexGuard<'_, Log>> {
     }
 }
 
-/// Whether the log has a chat of `conversation`.
-pub fn keeps(conversation: &str) -> bool {
-    let Some((harness, session)) = vendetta_protocol::conversation_identity(conversation) else {
-        return false;
-    };
-    let Some(log) = copier::opened_log() else {
-        return false;
-    };
-    let kept = wait(&log).map(|log| log.has_conversation(harness, session));
-    matches!(kept, Ok(Ok(true)))
-}
-
 fn chats(mut kept: Vec<Kept>, asked: &ChatLogChats) -> LogChats {
     let order = |kept: &Kept| (kept.at_ms, kept.chat.id.clone());
     if let Some(after) = &asked.after {

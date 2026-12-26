@@ -788,6 +788,12 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
+    /// only when all its later records are: one that may not be is not.
+    fn quiet(&self, _value: &Value) -> bool {
+        false
+    }
+
     /// The pictures of a prompt's record.
     fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
         Vec::new()
