@@ -215,28 +215,38 @@ impl Router {
                         ),
                     ));
                 }
-            } else if self.holds_behind_approval(index, update) {
-                return done(self.hold_behind_approval(update, &current));
             }
+        } else if current.state == AgentState::Unknown && command == Some("/stop") {
+            return done(self.hold_stop(update, &current));
+        }
+        if command != Some("/stop") && self.hold_behind_state(index, update, &current)? {
+            return Ok(None);
         }
         if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
-            let reason = if current.state == AgentState::Approval {
-                Refusal::Approval
+            let (reason, why) = if current.state == AgentState::Approval {
+                (Refusal::Approval, status(current.state))
             } else {
-                Refusal::UnknownState
+                (
+                    Refusal::UnknownState,
+                    "What the agent is doing is not known this moment. Nothing was sent; send it again shortly.",
+                )
             };
-            return done(self.rejected_input(update, reason, status(current.state)));
+            return done(self.rejected_input(update, reason, why));
         }
         if command == Some("/stop") {
-            if current.state != AgentState::Running {
-                // Nothing else drops what a terminal holds in a chat with no
-                // Cancel on its messages.
-                let dropped =
-                    if self.terminal_holds(&key) || self.spoken_pending(&update.destination) {
-                        self.drop_waiting(&key)?
-                    } else {
-                        None
-                    };
+            let running = current.state == AgentState::Running;
+            let waiting = self.held_prompts.get(&key);
+            // Nothing else drops what a terminal holds in a chat with no
+            // Cancel on its messages.
+            let dropped = if waiting.is_some_and(|held| held.wait.stop_drops)
+                || (!running
+                    && (self.terminal_holds(&key) || self.spoken_pending(&update.destination)))
+            {
+                self.drop_waiting(&key)?
+            } else {
+                None
+            };
+            if !running {
                 let idle = "Agent is not running; no interrupt was sent.";
                 return done(self.notice(
                     &update.destination,
@@ -247,10 +257,11 @@ impl Router {
                 let Some(why) = error.downcast_ref().copied() else {
                     return Err(error);
                 };
+                let dropped = dropped.map_or(String::new(), |dropped| format!(" {dropped}"));
                 return done(self.rejected_input(
                     update,
                     Refusal::Worker(why),
-                    &not_interrupted(why),
+                    &format!("{}{dropped}", not_interrupted(why)),
                 ));
             }
             let waits = match self.held_prompts.get(&key).map_or(0, |held| held.len()) {
@@ -267,7 +278,10 @@ impl Router {
             };
             return done(self.notice(
                 &update.destination,
-                &format!("Interrupt sent. This does not approve any terminal prompt.{waits}"),
+                &format!(
+                    "Interrupt sent. This does not approve any terminal prompt.{waits}{}",
+                    dropped.map_or(String::new(), |dropped| format!(" {dropped}"))
+                ),
             ));
         }
         if slash {
@@ -335,12 +349,11 @@ impl Router {
                     "Agent transcript is not ready; input was not sent"
                 );
                 let fresh = self.target(&key, root && initial.is_none())?;
-                // An approval opened meanwhile: it waits behind it.
+                // An approval opened meanwhile, or its state is not known now: it waits.
                 if fresh.id == current.id
                     && fresh.process_key == current.process_key
                     && fresh.conversation_key == current.conversation_key
-                    && fresh.state == AgentState::Approval
-                    && self.holds_behind_approval(index, update)
+                    && self.hold_behind_state(index, update, &fresh)?
                 {
                     return Ok(true);
                 }
@@ -359,7 +372,7 @@ impl Router {
             Ok(false)
         })();
         if self.input_preflight(update, baseline)? {
-            return done(self.hold_behind_approval(update, &current));
+            return Ok(None);
         }
         // A Retry goes only to the exact agent its voice was for.
         if let Some(expected) = &update.expected_agent

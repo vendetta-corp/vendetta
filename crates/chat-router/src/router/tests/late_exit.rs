@@ -437,6 +437,10 @@ fn a_stop_or_deletion_refused_before_the_signal_says_why() {
             ("replaced", "Another agent runs this chat's conversation"),
             ("unlisted", "nothing confirms that it exited"),
         ] {
+            // A stop waits until the state is known.
+            if (command, case) == ("/stop", "unknown") {
+                continue;
+            }
             let case_name = format!("{command} {case}");
             let (_directory, harness, mut router) = platform_fixture("running", true);
             router.tick().unwrap();

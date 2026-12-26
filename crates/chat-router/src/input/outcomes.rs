@@ -20,15 +20,14 @@ impl Router {
         index: usize,
         master: bool,
     ) -> Result<bool> {
-        if self.holds_behind_approval(index, update)
-            && let Ok(fresh) = self.target(&current.conversation_key, master)
+        if let Ok(fresh) = self.target(&current.conversation_key, master)
             && fresh.id == current.id
             && fresh.process_key == current.process_key
-            && fresh.state == AgentState::Approval
         {
             self.active()?;
-            self.hold_behind_approval(update, &fresh)?;
-            return Ok(false);
+            if self.hold_behind_state(index, update, &fresh)? {
+                return Ok(false);
+            }
         }
         let validated = self.validate_attachment_target(update, current, master);
         self.input_preflight(update, validated)?;

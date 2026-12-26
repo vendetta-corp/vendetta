@@ -23,7 +23,7 @@ function useWaiting(topic: string, running: boolean) {
   const queue = useApp((s) => s.state.queues[topic]);
   const messages = useApp((s) => s.state.messages[chat.key(topic)]);
   // The array changes in place; what the cards read of it is each owner message's receipt.
-  const waitingKey = useApp((s) => (s.state.messages[chat.key(topic)] ?? []).map((m) => (m.from === "owner" ? `${m.id}${m.receipt ?? ""}${m.cancellable ? "c" : ""}${m.text}` : "")).join("|"));
+  const waitingKey = useApp((s) => (s.state.messages[chat.key(topic)] ?? []).map((m) => (m.from === "owner" ? `${m.id}${m.receipt ?? ""}${m.reason ?? ""}${m.cancellable ? "c" : ""}${m.text}` : "")).join("|"));
   const deliversNow = useApp((s) => {
     if (s.link.kind !== "online") return false;
     const provider = s.state.topics[topic]?.provider ?? s.history?.find((e) => e.topic === topic)?.provider;
@@ -66,7 +66,7 @@ function QueuedMessages({ cards, busy, act, away, headed = false }: Pick<Waiting
     <ul className="queued" aria-label="Queued messages">
       {cards.map((card) => (
         <li key={card.id} className="queued__card">
-          {(card.sending || !headed) && <span className="queued__label">{card.sending ? "Sending" : "Queued"}</span>}
+          {(card.sending || card.reason || !headed) && <span className="queued__label">{card.sending ? "Sending" : (card.reason ?? "Queued")}</span>}
           <span className="queued__text">{card.text}</span>
           {card.actions.length > 0 && !away && (
             <span className="queued__actions">

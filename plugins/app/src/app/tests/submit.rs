@@ -95,9 +95,23 @@ fn send_now_is_pressed_only_on_the_owners_waiting_message() {
         (callback.data.as_str(), callback.message_id.as_str()),
         (crate::SEND_NOW, mine.as_str())
     );
-    // Read: it waits no more.
+    // It says what it waits for.
+    let shown = |hub: &Hub| {
+        let state = hub.lock();
+        let message = state.message(&destination.thread, &mine).unwrap();
+        (message.receipt, message.reason.clone())
+    };
+    let why = "Waiting: Claude is between two steps";
+    assert!(app.input_waits(&destination, &mine, why).unwrap());
+    assert_eq!(
+        shown(&hub),
+        (Some(wire::Receipt::Waiting), Some(why.into()))
+    );
+    // Read: it waits no more, for nothing.
     app.input_delivery(&destination, &mine, Some(wire::Receipt::Read))
         .unwrap();
+    assert_eq!(shown(&hub), (Some(wire::Receipt::Read), None));
+    assert!(!app.input_waits(&destination, &mine, why).unwrap());
     assert!(
         hub.press(1, topic, &mine, crate::SEND_NOW, None, None)
             .is_err()

@@ -1061,3 +1061,58 @@ fn a_message_after_a_stop_does_not_wait_behind_a_send_still_confirming() {
         );
     }
 }
+
+/// Two messages behind a /stop that waits for agy's state: both restore the
+/// conversation after it, in order, though each is sent off the router's thread.
+#[test]
+fn messages_behind_a_waiting_stop_go_in_order_after_it() {
+    let dir = TempDir::new().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.path().join("control.sock");
+    let TestServer { state: server, .. } = spawn_server(&sock, false);
+    let harness = Arc::new(Mutex::new(Harness {
+        telegram: true,
+        ..Harness::default()
+    }));
+    let mut router = Router::open(
+        dir.path().join("state.json"),
+        Backend::client(Arc::new(Client::connect(&sock, "test").unwrap())),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.configure_harnesses(
+        serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
+    );
+    router.send_inline_wait = Duration::ZERO;
+    router.tick().unwrap();
+    let chat = router
+        .state
+        .topics
+        .iter()
+        .find(|topic| topic.conversation_key == "conv-agy")
+        .and_then(|topic| topic.destination.clone())
+        .unwrap();
+    server.lock().unwrap().agy_state = "unknown".into();
+    for (sequence, text) in [(1, "/stop"), (2, "one"), (3, "two")] {
+        let update = (sequence, text.into(), chat.clone(), true);
+        harness.lock().updates.push(update);
+        router.tick().unwrap();
+    }
+    assert!(server.lock().unwrap().closed.is_empty());
+    server.lock().unwrap().agy_state = "idle".into();
+    let deadline = Instant::now() + DETACHED;
+    while server.lock().unwrap().delivered.len() < 2 && Instant::now() < deadline {
+        let seen = inbox.generation();
+        router.tick().unwrap();
+        inbox.wait(seen, Duration::from_millis(20));
+    }
+    let server = server.lock().unwrap();
+    assert_eq!(server.closed.len(), 1);
+    let texts: Vec<_> = server.delivered.iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, ["one", "two"], "{:?}", sent_text(&harness));
+}

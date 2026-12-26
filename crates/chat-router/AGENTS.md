@@ -27,9 +27,9 @@ The owner's rules: change only when asked; add new ones here.
 
 ### Prompts and receipts
 
-- Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open waits in memory behind it, as behind a question; `/stop` drops what waits.
+- Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open, or refused for what passes by itself (`waiting::passing`), waits in memory, saying why; never a thread. `/stop` drops what waits.
 - An unconfirmed prompt or answer is never resent: its message says it may not have arrived; the next goes to the live agent. A dropped receipt is told, never resent; only the owner's Resend sends again.
-- A refusal for an open question shows its card; state changes sync at once. A refusal before sending is settled and never stops the router.
+- A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.
 - `/usage` (`/cost`, `/stats`, `/context`) is answered from `agent_info`, never sent to the agent. A send's `output` shows as the reply; a `terminal_only` refusal shows the bridge's line.
 - Never replay uncertain mutations. Approve a provider dialog only on the owner's press of its exact app buttons, forgotten before the answer goes out. A command lost with its link is asked once more under its `request_id`; the worker runs it once.
 - Test with owned agents and synthetic Bot API credentials; never send test input to user agents.

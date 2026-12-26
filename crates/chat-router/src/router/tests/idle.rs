@@ -567,7 +567,7 @@ fn idle_timeout_input_backlog_postpones_expiry_until_queued_owner_prompt_is_clai
 }
 
 /// A marked send with one spoken note, for the generic harness.
-fn spoken_marked(
+pub(super) fn spoken_marked(
     router: &Router,
     harness: &Arc<Mutex<Harness>>,
     sequence: i64,

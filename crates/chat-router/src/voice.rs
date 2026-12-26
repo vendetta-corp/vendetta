@@ -1,7 +1,6 @@
 //! Voice notes and marked sends: transcribing them off the router's thread, the input held behind them, refusals, and Retry buttons.
 
 use super::*;
-use vendetta_protocol::rpc::agents::EndedBy;
 
 pub(super) struct SpokenTarget<'a> {
     pub(super) key: &'a str,
@@ -397,26 +396,20 @@ impl Router {
             && self.holds_behind_approval(index, &update)
             && match &fresh {
                 Ok(fresh) => fresh.process_key == agent.1 && waiting::stopping(fresh),
-                Err(_) => {
-                    self.restarting(index)
-                        || self.control.process_gone(&agent.1).ended == Some(EndedBy::Unresumed)
-                }
+                Err(_) => self.restarting(index) || self.restores_exited(key, &agent.1, &update),
             }
         {
             return self.hold_for_exit(&update, key, &agent.1);
         }
-        let question = match &fresh {
-            Ok(fresh) => {
-                fresh.question_pending
-                    || match self.question_state(fresh) {
-                        Ok(inspection) => {
-                            inspection.question.is_some() && !self.goes_past_card(fresh, &update)
-                        }
-                        Err(_) => true,
-                    }
-            }
-            Err(_) => true,
+        // `None` when it cannot be told.
+        let asks = match &fresh {
+            Ok(fresh) if fresh.question_pending => Some(true),
+            Ok(fresh) => self.question_state(fresh).ok().map(|inspection| {
+                inspection.question.is_some() && !self.goes_past_card(fresh, &update)
+            }),
+            Err(_) => None,
         };
+        let question = asks != Some(false);
         // Changed is identity alone; the same agent in another state is not ready.
         let identical = fresh.as_ref().is_ok_and(|fresh| {
             fresh.id == agent.0 && fresh.process_key == agent.1 && fresh.conversation_key == agent.2
@@ -431,45 +424,49 @@ impl Router {
         if !ready || question {
             // It waits as it came, to be transcribed again once it goes.
             if identical
-                && !question
+                && asks != Some(true)
                 && let Ok(fresh) = &fresh
-                && fresh.state == AgentState::Approval
-                && let Some(index) = self
-                    .state
-                    .topics
-                    .iter()
-                    .position(|topic| topic.conversation_key == key && !topic.deleted)
-                && self.holds_behind_approval(index, &update)
+                && let Some(index) = index
+                && (self.hold_behind_state(index, &update, fresh)?
+                    || (ready
+                        && self.hold_passing(index, &update, fresh, waiting::Block::Unread)?))
             {
-                return self.hold_behind_approval(&update, fresh);
+                return Ok(());
+            }
+            if marked && identical && asks != Some(true) {
+                return self.refuse_settled(&update, Refusal::NotReady, "The agent could not take the marked message this moment. It was not sent; send it again shortly.");
             }
             if marked {
                 return self.refuse_settled(&update, Refusal::AgentChanged, "Agent changed or started a question while transcribing. The marked message was not sent.");
             }
             // A Retry stays bound to this exact agent, so it is offered only
             // while that agent may still take the note.
-            let (reason, why, retry) = match &fresh {
-                Err(_) => (
+            let (reason, why, retry) = match fresh
+                .as_ref()
+                .ok()
+                .filter(|_| !ready || asks.is_some())
+            {
+                None => (
                     Refusal::Preflight,
                     "Vendetta could not check the agent once your voice note was transcribed. The voice prompt was not submitted; Retry, or send it again.",
                     true,
                 ),
-                Ok(_) if !identical => (
+                Some(_) if !identical => (
                     Refusal::AgentChanged,
                     "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again.",
                     false,
                 ),
-                Ok(fresh) if fresh.state == AgentState::Approval => (
+                Some(fresh) if fresh.state == AgentState::Approval => (
                     Refusal::Approval,
                     "The agent is waiting on an approval. The voice prompt was not submitted; Retry once it is answered.",
                     true,
                 ),
-                Ok(fresh) if fresh.state == AgentState::Unknown => (
+                Some(fresh) if fresh.state == AgentState::Unknown => (
                     Refusal::UnknownState,
                     "The agent's state could not be read. The voice prompt was not submitted; Retry once it is ready.",
                     true,
                 ),
-                Ok(_) => (
+                Some(_) => (
                     Refusal::QuestionOpen,
                     "The agent started a question while your voice note was transcribed. The voice prompt was not submitted; answer the question first.",
                     true,

@@ -1063,7 +1063,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let blobs: [WireBlobRef]?
 	public let client_id: String?
 	public let outcome: WireOutcome?
-	/// Why the worker refused this owner message, on a `rejected` outcome.
+	/// Why the worker refused this owner message, on a `rejected` outcome; on
+	/// a `waiting` receipt, what it waits for, where Vendetta knows it.
 	public let reason: String?
 	/// Whether the agent has read an accepted owner prompt; absent when
 	/// untracked or unknown.

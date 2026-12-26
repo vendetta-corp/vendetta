@@ -37,23 +37,31 @@ pub(super) fn repair(directory: &Path, control: &Path) -> Result<()> {
         Some(named.collect())
     });
     repair_with(directory, workers, &mut |keys| match &client {
-        Ok(client) => holders(client, keys),
+        Ok(client) => holders(
+            &mut |method, args| client.call_timeout(method, args, CALL),
+            keys,
+        ),
         Err(_) => HashMap::new(),
     })
 }
 
-/// The workers that have each of `keys`, conversations by their own worker's keys.
-fn holders(client: &vendetta_protocol_rt::Client, keys: &[String]) -> Holders {
-    let mut answers = vec![client.call_timeout("list_agents", json!({}), CALL)];
-    for keys in keys.chunks(ASKED) {
-        answers.push(client.call_timeout(
-            "list_history",
-            json!({"conversation_keys": keys, "limit": 2000}),
-            CALL,
-        ));
+/// The workers that have each of `keys`, conversations by their own worker's
+/// keys. None at all unless every worker answered in full: one that did not
+/// may be the one a chat is of, though another has a copy.
+fn holders(ask: &mut dyn FnMut(&str, Value) -> Result<Value>, keys: &[String]) -> Holders {
+    let calls = std::iter::once(("list_agents", json!({}))).chain(keys.chunks(ASKED).map(|keys| {
+        let args = json!({"conversation_keys": keys, "limit": 2000});
+        ("list_history", args)
+    }));
+    let mut answers = Vec::new();
+    for (method, args) in calls {
+        match ask(method, args) {
+            Ok(answer) if answer["incomplete"] != true => answers.push(answer),
+            _ => return HashMap::new(),
+        }
     }
     let mut found: Holders = HashMap::new();
-    for answer in answers.into_iter().flatten() {
+    for answer in answers {
         let entries = ["agents", "entries"].map(|list| answer[list].as_array());
         for entry in entries.into_iter().flatten().flatten() {
             if let Some((worker, own)) =

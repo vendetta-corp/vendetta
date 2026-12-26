@@ -153,7 +153,28 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     router.tick().unwrap();
     assert!(!router.state.topics[0].closed);
     assert_eq!(told_ended(&harness), None);
-    assert_eq!(times(&harness, "can't be checked now"), 1);
+    let missing = "beta can't be asked";
+    assert_eq!(times(&harness, missing), 1);
+    // As do a stop and a delete, of which nothing is done.
+    update(&mut router, &harness, 2, "/stop", false);
+    router.tick().unwrap();
+    assert_eq!(times(&harness, missing), 2);
+    update(&mut router, &harness, 3, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    assert_eq!(times(&harness, missing), 3);
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(!router.state.topics[0].deleted);
+    // Opened, it says so too, once.
+    {
+        let mut h = harness.lock();
+        h.wants_history = true;
+        h.opened_histories = vec![router.state.topics[0].destination.clone().unwrap()];
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(times(&harness, missing), 4);
+    harness.lock().wants_history = false;
     // Back, B has it: still not over, though which worker it is stays open.
     harness.lock().workers =
         Some(json!({"workers": [{"id": B, "name": "beta", "state": "linked"}]}));
@@ -171,7 +192,7 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     harness.lock().history.clear();
     due(&mut router);
     assert!(told_ended(&harness).is_some());
-    update(&mut router, &harness, 2, "again", false);
+    update(&mut router, &harness, 4, "again", false);
     router.tick().unwrap();
     assert_eq!(times(&harness, "conversation is gone"), 1);
     assert!(sent_prompts(&harness).is_empty());

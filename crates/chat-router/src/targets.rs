@@ -315,6 +315,14 @@ impl Router {
                 let sentence = format!("{why}. Try again once {once}");
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
             }
+            let chat = self
+                .state
+                .topics
+                .iter()
+                .position(|topic| topic.conversation_key == key && !topic.deleted);
+            if chat.is_some_and(|index| self.unnamed(index)) {
+                return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
+            }
             anyhow::bail!("Selected agent is no longer live");
         };
         ensure!(
@@ -363,6 +371,33 @@ impl Router {
             ),
         };
         Some((format!("This chat's agent runs on {why}"), once))
+    }
+
+    /// What a chat needs whose computer is not known ([`Self::unnamed`]): the
+    /// app's start looks for it, once every computer answers.
+    pub(super) fn unnamed_sentence(&self) -> String {
+        let Ok(listed) = self.control.call("list_workers", json!({})) else {
+            return UNCHECKED_WORKER.into();
+        };
+        let away: Vec<&str> = listed["workers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|worker| worker["state"] != "linked")
+            .filter_map(|worker| worker["name"].as_str())
+            .collect();
+        if away.is_empty() {
+            return "Which computer this chat's agent runs on isn't known. Vendetta looks for it \
+                when it restarts on the coordinator. If this chat still says so then, no single \
+                computer has its conversation: start a new chat"
+                .into();
+        }
+        format!(
+            "Which computer this chat's agent runs on isn't known, and {} can't be asked. Bring \
+             each of them back or remove it from the coordinator, then restart Vendetta there, \
+             which looks for this chat's computer again",
+            away.join(", ")
+        )
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {
@@ -443,7 +478,7 @@ impl Router {
             if let Some(sentence) = self.ended_already(&key) {
                 return Err(sandboxes::SandboxRefused::gone(sentence).into());
             }
-            return Err(sandboxes::SandboxRefused::new(UNCHECKED_WORKER).into());
+            return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
         }
         // History has it running, but this discovery did not name it: a scan
         // that briefly lost the agent's session. The running agent gets the

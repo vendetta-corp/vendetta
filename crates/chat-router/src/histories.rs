@@ -122,6 +122,8 @@ pub(super) struct Histories {
     /// Running chats that did something, since when it shows, and when: the transport is told
     /// once what they did had the time to come.
     followed: HashMap<String, (i64, Instant)>,
+    /// Opened chats that said their computer is not known.
+    told: HashSet<String>,
     /// The chats whose prompts wait for their history to be read.
     pub(super) skipped: HashSet<String>,
 }
@@ -151,6 +153,7 @@ impl Default for Histories {
             look_again: false,
             running: HashSet::new(),
             followed: HashMap::new(),
+            told: HashSet::new(),
             skipped: HashSet::new(),
         }
     }
@@ -550,6 +553,10 @@ impl Router {
                 continue;
             };
             let key = self.state.topics[index].conversation_key.clone();
+            if self.unnamed(index) && self.histories.told.insert(key.clone()) {
+                let sentence = self.unnamed_sentence();
+                let _ = self.notice(&destination, &sentence);
+            }
             // Its transport may hold less of it than was read.
             if !self.histories.pending(&key) {
                 self.history_shown.remove(&key);

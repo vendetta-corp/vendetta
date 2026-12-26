@@ -168,7 +168,10 @@ fn send_once(
                 Ok(serde_json::to_value(receipt)?)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                Ok(serde_json::to_value(Sent::refused(&args.id))?)
+                Ok(serde_json::to_value(Sent {
+                    reason: Some(SendRefusal::Blocked(InputBlockReason::NativeInspection)),
+                    ..Sent::refused(&args.id)
+                })?)
             }
             // A command that opens a panel only its terminal shows: never run.
             Err(error) if error.is::<vendetta_agents::agents::interactive::TerminalOnly>() => {

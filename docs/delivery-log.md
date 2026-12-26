@@ -98,9 +98,9 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_own_terminal` | This agent shares the control process's own terminal. |
 | `worker_not_foreground` | This agent does not own the foreground terminal. |
 | `worker_approval` | A provider approval requires human interaction in the agent terminal. |
-| `worker_unknown_state` | The agent state does not allow this input; inspect its terminal. |
+| `worker_unknown_state` | What the agent is doing is not known this moment; send it again shortly. |
 | `worker_question_pending` | A pending question must be answered through its native dialog. |
-| `worker_native_inspection` | The native question state could not be safely inspected. |
+| `worker_native_inspection` | The agent could not take it this moment; send it again shortly. |
 | `worker_no_terminal` | This agent has no terminal that Vendetta can type into. |
 | `worker_not_running` | The agent isn't working on a turn. |
 | `worker_stopped` | A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent takes messages from Vendetta again once something is typed there. |
