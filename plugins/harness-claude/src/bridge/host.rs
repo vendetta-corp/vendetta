@@ -72,6 +72,15 @@ impl Host {
     pub(super) fn fresh(&self) -> bool {
         self.held.is_some() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
     }
+    /// Whether the Mod can be asked about the prompt of command id `prompt` now.
+    fn names_prompt(&self, prompt: &str) -> bool {
+        self.fresh()
+            && self.pending.is_none()
+            && prompt.len() == 32
+            && prompt
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
     /// Whether the poll `bytes` answered with `reply` is left open instead.
     /// With no state known it is answered at once, which has the Mod send it.
     pub(super) fn holds(&self, path: &str, bytes: &[u8], reply: &Value) -> bool {
@@ -748,6 +757,7 @@ impl Host {
                         .is_some_and(|text| text.trim_start().starts_with('/'));
                 let time = command_time(&command, slash);
                 let approval = command["approval_id"].as_str().map(str::to_owned);
+                let submit = submit || command["op"] == "type";
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
@@ -992,16 +1002,26 @@ impl Host {
             }
             Operation::Withdraw { prompt } => {
                 // The Mod takes it out only while it still holds it.
-                ensure!(
-                    self.fresh()
-                        && self.pending.is_none()
-                        && prompt.len() == 32
-                        && prompt
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-                    "Withdraw unavailable"
-                );
+                ensure!(self.names_prompt(&prompt), "Withdraw unavailable");
                 Ok(Some(json!({"op":"withdraw","prompt":prompt})))
+            }
+            Operation::Alone { prompt } => {
+                ensure!(self.names_prompt(&prompt), "Typed message unavailable");
+                Ok(Some(json!({"op":"alone","prompt":prompt})))
+            }
+            Operation::Type { text } => {
+                // The Mod repeats these guards, and types only after Escape.
+                ensure!(
+                    self.ready()
+                        && !text.trim().is_empty()
+                        && text.len() <= 64 * 1024
+                        && self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.state == State::Idle),
+                    "Typing unavailable"
+                );
+                Ok(Some(json!({"op":"type","text":text})))
             }
         }
     }
