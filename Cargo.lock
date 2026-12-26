@@ -5406,6 +5406,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-message-log"
+version = "0.3.0"
+dependencies = [
+ "rusqlite",
+ "rustix",
+ "sha2",
+ "tempfile",
+ "vendetta-safe-fs",
+]
+
+[[package]]
 name = "vendetta-ntfy"
 version = "0.3.0"
 dependencies = [

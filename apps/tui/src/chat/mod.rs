@@ -20,6 +20,7 @@ pub(crate) mod markdown;
 pub(crate) mod model;
 pub(crate) mod naming;
 pub(crate) mod nav;
+pub(crate) mod presence;
 mod queue;
 pub(crate) mod reader;
 mod reading;
@@ -296,6 +297,9 @@ pub(crate) struct ChatView {
     /// Where the transcript and the list were last drawn, for the wheel.
     transcript_area: Rect,
     list_area: Rect,
+    /// The owner is at the chooser, and saw the open chat when last asked.
+    here: bool,
+    looked: bool,
     /// The preview's keys: in the message box's place while it is idle,
     /// and on its top rule while it is written in.
     panel_hint: Option<(String, String)>,
@@ -408,6 +412,8 @@ impl ChatView {
             height: 0,
             transcript_area: Rect::default(),
             list_area: Rect::default(),
+            here: false,
+            looked: false,
             panel_hint: None,
             images: images::Images::new(wake.clone()),
             wake,
@@ -543,12 +549,7 @@ impl ChatView {
             self.rebuild();
             changed.list = true;
         }
-        // What arrives in the open chat is read while it is at its end,
-        // whether or not the owner is typing in it, as the apps do.
-        if changed.open && self.at_bottom() {
-            self.mark_read();
-        }
-        changed.any()
+        self.look(changed.open) || changed.any()
     }
 
     fn flush(&mut self) {

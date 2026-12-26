@@ -1133,6 +1133,9 @@ pub trait Transport: Send {
     /// team update: routine, which clients fold with it. A quiet schedule's
     /// is not.
     fn set_routine(&mut self, _routine: bool) {}
+    /// While set, what is sent is a reply its agent flagged for the owner: it
+    /// rings where other replies arrive silently.
+    fn set_flagged(&mut self, _flagged: bool) {}
     /// While set, what is sent sounds even in a muted chat: the router sets it
     /// around an approval's notice and card, which only the owner answers.
     fn set_alerting(&mut self, _alerting: bool) {}

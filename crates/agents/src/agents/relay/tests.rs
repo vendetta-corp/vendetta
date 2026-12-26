@@ -624,6 +624,32 @@ fn an_update_started_turn_is_quiet_until_the_next_turn_unless_flagged() {
 }
 
 #[test]
+fn a_flagged_turn_says_so_until_the_next_one() {
+    let observe = |state: &str, at_ms: i64, started_ms: i64| {
+        let mut agents = vec![serde_json::json!({"conversation_key": "f",
+            "state": state, "updated_ms": at_ms, "turn_started_ms": started_ms})];
+        observe_quiet(&mut agents, at_ms + 10);
+        (agents[0]["quiet"] == true, agents[0]["flagged"] == true)
+    };
+    begin_quiet("f", 1_000);
+    assert_eq!(observe("running", 1_100, 1_100), (true, false));
+    assert!(flag("f"));
+    assert_eq!(observe("running", 1_200, 1_100), (false, true));
+    // The owner joining it leaves it flagged; its reply is read after it ends.
+    prompted("f", None);
+    assert_eq!(observe("idle", 1_300, 1_100), (false, true));
+    assert_eq!(observe("running", 1_400, 1_400), (false, false), "the next");
+    // The next update's turn is quiet, whatever the one before was.
+    begin_quiet("f", 2_000);
+    assert_eq!(observe("running", 2_100, 2_100), (true, false));
+    assert!(flag("f"));
+    assert_eq!(observe("idle", 2_200, 2_100), (false, true));
+    begin_quiet("f", 2_300);
+    assert_eq!(observe("running", 2_400, 2_400), (true, false));
+    end_quiet("f");
+}
+
+#[test]
 fn a_long_quiet_turn_stays_quiet_through_a_listing_that_shows_it_idle() {
     let observe = |state: &str, updated_ms: i64, started_ms: i64, now_ms: i64| {
         let mut agents = vec![serde_json::json!({"conversation_key": "long",

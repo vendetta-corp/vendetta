@@ -28,6 +28,17 @@ impl App {
         }
     }
 
+    /// Takes what an event says of the owner, before it acts: a key that
+    /// leaves the chat on screen, or closes the chooser, says it was seen.
+    pub(super) fn note_presence(&mut self, event: &Event, now: Instant) {
+        self.presence.note(event, now);
+        let here = self.presence.here(now);
+        if let Some(chats) = self.chats.as_mut() {
+            chats.set_here(here);
+            chats.look(false);
+        }
+    }
+
     /// Flips between the agents and the chats.
     pub(super) fn toggle_chats(&mut self) {
         if self.chats_shown {

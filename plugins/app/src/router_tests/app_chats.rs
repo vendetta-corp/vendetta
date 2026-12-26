@@ -210,6 +210,7 @@ fn app_flagged_team_update_and_owner_prompt_push_while_foreground_home_suppresse
     harness.lock().agents[0]["quiet"] = json!(true);
     router.tick().unwrap();
     harness.lock().agents[0]["quiet"] = json!(false);
+    harness.lock().agents[0]["flagged"] = json!(true);
     harness.lock().batches.insert(
         Some("baseline".into()),
         batch("c1", &[("m1", "Flagged manager reply.")], false),
@@ -219,6 +220,8 @@ fn app_flagged_team_update_and_owner_prompt_push_while_foreground_home_suppresse
         .try_recv()
         .expect("flagged team-update reply pushes");
     assert_eq!(push.body, "Flagged manager reply.");
+    assert!(push.rings(), "{push:?}");
+    harness.lock().agents[0]["flagged"] = json!(false);
 
     // Case 3: any connected device on Home (`foreground` -> `None`) suppresses pushes.
     hub.lock().set_foreground(1, true, None);
@@ -245,7 +248,29 @@ fn app_flagged_team_update_and_owner_prompt_push_while_foreground_home_suppresse
         .try_recv()
         .expect("reply pushes once foreground claim expires");
     assert_eq!(push.body, "After foreground expires.");
+    assert!(!push.rings(), "any other reply is silent");
     assert!(hub.lock().foreground.is_empty(), "expired claim pruned");
+}
+
+#[test]
+fn a_muted_chats_flagged_reply_pushes_nothing() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    harness.lock().agents[0]["muted"] = json!(true);
+    router.tick().unwrap();
+    harness.lock().agents[0]["flagged"] = json!(true);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("c1", &[("m1", "Flagged, muted.")], false),
+    );
+    router.tick().unwrap();
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == "Flagged, muted.")
+    );
+    assert!(receiver.try_recv().is_err(), "it lands without a push");
 }
 
 #[test]

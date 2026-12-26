@@ -151,6 +151,9 @@ impl Transport for FakeTransport {
     fn set_routine(&mut self, routine: bool) {
         self.0.lock().routine = routine;
     }
+    fn set_flagged(&mut self, flagged: bool) {
+        self.0.lock().flagged = flagged;
+    }
     fn set_alerting(&mut self, alerting: bool) {
         self.0.lock().alerting = alerting;
     }
@@ -609,6 +612,8 @@ impl Transport for FakeTransport {
         harness.sent_quiet.push(quiet);
         let routine = harness.routine;
         harness.sent_routine.push(routine);
+        let flagged = harness.flagged;
+        harness.sent_flagged.push(flagged);
         let alerting = harness.alerting;
         harness.sent_alerting.push(alerting);
         if let Some(stop) = &harness.stop_after_send {

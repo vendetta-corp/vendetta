@@ -2138,7 +2138,7 @@ push-starts what should show and the device lacks, sends updates to each activit
 most every 20 s at priority 5, at once at priority 10 when something newly needs the
 owner; an agent's at most every 5 s at priority 10) with a `stale-date` 30 minutes out
 on the status one, ends what should no longer show, and restarts one after 7 h 45 min.
-Live pushes never sound. The status activity's `summary` carries the fleet (`needs`, `approvals` and `limited`, out of usage, among them, and `working`, as the Overview's lanes hold them, muted agents too, but for one out of usage and the chats the owner snoozed or settled), and `asks` the two longest waits, an approval always among them, with their `topic`, `message`, `host` (the machine's short name, where known), and up to two answers (`options`, each the `data` a `press` sends; none where this person can't answer it from here, as in a chat shared with them that asks an approval, or while its host, sandbox or share is out of reach); the lock screen's buttons send that `press`, an approval's behind Face ID. A push notice rings only for a question, an approval, a secret request, a mention, or an alert; a reply arrives silently. A token APNs disowns is dropped. The status
+Live pushes never sound. The status activity's `summary` carries the fleet (`needs`, `approvals` and `limited`, out of usage, among them, and `working`, as the Overview's lanes hold them, muted agents too, but for one out of usage and the chats the owner snoozed or settled), and `asks` the two longest waits, an approval always among them, with their `topic`, `message`, `host` (the machine's short name, where known), and up to two answers (`options`, each the `data` a `press` sends; none where this person can't answer it from here, as in a chat shared with them that asks an approval, or while its host, sandbox or share is out of reach); the lock screen's buttons send that `press`, an approval's behind Face ID. A push notice rings only for a question, an approval, a secret request, a mention, an alert, or a reply its agent flagged (`notify_reply`); any other reply arrives silently. A token APNs disowns is dropped. The status
 activity's `usage` is the percent used of one account's weekly and 5-hour limits, or each account's weekly (at most three), from `agent_info`, as the apps'
 usage strip reads it: harnesses whose model vendor and weekly reset match are one account, named by that vendor
 (with its plan, or a number, beside another account of the vendor), its freshest reading shown; a change to it alone
@@ -2192,7 +2192,8 @@ to one paired device; subscribing again replaces it, `web_push_unsubscribe` and
 revoking the device remove it, and so does the push service answering 404 or 410.
 Each push is one `aes128gcm` record (RFC 8291) signed by the key (RFC 8292, `sub`
 from `subject` or the `public_url`'s origin), `TTL` a day, `Urgency: high` for
-questions and alerts. It is never retried. Its plaintext is JSON:
-`{title, subtitle, body, topic, message, question, alert, badge}`, `topic` the chat
-(`null` the root chat), `message` its message, and `alert` the alert's sound or
-`null`.
+questions, flagged replies and alerts. It is never retried. Its plaintext is JSON:
+`{title, subtitle, body, topic, message, question, alert, rings, badge}`, `topic` the chat
+(`null` the root chat), `message` its message, `alert` the alert's sound or
+`null`, and `rings` whether it makes a sound, by the rule APNs notices follow; the browser shows
+any other silently.
