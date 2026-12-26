@@ -143,7 +143,7 @@ fn transcribed(client: &vendetta_protocol_rt::Client, live: &[Value]) -> Result<
 }
 
 /// How a line naming an agent a recreate did not bring back starts. The
-/// worker keeps these in its log when the job ends well (`admin::jobs`).
+/// worker logs these, however the job ends (`admin::jobs`).
 pub(crate) const LEFT: &str = "Not resumed ";
 
 /// What a recreate brings back of a sandbox's running agents.
