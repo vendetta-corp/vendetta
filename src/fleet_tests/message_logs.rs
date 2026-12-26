@@ -197,6 +197,19 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     let (working, turn) = agent(&b, "working", "in-a-turn");
     b.0.prompt_record(&working, "asked-before-the-delete");
     b.0.status(&working, json!({"state": "running"}));
+    // One that exited, deleted from the chooser's list of those.
+    let (ended, exited) = agent(&b, "ended", "exited-before");
+    ended.kill();
+    wait(
+        || "B lists it as exited".into(),
+        || {
+            let history = b.call("list_history", json!({"limit": 20}));
+            let mut entries = history["entries"].as_array()?.iter();
+            entries
+                .any(|one| one["conversation_key"] == exited.as_str() && one["exited"] == true)
+                .then_some(())
+        },
+    );
     copies.same(
         &b,
         &id,
@@ -207,6 +220,7 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
             "stopped-for-idle",
             "restarted-by-vendetta",
             "asked-before-the-delete",
+            "exited-before",
         ],
     );
 
@@ -232,6 +246,11 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         assert_eq!(deleted["deleted"], true, "{deleted}");
         assert!(deleted["continues"].as_str().unwrap().contains("is off"));
     }
+    let deleted = a.owner(
+        "delete_agent",
+        json!({"agent": there(&exited), "exited": true}),
+    );
+    assert_eq!(deleted["deleted"], true, "{deleted}");
     for text in ["goes-while-off", "kept-after-all", "before-the-delete"] {
         assert!(!copies.holds(text), "{text}");
     }
@@ -239,6 +258,7 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         "stopped-for-idle",
         "restarted-by-vendetta",
         "asked-before-the-delete",
+        "exited-before",
     ];
     for text in untouched {
         assert!(!copies.holds(text), "{text}");
@@ -300,12 +320,17 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         || {
             let alerts = b.call("alerts", json!({})).to_string();
             let told = |why: &str| alerts.contains(&format!("Not deleted: {why}"));
-            (told("it is kept") && told("it was used after that.")).then_some(())
+            (told("it is kept") && told("it was used after that;")).then_some(())
         },
     );
     assert!(!copies.holds("goes-while-off"));
-    let waiting = std::fs::read_to_string(copies.folder().join("deletions.json")).unwrap();
-    assert_eq!(waiting, "[]");
+    wait(
+        || "no deletion waits".into(),
+        || {
+            let waiting = std::fs::read_to_string(copies.folder().join("deletions.json"));
+            (waiting.ok()? == "[]").then_some(())
+        },
+    );
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that

@@ -407,7 +407,8 @@ fn now_ms() -> i64 {
 }
 
 fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Result<()> {
-    let mut lease = link.lease()?;
+    // The owner asked, as only they can.
+    let mut lease = link.lease_for_caller(true)?;
     // Not when: their clocks may differ.
     let ago = now_ms().saturating_sub(deletion.at_ms);
     let asked = json!({"agent": deletion.agent, "exited": deletion.exited, "asked_ms_ago": ago});
@@ -437,11 +438,13 @@ fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Re
             one.refused = true;
         }
     })?;
-    let mut reason = reason.chars();
-    let first = reason.next().map(|first| first.to_ascii_lowercase());
-    let reason: String = first.into_iter().chain(reason).take(200).collect();
+    let reason = match reason.strip_prefix("It ") {
+        Some(rest) => format!("it {rest}"),
+        None => reason,
+    };
+    let reason: String = reason.chars().take(200).collect();
     let text = format!(
-        "Not deleted: {reason}. It is an agent you deleted while its computer was off; delete it again to remove it."
+        "Not deleted: {reason}; delete it again to remove it. You deleted it while its computer was off."
     );
     alert(link.clone(), text, || {});
     Ok(())

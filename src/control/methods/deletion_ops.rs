@@ -254,13 +254,21 @@ impl Control {
             .cloned()
             .collect();
         if let Some(asked_ms) = asked_ms {
-            let mut entries = (live["agents"].as_array().into_iter())
+            let entries = (live["agents"].as_array().into_iter())
                 .chain(history["entries"].as_array())
                 .flatten()
                 .filter(|entry| entry["conversation_key"] == conversation.as_str());
-            let id = entries.find_map(|entry| entry["id"].as_str());
-            if self.told_since(&conversation, id, asked_ms)? {
-                return Ok(rejected("It was used after that"));
+            let entries: Vec<_> = entries.collect();
+            match self.told_since(&conversation, &entries, asked_ms) {
+                Ok(false) => {}
+                Ok(true) => return Ok(rejected("It was used after that")),
+                // Why may name files, and stays here.
+                Err(error) => {
+                    eprintln!("Whether {conversation} was used can't be told: {error:#}");
+                    return Ok(rejected(
+                        "Vendetta could not tell whether it was used after that",
+                    ));
+                }
             }
         }
         if exited && !running.is_empty() {
@@ -279,26 +287,39 @@ impl Control {
         })
     }
 
-    /// Whether anything was said to `conversation`, listed as `id`, after `asked_ms`, whoever
+    /// Whether anything was said to `conversation`, listed as `entries`, after `asked_ms`, whoever
     /// said it. Its listed time says nothing: Vendetta sets that too, as it stops or restarts
     /// an agent, and so does a turn that ends. An error is that it can't be told now.
-    fn told_since(&mut self, conversation: &str, id: Option<&str>, asked_ms: i64) -> Result<bool> {
+    fn told_since(
+        &mut self,
+        conversation: &str,
+        entries: &[&Value],
+        asked_ms: i64,
+    ) -> Result<bool> {
         use vendetta_agents::agents::{message_log, prompts};
         if prompts::waits_since(conversation, asked_ms) {
             return Ok(true);
         }
-        let told = message_log::told_since(conversation, asked_ms)
-            .context("Whether it was used since can't be told now")?;
-        if let Some(told) = told {
+        let listed = |field: &str| {
+            let mut entries = entries.iter().filter_map(|entry| entry[field].as_str());
+            entries.find(|value| !value.is_empty()).map(str::to_owned)
+        };
+        let recorded = || {
+            let (harness, session) = vendetta_protocol::conversation_identity(conversation)?;
+            vendetta_agents::agents::history::session_file_of(harness, session)
+        };
+        let named = listed("session_file").or_else(recorded);
+        let named = named.as_deref().map(std::path::Path::new);
+        if let Some(told) = message_log::told_since(conversation, named, asked_ms)? {
             return Ok(told);
         }
         // Its harness keeps no log yet: by the prompts its history shows.
-        let Some(id) = id else {
+        let Some(id) = listed("id") else {
+            // One in no list never took a prompt.
             return Ok(false);
         };
-        let Ok(read) = self.call("read_agent_history", json!({ "id": id })) else {
-            return Ok(false);
-        };
+        let read = self.call("read_agent_history", json!({ "id": id }))?;
+        ensure!(read["supported"] != false, "Its harness reads no history");
         let mut messages = read["messages"].as_array().into_iter().flatten();
         Ok(messages.any(|message| {
             message["owner"] == true && message["ts_ms"].as_i64().is_some_and(|at| at > asked_ms)
