@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::link::{Link, ask, link};
-use vendetta_message_log::{Error, Log, Stands, Want};
+use vendetta_message_log::{Error, Gone, Log, Stands, Want};
 
 /// What comes shortly after a change goes with it.
 const GATHER: Duration = Duration::from_secs(2);
@@ -187,15 +187,35 @@ fn failed(error: impl Into<anyhow::Error>) -> Stop {
 }
 
 fn open() -> std::result::Result<Arc<Mutex<Log>>, Stop> {
-    let open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
     // Its keeper says when it is open again.
-    (open.upgrade())
-        .context("the log is not open")
-        .map_err(failed)
+    opened_log().context("the log is not open").map_err(failed)
+}
+
+pub(super) fn opened_log() -> Option<Arc<Mutex<Log>>> {
+    let open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
+    open.upgrade()
 }
 
 pub(super) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
     log.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The conversations of those of `gone` whose chat the log has. One it cannot say that of is an
+/// error: the coordinator would hear that it is deleted here.
+pub(super) fn known(log: &Log, gone: &[Gone]) -> vendetta_message_log::Result<Vec<String>> {
+    let mut known = Vec::new();
+    for gone in gone {
+        match log.chat(&gone.chat) {
+            Err(Error::NoChat | Error::Gone) => continue,
+            chat => chat?,
+        };
+        if let (Some(harness), Some(session)) = (&gone.harness, &gone.conversation) {
+            known.push(vendetta_protocol::conversation_key(
+                "", harness, 0, "", session,
+            ));
+        }
+    }
+    Ok(known)
 }
 
 struct Pass<'a> {
@@ -230,20 +250,7 @@ impl Pass<'_> {
     /// all.
     fn settle(&self, stands: &Stands) -> std::result::Result<Stands, Stop> {
         let log = open()?;
-        let known: Vec<String> = {
-            let log = lock(&log);
-            let known = stands
-                .gone
-                .iter()
-                .filter(|gone| log.chat(&gone.chat).is_ok());
-            let named = known.filter_map(|gone| {
-                let (harness, session) = (gone.harness.as_ref()?, gone.conversation.as_ref()?);
-                Some(vendetta_protocol::conversation_key(
-                    "", harness, 0, "", session,
-                ))
-            });
-            named.collect()
-        };
+        let known = known(&lock(&log), &stands.gone).map_err(failed)?;
         // Said to be heard only once it is noted.
         forget(&known).map_err(failed)?;
         let heard = stands.gone.last().map(|gone| gone.rev);

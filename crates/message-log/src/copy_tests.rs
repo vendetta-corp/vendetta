@@ -247,6 +247,38 @@ fn a_resumed_chat_outlives_a_backup_put_back() {
     assert!(!resumed(&pair));
 }
 
+/// Deleted, resumed, and deleted again on a log put back from between: that log knows the
+/// conversation as deleted and has no chat of it, and the earlier copy has the resumed one.
+#[test]
+fn a_second_deletion_reaches_what_a_backup_put_back_has_not() {
+    let mut pair = pair();
+    pair.home.delete_conversation("echo", "one").unwrap();
+    let (home, aside) = (
+        pair.folder.path().join("home"),
+        pair.folder.path().join("aside"),
+    );
+    pair.home = Log::open(&aside, SMALL).unwrap();
+    let old = fs::read(home.join("log.db")).unwrap();
+    pair.home = Log::open(&home, SMALL).unwrap();
+    pair.home.put_chat(&named("a2", "one")).unwrap();
+    say(&mut pair.home, "a2", "resumed");
+    pair.copy(9, usize::MAX);
+
+    pair.home = Log::open(&aside, SMALL).unwrap();
+    fs::write(home.join("log.db"), old).unwrap();
+    pair.home = Log::open(&home, SMALL).unwrap();
+    pair.copy.begin_anew().unwrap();
+    pair.copy(9, usize::MAX);
+    let resumed = |pair: &Pair| {
+        let earlier = Log::open(&pair.folder.path().join("copy/1"), SMALL).unwrap();
+        earlier.chat("a2").is_ok()
+    };
+    assert!(resumed(&pair));
+    pair.home.delete_conversation("echo", "one").unwrap();
+    pair.copy(9, usize::MAX);
+    assert!(!resumed(&pair));
+}
+
 #[test]
 fn a_home_hears_of_every_deletion_and_of_each_once() {
     let mut pair = pair();

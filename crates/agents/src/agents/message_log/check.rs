@@ -123,7 +123,7 @@ fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
         for row in page.rows.into_iter().rev() {
             if !after.as_ref().is_some_and(takes_back)
                 && matches!(row.kind, Kind::Message | Kind::Reply | Kind::Thinking)
-                && !is(&row, |data| data["command"] == true)
+                && !is_command(&row)
             {
                 found.extend(Drawn::of(row.kind, &row.text));
             }
@@ -135,6 +135,10 @@ fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
     }
     found.reverse();
     Ok(found)
+}
+
+pub(super) fn is_command(row: &Row) -> bool {
+    is(row, |data| data["command"] == true)
 }
 
 fn is(row: &Row, what: impl Fn(&Value) -> bool) -> bool {

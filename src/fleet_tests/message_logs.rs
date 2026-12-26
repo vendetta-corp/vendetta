@@ -177,10 +177,23 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     let (_kept, kept) = agent(&b, "kept", "kept-after-all");
     b.owner("keep_agents", json!({"agents": [kept], "kept": true}));
     let (again, used) = agent(&b, "used", "before-the-delete");
+    // Three that nobody writes to again, though each is listed as changed after the Delete.
+    let (stopped, idle) = agent(&b, "stopped", "stopped-for-idle");
+    let (restarted, restart) = agent(&b, "restarted", "restarted-by-vendetta");
+    let (working, turn) = agent(&b, "working", "in-a-turn");
+    b.0.prompt_record(&working, "asked-before-the-delete");
+    b.0.status(&working, json!({"state": "running"}));
     copies.same(
         &b,
         &id,
-        &["goes-while-off", "kept-after-all", "before-the-delete"],
+        &[
+            "goes-while-off",
+            "kept-after-all",
+            "before-the-delete",
+            "stopped-for-idle",
+            "restarted-by-vendetta",
+            "asked-before-the-delete",
+        ],
     );
 
     coordinator.cut();
@@ -200,7 +213,7 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         a.0.as_agent(&caller, "delete_agent", asked.clone())
             .unwrap();
     assert_eq!(by_agent["rejected"], true, "{by_agent}");
-    for key in [&first, &kept, &used] {
+    for key in [&first, &kept, &used, &idle, &restart, &turn] {
         let deleted = a.owner("delete_agent", json!({"agent": there(key)}));
         assert_eq!(deleted["deleted"], true, "{deleted}");
         assert!(deleted["continues"].as_str().unwrap().contains("is off"));
@@ -208,24 +221,59 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     for text in ["goes-while-off", "kept-after-all", "before-the-delete"] {
         assert!(!copies.holds(text), "{text}");
     }
+    let untouched = [
+        "stopped-for-idle",
+        "restarted-by-vendetta",
+        "asked-before-the-delete",
+    ];
+    for text in untouched {
+        assert!(!copies.holds(text), "{text}");
+    }
     let log = b.state().join("log");
     assert!(holds(&log, "goes-while-off"));
     // The owner goes on with one there.
     b.0.reply(&again, "after-the-delete");
+    // Vendetta stops one that idles, and restarts another; a turn ends.
+    let stop = |agent: crate::world::Agent| {
+        b.0.run(|| {
+            use vendetta_agents::agents::history;
+            let mut recorded = history::conversations(false).into_iter();
+            let entry = recorded.find(|entry| entry.session_id == agent.session);
+            history::save_before_idle_stop(&entry.unwrap()).unwrap();
+        });
+        agent.kill();
+    };
+    stop(stopped);
+    stop(restarted);
+    let restarted = b.0.start_agent(&b.0.dir.join("restarted"), "restarted");
+    b.0.answer_record(&working, "the-turn-ends");
     let now = chrono::Utc::now().timestamp_millis();
-    b.0.status(&again, json!({"updated_ms": now}));
+    for agent in [&restarted, &working] {
+        b.0.status(agent, json!({"state": "idle", "updated_ms": now}));
+    }
     wait(
-        || "B lists it as used".into(),
+        || "B lists them as changed".into(),
         || {
             let listed = b.call("list_agents", json!({}));
-            let mut agents = listed["agents"].as_array()?.iter();
-            agents.find(|one| one["pid"] == again.pid && one["updated_ms"] == now)?;
-            Some(())
+            let agents = listed["agents"].as_array()?;
+            let changed = |pid| {
+                let mut agents = agents.iter();
+                agents.any(|one| one["pid"] == pid && one["updated_ms"] == now)
+            };
+            let history = b.call("list_history", json!({"limit": 20}));
+            let mut entries = history["entries"].as_array()?.iter();
+            (changed(restarted.pid)
+                && changed(working.pid)
+                && entries.any(|one| one["session_id"] == "stopped" && one["exited"] == true))
+            .then_some(())
         },
     );
 
     coordinator.restore();
     gone("the chat on B", || holds(&log, "goes-while-off"));
+    for text in untouched {
+        gone(text, || holds(&log, text) || copies.holds(text));
+    }
     // The owner keeps one of the others there, and used the other since: they stay, are copied
     // again, and the owner is told.
     copies.same(

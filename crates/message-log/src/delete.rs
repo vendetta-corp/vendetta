@@ -24,14 +24,16 @@ impl Log {
         })
     }
 
-    /// Deletes every chat with this conversation of `harness`. One the log never had is noted as
-    /// deleted all the same: a copy elsewhere may have it.
+    /// Deletes every chat with this conversation of `harness`. One the log has no chat of is noted
+    /// as deleted all the same, and anew each time: a copy elsewhere may have it, begun after it
+    /// was deleted here before.
     pub fn delete_conversation(&mut self, harness: &str, conversation: &str) -> Result<()> {
         self.with_room(|log| {
-            for chat in log.chats_of(harness, conversation)? {
-                log.mark_gone(&chat)?;
+            let chats = log.chats_of(harness, conversation)?;
+            for chat in &chats {
+                log.mark_gone(chat)?;
             }
-            if !log.was_deleted(harness, conversation)? {
+            if chats.is_empty() {
                 let writing = log.begin()?;
                 let rev = next_rev(&writing)?;
                 hide(&writing, &never_had(rev, harness, conversation))?;

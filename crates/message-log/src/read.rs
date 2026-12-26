@@ -62,6 +62,21 @@ impl Log {
         })
     }
 
+    /// The messages to a conversation of `harness` from after `at_ms`.
+    pub fn messages_after(
+        &self,
+        harness: &str,
+        conversation: &str,
+        at_ms: i64,
+    ) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.kind = ?3
+                 AND row.at_ms > ?4 ORDER BY row.key",
+            (harness, conversation, Kind::Message.as_str(), at_ms),
+        )
+    }
+
     /// The row the harness knows as `source`.
     pub fn find(&self, chat: &str, source: &Source) -> Result<Option<Row>> {
         let no = chat_no(&self.db, chat)?;

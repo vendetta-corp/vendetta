@@ -78,7 +78,7 @@ impl Control {
     /// whose team still has members, and, for a manager, any other agent.
     /// `exited` is the owner's `delete_history` by key, for one whose worker
     /// may be another: it refuses only one a process runs. With `asked_ms_ago`
-    /// one used since the owner asked is refused too.
+    /// one that got a message since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
         key: &str,
@@ -251,15 +251,12 @@ impl Control {
             .cloned()
             .collect();
         if let Some(asked_ms) = asked_ms {
-            let prompted = (vendetta_agents::agents::prompts::activity().get(&conversation))
-                .is_some_and(|(changed_ms, waiting)| *waiting || *changed_ms > asked_ms);
             let mut entries = (live["agents"].as_array().into_iter())
                 .chain(history["entries"].as_array())
                 .flatten()
                 .filter(|entry| entry["conversation_key"] == conversation.as_str());
-            if prompted
-                || entries.any(|entry| entry["updated_ms"].as_i64().is_some_and(|at| at > asked_ms))
-            {
+            let id = entries.find_map(|entry| entry["id"].as_str());
+            if self.messaged_since(&conversation, id, asked_ms) {
                 return Ok(rejected("It was used again after that"));
             }
         }
@@ -276,6 +273,26 @@ impl Control {
             topics: Some(topics),
             continues,
             ..Default::default()
+        })
+    }
+
+    /// Whether a message was sent to `conversation`, listed as `id`, after `asked_ms`. Its
+    /// listed time says nothing: Vendetta sets that too, as it stops or restarts an agent, and
+    /// so does a turn that ends. Where nothing can tell, none was.
+    fn messaged_since(&mut self, conversation: &str, id: Option<&str>, asked_ms: i64) -> bool {
+        let waits = (vendetta_agents::agents::prompts::activity().get(conversation))
+            .is_some_and(|(sent_ms, waiting)| *waiting && *sent_ms > asked_ms);
+        if waits || vendetta_agents::agents::message_log::messaged_since(conversation, asked_ms) {
+            return true;
+        }
+        // The log may be some seconds behind the transcript.
+        let read = id.map(|id| self.call("read_agent_history", json!({ "id": id })));
+        let Some(Ok(read)) = read else {
+            return false;
+        };
+        let mut messages = read["messages"].as_array().into_iter().flatten();
+        messages.any(|message| {
+            message["owner"] == true && message["ts_ms"].as_i64().is_some_and(|at| at > asked_ms)
         })
     }
 

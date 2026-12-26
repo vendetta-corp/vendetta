@@ -495,3 +495,49 @@ fn a_listing_with_a_journal_unread_deletes_no_chat() {
     assert!(keeper.chats.is_empty());
     assert!(transcript.exists());
 }
+
+/// The coordinator hears that a chat is deleted here only once it is, or is surely not here.
+#[test]
+fn a_chat_that_cannot_be_read_is_not_said_to_be_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    let gone = |chat: &str| vendetta_message_log::Gone {
+        rev: -1,
+        chat: chat.into(),
+        harness: Some("claude".into()),
+        conversation: Some(SESSION.into()),
+    };
+    let asked = [gone("never-here"), gone("a-chat-of-this-log")];
+    let mut log = Log::open(folder.path(), room).unwrap();
+    log.put_chat(&Chat {
+        id: "a-chat-of-this-log".into(),
+        home: "home".into(),
+        term: 1,
+        harness: "claude".into(),
+        conversation: Some(SESSION.into()),
+        project: None,
+        title: None,
+        created_ms: 1,
+        read_n: 0,
+        muted: false,
+        moved_from: None,
+    })
+    .unwrap();
+    assert_eq!(copier::known(&log, &asked).unwrap().len(), 1);
+    drop(log);
+
+    // The pages that name the chat are lost.
+    let path = folder.path().join("log.db");
+    let mut bytes = fs::read(&path).unwrap();
+    for page in bytes.chunks_mut(4096).skip(1) {
+        if page.windows(18).any(|part| part == b"a-chat-of-this-log") {
+            page.fill(0xff);
+        }
+    }
+    fs::write(&path, bytes).unwrap();
+    let log = Log::open(folder.path(), room).unwrap();
+    assert!(copier::known(&log, &asked).is_err());
+}
