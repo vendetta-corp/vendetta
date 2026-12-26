@@ -35,3 +35,11 @@ test("a chat with some messages shows a failed history below them, and again whe
   await within(chat.getByTestId("chat-history")).findByRole("button", { name: "Retry" });
   expect(chat.getByText("Check the cluster and report anything unusual.")).toBeInTheDocument();
 });
+
+test("a chat's preview never says an unread one has no messages", async () => {
+  const { user } = await openApp();
+  await user.click(await screen.findByRole("button", { name: "Actions for Watering plan" }));
+  const preview = within(await screen.findByLabelText("Preview of Watering plan"));
+  expect(preview.getByText("Couldn't load this chat's history.")).toBeInTheDocument();
+  expect(preview.queryByText(/No messages yet/)).toBeNull();
+});

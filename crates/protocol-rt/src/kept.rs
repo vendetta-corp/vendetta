@@ -41,6 +41,36 @@ pub struct Kept {
     since: Instant,
     due: Instant,
     wait: Duration,
+    refusal: Refusal,
+}
+
+/// Why connecting keeps failing, said once for each reason: a flap says nothing.
+#[derive(Default)]
+struct Refusal(Option<String>);
+
+impl Refusal {
+    /// What to log of a failure after which the next try waits `wait`.
+    fn say(&mut self, plugin: &str, error: &anyhow::Error, wait: Duration) -> Option<String> {
+        let why = format!("{error:#}");
+        if wait < AGAIN_MAX || self.0.as_ref() == Some(&why) {
+            return None;
+        }
+        let said = format!("{plugin}: no control connection, trying on: {why}");
+        self.0 = Some(why);
+        Some(said)
+    }
+
+    fn over(&mut self, plugin: &str) -> Option<String> {
+        self.0
+            .take()
+            .map(|_| format!("{plugin}: control connection back"))
+    }
+}
+
+fn log(said: Option<String>) {
+    if let Some(said) = said {
+        eprintln!("{said}");
+    }
 }
 
 impl Kept {
@@ -62,14 +92,19 @@ impl Kept {
     ) -> Result<Self> {
         let ready: Ready = Arc::new(ready);
         let mut wait = AGAIN;
+        let mut refusal = Refusal::default();
         let client = loop {
             match connect(&path, plugin, &ready) {
                 Ok(client) => break client,
                 Err(error) if !again || terminating() => return Err(error),
-                Err(_) => thread::sleep(wait),
+                Err(error) => {
+                    log(refusal.say(plugin, &error, wait));
+                    thread::sleep(wait);
+                }
             }
             wait = (wait * 2).min(AGAIN_MAX);
         };
+        log(refusal.over(plugin));
         let now = Instant::now();
         Ok(Self {
             path,
@@ -81,6 +116,7 @@ impl Kept {
             since: now,
             due: now,
             wait: AGAIN,
+            refusal,
         })
     }
 
@@ -105,6 +141,7 @@ impl Kept {
         match self.connecting.as_ref().map(Receiver::try_recv) {
             Some(Ok(Ok(client))) => {
                 self.connecting = None;
+                log(self.refusal.over(&self.plugin));
                 if self.since.elapsed() > LASTED {
                     self.wait = AGAIN;
                 }
@@ -112,8 +149,11 @@ impl Kept {
                 self.client = Arc::new(client);
             }
             Some(Err(TryRecvError::Empty)) => {}
-            Some(Ok(Err(_)) | Err(TryRecvError::Disconnected)) => {
+            Some(failed @ (Ok(Err(_)) | Err(TryRecvError::Disconnected))) => {
                 self.connecting = None;
+                if let Ok(Err(error)) = failed {
+                    log(self.refusal.say(&self.plugin, &error, self.wait));
+                }
                 self.due = now + self.wait;
                 self.wait = (self.wait * 2).min(AGAIN_MAX);
             }
@@ -189,6 +229,20 @@ mod tests {
         for stream in open.lock().unwrap().drain(..) {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+    }
+
+    #[test]
+    fn a_connection_that_keeps_failing_says_why_once_and_when_it_is_back() {
+        let mut refusal = Refusal::default();
+        let refused = anyhow::anyhow!("owner_only: not yours");
+        assert_eq!(refusal.say("app", &refused, AGAIN), None);
+        assert_eq!(refusal.over("app"), None);
+        let said = refusal.say("app", &refused, AGAIN_MAX).unwrap();
+        assert!(said.contains("owner_only: not yours"), "{said}");
+        assert_eq!(refusal.say("app", &refused, AGAIN_MAX), None);
+        let other = anyhow::anyhow!("Connection refused");
+        assert!(refusal.say("app", &other, AGAIN_MAX).is_some());
+        assert!(refusal.over("app").is_some() && refusal.over("app").is_none());
     }
 
     #[test]
