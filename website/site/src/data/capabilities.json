@@ -1498,7 +1498,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Row and chat say 'Status stale for 3h'"
+       "how": "The window the chat's title opens says 'Status stale for 3h'"
       },
       "tui": {
        "level": "full",
@@ -1589,15 +1589,15 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Host, beside the project in New agent"
+       "how": "Host, beside the project in New agent; New GitHub run starts a runner"
       },
       "web": {
        "level": "full",
-       "how": "Host, beside the project in New agent"
+       "how": "Host, beside the project in New agent; New GitHub run starts a runner"
       },
       "tui": {
        "level": "full",
-       "how": "Place in the new-agent dialog, ←/→ with OS, tags, checkout or clone"
+       "how": "Place in the new-agent dialog, ←/→ with OS, tags, checkout or clone; New GitHub run starts a runner"
       },
       "chat": {
        "level": "no",
@@ -5004,7 +5004,7 @@
      "clients": {
       "ios": {
        "level": "partial",
-       "how": "Settings in More: this device's look, chats, notifications, voice, Live Activities"
+       "how": "Settings in More: this device's look, bottom bar, chats, notifications, voice, Live Activities"
       },
       "web": {
        "level": "partial",
