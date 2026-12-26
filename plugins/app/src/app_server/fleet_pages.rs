@@ -33,6 +33,16 @@ pub(super) struct Home {
     page: String,
 }
 
+/// Where pages are asked for one after another: a worker, or a sandbox of it.
+pub(super) type Place = (Option<String>, Option<String>);
+
+impl Home {
+    pub(super) fn place(&self) -> Place {
+        let sandbox = self.page.split_once("--").map(|(name, _)| name.to_owned());
+        (self.at.clone(), sandbox)
+    }
+}
+
 /// Where the state of the page `name` is, when that may not be this worker's
 /// pages folder. A name with `--` may be a sandbox's: the worker knows.
 fn home(shared: &Shared, name: &str) -> Option<Home> {

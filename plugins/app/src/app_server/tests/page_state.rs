@@ -581,6 +581,65 @@ fn saves_of_a_page_kept_elsewhere_keep_their_order() {
     });
 }
 
+/// Follows both pages, and both change; `mini` never answers a read made while
+/// the flag holds.
+fn one_place_silent() -> (Fixture, Client, Arc<AtomicBool>) {
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let hold = Arc::new(AtomicBool::new(false));
+    let (reached, holding) = std::sync::mpsc::channel::<()>();
+    let (fixture, _, _) = {
+        let (kept, hold) = (kept.clone(), hold.clone());
+        elsewhere(move |method, params| {
+            if params["at"] == "mini" && hold.load(Ordering::Acquire) {
+                let _ = reached.send(());
+                loop {
+                    std::thread::park();
+                }
+            }
+            kept.lock().unwrap().answer(method, params)
+        })
+    };
+    let (mut a, _, _) = pair(&fixture);
+    for name in ["mini~log", "shop--log"] {
+        let log = json!({"blob": blob(name)});
+        assert_eq!(page(&mut a, name, "watch", log)["ok"], true);
+    }
+    hold.store(true, Ordering::Release);
+    holding.recv_timeout(PATIENCE).unwrap();
+    kept.lock().unwrap().write(json!({"n": 1}));
+    (fixture, a, hold)
+}
+
+#[test]
+fn a_place_that_does_not_answer_holds_up_no_other_ones_changes() {
+    limited(|| {
+        let asked = Instant::now();
+        let (_fixture, mut a, _hold) = one_place_silent();
+        let news = next_of(&mut a, "page_state");
+        assert_eq!(
+            (&news["page"], &news["data"]),
+            (&json!("shop--log"), &json!({"n": 1}))
+        );
+        // Long before the read of the other is given up.
+        assert!(asked.elapsed() < Duration::from_secs(10));
+    });
+}
+
+#[test]
+fn a_followed_page_whose_read_was_never_answered_is_asked_for_again() {
+    unsafe { std::env::set_var("VENDETTA_TEST_PAGE_HOME_MS", "300") };
+    limited(|| {
+        let (_fixture, mut a, hold) = one_place_silent();
+        assert_eq!(next_of(&mut a, "page_state")["page"], "shop--log");
+        hold.store(false, Ordering::Release);
+        let news = next_of(&mut a, "page_state");
+        assert_eq!(
+            (&news["page"], &news["data"]),
+            (&json!("mini~log"), &json!({"n": 1}))
+        );
+    });
+}
+
 /// A device that stops following a page before it was read there does not
 /// follow it once it is.
 #[test]

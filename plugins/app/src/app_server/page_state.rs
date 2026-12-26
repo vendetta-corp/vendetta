@@ -5,7 +5,7 @@
 //! and never itself; the file change it causes then sends nothing more. A page
 //! kept elsewhere is asked for there instead (`fleet_pages`).
 
-use super::fleet_pages::Home;
+use super::fleet_pages::{Home, Place, in_time, read_there};
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -73,8 +73,8 @@ pub(super) struct Following {
     /// Moves with each such save and each change heard: what was asked for
     /// before says nothing after.
     turn: u64,
-    /// Whether the thread that asks elsewhere runs.
-    asking: bool,
+    /// The places a thread asks for the pages followed there.
+    asking: HashSet<Place>,
 }
 
 impl Following {
@@ -351,12 +351,15 @@ pub(super) fn follow(
         // This worker's own after all: its file may have changed since.
         following.dirty.insert(page.to_owned(), now);
     }
-    if read.away && !following.asking {
-        let shared = shared.clone();
-        following.asking = thread::Builder::new()
+    let place = home.place();
+    if read.away && following.asking.insert(place.clone()) {
+        let (shared, there) = (shared.clone(), place.clone());
+        let started = thread::Builder::new()
             .name("app-page-homes".into())
-            .spawn(move || ask_elsewhere(&shared))
-            .is_ok();
+            .spawn(move || ask_elsewhere(&shared, &there));
+        if started.is_err() {
+            following.asking.remove(&place);
+        }
     }
     drop(following);
     send(shared, others, page, &state);
@@ -434,25 +437,26 @@ pub(super) fn saved(shared: &Shared, connection: u64, page: &str, read: &Read) {
     send(shared, others, page, &read.state);
 }
 
-/// What the thread that asks elsewhere does next.
+/// What a thread that asks elsewhere does next.
 enum Next {
     /// Asks for these pages, each with the etag held.
     Ask(Vec<(String, Home, String)>),
     Wait(Duration),
-    /// No followed page is kept elsewhere.
+    /// No followed page is kept there.
     End,
 }
 
-fn next(shared: &Shared) -> Next {
+fn next(shared: &Shared, place: &Place) -> Next {
     let mut following = shared.page_state.lock();
     let now = Instant::now();
     let away = |(page, followed): (&String, &Followed)| {
         let away = followed.away.as_ref()?;
+        (away.home.place() == *place).then_some(())?;
         Some((page.clone(), away.home.clone(), away.etag.clone(), away.due))
     };
     let mut pages: Vec<_> = following.pages.iter().filter_map(away).collect();
     let Some(next) = pages.iter().map(|(.., due)| *due).min() else {
-        following.asking = false;
+        following.asking.remove(place);
         return Next::End;
     };
     if next > now {
@@ -510,10 +514,11 @@ fn heard(shared: &Shared, page: &str, read: Result<Option<Read>>, turn: u64) {
     shared.page_state.wake.notify_all();
 }
 
-/// Asks for the followed pages kept elsewhere, until none is.
-fn ask_elsewhere(shared: &Shared) {
+/// Asks for the followed pages kept at `place`, until none is: a place that
+/// does not answer holds up no other's.
+fn ask_elsewhere(shared: &Shared, place: &Place) {
     while !shared.stop.load(Ordering::Acquire) {
-        match next(shared) {
+        match next(shared, place) {
             Next::End => return,
             Next::Wait(wait) => {
                 let following = shared.page_state.lock();
@@ -526,8 +531,10 @@ fn ask_elsewhere(shared: &Shared) {
             Next::Ask(pages) => {
                 for (page, home, etag) in pages {
                     let turn = turn(shared);
-                    let read = client(shared).and_then(|client| {
-                        super::fleet_pages::read_there(&client, &home, Some(etag))
+                    // One whose answer is lost is asked again.
+                    let read = in_time(Instant::now(), || {
+                        let client = client(shared)?;
+                        read_there(&client, &home, Some(etag))
                     });
                     heard(shared, &page, read, turn);
                 }
