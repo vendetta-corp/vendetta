@@ -5,10 +5,7 @@ Rules for the Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and ins
 `crates/harness/src/native.rs`). Native records live in `records_directory`
 (tmpfs); a failed write logs once to `native-failures.log` and the helper stays up. The worker
 re-reads only woken records.
-`integrations/master` is the Master's launcher (no MCP servers);
-`src/reload.rs` answers `tools_reload` (`docs/protocol.md`, "Harness tools").
-`src/titles.rs` reads a conversation's title outside tmux: Claude holds no transcript open, so
-it is found by session id.
+`integrations/master` is the Master's launcher (no MCP servers).
 
 The owner's rules: change them only when asked; add new ones here.
 
@@ -32,8 +29,7 @@ The owner's rules: change them only when asked; add new ones here.
 - Every `$.http.fetch` makes Claude read the file of every session in its folder: post only what
   changed, and wait for commands on the one poll the helper leaves open (`HOLD`). That one
   never carries a command, only has the Mod ask for it: a Claude that hangs must not take one.
-  While none is open, each heartbeat posts the state, which alone tells the helper that the Mod
-  is there.
+  While none is open, each heartbeat posts the state.
 - Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work.
 - Persist only lifetime and ownership metadata, never question, task, or prompt contents. Task
@@ -50,8 +46,8 @@ The owner's rules: change them only when asked; add new ones here.
   it waits on nobody.
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
-  still takes prompts. The helper adds background shells under Claude the Mod does not name (a
-  reloaded Mod knows no earlier turns). `vendetta_harness::status` alone judges it.
+  still takes prompts. The helper adds background shells the Mod does not name.
+  `vendetta_harness::status` alone judges it.
 - Servers do not count: a background shell whose command, or a process at most three levels
   below, holds a listening TCP socket for 5 s (`vendetta_harness::serving`), never by command
   text. Never exempt another kind without asking the owner.
