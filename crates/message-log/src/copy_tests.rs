@@ -3,13 +3,13 @@
 use crate::{tests::*, *};
 use std::fs;
 
-struct Pair {
+pub(crate) struct Pair {
     folder: tempfile::TempDir,
-    home: Log,
-    copy: Copied,
+    pub(crate) home: Log,
+    pub(crate) copy: Copied,
 }
 
-fn pair() -> Pair {
+pub(crate) fn pair() -> Pair {
     let folder = tempfile::tempdir().unwrap();
     let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
     home.put_chat(&named("a", "one")).unwrap();
@@ -18,20 +18,20 @@ fn pair() -> Pair {
 }
 
 /// A chat of conversation `conversation`.
-fn named(id: &str, conversation: &str) -> Chat {
+pub(crate) fn named(id: &str, conversation: &str) -> Chat {
     Chat {
         conversation: Some(conversation.into()),
         ..chat(id)
     }
 }
 
-fn say(log: &mut Log, chat: &str, what: &str) {
+pub(crate) fn say(log: &mut Log, chat: &str, what: &str) {
     log.append(chat, &[entry(what, Kind::Reply)], None).unwrap();
 }
 
 impl Pair {
     /// Copies in batches of `limit` changes, `batches` of them at most.
-    fn copy(&mut self, limit: usize, batches: usize) {
+    pub(crate) fn copy(&mut self, limit: usize, batches: usize) {
         for _ in 0..batches {
             let at = self.copy.stands().unwrap();
             let step = self.home.changes(at.as_ref(), limit, usize::MAX).unwrap();
@@ -56,6 +56,17 @@ impl Pair {
         let other = tempfile::tempdir().unwrap();
         self.copy = Copied::open(other.path(), SMALL).unwrap();
         self.copy = Copied::open(&self.folder.path().join("copy"), SMALL).unwrap();
+    }
+
+    pub(crate) fn reopen_home(&mut self) {
+        let other = tempfile::tempdir().unwrap();
+        self.home = Log::open(other.path(), SMALL).unwrap();
+        self.home = Log::open(&self.folder.path().join("home"), SMALL).unwrap();
+    }
+
+    pub(crate) fn copy_deleted(&self, words: &str) {
+        let copy = self.folder.path().join("copy");
+        assert_eq!(holding(&copy, words), [] as [std::path::PathBuf; 0]);
     }
 
     fn deleted(&self, words: &str) {

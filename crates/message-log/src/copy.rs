@@ -29,13 +29,16 @@ use std::{
 const COPIED: &str = "CREATE TABLE IF NOT EXISTS copied (
     epoch TEXT NOT NULL,
     rev   INTEGER NOT NULL,
-    seen  INTEGER NOT NULL
+    seen  INTEGER NOT NULL,
+    past  TEXT NOT NULL              -- the openings before it, as JSON
 );
 CREATE TABLE IF NOT EXISTS told (rev INTEGER NOT NULL);
 INSERT INTO told SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM told);";
 /// The copy's place is saved with its rows, so what a power cut takes back is copied again: it
 /// need not wait for the disk at each batch. And it is one of many, on a small computer.
 const SMALL: &str = "PRAGMA synchronous = NORMAL; PRAGMA cache_size = -1024;";
+/// The chats deleted here that its home has not heard of.
+pub(crate) const NOT_HEARD: &str = "rev < (SELECT rev FROM told) ORDER BY rev DESC";
 /// The most files asked for at once, and the most deleted chats told their home at once.
 const WANTS: usize = 16;
 const UNSAID: i64 = 1000;
@@ -63,7 +66,7 @@ pub struct Stands {
 }
 
 pub struct Copied {
-    now: Log,
+    pub(crate) now: Log,
     /// The folder of all copies, each in one named by its number.
     folder: PathBuf,
     no: u32,
@@ -112,9 +115,7 @@ impl Copied {
         Ok(Stands {
             at: self.stands()?,
             wants: self.wants()?,
-            gone: self
-                .now
-                .gone_where("rev < (SELECT rev FROM told) ORDER BY rev DESC", (UNSAID,))?,
+            gone: self.now.gone_where(NOT_HEARD, (UNSAID,))?,
             again: Vec::new(),
             full: self.now.disk.accepts().is_err(),
         })
@@ -135,17 +136,26 @@ impl Copied {
 
     /// The place in its home's changes up to which all is here.
     pub(crate) fn stands(&self) -> Result<Option<Position>> {
-        Ok(self
+        let at = self
             .now
             .db
-            .query_row("SELECT epoch, rev, seen FROM copied", [], |row| {
-                Ok(Position {
+            .prepare_cached("SELECT epoch, rev, seen, past FROM copied")?
+            .query_row([], |row| {
+                let past: String = row.get(3)?;
+                let at = Position {
                     epoch: row.get(0)?,
                     rev: row.get(1)?,
                     seen: row.get(2)?,
-                })
+                    before: Vec::new(),
+                };
+                Ok((at, past))
             })
-            .optional()?)
+            .optional()?;
+        let Some((at, past)) = at else {
+            return Ok(None);
+        };
+        let before = serde_json::from_str(&past).map_err(|_| Error::Damaged)?;
+        Ok(Some(Position { before, ..at }))
     }
 
     /// Takes the changes that follow on where it stands, all or none, but nothing of a chat that was
@@ -187,10 +197,11 @@ impl Copied {
             }
         }
         let to = &changes.to;
+        let past = serde_json::to_string(&to.before).map_err(|_| Error::Damaged)?;
         writing.execute("DELETE FROM copied", [])?;
         writing.execute(
-            "INSERT INTO copied (epoch, rev, seen) VALUES (?1, ?2, ?3)",
-            (&to.epoch, to.rev, to.seen),
+            "INSERT INTO copied (epoch, rev, seen, past) VALUES (?1, ?2, ?3, ?4)",
+            (&to.epoch, to.rev, to.seen, past),
         )?;
         writing.execute("UPDATE log SET rev = ?1", [to.rev])?;
         writing.commit()?;
@@ -339,25 +350,35 @@ impl Copied {
         if gone.is_empty() {
             return Ok(());
         }
-        for no in numbers(&self.folder)? {
+        for mut log in self.earlier()? {
+            drop_all(&mut log, gone, true)?;
+        }
+        Ok(())
+    }
+
+    /// The copies before this one, the latest first: there is hardly ever one, so they are opened
+    /// each time.
+    pub(crate) fn earlier(&self) -> Result<Vec<Log>> {
+        let room = Room {
+            delete: 0,
+            ..self.room
+        };
+        let mut earlier = Vec::new();
+        for no in numbers(&self.folder)?.into_iter().rev() {
             if no >= self.no {
                 continue;
             }
-            let room = Room {
-                delete: 0,
-                ..self.room
-            };
             match Log::open(&self.folder.join(no.to_string()), room) {
-                Ok(mut log) => {
+                Ok(log) => {
                     log.db.execute_batch(SMALL)?;
-                    drop_all(&mut log, gone, true)?;
+                    earlier.push(log);
                 }
                 // Nothing can be found in it any more.
                 Err(Error::Damaged) => {}
                 Err(error) => return Err(error),
             }
         }
-        Ok(())
+        Ok(earlier)
     }
 }
 

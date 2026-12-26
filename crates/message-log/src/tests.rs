@@ -269,6 +269,7 @@ fn a_follower_gets_every_change_once_and_whole() {
         epoch: "other".into(),
         rev: 1,
         seen: 1,
+        ..at.clone()
     };
     for wrong in [ahead, other] {
         let refused = log.changes(Some(&wrong), 9, usize::MAX);
