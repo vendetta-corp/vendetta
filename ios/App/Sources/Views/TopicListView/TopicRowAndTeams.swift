@@ -14,6 +14,7 @@ struct TopicRow: View, Equatable {
     @Environment(AppModel.self) private var model
     @Environment(\.rowSize) private var size
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     var topic: Topic
     var title: String
     /// How deep beneath a top-level chat: a member is indented under its manager.
@@ -90,7 +91,9 @@ struct TopicRow: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, size: 14) }
-                if shrunk || !typeSize.isAccessibilitySize { ChatMarks(topic: topic, row: true) }
+                if shrunk || !typeSize.isAccessibilitySize {
+                    ChatMarks(topic: topic, row: true, only: marksBelow(feed, shrunk: shrunk) ? .muted : nil)
+                }
                 if !shrunk {
                     if look.mark == .start { RowStartMark(topic: topic) } else { LookMark(mark: look.mark) }
                 }
@@ -115,6 +118,11 @@ struct TopicRow: View, Equatable {
         }
     }
 
+    /// On a phone what stays true of it goes under the name, where the row has that line.
+    private func marksBelow(_ feed: ChatFeed, shrunk: Bool) -> Bool {
+        sizeClass != .regular && !typeSize.isAccessibilitySize && !shrunk && !topic.master && feed.words.rests != true
+    }
+
     /// Where it runs, whole for its host; at the end who works with it, then what it changed, on a line of their
     /// own at accessibility sizes. Its manager's name stands where all of it fits, else not at all: the branch
     /// goes before it.
@@ -129,7 +137,11 @@ struct TopicRow: View, Equatable {
                 if hasEnds(feed) { ends(feed) }
             } else {
                 HStack(spacing: 8) {
-                    place.layoutPriority(1)
+                    HStack(spacing: 6) {
+                        place
+                        if marksBelow(feed, shrunk: false) { ChatMarks(topic: topic, row: true, only: .stays) }
+                    }
+                    .layoutPriority(1)
                     ViewThatFits(in: .horizontal) {
                         if let manager { Text(manager).foregroundStyle(Quiet.muted).fixedSize() }
                         Color.clear.frame(width: 0, height: 0)

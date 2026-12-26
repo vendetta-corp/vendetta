@@ -106,6 +106,7 @@ struct ChatTitle: View {
 /// The title's name and place. Its sizes scale in a view of their own, inside the title's limit on them.
 private struct ChatTitleWords: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let topic: String?
     let title: String
     @ScaledMetric(relativeTo: .callout) private var name: CGFloat = 16
@@ -113,6 +114,8 @@ private struct ChatTitleWords: View {
 
     var body: some View {
         let feed = model.feed(topic)
+        // On a phone what stays true of it goes under the name, which has little room beside the bar's buttons.
+        let phone = sizeClass != .regular
         VStack(spacing: 1) {
             HStack(spacing: 6) {
                 if let info = feed.topic {
@@ -121,17 +124,24 @@ private struct ChatTitleWords: View {
                 }
                 Text(title).font(.system(size: name, weight: .semibold)).foregroundStyle(Quiet.ink)
                     .lineLimit(1).truncationMode(.tail)
-                if let info = feed.topic { ChatMarks(topic: info) }
+                if let info = feed.topic { ChatMarks(topic: info, only: phone ? .muted : nil) }
                 LookMark(mark: feed.headMark)
                 if topic != nil {
                     Image(systemName: "chevron.down").symbolSize(9, .bold).foregroundStyle(Quiet.muted)
                         .accessibilityHidden(true)
                 }
             }
-            if feed.place.contains(where: { $0.kind != .manager }) {
-                PlaceLine(
-                    parts: feed.place, provider: feed.topic?.provider ?? topic.flatMap { model.historyProvider(for: $0) },
-                    without: [.manager], font: .system(size: place), logo: 12)
+            let placed = feed.place.contains { $0.kind != .manager }
+            let below = phone ? feed.topic.flatMap { ChatMarks.stays($0) ? $0 : nil } : nil
+            if placed || below != nil {
+                HStack(spacing: 6) {
+                    if placed {
+                        PlaceLine(
+                            parts: feed.place, provider: feed.topic?.provider ?? topic.flatMap { model.historyProvider(for: $0) },
+                            without: [.manager], font: .system(size: place), logo: 12)
+                    }
+                    if let below { ChatMarks(topic: below, only: .stays) }
+                }
             }
         }
     }

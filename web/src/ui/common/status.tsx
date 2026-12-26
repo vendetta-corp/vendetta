@@ -95,11 +95,16 @@ export const marksSay = (topic: Marked): string[] => [
   ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
 ];
 
-/** What stays true of a chat, after its name on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral. */
-export function ChatMarks({ topic, untitled }: Untitled & { topic: Marked }) {
+/**
+ * What stays true of a chat, on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral.
+ * All follow its name; on a phone the name keeps `muted` alone, and the others (`stays`) follow the place under it.
+ */
+export function ChatMarks({ topic, untitled, only }: Untitled & { topic: Marked; only?: "muted" | "stays" }) {
+  const muted = only !== "stays" && topic.muted && <MutedMark untitled={untitled} />;
+  if (only === "muted") return muted || null;
   return (
     <>
-      {topic.muted && <MutedMark untitled={untitled} />}
+      {muted}
       {topic.declared && <DeclaredMark declared={topic.declared} untitled={untitled} />}
       {topic.kept ? <KeptMark untitled={untitled} /> : topic.ephemeral && <EphemeralMark untitled={untitled} />}
     </>

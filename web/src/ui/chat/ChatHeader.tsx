@@ -7,6 +7,7 @@ import { type ChatAction as ShareAction } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store } from "../../model/store";
 import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { usePhone } from "../viewport";
 import { AgentInfoWindow } from "./AgentInfo";
 
 export function ChatHeader({
@@ -61,6 +62,7 @@ export function ChatHeader({
   updateLabel?: string;
 }) {
   const place = usePlace(info);
+  const phone = usePhone();
   const { state, dimmed } = useShown(info);
   const title = useRef<HTMLButtonElement>(null);
   const block = useRef<HTMLDivElement>(null);
@@ -88,7 +90,7 @@ export function ChatHeader({
                     {name}
                   </button>
                 </h1>
-                <ChatMarks topic={info} untitled />
+                <ChatMarks topic={info} untitled only={phone ? "muted" : undefined} />
                 {failed ? (
                   <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={failed} />
                 ) : (
@@ -100,7 +102,14 @@ export function ChatHeader({
               <h1>{name}</h1>
             )}
           </div>
-          {info ? <PlaceLine parts={place} provider={provider} className="chat__place" /> : <span className="place chat__place">Vendetta commands</span>}
+          {info ? (
+            <span className="place-marks">
+              <PlaceLine parts={place} provider={provider} className="chat__place" />
+              {phone && <ChatMarks topic={info} untitled only="stays" />}
+            </span>
+          ) : (
+            <span className="place chat__place">Vendetta commands</span>
+          )}
         </div>
       </div>
       {command === "column" ? (

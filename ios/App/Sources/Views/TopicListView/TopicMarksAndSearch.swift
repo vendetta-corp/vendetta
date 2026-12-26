@@ -95,20 +95,27 @@ struct DeclaredMark: View {
     }
 }
 
-/// What stays true of a chat, after its name on its row and in its header: muted, declared in a file, kept or
-/// ephemeral.
+/// What stays true of a chat, on its row and in its header: muted, declared in a file, kept or ephemeral. All
+/// follow its name; on a phone the name keeps `muted` alone, and the others (`stays`) follow the place under it.
 struct ChatMarks: View {
     var topic: Topic
     /// Names its bell for its row.
     var row = false
+    var only: Part? = nil
 
+    enum Part { case muted, stays }
+
+    /// Whether it has any of `stays`.
+    static func stays(_ topic: Topic) -> Bool { topic.declared != nil || topic.kept || topic.ephemeral }
     /// Whether it has any.
-    static func any(_ topic: Topic) -> Bool { topic.muted || topic.declared != nil || topic.kept || topic.ephemeral }
+    static func any(_ topic: Topic) -> Bool { topic.muted || stays(topic) }
 
     var body: some View {
-        if topic.muted { MutedMark(topic: row ? topic.id : nil) }
-        DeclaredMark(declared: topic.declared)
-        KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
+        if topic.muted, only != .stays { MutedMark(topic: row ? topic.id : nil) }
+        if only != .muted {
+            DeclaredMark(declared: topic.declared)
+            KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
+        }
     }
 }
 

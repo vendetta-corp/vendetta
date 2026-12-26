@@ -260,6 +260,22 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   expect(tooltip("Ledger tests")).toEqual([warning, "Muted: no notifications but its alerts", "Declared in the project's vendetta.toml: never deleted automatically"]);
 });
 
+test("on a phone the declared, kept and ephemeral marks go under the name, which keeps its bell", async () => {
+  const marks = (scope: Element, line: string) => all(`${line} [role=img][aria-label]`, scope).map((m) => m.getAttribute("aria-label")!).filter((l) => /^(Muted|Kept|Ephemeral|Declared)/.test(l));
+  const lines = (scope: Element, name: string, below: string) => [marks(scope, name), marks(scope, below)];
+  const said = "Declared in vendetta.toml";
+  const { store } = await openApp("#/", { width: 320, height: 700 });
+  await waitFor(() => expect(lines(row("Ledger tests"), ".row__top", ".row__bottom")).toEqual([["Muted"], [said]]));
+  expect(lines(row("Training coach"), ".row__top", ".row__bottom")).toEqual([[], []]);
+  go("#/topic/t18");
+  await screen.findByRole("main", { name: "Ledger tests" });
+  expect(lines(chatHead("Ledger tests"), ".chat__name", ".place-marks")).toEqual([["Muted"], [said]]);
+  go("#/topic/t7");
+  await screen.findByRole("main", { name: "Training coach" });
+  await store.keepAgent({ topic: "t7" }, true);
+  await waitFor(() => expect(lines(chatHead("Training coach"), ".chat__name", ".place-marks")).toEqual([[], ["Kept"]]));
+});
+
 test("a stopped conversation says when auto-delete removes it, a kept one never does, and History keeps entries with or without a chat", async () => {
   const { user } = await openApp();
   const history = (title: string) => all(".sidebar .row--history").find((el) => el.textContent?.includes(title))!;

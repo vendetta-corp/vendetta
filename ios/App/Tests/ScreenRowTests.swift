@@ -279,32 +279,47 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(RowMark(symbol: "crown", size: 96).stands, "crown")
     }
 
-    /// A kept, an ephemeral and a declared chat each carry their mark on their row and in their header.
+    /// A kept, an ephemeral and a declared chat each carry their mark on their row and in their header: beside the
+    /// name where there is room, and on a phone under it, so the name keeps its width and the row its height.
     func testAChatsRowAndHeaderShowThatItStaysOrGoes() async throws {
         let seeded = (MockSocket.kept, MockSocket.ephemeral)
         defer { (MockSocket.kept, MockSocket.ephemeral) = seeded }
+        (MockSocket.kept, MockSocket.ephemeral) = ([], [])
+        let bare = await synced()
         MockSocket.kept = [MockSocket.conversationKey("t-docs")]
         MockSocket.ephemeral = [MockSocket.conversationKey("t-grocery")]
         let model = await synced()
-        // The same long name on each, so only the marks tell their widths apart.
-        let name = "A chat whose name is wider than where it runs, its team and its changes together"
-        func width(_ view: some View) -> CGFloat {
-            UIHostingController(rootView: view.environment(model).environment(AudioPlayback()).fixedSize())
-                .sizeThatFits(in: CGSize(width: 3000, height: 200)).width
+        // Wider than anything under it, so its line alone sets the width; and one narrower than what is under it.
+        let long = "A chat whose name is wider than where it runs, its team and its changes together"
+        func size(_ view: some View, _ model: AppModel, _ room: UserInterfaceSizeClass) -> CGSize {
+            UIHostingController(
+                rootView: view.environment(model).environment(AudioPlayback()).environment(\.horizontalSizeClass, room).fixedSize()
+            ).sizeThatFits(in: CGSize(width: 3000, height: 200))
         }
-        func header(_ id: String) -> CGFloat { width(ChatTitle(topic: id, title: name, width: nil) {}) }
+        func row(_ topic: Topic, _ title: String, _ room: UserInterfaceSizeClass) -> CGSize {
+            size(TopicRow(topic: topic, title: title), model, room)
+        }
+        func header(_ id: String, _ title: String, _ room: UserInterfaceSizeClass, in shown: AppModel? = nil) -> CGSize {
+            size(ChatTitle(topic: id, title: title, width: nil) {}, shown ?? model, room)
+        }
         let plain = try XCTUnwrap(model.listing.topics["t-question"])
         XCTAssertFalse(plain.muted || plain.kept || plain.ephemeral || plain.declared != nil)
-        var topic = plain
-        let row = width(TopicRow(topic: plain, title: name))
         for (id, mark) in [("t-docs", "kept"), ("t-grocery", "ephemeral"), ("t-store", "declared")] {
             let marked = try XCTUnwrap(model.listing.topics[id])
             XCTAssertFalse(marked.muted, id)
             XCTAssertEqual([marked.kept, marked.ephemeral, marked.declared != nil], ["kept", "ephemeral", "declared"].map { $0 == mark }, id)
-            topic = plain
+            var topic = plain
             (topic.kept, topic.ephemeral, topic.declared) = (marked.kept, marked.ephemeral, marked.declared)
-            XCTAssertGreaterThan(width(TopicRow(topic: topic, title: name)), row + 10, "\(mark) row")
-            XCTAssertGreaterThan(header(id), header("t-question") + 10, "\(mark) header")
+            XCTAssertGreaterThan(row(topic, long, .regular).width, row(plain, long, .regular).width + 10, "\(mark) row")
+            XCTAssertEqual(row(topic, long, .compact).width, row(plain, long, .compact).width, accuracy: 0.5, "\(mark) row's name")
+            XCTAssertGreaterThan(row(topic, "A", .compact).width, row(plain, "A", .compact).width + 10, "\(mark) under the row's name")
+            XCTAssertEqual(row(topic, "A", .compact).height, row(plain, "A", .compact).height, accuracy: 0.5, "\(mark) row's height")
+            XCTAssertGreaterThan(header(id, long, .regular).width, header(id, long, .compact).width + 10, "\(mark) header")
+            XCTAssertEqual(header(id, long, .compact).width, header("t-question", long, .compact).width, accuracy: 0.5, "\(mark) header's name")
+            XCTAssertEqual(header(id, "A", .compact).height, header("t-question", "A", .compact).height, accuracy: 0.5, "\(mark) header's height")
+            // A project file always declares its agent, so only the other two have a header without their mark.
+            guard mark != "declared" else { continue }
+            XCTAssertGreaterThan(header(id, "A", .compact).width, header(id, "A", .compact, in: bare).width + 10, "\(mark) under the header's name")
         }
     }
 
