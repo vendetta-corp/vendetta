@@ -182,12 +182,12 @@ def main() -> None:
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
 
-        def said(link8=(), log2=(), ci="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
-            def runs(ci):
+        def said(link8=(), log2=(), checks="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
+            def runs(checks):
                 return [{"path": f".github/workflows/{name}.yml", "status": "completed", "conclusion": state, "id": 2}
-                        for name, state in (("ci", ci), ("after-merge", "success"), ("sandbox-image", image))]
+                        for name, state in (("after-merge", checks), ("sandbox-image", image))]
             (top / "gh.json").write_text(json.dumps({"link8": link8, "log2": log2, "expired": expired, "merged": merged, "runs": {
-                OLD: runs("success"), NEW: runs(ci), BAD: runs("success"), RED: runs("failure")}}))
+                OLD: runs("success"), NEW: runs(checks), BAD: runs("success"), RED: runs("failure")}}))
 
         def deploy(*args, ok=True):
             done = subprocess.run([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), *args], cwd=ROOT,
@@ -214,11 +214,11 @@ def main() -> None:
         out = deploy("--dry-run")
         assert f"{NEW[:9]}: edge + desk + lap + air" in out.replace("me + ", "") and "asleep" in out, out
         assert not list(top.glob("*/.cache")), "a dry run copied something"
-        assert "is not green on main: ci.yml: failure" in deploy(RED, ok=False)
-        said(ci="failure")
-        assert "no commit of main has green" in deploy(ok=False)
+        assert "is not green on main: after-merge.yml: failure" in deploy(RED, ok=False)
+        said(checks="failure")
+        assert "no commit of main has a green" in deploy(ok=False)
         said(expired=[NEW])
-        assert "no commit of main has green" in deploy(ok=False)
+        assert "no commit of main has a green" in deploy(ok=False)
         assert "keeps no build" in deploy(NEW, ok=False)
         said(link8=[NEW])
         assert f"{NEW[:9]}: edge, then " in deploy("--dry-run")

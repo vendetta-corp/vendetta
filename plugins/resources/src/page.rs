@@ -252,6 +252,16 @@ fn host(nodes: &mut Map<String, Value>, view: &HostView, collapsed: bool, now_ms
             format::load(s.load[0])
         ),
     };
+    let shown = matches!(view.state, State::Live | State::Late { .. });
+    let reserve = s.reserve.as_ref().filter(|_| shown);
+    // Told on the title line, as the section may be closed.
+    let missing = reserve.filter(|reserve| view.state == State::Live && reserve.asks());
+    let subtitle = missing.map_or(subtitle.clone(), |reserve| {
+        format!(
+            "{subtitle} · Claude reserve {}",
+            reserve.label.to_lowercase()
+        )
+    });
     section["subtitle"] = json!(subtitle);
     match view.state {
         State::Unreachable { .. } | State::Off => section["tone"] = json!("muted"),
@@ -445,8 +455,20 @@ fn host(nodes: &mut Map<String, Value>, view: &HostView, collapsed: bool, now_ms
         );
         children.push(key);
     }
+    if let Some(reserve) = reserve {
+        let key = format!("reserve:{name}");
+        nodes.insert(
+            key.clone(),
+            with_tone(
+                json!({"kind": "row", "title": "Claude reserve",
+                    "spans": [{"text": reserve.label}], "text": reserve.text}),
+                tone(reserve.asks()),
+            ),
+        );
+        children.push(key);
+    }
     // Sandboxes show whenever read, on a host whose own figures do not.
-    if matches!(view.state, State::Live | State::Late { .. }) && !s.sandboxes.is_empty() {
+    if shown && !s.sandboxes.is_empty() {
         let table = format!("mt:{name}");
         nodes.insert(
             table.clone(),
@@ -609,7 +631,7 @@ mod tests {
     use super::*;
     use crate::{
         sample::Used,
-        snapshot::{Disk, History},
+        snapshot::{Disk, History, Reserve},
     };
 
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -732,6 +754,12 @@ mod tests {
                     Some(1_800 * 1024 * 1024),
                 ),
             ],
+            reserve: Some(Reserve {
+                state: "ready".into(),
+                label: "Ready".into(),
+                text: "This computer's own login takes over while the coordinator does not answer."
+                    .into(),
+            }),
         };
         let edge = Snapshot {
             name: "edge".into(),
@@ -770,6 +798,7 @@ mod tests {
                 usage("tailscaled", "", 0.01, 48 * 1024 * 1024),
             ],
             sandboxes: Vec::new(),
+            reserve: None,
         };
         let mac = Snapshot {
             name: "mac".into(),
@@ -809,6 +838,11 @@ mod tests {
                 Some(8 * GIB),
                 Some(14_200 * 1024 * 1024),
             )],
+            reserve: Some(Reserve {
+                state: "missing".into(),
+                label: "Missing".into(),
+                text: "This computer has no Claude login of its own. Claude here stops while the coordinator does not answer. On this computer, run claude, then /login.".into(),
+            }),
         };
         let studio = Snapshot {
             name: "studio".into(),
@@ -886,6 +920,35 @@ mod tests {
     }
 
     #[test]
+    fn a_host_shows_its_claude_reserve_and_what_to_do_without_one() {
+        let mut view = sample_hosts().remove(1);
+        let mut drawn = |state: &str| {
+            view.snapshot.reserve = Some(Reserve {
+                state: state.into(),
+                label: "Label".into(),
+                text: "What to do.".into(),
+            });
+            let page = build(std::slice::from_ref(&view), NOW);
+            let section = &page["nodes"]["host:edge"];
+            let keys = section["children"].as_array().unwrap();
+            assert!(keys.contains(&json!("reserve:edge")));
+            assert!(section["tone"].is_null());
+            let told = section["subtitle"].as_str().unwrap().to_owned();
+            (page["nodes"]["reserve:edge"].clone(), told)
+        };
+        let (row, told) = drawn("ready");
+        assert_eq!(
+            row,
+            json!({"kind": "row", "title": "Claude reserve", "spans": [{"text": "Label"}],
+                "text": "What to do."})
+        );
+        assert!(!told.contains("reserve"), "{told}");
+        let (row, told) = drawn("missing");
+        assert_eq!(row["tone"], "ask");
+        assert!(told.ends_with(" · Claude reserve label"), "{told}");
+    }
+
+    #[test]
     fn warnings_name_the_disk_memory_and_load() {
         let hosts = sample_hosts();
         let texts: Vec<String> = hosts[0].warnings().into_iter().map(|w| w.text).collect();
@@ -914,7 +977,7 @@ mod tests {
         assert!(nodes["host:studio"].get("collapsed").is_none());
         assert_eq!(
             nodes["host:mac"]["subtitle"],
-            "10 cores · up 5 d 1 h · load 2.10"
+            "10 cores · up 5 d 1 h · load 2.10 · Claude reserve missing"
         );
         assert_eq!(nodes["agents:mac"]["empty"], "No agent running");
         assert_eq!(nodes["host:arch"]["collapsed"], true);

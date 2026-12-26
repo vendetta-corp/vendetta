@@ -85,6 +85,7 @@ pub fn start(
         // SAFETY: getuid has no failure mode.
         uid: unsafe { libc::getuid() },
         owner: String::new(),
+        handed: false,
     };
     let (slots, owners) = slots();
     let provided = provide

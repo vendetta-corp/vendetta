@@ -243,7 +243,7 @@ pub(super) fn reload(
     }
     vendetta_agents::agents::terminal::configure_plugins(&new.config.plugins);
     vendetta_agents::agents::pictures::configure(&new.config.plugins);
-    vendetta_people::claude_proxy::configure(&new.config.claude);
+    vendetta_people::claude_proxy::configure(&new.config.claude, &new.config.plugins);
     if plan.launch {
         vendetta_agents::agents::terminal::configure(&new.config.launch);
     }

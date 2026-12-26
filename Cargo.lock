@@ -5861,6 +5861,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "tempfile",
+ "vendetta-handover",
  "vendetta-instance",
  "vendetta-protocol",
  "vendetta-protocol-rt",

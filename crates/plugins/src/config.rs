@@ -113,6 +113,7 @@ impl Plugin {
             harness: self.harness,
             default_on: false,
             standalone: false,
+            joined_only: false,
             commands: &[],
             lease: None,
             on_demand: false,
@@ -383,12 +384,20 @@ pub(crate) fn configured_as<'a>(
 }
 
 /// Whether a shipped plugin runs with no table: a plugin that runs once for
-/// the fleet (`standalone`) does not on a worker that joined a coordinator.
+/// the fleet (`standalone`) does not on a worker that joined a coordinator,
+/// and one for such a worker (`joined_only`) only there.
 fn runs_untabled(name: &str, joined: bool) -> bool {
-    !(joined && shipped_manifest(name).is_some_and(|manifest| manifest.standalone))
+    shipped_manifest(name).is_none_or(|manifest| {
+        if joined {
+            !manifest.standalone
+        } else {
+            !manifest.joined_only
+        }
+    })
 }
 
-/// The plugins Vendetta ships that run without a table: the harnesses, `tools` and `local-secrets`.
+/// The plugins Vendetta ships that run without a table: the harnesses, `tools`,
+/// `local-secrets` and, on a joined worker, `claude-proxy`.
 static SHIPPED_HARNESSES: std::sync::LazyLock<Vec<(String, Plugin)>> =
     std::sync::LazyLock::new(|| {
         SHIPPED
@@ -429,10 +438,10 @@ pub fn with_harnesses<'a>(plugins: &mut Plugins, ids: impl Iterator<Item = &'a s
     }
 }
 
-/// `plugins` with a table for each shipped plugin that runs without one.
+/// A coordinator's `plugins` with a table for each shipped plugin that runs without one.
 pub fn with_defaults(plugins: &mut Plugins) {
     for (name, plugin) in SHIPPED_HARNESSES.iter() {
-        if shipped_manifest(name).is_some_and(|manifest| manifest.default_on) {
+        if shipped_manifest(name).is_some_and(|m| m.default_on && !m.joined_only) {
             plugins
                 .entry(name.clone())
                 .or_insert_with(|| plugin.clone());

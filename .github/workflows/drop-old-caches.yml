@@ -1,0 +1,37 @@
+# After a run on main that saves caches, drops those nobody needs any more (.github/scripts/drop-old-caches).
+# By hand: the list alone, or with `delete` the dropping too.
+name: drop-old-caches
+on:
+  workflow_run:
+    workflows: [references, after-merge, nightly, perf]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      delete: {type: boolean, default: false, description: 'Drop them, not only list them'}
+permissions: {}
+concurrency:
+  group: drop-old-caches
+jobs:
+  drop:
+    # A fork's pull request can come from a branch named main too.
+    if: github.ref == 'refs/heads/main' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write  # to drop caches
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      # Main is as good without it: a failure is a warning.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          DELETE: ${{ (github.event_name == 'workflow_run' || inputs.delete) && '--delete' || '' }}
+        shell: bash
+        timeout-minutes: 5
+        continue-on-error: true
+        run: .github/scripts/drop-old-caches $DELETE | tee -a "$GITHUB_STEP_SUMMARY"
