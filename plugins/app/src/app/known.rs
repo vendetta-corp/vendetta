@@ -3,6 +3,7 @@
 //! same words may have been said again since: each message it listed stands for one of the
 //! chat's, its transcript entry by ID, a live one by its text and time. An app from before those
 //! listed texts alone: the two are laid over each other in order.
+use super::histories::in_a_turn;
 use super::*;
 use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
 
@@ -206,12 +207,33 @@ fn pair_with<'a>(
                 .map(|(message, _)| message.id),
         );
     }
-    // A reply may be held without the prompt before it.
-    let settled = messages.iter().filter(|message| {
-        listed(&message.id)
-            || message.from == Sender::Owner && overlap.held.contains(message.id.as_str())
-    });
-    overlap.settled = settled.map(|message| message.id.as_str()).collect();
+    // A reply may be held without the prompt before it, and the owner's message without what was
+    // said before it elsewhere: that one says so only after an entry held, with none lacking since,
+    // or where none is lacking at all.
+    let held = |message: &wire::Message| overlap.held.contains(&*message.id);
+    let lacks = |message: &wire::Message| message.history && !held(message);
+    // A live one may be listed by its entry.
+    let by_entry = |message: &wire::Message| {
+        let entry = message.copy_of.as_deref();
+        entry.is_some_and(|entry| listed(entry) || known.shown.contains_key(entry))
+    };
+    let lacks_any =
+        |message: &wire::Message| !held(message) && !by_entry(message) && in_a_turn(message);
+    let all = !messages.iter().any(|message| lacks(message));
+    let whole = |lacks: &dyn Fn(&wire::Message) -> bool| -> HashSet<&'a str> {
+        let mut whole = all;
+        let settled = messages.iter().filter(|message| {
+            whole = listed(&message.id) || whole && !lacks(message);
+            whole
+                && (listed(&message.id)
+                    || message.from == Sender::Owner && (held(message) || by_entry(message)))
+        });
+        settled.map(|message| message.id.as_str()).collect()
+    };
+    let (settled, met) = (whole(&lacks), whole(&lacks_any));
+    let missing = messages.iter().filter(|message| lacks_any(message));
+    overlap.missing = missing.map(|message| message.id.as_str()).collect();
+    (overlap.settled, overlap.met) = (settled, met);
     overlap.joined = overlap.settles(messages.iter().copied());
 }
 
@@ -253,6 +275,9 @@ pub(crate) struct Overlap<'a> {
     held: HashSet<&'a str>,
     /// Of those, the ones nothing before is missing of.
     settled: HashSet<&'a str>,
+    /// As those, with no live message missing before them either; and all it lacks.
+    met: HashSet<&'a str>,
+    missing: HashSet<&'a str>,
     texts: HashSet<&'a str>,
     any: bool,
     /// It says which messages it holds, not their texts alone.
@@ -282,6 +307,13 @@ impl Overlap<'_> {
             settled || message.history && !self.has(&message.id)
         });
         first.is_some_and(|message| self.settled.contains(message.id.as_str()))
+    }
+
+    /// Whether `page`, oldest first, begins in what it holds whole: it needs none before it.
+    pub(crate) fn meets<'m>(&self, mut page: impl Iterator<Item = &'m wire::Message>) -> bool {
+        let known = |id: &str| self.met.contains(id) || self.missing.contains(id);
+        let first = page.find(|message| known(&message.id));
+        first.is_some_and(|message| self.met.contains(&*message.id))
     }
 
     pub(crate) fn has(&self, id: &str) -> bool {
@@ -383,7 +415,8 @@ mod tests {
         assert_eq!(holds(&["other@60000"]), [] as [&str; 0]);
     }
 
-    /// One of its own the owner wrote before the chat was read says nothing of what is before it.
+    /// One of its own the owner wrote says nothing of what is before it, unless the device holds all
+    /// there is.
     #[test]
     fn a_device_that_lacks_an_earlier_entry_may_lack_more() {
         let messages: Vec<_> = (1..=4)
@@ -399,6 +432,28 @@ mod tests {
             known.overlap("c", messages.iter(), true).joined
         };
         assert!(!joined(&["text 3@180000", "#4"]));
-        assert!(joined(&["text 1@60000"]) && joined(&["#1", "#4"]));
+        assert!(!joined(&["text 1@60000"]) && joined(&["#1", "#4"]));
+        let live = ["text 1@60000", "text 2@120000", "text 3@180000"];
+        assert!(!joined(&live) && joined(&[&live[..], &["text 4@240000"]].concat()));
+    }
+
+    /// A page meets what the device holds only where it lacks no live message before that either.
+    #[test]
+    fn a_page_meets_what_a_device_holds_whole() {
+        let messages: Vec<_> = (1..=4)
+            .map(|id| {
+                let mut message = message(id, &format!("text {id}"));
+                (message.ts, message.history) = (id as i64 * 60_000, false);
+                message
+            })
+            .collect();
+        let meets = |known: &[&str]| {
+            let listed = known.iter().map(|line| format!("c/{line}"));
+            let known = Known::new(listed, i64::MAX);
+            let overlap = known.overlap("c", messages.iter(), true);
+            overlap.meets(messages.iter())
+        };
+        assert!(meets(&["text 1@60000"]) && meets(&["text 1@60000", "text 3@180000"]));
+        assert!(!meets(&["text 2@120000", "text 3@180000"]) && !meets(&[]));
     }
 }
