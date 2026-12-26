@@ -957,7 +957,9 @@ fn cancel_started(shared: &Shared, topic: &str) {
     let Some(key) = launch.and_then(|launch| launch.conversation_key.or(launch.process_key)) else {
         return;
     };
-    if let Err(error) = worker_call(shared, "delete_agent", json!({"agent": key}), run_time()) {
+    let deleted = target(shared, &key)
+        .and_then(|key| worker_call(shared, "delete_agent", json!({"agent": key}), run_time()));
+    if let Err(error) = deleted {
         eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
     }
 }

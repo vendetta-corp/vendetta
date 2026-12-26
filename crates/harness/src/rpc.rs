@@ -48,6 +48,8 @@ pub enum Request {
     Progress(ProgressRead),
     ToolDetail(ToolRead),
     History(HistoryRead),
+    TurnOver(SessionRef),
+    LogPart(LogRead),
     Peek(SessionRef),
     FinalText { reference: FinalReference },
     UserInputSince(InputWatch),
@@ -101,6 +103,8 @@ impl Request {
             Self::Progress(_) => "progress",
             Self::ToolDetail(_) => "tool_detail",
             Self::History(_) => "history",
+            Self::TurnOver(_) => "turn_over",
+            Self::LogPart(_) => "log_part",
             Self::Peek(_) => "peek",
             Self::FinalText { .. } => "final_text",
             Self::UserInputSince(_) => "user_input_since",
@@ -146,13 +150,15 @@ impl Request {
         match self {
             Self::Hello => limits(64, 4 * KIB, 2),
             Self::Locate(_) | Self::Peek(_) => limits(8 * KIB, 256 * KIB, 2),
-            Self::Unsaved(_) => limits(8 * KIB, 64, 5),
+            Self::Unsaved(_) | Self::TurnOver(_) => limits(8 * KIB, 64, 5),
             Self::Messages(_) | Self::Progress(_) => {
                 limits(64 * KIB, vendetta_protocol::MAX_FRAME, 10)
             }
             Self::PrepareInput(_) => limits(64 * KIB, 64 * KIB, 2),
             Self::ToolDetail(_) => limits(8 * KIB, 64 * KIB, 5),
             Self::History(_) => limits(64 * KIB, MIB, 5),
+            // A part ends with the line it is in, which may hold ten pictures.
+            Self::LogPart(_) => limits(8 * KIB, vendetta_protocol::MAX_FRAME, 10),
             Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
             Self::UserInputSince(_) => limits(8 * KIB, 64, 2),
             Self::Usage(_) => limits(8 * KIB, 256 * KIB, 5),
@@ -389,6 +395,8 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::Progress(read) => json(harness.progress(&read)?),
         Request::ToolDetail(read) => json(harness.tool_detail(&read)?),
         Request::History(read) => json(harness.history(&read)?),
+        Request::TurnOver(session) => json(harness.turn_over(&session)?),
+        Request::LogPart(read) => json(harness.log_part(&read)?),
         Request::Peek(session) => json(harness.peek(&session)?),
         Request::FinalText { reference } => json(harness.final_text(&reference)?),
         Request::UserInputSince(watch) => json(harness.user_input_since(&watch)?),
@@ -621,6 +629,12 @@ macro_rules! by_requests {
         }
         fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
             self.call(&Request::History(read.clone()))
+        }
+        fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
+            self.call(&Request::TurnOver(session.clone()))
+        }
+        fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
+            self.call(&Request::LogPart(read.clone()))
         }
         fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
             self.call(&Request::Peek(session.clone()))

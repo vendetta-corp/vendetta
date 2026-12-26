@@ -159,7 +159,7 @@ fn past_runs_name_the_workers_that_did_not_answer() {
 /// the one each was made in.
 #[test]
 fn an_agent_reads_no_run_another_worker_made_for_the_master() {
-    timers(&[("COORDINATOR_POLL", "100")]);
+    timers(&[("COORDINATOR_POLL", "100"), ("COORDINATOR_TICK", "50")]);
     let coordinator = Coordinator::start("");
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");

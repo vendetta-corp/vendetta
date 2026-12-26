@@ -21,6 +21,35 @@ fn unpaired_devices_see_nothing() {
         json!({"type":"pair","code":"AAAAAAAAAAAAAAAAAAAA"}),
     );
     assert_eq!(next(&mut socket)["code"], "pairing");
+    // Anything else first is no request: the connection ends with nothing said.
+    for frame in [
+        json!({"type":"refresh"}),
+        json!({"type":"history","request":"r","topic":"1"}),
+        json!({"type":"send","client_id":"c","topic":"1","text":"hi"}),
+        json!({"type":"request","request":"r","method":"agents","params":{}}),
+    ] {
+        let mut socket = connect(&fixture);
+        write(&mut socket, frame.clone());
+        let said = socket.ws.read();
+        assert!(
+            !matches!(said, Ok(Message::Text(_) | Message::Binary(_))),
+            "{frame}: {said:?}"
+        );
+    }
+    // Nor does any path hold more than the web client's files.
+    for path in ["/media/guess", "/v1", "/devices.json", "/state.json"] {
+        use std::io::{Read, Write};
+        let mut stream = TcpStream::connect(fixture.address).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut said = String::new();
+        let _ = stream.read_to_string(&mut said);
+        assert!(!said.starts_with("HTTP/1.1 200"), "{path}: {said}");
+        assert!(!said.contains("secret"), "{path}: {said}");
+    }
 }
 
 #[test]

@@ -579,6 +579,37 @@ def after_gate_cases():
           if job['group'] == 'other'] == ['1/4', '2/4', '3/4', '4/4'] and 'kit' not in plan['groups'], plan)
 
 
+def own_group_cases():
+    """Each job narrows its own checks alone: the Rust job has no bun, others need no cargo."""
+    changed = ['web/src/main.tsx', 'crates/tmux/src/lib.rs']
+    with tempfile.TemporaryDirectory() as folder:
+        def tools(name, *more):
+            """A PATH of git, Chrome and MORE."""
+            path = Path(folder) / name
+            path.mkdir()
+            (path / 'git').symlink_to(shutil.which('git'))
+            stubs = {'google-chrome': '', 'cargo': 'exit 1', 'bun': """echo '{"full": null, "specs": ["e2e/chat.spec.ts"], "seconds": 5, "why": {"e2e/chat.spec.ts": ["x"]}}'"""}
+            for stub in ('google-chrome', *more):
+                (path / stub).write_text(f'#!/bin/sh\n{stubs[stub]}\n')
+                (path / stub).chmod(0o755)
+            return str(path)
+
+        def ran(path, *flags):
+            done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--tier', 'nightly', '--after-gate', '--hosted',
+                                   *flags, *changed], cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, 'PATH': path})
+            return done.returncode, done.stdout + done.stderr
+
+        bare, bun = tools('bare'), tools('bun', 'bun')
+        code, out = ran(tools('cargo', 'cargo'), '--group', 'lint', '--group', 'rust')
+        check('the Rust job without bun leaves the web e2e to its own', code == 0 and 'tests/rust-tests' in out and 'bun run e2e' not in out, out)
+        code, out = ran(bun, '--group', 'web')
+        check('the web job without cargo runs the web e2e, cut to its specs', code == 0 and 'bun run e2e e2e/chat.spec.ts' in out, out)
+        code, out = ran(bare, '--group', 'web')
+        check('the web job without bun fails, and does not leave the web e2e out', code != 0, out)
+        code, out = ran(bare)
+        check('by hand without bun the web e2e is skipped, and named', code == 0 and 'Skipped, needs bun, not installed here: cd web' in out, out)
+
+
 def quarantine_cases():
     """After the gate a quarantined check is named and left to nightly, and what is over a limit only named."""
     import run
@@ -686,6 +717,41 @@ jq -r "$2" $files
         check('a run of an older commit does not start at a newer one', base([(e, 'push'), (b, 'push')]) == b)
 
 
+def ask_again_cases():
+    """Which red runs ask for their runners again (.github/scripts/ask-again), on made-up runs."""
+    short = 'The job was not acquired by Runner of type hosted even after multiple attempts'
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / 'gh').write_text(f"""#!/bin/sh
+case "$2 $*" in *rerun*) echo "$2" >> {root}/asked; exit ;; */jobs*) file=jobs ;; */annotations*) file=$(echo "$2" | cut -d/ -f5) ;; */workflows/*) echo "$2" > {root}/listed; file=newest ;; *) file=run ;; esac
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" {root}/$file
+""")
+        (root / 'gh').chmod(0o755)
+
+        def asked(*jobs, newest=7, workflow='after-merge', event='push'):
+            (root / 'asked').unlink(missing_ok=True)
+            (root / 'jobs').write_text(json.dumps({'jobs': [{'id': 100 + at, 'name': name, 'conclusion': conclusion}
+                                                            for at, (name, conclusion, _) in enumerate(jobs)]}))
+            for at, (*_, message) in enumerate(jobs):
+                (root / str(100 + at)).write_text(json.dumps([{'message': message}] if message else []))
+            (root / 'run').write_text(json.dumps({'workflow_id': 5, 'head_branch': 'a&b', 'path': f'.github/workflows/{workflow}.yml'}))
+            (root / 'newest').write_text(json.dumps({'workflow_runs': [{'id': newest, 'event': event}, {'id': 7, 'event': 'push'}]}))
+            done = subprocess.run([ROOT / '.github/scripts/ask-again', '7'], capture_output=True, text=True,
+                                  env={**os.environ, 'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root}:{os.environ["PATH"]}'})
+            check('ask-again ends well', done.returncode == 0, done)
+            return (root / 'asked').read_text() if (root / 'asked').exists() else ''
+        mac, other, result = ('build / mac 1/2', 'cancelled', short), ('nightly / web', 'success', ''), ('result', 'failure', '')
+        check('a run red only for want of a Mac asks again', asked(mac, other, result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
+        check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
+        check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
+        check('not one a newer run follows', asked(mac, result, newest=8) == '')
+        check('its branch is named whole', 'branch=a%26b' in (root / 'listed').read_text())
+        check("a fork's pull request is no newer run", asked(mac, result, newest=8, event='pull_request') != '')
+        check('nor is another release', asked(mac, result, newest=8, workflow='release') != '')
+        check('not one cancelled before a job began', asked(other) == '')
+
+
 def tools_cases():
     """A change to the tools plugin or the worker's tools module selects the tools checks: no hub of
     run.py's map leaves it with none."""
@@ -738,9 +804,11 @@ def main():
     after_cases()
     plan_cases()
     after_gate_cases()
+    own_group_cases()
     quarantine_cases()
     spec_cases()
     last_green_cases()
+    ask_again_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()

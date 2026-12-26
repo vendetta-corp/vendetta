@@ -214,7 +214,19 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
     }
     let record = newest?;
     let known = match record.hook.state {
-        State::Unknown => record.known?,
+        // As shown too: work it last named, or a shell, may still run.
+        State::Unknown => {
+            let known = record.known?;
+            native::Known {
+                state: vendetta_harness::status::shown_state(
+                    known.state,
+                    known.question,
+                    "",
+                    &record.hook.background,
+                ),
+                ..known
+            }
+        }
         _ => {
             // As shown: background work keeps an ended turn running.
             let shown = record.hook.clone().background_shown();

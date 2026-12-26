@@ -415,3 +415,17 @@ fn a_stop_whose_agent_stays_unknown_is_said() {
     assert_eq!(said(&harness, "Not stopped: "), 1);
     assert!(router.held_stops.is_empty() && router.state.held_inputs.is_empty());
 }
+
+/// Its chat goes on as another conversation's: the stop goes along.
+#[test]
+fn a_waiting_stop_follows_its_chats_key() {
+    let (_directory, harness, mut router) = fixture("unknown");
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    let old = router.state.topics[0].conversation_key.clone();
+    let process = router.held_stops[&old].process_key.clone();
+    router.carry_waiting(&old, "another");
+    assert_eq!(router.held_stops.len(), 1);
+    assert_eq!(router.held_stops["another"].process_key, process);
+}

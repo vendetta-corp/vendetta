@@ -3,10 +3,12 @@
 //! renewed since it started, once, its failed prompt sent again; an agent
 //! whose bridge says a deploy replaced its integration, once idle a minute,
 //! so it loads the new one; an agent its bridge has long lost sight of, at
-//! rest by its transcript and screen; with `[harnesses] restart_stale_when_idle`, an
+//! rest by its transcript and screen; the first and the last only where
+//! Vendetta launched it, else its chat is told once; with `[harnesses] restart_stale_when_idle`, an
 //! agent long idle on an older build.
 //! And what every restart sends again once its agent takes input.
 
+use crate::agents::handle::{BY_HAND, RestartBy};
 use crate::agents::prompts::Held;
 use serde_json::{Value, json};
 use std::{
@@ -18,7 +20,8 @@ use vendetta_protocol::prompt_lines::TEAM_UPDATE;
 
 /// How often listings are read.
 const CHECK: Duration = Duration::from_secs(10);
-/// A conversation restarted for a refused login is not again within this.
+/// A conversation restarted for a refused login, or as its state was lost, is
+/// not again within this; `VENDETTA_TEST_UNKNOWN_BACKOFF_MS` for the latter in a test.
 const BACKOFF: Duration = Duration::from_secs(30 * 60);
 /// How long before a refused turn's end the prompt it failed was read.
 const FAILED_WITHIN: Duration = Duration::from_secs(10 * 60);
@@ -50,6 +53,22 @@ struct Seen {
     /// When to try restarting each that reads unknown; never again once
     /// restarted, until its state was known.
     unknown: HashMap<String, Option<i64>>,
+    /// When each was last restarted for that, or its chat told instead.
+    healed: HashMap<String, i64>,
+    /// Those someone started by hand, their chat told that they are left
+    /// alone; until nothing is wrong with them.
+    left: HashSet<String>,
+}
+
+/// What came of acting on one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Acted {
+    /// Nothing its chat was told of.
+    Nothing,
+    /// Its chat was told of a restart, or of one that failed.
+    Told,
+    /// Someone started it by hand: its chat was told what they can do.
+    Left,
 }
 
 /// What to do with one listed agent.
@@ -72,6 +91,9 @@ impl Seen {
         let key = agent["conversation_key"]
             .as_str()
             .filter(|key| !key.is_empty())?;
+        if agent["state"] != "unknown" && agent["auth_failed"].is_null() {
+            self.left.remove(key);
+        }
         if agent["state"] == "unknown" {
             return self.lost(key, agent, now_ms).then_some(Due::Heal);
         }
@@ -80,6 +102,9 @@ impl Seen {
             return None;
         }
         if agent["auth_failed"]["login_renewed"] == true {
+            if self.left.contains(key) {
+                return None;
+            }
             let backoff = i64::try_from(BACKOFF.as_millis()).unwrap_or(i64::MAX);
             return match self.recovered.get_mut(key) {
                 Some((at, told)) if now_ms.saturating_sub(*at) < backoff => {
@@ -131,13 +156,31 @@ impl Seen {
         {
             return false;
         }
-        let first = now_ms.saturating_add(ms(vendetta_protocol::timer("UNKNOWN_FOR", UNKNOWN_FOR)));
+        let backoff = ms(vendetta_protocol::timer("UNKNOWN_BACKOFF", BACKOFF));
+        let first = now_ms
+            .saturating_add(ms(vendetta_protocol::timer("UNKNOWN_FOR", UNKNOWN_FOR)))
+            .max(
+                self.healed
+                    .get(key)
+                    .map_or(0, |at| at.saturating_add(backoff)),
+            );
         let next = self.unknown.entry(key.to_owned()).or_insert(Some(first));
         if next.is_none_or(|next| now_ms < next) {
             return false;
         }
         *next = Some(now_ms.saturating_add(ms(UNKNOWN_AGAIN)));
         true
+    }
+
+    /// Notes what came of it for `key`.
+    fn acted(&mut self, key: &str, heals: bool, acted: Acted, now_ms: i64) {
+        if acted == Acted::Left {
+            self.left.insert(key.to_owned());
+        }
+        if heals && acted != Acted::Nothing {
+            self.unknown.insert(key.to_owned(), None);
+            self.healed.insert(key.to_owned(), now_ms);
+        }
     }
 }
 
@@ -226,11 +269,9 @@ pub fn start(
                     };
                     heartbeat.beat();
                     let heals = due == Due::Heal;
-                    if act(control, agent, due)
-                        && heals
-                        && let Some(key) = agent["conversation_key"].as_str()
-                    {
-                        seen.unknown.insert(key.to_owned(), None);
+                    let acted = act(control, agent, due);
+                    if let Some(key) = agent["conversation_key"].as_str() {
+                        seen.acted(key, heals, acted, now_ms);
                     }
                 }
             }
@@ -238,18 +279,31 @@ pub fn start(
         .map(drop)
 }
 
-/// Whether its chat was told: of a restart, or of one that failed.
-fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due) -> bool {
+/// Whether nothing was restarted as someone started it by hand.
+fn by_hand(receipt: &vendetta_protocol::rpc::agents::Restarted) -> bool {
+    receipt
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.starts_with(BY_HAND))
+}
+
+fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due) -> Acted {
     let (Some(id), Some(key)) = (agent["id"].as_str(), agent["conversation_key"].as_str()) else {
-        return false;
+        return Acted::Nothing;
     };
+    let mut left = false;
     let text = match &due {
         Due::TooSoon => {
             "Login expired again soon after a restart: not restarted. Sign in with /login, \
              then restart it."
                 .to_owned()
         }
-        Due::Recover { since_ms } => match control.restart(id, false, Some(*since_ms)) {
+        Due::Recover { since_ms } => match control.restart(
+            id,
+            RestartBy::Repair {
+                failed_since: Some(*since_ms),
+            },
+        ) {
             Ok(receipt) if receipt.restarted => {
                 if receipt.resending.unwrap_or(0) > 0 {
                     "Login expired: restarted on the renewed login, and its last message sent again."
@@ -258,19 +312,25 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
                     "Login expired: restarted on the renewed login.".to_owned()
                 }
             }
+            Ok(receipt) if by_hand(&receipt) => {
+                left = true;
+                "Login expired, and renewed since. Started by hand in a terminal, so not \
+                 restarted: Restart agent in this chat's menu takes the renewed login."
+                    .to_owned()
+            }
             Ok(receipt) => {
                 eprintln!(
                     "Agent restarts: {id} not restarted: {}",
                     receipt.reason.as_deref().unwrap_or("refused")
                 );
-                return false;
+                return Acted::Nothing;
             }
             Err(error) => {
                 eprintln!("Agent restarts: {id} not restarted: {error:#}");
                 format!("Login expired; restarting it failed: {error:#}")
             }
         },
-        Due::Refresh { installed } => match control.restart(id, false, None) {
+        Due::Refresh { installed } => match control.restart(id, RestartBy::Worker) {
             Ok(receipt) if receipt.restarted => {
                 let provider = agent["provider_name"]
                     .as_str()
@@ -282,25 +342,31 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
                     format!("Restarted while idle on {provider} {installed}.")
                 }
             }
-            Ok(_) => return false,
+            Ok(_) => return Acted::Nothing,
             Err(error) => {
                 eprintln!("Agent restarts: {id} not refreshed: {error:#}");
-                return false;
+                return Acted::Nothing;
             }
         },
         // One not at rest is tried again later, and says nothing.
-        Due::Heal => match control.restart(id, false, None) {
+        Due::Heal => match control.restart(id, RestartBy::Repair { failed_since: None }) {
             Ok(receipt) if receipt.restarted => {
                 "Restarted: Vendetta had lost sight of what it was doing. Its conversation goes on."
                     .to_owned()
             }
-            Ok(_) => return false,
+            Ok(receipt) if by_hand(&receipt) => {
+                left = true;
+                "Vendetta lost sight of what this agent is doing. Started by hand in a terminal, \
+                 so not restarted: once it is done, Restart agent in this chat's menu brings it back."
+                    .to_owned()
+            }
+            Ok(_) => return Acted::Nothing,
             Err(error) => {
                 eprintln!("Agent restarts: {id} not restarted: {error:#}");
                 format!("Vendetta lost sight of what it was doing; restarting it failed: {error:#}")
             }
         },
-        Due::Reload => match control.restart(id, false, None) {
+        Due::Reload => match control.restart(id, RestartBy::Worker) {
             Ok(receipt) if receipt.restarted => {
                 let provider = agent["provider_name"]
                     .as_str()
@@ -313,11 +379,11 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
                     "Agent restarts: {id} not reloaded: {}",
                     receipt.reason.as_deref().unwrap_or("refused")
                 );
-                return false;
+                return Acted::Nothing;
             }
             Err(error) => {
                 eprintln!("Agent restarts: {id} not reloaded: {error:#}");
-                return false;
+                return Acted::Nothing;
             }
         },
     };
@@ -333,7 +399,7 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
             eprintln!("Agent restarts: {manager} not told: {why}");
         }
     }
-    true
+    if left { Acted::Left } else { Acted::Told }
 }
 
 /// What a manager is told of a member's restart: a team update of one line.
@@ -532,15 +598,27 @@ mod tests {
         assert_eq!(seen.due(&lost, after + 1, false), None);
         let again = after + ms(UNKNOWN_AGAIN);
         assert_eq!(seen.due(&lost, again, false), Some(Due::Heal));
+        seen.acted("a", true, Acted::Nothing, again);
+        assert_eq!(
+            seen.due(&lost, again + ms(UNKNOWN_AGAIN), false),
+            Some(Due::Heal)
+        );
         // Restarted: one that stays unknown is left alone.
-        seen.unknown.insert("a".into(), None);
-        assert_eq!(seen.due(&lost, again * 9, false), None);
-        // Known in between, the time starts anew.
+        let healed = again + ms(UNKNOWN_AGAIN);
+        seen.acted("a", true, Acted::Told, healed);
+        assert_eq!(seen.due(&lost, healed + ms(BACKOFF) * 2, false), None);
+        // Known in between, the time starts anew, but never within the backoff.
         let mut known = lost.clone();
         known["state"] = json!("running");
-        assert_eq!(seen.due(&known, again * 9, false), None);
-        assert_eq!(seen.due(&lost, again * 10, false), None);
-        assert_eq!(seen.due(&lost, again * 10 + after, false), Some(Due::Heal));
+        assert_eq!(seen.due(&known, healed + 1, false), None);
+        assert_eq!(seen.due(&lost, healed + 2, false), None);
+        assert_eq!(seen.due(&lost, healed + 2 + after, false), None);
+        assert_eq!(seen.due(&lost, healed + ms(BACKOFF) - 1, false), None);
+        assert_eq!(
+            seen.due(&lost, healed + ms(BACKOFF), false),
+            Some(Due::Heal)
+        );
+        let again = again * 99;
         // Never one whose Mod has not reported yet, or waits on the policy.
         for (key, value) in [
             ("updated_ms", json!(0)),
@@ -552,6 +630,30 @@ mod tests {
             assert_eq!(seen.due(&waits, 0, false), None);
             assert_eq!(seen.due(&waits, again * 99, false), None, "{key}");
         }
+    }
+
+    #[test]
+    fn one_started_by_hand_is_told_of_once_and_not_restarted() {
+        let mut seen = Seen::default();
+        let backoff = i64::try_from(BACKOFF.as_millis()).unwrap();
+        let mut failed = agent("a", "idle", 1_000_000);
+        failed["auth_failed"] = json!({"login_renewed": true});
+        assert!(matches!(
+            seen.due(&failed, 1_000_500, false),
+            Some(Due::Recover { .. })
+        ));
+        seen.acted("a", false, Acted::Left, 1_000_500);
+        assert_eq!(seen.due(&failed, 1_010_000, false), None);
+        assert_eq!(seen.due(&failed, 1_010_000 + 3 * backoff, false), None);
+        // Another turn ran: refused again later, it is told again.
+        assert_eq!(
+            seen.due(&agent("a", "running", 0), 1_020_000 + 3 * backoff, false),
+            None
+        );
+        assert!(matches!(
+            seen.due(&failed, 1_030_000 + 3 * backoff, false),
+            Some(Due::Recover { .. })
+        ));
     }
 
     #[test]

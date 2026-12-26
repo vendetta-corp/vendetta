@@ -143,6 +143,8 @@ pub struct Coordinator {
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
     pub app_relay: std::sync::Mutex<Option<super::plugins::AppRelay>>,
+    /// The one worker all of a plugin's connections go to, by plugin.
+    pub relays: super::plugins::Relays,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
@@ -255,6 +257,7 @@ pub fn serve() -> Result<()> {
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
+        relays: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
@@ -334,6 +337,12 @@ pub fn serve() -> Result<()> {
                     .run(|keys| super::plugins::delete_chats(&coordinator, keys));
             })?;
     }
+    {
+        let registry = coordinator.registry.clone();
+        vendetta_instance::Builder::new()
+            .name("coordinator addresses".into())
+            .spawn(move || check_addresses(&registry))?;
+    }
     super::plugins::copy_devices(coordinator.clone())?;
     // Its plugins that need no worker (password managers, proxies) start now;
     // those relayed to one start once the first links.
@@ -373,6 +382,8 @@ pub fn serve() -> Result<()> {
                 } else {
                     Duration::ZERO
                 });
+                // Held while they start: a coordinator that stops meanwhile waits, then ends them.
+                let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
                 if stopping().is_some() {
                     return;
                 }
@@ -382,13 +393,7 @@ pub fn serve() -> Result<()> {
                     &coordinator.supervision,
                     super::plugins::Group::Linked,
                 ) {
-                    Ok(supervisor) => {
-                        coordinator
-                            .plugins_supervisor
-                            .lock()
-                            .unwrap()
-                            .push(supervisor);
-                    }
+                    Ok(supervisor) => supervisors.push(supervisor),
                     Err(error) => {
                         eprintln!("Coordinator: its plugins did not start: {error:#}");
                         std::process::exit(1);
@@ -426,6 +431,68 @@ pub fn serve() -> Result<()> {
         while stopping().is_none() && Instant::now() < until {
             thread::sleep(STOP_CHECK);
         }
+    }
+}
+
+/// How often a linked worker's app address is checked.
+const ADDRESS_CHECK: Duration = Duration::from_secs(60);
+/// How soon a first miss is checked again: an app may start just after its
+/// worker's link.
+const ADDRESS_RETRY: Duration = Duration::from_secs(5);
+/// How long an app address has to answer.
+const ADDRESS_WAIT: Duration = Duration::from_secs(5);
+
+/// A worker's app address as last checked `at`, and how many checks in a row
+/// it missed.
+pub(super) struct Checked {
+    url: String,
+    misses: u32,
+    at: Instant,
+}
+
+/// Checks each linked worker's app address, a new one at once, so apps are
+/// offered none where nothing serves.
+fn check_addresses(registry: &Registry) {
+    let heartbeat =
+        vendetta_protocol_rt::Heartbeat::new("Coordinator addresses", Duration::from_secs(120));
+    let mut checked = HashMap::new();
+    let every = (ADDRESS_CHECK, ADDRESS_RETRY);
+    while stopping().is_none() {
+        check_due(registry, &mut checked, every, &|| heartbeat.beat());
+        heartbeat.beat();
+        thread::sleep(TICK);
+    }
+}
+
+/// One pass: the addresses new since `checked`, or checked `every` ago, a
+/// first miss `retry` ago.
+pub(super) fn check_due(
+    registry: &Registry,
+    checked: &mut HashMap<String, Checked>,
+    (every, retry): (Duration, Duration),
+    beat: &dyn Fn(),
+) {
+    let addresses = registry.app_addresses();
+    checked.retain(|id, _| addresses.iter().any(|(linked, _)| linked == id));
+    for (id, url) in addresses {
+        let last = checked.get(&id).filter(|last| last.url == url);
+        if last.is_some_and(|last| last.at.elapsed() < if last.misses == 1 { retry } else { every })
+        {
+            continue;
+        }
+        let misses = last.map_or(0, |last| last.misses);
+        beat();
+        let answered = super::client::app_answers(&url, ADDRESS_WAIT);
+        let at = Instant::now();
+        if let Some(answered) = answered {
+            registry.address_checked(&id, &url, answered, at);
+        }
+        let misses = if answered == Some(false) {
+            misses.saturating_add(1)
+        } else {
+            0
+        };
+        checked.insert(id, Checked { url, misses, at });
     }
 }
 

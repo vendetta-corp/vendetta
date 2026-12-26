@@ -39,6 +39,7 @@ pub mod listed;
 pub mod logins;
 pub mod logos;
 pub mod master_start;
+pub mod message_log;
 pub(crate) mod model_moves;
 pub mod mutes;
 pub mod names;

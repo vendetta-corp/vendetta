@@ -285,6 +285,8 @@ pub(crate) fn run(
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     vendetta_agents::agents::auto_delete::start(config.tmux_socket())?;
+    // The message log of this computer's conversations.
+    vendetta_agents::agents::message_log::start()?;
     // `[harnesses] resume_after_limit`, reread each check.
     vendetta_agents::agents::limit_resume::start(
         config.tmux_socket(),

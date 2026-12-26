@@ -35,7 +35,8 @@ after those is reported by a reloaded Mod while a background subagent's call hol
 reading unknown for seconds at most.
 Claude Mod reload or worker restart changes also run `python3 tests/claude_unknown.py`, which
 checks a session whose Mod lost its state reads idle again by asking Claude, and one that cannot ask
-is restarted in its conversation, never while its prompt holds unsent text.
+is restarted in its conversation, never while its prompt holds unsent text or a subagent works;
+one started by hand is left alone, its chat told.
 Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
 [NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
 and the worker restarts (from an older build, given its release folder), after its helper is

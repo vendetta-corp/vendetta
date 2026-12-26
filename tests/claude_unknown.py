@@ -7,7 +7,8 @@ one that takes up nothing the Mod before it kept, as a reload that loses the sta
 it asks Claude, reads idle in the same process, and takes a prompt. Then one that
 cannot ask either: the session stays unknown, is left alone while its prompt holds
 unsent text, and once cleared is restarted by the worker, its conversation going on;
-so is one whose Mod goes silent.
+so is one whose Mod goes silent, but not while the subagent it last named works, and not
+one started by hand in a terminal, whose chat is told, and which the owner's restart brings back.
 """
 import json
 import os
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import tmux_end  # noqa: E402
@@ -26,21 +28,35 @@ from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
-FIRST, ASKED, RESTARTED, SILENT = (f'SYNTHETIC {name} PROMPT about the owned fixture'
-                                   for name in ('FIRST', 'ASKED', 'RESTARTED', 'SILENT'))
+PROMPTS = FIRST, ASKED, RESTARTED, WORKING, SILENT, BY_HAND = tuple(
+    f'SYNTHETIC {name} PROMPT about the owned fixture'
+    for name in ('FIRST', 'ASKED', 'RESTARTED', 'WORKING', 'SILENT', 'BY HAND'))
+SUBAGENT = 'SYNTHETIC SUBAGENT TASK of the owned fixture'
 UNSENT = 'half a thought'
 TITLE_ASK = 'Write a title of 3 to 6 words'
 # What each prompt's request held, by prompt.
 seen = {}
+# Set once the subagent may answer.
+subagent_ends = threading.Event()
 
 
 def reply(text, request):
     if TITLE_ASK in text:
         return 'Synthetic unknown fixture'
-    newest = max((FIRST, ASKED, RESTARTED, SILENT), key=text.rfind)
+    first = json.dumps(next((m for m in request.get('messages', []) if m['role'] == 'user'), ''))
+    if SUBAGENT in first:
+        return anthropic_model.held('The subagent is done.', subagent_ends)
+    newest = max(PROMPTS, key=text.rfind)
     if newest not in text:
         return 'ok'
     seen[newest] = text
+    if newest == WORKING and SUBAGENT not in text:
+        tools = {tool['name'] for tool in request.get('tools', [])}
+        spawn = next((name for name in ('Agent', 'Task') if name in tools), None)
+        assert spawn, f'Claude offers no subagent tool: {sorted(tools)}'
+        return anthropic_model.tool('toolu_unknown_subagent', spawn, {
+            'description': 'Owned subagent', 'prompt': SUBAGENT,
+            'subagent_type': 'general-purpose', 'run_in_background': True})
     return newest.replace('PROMPT', 'REPLY')
 
 
@@ -59,6 +75,8 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark',
             'projects': {str(project): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        (config / 'settings.json').write_text(json.dumps({
+            'permissions': {'disableAutoMode': 'disable', 'allow': ['Agent', 'Task']}}))
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
         env = {key: value for key, value in os.environ.items()
@@ -69,7 +87,7 @@ def main():
                    VENDETTA_CONFIG=str(root / 'config.toml'),
                    # Longer than the Mod takes to ask Claude, so only what it can't tell is restarted.
                    VENDETTA_TEST_UNKNOWN_FOR_MS='8000', VENDETTA_TEST_UNKNOWN_QUIET_MS='1000',
-                   VENDETTA_TEST_AGENT_RESTARTS_CHECK_MS='500',
+                   VENDETTA_TEST_AGENT_RESTARTS_CHECK_MS='500', VENDETTA_TEST_UNKNOWN_BACKOFF_MS='1000',
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env,
                        capture_output=True)
@@ -91,14 +109,14 @@ def main():
                 agent = listed()
                 return tmux('capture-pane', '-p', '-t', agent['pane']) if agent else 'no agent'
 
-            def ask(prompt):
+            def ask(prompt, then='idle'):
                 agent = wait(lambda: listed('idle'), lambda: f'Never idle before {prompt}: {listed()}\n{screen()}',
                              timeout=90)
                 sent = rpc.call('send_message', {'id': agent['id'], 'text': prompt})
-                assert sent.get('submitted') is True, sent
+                assert sent.get('submitted') is True, f'{sent}\n{screen()}'
                 wait(lambda: prompt.replace('PROMPT', 'REPLY') in screen(), lambda: f'{prompt} did not run:\n{screen()}',
                      timeout=60)
-                return wait(lambda: listed('idle'), lambda: f'Not idle after {prompt}: {listed()}', timeout=30)
+                return wait(lambda: listed(then), lambda: f'Not {then} after {prompt}: {listed()}', timeout=30)
 
             before = ask(FIRST)
             bridge = config / 'skills/vendetta/hooks/bridge.js'
@@ -114,6 +132,20 @@ def main():
             def without(source, call):
                 assert source.count(call) == 1, f'The Mod has no {call}'
                 return source.replace(call, '')
+
+            def helpers(agent):
+                return {path.name for path in
+                        owned_worker.native_records(env).glob(f'claude-native-{agent["pid"]}-*.json')}
+
+            def reload(agent, changed):
+                """Installs that Mod under `agent` and waits until its own helper serves it."""
+                old = helpers(agent)
+                bridge.write_text(changed)
+                wait(lambda: helpers(agent) - old, lambda: f'Claude did not reload the Mod: {listed()}', timeout=60)
+
+            def restarted_from(agent):
+                return wait(lambda: (a := listed()) and a['pid'] != agent['pid'] and helpers(a) and a,
+                            lambda: f'It was not restarted: {listed()}\n{screen()}', timeout=120)
 
             keeps_nothing = without(source, '      await this.restoreLoop(api);\n')
             bridge.write_text(keeps_nothing)
@@ -133,9 +165,14 @@ def main():
 
             for _ in UNSENT:
                 tmux('send-keys', '-t', after['pane'], 'BSpace')
-            fresh = wait(lambda: (a := listed('idle')) and a['pid'] != before['pid'] and a,
-                         lambda: f'It was not restarted: {listed()}\n{screen()}', timeout=120)
+            fresh = restarted_from(before)
             assert fresh['conversation_key'] == before['conversation_key'], (before, fresh)
+            # Claude keeps a Mod while a subagent works, so this one goes quiet by a file.
+            quiet = root / 'quiet'
+            post = '  async post(api, socket, path, body) {\n'
+            assert source.count(post) == 1, 'The Mod posts elsewhere'
+            reload(fresh, source.replace(post, post + '    if (await api.fs.read('
+                                         f"{json.dumps(str(quiet))}).then(() => true, () => false)) throw new Error('quiet');\n"))
             ask(RESTARTED)
             assert FIRST in seen[RESTARTED] and ASKED in seen[RESTARTED], 'The restarted session lost its conversation'
             print('PASS a session that stays unknown is restarted by the worker, its conversation going on')
@@ -143,19 +180,52 @@ def main():
             # A Mod that says nothing any more, not even that it is there.
             start = '  start(api) {\n    if (this.enabled) return;\n    this.enabled = true;\n'
             assert source.count(start) == 1, 'The Mod has no start to quiet'
-            bridge.write_text(source.replace(start, start + '    return;\n'))
+            silent = source.replace(start, start + '    return;\n')
+            working = ask(WORKING, 'running')
+            quiet.write_text('quiet')
+            wait(lambda: listed('unknown'), lambda: f'The silent Mod is still known: {listed()}', timeout=120)
+            refused = rpc.call('restart_agent', {'id': listed()['id']})
+            assert refused.get('rejected') is True and refused['reason'].startswith('busy'), refused
+            assert listed('unknown')['pid'] == working['pid'] == fresh['pid'], listed()
+            print('PASS the subagent a silent Mod last named holds the restart')
+
+            quiet.unlink()
+            subagent_ends.set()
+            wait(lambda: listed('idle'), lambda: f'Not idle once its subagent ended: {listed()}\n{screen()}', timeout=90)
+            bridge.write_text(silent)
             again = wait(lambda: (a := listed()) and a['pid'] != fresh['pid'] and a,
                          lambda: f'The silent one was not restarted: {listed()}\n{screen()}', timeout=120)
             assert again['conversation_key'] == before['conversation_key'], (before, again)
-            bridge.write_text(source)
+            reload(again, source)
             ask(SILENT)
             print('PASS one whose Mod went silent is restarted too')
+
+            closed = rpc.call('close_agent', {'id': listed()['id']})
+            assert closed['terminated'] is True, closed
+            tmux('new-window', '-t', 'fixtures', '-c', str(project), 'claude')
+            hand = ask(BY_HAND)
+            assert hand['managed'] is False and hand['pid'] != again['pid'], hand
+            bridge.write_text(silent)
+
+            def notes():
+                return [note['text'] for note in rpc.call('agent_notes')['notes']
+                        if note['conversation_key'] == hand['conversation_key']]
+
+            wait(notes, lambda: f'Its chat was not told: {listed()}\n{screen()}', timeout=60)
+            assert len(notes()) == 1 and 'Started by hand' in notes()[0], notes()
+            assert listed('unknown')['pid'] == hand['pid'], listed()
+            restarted = wait(lambda: (r := rpc.call('restart_agent', {'id': listed()['id']}, timeout=90))['restarted'] and r,
+                             lambda: f'The owner could not restart it: {listed()}\n{screen()}', timeout=60)
+            assert restarted['conversation_key'] == hand['conversation_key'], restarted
+            print('PASS one started by hand is left alone, its chat told once, and the owner restarts it')
     finally:
         if rpc is not None:
             rpc.socket.close()
         tmux_end.kill_server(['tmux', '-S', socket])
         server.shutdown()
-        shutil.rmtree(root, ignore_errors=True)
+        # The tools plugin's store is read-only.
+        subprocess.run(['chmod', '-R', 'u+w', str(root)], check=False)
+        shutil.rmtree(root)
 
 
 if __name__ == '__main__':

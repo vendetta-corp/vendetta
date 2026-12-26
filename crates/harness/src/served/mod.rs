@@ -278,6 +278,23 @@ impl Harness for Served {
         )
     }
 
+    fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
+        transcripts::turn_over(
+            self.transcripts()?,
+            &session.session_id,
+            session.hint.as_deref(),
+        )
+    }
+
+    fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        ensure!(
+            self.kit.keeps_log(),
+            "unsupported: {} has no message log yet",
+            self.kit.id
+        );
+        transcripts::log_part(self.transcripts()?, read)
+    }
+
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         transcripts::peek(
             self.transcripts()?,

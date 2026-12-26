@@ -572,7 +572,7 @@ paired with it never falls back from it, and reads its `workers` for showing and
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
 coordinator every chat names one, even while the link is down: its own chats `self_worker`
 by the name the coordinator last gave it, another worker's that worker. On the
-coordinator's app, its own chats name the worker it is relayed through. The endpoint keeps
+coordinator's app, each names the worker its key does. The endpoint keeps
 each chat's last `worker`, so a chat whose worker is gone from the listings, or a restart
 while the coordinator is down, still names it. Absent off a coordinator. A coordinator's app
 has the fleet's Master: its chat is `master`.
@@ -587,8 +587,8 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
 `apple` for `macos` and `linux` for any other. `run`, on a run's worker, is its kind as
 `projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
-on the coordinator's app, absent for a worker with no app endpoint and for a
-[host](hosts.md) a worker made; `state` is `linked` or
+on the coordinator's app, absent for a worker with no app endpoint, or an address where the
+coordinator finds nothing serving, and for a [host](hosts.md) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
@@ -619,8 +619,7 @@ chat and its drafts to the topics with the same `fleet_key` through the kit's
 endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
 and its draft wait for that up to 60 s, then a chat with no counterpart closes, never
 swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
-snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
-topic per conversation as the worker it is relayed through changes.
+snapshot names that key, since the hello's `known` kept them out of the snapshot.
 
 A worker's app takes everything for another worker's chat that the coordinator's app does: the
 worker passes it on through the coordinator to the one that runs the agent, which confirms it.

@@ -12,6 +12,7 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{
     BuildInfo, Event,
@@ -130,6 +131,20 @@ pub(crate) struct Former {
     pub icon: Option<String>,
 }
 
+/// A worker's app address, as last checked from here.
+struct Address {
+    url: String,
+    answers: bool,
+    /// Checks in a row it did not answer, and when the last of them counted.
+    misses: u32,
+    missed: Option<Instant>,
+}
+
+/// An app address that answered is offered until it misses this many checks in a row.
+const ADDRESS_MISSES: u32 = 3;
+/// Misses closer together than this count as one: each new link checks again.
+const MISS_SPACING: Duration = Duration::from_secs(60);
+
 /// Former workers kept at most.
 const MAX_FORMER: usize = 256;
 
@@ -148,6 +163,9 @@ pub struct Registry {
     gone: Mutex<HashMap<String, i64>>,
     /// When each linked worker's link began.
     linked_at: Mutex<HashMap<String, i64>>,
+    /// What checking each linked worker's app address found, since this
+    /// coordinator started.
+    addresses: Mutex<HashMap<String, Address>>,
     opened_ms: i64,
     build: BuildInfo,
     publish: Publish,
@@ -176,6 +194,7 @@ impl Registry {
             spoken: Mutex::default(),
             gone: Mutex::default(),
             linked_at: Mutex::default(),
+            addresses: Mutex::default(),
             opened_ms: now_ms(),
             build,
             publish,
@@ -236,8 +255,61 @@ impl Registry {
             .collect()
     }
 
+    /// Each linked worker's app address, for [`Self::address_checked`].
+    pub(super) fn app_addresses(&self) -> Vec<(String, String)> {
+        let live = self.live.lock().unwrap().clone();
+        let records = self.records.lock().unwrap();
+        (records.iter())
+            .filter(|record| live.contains_key(&record.id))
+            .filter_map(|record| Some((record.id.clone(), record.app_url.clone()?)))
+            .collect()
+    }
+
+    /// Worker `id`'s app address `url` answered at `now`, or nothing serves
+    /// there. Such a one is listed no more, until it answers.
+    pub(super) fn address_checked(&self, id: &str, url: &str, answered: bool, now: Instant) {
+        let mut addresses = self.addresses.lock().unwrap();
+        let known = addresses.get(id).filter(|known| known.url == url);
+        let was = known.map(|known| known.answers);
+        let (mut misses, mut missed) =
+            known.map_or((0, None), |known| (known.misses, known.missed));
+        if answered {
+            (misses, missed) = (0, None);
+        } else if missed.is_none_or(|at| now.saturating_duration_since(at) >= MISS_SPACING) {
+            (misses, missed) = (misses.saturating_add(1), Some(now));
+        }
+        let answers = answered || (was == Some(true) && misses < ADDRESS_MISSES);
+        addresses.insert(
+            id.to_owned(),
+            Address {
+                url: url.to_owned(),
+                answers,
+                misses,
+                missed,
+            },
+        );
+        drop(addresses);
+        if answers == was.unwrap_or(true) {
+            return;
+        }
+        let name = self.name(id).unwrap_or_default();
+        eprintln!(
+            "Coordinator: {name}'s app address {}",
+            if answers {
+                "answers again: apps are offered it"
+            } else {
+                "serves nothing: apps are not offered it"
+            }
+        );
+        self.changed();
+    }
+
     pub fn list(&self) -> Vec<Worker> {
         let live = self.live.lock().unwrap().clone();
+        let silent: HashMap<String, String> = (self.addresses.lock().unwrap().iter())
+            .filter(|(_, address)| !address.answers)
+            .map(|(id, address)| (id.clone(), address.url.clone()))
+            .collect();
         let mut workers: Vec<Worker> = self
             .records
             .lock()
@@ -261,7 +333,7 @@ impl Registry {
                     build: record.build.clone(),
                 },
                 outdated: outdated(record.revision.as_deref(), &record.build, &self.build),
-                app_url: record.app_url.clone(),
+                app_url: (record.app_url.clone()).filter(|url| silent.get(&record.id) != Some(url)),
                 icon: record.icon.clone(),
                 run: record.run.clone(),
                 sandboxes: Vec::new(),
@@ -626,6 +698,7 @@ impl Registry {
             return Ok(false);
         };
         let gone = records.remove(index);
+        self.addresses.lock().unwrap().remove(id);
         // A run's never joins again: its machine is gone.
         if gone.run.is_none() {
             // Kept by its identity key: joining again, it is the same worker.
@@ -794,6 +867,78 @@ mod tests {
         assert_eq!(registry.list()[0].icon.as_deref(), Some("🦀"));
         registry.set_icon(a, None).unwrap();
         assert_eq!(registry.list()[0].icon, None);
+    }
+
+    #[test]
+    fn only_an_app_address_that_answers_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        let url = "wss://a.example/v1";
+        let mut said = hello(a, "token-a", "b1");
+        said.app_url = Some(url.into());
+        let session = registry.link(&said).unwrap();
+        let listed = || registry.list()[0].app_url.clone();
+        assert_eq!(registry.app_addresses(), [(a.to_owned(), url.to_owned())]);
+        // Never seen to answer: one miss is enough, and every link hears it.
+        let start = Instant::now();
+        let version = registry.version();
+        registry.address_checked(a, url, false, start);
+        assert_eq!(listed(), None);
+        assert!(registry.version() > version);
+        registry.address_checked(a, url, true, start);
+        assert_eq!(listed().as_deref(), Some(url));
+        // Once it answered, a restart of its app costs it nothing.
+        let version = registry.version();
+        for round in 1..ADDRESS_MISSES {
+            // Several links within a moment each check it: one miss.
+            for _ in 0..5 {
+                registry.address_checked(a, url, false, start + MISS_SPACING * round);
+            }
+        }
+        assert_eq!(listed().as_deref(), Some(url));
+        assert_eq!(registry.version(), version);
+        registry.address_checked(a, url, false, start + MISS_SPACING * ADDRESS_MISSES);
+        assert_eq!(listed(), None);
+        // Another address is judged anew.
+        said.app_url = Some("wss://a.example:8743/v1".into());
+        registry.link(&said).unwrap();
+        assert_eq!(listed(), said.app_url);
+        // One not linked, as a laptop asleep, is not checked and keeps its address.
+        registry.unlink(a, session + 1);
+        assert!(registry.app_addresses().is_empty());
+        assert_eq!(listed(), said.app_url);
+    }
+
+    #[test]
+    fn a_pass_checks_each_address_once_until_it_is_due_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        // Nothing publishes its port yet.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = port.local_addr().unwrap();
+        drop(port);
+        let mut said = hello(a, "token-a", "b1");
+        said.app_url = Some(format!("ws://{address}/v1"));
+        registry.link(&said).unwrap();
+        let mut checked = HashMap::new();
+        let hour = Duration::from_secs(3600);
+        let mut pass = |retry| {
+            super::super::serve::check_due(&registry, &mut checked, (hour, retry), &|| ());
+            registry.list()[0].app_url.clone()
+        };
+        assert_eq!(pass(hour), None);
+        // Published: seen by the retry of a first miss, not before.
+        let port = std::net::TcpListener::bind(address).unwrap();
+        let app = std::thread::spawn(move || {
+            tungstenite::accept(port.accept().unwrap().0).unwrap();
+        });
+        assert_eq!(pass(hour), None);
+        assert_eq!(pass(Duration::ZERO), said.app_url);
+        app.join().unwrap();
     }
 
     #[test]

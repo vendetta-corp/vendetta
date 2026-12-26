@@ -1,6 +1,6 @@
 name: Rust on Fedora
 description: >-
-  What the Rust checks need in a fedora:43 container, the HUD's GTK 4.20 included (as release.yml builds
+  What the Rust checks need in a fedora:43 container, the HUD's GTK 4.20 included (as build.yml builds
   the HUD): the system packages, mke2fs, stable Rust with nextest, and the build cache. The checkout
   comes first, and needs git.
 inputs:

@@ -80,6 +80,14 @@ const PROMPT_ARGS: [(&str, &str); 4] = [
     ("secret_decide", "request"),
 ];
 
+/// Methods whose answer names prompts or secret requests ([`Wrapping::wrap_prompts`]).
+pub fn answers_prompts(method: &str) -> bool {
+    matches!(
+        method,
+        "send_message" | "send_image" | "cancel_prompt" | "secret_requests" | "prompts"
+    )
+}
+
 /// Fields that hold lists of them.
 const KEY_LISTS: [&str; 4] = ["members", "agents", "managers", "early_keys"];
 
@@ -154,9 +162,19 @@ impl Wrapping {
     /// names are the remote's too.
     pub fn wrap_answer(&self, name: &str, method: &str, value: &mut Value) {
         self.wrap(name, value);
+        self.wrap_prompts(name, method, value);
+    }
+
+    /// The prompts and requests `method`'s answer names, as the remote `name`'s;
+    /// one that names its remote already keeps it.
+    pub fn wrap_prompts(&self, name: &str, method: &str, value: &mut Value) {
+        let wrapped = |id: &str| match (self.prompt_of)(id) {
+            Some(_) => id.to_owned(),
+            None => (self.prompt)(name, id),
+        };
         let rename = |entry: &mut Value, field: &str| {
             if let Some(Value::String(id)) = entry.get_mut(field) {
-                *id = (self.prompt)(name, id);
+                *id = wrapped(id);
             }
         };
         let named = |entry: &mut Value| rename(entry, "prompt");
@@ -176,7 +194,7 @@ impl Wrapping {
                 each("prompts", &named);
                 each("unanswered", &|id| {
                     if let Value::String(id) = id {
-                        *id = (self.prompt)(name, id);
+                        *id = wrapped(id);
                     }
                 });
             }

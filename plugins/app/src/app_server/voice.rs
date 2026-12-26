@@ -169,8 +169,8 @@ impl crate::voice::Ports for AppPorts {
     fn conversation(&self, topic: Option<&str>) -> Result<Option<String>> {
         let Some(topic) = topic else { return Ok(None) };
         let shared = self.shared()?;
-        let binding = chat_binding(&shared, topic).context("That chat has no agent")?;
-        Ok(binding["conversation_key"].as_str().map(str::to_owned))
+        let conversation = chat_conversation(&shared, topic)?;
+        conversation.context("That chat has no agent").map(Some)
     }
 
     fn chat(&self, conversation: Option<&str>) -> Option<String> {

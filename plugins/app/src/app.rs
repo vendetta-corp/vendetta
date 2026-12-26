@@ -374,15 +374,15 @@ pub(crate) struct State {
     sandboxes: HashMap<String, wire::AgentSandbox>,
     /// Each chat's worker, when another worker of the coordinator runs it.
     topic_workers: HashMap<String, wire::TopicWorker>,
-    /// The worker id each chat's conversation key names, when it is another
-    /// worker's: a chat keeps it after its agent leaves the listings.
+    /// The worker id each chat's conversation key names: a chat keeps it after
+    /// its agent leaves the listings.
     key_workers: HashMap<String, String>,
     /// On the coordinator's own app, the worker it is relayed through, whose
-    /// own entries name no worker.
+    /// own projects and sandboxes name no worker.
     own_worker: Option<wire::TopicWorker>,
     /// On a worker's own app with a coordinator, this worker: its own chats name it.
     self_worker: Option<wire::TopicWorker>,
-    /// The bound chats the relaying worker lists as its own: only they take its name.
+    /// The bound chats listed with no worker's name: this endpoint's worker's own.
     locals: HashSet<String>,
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
@@ -903,6 +903,7 @@ pub(crate) mod lifecycle;
 pub(crate) mod list;
 pub(crate) mod live;
 mod media;
+mod names;
 mod pins_pages;
 mod queue;
 mod reads;

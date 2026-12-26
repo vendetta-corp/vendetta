@@ -12,6 +12,9 @@ impl App {
         let service = match SERVICE.get() {
             Some(service) => service.clone(),
             None => {
+                if crate::app_server::coordinator::own_app() {
+                    names::repair(&options.directory, &options.control)?;
+                }
                 let hub = Arc::new(Hub::open(options.directory.clone())?);
                 crate::app_server::start(settings, options, hub.clone(), stop.clone())?;
                 // Conversions a restart cut off go on.
@@ -774,10 +777,6 @@ impl Transport for App {
 
     fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         self.delete_topic(destination)
-    }
-
-    fn chat_activity(&self, destination: &Destination) -> Option<u64> {
-        self.chat_activity(destination)
     }
 
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {

@@ -119,6 +119,16 @@ impl Log {
         Ok(log)
     }
 
+    /// Whether there is room for more. What has a source that stays, as a session file does, is read
+    /// in only then: it can wait, and would fill the room set aside for deleting.
+    pub fn has_room(&self) -> Result<bool> {
+        match self.disk.accepts() {
+            Ok(()) => Ok(true),
+            Err(Error::DiskFull) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Whether the database is whole. Reads all of it: for once a day.
     pub fn check(&self) -> Result<()> {
         let said: String = self

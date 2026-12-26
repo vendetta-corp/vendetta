@@ -133,6 +133,10 @@ impl Plugin for Fixture {
         }
     }
 
+    fn keeps_log(&self) -> bool {
+        true
+    }
+
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         if let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) {
