@@ -454,6 +454,9 @@ pub struct Harness {
     /// The transport's routine switch, and its state at each send.
     pub routine: bool,
     pub sent_routine: Vec<bool>,
+    /// The transport's flagged switch, and its state at each send.
+    pub flagged: bool,
+    pub sent_flagged: Vec<bool>,
     /// The transport's alerting switch, and its state at each send.
     pub alerting: bool,
     pub sent_alerting: Vec<bool>,

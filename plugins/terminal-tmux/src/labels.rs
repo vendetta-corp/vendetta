@@ -216,6 +216,7 @@ mod tests {
             deletes_ms: None,
             quiet: false,
             quiet_schedule: false,
+            flagged: false,
             declared: None,
             limit_resets_ms: None,
             auth_failed: None,

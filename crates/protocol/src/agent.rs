@@ -373,6 +373,10 @@ pub struct AgentInfo {
     /// reply is no routine one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet_schedule: bool,
+    /// The agent flagged that turn for the owner (`notify_reply`): its final
+    /// reply rings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flagged: bool,
     /// A team member idle with nothing to do past `[teams] idle_after`: when
     /// that idle stretch began, in Unix milliseconds. Its managers are told
     /// once; the Overview marks it.

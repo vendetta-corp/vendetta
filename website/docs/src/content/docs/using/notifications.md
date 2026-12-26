@@ -1,7 +1,7 @@
 ---
 title: "Notifications"
 description: "The worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -68,7 +68,8 @@ ranks them after the unmuted.
 ## Manager updates
 
 A manager's reply to a team update ([Managers](/using/master/#managers)) is quiet by default: it
-shows in its chat, and alerts you only when the manager flags it. **Manager updates** in
+shows in its chat, and alerts you only when the manager flags it (`vendetta agent notify`); a
+flagged reply also rings, on the iPhone and in browsers with Push notifications on. **Manager updates** in
 Settings (or `vendetta agent team-updates on`) makes every manager's reply alert like any
 reply. A manager's own **Notify on team updates** or **Quiet team updates** in its chat
 menu (or `vendetta agent team-updates AGENT on|off`) overrides the global setting, and
@@ -90,7 +91,10 @@ unread. Telegram and Discord send it silently.
 
 A chat counts unread replies until you open it, or mark it read: **Mark as read** in its
 menu (a manager's whole team with it), a project's menu, **Alt+r** in the chooser, or
-**Shift+R** in the web client for every chat. Every device follows. The app badge, project
+**Shift+R** in the web client for every chat. Every device follows. A chat
+left open counts as read only while you look at it: on screen, its window or terminal focused,
+and used in the last two minutes. The chooser goes by its keys alone in a terminal that reports
+no focus, such as tmux without `focus-events on`. The app badge, project
 dots, and the browser tab count every unmuted chat's unread replies. With exited agents
 hidden, a chat whose agent exited stays listed, and counted, until its replies are read,
 so a finished task's answer waits for you. A quiet reply, a turn's running progress and a
@@ -127,8 +131,8 @@ the island to answer there. An approval's answers are Allow and Deny, both behin
 where all it asks can be read, so an edit is opened instead; in the island a second approval offers Allow alone. An answer sends what the chat's card sends, and one
 that does not go through says so on the activity. When nobody waits it says "12 working" or
 "Nothing running", with a row per plan: how much is used and when it resets. The bar turns amber
-at 80% used and red at 95%. Only a question, an approval, or an alert makes a
-sound; a reply arrives silently. **Settings → Notifications → Live Activities** turns it off on that iPhone.
+at 80% used and red at 95%. Only a question, an approval, a secret request, a mention, an alert, or
+a reply its agent flagged makes a sound; any other reply arrives silently. **Settings → Notifications → Live Activities** turns it off on that iPhone.
 
 An agent can show its own, such as a training's set and rest countdown, ranked above the
 status activity and ended with the agent. At most four show at once; tap one to open its

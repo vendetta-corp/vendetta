@@ -70,6 +70,7 @@ fn notice(body: &str) -> Notice {
         topic: Some("42".into()),
         fleet_key: None,
         question: false,
+        flagged: false,
         badge: 3,
         sound: None,
         except: Vec::new(),
@@ -101,7 +102,7 @@ fn payload_words_notices_as_apns_does() {
     let shown: serde_json::Value = serde_json::from_str(&payload(true, &notice("Done."))).unwrap();
     assert_eq!(
         shown,
-        json!({"title":"Build","subtitle":null,"body":"Done.","topic":"42","fleet_key":null,"message":null,"question":false,"alert":null,"badge":3})
+        json!({"title":"Build","subtitle":null,"body":"Done.","topic":"42","fleet_key":null,"message":null,"question":false,"alert":null,"rings":false,"badge":3})
     );
     let hidden: serde_json::Value =
         serde_json::from_str(&payload(false, &notice("Done."))).unwrap();
@@ -118,6 +119,10 @@ fn payload_words_notices_as_apns_does() {
     alert.sound = Some(crate::app_wire::AlertSound::Bell);
     let shown: serde_json::Value = serde_json::from_str(&payload(true, &alert)).unwrap();
     assert_eq!(shown["alert"], "bell");
+    let mut flagged = notice("The release is blocked.");
+    flagged.flagged = true;
+    let shown: serde_json::Value = serde_json::from_str(&payload(true, &flagged)).unwrap();
+    assert_eq!(shown["rings"], true);
     let long: serde_json::Value =
         serde_json::from_str(&payload(true, &notice(&"a".repeat(400)))).unwrap();
     assert_eq!(long["body"].as_str().unwrap().chars().count(), 151);

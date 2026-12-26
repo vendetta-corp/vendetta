@@ -752,6 +752,10 @@ impl Router {
                     self.transport
                         .unrecorded()
                         .set_routine(agent.quiet && !agent.quiet_schedule);
+                    // Once a reply, however many parts it takes.
+                    self.transport
+                        .unrecorded()
+                        .set_flagged(agent.flagged && chunk == 0);
                     self.transport.unrecorded().set_record(message.record);
                     // The marks reset whatever the send does, errors from
                     // reaching the transport included.
@@ -787,6 +791,7 @@ impl Router {
                     })();
                     self.transport.unrecorded().set_quiet(false);
                     self.transport.unrecorded().set_routine(false);
+                    self.transport.unrecorded().set_flagged(false);
                     self.transport.unrecorded().set_record(None);
                     if let Err(error) = delivery {
                         eprintln!(

@@ -59,12 +59,15 @@ fn fixture_frames_reach_the_state_the_apps_reach_and_say_what_changed() {
 }
 
 #[test]
-fn opening_a_chat_reads_it_and_asks_for_its_commands() {
+fn opening_a_chat_asks_for_its_commands_and_reading_it_marks_it() {
     let frames = fixture("sync.json");
     let mut model = online(&frames[..1]);
     assert_eq!(model.unread("t1"), 1);
     model.open_chat("t1");
-    let out = sent(&mut model);
+    assert_eq!(model.unread("t1"), 1, "not seen yet");
+    model.mark_read("t1");
+    let mut out = sent(&mut model);
+    out.rotate_right(1);
     assert_eq!(
         out[0],
         json!({"type": "read", "topic": "t1", "upto": "102"})
