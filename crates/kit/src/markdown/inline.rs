@@ -164,6 +164,12 @@ pub(super) fn address(text: &str, start: usize, to: usize, markdown: bool) -> Op
     } else {
         "www.".len()
     };
+    // Told before its end is looked for: a text may have one of these every few letters.
+    if source[..head].eq_ignore_ascii_case("vendetta://")
+        && !source[head..].starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        return None;
+    }
     let mut parens = 0usize;
     let mut end = source.len();
     let mut before = '\0';
@@ -206,11 +212,7 @@ pub(super) fn address(text: &str, start: usize, to: usize, markdown: bool) -> Op
         }
     }
     let body = &source[head..end];
-    let first = body.chars().next()?;
-    if !named && !body.contains('.') {
-        return None;
-    }
-    if source[..head].eq_ignore_ascii_case("vendetta://") && !first.is_ascii_alphabetic() {
+    if body.is_empty() || !named && !body.contains('.') {
         return None;
     }
     let shown = if markdown {

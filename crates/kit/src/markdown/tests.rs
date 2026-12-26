@@ -475,6 +475,7 @@ fn time_grows_with_the_text_alone() {
         " - ".repeat(half / 3) + "#" + &"\n".repeat(half),
         "http://a".to_owned() + &";".repeat(SIZE),
         many("www.a "),
+        many("vendetta://1/"),
         many("a@"),
         many("<!-- "),
         many("["),
