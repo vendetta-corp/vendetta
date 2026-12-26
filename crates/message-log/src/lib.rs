@@ -1,11 +1,14 @@
 //! The message log's store: every chat of one computer, in one SQLite database only its owner can
 //! read. Rows get a place in their chat (`n`) and every change a number (`rev`), so a reader asks
 //! for a page, then for "what changed after". It knows no harness, and no way to the coordinator:
-//! whoever copies it follows [`Log::changes`] as an app does.
+//! whoever copies it follows [`Log::changes`] as an app does, and [`Copied`] keeps such a copy.
 //!
 //! One process has it open. A call that returned is on the disk, whole; one that did not left
 //! nothing or all of it. Calling again with the same request or source adds nothing.
 
+mod copy;
+#[cfg(test)]
+mod copy_tests;
 mod delete;
 mod disk;
 mod read;
@@ -14,6 +17,7 @@ mod tests;
 mod types;
 mod write;
 
+pub use copy::{Copied, Want};
 pub use disk::Room;
 pub use types::*;
 

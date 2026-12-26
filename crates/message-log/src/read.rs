@@ -2,6 +2,10 @@
 
 use crate::{Log, chat_no, types::*};
 use rusqlite::{Connection, OptionalExtension, Params};
+use std::{
+    fs,
+    io::{self, Read as _, Seek as _, SeekFrom},
+};
 
 const CHAT: &str = "SELECT id, home, term, harness, conversation, project, title, created_ms, \
                     read_n, muted, moved_from, rev FROM chat";
@@ -78,24 +82,26 @@ impl Log {
             Ok(Position {
                 epoch: row.get(0)?,
                 rev: row.get(1)?,
+                seen: row.get(1)?,
             })
         })?)
     }
 
     /// Whether this log's changes up to `at` are those that led there: its epoch is one of this
-    /// log's, and had come that far before the next began.
+    /// log's, and had come as far as was seen there before the next began.
     fn holds(&self, at: &Position, newest: i64) -> Result<bool> {
         let mut end = self.db.prepare_cached(
             "SELECT (SELECT min(began) FROM epoch AS next WHERE next.no > epoch.no)
              FROM epoch WHERE id = ?1",
         )?;
         let end: Option<Option<i64>> = end.query_row([&at.epoch], |row| row.get(0)).optional()?;
-        Ok(end.is_some_and(|end| at.rev <= end.unwrap_or(newest)))
+        Ok(end.is_some_and(|end| at.rev.max(at.seen) <= end.unwrap_or(newest)))
     }
 
-    /// Up to `limit` changes after `after`, or from the beginning, across all chats. A position this
-    /// log never was at, as after an older copy of it was put back, is [`Error::Elsewhere`].
-    pub fn changes(&self, after: Option<&Position>, limit: usize) -> Result<Changes> {
+    /// Up to `limit` changes after `after`, or from the beginning, across all chats, and no more once
+    /// their rows say `bytes`. A position this log never was at, as after an older copy of it was
+    /// put back, is [`Error::Elsewhere`].
+    pub fn changes(&self, after: Option<&Position>, limit: usize, bytes: usize) -> Result<Changes> {
         let newest = self.position()?;
         let from = match after {
             None => 0,
@@ -103,45 +109,94 @@ impl Log {
             Some(_) => return Err(Error::Elsewhere(newest)),
         };
         let limits = (from, one_more(limit));
-        let mut changes: Vec<Change> = rows(
+        let (found, cut) = rows_of(
             &self.db,
             "WHERE row.rev > ?1 ORDER BY row.rev LIMIT ?2",
             limits,
-        )?
-        .into_iter()
-        .map(Change::Row)
-        .collect();
+            bytes,
+        )?;
+        // Rows after the last one read are left out, so all else after it is too.
+        let last = match found.last() {
+            Some(row) if cut => row.rev,
+            _ => i64::MAX,
+        };
+        let mut changes: Vec<Change> = found.into_iter().map(Change::Row).collect();
         changes.extend(
             chats(&self.db, "WHERE rev > ?1 ORDER BY rev LIMIT ?2", limits)?
                 .into_iter()
                 .map(|(rev, chat)| Change::Chat { rev, chat }),
         );
-        let mut gone = self
-            .db
-            .prepare_cached("SELECT rev, id FROM gone WHERE rev > ?1 ORDER BY rev LIMIT ?2")?;
-        let gone = gone.query_map(limits, |row| {
-            Ok(Change::Gone {
-                rev: row.get(0)?,
-                chat: row.get(1)?,
-            })
-        })?;
-        changes.extend(gone.collect::<rusqlite::Result<Vec<_>>>()?);
+        changes.extend(self.gone(from, limits.1)?.into_iter().map(Change::Gone));
         changes.sort_unstable_by_key(Change::rev);
-        let more = changes.len() > limit;
+        let more = cut || changes.len() > limit;
+        changes.retain(|change| change.rev() <= last);
         changes.truncate(limit);
+        let mut named: Vec<&str> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::Row(row) => Some(row.chat.as_str()),
+                _ => None,
+            })
+            .collect();
+        named.sort_unstable();
+        named.dedup();
+        let mut about = Vec::new();
+        for id in named {
+            about.append(&mut chats(&self.db, "WHERE id = ?1", [id])?);
+        }
         let rev = match changes.last() {
             Some(last) if more => last.rev(),
             _ if more => from,
             _ => newest.rev,
         };
         Ok(Changes {
+            from: after.cloned(),
+            chats: about,
             changes,
             to: Position {
                 epoch: newest.epoch,
                 rev,
+                seen: newest.rev,
             },
             more,
         })
+    }
+
+    /// Up to `limit` chats deleted after change `rev`: what a follower may be told ahead of the
+    /// rest, since dropping a chat twice changes nothing.
+    pub fn gone(&self, rev: i64, limit: i64) -> Result<Vec<Gone>> {
+        let mut gone = self.db.prepare_cached(
+            "SELECT rev, id, harness, conversation FROM gone WHERE rev > ?1 ORDER BY rev LIMIT ?2",
+        )?;
+        let gone = gone.query_map((rev, limit), |row| {
+            Ok(Gone {
+                rev: row.get(0)?,
+                chat: row.get(1)?,
+                harness: row.get(2)?,
+                conversation: row.get(3)?,
+            })
+        })?;
+        Ok(gone.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Up to `limit` bytes of a stored file from `offset` on; none when it is not here.
+    pub fn file_part(&self, hash: &str, offset: u64, limit: u64) -> Result<Option<Vec<u8>>> {
+        let known = self
+            .db
+            .prepare_cached("SELECT 1 FROM file WHERE hash = ?1")?
+            .exists([hash])?;
+        if !known {
+            return Ok(None);
+        }
+        let mut file = match fs::File::open(self.files.join(hash)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        file.seek(SeekFrom::Start(offset))?;
+        let mut part = Vec::new();
+        file.take(limit).read_to_end(&mut part)?;
+        Ok(Some(part))
     }
 
     /// How far the session file at `path` has been read into `chat`.
@@ -188,6 +243,17 @@ fn chats(db: &Connection, which: &str, params: impl Params) -> Result<Vec<(i64, 
 
 /// Whole rows, with their files. The rows of a chat being deleted are none.
 pub(crate) fn rows(db: &Connection, which: &str, params: impl Params) -> Result<Vec<Row>> {
+    Ok(rows_of(db, which, params, usize::MAX)?.0)
+}
+
+/// The first of those rows, up to the one with which they say `bytes`; and whether that left any out.
+fn rows_of(
+    db: &Connection,
+    which: &str,
+    params: impl Params,
+    bytes: usize,
+) -> Result<(Vec<Row>, bool)> {
+    let mut said = 0;
     let mut statement = db.prepare_cached(&format!("{ROW} {which}"))?;
     let mut files = db.prepare_cached(
         "SELECT file.hash, file.size, row_file.type FROM row_file JOIN file USING (hash)
@@ -196,6 +262,9 @@ pub(crate) fn rows(db: &Connection, which: &str, params: impl Params) -> Result<
     let mut found = statement.query(params)?;
     let mut rows = Vec::new();
     while let Some(row) = found.next()? {
+        if said >= bytes {
+            return Ok((rows, true));
+        }
         let kind: String = row.get(4)?;
         let state: Option<String> = row.get(5)?;
         let source: Option<String> = row.get(10)?;
@@ -234,6 +303,10 @@ pub(crate) fn rows(db: &Connection, which: &str, params: impl Params) -> Result<
             data: row.get(15)?,
             files: files.collect::<rusqlite::Result<_>>()?,
         });
+        let last = rows.last();
+        said += last.map_or(0, |row| {
+            row.text.len() + row.data.as_ref().map_or(0, String::len)
+        });
     }
-    Ok(rows)
+    Ok((rows, false))
 }
