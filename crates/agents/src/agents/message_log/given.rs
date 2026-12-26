@@ -22,9 +22,11 @@ use vendetta_message_log::{Content, Error, Message, Source, State};
 const WRITTEN: Duration = Duration::from_millis(250);
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
-/// How long a message its harness did not take may be given again another way, as after Escape,
-/// and is still the same one. Its keeper waits longer than whoever gives it.
-const AGAIN: Duration = Duration::from_secs(5);
+/// How long a message its harness did not take may be given again, another way or once nobody types
+/// there any more, and is still the same one. Its keeper waits longer than whoever gives it.
+const AGAIN: Duration = Duration::from_secs(10 * 60);
+/// Why such a one waits meanwhile.
+const REFUSED_NOW: &str = "refused";
 const DROPPED: &str = "dropped";
 
 enum Word {
@@ -69,23 +71,22 @@ fn say(word: Word) -> bool {
     true
 }
 
-/// The message an id is of: its last digit counts how often it was given, so that what a harness
-/// says of one attempt is never taken for another.
+/// The message an id is of: its last two digits count how often it was given, so that what a
+/// harness says of one attempt is never taken for another.
 fn message_of(id: &str) -> String {
-    format!(
-        "{}0",
-        id.get(..id.len().saturating_sub(1)).unwrap_or_default()
-    )
+    let message = id.get(..id.len().saturating_sub(2));
+    format!("{}00", message.unwrap_or_default())
 }
 
+/// The first comes again after more attempts than a harness remembers.
 fn next_attempt(id: &str) -> Option<String> {
-    let digit = id.chars().last()?.to_digit(16)?;
-    let next = char::from_digit(digit + 1, 16)?;
-    Some(format!("{}{next}", &id[..id.len() - 1]))
+    let (message, attempt) = id.split_at_checked(id.len().checked_sub(2)?)?;
+    let next = u8::from_str_radix(attempt, 16).ok()?.wrapping_add(1);
+    Some(format!("{message}{next:02x}"))
 }
 
 /// Notes a message about to be given to `agent`: the id to give it under, or none where no log is
-/// kept.
+/// kept. Text that starts with a slash is no message: its harness runs it, or refuses it.
 pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
     if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
         return None;
@@ -173,23 +174,33 @@ impl Keeper {
     /// The messages the worker before this one gave, with nothing said of them since.
     pub(super) fn find_given(&mut self) -> Result<(), Error> {
         for (key, chat) in &self.chats {
-            let open: Vec<Open> = self
-                .log
-                .page(&chat.id, None, 0)?
-                .waiting
-                .into_iter()
-                .filter_map(|row| {
-                    let request = row.request?;
-                    Some(Open {
-                        id: request.clone(),
-                        request,
-                        row: row.key,
-                        at_ms: row.at_ms,
-                        text: row.text,
-                        to: None,
-                    })
-                })
-                .collect();
+            let mut open = Vec::new();
+            for row in self.log.page(&chat.id, None, 0)?.waiting {
+                let Some(request) = row.request else {
+                    continue;
+                };
+                if row.state == Some(State::Waiting) {
+                    let refused = row.why.as_deref() == Some(REFUSED_NOW);
+                    // It may have gone before that was written.
+                    let to = if refused {
+                        State::Refused
+                    } else {
+                        State::Given
+                    };
+                    self.log.settle(&chat.id, row.key, to, None)?;
+                    if refused {
+                        continue;
+                    }
+                }
+                open.push(Open {
+                    id: request.clone(),
+                    request,
+                    row: row.key,
+                    at_ms: row.at_ms,
+                    text: row.text,
+                    to: None,
+                });
+            }
             if !open.is_empty() {
                 let messages = Messages {
                     open,
@@ -239,7 +250,11 @@ impl Keeper {
                         Err(Error::DiskFull) => continue,
                         row => row?,
                     };
-                    self.log.settle(&chat, row.key, State::Given, None)?;
+                    match self.log.settle(&chat, row.key, State::Given, None) {
+                        // Its fate came first; a row of its own is still it.
+                        Ok(_) | Err(Error::Settled(_)) => {}
+                        Err(error) => return Err(error),
+                    }
                     let Message {
                         request, content, ..
                     } = message;
@@ -257,10 +272,19 @@ impl Keeper {
                     let _ = written.try_send(());
                 }
                 Word::Refused { key, id } => {
-                    if let Some(messages) = self.given.get_mut(&key) {
-                        let refused = messages.open.extract_if(.., |open| open.id == id);
-                        let refused = refused.map(|open| (open, Instant::now()));
-                        messages.refused.extend(refused);
+                    let (Some(messages), Some(chat)) =
+                        (self.given.get_mut(&key), self.chats.get(&key))
+                    else {
+                        continue;
+                    };
+                    for open in messages.open.extract_if(.., |open| open.id == id) {
+                        // Written at once: the worker after this one knows it never went.
+                        let why = Some(REFUSED_NOW);
+                        match self.log.settle(&chat.id, open.row, State::Waiting, why) {
+                            Ok(_) => messages.refused.push((open, Instant::now())),
+                            Err(Error::Settled(_)) => {}
+                            Err(error) => return Err(error),
+                        }
                     }
                 }
             }
@@ -359,8 +383,12 @@ impl Keeper {
                     requests.contains(&open.request)
                 })?;
             }
+            let has_open = |messages: &&Messages| !messages.open.is_empty();
+            if self.given.get(&key).filter(has_open).is_none() {
+                continue;
+            }
             self.ask(&key)?;
-            let Some(messages) = self.given.get(&key) else {
+            let Some(messages) = self.given.get(&key).filter(has_open) else {
                 continue;
             };
             let ended = messages.open.iter().filter(|open| self.ended(&key, open));
@@ -452,7 +480,7 @@ impl Keeper {
             // Only the mark tells it from the same words typed in the terminal.
             if given {
                 tied.extend(
-                    (0..)
+                    (record.part..)
                         .zip(&left[at..at + count])
                         .map(|(part, open)| StoredRow {
                             id: open.request.clone(),
@@ -488,23 +516,17 @@ impl Keeper {
         Ok(Some(kept))
     }
 
-    /// The rows `read` were written. Messages given before one of theirs come no more.
-    pub(super) fn given_read(&mut self, key: &Key, read: &[StoredRow]) -> Result<(), Error> {
+    /// The rows `read` were written. One given before them may still wait in its harness, and stays
+    /// open as long as its agent runs.
+    pub(super) fn given_read(&mut self, key: &Key, read: &[StoredRow]) {
         let Some(messages) = self.given.get_mut(key) else {
-            return Ok(());
+            return;
         };
         let is_read = |open: &Open| read.iter().any(|row| row.id == open.request);
-        let Some(last) = messages.open.iter().rposition(is_read) else {
-            return Ok(());
-        };
-        let passed = messages.open[..last].iter().filter(|open| {
-            !is_read(open) && messages.rows.iter().all(|row| row.id != open.request)
-        });
-        let passed: Vec<String> = passed.map(|open| open.request.clone()).collect();
         messages.open.retain(|open| !is_read(open));
-        self.settle_given(key, State::MayHaveArrived, None, |open| {
-            passed.contains(&open.request)
-        })
+        if messages.open.is_empty() && messages.refused.is_empty() {
+            self.given.remove(key);
+        }
     }
 }
 
@@ -512,6 +534,10 @@ impl Keeper {
 /// many. Those held during a turn go to the harness as one, with blank lines between.
 fn named_by(text: &str, at_ms: i64, open: &[&Open]) -> Option<(usize, usize)> {
     let text = text.trim();
+    let is_alone = |open: &&Open| open.at_ms <= at_ms && open.text.trim() == text;
+    if let Some(at) = open.iter().position(is_alone) {
+        return Some((at, 1));
+    }
     (0..open.len()).find_map(|at| {
         let mut whole = String::new();
         open[at..].iter().enumerate().find_map(|(count, open)| {

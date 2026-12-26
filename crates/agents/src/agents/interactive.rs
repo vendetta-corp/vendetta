@@ -511,9 +511,7 @@ pub fn send_text(
         Operation::Text { text }
     };
     let response = client.exchange(operation).inspect_err(|error| {
-        let sent =
-            !rejected(error) && !error.is::<InputBlockReason>() && !error.is::<TerminalOnly>();
-        if let Some(request) = request.as_deref().filter(|_| !sent) {
+        if let Some(request) = request.as_deref().filter(|_| never_went(error)) {
             message_log::refused(agent, request, text);
         }
     })?;
@@ -533,6 +531,11 @@ pub fn send_text(
     })
 }
 
+/// Whether a message failed so that its harness surely never took it.
+fn never_went(error: &anyhow::Error) -> bool {
+    rejected(error) || error.is::<InputBlockReason>() || error.is::<TerminalOnly>()
+}
+
 /// Has a Mod put `text` in its harness's own prompt, where only the owner's
 /// input goes on after Escape, for Enter to be pressed there: the command id
 /// its fate and its [`withdraw`] go by. An error leaves nothing to enter.
@@ -549,7 +552,7 @@ pub(super) fn type_text(agent: &Agent, start: &str, text: &str) -> Result<String
             request: request.as_deref(),
         })
         .inspect_err(|error| {
-            if let Some(request) = request.as_deref().filter(|_| rejected(error)) {
+            if let Some(request) = request.as_deref().filter(|_| never_went(error)) {
                 message_log::refused(agent, request, text);
             }
         })?

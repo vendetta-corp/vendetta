@@ -4,7 +4,7 @@ import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
-import { Rows, STEERED, joinedParts } from './rows.js';
+import { Rows, joinedParts, steering } from './rows.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
@@ -70,7 +70,6 @@ const ATTACHED = /\[[^\]\n]+ #\d+[^\]\n]*\]/;
 // Text as told apart in the prompt, which drops what a terminal draws as nothing.
 const drawn = text => (typeof text === 'string' ? text : '').normalize('NFC')
   .replace(/\s+/g, ' ').replace(/[\p{C}\p{Variation_Selector}]/gu, '').trim();
-const steering = text => STEERED + text;
 // Rows told that the next helper hears again.
 const MAX_ROWS = 16;
 const MAX_COMMANDS = 512;
@@ -1586,6 +1585,7 @@ export class NativeBridge {
     if (/^[!&]/.test(text) || slash?.name === 'model') return this.settle(api, command, 'stopped', socket);
     this.pending = command;
     let status = 'stopped';
+    let placing = false;
     try {
       const { text: draft, cursor } = await api.prompt.read();
       if (this.pending === command) this.pending = null;
@@ -1598,6 +1598,7 @@ export class NativeBridge {
           .then(back => back && this.delivered(api, [typing.id], 'dropped')).catch(() => {}));
         // From its start, a long one shows Claude's `❯`, which the worker looks for, and no
         // list under the prompt opens for Enter to pick from.
+        placing = true;
         const box = await api.prompt.fill({ text, mode: 'replace', ...(slash ? {} : { cursor: 0 }) });
         if (box?.isFilled) typing.placed = box.text;
         if (box?.refusal === 'dialog') {
@@ -1607,7 +1608,8 @@ export class NativeBridge {
         } else if (this.typing !== typing || (box?.isFilled && drawn(box.text) === typing.drawn) ||
           !await this.untype(api, typing, true)) status = 'accepted';
       }
-    } catch { /* The timer takes back what may stand there. */ }
+    // The timer takes back what may stand there.
+    } catch { if (placing) status = 'uncertain'; }
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket, status === 'accepted' ? 'waiting' : undefined);
   }
@@ -1637,10 +1639,12 @@ export class NativeBridge {
     if (typeof e.command === 'string' ? !typing.slash : !drawn(e.text).includes(typing.drawn)) return null;
     this.forgetTyping(typing);
     typing.entered = typeof e.command === 'string' ? typing.drawn : drawn(e.text);
-    if (typeof e.command !== 'string') this.rows.give([typing], e.text, 'composer');
+    if (typeof e.command !== 'string') typing.given = this.rows.give([typing], e.text, 'composer');
     return typing;
   }
   async typedOver(api, typing, state) {
+    // Refused, or not known to be in: the same words typed again are no message of ours.
+    if (state !== 'read' && typing.given) this.rows.forget(typing.given);
     // Escape puts back the prompt it stopped: sent again, it is no draft.
     this.draft = typing.draft.text && drawn(typing.draft.text) !== typing.drawn ? { ...typing.draft, over: typing.entered ?? typing.drawn } : null;
     if (state) void this.delivered(api, [typing.id], state);

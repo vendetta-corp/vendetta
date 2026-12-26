@@ -1997,6 +1997,8 @@ test('generated titles are single bounded lines with a prompt fallback', () => {
 });
 
 const steered = text => `The user sent a new message while you were working:\n${text}`;
+// As the Mod gives one: its mark is the line end.
+const ours = text => `${steered(text)}\n`;
 test('a subagent run during the turn leaves its end to make the session idle', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
@@ -2033,7 +2035,7 @@ test('a prompt sent mid-turn joins the next root tool result as typed input does
     assert.deepEqual(harness.deliveries, []);
     const row = await append(harness, toolRow());
     assert.equal(row.message.content[0].type, 'tool_result');
-    assert.deepEqual(row.message.content[1], { type: 'text', text: steered('also check the logs') });
+    assert.deepEqual(row.message.content[1], { type: 'text', text: ours('also check the logs') });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(harness.deliveries, [{ v: 1, session_id: 'session', id: commandId, state: 'read' }]);
     assert.equal((await append(harness, toolRow())).message.content.length, 1);
@@ -2071,12 +2073,13 @@ test('the helper is told which row each message is: one, several given as one, o
     assert.equal(harness.rows.length, 1);
     // Behind a message that joined the same result before it.
     await harness.invoke('turn.start', { turnId: 'next', text: 'next' }, async () => ({ turnId: 'next' }));
-    harness.store.set('held', { value: [held(3, 'three')], version: 9 });
+    harness.store.set('held', { value: [held(3, '<three>'), held(4, 'four')], version: 9 });
     const result = toolRow({ uuid: 'result' });
-    result.message.content.push({ type: 'text', text: steered('typed there') });
+    // Tagged context, as another session's message is, counts for none.
+    for (const text of ['typed there', '<tag>']) result.message.content.push({ type: 'text', text: steered(text) });
     await append(harness, result);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(harness.rows.slice(1), [told('result', { id: three, part: 1 })]);
+    assert.deepEqual(harness.rows.slice(1), [told('result', { id: three, part: 1 }, { id: held(4).id, part: 2 })]);
     // The helper after a reload may hear them only now: ids alone are kept.
     assert.doesNotMatch(JSON.stringify(harness.store.get('rows')), /one|two|three/);
     const before = harness.rows.splice(0);
@@ -2744,7 +2747,7 @@ test('the owner withdraws a held prompt: it leaves the band, never joins or runs
   // The rest still goes, the withdrawn one never.
   const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } };
   const joined = await bridge.deliverHeld($, row, async e => e);
-  assert.deepEqual(joined.message.content.slice(1).map(({ text }) => text), [steered('keep this')]);
+  assert.deepEqual(joined.message.content.slice(1).map(({ text }) => text), [ours('keep this')]);
   bridge.turnEnded({ turnId: 'turn', reason: 'end_turn' });
   await bridge.flushHeld($);
   assert.deepEqual(submitted, []);
@@ -2870,6 +2873,14 @@ test('after Escape the owner\'s message stands in Claude\'s prompt until it is e
     // The stop is over: what comes next goes as ever.
     await idle(harness);
     assert.equal(await type(4, 'more'), 'rejected');
+    // One another hook drops is no row, though its words are typed again.
+    await escape();
+    assert.equal(await type(6, 'dropped once'), 'accepted');
+    box.text = '';
+    await harness.invoke('prompt.submit', { text: 'dropped once', origin: composer }, async () => ({ drop: 'blocked' }));
+    for (let i = 0; i < 5; i++) await settle();
+    await stores(harness, promptRow('later', 'dropped once', composer));
+    assert.equal(harness.rows.length, 1);
     // A command, and the prompt Escape put back, sent again: no draft of anyone's.
     await escape();
     box.text = '/compact';
@@ -2907,6 +2918,15 @@ test('a message Claude\'s prompt cannot take whole, or as a message, leaves the 
     prompt.read = async () => ({ text: box.text === 'cut' ? 'hello' : box.text, cursor: 0 });
   } }), 'stopped');
   assert.equal(await typed('hello', { change: ({ bridge }) => { bridge.state = 'running'; bridge.currentTurn = 'turn'; } }), 'rejected');
+  // Not read, nothing was put there; what a failed call put there is not known.
+  assert.equal(await typed('hello', { change: ({ prompt }) => { prompt.read = async () => { throw Error('lost'); }; } }), 'stopped');
+  const { bridge, $, calls } = fixture();
+  const { prompt } = composerBox('');
+  prompt.fill = async () => { throw Error('lost'); };
+  Object.assign($, { prompt, clock: { after: () => ({ cancel() {} }) } });
+  bridge.stopped = true;
+  await bridge.dispatch($, typing(1, 'hello'), bridge.socket);
+  assert.equal(calls.findLast(c => c.url.endsWith('/settle')).body.status, 'uncertain');
 });
 
 test('a message not entered is taken back out: by the worker, or by itself; one entered never is', async () => {

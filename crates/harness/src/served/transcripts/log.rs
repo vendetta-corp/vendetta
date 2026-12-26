@@ -183,11 +183,11 @@ fn said(
         .into_iter()
         .map(|text| LogSaid::Thinking { text })
         .collect();
-    let prompt = |text| LogSaid::Prompt {
+    let prompt = |(text, given)| LogSaid::Prompt {
         text,
         images: Vec::new(),
         command: false,
-        given: false,
+        given,
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
