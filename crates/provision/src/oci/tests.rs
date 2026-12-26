@@ -340,7 +340,7 @@ fn only_what_the_runtime_says_is_missing_reads_as_none() {
     for beside in [
         "",
         "time=\"x\" level=warning msg=\"no systemd user session\"\n",
-        "ControlSocket /run/user/1000/vendetta/ssh/5f2 already exists, disabling multiplexing\r\n",
+        "Control socket connect(/run/user/1000/vendetta/ssh/5f2): Connection refused\r\n",
         "bash: warning: setlocale: LC_ALL: cannot change locale (en_GB.UTF-8): No such file or directory\n",
         "Warning: Permanently added 'lab' (ED25519) to the list of known hosts.\r\n",
     ] {
