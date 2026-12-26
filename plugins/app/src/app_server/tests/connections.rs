@@ -85,6 +85,44 @@ fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
     released.store(true, Ordering::Release);
 }
 
+/// A resume in a sandbox that starts for it takes a minute: the history is listed meanwhile, and
+/// a second resume of the same entry waits for the first, which the worker then refuses.
+#[test]
+fn a_resume_holds_up_no_other_device_and_a_second_one_goes_where_the_first_did() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let released = Arc::new(AtomicBool::new(false));
+    let hung = released.clone();
+    let worker = Worker::serve(path.clone(), move |method, _| match method {
+        "list_history" => Reply::Ok(json!({"entries": [
+            {"id": "entry", "conversation_key": "talk", "process_key": "ended"}
+        ]})),
+        "resume_agent" => {
+            while !hung.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Reply::Ok(json!({}))
+        }
+        _ => Reply::Ok(json!({})),
+    });
+    let connections = Arc::new(Connections::new(path));
+    connections.list_history(json!({})).unwrap();
+    let resume = || {
+        let connections = connections.clone();
+        thread::spawn(move || connections.resume(json!({"id": "entry"})))
+    };
+    let first = resume();
+    wait_for("the resume runs", || {
+        (worker.called("resume_agent").len() == 1).then_some(())
+    });
+    connections.list_history(json!({})).unwrap();
+    let second = resume();
+    released.store(true, Ordering::Release);
+    first.join().unwrap().unwrap();
+    second.join().unwrap().unwrap();
+    assert_eq!(worker.called("hello").len(), 2, "both on the entry's own");
+}
+
 /// What a send asks of the worker is asked on its device's connection, whose
 /// other frames, and watch, wait for it.
 #[test]

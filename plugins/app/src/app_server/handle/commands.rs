@@ -480,12 +480,11 @@ pub(in super::super) fn spawn_call(
         request,
         action,
     } = call;
-    let timeout =
-        if method == "run_schedule" || (method == "create_agent" && arguments["manager"] == true) {
-            RUN_TIMEOUT
-        } else {
-            CALL_TIMEOUT
-        };
+    let timeout = if matches!(method, "run_schedule" | "create_agent") {
+        RUN_TIMEOUT
+    } else {
+        CALL_TIMEOUT
+    };
     spawn_request_as(
         shared,
         connection,
@@ -494,12 +493,11 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
-            let connection = match method {
-                "list_history" | "resume_agent" => worker.connections.history()?,
-                _ => client(worker)?,
+            let mut value = match method {
+                "list_history" => worker.connections.list_history(arguments)?,
+                "resume_agent" => worker.connections.resume(arguments)?,
+                _ => client(worker)?.call_timeout(method, arguments, timeout)?,
             };
-            let mut value = connection.call_timeout(method, arguments, timeout)?;
-            drop(connection);
             if method == "schedule_history" {
                 name_missing_runs(&mut value)?;
                 link_chats(
