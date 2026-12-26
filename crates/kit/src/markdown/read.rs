@@ -1,10 +1,12 @@
 //! The parser's events as the blocks clients draw.
 use super::half_typed::{self, GUARD};
 use super::inline::{self, TextRun};
+use super::lines::{Definition, folded};
 use super::{Block, BlockItem, Callout};
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
 };
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -21,11 +23,40 @@ fn options() -> Options {
 
 /// The blocks of a text that `lines.rs` made ready, added to `out`.
 pub(super) fn blocks(text: &str, out: &mut Vec<Block>) {
+    out.append(&mut read(text).finish());
+}
+
+fn read(text: &str) -> Reader<'_> {
     let mut reader = Reader::new(text);
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         reader.event(event, range);
     }
-    out.append(&mut reader.finish());
+    reader
+}
+
+/// [`blocks`] of a text with definitions in it: one that no link used is text like any other.
+pub(super) fn defined(text: String, definitions: &[Definition], out: &mut Vec<Block>) {
+    let reader = read(&text);
+    let unused: Vec<usize> = definitions
+        .iter()
+        .filter(|definition| !reader.used.contains(&definition.label))
+        .map(|definition| definition.at)
+        .collect();
+    if unused.is_empty() {
+        out.append(&mut reader.finish());
+        return;
+    }
+    drop(reader);
+    let mut marked = String::with_capacity(text.len() + unused.len() * GUARD.len_utf8());
+    let mut last = 0;
+    for at in unused {
+        marked.push_str(&text[last..at]);
+        marked.push(GUARD);
+        last = at;
+    }
+    marked.push_str(&text[last..]);
+
+    blocks(&marked, out);
 }
 
 /// One line that is inline Markdown whatever it starts with.
@@ -92,6 +123,8 @@ struct Reader<'a> {
     budget: usize,
     /// The text up to here is a bare address already taken.
     taken: usize,
+    /// Labels of the definitions links led by.
+    used: HashSet<String>,
     code: Option<(Option<String>, String)>,
     /// A table being read, and where its open cell ends.
     table: Option<Vec<Vec<Vec<TextRun>>>>,
@@ -111,6 +144,7 @@ impl<'a> Reader<'a> {
             open: Vec::new(),
             budget: 4 * text.len() + 100_000,
             taken: 0,
+            used: HashSet::new(),
             code: None,
             table: None,
             cell: None,
@@ -291,8 +325,10 @@ impl<'a> Reader<'a> {
             Tag::Link {
                 link_type,
                 dest_url,
+                id,
                 ..
             } => {
+                self.uses(link_type, &id);
                 let bare = link_type == LinkType::Autolink;
                 let refused = bare && inline::link_target(&dest_url).is_none();
                 if refused {
@@ -306,7 +342,15 @@ impl<'a> Reader<'a> {
                     open.raw = Some(1);
                 }
             }
-            Tag::Image { dest_url, .. } => self.link(&dest_url, range, true),
+            Tag::Image {
+                link_type,
+                dest_url,
+                id,
+                ..
+            } => {
+                self.uses(link_type, &id);
+                self.link(&dest_url, range, true);
+            }
             _ => {}
         }
     }
@@ -403,6 +447,15 @@ impl<'a> Reader<'a> {
             set(&mut open.style);
         }
         self.open.push(open);
+    }
+
+    fn uses(&mut self, link: LinkType, label: &str) {
+        if matches!(
+            link,
+            LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
+        ) {
+            self.used.insert(folded(label));
+        }
     }
 
     fn link(&mut self, target: &str, range: Range<usize>, image: bool) {

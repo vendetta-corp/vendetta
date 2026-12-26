@@ -5,8 +5,69 @@ use super::{Block, tool};
 use crate::text::trim_spaces;
 
 pub(super) enum Piece {
-    Text(String),
+    /// Text, and the link definitions kept in it for a link to use.
+    Text(String, Vec<Definition>),
     Tool(Block),
+}
+
+/// `[label]: https://a.io` on a line of its own, which the parser takes out of the text.
+pub(super) struct Definition {
+    pub at: usize,
+    pub label: String,
+}
+
+/// How labels are compared.
+pub(super) fn folded(label: &str) -> String {
+    label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// What a line that starts with `[` may be to the parser.
+enum Bracket<'a> {
+    /// Text, a link, a checkbox or a callout's name.
+    Inline,
+    /// A definition a link could use, by its label.
+    Definition(&'a str),
+    /// The like of one, that no link could: only text.
+    Text,
+}
+
+impl<'a> Bracket<'a> {
+    fn of(line: &'a str) -> Self {
+        let mut escaped = false;
+        let end = line[1..].find(|c| {
+            let ends = c == ']' && !escaped;
+            escaped = c == '\\' && !escaped;
+            ends
+        });
+        // A label may go on on the next line.
+        let Some(end) = end else {
+            return Self::Text;
+        };
+        let Some(rest) = line[end + 2..].strip_prefix(':') else {
+            return Self::Inline;
+        };
+        let rest = rest.trim();
+        let (target, title) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
+        let title = title.trim();
+        let titled = title.is_empty()
+            || title.len() > 1
+                && [('"', '"'), ('\'', '\''), ('(', ')')]
+                    .iter()
+                    .any(|(a, b)| title.starts_with(*a) && title.find(*b) == Some(title.len() - 1));
+        let target = target
+            .strip_prefix('<')
+            .and_then(|target| target.strip_suffix('>'))
+            .unwrap_or(target);
+        if titled && super::link_target(target).is_some() {
+            Self::Definition(&line[1..end + 1])
+        } else {
+            Self::Text
+        }
+    }
 }
 
 /// Columns a line's content may be moved to: nobody writes past it, and a hostile text must not
@@ -165,6 +226,9 @@ struct Lines {
     outdent: usize,
     /// In a table: whether its rows start with a pipe, and its columns.
     table: Option<(bool, usize)>,
+    /// Link definitions kept in the text; the line before is one.
+    defined: Vec<Definition>,
+    after_defined: bool,
     /// Underscores in the paragraph so far.
     underscores: usize,
     /// The line before has text; it is a quote's.
@@ -192,8 +256,9 @@ impl Lines {
 
     fn flush(&mut self) {
         let text = std::mem::take(&mut self.text);
+        let defined = std::mem::take(&mut self.defined);
         if !text.trim().is_empty() {
-            self.out.push(Piece::Text(text));
+            self.out.push(Piece::Text(text, defined));
         }
     }
 
@@ -311,16 +376,41 @@ impl Lines {
             rest.starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c))
         });
         let typing = next.is_none() && self.after_text && !next_item && half_typed::underline(rest);
+        let bracket = if fence.is_none() && line[at..].starts_with('[') {
+            Bracket::of(&line[at..])
+        } else {
+            Bracket::Inline
+        };
+        let mut plain = html;
+        let defines = match bracket {
+            Bracket::Inline => false,
+            Bracket::Text => {
+                plain = true;
+                false
+            }
+            Bracket::Definition(label) => {
+                let label = folded(label);
+                plain = self.defined.iter().any(|known| known.label == label);
+                if !plain {
+                    let at = self.text.len() + at;
+                    self.defined.push(Definition { at, label });
+                }
+                !plain
+            }
+        };
+        // It is no title for the definition before it.
+        plain |= self.after_defined && line[at..].starts_with(['"', '\'', '(']);
+        self.after_defined = defines;
         let guarded = if typing {
             line.len() - rest.len()
-        } else if html || deeper(&line[at..]) {
+        } else if plain || deeper(&line[at..]) {
             at
         } else {
             0
         };
         let row = self.table.map(|(_, columns)| fitted(&line, columns));
         let line = row.as_deref().unwrap_or(&line);
-        if guarded > 0 || html || typing {
+        if guarded > 0 || plain || typing {
             self.text.push_str(&line[..guarded]);
             self.text.push(GUARD);
         }

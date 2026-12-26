@@ -341,6 +341,43 @@ fn a_reply_being_typed_shows_nothing_it_takes_back() {
     }
 }
 
+/// A label's definition is markup only where a link uses it; any other line like one is text.
+#[test]
+fn a_line_that_defines_no_link_is_text() {
+    for text in [
+        "[INFO]: started",
+        "[deploy]: done",
+        "[^a]: x",
+        "[api]: green\n[web]: red",
+        "[a]:\ngreen",
+        "[a\nb]: green",
+        "[a]: https://a.io",
+        "[a]: https://a.io\n\"b\"",
+        "[a]: green\n\nthe [a] is",
+        "[a]: /b\n\nthe [a] is",
+        "[a]: https://a.io\n\n`[a]`",
+    ] {
+        let letters = |text: &str| text.replace(['\n', '`'], "");
+        assert_eq!(letters(&said(text)), letters(text), "{:?}", blocks(text));
+    }
+    assert_eq!(said("- [link]: x\n> [b]: y"), "[link]: x[b]: y");
+    for text in [
+        "[a][r] b\n\n[r]: https://a.io",
+        "[r]: https://a.io\n\n[a][R] b",
+    ] {
+        assert_eq!(
+            (said(text).as_str(), links(text)),
+            ("a b", vec!["https://a.io".to_owned()])
+        );
+    }
+    // The first of two is the one used, by the other too; what follows is no title of it.
+    let twice = "[r]\n\n[r]: https://a.io\n[r]: https://b.io\n'c'";
+    assert_eq!(said(twice), "rr: https://b.io\n'c'");
+    // Tool calls end the text a definition holds for.
+    let apart = "[r]: https://a.io\n⏺ Bash(ls)\n[r]";
+    assert_eq!(said(apart), "[r]: https://a.ioBash[r]");
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {

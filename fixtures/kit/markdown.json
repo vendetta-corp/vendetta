@@ -178,5 +178,11 @@
   {"text": "1. One\n\n   ```sh\n   ls\n   ```\n\n   > quoted\n\n   | a |\n   |---|\n   | 1 |",
    "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "One"}]}, {"type": "code", "language": "sh", "text": "ls"}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "quoted"}]}]}, {"type": "table", "header": [[{"text": "a"}]], "rows": [[[{"text": "1"}]]]}]}]}]},
   {"text": "See [the *docs* `x`](vendetta://photo/1) @Photo",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the ", "link": "vendetta://photo/1"}, {"text": "docs", "italic": true, "link": "vendetta://photo/1"}, {"text": " ", "link": "vendetta://photo/1"}, {"text": "x", "code": true, "link": "vendetta://photo/1"}, {"text": " @Photo"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the ", "link": "vendetta://photo/1"}, {"text": "docs", "italic": true, "link": "vendetta://photo/1"}, {"text": " ", "link": "vendetta://photo/1"}, {"text": "x", "code": true, "link": "vendetta://photo/1"}, {"text": " @Photo"}]}]},
+  {"text": "Status today:\n\n[api]: green\n[web]: red",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Status today:"}]}, {"type": "paragraph", "runs": [{"text": "[api]: green\n[web]: red"}]}]},
+  {"text": "- [link]: x\n\n> [^a]: x",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "[link]: x"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "[^a]: x"}]}]}]},
+  {"text": "See [the log][1].\n\n[1]: https://a.io/log\n[2]: https://a.io/b",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the log", "link": "https://a.io/log"}, {"text": "."}]}, {"type": "paragraph", "runs": [{"text": "[2]: "}, {"text": "https://a.io/b", "link": "https://a.io/b"}]}]}
 ]
