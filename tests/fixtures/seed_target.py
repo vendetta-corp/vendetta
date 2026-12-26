@@ -6,17 +6,19 @@ The seed is the warm checkout of this repository whose crates compiled at the fi
 (tests/fixtures/rustc-wrapper, under tests/slot, leaves target/debug/.fixed-root) and whose files
 differ least from CHECKOUT's, then the one that built the most. Files equal in both take the seed's
 modification times, so cargo finds the units built from them fresh, as in the seed; every other
-file keeps its newer time and rebuilds, as does a unit that built in a path of the seed's checkout
-(CARGO_MANIFEST_DIR), its incremental cache still valid at the fixed path.
+file is as if saved now and rebuilds, as does a unit that built in, or a build script that printed,
+a path of the seed's checkout.
 The copy holds the seed's cargo build lock, so it never catches a build half done; a seed a build
 holds is passed over for the next. Prints what it did; exits 0 when there is nothing to seed from.
 
-Only where our crates compile at the fixed path (bwrap on PATH, VENDETTA_FIXED_ROOT not 0): elsewhere
-(macOS) a copy's incremental caches would not carry over, and the first build starts cold. The copy
+Where our crates compile at the fixed path (bwrap on PATH, VENDETTA_FIXED_ROOT not 0) their
+incremental caches come along, and a changed crate rebuilds quickly. Elsewhere (macOS) rustc refuses
+caches made in another folder, so they stay behind and a changed crate compiles whole once. The copy
 is a clone (`cp --reflink=always`; macOS `cp -c`): on a filesystem without (ext4), the first build
 starts cold, unless VENDETTA_SEED_COPY=1 asks for a plain copy, the target's whole size written."""
 import fcntl
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +99,18 @@ def pathed(target, *roots):
             continue
         if any(value == root or f'{root}/' in value for value in values for root in roots):
             yield depinfo.parent.parent
+    # What a build script printed (rerun-if-changed, rustc-env, link-search) stays as it was; cargo
+    # moves only the script's own output folder in it.
+    for printed in target.glob('build/*/*/run/stdout'):
+        try:
+            own = printed.with_name('root-output').read_text(errors='surrogateescape').strip()
+            text = printed.read_text(errors='surrogateescape')
+        except OSError:
+            continue
+        if own:
+            text = text.replace(own, '')
+        if any(re.search(re.escape(root) + r'(?![\w.-])', text) for root in roots):
+            yield printed.parent.parent
 
 
 def candidates(checkout):
@@ -166,10 +180,6 @@ def main():
     if target.exists():
         print(f'{target} exists: not seeding')
         return 0
-    if not fixed_here():
-        print('no bwrap (or VENDETTA_FIXED_ROOT=0): our crates compile in place, so a copy would not carry '
-              'over; the first build starts cold')
-        return 0
     if seed:
         if not (seed / 'target/debug/build').is_dir():
             sys.exit(f'{seed}: no warm target/debug')
@@ -192,12 +202,13 @@ def main():
         partial = target.with_name('debug.seeding')
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir()
-        entries = [str(entry) for entry in (seed / 'target/debug').iterdir() if entry.name not in STALE]
+        left = STALE if fixed_here() else STALE | {'incremental'}
+        entries = [str(entry) for entry in (seed / 'target/debug').iterdir() if entry.name not in left]
         if not copy(entries, partial):
             shutil.rmtree(partial, ignore_errors=True)
             print(f'{seed}: no clone of its target here (VENDETTA_SEED_COPY=1 copies it); the first build starts cold')
             return 0
-    # They rebuild; rustc's incremental cache, valid at the fixed path, keeps that quick.
+    # They rebuild; at the fixed path rustc's incremental cache keeps that quick.
     dropped = set(pathed(partial, str(seed), FIXED))
     for unit in dropped:
         shutil.rmtree(unit)
@@ -212,6 +223,13 @@ def main():
             stat = os.stat(seed / name, follow_symlinks=False)
             os.utime(checkout / name, ns=(stat.st_atime_ns, stat.st_mtime_ns), follow_symlinks=False)
             same += 1
+        except OSError:
+            pass
+    # A checkout older than the seed's build has older files, which cargo would take for the seed's.
+    # Their folders too: a build script may watch one for a file that is gone here.
+    for path in {at for name in names for at in (checkout / name, (checkout / name).parent)}:
+        try:
+            os.utime(path, follow_symlinks=False)
         except OSError:
             pass
     # git's index noted the old times: refresh it so `git status` stays quick.
