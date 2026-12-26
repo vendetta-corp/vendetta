@@ -10,13 +10,13 @@ pushes they share with workers, and the apps' fallback when the coordinator is d
 These rules are the owner's: change them only when asked.
 
 - When the coordinator is down, apps reach the workers directly with the same token (the
-  `workers` list). An empty `workers` never clears the list an app knows: a just-restarted
-  coordinator may name none.
+  `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.
 - The coordinator's app, ntfy, and webhooks are the shipped plugins, relayed, never
   reimplemented. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
   does; a hook's secret is `env` or `command`, since `secret_config` reads the relay worker's config.
 - One push per alert: while a worker is linked, the coordinator's plugins push for the whole
   fleet and the worker's own app and ntfy push nothing (no Live Activity either).
+- Apps get no address where nothing serves (`client::app_answers`); one it can't judge stays.
 - The coordinator runs no tailscale plugin; the worker on the same host serves its ports while
   `[plugins.tailscale] coordinator` is set.
 - A chat names a worker only by the name `list_workers` gave, never its id.

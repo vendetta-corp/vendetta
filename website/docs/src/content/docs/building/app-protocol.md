@@ -594,8 +594,8 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
 `apple` for `macos` and `linux` for any other. `run`, on a run's worker, is its kind as
 `projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
-on the coordinator's app, absent for a worker with no app endpoint and for a
-[host](/running/hosts/) a worker made; `state` is `linked` or
+on the coordinator's app, absent for a worker with no app endpoint, or an address where the
+coordinator finds nothing serving, and for a [host](/running/hosts/) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or

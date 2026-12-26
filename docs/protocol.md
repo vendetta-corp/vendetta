@@ -2492,7 +2492,13 @@ coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
 `hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made.
+fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
+a minute it opens the WebSocket there of each linked worker, sending nothing. `list_workers`
+leaves out an address where nothing serves (it refuses the connection, or answers HTTP with
+no WebSocket) until one opens; an address that has opened stays through two such misses,
+counted at most once a minute. One the coordinator can't judge stays listed, since devices may
+reach what it can't: a name that does not resolve there, no answer in time, no route, a
+certificate it does not trust, or a path other than `/v1`.
 
 ### Routing
 
