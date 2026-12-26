@@ -12,6 +12,7 @@ mod copier;
 mod part;
 #[cfg(test)]
 mod tests;
+mod used;
 
 use crate::agents::{harness_link, history, history::Recorded as _};
 use anyhow::Result;
@@ -53,6 +54,7 @@ const HISTORY_GONE: &str = "history_gone";
 type Key = (String, String);
 
 pub use copier::{changed, linked};
+pub use used::told_since;
 
 pub(crate) fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("log")
@@ -87,19 +89,6 @@ pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
     *NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
     NOTED.1.notify_all();
     done
-}
-
-/// Whether the log has a message to `conversation` from after `at_ms`; not when it is not open.
-pub fn messaged_since(conversation: &str, at_ms: i64) -> bool {
-    let Some((harness, session)) = conversation_identity(conversation) else {
-        return false;
-    };
-    let Some(log) = copier::opened_log() else {
-        return false;
-    };
-    let messages = copier::lock(&log).messages_after(harness, session, at_ms);
-    // A command, such as `/model`, is none.
-    messages.is_ok_and(|messages| messages.iter().any(|row| !check::is_command(row)))
 }
 
 /// Rests, or until a deletion is noted.

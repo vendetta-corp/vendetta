@@ -62,19 +62,34 @@ impl Log {
         })
     }
 
-    /// The messages to a conversation of `harness` from after `at_ms`.
-    pub fn messages_after(
+    /// The rows of a conversation of `harness` from after `at_ms`.
+    pub fn rows_after(&self, harness: &str, conversation: &str, at_ms: i64) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.at_ms > ?3
+                 ORDER BY row.key",
+            (harness, conversation, at_ms),
+        )
+    }
+
+    /// The session files read into the chats of a conversation of `harness`, and how far.
+    pub fn session_files(
         &self,
         harness: &str,
         conversation: &str,
-        at_ms: i64,
-    ) -> Result<Vec<Row>> {
-        rows(
-            &self.db,
-            "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.kind = ?3
-                 AND row.at_ms > ?4 ORDER BY row.key",
-            (harness, conversation, Kind::Message.as_str(), at_ms),
-        )
+    ) -> Result<Vec<(String, ReadTo)>> {
+        let mut files = self.db.prepare_cached(
+            "SELECT path, read_to, mark FROM session_file JOIN chat ON chat.no = chat
+             WHERE harness = ?1 AND conversation = ?2",
+        )?;
+        let files = files.query_map([harness, conversation], |row| {
+            let to = ReadTo {
+                offset: row.get(1)?,
+                mark: row.get(2)?,
+            };
+            Ok((row.get(0)?, to))
+        })?;
+        Ok(files.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The row the harness knows as `source`.

@@ -541,3 +541,188 @@ fn a_chat_that_cannot_be_read_is_not_said_to_be_gone() {
     let log = Log::open(folder.path(), room).unwrap();
     assert!(copier::known(&log, &asked).is_err());
 }
+
+/// Whether a chat deleted while its computer was off was used since: anything said to it counts,
+/// whoever said it, and nothing that comes by itself. The same of what the log has read, and of
+/// what it has yet to.
+#[test]
+fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
+    const DELETED: &str = "2026-10-13T18:00:00.000Z";
+    const LATER: &str = "2026-10-13T18:00:01.000Z";
+    let asked_ms = chrono::DateTime::parse_from_rfc3339(DELETED).unwrap();
+    let asked_ms = asked_ms.timestamp_millis();
+    let shape = Desk::new("log-used-shapes");
+    let user = |text: &str| shape.record("later", "user", "", json!(text));
+    let with = |mut record: Value, more: Value| {
+        let more = more.as_object().unwrap().clone();
+        record.as_object_mut().unwrap().extend(more);
+        record
+    };
+    let by_vendetta = json!({"origin": {"kind": "plugin", "name": "vendetta", "asUser": true}});
+    let model = "<command-name>/model</command-name>\n<command-args>opus</command-args>";
+    let result = |more: Value| {
+        let content = json!([{"type": "tool_result", "tool_use_id": "asked", "content": "Blue"}]);
+        with(shape.record("later", "user", "", content), more)
+    };
+    let steered = "The user sent a new message while you were working:\nAnd the tests";
+    let queued = |mode: &str| {
+        let queued = json!({"type": "queued_command", "prompt": "And that", "commandMode": mode});
+        json!({"type": "attachment", "attachment": queued})
+    };
+    let system = |subtype: &str, content: &str| json!({"type": "system", "subtype": subtype, "content": content, "message": null});
+    let peer = |handback: bool| {
+        let origin = json!({"kind": "peer", "from": "a1", "handback": handback});
+        with(
+            user("From another session"),
+            json!({"isMeta": true, "origin": origin}),
+        )
+    };
+    let line = |line: &str| user(&format!("{line}\nGo on"));
+    let cases = [
+        ("the owner's prompt", true, user("Go on")),
+        (
+            "a schedule's",
+            true,
+            line("Vendetta: from the schedule \"Nightly\"."),
+        ),
+        (
+            "a teammate's",
+            true,
+            line("Vendetta: from the agent \"Lead\"."),
+        ),
+        (
+            "a prompt by Vendetta's app",
+            true,
+            with(user("Go on"), by_vendetta.clone()),
+        ),
+        (
+            "one sent into a turn",
+            true,
+            shape.record(
+                "later",
+                "user",
+                "",
+                json!([{"type": "tool_result", "tool_use_id": "asked", "content": "Blue"},
+                    {"type": "text", "text": steered}]),
+            ),
+        ),
+        (
+            "one typed into a turn",
+            true,
+            with(user(""), queued("prompt")),
+        ),
+        (
+            "a skill",
+            true,
+            user(
+                "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the diff</command-args>",
+            ),
+        ),
+        ("a command", true, user(model)),
+        (
+            "a command by Vendetta's app",
+            true,
+            with(user(model), by_vendetta.clone()),
+        ),
+        (
+            "a command kept as a system line",
+            true,
+            with(
+                user(""),
+                system("local_command", "<command-name>/rename</command-name>"),
+            ),
+        ),
+        ("a shell line", true, user("<bash-input>ls</bash-input>")),
+        (
+            "an answer to a question",
+            true,
+            result(json!({"toolUseResult": {"answers": {"Which?": "Blue"}}})),
+        ),
+        ("another session's message", true, peer(false)),
+        (
+            "Vendetta's own command",
+            false,
+            with(
+                user(
+                    "<command-name>/reload-plugins</command-name>\n<command-args>--force</command-args>",
+                ),
+                by_vendetta,
+            ),
+        ),
+        (
+            "a shell line's output",
+            false,
+            user("<bash-stdout>a.txt</bash-stdout>"),
+        ),
+        (
+            "a command's output",
+            false,
+            with(
+                user(""),
+                system(
+                    "local_command",
+                    "<local-command-stdout>Done</local-command-stdout>",
+                ),
+            ),
+        ),
+        (
+            "a finished task's notice",
+            false,
+            user("<task-notification><tool-use-id>asked</tool-use-id></task-notification>"),
+        ),
+        (
+            "one that came in a turn",
+            false,
+            with(user(""), queued("task-notification")),
+        ),
+        ("a subagent's report", false, peer(true)),
+        (
+            "a compaction's summary",
+            false,
+            with(user("So far"), json!({"isCompactSummary": true})),
+        ),
+        ("a tool's result", false, result(json!({}))),
+        (
+            "a stopped turn",
+            false,
+            shape.record(
+                "later",
+                "user",
+                "",
+                json!([{"type": "text", "text": "[Request interrupted by user]"}]),
+            ),
+        ),
+        (
+            "the end of a turn",
+            false,
+            shape.record(
+                "later",
+                "assistant",
+                "end_turn",
+                json!([{"type": "text", "text": "Done"}]),
+            ),
+        ),
+        (
+            "how long it took",
+            false,
+            with(user(""), system("turn_duration", "")),
+        ),
+    ];
+    for (no, (what, counts, mut record)) in cases.into_iter().enumerate() {
+        let desk = Desk::new(&format!("log-used-{no}"));
+        let _entered = desk.instance.enter();
+        desk.write(&desk.turn("before"));
+        let ask =
+            json!([{"type": "tool_use", "id": "asked", "name": "AskUserQuestion", "input": {}}]);
+        desk.write(&[desk.record("ask", "assistant", "tool_use", ask)]);
+        let mut keeper = desk.keeper();
+        desk.read(&mut keeper);
+        let told = || used::told(&desk.claude, &key(), asked_ms).unwrap();
+        assert_eq!(told(), Some(false), "before {what}");
+        record["timestamp"] = json!(LATER);
+        desk.write(&[record]);
+        assert_eq!(told(), Some(counts), "{what}, in the transcript");
+        desk.read(&mut keeper);
+        assert_eq!(told(), Some(counts), "{what}, in the log");
+    }
+}

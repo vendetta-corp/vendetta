@@ -14,7 +14,7 @@ use super::history::{history_prompt, history_response, history_thinking};
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
 use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted};
-use crate::{HiddenInput, NotYet, ParseContext, hash_bytes};
+use crate::{HiddenInput, LogOnly, NotYet, ParseContext, hash_bytes};
 
 /// How much of a transcript one call reads, past which it ends with the line it is in.
 const PART_BYTES: u64 = 1024 * 1024;
@@ -190,7 +190,19 @@ fn said(
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
-    if provider.is_links_continuation(value) {
+    if let Some(only) = provider.log_only(value) {
+        said.push(match only {
+            LogOnly::Command(text) => LogSaid::Prompt {
+                text,
+                images: Vec::new(),
+                command: true,
+            },
+            LogOnly::Told => LogSaid::Notice { what: Noted::Told },
+            LogOnly::Reload => LogSaid::Notice {
+                what: Noted::Reloaded,
+            },
+        });
+    } else if provider.is_links_continuation(value) {
         said.push(LogSaid::Notice {
             what: Noted::SentBack,
         });

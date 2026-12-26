@@ -155,6 +155,17 @@ pub enum HiddenInput {
     StepStop,
 }
 
+/// What the log takes from a record that history passes over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogOnly {
+    /// What the owner typed that the harness carried out itself, such as a shell line.
+    Command(String),
+    /// Something said to the agent, such as another session's message.
+    Told,
+    /// A command nobody gave: Vendetta's own.
+    Reload,
+}
+
 impl HiddenInput {
     /// Whether it may have stopped the turn.
     pub fn stops(&self) -> bool {
@@ -824,6 +835,11 @@ pub trait Plugin: Send + Sync {
     /// Tool calls of a record as `(id, input)`.
     fn call_inputs<'v>(&self, _value: &'v Value) -> Vec<(&'v str, &'v Value)> {
         Vec::new()
+    }
+
+    /// What only the log reads of a record.
+    fn log_only(&self, _value: &Value) -> Option<LogOnly> {
+        None
     }
 
     /// Prompts a record's tool result carries, delivered mid-turn.

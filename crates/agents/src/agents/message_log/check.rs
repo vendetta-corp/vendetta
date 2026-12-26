@@ -137,7 +137,7 @@ fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
     Ok(found)
 }
 
-pub(super) fn is_command(row: &Row) -> bool {
+fn is_command(row: &Row) -> bool {
     is(row, |data| data["command"] == true)
 }
 

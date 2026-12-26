@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -689,7 +689,8 @@ coordinator's `local://`.
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
 delete the chat, also when its computer is off: the computer deletes its own once it is back, and an
-alert tells you if it kept the agent, as when you used it there since. Claude's own files are never touched. You are alerted once when a
+alert tells you if it kept the agent, as when anything was said to it since, by you, a schedule or
+another agent: delete it again to remove it. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
 Other people's chats and those of hosts your workers made are not copied.

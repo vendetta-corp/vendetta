@@ -78,7 +78,7 @@ impl Control {
     /// whose team still has members, and, for a manager, any other agent.
     /// `exited` is the owner's `delete_history` by key, for one whose worker
     /// may be another: it refuses only one a process runs. With `asked_ms_ago`
-    /// one that got a message since the owner asked is refused too.
+    /// one to which anything was said since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
         key: &str,
@@ -256,8 +256,8 @@ impl Control {
                 .flatten()
                 .filter(|entry| entry["conversation_key"] == conversation.as_str());
             let id = entries.find_map(|entry| entry["id"].as_str());
-            if self.messaged_since(&conversation, id, asked_ms) {
-                return Ok(rejected("It was used again after that"));
+            if self.told_since(&conversation, id, asked_ms)? {
+                return Ok(rejected("It was used after that"));
             }
         }
         if exited && !running.is_empty() {
@@ -276,24 +276,30 @@ impl Control {
         })
     }
 
-    /// Whether a message was sent to `conversation`, listed as `id`, after `asked_ms`. Its
-    /// listed time says nothing: Vendetta sets that too, as it stops or restarts an agent, and
-    /// so does a turn that ends. Where nothing can tell, none was.
-    fn messaged_since(&mut self, conversation: &str, id: Option<&str>, asked_ms: i64) -> bool {
-        let waits = (vendetta_agents::agents::prompts::activity().get(conversation))
-            .is_some_and(|(sent_ms, waiting)| *waiting && *sent_ms > asked_ms);
-        if waits || vendetta_agents::agents::message_log::messaged_since(conversation, asked_ms) {
-            return true;
+    /// Whether anything was said to `conversation`, listed as `id`, after `asked_ms`, whoever
+    /// said it. Its listed time says nothing: Vendetta sets that too, as it stops or restarts
+    /// an agent, and so does a turn that ends. An error is that it can't be told now.
+    fn told_since(&mut self, conversation: &str, id: Option<&str>, asked_ms: i64) -> Result<bool> {
+        use vendetta_agents::agents::{message_log, prompts};
+        if prompts::waits_since(conversation, asked_ms) {
+            return Ok(true);
         }
-        // The log may be some seconds behind the transcript.
-        let read = id.map(|id| self.call("read_agent_history", json!({ "id": id })));
-        let Some(Ok(read)) = read else {
-            return false;
+        let told = message_log::told_since(conversation, asked_ms)
+            .context("Whether it was used since can't be told now")?;
+        if let Some(told) = told {
+            return Ok(told);
+        }
+        // Its harness keeps no log yet: by the prompts its history shows.
+        let Some(id) = id else {
+            return Ok(false);
+        };
+        let Ok(read) = self.call("read_agent_history", json!({ "id": id })) else {
+            return Ok(false);
         };
         let mut messages = read["messages"].as_array().into_iter().flatten();
-        messages.any(|message| {
+        Ok(messages.any(|message| {
             message["owner"] == true && message["ts_ms"].as_i64().is_some_and(|at| at > asked_ms)
-        })
+        }))
     }
 
     /// Stops a conversation's `running` agents, each with one SIGTERM once

@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    Command, HiddenInput, LogOnly, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
     ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
     Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
@@ -593,6 +593,10 @@ impl Plugin for Claude {
         call_inputs(value)
     }
 
+    fn log_only(&self, value: &Value) -> Option<LogOnly> {
+        log_only(value)
+    }
+
     fn steered_prompts(&self, value: &Value) -> Vec<String> {
         steered(value)
     }
@@ -1037,6 +1041,40 @@ fn own_command(value: &Value) -> bool {
     reminder_content(value)
         .and_then(Value::as_str)
         .is_some_and(|text| text.trim_start().starts_with("<command-name>"))
+}
+
+/// What Claude keeps of a shell line (`!ls`), of a command that needs no agent, and of messages
+/// that came while it worked; and the command Vendetta has it load its mod with.
+fn log_only(value: &Value) -> Option<LogOnly> {
+    if !root(value) {
+        return None;
+    }
+    // A subagent hands its report back as a message: a finished task's notice.
+    let said = |origin: &Value| origin["handback"] != true;
+    if value["type"] == "attachment" {
+        let queued = &value["attachment"];
+        let told = queued["type"] == "queued_command"
+            && queued["commandMode"] == "prompt"
+            && said(&queued["origin"]);
+        return told.then_some(LogOnly::Told);
+    }
+    if value["type"] == "system" {
+        let text = value["content"].as_str()?;
+        let command = value["subtype"] == "local_command" && text.starts_with("<command-name>");
+        return command.then(|| LogOnly::Command(text.to_owned()));
+    }
+    let origin = &value["origin"];
+    if value["type"] == "user" && origin["kind"] == "peer" {
+        return said(origin).then_some(LogOnly::Told);
+    }
+    let text = reminder_content(value)?.as_str()?.trim_start();
+    if text.starts_with("<bash-input>") {
+        return Some(LogOnly::Command(text.to_owned()));
+    }
+    let reload = origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && text.starts_with("<command-name>/reload-plugins</command-name>");
+    reload.then_some(LogOnly::Reload)
 }
 
 /// The line Claude writes where its turn was interrupted: a block, as typed text is not.
