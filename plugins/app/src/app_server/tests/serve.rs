@@ -64,6 +64,25 @@ fn upgrade(fixture: &Fixture, headers: &str) -> (TcpStream, String) {
     (stream, String::from_utf8(head).unwrap())
 }
 
+/// One website that keeps trying takes one line a minute and hides no other
+/// address, and many of them fill neither the log nor the memory.
+#[test]
+fn each_refused_address_is_said_once_a_minute() {
+    use super::super::serve::{REFUSED_SAID, first_said};
+    let mut said = std::collections::HashMap::new();
+    let now = Instant::now();
+    assert!(first_said(&mut said, "https://noisy.example", now));
+    assert!(!first_said(&mut said, "https://noisy.example", now));
+    assert!(first_said(&mut said, "https://web.example", now));
+    for other in 0..100 {
+        first_said(&mut said, &format!("https://{other}.example"), now);
+    }
+    assert_eq!(said.len(), REFUSED_SAID);
+    let later = now + FAILURE_WINDOW + Duration::from_secs(1);
+    assert!(first_said(&mut said, "https://noisy.example", later));
+    assert_eq!(said.len(), 1);
+}
+
 #[test]
 fn a_page_of_another_address_is_refused_before_anything_is_answered() {
     use std::io::Read;

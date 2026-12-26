@@ -86,7 +86,7 @@ fn answered_app(directory: &Path, answer: Result<serde_json::Value>) -> Result<b
 }
 
 /// Asks the coordinator for its own app's address, on a thread and channel
-/// of its own, once per link.
+/// of its own: once per link, and again in a while when that fails.
 fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
     let (link, hooks) = (link.clone(), hooks.clone());
     let _ = vendetta_instance::Builder::new()
@@ -102,7 +102,10 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
             match answered_app(&directory(), told) {
                 Ok(true) => (hooks.deliver)(&Event::Coordinator),
                 Ok(false) => {}
-                Err(error) => eprintln!("Coordinator link: its app's address: {error:#}"),
+                Err(error) => {
+                    eprintln!("Coordinator link: its app's address: {error:#}");
+                    ask_again(&WANT_APP);
+                }
             }
         });
 }
@@ -113,6 +116,11 @@ vendetta_instance::instance_local! {
     /// When the coordinator's workers are asked again: at once as it says they
     /// changed, or a while after it did not answer.
     static WANT_WORKERS: std::sync::Mutex<Option<Instant>> = const { std::sync::Mutex::new(None) };
+}
+
+vendetta_instance::instance_local! {
+    /// When the coordinator is asked for its app's address again, after it did not answer.
+    static WANT_APP: std::sync::Mutex<Option<Instant>> = const { std::sync::Mutex::new(None) };
 }
 
 vendetta_instance::instance_local! {
@@ -168,16 +176,15 @@ pub(crate) fn want_workers() {
     *WANT_WORKERS.lock().unwrap() = Some(Instant::now());
 }
 
-/// How soon a coordinator that did not answer is asked for its workers again,
-/// while this link is up: a relink asks at once.
+/// How soon a coordinator that did not answer is asked for its workers, or its
+/// app's address, again, while this link is up: a relink asks at once.
 const WORKERS_AGAIN: Duration = Duration::from_secs(15);
 
-/// The coordinator did not answer with its workers: asked again in a while,
-/// or at once as it says they changed.
-fn want_workers_again() {
+/// The coordinator did not answer: `want` is asked again in a while, or as
+/// soon as something else wants it.
+fn ask_again(want: &Mutex<Option<Instant>>) {
     let again = vendetta_protocol::timer("WORKERS_AGAIN", WORKERS_AGAIN);
-    WANT_WORKERS
-        .lock()
+    want.lock()
         .unwrap()
         .get_or_insert_with(|| Instant::now() + again);
 }
@@ -206,6 +213,12 @@ pub(crate) fn workers_asked_again() -> bool {
         .lock()
         .unwrap()
         .is_some_and(|at| at > Instant::now())
+}
+
+/// Whether a failed ask for the coordinator's app's address waits to go again.
+#[cfg(test)]
+pub(crate) fn app_asked_again() -> bool {
+    WANT_APP.lock().unwrap().is_some()
 }
 
 /// What the coordinator last said of its workers, kept in `directory`.
@@ -258,7 +271,7 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
                 Ok(false) => {}
                 Err(error) => {
                     eprintln!("Coordinator link: its workers: {error:#}");
-                    want_workers_again();
+                    ask_again(&WANT_WORKERS);
                 }
             }
         });
@@ -707,6 +720,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
     vendetta_projects::projects::registry::want_sync();
+    *WANT_APP.lock().unwrap() = None;
     ask_app(&link, hooks);
     *WANT_WORKERS.lock().unwrap() = None;
     ask_workers(&link, hooks);
@@ -832,6 +846,14 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 .is_some();
             if workers_due {
                 ask_workers(&link, hooks);
+            }
+            let app_due = WANT_APP
+                .lock()
+                .unwrap()
+                .take_if(|at| *at <= Instant::now())
+                .is_some();
+            if app_due {
+                ask_app(&link, hooks);
             }
             let notes_due = WANT_NOTES
                 .lock()

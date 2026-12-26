@@ -157,8 +157,8 @@ struct Shared {
     /// The pages allowed beside this endpoint's own: at its public address,
     /// and the web app's.
     pages: crate::origin::Pages,
-    /// When a refused page was last logged.
-    refused_said: Mutex<Option<Instant>>,
+    /// The addresses whose pages were refused, and when each was last logged.
+    refused_said: Mutex<std::collections::HashMap<String, Instant>>,
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     connections: Connections,

@@ -242,6 +242,24 @@ pub(super) fn read_json(socket: &mut WebSocket<TcpStream>) -> Result<Option<Valu
     })
 }
 
+/// How many refused addresses are remembered; more in one minute go unsaid.
+pub(super) const REFUSED_SAID: usize = 32;
+
+/// Whether `origin`'s refusal is to be logged: once a minute for each address,
+/// so one that keeps trying hides no other.
+pub(super) fn first_said(
+    said: &mut std::collections::HashMap<String, Instant>,
+    origin: &str,
+    now: Instant,
+) -> bool {
+    said.retain(|_, at| now.duration_since(*at) <= FAILURE_WINDOW);
+    let first = said.len() < REFUSED_SAID && !said.contains_key(origin);
+    if first {
+        said.insert(origin.to_owned(), now);
+    }
+    first
+}
+
 /// The page a request comes from, judged by every address allowed now.
 fn page(shared: &Shared, sent: &Sent) -> Asker {
     let judged = match shared.pages.judge(sent) {
@@ -249,14 +267,13 @@ fn page(shared: &Shared, sent: &Sent) -> Asker {
         judged => judged,
     };
     if judged == Asker::Refused {
+        let origin = sent.origin.first().copied().unwrap_or_default();
+        let origin = String::from_utf8_lossy(&origin[..origin.len().min(200)]);
         let mut said = shared
             .refused_said
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if said.is_none_or(|at| at.elapsed() > FAILURE_WINDOW) {
-            *said = Some(Instant::now());
-            let origin = sent.origin.first().copied().unwrap_or_default();
-            let origin = String::from_utf8_lossy(&origin[..origin.len().min(200)]);
+        if first_said(&mut said, &origin, Instant::now()) {
             eprintln!("app refused a web page of another address: {origin:?}");
         }
     }
