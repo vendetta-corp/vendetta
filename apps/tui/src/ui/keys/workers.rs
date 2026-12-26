@@ -1,6 +1,7 @@
 //! Background worker RPC helpers for stopping, restarting, marking, and team updates.
 
 use super::super::*;
+use crate::sandboxes_ui::refusal;
 use vendetta_protocol::rpc::teams::{AssignAgents, KeepAgents, MuteAgents, ReleaseAgents};
 
 /// Stops each agent through the core's guarded shutdown, the same one the app
@@ -255,7 +256,9 @@ pub(super) fn mark_agents(
 
 /// Another worker's agents deleted there (`delete_agent`), one call each, an
 /// exited one's as the history deletes its own: kept or leading a team alike.
-/// One that is refused or fails ends none of the others; each is named with why.
+/// One that is refused or fails ends none of the others; each is named with why,
+/// a sandbox's refusal as its sentence: a reason code left in the message would
+/// have the chooser show that sentence alone.
 /// Never retried: a lost connection leaves that one's outcome unknown.
 pub(super) fn delete_elsewhere(
     socket: &std::path::Path,
@@ -289,12 +292,17 @@ pub(super) fn delete_elsewhere(
                     }
                 }
                 Ok(reply) => {
-                    let reason = reply["reason"].as_str().unwrap_or("it was refused");
-                    kept.push(format!("{name} was not deleted: {reason}."));
+                    let why = refusal(reply["reason"].as_str().unwrap_or("it was refused"));
+                    let why = why.trim_end_matches('.');
+                    kept.push(format!("{name} was not deleted: {why}."));
                 }
-                Err(error) => kept.push(format!(
-                    "Deleting {name} failed: {error:#}. Check the tree before trying again."
-                )),
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    let why = refusal(&error).trim_end_matches('.');
+                    kept.push(format!(
+                        "Deleting {name} failed: {why}. Check the tree before trying again."
+                    ));
+                }
             }
         }
         if kept.is_empty() {
