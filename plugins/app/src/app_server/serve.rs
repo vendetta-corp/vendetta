@@ -1,6 +1,7 @@
 //! Accepting connections: the listener, throttling failed handshakes, media
 //! links, and reading and writing a WebSocket's frames.
 use super::*;
+use crate::origin::{Asker, Sent};
 
 pub(super) fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
@@ -241,18 +242,57 @@ pub(super) fn read_json(socket: &mut WebSocket<TcpStream>) -> Result<Option<Valu
     })
 }
 
+/// The page a request comes from, judged by every address allowed now.
+fn page(shared: &Shared, sent: &Sent) -> Asker {
+    let judged = match shared.pages.judge(sent) {
+        Asker::Refused => shared.hub.lock().coordinator_page.judge(sent),
+        judged => judged,
+    };
+    if judged == Asker::Refused {
+        let mut said = shared
+            .refused_said
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if said.is_none_or(|at| at.elapsed() > FAILURE_WINDOW) {
+            *said = Some(Instant::now());
+            let origin = sent.origin.first().copied().unwrap_or_default();
+            let origin = String::from_utf8_lossy(&origin[..origin.len().min(200)]);
+            eprintln!("app refused a web page of another address: {origin:?}");
+        }
+    }
+    judged
+}
+
+/// Refuses, before the WebSocket opens, a page that may not use this
+/// endpoint, and any path but its own. A refused page counts as no failed
+/// attempt: a website could otherwise lock the owner's devices out.
 // The callback signature is fixed by tungstenite.
 #[allow(clippy::result_large_err)]
-pub(super) fn only_endpoint(
+fn upgrade(
+    shared: &Shared,
     request: &Request,
     response: Response,
 ) -> Result<Response, ErrorResponse> {
-    if request.uri().path() == PATH {
-        Ok(response)
-    } else {
-        let mut reject = ErrorResponse::new(Some("Not found".into()));
-        *reject.status_mut() = tungstenite::http::StatusCode::NOT_FOUND;
+    let all = |name: &str| -> Vec<&[u8]> {
+        let values = request.headers().get_all(name).iter();
+        values.map(|value| value.as_bytes()).collect()
+    };
+    let sent = Sent {
+        origin: all("origin"),
+        host: all("host"),
+        proto: all("x-forwarded-proto"),
+    };
+    let refuse = |status, text: &str| {
+        let mut reject = ErrorResponse::new(Some(text.into()));
+        *reject.status_mut() = status;
         Err(reject)
+    };
+    if page(shared, &sent) == Asker::Refused {
+        refuse(tungstenite::http::StatusCode::FORBIDDEN, "Forbidden")
+    } else if request.uri().path() != PATH {
+        refuse(tungstenite::http::StatusCode::NOT_FOUND, "Not found")
+    } else {
+        Ok(response)
     }
 }
 
@@ -289,6 +329,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
             stream,
             |token| media_lookup(shared, token),
             |token| media_granted(shared, token),
+            |sent| page(shared, sent),
         );
         // A player cancelling a request closes its connection: only the rest is news.
         if let Err(error) = &served
@@ -313,7 +354,14 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
-    let mut socket = tungstenite::accept_hdr_with_config(stream, only_endpoint, Some(config))?;
+    let judging = shared.clone();
+    // The callback signature is fixed by tungstenite.
+    #[allow(clippy::result_large_err)]
+    let mut socket = tungstenite::accept_hdr_with_config(
+        stream,
+        move |request: &Request, response: Response| upgrade(&judging, request, response),
+        Some(config),
+    )?;
     if throttled(shared) {
         thread::sleep(Duration::from_secs(1));
         let _ = send(

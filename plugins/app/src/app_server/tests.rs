@@ -68,6 +68,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         apns: None,
         web_push: Default::default(),
         web: Some(web),
+        web_address: Some("https://web.example.invalid".into()),
     };
     let options = Options {
         directory: state.clone(),
