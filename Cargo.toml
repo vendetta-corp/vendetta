@@ -110,11 +110,14 @@ toml_edit.workspace = true
 strsim.workspace = true
 similar.workspace = true
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }
+crossterm.workspace = true
+rustyline = { version = "19", default-features = false, features = ["custom-bindings"] }
 shlex = "2"
 tempfile.workspace = true
 jsonschema = { version = "0.66.1", default-features = false }
 
 [dev-dependencies]
+vt100.workspace = true
 vendetta-layers-testing = { path = "crates/layers-testing" }
 rustix.workspace = true
 # World's in-process sandboxes and coordinator (`docs/dev/instances.md`).
