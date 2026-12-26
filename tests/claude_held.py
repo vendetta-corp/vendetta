@@ -37,8 +37,17 @@ DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
 CHECKED = 'SYNTHETIC CHECKED PROMPT for a command checked first'
 MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
 CHECKED_ID = 'toolu_owned_checked'
-# The command Claude's own hook checks for 2 s, as auto mode's review does.
 CHECKED_COMMAND = 'python3 -c "print(12345)"'
+# A second Mod, named to load first and so run beneath Vendetta's, makes the check of that command ask this server, which
+# answers after 2 s: a review as long as auto mode's, whose own runs on Anthropic's server alone.
+CHECKING, CHECK_ENDED = threading.Event(), threading.Event()
+SLOW_CHECK = '''export const register = on => {
+  on('tool.check', async ($, e, next) => {
+    if (JSON.stringify(e).includes('12345')) await $.http.fetch('%s/checking');
+    return next(e);
+  });
+};
+'''
 # The tool waits, at most a minute, for the test to open this gate, and the long answer streams
 # for at most 8 s, until STREAMED: each long enough for a prompt sent meanwhile to be seen
 # waiting, and no longer.
@@ -78,6 +87,10 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == '/checking':
+            CHECKING.set()
+            time.sleep(2)
+            CHECK_ENDED.set()
         self.reply('application/json', b'{"data":[]}')
 
     def do_POST(self):
@@ -171,13 +184,7 @@ def main():
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        checking, checked = root / 'checking', root / 'checked'
-        check = root / 'check.sh'
-        check.write_text(f"grep -q 12345 || exit 0\ntouch '{checking}'\nsleep 2\ntouch '{checked}'\n")
-        (config / 'settings.json').write_text(json.dumps({
-            'permissions': {'allow': ['Bash(python3:*)']},
-            'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [
-                {'type': 'command', 'command': f'sh {check}'}]}]}}))
+        (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)']}}))
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
@@ -191,6 +198,13 @@ def main():
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
+        slow = config / 'skills/aa-slow-check'
+        for folder in ('.claude-plugin', 'hooks'):
+            (slow / folder).mkdir(parents=True)
+        (slow / '.claude-plugin/plugin.json').write_text(json.dumps({
+            'name': 'aa-slow-check', 'version': '1.0.0', 'description': 'Owned fixture: a slow check'}))
+        (slow / 'hooks/hooks.json').write_text(json.dumps({'modules': ['./register.js']}))
+        (slow / 'hooks/register.js').write_text(SLOW_CHECK % env['ANTHROPIC_BASE_URL'])
         projects = json.loads((config / '.claude.json').read_text())
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
         (config / '.claude.json').write_text(json.dumps(projects))
@@ -280,9 +294,9 @@ def main():
             wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
 
             send(CHECKED)
-            wait(checking.exists, lambda: f'The command was never checked:\n{screen()}')
+            wait(CHECKING.is_set, lambda: f'The command was never checked:\n{screen()}')
             start, received = send(MEANWHILE)
-            assert not checked.exists(), 'The check ended before the prompt was accepted'
+            assert not CHECK_ENDED.is_set(), 'The check ended before the prompt was accepted'
             print(f'during a check: accepted in {received - start:.2f}s')
             joined(MEANWHILE, read(MEANWHILE))
             was_read(MEANWHILE)
