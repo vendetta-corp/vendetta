@@ -114,6 +114,10 @@ export {
 export class AppStore {
   state: chat.ChatState = chat.emptyState();
   link: LinkState = { kind: "idle" };
+  /** The host that answers but refuses this page's address, on a page at its own address. */
+  shutOut: string | undefined;
+  /** The link was online since it was made: a later failure is no refusal of this page. */
+  wasOnline = false;
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
   /** A coordinator pairing's endpoints: which worker serves, and which workers its chats can reach. */

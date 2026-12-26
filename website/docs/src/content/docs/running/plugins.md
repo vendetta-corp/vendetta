@@ -208,6 +208,7 @@ agent of yours. What it takes, and how: [Skills and MCP servers](/using/skills-a
 # admin = "vendetta-workstation"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-workstation-"     # each person's: svc:vendetta-workstation-ana; "" serves them by port only
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
+# web = "vendetta"              # serve this host's vendetta-web too; "" by port only
 # tailscale = ["tailscale"]     # the command it runs
 # curl = "curl"                 # checks a name answers
 # public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
@@ -224,7 +225,8 @@ The plugin serves your app endpoint (the port of whichever plugin serves
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator` set and a
 `coordinator.toml` on this host, it serves the [coordinator](/running/coordinator/#set-up-a-coordinator)'s
-`listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). Every 30 seconds it checks
+`listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). With `web` set, it serves
+[`vendetta-web`](/using/apps/#at-an-address-of-its-own)'s port 8742 too. Every 30 seconds it checks
 that each name answers with an HTTPS request from this host. A Service name belongs to
 the whole tailnet, so the default names carry this host's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-workstation` and `vendetta-workstation-ana` on `workstation`.

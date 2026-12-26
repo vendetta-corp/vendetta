@@ -39,6 +39,8 @@ ssh = "me@coordinator.example"
 - **The coordinator** is found by itself, and goes first only when the link between it and the workers changed.
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
   run has ended.
+- **A coordinator's machine** gets only the programs it already has in `~/.local/bin`: to serve the
+  [web client](apps.md#at-an-address-of-its-own) there, copy `vendetta-web` in once, then `vendetta web setup`.
 - **Plugins:** `vendetta plugin install` builds from the checkout the install came from, which a deploy moves to
   the commit when it is clean and on no branch; else it says so.
 

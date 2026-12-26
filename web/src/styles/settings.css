@@ -147,6 +147,10 @@
 .pairing__error {
   color: var(--tone-alarm-ink);
 }
+.pairing__error pre {
+  overflow-x: auto;
+  margin-block: var(--space-xs);
+}
 .pairing .form {
   gap: var(--space-sm);
 }

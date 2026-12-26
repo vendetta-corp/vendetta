@@ -4,7 +4,8 @@
 Checked: the config it writes (loopback listen, public_url, master_worker) runs an
 owned coordinator; the unit is placed when missing, then reloaded, enabled, and
 restarted; an existing config is refused without --force and replaced with it;
-with no user manager it says to run the coordinator by hand and starts nothing."""
+with no user manager it says to run the coordinator by hand and starts nothing.
+`vendetta web setup` does the same for `vendetta-web`, and says how to get it while missing."""
 import contextlib
 import os
 import socket
@@ -99,6 +100,25 @@ def main():
         assert 'vendetta coordinator run' in alone.stdout, alone.stdout
         assert log.read_text().splitlines() == ['--user show-environment'], log.read_text()
         print('PASS with no user service manager, setup starts nothing and says how to run it')
+
+        # The web app's service: only with its program there.
+        stand_in(manager=True)
+        env['VENDETTA_INSTALL_PREFIX'] = str(temp / 'prefix')
+        web = lambda: subprocess.run([str(BINARY), 'web', 'setup'], env=env, capture_output=True, text=True,
+                                     timeout=30, stdin=subprocess.DEVNULL)
+        missing = web()
+        assert missing.returncode and 'vendetta plugin install web' in missing.stderr, missing
+        assert log.read_text() == '', log.read_text()
+        (temp / 'prefix/bin').mkdir(parents=True)
+        (temp / 'prefix/bin/vendetta-web').write_text('')
+        done = web()
+        assert done.returncode == 0 and '[plugins.tailscale] web' in done.stdout, done
+        assert unit.with_name('vendetta-web.service').read_text() == \
+            (ROOT / 'integrations/vendetta-web.service').read_text()
+        assert log.read_text().splitlines()[1:] == [
+            '--user daemon-reload', '--user enable vendetta-web.service', '--user restart vendetta-web.service',
+        ], log.read_text()
+        print("PASS web setup places, enables, and starts the web app's unit, once its program is there")
 
 
 if __name__ == '__main__':

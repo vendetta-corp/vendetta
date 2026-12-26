@@ -8,7 +8,7 @@ import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
 import type * as Wire from "../../kit/wire";
-import { apart, reachable } from "../apart";
+import { answers, apart, reachable } from "../apart";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
@@ -44,6 +44,8 @@ export class ConnectionSlice {
   }
 
   connect(this: AppStore, url: string, creds: Credentials) {
+    this.wasOnline = false;
+    this.shutOut = undefined;
     // A coordinator's workers, kept from the last run, for when it does not answer.
     const endpoints = new Endpoints(url);
     this.endpoints = endpoints;
@@ -213,7 +215,19 @@ export class ConnectionSlice {
     if (apart) location.reload();
   }
 
+  /** The first connection failed: whether its host is off, or refuses this page. */
+  async askShutOut(this: AppStore) {
+    const server = this.direct?.url ?? this.server;
+    if (!apart || this.wasOnline || !server || !(await answers(server)) || this.wasOnline) return;
+    this.shutOut = new URL(server).host;
+    this.changed();
+  }
+
   linkChanged(this: AppStore, state: LinkState) {
+    if (state.kind === "online") {
+      this.wasOnline = true;
+      this.shutOut = undefined;
+    } else if (state.kind === "waiting" && this.link.kind !== "waiting") void this.askShutOut();
     this.link = state;
     if (state.kind !== "online") {
       // Sends the old connection carried will hear nothing more. Each goes again

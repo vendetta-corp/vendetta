@@ -5,6 +5,7 @@ import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { apart } from "../model/apart";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
+import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ShortcutsPanel } from "./shortcuts";
 
@@ -18,6 +19,7 @@ function deviceName(): string {
 export function Pairing() {
   const error = useApp((s) => s.pairingError);
   const link = useApp((s) => s.link);
+  const shutOut = useApp((s) => s.shutOut);
   const here = sameOriginServer(location);
   // Served from a Vendetta endpoint, the page is its own server: only the code is asked.
   const servedHere = !apart && /^https?:$/.test(location.protocol);
@@ -85,10 +87,10 @@ export function Pairing() {
               {error}
             </p>
           )}
-          {apart && busy && link.kind === "waiting" && (
-            <p className="pairing__error" role="status">
-              No answer yet. The host must accept this address: <code>[plugins.app] web_address = "{location.origin}"</code> in its config.
-            </p>
+          {busy && shutOut && (
+            <div className="pairing__error" role="alert">
+              <AllowPage host={shutOut} />
+            </div>
           )}
           <Button type="submit" variant="primary" disabled={!code.trim() || busy} busy={busy && link.kind !== "refused"}>
             Pair
