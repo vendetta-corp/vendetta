@@ -17,7 +17,8 @@ after the push (`--after`).
 `after-merge.yml` runs the Mac jobs and the nightly checks the gate left (`run.py --tier nightly
 --after-gate`) for all merges since its last green run, one run at a time; a red one names them. It also builds what a deploy
 installs (`build.yml`). Red only for want of a runner, it is run again (`ask-again.yml`).
-`nightly.yml` runs every check at 01:00 UTC. For a branch:
+`nightly.yml` runs every check at 01:00 UTC, those marked `whole = true` only then: `fleet_vm.py --source`
+builds Vendetta in a VM, over an hour (after a merge the VM installs that commit's build). For a branch:
 `gh workflow run nightly.yml --ref BRANCH -f since=main` (or `paths`; `only` names jobs).
 
 ## No logins

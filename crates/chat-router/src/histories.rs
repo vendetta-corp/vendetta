@@ -811,8 +811,10 @@ impl Router {
                     && !topic.superseded
             });
             let key = index.map(|index| self.state.topics[index].conversation_key.clone());
-            // Being read: how that goes, the chat says.
-            if key.is_some_and(|key| self.histories.pending(&key)) {
+            // Being read, or just read as the owner asked: how that goes, the chat says.
+            if key.is_some_and(|key| {
+                self.histories.pending(&key) || self.history_shown.contains(&key)
+            }) {
                 continue;
             }
             match index.filter(|index| self.lacks_history(*index)) {
