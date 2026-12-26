@@ -578,7 +578,7 @@ def main():
                 assert 'teams' in reloaded.stdout or 'unchanged' in reloaded.stdout.lower(), reloaded.stdout
 
             # What the manager was told of so far would be due at once.
-            old = [key[name] for name in ('finisher', 'asker', 'approver')]
+            old = [key[name] for name in ('finisher', 'asker', 'approver', 'sub')]
             assert run_as_manager('ack', *old)['agents'] == old
             teams_config('remind_after = "3s"', f'hold_background = "{HOLD}s"')
             for name in ('manager', 'co'):
@@ -605,7 +605,9 @@ def main():
             update = wait_for(lambda: reminded in typed(manager_pane)[len(before):]
                               and typed(manager_pane)[len(before):],
                               'The manager was not reminded of what it did not act on', timeout=30)
-            assert f'[reply]({link(key["finisher"], "RELAY_REMIND_ME")})' in update.split(reminded, 1)[1], update
+            told, later = update.split(reminded, 1)
+            assert told.count(NOTICE) == 2, f'A reminder before its own notice:\n{update}'
+            assert f'[reply]({link(key["finisher"], "RELAY_REMIND_ME")})' in later, update
             reminded_from = before
 
             # The approver's turn, in the same notice, is the one not acted on: its reminder, due
