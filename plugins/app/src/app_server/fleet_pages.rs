@@ -22,6 +22,11 @@ pub(super) fn in_time<T>(since: Instant, work: impl FnOnce() -> T) -> T {
     deadline::by(since + time, work)
 }
 
+/// Whether that time is over: what failed since says nothing of the home.
+fn late() -> bool {
+    deadline::left().is_some_and(|left| left.is_zero())
+}
+
 /// How long a read waits for a save of its page that is on its way.
 const SAVE_WAIT: Duration = Duration::from_secs(5);
 
@@ -168,8 +173,7 @@ fn read(shared: &Shared, home: &Home, name: &str) -> Result<Read> {
         Ok(read) => return read.context("The page's worker sent no state"),
         Err(error) => error,
     };
-    let late = deadline::left().is_some_and(|left| left.is_zero());
-    if !late && !vendetta_protocol_rt::unanswered(&error) {
+    if !late() && !vendetta_protocol_rt::unanswered(&error) {
         return Err(error);
     }
     let pages = shared.hub.lock().pages.clone();
@@ -331,7 +335,9 @@ fn save_there(
         }
         Err(error) => error,
     };
-    if vendetta_protocol_rt::uncertain(&error) || error.to_string().starts_with("worker_uncertain")
+    if late()
+        || vendetta_protocol_rt::uncertain(&error)
+        || error.to_string().starts_with("worker_uncertain")
     {
         let place = home.at.as_deref().unwrap_or("the page's sandbox");
         bail!("No answer from {place}: the change may not be saved");

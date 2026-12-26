@@ -614,6 +614,27 @@ fn a_save_behind_one_that_is_never_answered_is_told_as_soon() {
     });
 }
 
+/// One that waited until its time was over, too late to be asked for at all.
+#[test]
+fn a_save_whose_time_is_over_is_told_as_one_without_an_answer() {
+    unsafe { std::env::set_var("VENDETTA_TEST_PAGE_HOME_MS", "0") };
+    limited(|| {
+        let (fixture, calls, _) = elsewhere(|_, _| Some(Ok(json!({}))));
+        let (mut a, _, _) = pair(&fixture);
+        write(
+            &mut a,
+            json!({"type": "page", "request": "s1", "action": "save",
+                "args": {"blob": blob("mini~log"), "data": {"n": 1}}}),
+        );
+        let reply = next_of(&mut a, "page_result");
+        assert_eq!(
+            reply["message"], "No answer from mini: the change may not be saved",
+            "{reply}"
+        );
+        assert!(asked(&calls, "save_page_state").is_empty());
+    });
+}
+
 /// Follows both pages, and both change; `mini` never answers a read made while
 /// the flag holds.
 fn one_place_silent() -> (Fixture, Client, Arc<AtomicBool>) {
