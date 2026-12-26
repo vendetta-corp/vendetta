@@ -5743,6 +5743,32 @@ fn chat_panel_fixture(show: crate::config::PreviewShow) -> App {
 }
 
 #[test]
+fn what_stays_on_this_computer_says_so_while_chats_is_on_another() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    let screen = |app: &mut App| crate::test_support::screen(140, 30, |frame| app.draw(frame));
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    assert!(!screen(&mut app).contains("Chats on"));
+    app.chat_outcome(crate::chat::Outcome::Tasks, terminals, &None)
+        .unwrap();
+    assert_eq!(app.notice, "");
+    app.chats
+        .as_mut()
+        .unwrap()
+        .heading_to(crate::chat::hosts::Host {
+            id: "w3".into(),
+            name: "pi".into(),
+            ..Default::default()
+        });
+    assert!(screen(&mut app).contains("Chats on pi"));
+    app.chat_outcome(crate::chat::Outcome::Tasks, terminals, &None)
+        .unwrap();
+    assert_eq!(
+        app.notice,
+        "These tasks are from this computer; Chats is on pi."
+    );
+}
+
+#[test]
 fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal() {
     let terminals = &crate::terminal::tests::terminals("/unused".into());
     let press = |app: &mut App, code: KeyCode, modifiers: KeyModifiers| {

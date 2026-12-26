@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -16,6 +16,7 @@ the worker, as the apps are.
 ```sh
 vendetta tui                   # in this terminal
 vendetta tui --chats           # open on Chats
+vendetta tui --host NAME       # open on Chats, connected to that computer of yours, or to `coordinator`
 vendetta tui --overview        # open on the overview; leaving it closes the chooser
 vendetta tui --focus history   # or tree
 vendetta tui --profile NAME    # a [tui.profiles.NAME]
@@ -177,9 +178,15 @@ keys. The mouse wheel scrolls the list or preview, and a click selects. Every ke
 **Ctrl+g** shows your agents' chats as the apps show them: the Master first, then each
 project's chats, with the open chat beside the list. Each row shows how long ago its chat
 moved and its last words. The first time, the chooser pairs with the app plugin as a
-device named "Terminal on HOSTNAME"; on a worker linked to a coordinator it talks to the
-coordinator's. If the app plugin is off or restarting, Chats says so and tries again;
-Ctrl+r tries at once.
+device named "Terminal on HOSTNAME". If the app plugin is off or restarting, Chats says so
+and tries again; Ctrl+r tries at once.
+
+Chats connects to this computer, and its top line says so. **Ctrl+t** lists what else it
+can connect to: the [coordinator](/running/coordinator/) first, then your other computers.
+`vendetta tui --host NAME` starts there. If the one you chose can't be reached, Chats says
+so and lists the others, and keeps trying yours until you pick another. The agents list,
+panes, new agents, tasks, schedules, and pages stay this computer's, and say so while Chats
+is on another. The choice lasts until the chooser closes.
 
 In the list:
 
@@ -193,6 +200,7 @@ In the list:
 | Ctrl+o | The agent's terminal pane; another worker's or a sandbox's: its screen, read-only |
 | Alt+. | The chat's actions: snooze (an hour, tonight, tomorrow morning, or a time you type as `18:30` or `2026-12-24 09:00`), settle, and unsnooze or unsettle; pin, mute, keep, picture, managers, usage, team model and effort, restart, plugins' items |
 | g, then a letter | A plugin page, by the letter the web client gives it |
+| Ctrl+t | Connect to the coordinator or another computer |
 | n | New agent in the selected project |
 
 In the message box:
@@ -464,6 +472,7 @@ so is 1–9.
 | `closeChat` | Close the chat | Esc |
 | `chatActions` | The chat's actions | Alt+. |
 | `openPane` | The chat's terminal pane | Ctrl+o |
+| `connect` | Connect to the coordinator or another computer | Ctrl+t |
 | `stop` | Stop the agent; again, force stop | Ctrl+x |
 | `queue` | The chat's queue | Q |
 | `reply` | Reply to the selected message | y |

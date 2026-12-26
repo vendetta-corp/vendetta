@@ -514,6 +514,7 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
             keep: false,
             timers: Default::default(),
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -613,6 +614,7 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
                 retry_ms: 10,
             },
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -729,6 +731,7 @@ fn a_coordinator_pairing_falls_back_to_a_worker_and_returns_once_it_answers() {
                 retry_ms: 300,
             },
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -2135,11 +2138,111 @@ fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
             keep: false,
             timers: Default::default(),
             live_diffs: true,
+            host: None,
         }))
         .unwrap();
     assert!(view.poll());
     let wanted = view.model.wanted.as_ref().map(|(names, _)| names);
     assert_eq!(wanted, Some(&view.names("conversation-key")));
+}
+
+/// A view whose owner chose `pi`, as a plan and its link leave it.
+fn on_pi() -> ChatView {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.chosen = Some("pi".into());
+    view.host = Some(hosts::Host {
+        id: "w3".into(),
+        name: "pi".into(),
+        url: Some("wss://pi.example/v1".into()),
+        here: false,
+        linked: true,
+    });
+    view
+}
+
+#[test]
+fn chats_always_says_where_it_is() {
+    let mut here = view(&fixture("sync.json")[..1]);
+    assert!(drawn(&mut here, 100, 20)[0].starts_with("Chats  on this computer"));
+    assert_eq!(here.elsewhere(), None);
+    let mut view = on_pi();
+    assert!(drawn(&mut view, 100, 20)[0].starts_with("Chats  on pi"));
+    // An agent of the computer Chats is on has no pane here.
+    view.open_chat("t1");
+    let Outcome::Terminal { worker, .. } = view.terminal() else {
+        panic!("no terminal");
+    };
+    assert_eq!(worker.as_deref(), Some("pi"));
+    // Named, not found yet.
+    view.host = None;
+    view.start = Start::Off(Off::new("No computer is named pi.".into()));
+    assert!(drawn(&mut view, 100, 20)[0].starts_with("Chats  on pi"));
+}
+
+#[test]
+fn a_chosen_computer_out_of_reach_offers_the_others_once_and_stays_chosen() {
+    let mut view = on_pi();
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    let top = drawn(&mut view, 100, 24).join("\n");
+    assert!(
+        top.contains("can't reach pi, trying again in 2s · Ctrl+T the others"),
+        "{top}"
+    );
+    let Some(Dialog::Hosts(picker)) = &mut view.dialog else {
+        panic!("nothing offered");
+    };
+    assert_eq!(picker.why.as_deref(), Some("Can't connect to pi."));
+    // As its read answers: none is chosen for the owner.
+    let (sender, receiver) = mpsc::channel();
+    view.hosts_read = Some(receiver);
+    let coordinator = hosts::Host {
+        id: hosts::COORDINATOR.into(),
+        name: "Coordinator".into(),
+        url: Some("wss://hub.example/v1".into()),
+        here: false,
+        linked: true,
+    };
+    let pi = view.host.clone().unwrap();
+    sender.send(Ok(vec![coordinator.clone(), pi])).unwrap();
+    assert!(view.poll());
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(screen.contains("1. the coordinator"), "{screen}");
+    assert!(screen.contains("› 2. pi · chosen"), "{screen}");
+    // Declined, it isn't offered again while the same one is tried.
+    press(&mut view, KeyCode::Esc);
+    view.model.apply(Incoming::Link(Link::Waiting(4.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_none());
+    assert_eq!(view.place(), "pi");
+    // The owner's own pick is what moves it.
+    view.dialog = Some(Dialog::Hosts(hosts::Picker {
+        hosts: Some(Ok(vec![coordinator.clone()])),
+        ..Default::default()
+    }));
+    assert_eq!(
+        press(&mut view, KeyCode::Char('1')),
+        Outcome::Connect(coordinator)
+    );
+}
+
+#[test]
+fn an_offer_goes_once_the_chosen_computer_answers() {
+    let mut view = on_pi();
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_some());
+    view.model.apply(Incoming::Link(Link::Online));
+    assert!(view.poll());
+    assert!(view.dialog.is_none(), "Enter would leave pi");
+    // A later drop says so without taking the keys.
+    view.model.apply(Incoming::Link(Link::Waiting(1.0)));
+    view.poll();
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(screen.contains("can't reach pi"), "{screen}");
+    assert!(view.dialog.is_none());
 }
 
 #[test]
@@ -3455,6 +3558,7 @@ fn show_live_diffs_false_hides_cards_and_tells_server_in_hello() {
             keep: false,
             timers: Default::default(),
             live_diffs: false,
+            host: None,
         },
         None,
     );

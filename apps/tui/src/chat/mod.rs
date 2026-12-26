@@ -13,6 +13,7 @@ mod drafts;
 pub(crate) mod editor;
 pub(crate) mod find;
 pub(crate) mod help;
+pub(crate) mod hosts;
 pub(crate) mod images;
 pub(crate) mod keymap;
 pub(crate) mod list;
@@ -84,6 +85,8 @@ enum Dialog {
     Managers(chat_actions::Managers),
     /// Snooze's choices, and a typed time.
     Snooze(snooze::Snooze),
+    /// What to connect to.
+    Hosts(hosts::Picker),
     /// A card's button that asks first: what is read, then what pressing it sends.
     Press {
         topic: Option<String>,
@@ -154,6 +157,8 @@ pub(crate) enum Outcome {
         /// The chat's name, the dialog's title.
         name: String,
     },
+    /// Connect Chats to this one, as the owner picked.
+    Connect(hosts::Host),
     /// A plugin's page, on the Overview.
     Page {
         plugin: String,
@@ -212,9 +217,9 @@ fn plain(why: &str) -> String {
 }
 
 /// Reads where to connect off the UI thread; `wake` when it is known.
-fn planning(wake: Option<mpsc::SyncSender<()>>) -> mpsc::Receiver<Plan> {
+fn planning(wake: Option<mpsc::SyncSender<()>>, wanted: Option<String>) -> mpsc::Receiver<Plan> {
     crate::background(move || {
-        let plan = session::plan();
+        let plan = session::plan(wanted.as_deref());
         if let Some(wake) = wake {
             let _ = wake.try_send(());
         }
@@ -236,6 +241,17 @@ struct Drawn {
 
 pub(crate) struct ChatView {
     start: Start,
+    /// What the owner named to connect to; none, this computer.
+    chosen: Option<String>,
+    /// What `chosen` is, once found: the coordinator or another computer.
+    host: Option<hosts::Host>,
+    /// It has answered since it was chosen.
+    reached: bool,
+    /// Why it can't be reached, to say with the others; once each choice.
+    offer: Option<String>,
+    offered: bool,
+    /// The picker's computers, read off the loop.
+    hosts_read: Option<mpsc::Receiver<Result<Vec<hosts::Host>, String>>>,
     pub model: Model,
     keys: ChatKeys,
     /// Alt+Shift+E asked for the owner's editor; the loop runs it.
@@ -357,12 +373,15 @@ impl ChatView {
     /// Starts reading where to connect; the link follows on its own thread.
     pub(crate) fn new(config: &crate::config::Config, wake: Option<mpsc::SyncSender<()>>) -> Self {
         let mut view = Self::with(
-            Start::Planning(planning(wake.clone())),
+            Start::Planning(planning(wake.clone(), config.host.clone())),
             Model::new(None),
             config,
             wake,
         );
-        view.drafts = drafts::Drafts::of_state();
+        // Another computer's are read once it is known which it is.
+        if view.chosen.is_none() {
+            view.drafts = drafts::Drafts::of_state(None);
+        }
         view
     }
 
@@ -374,6 +393,12 @@ impl ChatView {
     ) -> Self {
         Self {
             start,
+            chosen: config.host.clone(),
+            host: None,
+            reached: false,
+            offer: None,
+            offered: false,
+            hosts_read: None,
             model,
             keys: config.keys.chat.clone(),
             edit_wanted: false,
@@ -440,7 +465,7 @@ impl ChatView {
             },
             Start::Off(off) => {
                 if off.again.is_none() && off.since.elapsed() >= RETRY {
-                    off.again = Some(planning(self.wake.clone()));
+                    off.again = Some(planning(self.wake.clone(), self.chosen.clone()));
                 }
                 match off.again.as_ref().map(mpsc::Receiver::try_recv) {
                     Some(Ok(plan)) => Some(plan),
@@ -457,6 +482,11 @@ impl ChatView {
         match plan {
             Some(Plan::Ready(mut settings)) => {
                 settings.live_diffs = self.show_live_diffs;
+                self.host = settings.host.clone();
+                if self.chosen.is_some() && settings.keep {
+                    let id = self.host.as_ref().map(|host| host.id.as_str());
+                    self.drafts = drafts::Drafts::of_state(id);
+                }
                 let own_worker = settings.own_worker.clone().or(self.model.own_worker.take());
                 let session = Session::start(settings, self.wake.clone());
                 // A chat asked for while the link was being planned.
@@ -480,6 +510,7 @@ impl ChatView {
                 self.absorb(incoming, &mut changed);
             }
         }
+        changed.link |= self.poll_hosts();
         // Usage & context stays current while it shows, a model or effort that changed at once.
         if let Some(Dialog::Usage(view)) = &self.dialog {
             let topic = view.topic.clone();
@@ -573,7 +604,12 @@ impl ChatView {
         };
         Outcome::Terminal {
             chat: ChatName::of(topic),
-            worker: topic.worker.as_ref().map(|w| w.name.clone()),
+            worker: match &topic.worker {
+                Some(worker) if self.own_worker() == Some(worker.id.as_str()) => None,
+                Some(worker) => Some(worker.name.clone()),
+                // Of the computer Chats is on.
+                None => self.elsewhere(),
+            },
         }
     }
 

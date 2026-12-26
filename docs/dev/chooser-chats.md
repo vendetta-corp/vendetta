@@ -1,24 +1,24 @@
 # Chooser: Chats
 
-The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the app plugin's WebSocket transport and wire (`crates/app-wire`), as the web and iOS apps are. Chat logic the apps share goes into the kit (`crates/kit`) as pure Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's. Files: `apps/tui/src/chat/`, and `apps/tui/src/ui/chats.rs` for switching between agents and Chats.
+The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the app plugin's WebSocket (`crates/app-wire`), as the web and iOS apps are. Chat logic the apps share goes into the kit (`crates/kit`) with tests, never into `apps/tui`; only drawing and keys are the chooser's. Files: `apps/tui/src/chat/`, `apps/tui/src/ui/chats.rs`.
 
 ## Behavior to preserve
 
 ### Link and sends
 
-- Pairs once, as "Terminal on HOSTNAME", through the worker's `service_call {service: "app", method: "pair"}`; the token is kept in `tui-app.json` (state directory, 0600) and the chooser connects only there. A coordinator pairing falls back to workers while it is down. App plugin off: Chats says so.
-- Paired with a worker or with the coordinator, every linked worker's chat takes the same input.
+- Pairs once, as "Terminal on HOSTNAME", through this worker's `service_call {service: "app", method: "pair"}`; the token is kept in `tui-app.json` (state directory, 0600) and every computer of the owner's takes it. Without `--host` or a pick (`hosts.rs`) Chats connects only to this worker's app; a chosen one is never left, the others only offered, once. App plugin off: Chats says so.
+- On any, every linked worker's chat takes the same input.
 - An unreachable worker's chat (`Model::unreachable`, from the kit's `Endpoints`) is read-only: `unreachable_note`, no buttons, Ctrl+X, queue, own-message or plugin actions.
 - With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, never a refusal's codes.
 - A send shows at once and goes again once after a dropped link; still unanswered, it fails. Only stop and interrupt are asked again; other requests settle as uncertain. A send to a starting agent goes to its queue. Attachments cannot be queued.
 - A failed history read shows "Couldn't load this chat's history" with Ctrl+R Retry (`retry_history`) above any messages, never an empty chat.
-- The open chat is read only while looked at (`presence.rs`). Long chats draw the newest window; older messages are asked for only past the top, or as a chat holding none of its own opens (`ask_newest`).
+- The open chat is read only while looked at (`presence.rs`). Long chats draw the newest window; older messages are asked for past the top, or as a chat holding none of its own opens (`ask_newest`).
 
 ### Drafts (privacy)
 
-- The owner's own unsent drafts are the one exception to never persisting prompts or messages: `tui-drafts.json`, state directory, 0600, with the reply target and @-names. Written while typing (at most every 2 s), on leaving a chat, and on close; a send drops it. Nothing else is written there.
-- The Alt+Shift+E editor file and attachment temp files (clipboard images, opened media) are 0600 under the runtime folder, removed once read or when the chooser leaves. `event_loop` runs the editor with the event stream dropped (its reader thread would steal the editor's keys).
-- Another chat's draft shows on its row as "Draft: …", unless it waits on a question or approval.
+- The owner's own unsent drafts are the one exception to never persisting prompts or messages: `tui-drafts.json` (`tui-drafts-ID.json` for another computer: apps number chats on their own), state directory, 0600, with the reply target and @-names. Written while typing (at most every 2 s), on leaving a chat, and on close; a send drops it. Nothing else goes there.
+- The Alt+Shift+E and attachment temp files (clipboard images, opened media) are 0600 under the runtime folder, removed once read or when the chooser leaves. `event_loop` runs the editor with the event stream dropped (its reader thread would steal the editor's keys).
+- A draft shows on its chat's row as "Draft: …", unless that waits on a question or approval.
 
 ### Transcript
 
@@ -53,4 +53,4 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ## Validation
 
-`cargo nextest run -p vendetta-tui chat`. `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN` point Chats at a given endpoint and token, skipping the worker and pairing, for live tests. Changes here also run `tests/tmux_chats.py`; endpoint and fleet changes `tests/tmux_chats_fleet.py`.
+`cargo nextest run -p vendetta-tui chat`. `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN` point Chats at an endpoint and token, without worker or pairing. Changes here also run `tests/tmux_chats.py`; endpoint and fleet changes `tests/tmux_chats_fleet.py`.

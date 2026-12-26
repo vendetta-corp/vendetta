@@ -86,6 +86,8 @@ pub(crate) enum ChatAction {
     FindInChat,
     /// `g`: the next letter opens that plugin page.
     GoToPage,
+    /// Pick the computer Chats connects to.
+    Connect,
     /// Move the selected chat up one slot among its siblings.
     MoveUp,
     /// Move the selected chat down one slot among its siblings.
@@ -161,6 +163,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         OpenPane,
         "The chat's terminal pane",
         &["Ctrl+o"],
+    ),
+    (
+        "connect",
+        Connect,
+        "Connect to the coordinator or another computer",
+        &["Ctrl+t"],
     ),
     ("reply", Reply, "Reply to the selected message", &["y"]),
     (
