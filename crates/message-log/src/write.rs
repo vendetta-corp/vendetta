@@ -81,6 +81,28 @@ impl Log {
         Ok(row)
     }
 
+    /// Notes that a message is about to be handed over, for the first time or again: from here on
+    /// nobody but the harness can say that it never arrived. `data` replaces what the row said
+    /// besides its words.
+    pub fn give(&mut self, chat: &str, key: i64, data: Option<&str>) -> Result<Row> {
+        let no = chat_no(&self.db, chat)?;
+        let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
+        if now.numbered() {
+            return Err(Error::Settled(now));
+        }
+        let writing = self.begin()?;
+        let rev = next_rev(&writing)?;
+        writing
+            .prepare_cached(
+                "UPDATE row SET state = ?3, why = NULL, rev = ?4, data = coalesce(?5, data)
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![no, key, State::Given.as_str(), rev, data])?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
     /// Moves a message on: given, waiting again, cancelled, refused, or unknown. One that ended
     /// gets its place in the chat. Asking for the state it is in changes at most the reason.
     pub fn settle(&mut self, chat: &str, key: i64, to: State, why: Option<&str>) -> Result<Row> {

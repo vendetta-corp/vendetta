@@ -1,7 +1,7 @@
 //! Tests for messages given to an agent: which row each is, and what becomes of one with none.
 
 use super::*;
-use crate::agents::message_log::given;
+use crate::agents::message_log::{Sending, given};
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
@@ -64,10 +64,19 @@ impl Desk {
     }
 }
 
-/// Gives the agent `text`, and has the keeper write it: its id.
-fn give(keeper: &mut Keeper, (agent, start): &(Agent, String), text: &str) -> String {
+/// Gives the agent `text` in a send of its own, and has the keeper write it: its id.
+fn give(keeper: &mut Keeper, agent: &(Agent, String), text: &str) -> String {
+    give_in(&mut Sending::default(), keeper, agent, text)
+}
+
+fn give_in(
+    send: &mut Sending,
+    keeper: &mut Keeper,
+    (agent, start): &(Agent, String),
+    text: &str,
+) -> String {
     // Nobody writes it while this waits: it goes all the same.
-    let id = given::give(agent, start, text).unwrap();
+    let id = send.give(agent, start, text).unwrap();
     keeper.take_given().unwrap();
     id
 }
@@ -216,27 +225,27 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_waits_for_its_own_row(
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
     let agent = agent(true);
-    let [refused, dropped, passed, last] =
-        ["a", "b", "c", "d"].map(|text| give(&mut keeper, &agent, text));
-    given::refused(&agent.0, &refused, "a");
-    // Given again another way, it is the same message, which the first attempt's fate is not of.
+    let mut send = Sending::default();
+    let refused = give_in(&mut send, &mut keeper, &agent, "a");
+    let [dropped, passed, last] = ["b", "c", "d"].map(|text| give(&mut keeper, &agent, text));
+    // Dropped, it is still this send's to give again.
     tell(&[], &[&refused]);
-    let again = give(&mut keeper, &agent, "a");
+    keeper.follow_given().unwrap();
+    assert_eq!(keeper.given[&key()].open.len(), 4);
+    send.refused();
+    // Another way it is the same message, which the first attempt's fate is not of.
+    let again = give_in(&mut send, &mut keeper, &agent, "a");
     keeper.follow_given().unwrap();
     assert_ne!(again, refused);
     assert_eq!(keeper.given[&key()].open.len(), 4);
     assert_eq!(keeper.given[&key()].open[3].request, refused);
-    given::refused(&agent.0, &again, "a");
+    send.refused();
+    drop(send);
     keeper.take_given().unwrap();
     tell(&[(&last, "row", 0)], &[&dropped]);
     keeper.follow_given().unwrap();
     desk.write(&[desk.prompt("row", "d", true)]);
     desk.read(&mut keeper);
-    let late = Instant::now()
-        .checked_sub(Duration::from_secs(60 * 60))
-        .unwrap();
-    keeper.given.get_mut(&key()).unwrap().refused[0].1 = late;
-    keeper.follow_given().unwrap();
     let state = |keeper: &Keeper, id: &String| {
         let all = messages(keeper);
         all.iter().find(|row| row.1.as_ref() == Some(id)).unwrap().2
@@ -255,37 +264,52 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_waits_for_its_own_row(
 }
 
 #[test]
-fn a_message_refused_as_the_worker_ends_never_went() {
-    let desk = Desk::new("log-given-refused-restart");
-    let _entered = desk.instance.enter();
-    let mut keeper = desk.giving();
-    let agent = agent(false);
-    let id = give(&mut keeper, &agent, "words");
-    given::refused(&agent.0, &id, "words");
-    keeper.take_given().unwrap();
-    assert_eq!(messages(&keeper)[0].2, State::Waiting);
-    drop(keeper);
-    let mut keeper = desk.giving();
-    keeper.targets = desk.targets_of(false);
-    keeper.follow_given().unwrap();
-    assert_eq!(messages(&keeper), [(None, Some(id), State::Refused)]);
-}
-
-#[test]
-fn a_message_given_again_and_again_stays_one() {
-    let desk = Desk::new("log-given-often");
+fn the_same_words_sent_again_are_another_message() {
+    let desk = Desk::new("log-given-same-words");
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
     let agent = agent(true);
-    let first = give(&mut keeper, &agent, "words");
+    let mut send = Sending::default();
+    let first = give_in(&mut send, &mut keeper, &agent, "ok");
+    send.refused();
+    drop(send);
+    let second = give(&mut keeper, &agent, "ok");
+    let all = messages(&keeper);
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&(None, Some(first), State::Refused)));
+    assert!(all.contains(&(None, Some(second), State::Given)));
+}
+
+#[test]
+fn the_worker_after_asks_for_the_last_attempt_and_not_the_first() {
+    let desk = Desk::new("log-given-attempts");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let mut send = Sending::default();
+    let first = give_in(&mut send, &mut keeper, &agent, "go on");
     let mut last = first.clone();
-    for _ in 0..40 {
-        given::refused(&agent.0, &last, "words");
-        let next = give(&mut keeper, &agent, "words");
+    for _ in 0..2 {
+        send.refused();
+        let next = give_in(&mut send, &mut keeper, &agent, "go on");
         assert_ne!(next, last);
         last = next;
     }
-    assert_eq!(messages(&keeper), [(None, Some(first), State::Given)]);
+    drop(send);
+    drop(keeper);
+    let mut keeper = desk.giving();
+    let messages_of = |keeper: &mut Keeper, dropped: &str| {
+        tell(&[], &[dropped]);
+        let start = agent.1.clone();
+        keeper.given.get_mut(&key()).unwrap().open[0].to = Some((agent.0.clone(), start));
+        keeper.follow_given().unwrap();
+        messages(keeper)
+    };
+    // Its harness still tells what became of the first.
+    let given = [(None, Some(first.clone()), State::Given)];
+    assert_eq!(messages_of(&mut keeper, &first), given);
+    let refused = [(None, Some(first), State::Refused)];
+    assert_eq!(messages_of(&mut keeper, &last), refused);
 }
 
 #[test]
@@ -313,9 +337,10 @@ fn no_log_takes_no_message_and_a_command_is_none() {
     let desk = Desk::new("log-given-none");
     let _entered = desk.instance.enter();
     let (agent, start) = agent(true);
-    assert_eq!(given::give(&agent, &start, "words"), None);
+    let give = |text| Sending::default().give(&agent, &start, text);
+    assert_eq!(give("words"), None);
     given::open(true);
-    assert_eq!(given::give(&agent, &start, "/compact"), None);
+    assert_eq!(give("/compact"), None);
 }
 
 #[test]

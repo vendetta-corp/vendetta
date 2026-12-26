@@ -48,7 +48,7 @@ const LONGEST_REST: Duration = Duration::from_secs(5);
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
 
-pub(crate) use given::{give, refused};
+pub use given::Sending;
 
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);
