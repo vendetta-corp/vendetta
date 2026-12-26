@@ -309,6 +309,37 @@ fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
     }
 }
 
+/// One reply waits 20 s for its pages in all, and asks a worker that let one go
+/// unanswered for no other.
+#[test]
+fn a_reply_does_not_wait_long_for_pages_its_worker_never_hands_over() {
+    for (slow, asked) in [(Duration::from_secs(5), 3), (Duration::ZERO, 1)] {
+        let (directory, harness, mut router) = claude_fixture("worker");
+        router.pages = directory.path().join("pages");
+        router.silent.slow = slow;
+        {
+            let mut h = harness.lock();
+            let process = vendetta_protocol::process_key("boot", "claude", 170, "9");
+            h.agents[0]["process_key"] =
+                json!(vendetta_protocol::worker_key("57d7de7dc0f986f4", &process).unwrap());
+            h.shows_pages = true;
+            h.silent_pages = Some(Vec::new());
+            let own = "file:///home/m/.local/state/vendetta/pages";
+            let links = format!("[a]({own}/a.html) [b]({own}/b.html) [c]({own}/c.html)");
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", &links)], false),
+            );
+        }
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["a b c"]);
+        let waits = harness.lock().silent_pages.clone().unwrap();
+        assert_eq!(waits.len(), asked, "{slow:?}");
+        assert!(waits[0] <= Duration::from_secs(20), "{waits:?}");
+        assert!(waits.is_sorted_by(|a, b| a > b), "one limit for all");
+    }
+}
+
 /// The coordinator's link to a page of a worker the agent does not run on stays as
 /// it is: its own worker is never asked for that page, of which it may have a copy.
 #[test]

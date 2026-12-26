@@ -14,13 +14,18 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{fleet_page, page_of, web_base};
+use vendetta_protocol_rt::deadline;
 
 /// The largest page copied, as the app's own pages.
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 /// The most pages one reply carries.
 const MAX_PAGES: usize = 3;
+/// How long one reply's pages take in all: the router's thread, and every chat
+/// with it, waits for them.
+const PAGES_TIME: Duration = Duration::from_secs(20);
 
 /// A page link in a reply: where its target is written, and the page it names,
 /// its file name without `.html`.
@@ -272,6 +277,12 @@ impl Router {
         if links.is_empty() {
             return text.to_owned();
         }
+        deadline::by(Instant::now() + PAGES_TIME, || {
+            self.link_pages(agent, text, links)
+        })
+    }
+
+    fn link_pages(&mut self, agent: &Agent, text: &str, links: Vec<PageLink>) -> String {
         let home = self.home(agent, links.iter().any(|link| link.named.web.is_some()));
         let mut found: Vec<(Vec<Page>, Option<PathBuf>)> = Vec::new();
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();

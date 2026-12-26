@@ -30,6 +30,13 @@ pub fn open_with(
         if !super::super::is_observation(name) {
             harness.record_effect(name);
         }
+        if super::super::is_observation(name)
+            && args["id"]
+                .as_str()
+                .is_some_and(|id| harness.silent.contains(id))
+        {
+            return Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into());
+        }
         if let Some(refusal) = &harness.refuse_reads
             && name == "read_agent_messages"
         {
@@ -59,6 +66,11 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
             }
             // By its name on the worker: a sandbox's with the sandbox's.
+            "read_page" if harness.silent_pages.is_some() => {
+                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
+                harness.silent_pages.as_mut().unwrap().push(left);
+                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
+            }
             "read_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness.worker_pages.get(page).context("No such page")?;

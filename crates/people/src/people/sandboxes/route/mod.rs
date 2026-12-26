@@ -194,7 +194,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             control.require_owner(name)?;
             let named = std::mem::replace(&mut read.page, page);
             read.at = None;
-            match link.call(name, serde_json::to_value(read)?, Duration::from_secs(60)) {
+            match link.call(name, serde_json::to_value(read)?, timeout(name, args)) {
                 Ok(page) => {
                     let mut page: wire::PageFile = serde_json::from_value(page)?;
                     page.page = named;

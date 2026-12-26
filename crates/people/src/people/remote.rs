@@ -240,10 +240,62 @@ impl Bounds {
         if self.slow.contains(&method) {
             self.long
         } else {
-            self.short
+            read_time(method).map_or(self.short, |most| most.min(self.short))
         }
     }
+
+    /// How long the side that asks for a forwarded method waits: past
+    /// [`Self::timeout`], to hear why the other gave up.
+    pub fn wait(&self, method: &str, args: &Value) -> Duration {
+        self.timeout(method, args) + Duration::from_secs(5)
+    }
 }
+
+/// What the coordinator gives a worker for another's call.
+pub const FLEET: Bounds = Bounds {
+    wait_max: 600,
+    slow: &[
+        "create_agent",
+        "start_master",
+        "resume_agent",
+        "delete_agent",
+        "close_agent",
+        "kill_agent",
+        "restart_agent",
+        "close_idle_agent",
+    ],
+    long: Duration::from_secs(180),
+    short: Duration::from_secs(60),
+};
+
+/// The longest a read takes, over every place on its way. A chat router makes
+/// them on the one thread all its chats share, between their messages, so a
+/// place that hangs is given up sooner the less it is asked for.
+fn read_time(method: &str) -> Option<Duration> {
+    match method {
+        // What an agent does now, and whether it is there, asked of each in turn.
+        "conversation_unsaved"
+        | "idle_agent_status"
+        | "process_gone"
+        | "process_replaced"
+        | "read_agent"
+        | "read_agent_approval"
+        | "read_agent_dialog"
+        | "read_agent_progress"
+        | "read_agent_question"
+        | "read_agent_todos" => Some(Duration::from_secs(12)),
+        // Opened by the owner, whose apps wait 20 s.
+        "read_agent_page" | "read_page" => Some(PAGE),
+        // Messages with their images, and files.
+        "agent_info" | "prepare_agent_messages" => Some(READ),
+        _ => method.starts_with("read_").then_some(READ),
+    }
+}
+
+/// The longest any read takes ([`Bounds::timeout`]).
+pub const READ: Duration = Duration::from_secs(40);
+/// How long another place has to hand over a page.
+pub const PAGE: Duration = Duration::from_secs(10);
 
 pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or_default()
@@ -498,9 +550,12 @@ mod tests {
             Duration::from_secs(200)
         );
         assert_eq!(
-            bounds.timeout("read_agent", &json!({})),
+            bounds.timeout("send_message", &json!({})),
             Duration::from_secs(70)
         );
+        assert_eq!(bounds.timeout("read_agent_messages", &json!({})), READ);
+        assert_eq!(bounds.timeout("read_page", &json!({})), PAGE);
+        assert!(bounds.timeout("read_agent", &json!({})) < READ);
     }
 
     /// A prompt goes by the remote's name wherever an answer names it, and
