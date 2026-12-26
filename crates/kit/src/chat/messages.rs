@@ -731,7 +731,6 @@ fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> (HashSet<String
         true => at.get(id).copied(),
         false => list.iter().position(|m| m.id == id),
     };
-    // What each live message of the batch stood for as it was held.
     // A message being sent has no ID of the server's yet.
     let sending = |m: &Message| {
         let client = m.client_id.as_ref().filter(|_| m.from == Sender::Owner)?;
@@ -739,6 +738,7 @@ fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> (HashSet<String
             |held: &Message| held.from == Sender::Owner && held.client_id.as_ref() == Some(client);
         list.iter().rposition(sent)
     };
+    // What each live message of the batch stood for as it was held.
     let before = batch.iter().map(|m| held(&m.id).or_else(|| sending(m)));
     let before: Vec<Option<usize>> = before.collect();
     drop(at);
