@@ -309,8 +309,7 @@ impl Chat {
     /// Which entries the owner's messages of chat `k` stand for, as a frame's `copies` says.
     fn note_copies(&mut self, k: &str, frame: &Value) {
         let copies = frame.get("copies").and_then(Value::as_object);
-        let list = self.state.messages.get_mut(k);
-        for (list, copies) in list.zip(copies) {
+        if let Some((list, copies)) = self.state.messages.get_mut(k).zip(copies) {
             for message in list.iter_mut().filter(|m| m.from == Sender::Owner) {
                 if let Some(entry) = copies.get(&message.id).and_then(Value::as_str)
                     && !message.copies.has(entry)

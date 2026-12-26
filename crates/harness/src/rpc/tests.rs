@@ -74,6 +74,7 @@ impl Harness for Echo {
                 final_reference: None,
                 schedule_run: Some("run".into()),
                 error: true,
+                record: None,
             }],
             has_more: true,
             reset: false,

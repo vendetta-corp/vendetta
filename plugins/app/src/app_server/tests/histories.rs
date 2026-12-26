@@ -1476,7 +1476,7 @@ struct Alone {
     child: std::process::Child,
     said: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
     address: String,
-    folder: tempfile::TempDir,
+    _folder: tempfile::TempDir,
 }
 
 impl Alone {
@@ -1496,7 +1496,7 @@ impl Alone {
             child,
             said,
             address: String::new(),
-            folder,
+            _folder: folder,
         };
         alone.address = alone.hear("address ");
         alone
