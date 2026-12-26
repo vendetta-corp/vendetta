@@ -454,10 +454,12 @@ impl App {
             Outcome::Stay => {}
             Outcome::Connect(host) => {
                 self.config.host = (!host.here).then(|| host.id.clone());
+                self.notice.clear();
                 // The last one holds what it could not send for when it is chosen again.
                 if let Some(mut last) = self.chats.take()
                     && let Some(id) = last.leave()
                 {
+                    self.notice = last.waiting_words().unwrap_or_default();
                     self.chats_left.insert(id, last);
                 }
                 if let Some(mut back) = self.chats_left.remove(&self.config.host) {

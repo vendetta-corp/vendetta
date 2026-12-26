@@ -5762,12 +5762,17 @@ fn choosing_another_computer_and_back_finds_what_was_not_sent() {
     };
     let chats = app.chats.as_mut().unwrap();
     let id = chats.model.send("t2", "hi", None, &[], &[]).unwrap();
+    app.chats_shown = true;
     connect(&mut app, false);
     assert!(!holds(&app, &id), "pi never had it");
+    let screen = crate::test_support::screen(140, 30, |frame| app.draw(frame));
+    let said = "1 message waits for this computer; closing the chooser loses it.";
+    assert!(screen.contains(said), "{screen}");
     assert_eq!(app.config.host.as_deref(), Some("w3"));
     connect(&mut app, true);
     assert!(holds(&app, &id));
     assert_eq!(app.config.host, None);
+    assert_eq!(app.notice, "", "nothing waits for pi");
 }
 
 #[test]

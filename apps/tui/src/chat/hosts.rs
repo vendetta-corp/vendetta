@@ -253,6 +253,24 @@ impl ChatView {
         Some(self.host.as_ref().map(|host| host.id.clone()))
     }
 
+    /// What waits here for it to be chosen again, to say as it is left.
+    pub(crate) fn waiting_words(&self) -> Option<String> {
+        use vendetta_kit::models::{Delivery, Sender};
+        let waits = (self.model.chat.state.messages.values().flatten())
+            .filter(|m| m.from == Sender::Owner)
+            .filter(|m| matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed)))
+            .count();
+        let (messages, wait, them) = match waits {
+            0 => return None,
+            1 => ("message", "waits", "it"),
+            _ => ("messages", "wait", "them"),
+        };
+        Some(format!(
+            "{waits} {messages} {wait} for {}; closing the chooser loses {them}.",
+            self.place()
+        ))
+    }
+
     /// The owner chose it again: it links anew, holding what it held.
     pub(crate) fn come_back(&mut self, chosen: Option<String>) {
         self.start = Start::Planning(super::planning(self.wake.clone(), chosen.clone()));
