@@ -223,7 +223,10 @@ class Host:
                 break
             if last:
                 raise Failed(f"copy: {done.stderr.decode(errors='replace').strip()[-300:]}")
-        self.step("take", commit, 240)
+        # A copy of the message log needs the worker stopped: only when the version may change its format.
+        was = self.before["commit"]
+        self.log = [] if was and (form := says(commit, LOG)) is not None and says(was, LOG) == form else ["log"]
+        self.step("take", commit, 600, *self.log)
         self.say("copied and checked")
 
     def wrong(self, now):
@@ -281,10 +284,7 @@ class Host:
     def install(self, commit):
         """Installs the commit and checks it; goes back and raises when a check fails."""
         try:
-            # A copy of the message log needs the worker stopped: only when the version may change its format.
-            was = self.before["commit"]
-            kept = [] if was and (form := says(commit, LOG)) is not None and says(was, LOG) == form else ["log"]
-            said = self.step("install", commit, 660, *kept)
+            said = self.step("install", commit, 660, *self.log)
             now, bad = self.settled(commit)
             if bad:
                 raise Failed("; ".join(bad))
@@ -408,7 +408,12 @@ def deploy(args):
             def back(host):
                 if len(args.back) < 7 or not host.asked.startswith(args.back):
                     raise Failed(f"the last deploy here was {host.asked[:9] or 'none'}")
+                if was := host.host_sh("was", host.asked, 60):
+                    host.before = {**parsed(was), "agents": host.before["agents"]}  # those of now must go on
                 host.say(host.host_sh("back", host.asked, 360, "any") or "went back")
+                _, left = host.settled()
+                if left:
+                    raise Failed(f"it went back, but: {'; '.join(left)}")
 
             _, failed = together(hosts, back)
             return failed, off

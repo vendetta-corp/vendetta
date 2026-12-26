@@ -40,8 +40,19 @@ case "$1" in
     list-units) for unit in *; do for name in "$@"; do [[ "$unit" != $name ]] || echo "$unit loaded active running"; done; done;;
     show) cut -d' ' -f1 "$2";;
     stop) rm "$2";;
-    restart) rm -f "$2"; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
+    restart) [ ! -e "$T/cut" ] || { rm "$T/cut"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
+        rm -f "$2"; [ ! -e "$T/dead" ] || exit 1; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
 esac
+"""
+SYSTEMD_RUN = """#!/bin/bash
+echo "$*" >> "$HOME/scopes"
+while [[ "$1" == --* ]]; do shift; done
+exec "$@"
+"""
+# `broken` holds the seconds until it fails.
+SQLITE = """#!/bin/bash
+[ ! -e "$T/broken" ] || { touch "$T/began"; sleep "$(cat "$T/broken")"; exit 1; }
+exec REAL "$@"
 """
 READLINK = """#!/bin/bash
 [[ "$1" == /proc/* ]] || exec /usr/bin/readlink "$@"
@@ -145,7 +156,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="vendetta-deploy-") as folder:
         top = Path(folder).resolve()
         for name, text in (("ssh", SSH), ("uname", UNAME), ("systemctl", SYSTEMCTL), ("readlink", READLINK), ("gh", GH),
-                           ("launchctl", LAUNCHCTL), ("df", DF), ("ldd", "#!/bin/bash\n")):
+                           ("launchctl", LAUNCHCTL), ("df", DF), ("systemd-run", SYSTEMD_RUN),
+                           ("sqlite3", SQLITE.replace("REAL", shutil.which("sqlite3") or "sqlite3-is-missing")), ("ldd", "#!/bin/bash\n")):
             write(top / "bin" / name, text)
         os.environ.update(T=str(top), PATH=f"{top}/bin:{os.environ['PATH']}", XDG_CONFIG_HOME=str(top / "config"),
                           HOME=str(top / "me"), VENDETTA_TEST_DEPLOY_SETTLE_MS="1500")
@@ -280,6 +292,39 @@ def main() -> None:
         deploy("--back", NEW, "--host", "lap")
         all_run(OLD)
 
+        # The copy fails with no deploy.py left to go back: the services stopped for it run again.
+        said(log2=[NEW])
+        (top / "broken").write_text("2")
+        begun = subprocess.Popen([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), "--host", "lap"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        wait(lambda: (top / "began").exists())
+        assert not (lap / "units" / NOTIFY).exists()
+        os.killpg(begun.pid, signal.SIGKILL)
+        begun.wait()
+        wait(lambda: (lap / "units" / NOTIFY).exists() and (lap / "units" / SCHEDULE).exists())
+        assert "--scope" in (lap / "scopes").read_text(), "an install in its caller's pane ends with it"
+        for left in ("broken", "began"):
+            (top / left).unlink()
+        said()
+
+        # Going back is cut short, and the same commit comes again: what is left of before/ is put back first.
+        (top / "cut").touch()
+        deploy("--back", NEW, "--host", "lap", ok=False)
+        assert "reached=back\n" in state(lap) and "open=1" in state(lap), state(lap)
+        deploy("--host", "lap")
+        assert running(lap) == NEW
+
+        # Going back by hand is checked too.
+        (top / "dead").touch()
+        out = deploy("--back", NEW, "--host", "lap", ok=False)
+        assert f"it went back, but: not running: {NOTIFY} {SCHEDULE}" in out and "all done" not in out, out
+        (top / "dead").unlink()
+        for unit in (NOTIFY, SCHEDULE):
+            subprocess.run(["systemctl", "--user", "restart", unit], env={**os.environ, "HOME": str(lap)}, check=True)
+        calls = (lap / "calls").read_text().splitlines()
+        assert f"--user reset-failed {NOTIFY}" in calls, calls
+        all_run(OLD)
+
         # deploy.py ends while a Mac installs: the install does not. Another commit waits for it to be
         # checked, and the same one checks it against what ran before.
         (top / "slow").touch()
@@ -291,6 +336,16 @@ def main() -> None:
         assert "did not end on air" in deploy(BAD, "--host", "air", ok=False)
         wait(lambda: "install\\ ended" in state(air))
         (top / "slow").unlink()
+        # A kit that does not unpack leaves the one going back needs.
+        there = air / f".cache/vendetta-deploy/{NEW}"
+        (there / "vendetta-kit.tar.gz").write_bytes(b"no archive")
+        for part in ("core", "plugins"):
+            shutil.copy(top / f"vendetta-{NEW}/vendetta-{part}-{TARGETS[1]}.tar.gz", there)
+        (there / "SHA256SUMS").write_text("".join(
+            f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in there.glob("*.gz")))
+        taken = subprocess.run(["bash", str(ROOT / "scripts/deploy/host.sh"), "take", NEW, "again"],
+                               env={**os.environ, "HOME": str(air)}, capture_output=True, text=True)
+        assert taken.returncode and (there / "kit/install.sh").exists(), taken.stdout + taken.stderr
         assert running(air) == NEW and len(list((air / "units").iterdir())) == 2
         assert "it is done again, and checked" in deploy("--host", "air")
         assert "open=''" in state(air) and "nothing to do" in deploy("--host", "air")

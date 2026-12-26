@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # One machine's side of deploy.py, which copies it there: host.sh STEP COMMIT RUN [log].
+#   `log`, to take and install: the message logs are kept too
 #   facts    what runs there now, for deploy.py to compare; changes nothing
 #   was      the facts from before COMMIT was installed
 #   take     checks what was copied to ~/.cache/vendetta-deploy/COMMIT and unpacks it beside the install
-#   install  keeps what is installed in before/, installs COMMIT, restarts what ran; `log`: keeps the message logs too
+#   install  keeps what is installed in before/, installs COMMIT, restarts what ran
 #   back     puts before/ back
 #   done     the commit stays: older copies go
 #   people   brings people's workers and sandboxes to the install
@@ -13,8 +14,8 @@
 #   ran      the services that ran before, all of which must run after
 #   reached  the last step begun or ended; `pid` runs it
 #   open     set from the install until its checks passed or it went back: before/ is what to go back to
-# install, back and people run in a session of their own: neither a lost connection, deploy.py's end nor the
-# worker's restart ends them. A step called again waits for the one that runs. bash 3.2, macOS's.
+# install, back and people run in a session and, on Linux, a systemd scope of their own: neither a lost connection,
+# deploy.py's end, its pane's nor the worker's restart ends them. A step called again waits for the one that runs. bash 3.2, macOS's.
 set -euo pipefail
 step="$1" commit="${2:-}" run="${3:-}" with_log="${4:-}"
 root="$HOME/.cache/vendetta-deploy" here="$HOME/.cache/vendetta-deploy/$commit"
@@ -90,6 +91,8 @@ bring_up() {
     for name in $(replaced); do good="${good/ $name / }"; done
     for name in $ran; do
         [[ "$good" != *" $name "* ]] || continue
+        # One that kept ending is started again only once that is forgotten.
+        [[ -n "$mac" ]] || systemctl --user reset-failed "$name" 2>/dev/null || true
         if [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
             && echo "restarted $name" || echo "$name did not start"
     done
@@ -132,14 +135,16 @@ take() {
     if [[ -n "$open" && "$asked" != "$commit" ]]; then
         echo "a deploy of $asked did not end here: deploy it again, or go back from it (--back ${asked:0:9})"; exit 1
     fi
+    [[ -z "$with_log" || -z "$(logs)" ]] || command -v sqlite3 >/dev/null || { echo "sqlite3 is not installed: the message log cannot be kept"; exit 1; }
     cd "$here"
     [[ -n "$open" ]] || rm -rf before
     asked="$commit" by="$run" reached=take pid=$$; save
     for file in *.tar.gz; do
         grep -qE "^$(sha "$file") [ *]$file\$" SHA256SUMS || { echo "$file is damaged"; exit 1; }
     done
-    rm -rf kit programs unpacked; mkdir kit programs unpacked
-    tar -xzf vendetta-kit.tar.gz -C kit
+    rm -rf kit.new programs unpacked; mkdir kit.new programs unpacked
+    tar -xzf vendetta-kit.tar.gz -C kit.new
+    rm -rf kit; mv kit.new kit  # going back needs one
     target="$(basename vendetta-core-*.tar.gz .tar.gz)"; target="${target#vendetta-core-}"
     tar -xzf "vendetta-core-$target.tar.gz" -C programs
     tar -xzf "vendetta-plugins-$target.tar.gz" -C unpacked
@@ -191,7 +196,6 @@ keep() {
 keep_logs() {
     local file name
     [[ -n "$(logs)" ]] || return 0
-    command -v sqlite3 >/dev/null || { echo "sqlite3 is not installed: the message log cannot be kept"; exit 1; }
     for name in $ran; do
         if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi
     done
@@ -214,6 +218,9 @@ install_here() {
     local source name
     open=1; save  # before anything changes: with no before/ yet, going back has nothing to do
     keep; save
+    # Cut short from here on, what ran runs again, whether or not deploy.py is there to go back; `back` does it itself.
+    trap 'bring_up needed 9>&- || true' EXIT
+    trap 'trap - EXIT; exit 143' TERM
     [[ -z "$with_log" ]] || keep_logs
     cd "$here/kit"
     if [[ -n "$coordinator" ]]; then
@@ -233,6 +240,7 @@ install_here() {
         bring_up needed
     fi
     echo "$commit" >"$bin/.vendetta-commit.new"; mv -f "$bin/.vendetta-commit.new" "$bin/.vendetta-commit"  # before/ links the old one
+    trap - EXIT TERM
 }
 
 # Can be run again after it was cut short: nothing leaves before/ until it is in its place.
@@ -273,10 +281,12 @@ back() {
     open=""
 }
 
-# Runs `host.sh NAME-now` in a session of its own, which holds the lock this shell took, and waits for its end.
+# Runs `host.sh NAME-now` apart from this shell, which holds the lock this shell took, and waits for its end.
 apart() { # NAME SECONDS
+    local scope=(systemd-run --user --scope --quiet --collect)
+    [[ -z "$mac" ]] || scope=(env)
     reached="$1"
-    perl -MPOSIX -e 'setsid; exec @ARGV' bash "$here/host.sh" "$1-now" "$commit" "$run" "$with_log" >"$here/$1.log" 2>&1 </dev/null &
+    perl -MPOSIX -e 'setsid; exec @ARGV' "${scope[@]}" bash "$here/host.sh" "$1-now" "$commit" "$run" "$with_log" >"$here/$1.log" 2>&1 </dev/null &
     await "$1" "$2"
 }
 await() { # NAME SECONDS: its end, however it ended, is when the lock is free
@@ -296,7 +306,10 @@ case "$step" in *-now) ;; *) trap echo_end EXIT ;; esac
 case "$step" in
     facts) facts ;;
     was) cat "$here/before/facts" 2>/dev/null || true ;;
-    take) lock 60 || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }; take 9>&- ;;
+    take) lock 60 || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }
+        # Going back was cut short: before/ has only the rest of what was there.
+        [[ -z "$open" || "$asked" != "$commit" || "$reached" != back ]] || apart back 300
+        take 9>&- ;;
     install)
         if ! lock 1; then mine; await install 600
         else
