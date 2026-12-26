@@ -1186,6 +1186,9 @@ pub struct PageFile {
     pub page: String,
     /// Its HTML, base64.
     pub data: String,
+    /// What was kept here earlier: its sandbox could not be asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub copy: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

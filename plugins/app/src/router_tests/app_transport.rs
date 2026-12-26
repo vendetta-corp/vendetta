@@ -2085,6 +2085,57 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     assert!(files_containing(directory.path(), "32.5x11").is_empty());
 }
 
+/// A reply's link to its worker's own page attaches the page however it is
+/// written, bare as well as in Markdown, and keeps its words.
+#[test]
+fn app_replies_attach_the_page_they_link_bare_or_not() {
+    let state = tempfile::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("linked pages");
+    instance.set_var("XDG_STATE_HOME", state.path());
+    instance.run(|| {
+        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        let pages = vendetta_chat_router::pages_directory();
+        fs::create_dir_all(&pages).unwrap();
+        fs::write(pages.join("leg_day [2].html"), "<title>Legs</title>").unwrap();
+        harness.lock().app_url = Some("wss://desk.ts.net:8743/v1".into());
+        router.tick().unwrap();
+        let web = "https://desk.ts.net:8743/?page=leg_day%20%5B2%5D";
+        let file = format!("file://{}", pages.join("leg_day%20[2].html").display());
+        for (step, (written, shown)) in [
+            (
+                format!("Done: {web}."),
+                format!("Done: [leg\\_day \\[2\\]]({file})."),
+            ),
+            (format!("See <{web}>"), format!("See <{file}>")),
+            (format!("[Legs]({web})"), format!("[Legs]({file})")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let from = match step {
+                0 => "baseline".to_owned(),
+                step => format!("next-{}", step - 1),
+            };
+            harness.lock().batches.insert(
+                Some(from),
+                batch(
+                    &format!("next-{step}"),
+                    &[(&format!("m{step}"), &written)],
+                    false,
+                ),
+            );
+            for _ in 0..3 {
+                router.tick().unwrap();
+            }
+            let reply = app_messages(&hub).pop().unwrap();
+            assert_eq!(reply["text"], shown, "{written}");
+            let blobs = reply["blobs"].as_array().map_or(0, Vec::len);
+            assert_eq!(blobs, 1, "{written}: {reply}");
+            assert_eq!(reply["blobs"][0]["mime"], "text/html", "{written}");
+        }
+    });
+}
+
 /// An alert as the worker lists it, set `ahead_ms` before it is due.
 fn listed_alert(
     id: u64,

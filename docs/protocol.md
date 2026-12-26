@@ -1228,7 +1228,7 @@ its own agents' do, read from the sandbox's activity feed.
 | `read_agent_file {id, anchor, message_id?, cursor?, path, offset?, max_bytes?, stamp?}` | A piece (base64, at most 4 MiB) of a document, video, audio file, or subtitle track linked in the agent's reply identified by `anchor` (and optional `message_id` / `cursor`) at `path` on a host agent's worker, when the router runs away from that disk (another worker, or the coordinator's app): returns `{id, size, offset, data, stamp?, refusal?}`, matching `path` against that reply's links on the worker, probing its file type, refusing by `Refusal::code()`, and detecting changes mid-read via `stamp`. Refused for sandbox agents (`sandbox_unsupported`). Owner-only (`owner_only`), including over the coordinator's link from the owner's own workers and plugins. Never retried. |
 | `stage_agent_file {id, upload?, offset, size, data, video?, extension}` | A piece (base64, at most 4 MiB) of a file the owner sends an agent, written on the agent's worker in a private media folder of its notifications directory, kept 24 hours (256 files, 1152 MiB at most): the first piece starts at 0 and names no `upload`; each next names the one the first returned and starts where the last ended. Returns `{id, upload, path?}`, `path` once the last piece is written. A file is 1 byte to 256 MiB; a video's `extension` is `mp4` or `mov`. The owner's and supervised plugins' (`owner_only`), or another worker's over the coordinator's link. An upload with no piece for 10 minutes ends, its file removed. Never retried. |
 | `read_agent_page {id, page}` | For a sandbox agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the sandbox's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the sandbox's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. The owner's and supervised plugins' (`owner_only`), or another worker's over the coordinator's link. |
-| `read_page {page, at?}` | A page of a worker's pages folder by its file name without `.html`, as `{page, data}`, base64 HTML, at most the pages size limit. `SANDBOX--PAGE` is read in that project sandbox, or from the copy a reply left on its host. `at` names another worker of the fleet, which answers it. The app reads another worker's pages with it. The owner's and supervised plugins' (`owner_only`). |
+| `read_page {page, at?}` | A page of a worker's pages folder by its file name without `.html`, as `{page, data, copy?}`, base64 HTML, at most the pages size limit. `SANDBOX--PAGE` is read in that project sandbox; while that is out of reach or does not answer, it is the copy a reply left on its host, with `copy` true. `at` names another worker of the fleet, which answers it. The app reads another worker's pages with it. The owner's and supervised plugins' (`owner_only`). |
 | `page_state {page, at?, etag?}` | The JSON a page saved with `vendetta.state.save`, from `<page>.state.json` beside it: `{page, state, etag, sandbox?}`, `state` `null` before the first save. `page` and `at` as in `read_page`, but a sandbox's is read there alone, `sandbox` its name. With the `etag` of an earlier answer, a state that still is that one answers `unchanged: true` and `state: null`. The owner's and supervised plugins' (`owner_only`). |
 | `save_page_state {page, state, at?}` | Replaces it, at most 256 KiB, where `page_state` reads it: `{page, sandbox?}` once it is written there. Refused while that worker or sandbox cannot be reached. The owner's and supervised plugins' (`owner_only`). |
 
@@ -2812,12 +2812,12 @@ it dispatches: a stale claim never runs. A claim the coordinator cannot hear run
 the cache and is kept (`unsynced`) until the link is back. A scheduler or
 `vendetta schedule` beside the worker reaches the link through the worker's
 `schedule_sync {method, params}`; only the owner and the scheduler touch the Master's
-schedules. `run_schedule` on another worker's schedule runs it there; a trigger's
-outcome there is `elsewhere`. Each worker keeps the history of its own runs, and
-`schedule_history` lists every linked worker's, an agent seeing another's only of a schedule
-listed here that does not prompt the Master, since that schedule was made. On join,
-the schedules a worker kept alone become the coordinator's; on leave, it keeps those it
-was the target of.
+schedules, and the worker dates a new record itself (`created_minute`). `run_schedule` on
+another worker's schedule runs it there; a trigger's outcome there is `elsewhere`. Each
+worker keeps the history of its own runs, and `schedule_history` lists every linked
+worker's, an agent seeing another's only of a schedule listed here that does not prompt
+the Master, from the minute after that schedule was made. On join, the schedules a worker
+kept alone become the coordinator's; on leave, it keeps those it was the target of.
 
 ### Rollouts
 
@@ -2830,15 +2830,18 @@ anything else is refused `release_refused`. A coordinator cannot make a worker r
 the owner's workers did not sign.
 
 A rollout installs one revision everywhere together: the coordinator first, then every
-enrolled worker at once, each with its triple's release. Each is healthy once it relinks
+enrolled worker but the [hosts](#hosts) workers made at once, each with its triple's release. Each is healthy once it relinks
 with the new build, answers, and its plugins are up. If any fails, every one returns to
-the previous revision. `rollout_start` is refused while one runs or while a linked
-worker's triple has no release. A rollout is `{revision, previous?, phase:
+the previous revision. `rollout_start` is refused while one runs, or while one of
+those workers is not linked or its triple has no release. A rollout is `{revision, previous?, phase:
 "coordinator"|"workers"|"rolling_back"|"done"|"rolled_back", started_ms, ended_ms?,
-coordinator, workers: [{id, state, error?}]}`, each state `waiting`, `applying`,
+coordinator, workers: [{id, state, error?}], left_out?: [{id, name, made_by?, run?,
+link_protocol, cut_off?}]}`, each state `waiting`, `applying`,
 `healthy`, `failed`, or `rolled_back`. A worker also has `sandboxes`, what its sandboxes'
 update did once it was healthy (`started`, `running`, `done`, `failed`, or `unreachable`),
-and `sandboxes_error`; it never moves the phase. `list_workers` lists each linked worker's
+and `sandboxes_error`; it never moves the phase. `left_out` is the made hosts, followed as
+they come and go until the rollout ends: `made_by` names the worker that made it, `run` marks
+a run, and `cut_off` one whose last `link_protocol` the coordinator's release no longer speaks. `list_workers` lists each linked worker's
 `sandboxes` with `outdated`, and `list_sandboxes` marks a sandbox made from another image
 than this install's `outdated`.
 

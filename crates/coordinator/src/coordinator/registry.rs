@@ -16,7 +16,8 @@ use std::{
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, Worker, WorkerState, valid_worker_id,
+        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, Worker, WorkerState,
+        valid_worker_id,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -141,6 +142,8 @@ pub struct Registry {
     /// Linked workers: the link session that holds each.
     live: Mutex<HashMap<String, u64>>,
     next_session: AtomicU64,
+    /// The link protocol each worker last linked with, since this coordinator started.
+    spoken: Mutex<HashMap<String, u32>>,
     /// When each worker's last link ended, since this coordinator started.
     gone: Mutex<HashMap<String, i64>>,
     /// When each linked worker's link began.
@@ -150,6 +153,12 @@ pub struct Registry {
     publish: Publish,
     /// Counts changes: each link tells its worker once it moved.
     version: AtomicU64,
+}
+
+/// Whether `record` holds `name`. Files are kept under a worker's name, and a
+/// Mac's disk takes `Mac` and `mac` for one.
+fn same_name(record: &Record, name: &str) -> bool {
+    record.name.to_lowercase() == name.to_lowercase()
 }
 
 impl Registry {
@@ -164,6 +173,7 @@ impl Registry {
             former: Mutex::new(file.former),
             live: Mutex::default(),
             next_session: AtomicU64::new(1),
+            spoken: Mutex::default(),
             gone: Mutex::default(),
             linked_at: Mutex::default(),
             opened_ms: now_ms(),
@@ -346,7 +356,7 @@ impl Registry {
             record.id = former.id;
             record.icon = former.icon;
             // Its name, unless another worker took it meanwhile.
-            if !records.iter().any(|other| other.name == former.name) {
+            if !records.iter().any(|other| same_name(other, &former.name)) {
                 record.name = former.name;
             }
         }
@@ -354,15 +364,16 @@ impl Registry {
             known.is_some() || records.len() < MAX_WORKERS,
             "This coordinator has {MAX_WORKERS} workers; remove one first"
         );
-        ensure!(
-            !records
-                .iter()
-                .enumerate()
-                .any(|(index, other)| Some(index) != known
-                    && (other.name == record.name || other.id == record.id)),
-            "A worker named {} is enrolled; remove it first, or join with another --name",
-            record.name
-        );
+        // One joining again took its name when it first joined.
+        let taken = |other: &&Record| same_name(other, &record.name) || other.id == record.id;
+        if known.is_none()
+            && let Some(other) = records.iter().find(taken)
+        {
+            bail!(
+                "A worker named {} is enrolled; remove it first, or join with another --name",
+                other.name
+            );
+        }
         ensure!(valid_worker_id(&record.id), "Not a worker id");
         record.token_sha256 = digest(token);
         if record.enrolled_ms == 0 {
@@ -463,6 +474,10 @@ impl Registry {
         self.save(&records)?;
         drop(records);
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
+        self.spoken
+            .lock()
+            .unwrap()
+            .insert(hello.worker_id.clone(), hello.protocol);
         // A newer link of the same worker replaces the older, which then ends.
         self.live
             .lock()
@@ -535,6 +550,32 @@ impl Registry {
         made.map(|record| record.id.clone()).collect()
     }
 
+    /// The hosts workers made, for a rollout to leave out; `before` is what it
+    /// knew of them, kept across the coordinator's restart.
+    pub(super) fn left_out(&self, before: &[RolloutLeftOut]) -> Vec<RolloutLeftOut> {
+        let spoken = self.spoken.lock().unwrap().clone();
+        let records = self.records.lock().unwrap();
+        let made = records.iter().filter(|record| record.made());
+        made.map(|record| {
+            let link_protocol = spoken.get(&record.id).copied().unwrap_or_else(|| {
+                let known = before.iter().find(|host| host.id == record.id);
+                known.map_or(LINK_PROTOCOL, |host| host.link_protocol)
+            });
+            let maker = records
+                .iter()
+                .find(|maker| Some(&maker.id) == record.provisioned_by.as_ref());
+            RolloutLeftOut {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                made_by: maker.map(|maker| maker.name.clone()),
+                run: record.run.is_some(),
+                link_protocol,
+                cut_off: link_protocol < LINK_PROTOCOL_MIN,
+            }
+        })
+        .collect()
+    }
+
     /// Refuses `what` for worker `id` when it runs on a host another worker
     /// made: such a worker is never sealed a synced credential, granted a
     /// lease, nor makes hosts itself.
@@ -602,6 +643,7 @@ impl Registry {
         self.save(&records)?;
         drop(records);
         self.live.lock().unwrap().remove(id);
+        self.spoken.lock().unwrap().remove(id);
         self.changed();
         Ok(true)
     }
@@ -697,15 +739,36 @@ mod tests {
         assert_eq!(registry.enroll(again, "token-3").unwrap(), a);
         assert_eq!(registry.records()[0].name, "a");
         // Another identity never takes its name.
-        let mut other = record("0000000000000003", "a");
-        other.identity_pub = "id-other".into();
-        assert!(registry.enroll(other, "x").is_err());
+        for name in ["a", "A"] {
+            let mut other = record("0000000000000003", name);
+            other.identity_pub = "id-other".into();
+            let refused = registry.enroll(other, "x").unwrap_err().to_string();
+            assert!(
+                refused.contains("A worker named a is enrolled"),
+                "{refused}"
+            );
+        }
         assert_eq!(
             registry
                 .enroll(record("0000000000000003", "b"), "x")
                 .unwrap(),
             "0000000000000003"
         );
+    }
+
+    #[test]
+    fn a_name_taken_meanwhile_in_another_case_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        registry.enroll(record(a, "desk"), "token-a").unwrap();
+        registry.leave(a, "token-a").unwrap();
+        registry.enroll(record(b, "Desk"), "token-b").unwrap();
+        let mut again = record("0000000000000001", "laptop");
+        again.identity_pub = "id-desk".into();
+        assert_eq!(registry.enroll(again, "token-2").unwrap(), a);
+        let names: Vec<_> = registry.records().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["Desk", "laptop"]);
     }
 
     #[test]

@@ -652,7 +652,12 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiActio
 /// Sends what changed in each held page to its viewers, the page read
 /// again from the worker when `fetch` names its plugin; drops pages no one
 /// has open.
-fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
+fn refresh(
+    shared: &Shared,
+    fetch: &HashSet<String>,
+    all: bool,
+    heartbeat: &vendetta_protocol_rt::Heartbeat,
+) {
     let held: Vec<(PageId, u64)> = {
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
         let mut open: HashSet<PageId> = ui.open.values().flatten().cloned().collect();
@@ -664,6 +669,7 @@ fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
             .collect()
     };
     for ((plugin, page), rev) in held {
+        heartbeat.beat();
         let id = (plugin.clone(), page.clone());
         let worker = if all || fetch.contains(&plugin) {
             let read = client(shared).and_then(|worker| {
@@ -865,7 +871,7 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                     announce(&shared);
                 }
                 if news || relinked.elapsed() >= RELINK {
-                    refresh(&shared, &fetch, all);
+                    refresh(&shared, &fetch, all, &heartbeat);
                     fetch.clear();
                     all = false;
                     relinked = Instant::now();

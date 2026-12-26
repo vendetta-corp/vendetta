@@ -380,8 +380,10 @@ impl Router {
         if let Some(status) = self.cached_idle(agent, self.idle_timeout.timeout_secs) {
             return Ok(status);
         }
-        let status: IdleStatus =
-            serde_json::from_value(self.call("idle_agent_status", json!({"id":agent.id}))?)?;
+        let read = self.reading(agent, |router| {
+            router.call("idle_agent_status", json!({"id":agent.id}))
+        })?;
+        let status: IdleStatus = serde_json::from_value(read)?;
         ensure!(
             status.id == agent.id
                 && bounded(&status.reason, 8192)

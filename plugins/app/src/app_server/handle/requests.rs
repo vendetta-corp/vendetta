@@ -332,7 +332,7 @@ pub(super) fn handle_fetch(shared: &Shared, value: &Value) -> Result<Option<Valu
     // A picture the worker drew, named by the SHA-256 of its bytes: any it
     // holds, as every device's rows name them; its bytes never change.
     if crate::app::is_picture(id) {
-        let png = agents::pictures_client(shared)?
+        let png = client(shared)?
             .request_timeout(
                 &vendetta_protocol::rpc::ui::PictureRead { id: id.to_owned() },
                 std::time::Duration::from_secs(10),

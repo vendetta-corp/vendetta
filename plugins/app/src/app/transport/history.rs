@@ -126,8 +126,21 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            state.follow_by_id(wire::MessageReceipt {
+                topic,
+                id: message_id.to_owned(),
+                receipt: delivery,
+                cancellable: false,
+            });
+            drop(state);
+            self.hub.changed.notify_all();
+            // A device without the message sees nothing of a dropped one: the chat says it.
+            return Ok(delivery != Some(wire::Receipt::Dropped));
         };
+        // Only a wait ends in not knowing: what is settled stays as it was told.
+        if delivery.is_none() && message.receipt != Some(wire::Receipt::Waiting) {
+            return Ok(false);
+        }
         if message.from != Sender::Owner || message.receipt == delivery {
             return Ok(message.from == Sender::Owner);
         }
@@ -150,7 +163,14 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            let Some(mut held) = state.followed(&topic, message_id).cloned() else {
+                return Ok(false);
+            };
+            held.cancellable = true;
+            state.follow_by_id(held);
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(true);
         };
         if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
             return Ok(false);

@@ -28,8 +28,8 @@ use tungstenite::{
 use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 
 use self::{
-    agents::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*, session::*,
-    voice::*, watchers::*,
+    agents::*, connections::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*,
+    session::*, voice::*, watchers::*,
 };
 
 pub(crate) const PATH: &str = "/v1";
@@ -71,9 +71,14 @@ const MAX_NARRATIONS: usize = 2;
 /// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
 /// The accept loop never blocks: it polls a nonblocking listener.
 const ACCEPT_WATCH: Duration = Duration::from_secs(60);
-/// A connection's pass: past a worker call's [`CALL_TIMEOUT`] and a write's 10 s.
+/// A connection's pass: past [`frame_time`] and a write's 10 s.
 const CONNECTION_WATCH: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long all that one frame of a device asks of the worker takes, on its
+/// connection's own thread. `VENDETTA_TEST_APP_FRAME_MS` in a test.
+fn frame_time() -> Duration {
+    vendetta_protocol::deadline("APP_FRAME", CALL_TIMEOUT)
+}
 /// A manual run launches or resumes an agent and waits for its prompt.
 const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 /// Failed authentications tolerated per window before all attempts wait.
@@ -145,13 +150,7 @@ struct Shared {
     tasks: AtomicBool,
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
-    client: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// Drawn pictures' own connection (`agents::pictures_client`).
-    pictures: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// Sends' page marks' own connection (`agents::page_marks_client`).
-    page_marks: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// Followed pages' own connection (`agents::pages_client`).
-    pages: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
+    connections: Connections,
     page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
@@ -309,10 +308,7 @@ pub(crate) fn start(
         control: options.control.clone(),
         tasks: AtomicBool::new(tasks_served(&options.control)),
         web,
-        client: Mutex::new(None),
-        pictures: Mutex::new(None),
-        page_marks: Mutex::new(None),
-        pages: Mutex::new(None),
+        connections: Connections::new(options.control.clone()),
         page_saves: fleet_pages::Saves::default(),
         calls: Mutex::new(Calls::default()),
         narrations: AtomicUsize::new(0),
@@ -370,6 +366,7 @@ impl Shared {
 }
 
 mod agents;
+mod connections;
 pub(crate) mod coordinator;
 mod fleet_pages;
 mod handle;

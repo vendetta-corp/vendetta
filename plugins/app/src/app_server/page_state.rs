@@ -525,7 +525,7 @@ fn ask_elsewhere(shared: &Shared) {
             Next::Ask(pages) => {
                 for (page, home, etag) in pages {
                     let turn = turn(shared);
-                    let read = pages_client(shared).and_then(|client| {
+                    let read = client(shared).and_then(|client| {
                         super::fleet_pages::read_there(&client, &home, Some(etag))
                     });
                     heard(shared, &page, read, turn);

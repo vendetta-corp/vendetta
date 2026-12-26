@@ -91,7 +91,7 @@ vendetta coordinator join https://coordinator.example.ts.net CODE
 ```
 
 `CODE` may be `-` to read it from stdin, keeping it off the command line. `join` takes `--name` (the host name by default; not `host`, which is each worker's own
-place, and no `/` or `~`) and `--tag` (the `[worker] tags` by
+place, no `/` or `~`, and no other worker's name in any case) and `--tag` (the `[worker] tags` by
 default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
 its id and token in `enrollment.json` there, and adds this to its config:
 
@@ -577,8 +577,13 @@ vendetta coordinator rollout REVISION   # update everything to it
 vendetta coordinator rollout            # how the last rollout went
 ```
 
-A rollout needs every worker linked. The coordinator installs the release on itself
-first and restarts on it. Then every worker fetches it, installs it, and restarts its
+A rollout needs every worker of yours linked. The [hosts](/running/hosts/) workers made have no
+part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
+under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
+updated: it ends with its agents. If the release changes the link protocol, the list says
+which of them stop linking until updated; this shows once the coordinator runs the
+release. The coordinator installs the release on itself
+first and restarts on it. Then every worker of yours fetches it, installs it, and restarts its
 scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
 healthy within its time, every one goes back to what it ran: the coordinator first,

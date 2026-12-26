@@ -127,6 +127,10 @@ pub struct Harness {
     pub listings_after_resume: Vec<Vec<Value>>,
     /// The worker refuses reading transcripts with this text.
     pub refuse_reads: Option<String>,
+    /// Agents, by handle, whose reads the worker never answers.
+    pub silent: std::collections::HashSet<String>,
+    /// How long each page asked of a worker may still take; it hands over none.
+    pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The worker's fired alerts, newest first.
     pub alerts: Vec<Value>,
     /// The conversations the worker says nothing was ever saved of.
@@ -386,6 +390,8 @@ pub struct Harness {
     pub holds_behind_questions: bool,
     /// Receipts shown on the owner's messages, by message.
     pub input_deliveries: Vec<(String, Option<crate::app_wire::Receipt>)>,
+    /// Where the last of them went.
+    pub delivered_to: Option<Destination>,
     /// The owner's messages Cancel was offered on.
     pub cancellables: Vec<String>,
     /// The worker's answer to `cancel_prompt`; it cancels when none.

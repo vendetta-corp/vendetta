@@ -8,6 +8,11 @@ use super::*;
 use crate::app::PageHome;
 use std::collections::HashMap;
 
+/// How long a page's worker has to hand it over, past what the coordinator
+/// gives that worker: the apps wait 20 s for what opens then, a copy too.
+/// `VENDETTA_TEST_PAGE_OPEN_MS` in a test.
+const OPEN_TIME: Duration = Duration::from_secs(15);
+
 type Call = Box<dyn FnOnce(&Arc<Shared>) -> Result<Option<Value>> + Send>;
 
 /// How long a page's worker or sandbox has to answer for its state: within
@@ -57,11 +62,15 @@ pub(super) fn call(
                 return Ok(None);
             };
             Box::new(move |shared| {
-                let copied = copy(shared, &worker, &page, &name);
-                // The copy here still opens while its worker cannot be asked.
-                let opened = shared.hub.lock().open_page(&name);
+                let (copy, silent) = match fetch(shared, &worker, &page, &name) {
+                    Ok(copy) => (copy, None),
+                    // The copy here opens while its worker cannot say how the page is.
+                    Err(error) if vendetta_protocol_rt::unanswered(&error) => (true, Some(error)),
+                    Err(answer) => return Err(answer),
+                };
+                let opened = shared.hub.lock().open_page(&name, copy);
                 opened
-                    .map_err(|missing| copied.err().unwrap_or(missing))
+                    .map_err(|missing| silent.unwrap_or(missing))
                     .map(Some)
             })
         }
@@ -96,15 +105,16 @@ pub(super) fn call(
     Ok(Some(call))
 }
 
-/// Copies the page as `worker` has it now, under the fleet's name for it.
-fn copy(shared: &Shared, worker: &str, page: &str, name: &str) -> Result<()> {
-    let reply = client(shared)?.call_timeout(
-        "read_page",
-        json!({"page": page, "at": worker}),
-        CALL_TIMEOUT,
-    )?;
+/// Copies the page as `worker` has it now, under the fleet's name for it:
+/// whether what it has is itself a copy, of a sandbox's it could not ask.
+fn fetch(shared: &Shared, worker: &str, page: &str, name: &str) -> Result<bool> {
+    let within = vendetta_protocol::deadline("PAGE_OPEN", OPEN_TIME);
+    let reply = vendetta_protocol_rt::deadline::by(Instant::now() + within, || {
+        client(shared)?.call("read_page", json!({"page": page, "at": worker}))
+    })?;
     let pages = shared.hub.lock().pages.clone();
-    crate::router::keep_page(&pages, name, &reply).map(drop)
+    crate::router::keep_page(&pages, name, &reply)?;
+    Ok(reply["copy"] == true)
 }
 
 /// A page's state as its home has it now; none when it is still `etag`'s.

@@ -127,11 +127,16 @@ impl State {
 
     /// A page by name as the web client opens it: its current blob ID and
     /// title, and the chat it was last delivered or pinned in (`null` for
-    /// the root chat or none).
-    pub(crate) fn open_page(&self, page: &str) -> Result<Value> {
-        let own = match self.page_home(page) {
-            PageHome::Here(own) => own,
-            PageHome::On { .. } => page.to_owned(),
+    /// the root chat or none). `copy`: what is here of another worker's may be
+    /// older than the page, as is all that is left of a worker's no longer in
+    /// the fleet.
+    pub(crate) fn open_page(&self, page: &str, copy: bool) -> Result<Value> {
+        let (own, left) = match self.page_home(page) {
+            PageHome::Here(own) => {
+                let left = own.contains('~');
+                (own, left)
+            }
+            PageHome::On { .. } => (page.to_owned(), false),
         };
         let page = own.as_str();
         ensure!(valid_page_name(page), "That is not a page");
@@ -139,7 +144,11 @@ impl State {
             .page_info(page)
             .context("That page is no longer in the pages folder")?;
         let topic = self.page_topic(page);
-        Ok(json!({"blob": info.blob, "title": info.title, "topic": topic}))
+        let mut opened = json!({"blob": info.blob, "title": info.title, "topic": topic});
+        if copy || left {
+            opened["copy"] = json!(true);
+        }
+        Ok(opened)
     }
 
     /// Where the agent of `topic` finds `page`, whose file here is `path`: the

@@ -18,7 +18,13 @@ use std::{
 };
 use vendetta_protocol::{
     Event, Frame, Harnesses, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
-    WORKER_STARTING, Welcome, deadline, read_frame_within, rpc, starting_limit,
+    WORKER_STARTING, Welcome, deadline, read_frame_within,
+    rpc::{
+        self,
+        coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN},
+        projects::refusals::WORKER_UNREACHABLE,
+    },
+    starting_limit,
 };
 
 /// The connection ended or timed out after a request was written, so the core
@@ -50,6 +56,28 @@ pub fn uncertain(error: &anyhow::Error) -> bool {
     error.downcast_ref::<Uncertain>().is_some()
 }
 
+/// What a refusal starts with when the place asked was not reached, or was and
+/// did not answer.
+const UNANSWERED: &[&str] = &[
+    "coordinator_busy",
+    COORDINATOR_UNREACHABLE,
+    "sandbox_busy",
+    "sandbox_stopped",
+    "sandbox_unreachable",
+    "sandbox_updating",
+    WORKER_STARTING,
+    WORKER_UNCERTAIN,
+    WORKER_UNREACHABLE,
+];
+
+/// Whether a read failed for want of an answer from where it was asked: any
+/// other error is that place's answer.
+pub fn unanswered(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    let code = text.split(':').next().unwrap_or_default();
+    uncertain(error) || UNANSWERED.contains(&code)
+}
+
 /// Whether the worker answered that it only just started ([`WORKER_STARTING`]).
 fn starting(error: &anyhow::Error) -> bool {
     error
@@ -61,7 +89,8 @@ type Reply = std::result::Result<Value, String>;
 
 struct Shared {
     writer: Mutex<UnixStream>,
-    pending: Mutex<Option<HashMap<u64, Sender<Reply>>>>,
+    /// Who waits for each answer to come; none where the caller gave up.
+    pending: Mutex<Option<HashMap<u64, Option<Sender<Reply>>>>>,
     next: AtomicU64,
     /// Events came faster than they were taken, and some were dropped.
     overflowed: AtomicBool,
@@ -338,7 +367,7 @@ impl Client {
             .unwrap()
             .as_mut()
             .context("Control connection is closed")?
-            .insert(id, tx);
+            .insert(id, Some(tx));
         let written = {
             let stream = self.shared.writer.lock().unwrap();
             let deadline = Instant::now() + timeout.unwrap_or_else(write_wait);
@@ -350,7 +379,7 @@ impl Client {
             written
         };
         if let Err(error) = written {
-            self.forget(id);
+            self.give_up(id);
             // A partial write may still reach the core as a complete frame.
             return Err(Uncertain(format!("Control request {method} failed: {error}")).into());
         }
@@ -365,16 +394,27 @@ impl Client {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(message)) => Err(Answered(message).into()),
             Err(reason) => {
-                self.forget(id);
+                self.give_up(id);
                 Err(Uncertain(format!("Control request {method} {reason}")).into())
             }
         }
     }
 
-    fn forget(&self, id: u64) {
-        if let Some(pending) = self.shared.pending.lock().unwrap().as_mut() {
-            pending.remove(&id);
+    fn give_up(&self, id: u64) {
+        if let Some(pending) = self.shared.pending.lock().unwrap().as_mut()
+            && let Some(waiter) = pending.get_mut(&id)
+        {
+            *waiter = None;
         }
+    }
+
+    /// The core still owes the answer to a call given up on, and answers a
+    /// connection's calls in turn: the next would wait behind it.
+    pub fn behind(&self) -> bool {
+        let pending = self.shared.pending.lock().unwrap();
+        pending
+            .as_ref()
+            .is_some_and(|pending| pending.values().any(Option::is_none))
     }
 
     pub fn subscribe(&self, topics: &[Topic]) -> Result<()> {
@@ -467,7 +507,7 @@ fn read_loop(
                     .lock()
                     .unwrap()
                     .as_mut()
-                    .and_then(|pending| pending.remove(&id));
+                    .and_then(|pending| pending.remove(&id).flatten());
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(reply);
                 }

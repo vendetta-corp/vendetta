@@ -3,7 +3,7 @@
 //! another machine. Each is read where the agent runs and copied here under a
 //! name of its own, and the link pointed at the copy.
 
-use super::{Agent, Router};
+use super::{Agent, Router, progress::escape_markdown};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
@@ -14,13 +14,18 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{fleet_page, page_of, web_base};
+use vendetta_protocol_rt::deadline;
 
 /// The largest page copied, as the app's own pages.
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 /// The most pages one reply carries.
 const MAX_PAGES: usize = 3;
+/// How long one reply's pages take in all: the router's thread, and every chat
+/// with it, waits for them.
+const PAGES_TIME: Duration = Duration::from_secs(20);
 
 /// A page link in a reply: where its target is written, and the page it names,
 /// its file name without `.html`.
@@ -30,6 +35,8 @@ struct PageLink {
     /// The whole link and its label's source, for a link whose page
     /// cannot be copied: it shows as its label.
     link: Option<(Range<usize>, Range<usize>)>,
+    /// Written as plain text, neither a Markdown link nor in `<…>`.
+    bare: bool,
     named: Named,
 }
 
@@ -39,7 +46,8 @@ struct Named {
     page: String,
     /// The web client a web link opens it in; none for a file.
     web: Option<String>,
-    /// A file in a folder named as the pages folder is.
+    /// A file in a folder that is where a worker's pages folder is, under its
+    /// state root (`vendetta_protocol_rt::state_directory`).
     kept: bool,
 }
 
@@ -58,7 +66,7 @@ fn linked_page(target: &str) -> Option<Named> {
         let path = Path::new(&path);
         kept = path
             .parent()
-            .is_some_and(|folder| folder.ends_with("pages"));
+            .is_some_and(|folder| folder.ends_with("vendetta/pages"));
         let file = path.file_name()?.to_str()?;
         file.strip_suffix(".html")?.to_owned()
     };
@@ -103,6 +111,7 @@ fn page_links(text: &str) -> Vec<PageLink> {
                 found.push(PageLink {
                     target: range.start + at..range.start + at + dest_url.len(),
                     link: label.map(|label| (range.clone(), label)),
+                    bare: false,
                     named,
                 });
             }
@@ -126,6 +135,7 @@ fn page_links(text: &str) -> Vec<PageLink> {
                         found.push(PageLink {
                             target: range.start + at..range.start + at + token.len(),
                             link: None,
+                            bare: true,
                             named,
                         });
                     }
@@ -196,9 +206,11 @@ struct Home {
     away: bool,
     /// Its worker's name in the fleet.
     worker: Option<String>,
-    /// The web clients whose links name its worker's pages: its own and the
-    /// coordinator's.
-    clients: Vec<String>,
+    /// Its worker's own web client, whose links name that worker's pages.
+    client: Option<String>,
+    /// The coordinator's, whose links name each worker's with that worker
+    /// ([`fleet_page`]).
+    fleet: Option<String>,
 }
 
 /// A page a link may name, by its name in the pages folder of the agent's
@@ -215,18 +227,27 @@ impl Home {
     /// The pages a link may name, likeliest first; none for a link to
     /// something else, or to this machine's own file.
     fn pages(&self, agent: &Agent, named: &Named) -> Vec<Page> {
+        let of_worker = self
+            .worker
+            .as_ref()
+            .and_then(|worker| page_of(worker, &named.page));
+        let in_client = |client: &Option<String>| named.web.is_some() && named.web == *client;
+        // Another worker's: the agent's own may have a copy, and is not asked for it.
+        if in_client(&self.fleet)
+            && !in_client(&self.client)
+            && of_worker.is_none()
+            && (agent.sandbox.is_none() || named.page.contains('~'))
+        {
+            return Vec::new();
+        }
         // A link of a web client's comes from the worker: an app's page is
         // there, whoever uses it. Another person's worker is none of the fleet's.
         let workers = agent.shared.is_none()
             && match &named.web {
-                Some(web) => self.clients.contains(web),
+                Some(_) => in_client(&self.client) || in_client(&self.fleet),
                 None => agent.sandbox.is_none() && self.away && named.kept,
             };
-        let own = self
-            .worker
-            .as_ref()
-            .and_then(|worker| page_of(worker, &named.page))
-            .unwrap_or(&named.page);
+        let own = of_worker.unwrap_or(&named.page);
         // A sandbox's agent names no other page of its host's.
         let own = (workers && (agent.sandbox.is_none() || app_page(&agent.conversation_key, own)))
             .then(|| Page::Own(own.to_owned()));
@@ -256,6 +277,12 @@ impl Router {
         if links.is_empty() {
             return text.to_owned();
         }
+        deadline::by(Instant::now() + PAGES_TIME, || {
+            self.link_pages(agent, text, links)
+        })
+    }
+
+    fn link_pages(&mut self, agent: &Agent, text: &str, links: Vec<PageLink>) -> String {
         let home = self.home(agent, links.iter().any(|link| link.named.web.is_some()));
         let mut found: Vec<(Vec<Page>, Option<PathBuf>)> = Vec::new();
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
@@ -276,10 +303,15 @@ impl Router {
                 }
             };
             match (path, link.link) {
-                (Some(path), _) => edits.push((
-                    link.target,
-                    format!("file://{}", path.display()).replace(' ', "%20"),
-                )),
+                (Some(path), _) => {
+                    let file = format!("file://{}", path.display()).replace(' ', "%20");
+                    // A file's address alone is no link: only a web client's is.
+                    let file = match link.bare {
+                        true => format!("[{}]({file})", escape_markdown(&link.named.page)),
+                        false => file,
+                    };
+                    edits.push((link.target, file));
+                }
                 // It still opens in the web client it names.
                 (None, _) if agent.sandbox.is_none() && link.named.web.is_some() => {}
                 (None, Some((whole, label))) => edits.push((whole, text[label].to_owned())),
@@ -307,7 +339,8 @@ impl Router {
         let mut home = Home {
             away,
             worker: agent.worker.as_ref().map(|worker| worker.name.clone()),
-            clients: Vec::new(),
+            client: None,
+            fleet: None,
         };
         if !away && !web {
             return home;
@@ -332,11 +365,8 @@ impl Router {
             } else {
                 Some(ask("app_address")["url"].clone())
             };
-            home.clients = [Some(fleet["app_url"].clone()), own]
-                .into_iter()
-                .flatten()
-                .filter_map(|url| web_base(url.as_str()?))
-                .collect();
+            home.client = own.and_then(|url| web_base(url.as_str()?));
+            home.fleet = fleet["app_url"].as_str().and_then(web_base);
         }
         home
     }
@@ -369,11 +399,11 @@ impl Router {
     }
 
     /// Copies a page here: from another machine by its name there, from a
-    /// sandbox of this one by its agent.
+    /// sandbox of this one or of another person by its agent.
     fn copy_page(&mut self, agent: &Agent, home: &Home, page: &Page) -> Result<PathBuf> {
         let (Page::Own(there) | Page::Sandboxed { name: there, .. }) = page;
         let (method, args, name) = match page {
-            Page::Sandboxed { inside, .. } if !home.away => (
+            Page::Sandboxed { inside, .. } if !home.away || agent.shared.is_some() => (
                 "read_agent_page",
                 json!({"id": agent.id, "page": inside}),
                 there.clone(),

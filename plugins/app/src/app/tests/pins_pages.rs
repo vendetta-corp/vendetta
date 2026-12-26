@@ -496,7 +496,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let first = topic(&mut app);
     let second = app.create("✓ Master", None).unwrap();
     let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
-    let open = |hub: &Hub| hub.lock().open_page("tracker").unwrap();
+    let open = |hub: &Hub| hub.lock().open_page("tracker", false).unwrap();
     assert_eq!(
         open(&hub),
         json!({"blob": blob, "title": "Tracker", "topic": null}),
@@ -514,7 +514,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
     reopened.lock().pages = pages.clone();
     assert_eq!(
-        reopened.lock().open_page("tracker").unwrap()["topic"],
+        reopened.lock().open_page("tracker", false).unwrap()["topic"],
         json!(second.thread)
     );
     // A reply in the root chat, and a deleted chat, leave no chat.
@@ -531,7 +531,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     assert_eq!(open(&hub)["blob"], rewritten);
     assert_eq!(open(&hub)["title"], "Tracker v2");
     for refused in ["missing", "../tracker", ".hidden", ""] {
-        assert!(hub.lock().open_page(refused).is_err(), "{refused}");
+        assert!(hub.lock().open_page(refused, false).is_err(), "{refused}");
     }
     // Only the newest pages are remembered.
     {

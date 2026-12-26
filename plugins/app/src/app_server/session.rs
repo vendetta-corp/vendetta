@@ -97,7 +97,12 @@ pub(super) fn session(
             match read_incoming(socket) {
                 Ok(Incoming::Json(value)) => {
                     last_frame = Instant::now();
-                    let reply = handle(shared, connection, device, &value);
+                    // One of many read at once, each asking the worker for itself.
+                    heartbeat.beat();
+                    let reply =
+                        vendetta_protocol_rt::deadline::by(last_frame + frame_time(), || {
+                            handle(shared, connection, device, &value)
+                        });
                     // A reply to the same burst follows what the frame just set.
                     out.1 = shared.hub.lock().live_diffs(connection);
                     if let Some(reply) = reply {

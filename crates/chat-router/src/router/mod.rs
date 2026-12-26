@@ -131,6 +131,8 @@ mod secrets;
 mod session_wizard;
 #[path = "../shared.rs"]
 mod shared;
+#[path = "../silent.rs"]
+mod silent;
 #[path = "../staging.rs"]
 mod staging;
 #[path = "../status.rs"]
@@ -279,6 +281,8 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) next_topic: usize,
     next_agent: usize,
+    /// Other places that leave the tick's reads unanswered.
+    silent: silent::Silent,
     /// The groups and the Master's conversation put in place this run, by
     /// id: each is arranged once, never retried until the next run.
     arranged: HashSet<String>,
@@ -478,6 +482,7 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -513,6 +518,7 @@ impl Router {
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
         let service = transport.platform().to_owned();
+        let receipts = receipts::Receipts::restored(&state);
         Ok(Self {
             store,
             state,
@@ -553,6 +559,7 @@ impl Router {
             next_topic: 0,
             arranged: HashSet::new(),
             next_agent: 0,
+            silent: silent::Silent::default(),
             troubled: HashMap::new(),
             unconfirmed: HashSet::new(),
             unread: HashSet::new(),
@@ -620,7 +627,7 @@ impl Router {
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
-            receipts: receipts::Receipts::default(),
+            receipts,
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
@@ -748,6 +755,7 @@ impl Router {
     /// The router thread is making progress; it next waits on one bounded
     /// operation.
     pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<vendetta_protocol_rt::Heartbeat>) {
+        self.control.watch(heartbeat.clone());
         self.heartbeat = Some(heartbeat);
     }
 
@@ -901,7 +909,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.control.call(name, args) {
+        match self.heard(name, |control| control.call(name, args)) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -920,7 +928,35 @@ impl Router {
     ) -> Result<Value> {
         debug_assert!(is_observation(name));
         self.active()?;
-        self.control.call_within(name, args, timeout)
+        self.heard(name, |control| control.call_within(name, args, timeout))
+    }
+
+    /// Makes a call the tick may make of an agent elsewhere, unless its place
+    /// is silent ([`silent`]).
+    fn heard(&mut self, name: &str, call: impl FnOnce(&Backend) -> Result<Value>) -> Result<Value> {
+        // It only sets where replies are read from.
+        if !is_observation(name) && name != "prepare_agent_messages" {
+            return call(&self.control);
+        }
+        if self.silent.rests() {
+            return Err(vendetta_protocol_rt::Uncertain(
+                "Its worker left a read unanswered, and is asked again later".into(),
+            )
+            .into());
+        }
+        let since = Instant::now();
+        let read = call(&self.control);
+        self.silent.read(since, read.is_ok());
+        read
+    }
+
+    /// Does `work`, the tick's reads of `agent`, leaving it alone while its
+    /// place is silent.
+    fn reading<T>(&mut self, agent: &Agent, work: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.silent.ask(agent);
+        let done = work(self);
+        self.silent.asking = outer;
+        done
     }
 
     fn notice_pending(&self, destination: &Destination) -> bool {
@@ -1245,7 +1281,7 @@ mod tests;
 
 /// Worker methods that change nothing the router's state records: reads, and
 /// `report_shown`, redone from memory. Any other call commits saves first.
-fn is_observation(method: &str) -> bool {
+pub(crate) fn is_observation(method: &str) -> bool {
     method.starts_with("read_")
         || method.starts_with("list_")
         || matches!(
