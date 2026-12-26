@@ -16,6 +16,7 @@
 //   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
 //                      and vm's chats take input through it while vm is linked
 //   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
+//   /fleet?silent=NAME worker NAME does not answer for its schedules' past runs: a `history` lacks them
 //   /fleet?empty       a `workers` event lists none
 //   /fleet?left        worker desk left its coordinator: no fleet, every socket closed, so the next snapshot
 //                      names no `self_worker` and no workers
@@ -28,7 +29,7 @@ import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", icons: {} as Record<string, string>, runs: [] as { id: string; name: string }[] };
+const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", silent: "", icons: {} as Record<string, string>, runs: [] as { id: string; name: string }[] };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
@@ -64,6 +65,7 @@ export function resetFleet() {
   fleet.vm = "linked";
   fleet.paired = false;
   fleet.iconRefuse = "";
+  fleet.silent = "";
   fleet.icons = {};
   fleet.runs = [];
 }
@@ -186,6 +188,7 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
   if (has("early")) fleet.early = true;
   if (has("paired")) fleet.paired = true;
   if (has("icon-refuse")) fleet.iconRefuse = url.searchParams.get("icon-refuse") ?? "";
+  if (has("silent")) fleet.silent = url.searchParams.get("silent") ?? "";
   if (has("empty")) emit({ type: "workers", workers: [] });
   if (has("left")) {
     fleet.on = false;
@@ -209,6 +212,9 @@ export function fleetWorker(name: string): string | undefined {
   if (!fleet.on) return undefined;
   return workers().find((w) => w.name === name)?.state;
 }
+
+/** The worker whose runs a schedule's `history` lacks, as `/fleet?silent` names it. */
+export const silentWorker = (): string => fleet.silent;
 
 /** The worker the coordinator's app is relayed through, as `own_worker`; none without a fleet. */
 export function relayWorker(): string | undefined {

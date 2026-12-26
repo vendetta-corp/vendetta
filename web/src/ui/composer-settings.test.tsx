@@ -528,6 +528,26 @@ test("an open schedule shows a run that a webhook or the clock started, once the
   await waitFor(() => expect(all(".run")).toHaveLength(before + 1));
 });
 
+test("a schedule names the worker whose runs are missing, and never says it has not run", async () => {
+  const { user } = await openApp("#/tasks");
+  await mock("/fleet?silent=desk");
+  go("#/schedule/daily-health-check");
+  const runs = await screen.findByRole("region", { name: "Runs" });
+  await waitFor(() => expect(runs).toHaveTextContent("desk did not answer; the runs it keeps are missing."));
+  expect(runs).not.toHaveTextContent("It has not run yet.");
+  // Beside the runs that are known.
+  const { store } = await import("../model/store");
+  expect(await store.call("schedule", "run", { id: "daily-health-check" })).toMatchObject({ kind: "done" });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(within(runs).getByText("Prompt sent")).toBeInTheDocument());
+  expect(runs).toHaveTextContent("desk did not answer;");
+  // It answers again: its runs show, and nothing is missing.
+  await mock("/fleet?silent=");
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(runs).not.toHaveTextContent("did not answer"));
+  expect(all(".run")).toHaveLength(3);
+});
+
 test("a schedule's own agent is named apart from the manager it is under", async () => {
   await openApp("#/schedule/daily-health-check");
   const { store } = await import("../model/store");

@@ -106,6 +106,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     ),
     (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
     (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
+    (Agent(&["key"], Owner), &["agent_instructions"]),
     // The reconciler resumes the declared agents it placed elsewhere.
     (Agent(ID, OwnerOrWorker), &["resume_agent"]),
     (
@@ -143,6 +144,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "overview",
             "project_files",
             "resources_snapshot",
+            "schedule_history",
             "secret_requests",
         ],
     ),
@@ -242,15 +244,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     ),
     (
         Gap(FLEET_GAPS),
-        &[
-            "add_person_note",
-            "agent_instructions",
-            "chat_people",
-            "delete_selection",
-            "person_notes",
-            "plan_selection",
-            "schedule_history",
-        ],
+        &["add_person_note", "chat_people", "person_notes"],
     ),
     (
         Here("it acts on this machine's own terminals and windows"),
@@ -273,7 +267,12 @@ const TABLE: &[(Reach, &[&str])] = &[
     ),
     (
         Here("`delete_agent` deletes another worker's conversation"),
-        &["delete_history", "plan_history_deletion"],
+        &[
+            "delete_history",
+            "delete_selection",
+            "plan_history_deletion",
+            "plan_selection",
+        ],
     ),
     (
         Here("an agent asks it about itself, on its own worker"),
@@ -565,7 +564,6 @@ mod tests {
         &[
             "add_person_note",
             "adopt_declared",
-            "agent_instructions",
             "agent_known",
             "agent_note",
             "alert",

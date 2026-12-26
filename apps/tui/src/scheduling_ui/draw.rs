@@ -125,34 +125,7 @@ impl Manager {
         }
         lines.push(Line::raw(""));
         lines.push(dialog::heading("Recent runs"));
-        let mut recent = runs.iter().filter(|run| run.id == schedule.id).peekable();
-        if recent.peek().is_none() {
-            lines.push(Line::styled("No runs yet", Style::default().fg(MUTED)));
-        }
-        for run in recent.take(5) {
-            let (label, color) = run_label(&run.status);
-            let mut spans = vec![
-                Span::styled(
-                    format!(
-                        "{:<20}",
-                        DateTime::from_timestamp_millis(run.started_ms)
-                            .map_or_else(String::new, when)
-                    ),
-                    Style::default().fg(MUTED),
-                ),
-                Span::styled(label.to_owned(), Style::default().fg(color)),
-            ];
-            if let Some(error) = &run.error {
-                spans.push(Span::styled(
-                    format!(
-                        " · {}",
-                        dialog::head(error, usize::from(width).saturating_sub(40).max(10))
-                    ),
-                    Style::default().fg(MUTED),
-                ));
-            }
-            lines.push(Line::from(spans));
-        }
+        lines.extend(self.runs.lines(&schedule.id, runs, usize::from(width)));
         lines.push(Line::raw(""));
         lines.push(dialog::heading("Prompt"));
         for line in schedule.prompt.lines() {

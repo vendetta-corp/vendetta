@@ -164,6 +164,8 @@ enum Mode {
         /// For a sandbox conversation, the worker's own plan, confirmed with
         /// `delete_history`; `deletion` then only shows it.
         sandbox_plan: Option<serde_json::Value>,
+        /// Other workers' agents tagged with it, asked about once it is confirmed.
+        elsewhere: Vec<TeamAgent>,
     },
     Stop(Vec<StopTarget>),
     /// Confirming a restart of one agent; `force` once the worker refused it
@@ -179,8 +181,8 @@ enum Mode {
     },
     /// Confirming that these agents leave their teams, and managers' teams dissolve.
     Release(Vec<TeamAgent>),
-    /// Confirming the deletion of another worker's agent, which that worker
-    /// carries out (`delete_agent`).
+    /// Confirming the deletion of other workers' agents, which each one's
+    /// worker carries out (`delete_agent`).
     DeleteElsewhere(Vec<TeamAgent>),
     /// Confirming a decision about a project's `vendetta.toml`.
     ProjectFile(crate::project_file_ui::Confirm),
