@@ -348,10 +348,10 @@ fn a_manager_elsewhere_has_its_team_on_a_run_and_hears_of_it_quoted() {
         });
 
         // Prompted, then read.
-        let cursor = as_lead("read_agent_messages", json!({"id": id["id"]}))["cursor"].take();
+        let cursor = as_lead("read_agent_messages", json!({"id": conversation}))["cursor"].take();
         as_lead(
             "send_message",
-            json!({"id": id["id"], "text": "from the lead"}),
+            json!({"id": conversation, "text": "from the lead"}),
         );
         wait(
             || "the prompt does not reach the run".into(),
@@ -379,14 +379,14 @@ fn a_manager_elsewhere_has_its_team_on_a_run_and_hears_of_it_quoted() {
         }
         let read = as_lead(
             "read_agent_messages",
-            json!({"id": id["id"], "cursor": cursor}),
+            json!({"id": conversation, "cursor": cursor}),
         );
         assert!(read["messages"].to_string().contains("RUN_DONE"), "{read}");
     });
 
     // Stopped by its manager, as any member.
     let started = listed(a, |agent| agent["process_key"] == started["process_key"]);
-    let stopped = as_lead("close_agent", json!({"id": started["id"]}));
+    let stopped = as_lead("close_agent", json!({"id": started["conversation_key"]}));
     let key = started["process_key"].as_str().unwrap();
     let (_, own) = vendetta_protocol::worker_identity(key).unwrap();
     let its = |agent: &Value| agent["process_key"] == own;
@@ -468,7 +468,8 @@ fn what_waits_on_a_run_is_the_owners_elsewhere_and_ends_with_the_run() {
         // And what is left when the run ends.
         asked(&run.0, &agent);
         run.owner("alert", timer("Bread"));
-        let sent = a.owner(
+        // On the connection that listed it, which alone knows its handle.
+        let sent = a.call(
             "send_message",
             json!({"id": on_a["id"], "text": "and this"}),
         );
@@ -476,6 +477,7 @@ fn what_waits_on_a_run_is_the_owners_elsewhere_and_ends_with_the_run() {
             || "a card and a timer wait".into(),
             || (cards().len() == 1 && timers().len() == 1).then_some(()),
         );
+        assert!(sent["prompt"].is_string(), "{sent}");
         sent["prompt"].clone()
     });
     assert!(

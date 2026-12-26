@@ -1360,7 +1360,9 @@ starting from the newest one its runs started), `reuse_from` (a conversation key
 `session_id`. `list` shows a reusing schedule's agent as its record's `conversation`, and their
 reply as its own `conversation`. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
-that chat as `topic`. A schedule with `source` `{kind: "file", folder, id, agent?}` comes from a
+that chat as `topic`. With a coordinator, `history` holds every worker's runs; `missing` then says
+in a sentence each which workers did not answer, their runs not in it. A client shows those lines, and does not
+say that the schedule has not run. A schedule with `source` `{kind: "file", folder, id, agent?}` comes from a
 project's `vendetta.toml`: clients show it read-only; `update` and `delete` refuse it with
 `read_only`, while `enable`, `disable`, and `run` work.
 

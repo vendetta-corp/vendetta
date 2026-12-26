@@ -226,6 +226,7 @@ fn handle(
                             app.mode = Mode::Kill {
                                 deletion,
                                 sandbox_plan: None,
+                                elsewhere: Vec::new(),
                             };
                         }
                         Err(error) => app.error = error.to_string(),

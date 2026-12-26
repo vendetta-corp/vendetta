@@ -381,8 +381,10 @@ vendetta schedule add --id review --cron '30 9 * * 1-5' \
 `run-now` runs it on its worker. While the coordinator is down, each worker still
 runs its own schedules, and the coordinator hears what ran once it is back; adding,
 changing, or removing one waits for it. Each worker keeps the history of the runs it
-made. Joining, a worker's schedules become the coordinator's; leaving, it keeps
-those it ran.
+made. `history`, the chooser, and the apps show those of every linked worker, and name
+each that did not answer. A schedule that prompts the Master is run from another worker
+by you alone, and its runs there are shown only to you. Joining, a worker's schedules
+become the coordinator's; leaving, it keeps those it ran.
 
 ## Teams and mutes
 

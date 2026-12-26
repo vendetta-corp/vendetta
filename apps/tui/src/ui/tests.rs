@@ -6234,8 +6234,9 @@ fn remote_value(inner_pid: u32, state: &str) -> serde_json::Value {
     })
 }
 
-#[test]
-fn another_workers_agent_is_deleted_through_its_worker_after_a_confirmation() {
+/// The chooser with a live agent of worker `mac`'s and an exited one, each as
+/// the worker lists them.
+pub(super) fn elsewhere_fixture() -> (App, Vec<serde_json::Value>, Vec<serde_json::Value>) {
     let mut app = App::new(tree());
     let mut panes = tracked_panes();
     let mut listed = vec![remote_value(180, "idle")];
@@ -6258,7 +6259,12 @@ fn another_workers_agent_is_deleted_through_its_worker_after_a_confirmation() {
     entry.exited = true;
     app.update_history(vec![entry]);
     app.rebuild();
+    (app, listed, recorded)
+}
 
+#[test]
+fn another_workers_agent_is_deleted_through_its_worker_after_a_confirmation() {
+    let (mut app, listed, recorded) = elsewhere_fixture();
     let keys = |app: &App| match &app.mode {
         Mode::DeleteElsewhere(agents) => agents
             .iter()
@@ -6291,16 +6297,70 @@ fn another_workers_agent_is_deleted_through_its_worker_after_a_confirmation() {
     );
     assert!(rendered(&mut app, 100, 30).contains("another worker"));
     app.mode = Mode::Normal;
-    // Tagged with others: one at a time.
-    app.tags = app
+}
+
+#[test]
+fn tagged_agents_of_other_workers_are_deleted_together_and_after_this_ones() {
+    let mut app = App::new(tree());
+    let mut panes = tracked_panes();
+    let mut listed = vec![remote_value(180, "idle"), remote_value(181, "idle")];
+    let sandboxes = crate::sandboxes_ui::assign(&mut listed);
+    app.unplaced = place_agents(&mut panes, &listed);
+    app.panes = panes;
+    app.teams = Teams::listed(&listed, &[]);
+    app.teams.sandboxes = sandboxes;
+    app.rebuild();
+    let remote: Vec<String> = app
         .rows
         .iter()
-        .filter(|row| row.agents == vec![0])
+        .filter(|row| app.row_elsewhere(row) && row.hostless().is_some())
         .map(|row| row.key.clone())
         .collect();
+    assert_eq!(remote.len(), 2);
+    let keys: Vec<&str> = listed
+        .iter()
+        .map(|agent| agent["conversation_key"].as_str().unwrap())
+        .collect();
+    let named = |agents: &[TeamAgent]| {
+        let mut named: Vec<String> = agents.iter().map(|agent| agent.key.clone()).collect();
+        named.sort();
+        named
+    };
+
+    app.tags = remote.iter().cloned().collect();
     app.kill_mode(true);
-    assert!(matches!(app.mode, Mode::Normal));
-    assert!(app.error.contains("one at a time"), "{}", app.error);
+    let Mode::DeleteElsewhere(agents) = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    assert_eq!(named(agents), keys);
+    assert!(rendered(&mut app, 100, 30).contains("Delete 2 agents?"));
+
+    // With a pane of this worker's: its own confirmation says what follows.
+    app.mode = Mode::Normal;
+    let pane = app
+        .rows
+        .iter()
+        .find(|row| row.pane.is_some() && row.kind == Kind::Window)
+        .unwrap()
+        .key
+        .clone();
+    app.tags.insert(pane);
+    app.kill_mode(true);
+    let Mode::Kill {
+        deletion,
+        elsewhere,
+        ..
+    } = &app.mode
+    else {
+        panic!("no confirmation: {}", app.error);
+    };
+    assert!(!deletion.targets.is_empty());
+    assert_eq!(named(elsewhere), keys);
+    let screen = rendered(&mut app, 100, 30);
+    assert!(
+        screen.contains("Then asks about the 2 agents on other workers."),
+        "{screen}"
+    );
 }
 
 #[test]

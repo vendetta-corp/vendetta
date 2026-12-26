@@ -450,6 +450,46 @@ fn a_call_naming_agents_of_several_workers_runs_on_each() {
     );
 }
 
+/// A handle names an agent on the connection that listed it: another, which
+/// lists the same agent, refuses it and knows it by its own.
+#[test]
+fn a_handle_from_another_connection_is_refused() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let project = b.0.dir.join("theirs");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let _agent = b.0.start_agent(&project, "theirs");
+    let handle = |listing: Value| {
+        listing["agents"]
+            .as_array()?
+            .iter()
+            .find(|agent| agent["worker"]["id"] == *b_id && agent["session_id"] != "")
+            .map(|agent| agent["id"].clone())
+    };
+    let first = wait(
+        || "A lists B's agent".into(),
+        || handle(a.call("list_agents", json!({}))),
+    );
+    let other = a.0.subscribed(&[vendetta_protocol::Topic::Alerts]);
+    let second = wait(
+        || "another connection lists it".into(),
+        || handle(other.call("list_agents", json!({})).unwrap()),
+    );
+    assert_ne!(first, second);
+    let send = |id: &Value| {
+        let message = json!({"id": id, "text": "hello"});
+        other.call("send_message", message).unwrap()
+    };
+    let refused = send(&first);
+    assert_eq!(refused["submitted"], false, "{refused}");
+    assert_eq!(refused["rejected"], true, "{refused}");
+    assert_eq!(refused["reason"], "unavailable", "{refused}");
+    let sent = send(&second);
+    assert_eq!(sent["submitted"], true, "{sent}");
+}
+
 /// Each kind of call the coordinator passes on to worker `id`, named `name` and
 /// the Master's: the link's method, and what it is asked.
 fn passed_on(name: &str, id: &str) -> Vec<(&'static str, Value)> {
