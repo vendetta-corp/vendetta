@@ -841,6 +841,18 @@ def retry_cases():
         if not shutil.which('timeout'):
             print('skipped: no `timeout` here, so nothing stops what hangs')
             return
+        # As a slow mirror: each try brings one more file, and hangs until it has four.
+        (root / 'debs').mkdir()
+        (root / 'apt-get').write_text(f'#!/bin/sh\nn=$(ls {root}/debs | wc -l)\n[ $n -lt "$2" ] || exec sleep 50\n'  # sleep-ok: stopped after a second
+                                      f'head -c 9000 /dev/urandom > {root}/debs/$n\n[ $n -ge 3 ] || exec sleep 50\n')  # sleep-ok: the same
+        slow = lambda most: subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', most], capture_output=True,
+                                           text=True, timeout=60, env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1',
+                                                                       'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs'}).returncode
+        check('an apt that gets further each time goes on', slow('9') == 0 and len(list((root / 'debs').iterdir())) == 4)
+        for file in (root / 'debs').iterdir():
+            file.unlink()
+        check('one that stops getting further is given up', slow('2') == 1 and len(list((root / 'debs').iterdir())) == 2)
+        (root / 'root').unlink()
         check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
         check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
               and (root / 'root').read_text() == 'timeout\ntimeout\n')
