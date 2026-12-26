@@ -6,6 +6,7 @@ description = "Per-target Unix socket listeners (SO_PEERCRED) and HTTP/1.1 relay
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-handover = { path = "../handover" }
 vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 httparse = "1"
