@@ -572,6 +572,59 @@ fn a_backslash_goes_only_before_what_would_be_a_mark() {
     }
 }
 
+/// Of this app's own links, a message has those that open a chat or a screen.
+#[test]
+fn a_link_does_nothing_but_open_something() {
+    for place in [
+        "conversation/a",
+        "page/gym/log",
+        "photo/1",
+        "task/1",
+        "tasks",
+        "settings",
+        "topic/t4?a",
+    ] {
+        let link = format!("vendetta://{place}");
+        assert_eq!(link_target(&link), Some(link.as_str()));
+        assert_eq!(links(&link), [link.as_str()]);
+    }
+    for place in [
+        "voice",
+        "voice/t4",
+        "VOICE",
+        "command",
+        "search/a",
+        "pair?url=a",
+        "share/a",
+        "view/a",
+        "preview/a",
+        "mock-say/a",
+        "%76oice",
+        "a@voice",
+        "voice:1",
+        "tasks:1",
+        "tasks@voice",
+        "tasks%2f",
+        "",
+    ] {
+        let link = format!("vendetta://{place}");
+        assert_eq!(link_target(&link), None, "{link}");
+        for text in [
+            link.clone(),
+            format!("[a]({link})"),
+            format!("`{link}`"),
+            format!("<{link}>"),
+        ] {
+            assert_eq!(links(&text), Vec::<String>::new(), "{text}");
+            assert_eq!(
+                linked(&text).iter().find(|run| run.link.is_some()),
+                None,
+                "{text}"
+            );
+        }
+    }
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {

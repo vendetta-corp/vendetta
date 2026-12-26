@@ -12,6 +12,20 @@ public enum Markdown {
         markdownInline(text: text)
     }
 
+    /// Plain text with its web and email addresses, written bare, as links.
+    public static func linked(_ text: String) -> [TextRun] {
+        // Every address has one of these: most text crosses to the kit for nothing.
+        guard text.contains("@") || text.contains("://") || text.contains("www.") else {
+            return [TextRun(text: text, bold: false, italic: false, strike: false, code: false, image: false, link: nil)]
+        }
+        return markdownLinked(text: text)
+    }
+
+    /// Whether a message's link may open: a chat, a page or an address, and nothing the app does.
+    public static func opens(_ link: URL) -> Bool {
+        messageLinkOpens(link: link.absoluteString)
+    }
+
     /// A message's blocks, and the blocks that show collapsed: from the start,
     /// and for a running turn from the end; nil where it is too short to collapse.
     public static func rendered(_ text: String) -> (blocks: [Block], start: Range<Int>?, end: Range<Int>?) {

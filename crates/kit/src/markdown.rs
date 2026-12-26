@@ -14,7 +14,7 @@ mod read;
 #[cfg(test)]
 mod tests;
 
-pub use inline::{TextRun, inline, link_target, linked};
+pub use inline::{TextRun, inline, link_opens, link_target, linked};
 use lines::Fence;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -21987,7 +21987,7 @@ public enum Block {
     case quote(callout: Callout?, blocks: [Block]
     )
     /**
-     * Items with no blank line between them; a list whose items stand apart is a list for each.
+     * Items with no blank line between them; after one, a new list goes on.
      */
     case list(items: [BlockItem]
     )
@@ -29636,6 +29636,16 @@ public func markdownInline(text: String) -> [TextRun]  {
 })
 }
 /**
+ * Plain text with its bare web and email addresses as links.
+ */
+public func markdownLinked(text: String) -> [TextRun]  {
+    return try!  FfiConverterSequenceTypeTextRun.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_markdown_linked(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
  * A message's Markdown as it draws, parsed once.
  */
 public func markdownRendered(text: String) -> KitMarkdown  {
@@ -29801,6 +29811,16 @@ public func mentionTyping(text: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mention_typing(
         FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
+ * Whether a client may open the address a message's link has, by [`link_target`].
+ */
+public func messageLinkOpens(link: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_message_link_opens(
+        FfiConverterString.lower(link),$0
     )
 })
 }
@@ -31959,6 +31979,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_markdown_inline() != 62908) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_markdown_linked() != 47527) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_markdown_rendered() != 20464) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -32014,6 +32037,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mention_typing() != 5140) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_message_link_opens() != 20317) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_message_live_alert() != 55382) {

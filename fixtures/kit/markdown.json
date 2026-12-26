@@ -208,5 +208,7 @@
   {"text": "**Важно:**текст",
    "blocks": [{"type": "paragraph", "runs": [{"text": "Важно:", "bold": true}, {"text": "текст"}]}]},
   {"text": "\\d+\\.\\d+ in C:\\.config, not \\*bold\\*",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "\\d+\\.\\d+ in C:\\.config, not *bold*"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "\\d+\\.\\d+ in C:\\.config, not *bold*"}]}]},
+  {"text": "Talk at vendetta://voice/t4 or [here](vendetta://voice), see vendetta://tasks",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Talk at vendetta://voice/t4 or here, see "}, {"text": "vendetta://tasks", "link": "vendetta://tasks"}]}]}
 ]

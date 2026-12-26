@@ -59,7 +59,33 @@ pub fn link_target(link: &str) -> Option<&str> {
     let (scheme, rest) = link.split_once(':')?;
     let is = |name: &str| scheme.eq_ignore_ascii_case(name);
     let open = is("http") || is("https") || is("mailto") || is("file");
-    (open && !rest.is_empty() || is("vendetta") && rest.starts_with("//")).then_some(link)
+    let own = is("vendetta") && rest.strip_prefix("//").is_some_and(opens);
+    (open && !rest.is_empty() || own).then_some(link)
+}
+
+/// Whether a link of this app's own, from its place on, opens a chat or a screen. Its links that
+/// do something, for the lock screen and other apps to use, are no message's.
+fn opens(place: &str) -> bool {
+    const OPENED: [&str; 16] = [
+        "conversation",
+        "topic",
+        "root",
+        "project",
+        "tasks",
+        "task",
+        "schedules",
+        "schedule",
+        "settings",
+        "bottom-bar",
+        "history",
+        "overview",
+        "shortcuts",
+        "p",
+        "page",
+        "photo",
+    ];
+    let end = place.find(['/', '?', '#']).unwrap_or(place.len());
+    OPENED.contains(&&place[..end])
 }
 
 /// One stretch of text whose lines are all inline Markdown: a thought, a choice's label.
@@ -82,7 +108,14 @@ pub fn inline(text: &str) -> Vec<TextRun> {
     out
 }
 
+/// Whether a client may open the address a message's link has, by [`link_target`].
+#[cfg_attr(feature = "ffi", uniffi::export(name = "message_link_opens"))]
+pub fn link_opens(link: &str) -> bool {
+    link_target(link).is_some()
+}
+
 /// Plain text with its bare web and email addresses as links.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "markdown_linked"))]
 pub fn linked(text: &str) -> Vec<TextRun> {
     let mut out = Vec::new();
     let mut last = 0;
@@ -225,6 +258,7 @@ pub(super) fn address(text: &str, start: usize, to: usize, markdown: bool) -> Op
     } else {
         format!("http://{shown}")
     };
+    link_target(&link)?;
     Some(Address {
         end: start + end,
         text: shown,
