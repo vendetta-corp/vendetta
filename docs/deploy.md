@@ -1,5 +1,40 @@
 # Deploy
 
+```sh
+scripts/deploy/deploy.py --dry-run     # what would be installed where; changes nothing
+scripts/deploy/deploy.py               # the newest commit of main that GitHub built and found good
+scripts/deploy/deploy.py COMMIT --host desk
+```
+
+Run it in a checkout, on any of your machines, with `gh` logged in. It takes a commit whose `ci` and
+`after-merge` runs on main are green, downloads the programs the latter built (kept 5 days), and checks
+them. Every machine gets them beside its install, which nothing touches until all of them are ready; then
+all install at the same time. Running agents are not waited for: they go on through the worker's restart.
+
+```toml
+# ~/.config/vendetta/config.toml
+[deploy]
+# ssh_command = "tailscale ssh"        # in place of ssh
+
+[deploy.hosts.desk]                     # no ssh: this machine
+
+[deploy.hosts.coordinator]
+ssh = "me@coordinator.example"
+```
+
+`--host NAME` takes only that machine; `--host NAME=SSH` one the config does not have, `--host NAME=` this one.
+
+- **Checked after the install:** the programs and what runs are the commit's, plugins run and the worker is
+  linked as before, its agents are listed, and the coordinator sees each worker on the commit.
+- **A check fails:** that machine goes back to what it ran. By hand: `deploy.py --back COMMIT`. Chats are never
+  put back; those of before are in `~/.cache/vendetta-deploy/COMMIT/before/chats`.
+- **A machine is off:** it is left out and named; run it again later.
+- **The coordinator** is found by itself, and goes first only when the link between it and the workers changed.
+- **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
+  run has ended.
+
+TestFlight builds and rounds built on your own machine:
+
 `scripts/deploy/round.sh` runs a release round from a clean worktree using `[deploy]` in `~/.config/vendetta/config.toml` (or `--config PATH`). The worker does not read `[deploy]`. Each round runs from a copy of `scripts/deploy` taken when it starts, so a checkout that moves during the round, or a detached step that runs later, keeps the scripts the round began with.
 
 Worktrees (`deploy`, `deploy-ios`, `deploy-agent`, `testflight`) are derived as siblings of `repo` (`<repo>-wt/...` or `VENDETTA_WORKTREES`). The local install directory (`~/.local/bin`), worker unit (`vendetta-notify.service`), target branch (`refs/heads/main`), and app URL (`[plugins.app]`) are derived automatically. Logs, rollback snapshots, and TestFlight staging live under `${XDG_STATE_HOME:-~/.local/state}/vendetta/deploy`.

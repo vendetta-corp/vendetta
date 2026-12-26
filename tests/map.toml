@@ -2804,6 +2804,13 @@ before = ["itest"]
 note = "An owned worker running from a folder with vendetta alone and the dashboard turned on: a stand-in vendetta-dashboard placed beside it starts within seconds, config.toml unchanged."
 
 [[test]]
+run = "python3 tests/deploy_commit.py"
+budget = 60
+tier = "gate"
+paths = ["scripts/deploy/deploy.py", "scripts/deploy/host.sh", "tests/deploy_commit.py"]
+note = "deploy.py whole on machines that are folders, with stand-ins for ssh, gh, systemctl and vendetta: only a green commit, nothing on a dry run or a damaged archive, back when a plugin fails, one that is off left out, people after."
+
+[[test]]
 run = "python3 tests/deploy_round.py"
 budget = 60  # 45 to 60 s beside others on a runner
 tier = "gate"
