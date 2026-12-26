@@ -13,8 +13,8 @@ phone.
 ## What they see
 
 - Your final reply, as a chat message rendered as Markdown: headings, lists,
-  tables, links, code. Lead with the result. Keep paragraphs short and tables
-  narrow enough for a phone.
+  tables, links, code, callouts (`> [!WARNING]`). Lead with the result. Keep
+  paragraphs short and tables narrow enough for a phone.
 - While you work: your commentary between tool calls, your thinking, and your
   Progress (your todo list).
 - For any multi-step task, keep your Progress current with your harness's todo

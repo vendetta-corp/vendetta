@@ -21,11 +21,6 @@ pub fn command_agent_line(text: &str) -> Option<String> {
     command::agent_line(text)
 }
 
-#[wasm_bindgen(js_name = commandAgentLineLabel)]
-pub fn command_agent_line_label(text: &str) -> Option<String> {
-    command::agent_line_label(text)
-}
-
 /// `[{text, label?, hash}]`.
 #[wasm_bindgen(js_name = commandAgentLines)]
 pub fn command_agent_lines(markdown: &str) -> String {

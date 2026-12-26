@@ -1029,6 +1029,6 @@ final class AppTestFixtureTests: XCTestCase {
             XCTAssertEqual(try? Data(contentsOf: copy), try? Data(contentsOf: original), "ios/App/Tests/Fixtures/\(path) differs from fixtures/\(path)")
             checked += 1
         }
-        XCTAssertEqual(checked, 6, "the copies the App tests read")
+        XCTAssertEqual(checked, 8, "the copies the App tests read")
     }
 }

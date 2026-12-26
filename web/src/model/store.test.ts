@@ -1281,8 +1281,8 @@ describe("routes", () => {
   });
 
   it("takes vendetta:// links to this app's screens, and nothing else", () => {
-    expect(appLink("vendetta://voice")).toBe("#/voice");
-    expect(appLink("vendetta://voice/t4")).toBe("#/voice/t4");
+    expect(appLink("vendetta://voice")).toBeUndefined();
+    expect(appLink("vendetta://voice/t4")).toBeUndefined();
     expect(appLink("vendetta://topic/abc")).toBe("#/topic/abc");
     expect(appLink("vendetta://people/ana")).toBeUndefined();
     expect(appLink("vendetta://sharing")).toBeUndefined();

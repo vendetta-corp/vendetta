@@ -2,6 +2,14 @@ import SwiftUI
 import UIKit
 import VendettaKit
 
+extension ChatBubble.Part {
+    /// What draws, and the quotes and items it is in.
+    var unnested: (part: ChatBubble.Part, nest: ChatBubble.Nest) {
+        if case .nested(let part, let nest) = self { return (part, nest) }
+        return (self, ChatBubble.Nest())
+    }
+}
+
 extension ChatBubble {
     // MARK: Layout
 
@@ -20,6 +28,8 @@ extension ChatBubble {
         var body: CGRect = .zero
         var clamped = false
         var parts: [Placed] = []
+        /// The quotes' bars, each one piece beside all its quote holds.
+        var bars: [(frame: CGRect, color: UIColor)] = []
         var more: CGRect?
         var footer: CGRect?
         /// The widths text was laid out at where its frame is as wide as its glyphs: drawing lays it out the same.
@@ -29,9 +39,11 @@ extension ChatBubble {
 
         struct Placed {
             var frame: CGRect
-            /// A quote's bar, a code block's header.
+            /// A code block's header.
             var bar: CGRect?
-            /// A list's markers, a table's cells' frames, changes' marks.
+            /// The markers of the list items it starts.
+            var itemMarkers: [CGRect] = []
+            /// A table's rule, changes' marks.
             var markers: [CGRect] = []
             var items: [CGRect] = []
             /// A code block's or table's content, as wide as it is (it scrolls sideways).
@@ -78,11 +90,17 @@ extension ChatBubble {
             }
             // The content, top to bottom, from 0 at its own left.
             var placed: [Placed] = []
+            var bars: [(frame: CGRect, color: UIColor)] = []
             var top: CGFloat = 0
             var used: CGFloat = 0
-            for (index, part) in content.parts.enumerated() {
+            for (index, whole) in content.parts.enumerated() {
+                let (part, nest) = whole.unnested
+                let left = nest.left
+                let column = max(textWidth - left, 1)
                 if index > 0 {
-                    if case .kicker = content.parts[index - 1] {
+                    if let gap = nest.gap {
+                        top += gap
+                    } else if case .kicker = content.parts[index - 1] {
                         switch part {
                         case .changes, .lines: top += 4
                         default: top += 10
@@ -91,47 +109,25 @@ extension ChatBubble {
                         top += ChatBubble.gap
                     }
                 }
+                let start = top
                 switch part {
                 case .kicker(let text, _), .text(let text, _):
                     var extra: CGFloat = 0
                     if case .text(_, let pad) = part { extra = pad }
-                    let size = TextMeasure.size(text, width: textWidth)
-                    placed.append(Placed(frame: CGRect(x: 0, y: top + extra, width: textWidth, height: px(size.height))))
+                    let size = TextMeasure.size(text, width: column)
+                    placed.append(Placed(frame: CGRect(x: left, y: top + extra, width: column, height: px(size.height))))
                     top += extra + px(size.height)
-                    used = max(used, size.width)
+                    used = max(used, left + size.width)
                 case .lines(let text, let lines):
                     let size = TextMeasure.size(text, width: textWidth, lines: lines)
                     placed.append(Placed(frame: CGRect(x: 0, y: top, width: textWidth, height: px(size.height))))
                     top += px(size.height)
                     used = max(used, size.width)
-                case .quote(let text):
-                    let size = TextMeasure.size(text, width: textWidth - 12)
-                    let h = px(size.height)
-                    placed.append(Placed(frame: CGRect(x: 12, y: top, width: textWidth - 12, height: h), bar: CGRect(x: 0, y: top, width: 2, height: h)))
-                    top += h
-                    used = max(used, size.width + 12)
-                case .list(let items):
-                    var entry = Placed(frame: .zero)
-                    let start = top
-                    for (n, item) in items.enumerated() {
-                        if n > 0 { top += 4 }
-                        let mark = TextMeasure.size(item.marker, width: textWidth)
-                        let left = item.indent + mark.width + 6
-                        let size = TextMeasure.size(item.text, width: max(textWidth - left, 1))
-                        let h = px(max(size.height, mark.height))
-                        entry.markers.append(CGRect(x: item.indent, y: top, width: mark.width, height: px(mark.height)))
-                        entry.items.append(CGRect(x: left, y: top, width: max(textWidth - left, 1), height: px(size.height)))
-                        used = max(used, left + size.width)
-                        top += h
-                    }
-                    entry.frame = CGRect(x: 0, y: start, width: textWidth, height: top - start)
-                    placed.append(entry)
                 case .changes(let lines):
                     // The marks' column grows with them, as `ProgressChangeMark`'s does.
                     let marker = UIFontMetrics(forTextStyle: .caption1).scaledValue(for: ProgressChangeMark.column)
                     let left = marker + 8
                     var entry = Placed(frame: .zero)
-                    let start = top
                     for (n, line) in lines.enumerated() {
                         if n > 0 { top += 4 }
                         let size = TextMeasure.size(line.text, width: max(textWidth - left, 1))
@@ -147,7 +143,6 @@ extension ChatBubble {
                     let marker = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: Quiet.Metrics.stepMarker)
                     let reach = ProgressItemRow.reach
                     var entry = Placed(frame: .zero)
-                    let start = top
                     for (p, phase) in phases.enumerated() {
                         if p > 0 { top += 10 }
                         if let name = phase.name {
@@ -186,23 +181,22 @@ extension ChatBubble {
                     placed.append(entry)
                 case .tools(let lines):
                     var entry = Placed(frame: .zero)
-                    let start = top
                     for n in lines.indices {
                         if n > 0 { top += ToolCallLine.gap }
                         // `ToolCallRun`'s line: as tall as its name's line, whatever its icon and detail.
                         let h = px(UIFont.second().lineHeight)
-                        entry.items.append(CGRect(x: 0, y: top, width: textWidth, height: h))
+                        entry.items.append(CGRect(x: left, y: top, width: column, height: h))
                         top += h
                     }
-                    entry.frame = CGRect(x: 0, y: start, width: textWidth, height: top - start)
+                    entry.frame = CGRect(x: left, y: start, width: column, height: top - start)
                     used = textWidth
                     placed.append(entry)
                 case .code(let language, let code, _):
-                    let header = px(TextMeasure.size(language, width: textWidth - 64, lines: 1).height) + 8
+                    let header = px(TextMeasure.size(language, width: column - 64, lines: 1).height) + 8
                     let body = TextMeasure.size(code, width: 100_000)
                     let h = header + px(body.height) + 18
-                    var entry = Placed(frame: CGRect(x: 0, y: top, width: textWidth, height: h))
-                    entry.bar = CGRect(x: 0, y: 0, width: textWidth, height: header)
+                    var entry = Placed(frame: CGRect(x: left, y: top, width: column, height: h))
+                    entry.bar = CGRect(x: 0, y: 0, width: column, height: header)
                     entry.inner = CGSize(width: ceil(body.width) + 24, height: px(body.height) + 18)
                     placed.append(entry)
                     top += h
@@ -237,21 +231,38 @@ extension ChatBubble {
                     }
                     cy += 12
                     entry.inner = CGSize(width: widths.reduce(0, +) + CGFloat(max(columns - 1, 0)) * 12 + 24, height: cy)
-                    entry.frame = CGRect(x: 0, y: top, width: textWidth, height: cy)
+                    entry.frame = CGRect(x: left, y: top, width: column, height: cy)
                     placed.append(entry)
                     top += cy
                     used = textWidth
                 case .rule:
-                    placed.append(Placed(frame: CGRect(x: 0, y: top, width: textWidth, height: 1)))
+                    placed.append(Placed(frame: CGRect(x: left, y: top, width: column, height: 1)))
                     top += 1
                 case .more(let title, let expand):
                     let size = TextMeasure.size(moreTitle(title, expand: expand, dark: row.dark), width: textWidth)
                     placed.append(Placed(frame: CGRect(x: 0, y: top, width: size.width, height: px(size.height))))
                     top += px(size.height)
                     used = max(used, size.width)
+                case .nested:
+                    placed.append(Placed(frame: .zero))
+                }
+                for marker in nest.markers {
+                    // On the first line of the item's text, whatever is drawn above that text.
+                    let size = TextMeasure.size(marker.text, width: textWidth)
+                    let y = placed[index].frame.minY
+                    placed[index].itemMarkers.append(CGRect(x: marker.x, y: y, width: size.width, height: px(size.height)))
+                    top = max(top, y + px(size.height))
+                }
+                for bar in nest.bars {
+                    if bar.joins, let open = bars.lastIndex(where: { $0.frame.minX == bar.x }) {
+                        bars[open].frame.size.height = top - bars[open].frame.minY
+                    } else {
+                        bars.append((frame: CGRect(x: bar.x, y: start, width: 2, height: top - start), color: bar.color))
+                    }
                 }
             }
             parts = placed
+            self.bars = bars
             columnWidth = textWidth
             var contentHeight = top
             if row.owner || row.plan {
