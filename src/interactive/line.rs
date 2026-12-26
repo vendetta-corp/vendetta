@@ -10,10 +10,11 @@ use rustyline::history::MemHistory;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 use rustyline::{
     Behavior, Cmd, ColorMode, ConditionalEventHandler, Config, Context, Editor, Event,
-    EventContext, EventHandler, Helper, KeyEvent, Movement, RepeatCount,
+    EventContext, EventHandler, GraphemeClusterMode, Helper, KeyEvent, Movement, RepeatCount,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::time::Duration;
@@ -59,10 +60,15 @@ pub(super) fn ask(
             Some(_) => ColorMode::Disabled,
             None => ColorMode::Enabled,
         })
+        // tmux draws joined emoji as one, which `rustyline` does not know of it.
+        .grapheme_cluster_mode(match std::env::var("TERM_PROGRAM").as_deref() {
+            Ok("tmux") => GraphemeClusterMode::Unicode,
+            _ => GraphemeClusterMode::from_env(),
+        })
         .build();
     let left = Arc::new(AtomicBool::new(false));
     // A value of several lines keeps them; a line break in any other was pasted.
-    let read = |text: &str| match now.contains('\n') {
+    let read = |text: &str| match now.contains(['\r', '\n']) {
         true => text.to_owned(),
         false => one_line(text),
     };
@@ -72,6 +78,7 @@ pub(super) fn ask(
         problem: |text: &str| problem(&read(text)),
         wrong: RefCell::default(),
         answered: Cell::default(),
+        typed: RefCell::default(),
         left: left.clone(),
     }));
     for key in [KeyEvent::from('\x1b'), KeyEvent::ctrl('C')] {
@@ -79,10 +86,22 @@ pub(super) fn ask(
         editor.bind_sequence(key, leave);
     }
     editor.bind_sequence(KeyEvent::ctrl('U'), Cmd::Kill(Movement::WholeBuffer));
+    // To `rustyline` the offered value is the first edit, and undone it would be empty.
+    let undo = Event::KeySeq(vec![KeyEvent::ctrl('X'), KeyEvent::ctrl('U')]);
+    for keys in [KeyEvent::ctrl('_').into(), undo] {
+        editor.bind_sequence(keys, Cmd::Noop);
+    }
     let prompt = format!("? {title} ");
     let styled = format!("{} {title} ", painted(GREEN, "?"));
     let restored = Restored::on_a_signal()?;
-    let line = editor.readline_with_initial(&(prompt, styled), (now, ""));
+    let prompt = (prompt, styled);
+    let mut line = editor.readline_with_initial(&prompt, (now, ""));
+    // A byte that is no UTF-8: asked again with what was typed, over the help.
+    while matches!(&line, Err(ReadlineError::Io(error)) if error.kind() == ErrorKind::InvalidData) {
+        eprint!("\x1b[J");
+        let typed = editor.helper().map(|field| field.typed.take());
+        line = editor.readline_with_initial(&prompt, (&typed.unwrap_or_default(), ""));
+    }
     drop(restored);
     match line {
         Ok(_) if left.load(Ordering::Relaxed) => Ok(None),
@@ -124,6 +143,8 @@ struct Field<'a, P> {
     /// What was wrong with the last answer.
     wrong: RefCell<Option<String>>,
     answered: Cell<bool>,
+    /// The line as it was last drawn.
+    typed: RefCell<String>,
     left: Arc<AtomicBool>,
 }
 
@@ -161,7 +182,8 @@ impl Hint for Below {
 impl<P> Hinter for Field<'_, P> {
     type Hint = Below;
 
-    fn hint(&self, _: &str, _: usize, _: &Context<'_>) -> Option<Below> {
+    fn hint(&self, line: &str, _: usize, _: &Context<'_>) -> Option<Below> {
+        self.typed.replace(line.to_owned());
         Some(Below(self.plain()))
     }
 }
@@ -257,7 +279,8 @@ extern "C" fn restore(signal: libc::c_int) {
     // SAFETY: async-signal-safe calls alone; `before` is never freed. The signal raised is
     // held until this returns, then ends the process as it would have.
     unsafe {
-        if !before.is_null() {
+        // In the background, after Ctrl+Z, the terminal is the shell's, and this would stop.
+        if !before.is_null() && libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp() {
             libc::write(libc::STDERR_FILENO, LEAVE.as_ptr().cast(), LEAVE.len());
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, before);
         }

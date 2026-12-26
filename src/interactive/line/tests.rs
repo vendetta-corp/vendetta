@@ -19,6 +19,8 @@ fn asks() {
         return;
     };
     println!("PID {}", std::process::id());
+    // Of the test's threads this one takes the signals, as in `vendetta`, which has no other.
+    signals(libc::SIG_UNBLOCK);
     let before = settings(std::io::stdin());
     if std::env::var_os("LIST").is_some() {
         let rows = vec!["alpha".to_owned(), "beta".to_owned()];
@@ -42,6 +44,17 @@ fn asks() {
             let rows = vec!["alpha".to_owned(), "beta".to_owned()];
             super::super::pick("Last list", rows, 0, "").unwrap();
         }
+    }
+}
+
+/// Blocks or unblocks, in this thread, the signal that ends a prompt.
+fn signals(how: libc::c_int) {
+    // SAFETY: async-signal-safe calls on a set of its own.
+    unsafe {
+        let mut set = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::pthread_sigmask(how, &set, std::ptr::null_mut());
     }
 }
 
@@ -104,14 +117,24 @@ impl Terminal {
         rustix::termios::tcsetwinsize(&slave, size).unwrap();
         let stdout = tempfile::NamedTempFile::new().unwrap();
         let (_, name) = concat!(module_path!(), "::asks").split_once("::").unwrap();
-        // Under a shell, as the owner's: the terminal outlives what it runs.
+        // Under a shell, as the owner's: the terminal outlives what it runs. One with job
+        // control is told by a line typed to end the job that was stopped.
+        let (flag, script) = match set.iter().any(|(name, _)| *name == "JOB") {
+            true => (
+                "-ic",
+                "\"$@\"; echo \"left $?\" >&2; read -r _; \
+                 kill %1; kill -CONT %1; wait %1; echo \"ended $?\" >&2; read -r _",
+            ),
+            false => ("-c", "\"$@\"; echo \"ended $?\" >&2; read -r _"),
+        };
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", "\"$@\"; echo \"ended $?\" >&2; read -r _", "sh"])
+            .args([flag, script, "sh"])
             .arg(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture", "--test-threads=1"])
             .env_remove("TERM_PROGRAM")
             .env_remove("NO_COLOR")
+            .env_remove("ENV")
             .env("TERM", "xterm-256color")
             .env(CHILD, now)
             .envs(set.iter().copied())
@@ -122,6 +145,7 @@ impl Terminal {
         unsafe {
             command.pre_exec(|| {
                 libc::setsid();
+                signals(libc::SIG_BLOCK);
                 match libc::ioctl(0, libc::TIOCSCTTY as _, 0) {
                     0 => Ok(()),
                     _ => Err(std::io::Error::last_os_error()),
@@ -150,8 +174,8 @@ impl Terminal {
         }
     }
 
-    fn send(&mut self, keys: &str) {
-        self.master.write_all(keys.as_bytes()).unwrap();
+    fn send(&mut self, keys: impl AsRef<[u8]>) {
+        self.master.write_all(keys.as_ref()).unwrap();
     }
 
     fn contents(&self) -> String {
@@ -234,6 +258,8 @@ fn keys_edit_the_offered_value() {
         // Alt+B is a word back; Alt+Q and F13 are nothing.
         ("\x1bb-\r", "one -two"),
         ("\x1bq\x1b[25~!\r", "one two!"),
+        // Undo stops at the offered value.
+        ("\x1f\x18\x15!\r", "one two!"),
         ("\x15Здравей 👋 日本\x7f語\r", "Здравей 👋 日語"),
         ("\x1b[200~ a\r\nb\r\x1b[201~\r", "one two a b"),
     ];
@@ -258,6 +284,39 @@ fn a_value_of_several_lines_keeps_them() {
     terminal.send("\x15\r");
     terminal.until_asked(3);
     assert_eq!(terminal.answers(), [r#"Some("one\ntwo\n")"#, r#"Some("")"#]);
+}
+
+#[test]
+fn a_carriage_return_in_the_value_stays() {
+    let key = ("KEY", "notifications.label");
+    let mut terminal = Terminal::new(r#""one\rtwo\r""#, 80, 24, &[key]);
+    terminal.until_shown("[");
+    terminal.send("\r");
+    terminal.until_shown("ended 0");
+    assert_eq!(terminal.answers(), [r#"Some(["one\rtwo\r"])"#]);
+}
+
+#[test]
+fn a_byte_that_is_no_text_leaves_the_prompt_and_what_was_typed() {
+    let mut terminal = Terminal::new("one", 80, 24, &[]);
+    terminal.until_asked(1);
+    terminal.send(" two");
+    terminal.until_shown("? key1: one two\n[Some help]");
+    terminal.send(b"\xff");
+    terminal.until_shown("? key1: one two\n? key1: one two\n[Some help]");
+    terminal.send("!\r");
+    terminal.until_asked(2);
+    assert_eq!(terminal.answers(), [r#"Some("one two!")"#]);
+}
+
+#[test]
+fn a_stopped_prompt_ends_at_the_first_signal() {
+    let mut terminal = Terminal::new("one", 80, 24, &[("JOB", "1")]);
+    terminal.until_asked(1);
+    terminal.send("\x1a");
+    terminal.until_shown("left ");
+    terminal.send("\n");
+    terminal.until_shown(&format!("ended {}", 128 + libc::SIGTERM));
 }
 
 #[test]
@@ -355,6 +414,22 @@ fn a_long_value_is_drawn_whole_and_cleared() {
         terminal.until(|screen| {
             text(screen) == "? key1:\n[Some help]" && screen.cursor_position() == (0, 8)
         });
+    }
+}
+
+#[test]
+fn the_cursor_is_after_joined_emoji() {
+    // The screen here draws a family's members apart, as terminals told nothing of do; tmux
+    // draws them as one.
+    for (program, column) in [("", 14), ("tmux", 10)] {
+        let mut terminal = Terminal::new(
+            "👨\u{200d}👩\u{200d}👧",
+            80,
+            24,
+            &[("TERM_PROGRAM", program)],
+        );
+        terminal.until_asked(1);
+        terminal.until(|screen| screen.cursor_position() == (0, column));
     }
 }
 
