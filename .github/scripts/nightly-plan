@@ -1,0 +1,29 @@
+#!/bin/bash
+# nightly-plan: which of nightly.yml's jobs run, to $GITHUB_OUTPUT. ONLY names jobs (empty: all); SINCE (a
+# commit or branch) or PATHS narrows them to the checks that change needs and the gate left. `change` is
+# the arguments that do so, quoted for a shell, for the jobs' own run.py.
+set -euo pipefail
+change=()
+if [ -n "$SINCE" ]; then
+  # A branch this clone knows only as the remote's, or a commit.
+  base=$(git rev-parse -q --verify "origin/$SINCE^{commit}" || git rev-parse --verify "$SINCE^{commit}")
+  change=(--after-gate --changed "$base")
+fi
+if [ -n "$PATHS" ]; then
+  read -ra paths <<< "$PATHS"
+  change=(--after-gate ${change[@]+"${change[@]:1}"} -- "${paths[@]}")
+fi
+file=$RUNNER_TEMP/plan.json
+{ echo '```'; python3 tests/run.py --tier nightly --hosted --plan "$file" ${change[@]+"${change[@]}"}; echo '```'; } > "$RUNNER_TEMP/plan.txt"
+cat "$RUNNER_TEMP/plan.txt"
+[ ${#change[@]} = 0 ] || cat "$RUNNER_TEMP/plan.txt" >> "$GITHUB_STEP_SUMMARY"
+# The iPhone suite is not in the map: it runs with everything, or when `only` names it.
+[ ${#change[@]} = 0 ] && whole=true || whole=false
+jq -r --arg only "$ONLY" --argjson whole "$whole" '
+  ($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
+  | def named($name): any($names[]; . == $name);
+  "rust=\(any(.groups[]; . == "rust" or . == "lint") and ($names == [] or named("rust")))",
+  "ios=\(if $names == [] then $whole else named("ios") end)",
+  "matrix=\([(.jobs // [])[] | select($names == [] or named(.group) or named("\(.group) \(.shard)"))] | tojson)"
+' "$file" | tee -a "$GITHUB_OUTPUT"
+echo "change=${change[*]+$(printf '%q ' "${change[@]}")}" | tee -a "$GITHUB_OUTPUT"

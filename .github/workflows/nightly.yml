@@ -1,4 +1,6 @@
-# Every check in tests/map.toml, nightly, on main: `run.py --tier nightly --hosted`, the integration
+# Every check in tests/map.toml, nightly, on main; or, with `since` or `paths`, those a change needs and the
+# gate left (run.py --after-gate): after merges (after-merge.yml), and by hand for a branch:
+# `gh workflow run nightly.yml --ref BRANCH -f since=main`. `run.py --tier nightly --hosted`: the integration
 # tests, the web e2e, real harnesses on loopback models, containers, VMs, Kitty under Xvfb and
 # PipeWire, and the whole workspace's Rust tests. Each job runs one group of checks (run.py --group,
 # --shard), and `ios` runs the iOS app's tests on a simulator (ios/scripts/ci.sh, unsigned). Nothing
@@ -16,12 +18,25 @@ on:
         description: 'Jobs to run, by name ("rust", "ios", "other 2/4", "web"), comma-separated; empty runs all'
         required: false
         default: ''
+      since:
+        description: 'Only the checks for what changed since this commit or branch ("main")'
+        required: false
+        default: ''
+      paths:
+        description: 'Only the checks for these files, space-separated'
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      only: {type: string, default: ''}
+      since: {type: string, default: ''}
+      paths: {type: string, default: ''}
 permissions:
   contents: read
-# One run per branch: a group holds one waiting run, so a shared one let each branch's dispatch
-# cancel another branch's waiting run.
+# One run per branch, apart from after-merge.yml's: a group holds one waiting run, so a shared one let each
+# branch's dispatch cancel another branch's waiting run.
 concurrency:
-  group: nightly-${{ github.ref }}
+  group: nightly-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
@@ -35,9 +50,38 @@ env:
   # A runner's steps have no terminal type; tmux clients the tests attach need one, as a desktop's has.
   TERM: xterm-256color
 jobs:
+  # The jobs with a check to run, less those a dispatch's `only` leaves out. `change` is what the checks'
+  # own run.py is given, too.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      change: ${{ steps.plan.outputs.change }}
+      rust: ${{ steps.plan.outputs.rust }}
+      ios: ${{ steps.plan.outputs.ios }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # For the web e2e's choice of specs.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: inputs.since || inputs.paths
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
+      - id: plan
+        env:
+          ONLY: ${{ inputs.only }}
+          SINCE: ${{ inputs.since }}
+          PATHS: ${{ inputs.paths }}
+        run: .github/scripts/nightly-plan
+
   # The whole workspace, the HUD's GTK 4.20 included: Fedora 43, as release.yml builds the HUD.
   rust:
-    if: inputs.only == '' || inputs.only == null || contains(inputs.only, 'rust')
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     container:
       image: fedora:43
@@ -49,29 +93,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/fedora
         with:
           cache: gate-rust  # ci.yml's, which main keeps filled
       - name: Checks
-        run: python3 tests/run.py --tier nightly --hosted --group lint --group rust --run
-
-  # The integration jobs a dispatch's `only` names, or all of them.
-  plan:
-    runs-on: ubuntu-24.04
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-    steps:
-      - id: plan
+        shell: bash
         env:
-          ONLY: ${{ inputs.only }}
+          CHANGE: ${{ needs.plan.outputs.change }}
         run: |
-          all='[{"group":"other","shard":"1/4"},{"group":"other","shard":"2/4"},{"group":"other","shard":"3/4"},
-            {"group":"other","shard":"4/4"},{"group":"web","shard":"1/2"},{"group":"web","shard":"2/2"},{"group":"containers","shard":"1/1"},
-            {"group":"vm","shard":"1/2"},{"group":"vm","shard":"2/2"},{"group":"desktop","shard":"1/1"}]'
-          pick='($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
-            | [.[] | select(($names | length) == 0
-                or (.group as $g | "\(.group) \(.shard)" as $n | $names | any(. == $g or . == $n)))]'
-          echo "matrix=$(jq -c --arg only "$ONLY" "$pick" <<< "$all")" >> "$GITHUB_OUTPUT"
+          eval "change=($CHANGE)"
+          python3 tests/run.py --tier nightly --hosted --group lint --group rust --run "${change[@]}"
 
   integration:
     needs: plan
@@ -129,14 +161,20 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           # mke2fs 1.47.1+ makes a VM's disk from its image's tar (libarchive); Ubuntu 24.04 has 1.47.0.
           sudo apt-get install -yq libarchive-dev
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.group == 'vm'
+        id: e2fsprogs
         with:
           path: ~/e2fsprogs
           key: ubuntu24.04 ${{ hashFiles('.github/scripts/mke2fs.sh') }}
       - name: mke2fs
         if: matrix.group == 'vm'
         run: .github/scripts/mke2fs.sh ~/e2fsprogs
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.group == 'vm' && github.ref == 'refs/heads/main' && steps.e2fsprogs.outputs.cache-hit != 'true'
+        with:
+          path: ~/e2fsprogs
+          key: ${{ steps.e2fsprogs.outputs.cache-primary-key }}
       - name: Kitty and PipeWire
         if: matrix.group == 'desktop'
         run: |
@@ -152,6 +190,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: ${{ github.ref != 'refs/heads/main' }}
       # The real harnesses as a host installs them, each its own binary (a sandbox image the tests
       # build copies this host's), at the sandbox image's versions; Claude Code and OpenCode at the owner's. They run
       # on loopback models and synthetic logins in the tests; never signed in.
@@ -192,7 +231,7 @@ jobs:
         with:
           shared-key: nightly-itest
           cache-on-failure: true
-          save-if: ${{ matrix.group == 'other' && matrix.shard == '1/4' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'other' && startsWith(matrix.shard, '1/') }}
       - name: Checks
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -200,16 +239,19 @@ jobs:
           # minutes, and the web's suites take every core (the e2e in two Playwright shards).
           VENDETTA_INTEGRATION_SLOTS: ${{ (matrix.group == 'containers' || matrix.group == 'web') && '1' || '3' }}
           E2E_SHARDS: '2'
+          CHANGE: ${{ needs.plan.outputs.change }}
         run: |
+          eval "change=($CHANGE)"
           xvfb-run -a -s '-screen 0 1920x1080x24' \
-            python3 tests/run.py --tier nightly --hosted --group "${{ matrix.group }}" --shard "${{ matrix.shard }}" --run
+            python3 tests/run.py --tier nightly --hosted --group "${{ matrix.group }}" --shard "${{ matrix.shard }}" --run "${change[@]}"
       - name: VM journals
         if: failure() && matrix.group == 'vm'
         run: journalctl --user --no-pager -n 300 -u 'vendetta-microvm@*' -u 'vendetta-vm*' || true
 
   # The iOS app: VendettaKit's tests, the unsigned IPA, and the unit and UI tests on a simulator.
   ios:
-    if: inputs.only == '' || inputs.only == null || contains(inputs.only, 'ios')
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 120
     defaults: &ios-defaults
@@ -222,6 +264,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: nightly-ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Simulator
         run: scripts/ci-simulator.sh

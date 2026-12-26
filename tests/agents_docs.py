@@ -2,11 +2,15 @@
 """Agent instructions stay small: the root `AGENTS.md` under 6 KB, each area file (`AGENTS.md`,
 `CLAUDE.md` below the root, every `docs/dev/*.md`) under 12 KB, and all area files together under a
 total that only goes down, so splitting a file never makes room; and `tests/map.toml` names every
-test, with globs that match files (`tests/run.py --check`). Builds nothing."""
+test, with globs that match files (`tests/run.py --check`). The gate only names what is over a size; nightly
+(VENDETTA_LIMITS=fail) fails on it. Builds nothing."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+from fixtures.gate_budget import SAID
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_LIMIT = 6 * 1024
@@ -34,6 +38,10 @@ def main():
                             'enforce, and history; do not split the file')
     if total >= TOTAL_LIMIT:
         problems.append(f'area files total {total} bytes, over {TOTAL_LIMIT}: cut, do not move text around')
+    if os.environ.get('VENDETTA_LIMITS') != 'fail':
+        for problem in problems:
+            print(f'{SAID}: {problem}')
+        problems = []
     check = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--check'], cwd=ROOT,
                            capture_output=True, text=True)
     if check.returncode:
