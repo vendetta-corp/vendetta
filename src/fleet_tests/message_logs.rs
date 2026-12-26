@@ -400,3 +400,28 @@ fn a_full_coordinator_takes_no_rows_and_the_owner_hears_of_it_once() {
     assert!(!copies.holds("waits-for-room"));
     assert_eq!(told(), 1);
 }
+
+/// The last room is the messages': session files are turned away first, and that holds up none.
+#[test]
+fn messages_go_on_when_there_is_no_more_room_for_session_files() {
+    let disk = rustix::fs::statvfs(std::env::temp_dir()).unwrap();
+    let room = (disk.f_bavail * disk.f_frsize / 4 * 3).to_string();
+    let coordinator = Coordinator::start_with("", &[("VENDETTA_TEST_LOG_ROOM", &room)]);
+    let copies = Copies(&coordinator);
+    let a = Worker::start("a", "");
+    let (one, _) = agent(&a, "one", "with-little-room-0");
+    let id = a.join(&coordinator, "a");
+    let mut texts = vec!["with-little-room-0"];
+    copies.same(&a, &id, &texts);
+    // Each time its files are tried, or wait for their next turn.
+    for text in [
+        "with-little-room-1",
+        "with-little-room-2",
+        "with-little-room-3",
+    ] {
+        a.0.reply(&one, text);
+        texts.push(text);
+        copies.same(&a, &id, &texts);
+    }
+    assert_eq!(copies.sessions(&id).unwrap().len(), 0);
+}

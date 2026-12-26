@@ -685,8 +685,9 @@ versions `/rewind` goes back to. They hold everything tools gave back. They stay
 its own. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat, also when its computer is off: the computer deletes its own once it is back, and an
 alert tells you if it kept the agent, as when you used it there since. Claude's own files are never touched. You are alerted once when a
-computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
-coordinator copies no more until there is room; the computers keep everything and catch up then.
+computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
+coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
+computers keep everything and catch up then.
 Other people's chats and those of hosts your workers made are not copied.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
