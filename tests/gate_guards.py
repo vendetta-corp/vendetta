@@ -705,7 +705,7 @@ jq -r "$2" $files
             for name, runs in (('green', green), ('page1', page1), ('page2', page2)):
                 (root / name).write_text(json.dumps({'workflow_runs': [
                     {'head_sha': sha, 'event': event} for sha, event in runs]}))
-            done = subprocess.run([ROOT / '.github/scripts/last-green', 'ci.yml'], cwd=folder, env=env, capture_output=True, text=True)
+            done = subprocess.run([ROOT / '.github/scripts/last-green', 'after-merge.yml'], cwd=folder, env=env, capture_output=True, text=True)
             return done.stdout.strip() or done.stderr
         a, b, c, d, e = shas
         check('a red merge between is in the next run: it starts at the newest green one',
