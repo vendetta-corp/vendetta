@@ -298,6 +298,23 @@ pub fn inner_handle(
         })
 }
 
+/// Whether `method` takes a history entry's handle, which names a recorded conversation, for a
+/// sandbox's and a person's alike.
+pub(crate) fn takes_history(method: &str) -> bool {
+    matches!(
+        method,
+        "resume_agent"
+            | "agent_info"
+            | "agent_commands"
+            | "rename_agent"
+            // What a chat reads of its agent, running or exited.
+            | "read_agent_history"
+            | "read_agent_messages"
+            | "read_agent_page"
+            | "read_agent_file_image"
+    )
+}
+
 /// A forwarded answer's handle, the caller's again in place of the remote's.
 pub fn restore_id(result: &mut Value, host_id: Value) {
     if result.get("id").is_some() {

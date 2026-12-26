@@ -1343,6 +1343,24 @@ mod tests {
         }
     }
 
+    /// An app reads a chat by its history entry, running or not: a shared one's too, or it shows
+    /// nothing the sharer writes there.
+    #[test]
+    fn a_shared_chat_is_read_by_its_history_entry() {
+        use crate::people::remote::takes_history;
+        for method in BY_ID.iter().filter(|method| method.starts_with("read_")) {
+            // What only a running agent has now.
+            let live = [
+                "read_agent_progress",
+                "read_agent_tool",
+                "read_agent_todos",
+                "read_agent_question",
+            ];
+            assert_eq!(takes_history(method), !live.contains(method), "{method}");
+        }
+        assert!(!takes_history("send_message") && !takes_history("interrupt_agent"));
+    }
+
     #[test]
     fn what_a_share_allows() {
         for method in BY_ID {
