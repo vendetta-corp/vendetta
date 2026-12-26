@@ -243,24 +243,27 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// Content keys of the messages held, each as `CONVERSATION/KEY` with its
-    /// chat's `fleet_key`, else its id (empty for the root chat), newest first:
-    /// a snapshot leaves out transcript history the app already has in that
-    /// conversation, never the same text in another chat.
+    /// What is held, each with its chat's conversation (the chat's `fleet_key`, else its id,
+    /// empty for the root chat), the newest of each chat before the rest, newest first: the
+    /// server sends only the transcript history missing here. A transcript's entry goes by its
+    /// ID, `#ID`, a live message by its content keys and time, `KEY@MS`, a running turn's with a `+`.
     public func knownKeys(limit: Int = 8000) -> [String] {
-        // Only each keyed message's time and keys are sorted, not whole messages.
-        var held: [(ts: Int64, same: [String])] = []
+        // Only each message's time and keys are sorted, not whole messages.
+        var held: [(newest: Bool, ts: Int64, keys: [String])] = []
         for list in messages.values {
+            let newest = list.max { $0.ts < $1.ts }?.id
             for message in list {
-                guard let same = message.same, !same.isEmpty else { continue }
+                let time = "@\(message.ts)\(message.format == .progress ? "+" : "")"
+                let keys = message.history == true ? ["#\(message.id)"] : (message.same ?? []).map { $0 + time }
+                if keys.isEmpty || message.delivery == .rejected { continue }
                 let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
-                held.append((message.ts, same.map { "\(conversation)/\($0)" }))
+                held.append((message.id == newest, message.ts, keys.map { "\(conversation)/\($0)" }))
             }
         }
-        held.sort { $0.ts > $1.ts }
+        held.sort { $0.newest == $1.newest ? $0.ts > $1.ts : $0.newest }
         var keys: [String] = []
         for entry in held {
-            keys += entry.same
+            keys += entry.keys
             if keys.count >= limit { break }
         }
         return Array(keys.prefix(limit))

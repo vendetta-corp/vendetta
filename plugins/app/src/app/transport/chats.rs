@@ -255,7 +255,7 @@ impl App {
             .retain(|chat| chat.topic.as_deref() != Some(topic.as_str()));
         state.save()?;
         state.forget_avatar(avatar.as_ref());
-        state.messages.remove(&Some(topic.clone()));
+        state.drop_messages(&topic);
         state
             .followed
             .retain(|held| held.topic.as_ref() != Some(&topic));

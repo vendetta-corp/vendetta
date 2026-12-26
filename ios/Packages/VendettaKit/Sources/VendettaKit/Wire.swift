@@ -1090,6 +1090,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Content keys: a history message sharing one with a live message is
 	/// the same message.
 	public let same: [String]?
+	/// On a live message, the ID its transcript entry has as a history message, once the server
+	/// knows it: that entry's only live copy, whatever else shares its content keys.
+	public let copy_of: String?
 	/// An agent's alert: clients play this sound when the message arrives
 	/// live, even with notifications muted.
 	public let alert: WireAlertSound?
@@ -1126,7 +1129,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1163,6 +1166,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.routine = routine
 		self.links = links
 		self.same = same
+		self.copy_of = copy_of
 		self.alert = alert
 		self.page = page
 		self.timer = timer
@@ -1761,7 +1765,7 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 public enum WireTopicHistory: String, Codable, Equatable, Sendable {
 	/// The read failed; the server reads it again later, or now at `retry_history`.
 	case failed
-	/// The owner asked to read it again; it ends read (absent) or `failed`.
+	/// Not read yet, or being read again; it ends read (absent) or `failed`.
 	case retrying
 }
 
@@ -1990,10 +1994,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// state, never history.
 	public let stale_build: WireStaleBuild?
 	/// Its conversation's history could not be read from its transcript
-	/// (`failed`), or is being read again at the owner's `retry_history`
+	/// (`failed`), or is not read yet, as after a restart or `retry_history`
 	/// (`retrying`); absent once read. Clients show "Couldn't load this chat's
-	/// history" with Retry while `failed`, never an empty chat; live state,
-	/// never history.
+	/// history" with Retry, or "Loading history", never an empty chat; live
+	/// state, never history.
 	public let history: WireTopicHistory?
 	/// Its agent exited and its conversation can't continue (its saved
 	/// conversation or project is gone): why, as a sentence. Clients show it
@@ -2665,6 +2669,9 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
 	/// request reads them.
 	public let older: [String]?
+	/// Of those, the chats where what the client holds (`known`) reaches into what the snapshot
+	/// carries or left out as held: nothing between is missing.
+	public let joined: [String]?
 	/// Every owner message that waits for its agent, also one past the
 	/// snapshot's messages or from before a restart. One a client holds as
 	/// waiting that is not here waits no longer. Always sent: without it a
@@ -2684,7 +2691,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// The owner's pins (`pinned` event).
 	public let pinned: WirePinned?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, joined: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2697,6 +2704,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.queues = queues
 		self.progress = progress
 		self.older = older
+		self.joined = joined
 		self.waiting = waiting
 		self.workers = workers
 		self.self_worker = self_worker

@@ -495,7 +495,7 @@ impl State {
         meta.pins.clear();
         self.save()?;
         self.forget_avatar(avatar.as_ref());
-        self.messages.remove(&Some(topic.to_owned()));
+        self.drop_messages(topic);
         self.queues.remove(topic);
         self.emit(json!({"type": "topic_deleted", "topic": topic}));
         Ok(())

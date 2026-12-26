@@ -16,6 +16,8 @@ use crate::wire::{HistoryContent, HistoryEntry};
 use crate::{HiddenInput, NotYet, ParseContext, ProgressItem, TurnEvent, hash_bytes};
 
 const HISTORY_SCAN_BYTES: [u64; 2] = [4 * 1024 * 1024, 32 * 1024 * 1024];
+/// How far back a page before a time is looked for.
+const EARLIER_SCAN_BYTES: [u64; 3] = [4 * 1024 * 1024, 32 * 1024 * 1024, 256 * 1024 * 1024];
 pub(crate) const MAX_HISTORY_ENTRIES: usize = 60;
 const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
 const MAX_HISTORY_TOTAL_BYTES: usize = 512 * 1024;
@@ -29,6 +31,7 @@ pub(crate) fn history_of(
     limit: usize,
     content: HistoryContent,
     started_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Option<Vec<HistoryEntry>>> {
     history_within(
         provider,
@@ -36,8 +39,11 @@ pub(crate) fn history_of(
         hint,
         limit,
         content,
-        started_ms,
-        &HISTORY_SCAN_BYTES,
+        (started_ms, before_ms),
+        match before_ms {
+            Some(_) => &EARLIER_SCAN_BYTES,
+            None => &HISTORY_SCAN_BYTES,
+        },
     )
 }
 
@@ -47,7 +53,7 @@ fn history_within(
     hint: Option<&Path>,
     limit: usize,
     content: HistoryContent,
-    started_ms: Option<i64>,
+    (started_ms, before_ms): (Option<i64>, Option<i64>),
     windows: &[u64],
 ) -> Result<Option<Vec<HistoryEntry>>> {
     if !provider.capabilities.transcripts {
@@ -80,6 +86,7 @@ fn history_within(
             end,
             blob_root: blob_root.as_deref(),
             started_ms,
+            before_ms,
         };
         entries = scan_history(&mut file, provider, session_id, window, limit, content)?;
         if entries.len() >= limit || start == 0 {
@@ -134,7 +141,7 @@ pub(crate) fn peek(
             reasoning: false,
             hidden: false,
         },
-        None,
+        (None, None),
         &PEEK_SCAN_BYTES,
     )?
     .unwrap_or_default();
@@ -153,6 +160,8 @@ struct Window<'a> {
     end: u64,
     blob_root: Option<&'a Path>,
     started_ms: Option<i64>,
+    /// Nothing recorded after it is read.
+    before_ms: Option<i64>,
 }
 
 /// Where the turn a transcript shows is.
@@ -178,6 +187,7 @@ fn scan_history(
         end,
         blob_root,
         mut started_ms,
+        before_ms,
     } = window;
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(end - start));
@@ -226,6 +236,9 @@ fn scan_history(
         let ts_ms = stamp(&value)
             .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
             .map_or(0, |stamp| stamp.timestamp_millis());
+        if before_ms.is_some_and(|before| ts_ms > before) {
+            break;
+        }
         let key = hash_bytes(&line);
         // The first record of the agent's process, or the last of one before it.
         let starts = started_ms.take_if(|started| ts_ms >= *started).is_some();

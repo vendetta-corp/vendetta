@@ -44,10 +44,10 @@ export function Reader({ message, onClose }: { message: Message; onClose: () => 
   );
 }
 
-/** A chat whose history could not be read: says so with Retry, or that it is read again; `above` its messages, in place of the empty chat without. */
-export function HistoryUnread({ topic, state, above }: { topic: string; state: Wire.TopicHistory; above: boolean }) {
+/** A chat whose history could not be read: says so with Retry, or that it is being read; `below` its messages, in place of the empty chat without. */
+export function HistoryUnread({ topic, state, below }: { topic: string; state: Wire.TopicHistory; below: boolean }) {
   return (
-    <div className={cx("chat__history", above && "is-above")} data-testid="chat-history">
+    <div className={cx("chat__history", below && "is-below")} data-testid="chat-history">
       {state === "retrying" ? (
         <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />
       ) : (

@@ -274,6 +274,7 @@ impl Harness for Served {
             read.limit,
             read.content,
             read.started_ms,
+            read.before_ms,
         )
     }
 

@@ -472,6 +472,8 @@ fn read_loop(
             Frame::Request { .. } => break,
         }
     }
+    // Ended by a frame it can't read, no one reads what the core still writes.
+    let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
     // Dropping the waiters wakes every in-flight call as uncertain.
     shared.pending.lock().unwrap().take();
 }
@@ -516,6 +518,24 @@ mod tests {
             Some(Frame::Request { id, method, .. }) => (id, method),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    /// The core would write to it until the socket is full, and wait there.
+    #[test]
+    fn a_connection_with_a_frame_it_cannot_read_is_closed() {
+        let (_directory, path, server) = serve(|reader, writer| {
+            writeln!(
+                writer,
+                r#"{{"type":"event","seq":1,"event":{{"kind":"unheard of"}}}}"#
+            )
+            .unwrap();
+            let wait = Some(Duration::from_secs(5));
+            reader.get_ref().set_read_timeout(wait).unwrap();
+            assert!(read_frame(reader).unwrap().is_none());
+        });
+        let client = Client::connect(&path, "test").unwrap();
+        server.join().unwrap();
+        assert!(client.closed());
     }
 
     #[test]

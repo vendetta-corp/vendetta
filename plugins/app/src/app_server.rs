@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     io::ErrorKind,
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},

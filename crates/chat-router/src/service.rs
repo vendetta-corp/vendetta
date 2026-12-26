@@ -18,7 +18,7 @@ use vendetta_protocol::services::{
     BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
 };
 use vendetta_protocol::{Destination, Event, ServiceCall, Topic};
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, Kept};
 
 use crate::router::topics::fleet_form;
 
@@ -77,15 +77,12 @@ fn declaration(platform: &str, apps: bool) -> Value {
     json!([{"name": platform, "methods": methods}])
 }
 
-/// Set for the coordinator's own plugins, which run beside it.
-const COORDINATOR_PLUGIN: &str = "VENDETTA_COORDINATOR_PLUGIN";
-
 /// The service plugin `plugin` declares: its own name, or, for the
 /// coordinator's own plugin, the name the worker it is relayed to serves it
 /// as (`coordinator-NAME`), so it never meets that worker's plugin of the same
 /// name.
 pub fn name(plugin: &str) -> String {
-    if std::env::var_os(COORDINATOR_PLUGIN).is_some() {
+    if vendetta_protocol_rt::on_coordinator() {
         format!("coordinator-{plugin}")
     } else {
         plugin.to_owned()
@@ -93,7 +90,7 @@ pub fn name(plugin: &str) -> String {
 }
 
 /// Declares the service, then answers its calls on a thread of its own until
-/// the worker's connection ends. Declared before it returns, so the worker
+/// the plugin ends, over each connection it makes. Declared before it returns, so the worker
 /// can ask for the endpoint at once.
 pub fn start(
     control: &Path,
@@ -105,18 +102,19 @@ pub fn start(
     // The coordinator's own declares which chats are bound alone: its
     // endpoint and pairing are the coordinator's, never the worker's.
     let apps = apps.filter(|_| service == platform);
-    let client = Client::connect(control, platform)?;
-    client.subscribe(&[Topic::ServiceCalls])?;
-    client.call(
-        "set_services",
-        json!({"services": declaration(&service, apps.is_some())}),
-    )?;
+    let declared = json!({"services": declaration(&service, apps.is_some())});
+    let mut kept = Kept::start(control.to_owned(), platform, move |client| {
+        client.subscribe(&[Topic::ServiceCalls])?;
+        client.call("set_services", declared.clone())?;
+        Ok(())
+    })?;
     vendetta_instance::Builder::new()
         .name(format!("{platform}-service"))
         .spawn(move || {
             let heartbeat = Heartbeat::new(format!("{platform} service"), Duration::from_secs(120));
-            while !client.closed() {
-                heartbeat.beat();
+            // The main loop ends a plugin whose worker went.
+            while kept.running(&heartbeat).unwrap_or(false) {
+                let client = kept.client().clone();
                 match client.next_event(Duration::from_secs(1)) {
                     Ok(Some(Event::ServiceCall {
                         call,
@@ -125,8 +123,7 @@ pub fn start(
                         serve(&client, platform, call, apps.as_ref(), &directory);
                     }
                     Ok(_) => {}
-                    // The main loop sees the worker go and ends the plugin.
-                    Err(_) => break,
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
         })?;

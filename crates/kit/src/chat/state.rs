@@ -77,11 +77,21 @@ pub struct State {
     /// here, as the last snapshot or `older_result` said.
     #[serde(default)]
     pub older: BTreeSet<String>,
+    /// Where what came after each gap begins, by its order: its next page goes before it.
+    #[serde(default)]
+    pub gap_ends: BTreeMap<String, (u64, String)>,
+    /// Chats whose messages came live before their history was read, from which one on, by its
+    /// order, and whether the connection was lost since: these say nothing of what is missing.
+    #[serde(default)]
+    pub early: BTreeMap<String, (u64, bool)>,
     /// Chats with an `older` request on its way on this connection.
     #[serde(skip)]
     pub fetching: BTreeSet<String>,
-    /// The oldest message a chat's `older` page brought, by its order, where the chat draws nothing of it
-    /// and so doesn't hold it: the next page goes on from there.
+    /// Of those, the ones to ask again: the server read older messages meanwhile.
+    #[serde(skip)]
+    pub refetch: BTreeSet<String>,
+    /// The oldest message the server brought of a chat, by its order, where the chat doesn't hold it: it
+    /// draws nothing of it, or shows it as a live one: the next page goes on from there.
     #[serde(skip)]
     pub reached: HashMap<String, (u64, String)>,
     /// Chats a snapshot left a gap in, by the order of the newest message held
@@ -444,11 +454,6 @@ pub(super) fn reason(previous: &Message, incoming: &Message) -> Option<String> {
         return None;
     }
     incoming.reason.clone().or_else(|| previous.reason.clone())
-}
-
-pub(super) fn same_content(a: &Message, b: &Message) -> bool {
-    let other = b.same.as_deref().unwrap_or_default();
-    a.same.iter().flatten().any(|key| other.contains(key))
 }
 
 /// A live agent message with an alert its earlier copy lacked.

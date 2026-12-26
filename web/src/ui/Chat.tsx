@@ -378,7 +378,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               )}
             </div>
           )}
-          {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
           {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
           {nothing && away && <Empty title={`${away.name} can't be reached`}>Its messages show once it can be reached again.</Empty>}
           {nothing && !info?.start && !away && (
@@ -429,6 +428,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             })}
           </HoldPlace>
           {interrupted && <InterruptedMark />}
+          {/* What it lacks is most often its newest: said where the chat opens. */}
+          {topic && info?.history && <HistoryUnread topic={topic} state={info.history} below={messages.length > 0} />}
         </div>
       </div>
       <div className="chat__bottom">

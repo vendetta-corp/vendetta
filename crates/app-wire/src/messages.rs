@@ -105,6 +105,10 @@ pub struct Message {
     /// the same message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
+    /// On a live message, the ID its transcript entry has as a history message, once the server
+    /// knows it: that entry's only live copy, whatever else shares its content keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
     /// An agent's alert: clients play this sound when the message arrives
     /// live, even with notifications muted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,7 +240,7 @@ pub struct ProgressDelta {
 pub enum TopicHistory {
     /// The read failed; the server reads it again later, or now at `retry_history`.
     Failed,
-    /// The owner asked to read it again; it ends read (absent) or `failed`.
+    /// Not read yet, or being read again; it ends read (absent) or `failed`.
     Retrying,
 }
 
@@ -450,6 +454,7 @@ impl Message {
             routine: false,
             links: Vec::new(),
             same: Vec::new(),
+            copy_of: None,
             alert: None,
             page: None,
             timer: None,
