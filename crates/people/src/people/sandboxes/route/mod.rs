@@ -14,11 +14,11 @@ mod teams;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(super) use listings::prompts_of;
 pub(crate) use listings::save_history;
 pub use listings::{ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
+#[cfg(test)]
+pub(super) use {lifecycle::takes_chat, listings::prompts_of};
 
 use super::link::{Link, Links};
 use crate::people::handle::write_words;

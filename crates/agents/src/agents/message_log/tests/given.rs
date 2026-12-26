@@ -219,11 +219,14 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_may_have_arrived() {
     let [refused, dropped, passed, last] =
         ["a", "b", "c", "d"].map(|text| give(&mut keeper, &agent, text));
     given::refused(&agent.0, &refused, "a");
-    // Given again another way, it is the same message.
-    assert_eq!(give(&mut keeper, &agent, "a"), refused);
-    let first = &keeper.given[&key()].open[0];
-    assert_eq!(first.request, dropped);
-    given::refused(&agent.0, &refused, "a");
+    // Given again another way, it is the same message, which the first attempt's fate is not of.
+    tell(&[], &[&refused]);
+    let again = give(&mut keeper, &agent, "a");
+    keeper.follow_given().unwrap();
+    assert_ne!(again, refused);
+    assert_eq!(keeper.given[&key()].open.len(), 4);
+    assert_eq!(keeper.given[&key()].open[3].request, refused);
+    given::refused(&agent.0, &again, "a");
     keeper.take_given().unwrap();
     tell(&[(&last, "row", 0)], &[&dropped]);
     keeper.follow_given().unwrap();

@@ -31,13 +31,13 @@ enum Word {
     Given {
         agent: Box<Agent>,
         start: String,
-        request: String,
+        id: String,
         text: String,
         at_ms: i64,
         written: mpsc::SyncSender<()>,
     },
     /// Its harness surely never got it.
-    Refused { key: Key, request: String },
+    Refused { key: Key, id: String },
 }
 
 vendetta_instance::instance_local! {
@@ -69,21 +69,37 @@ fn say(word: Word) -> bool {
     true
 }
 
+/// The message an id is of: its last digit counts how often it was given, so that what a harness
+/// says of one attempt is never taken for another.
+fn message_of(id: &str) -> String {
+    format!(
+        "{}0",
+        id.get(..id.len().saturating_sub(1)).unwrap_or_default()
+    )
+}
+
+fn next_attempt(id: &str) -> Option<String> {
+    let digit = id.chars().last()?.to_digit(16)?;
+    let next = char::from_digit(digit + 1, 16)?;
+    Some(format!("{}{next}", &id[..id.len() - 1]))
+}
+
 /// Notes a message about to be given to `agent`: the id to give it under, or none where no log is
 /// kept.
 pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
     if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
         return None;
     }
-    let request = match given_again(&session_key(agent), text) {
-        Some(request) => request,
-        None => vendetta_protocol_rt::process::uuid().ok()?.replace('-', ""),
+    let again = given_again(&session_key(agent), text).and_then(|id| next_attempt(&id));
+    let id = match again {
+        Some(id) => id,
+        None => message_of(&vendetta_protocol_rt::process::uuid().ok()?.replace('-', "")),
     };
     let (written, waits) = mpsc::sync_channel(1);
     let noted = say(Word::Given {
         agent: Box::new(agent.clone()),
         start: start.to_owned(),
-        request: request.clone(),
+        id: id.clone(),
         text: text.to_owned(),
         at_ms: chrono::Utc::now().timestamp_millis(),
         written,
@@ -91,18 +107,18 @@ pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
     if noted {
         let _ = waits.recv_timeout(WRITTEN);
     }
-    noted.then_some(request)
+    noted.then_some(id)
 }
 
 /// Notes that `agent` surely never got the message.
-pub(crate) fn refused(agent: &Agent, request: &str, text: &str) {
+pub(crate) fn refused(agent: &Agent, id: &str, text: &str) {
     let key = session_key(agent);
     let noted = say(Word::Refused {
         key: key.clone(),
-        request: request.to_owned(),
+        id: id.to_owned(),
     });
     if noted {
-        let refused = (key, request.to_owned(), text.to_owned(), Instant::now());
+        let refused = (key, id.to_owned(), text.to_owned(), Instant::now());
         REFUSED
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -123,6 +139,8 @@ fn given_again(key: &Key, text: &str) -> Option<String> {
 /// A message given, and no word of what became of it.
 pub(super) struct Open {
     pub(super) request: String,
+    /// What it was last given under; the first, for one of the worker before.
+    id: String,
     row: i64,
     at_ms: i64,
     text: String,
@@ -153,8 +171,10 @@ impl Keeper {
                 .waiting
                 .into_iter()
                 .filter_map(|row| {
+                    let request = row.request?;
                     Some(Open {
-                        request: row.request?,
+                        id: request.clone(),
+                        request,
                         row: row.key,
                         at_ms: row.at_ms,
                         text: row.text,
@@ -181,7 +201,7 @@ impl Keeper {
                 Word::Given {
                     agent,
                     start,
-                    request,
+                    id,
                     text,
                     at_ms,
                     written,
@@ -202,7 +222,7 @@ impl Keeper {
                     let target = target.clone();
                     let chat = self.chat(&key, &target, target.path.as_deref())?;
                     let message = Message {
-                        request,
+                        request: message_of(&id),
                         why: None,
                         content: super::part::prompt(at_ms, text),
                     };
@@ -220,6 +240,7 @@ impl Keeper {
                     messages.refused.retain(|(open, _)| open.request != request);
                     messages.open.push(Open {
                         request,
+                        id,
                         row: row.key,
                         at_ms,
                         text,
@@ -227,9 +248,9 @@ impl Keeper {
                     });
                     let _ = written.try_send(());
                 }
-                Word::Refused { key, request } => {
+                Word::Refused { key, id } => {
                     if let Some(messages) = self.given.get_mut(&key) {
-                        let refused = messages.open.extract_if(.., |open| open.request == request);
+                        let refused = messages.open.extract_if(.., |open| open.id == id);
                         let refused = refused.map(|open| (open, Instant::now()));
                         messages.refused.extend(refused);
                     }
@@ -294,14 +315,17 @@ impl Keeper {
         };
         if let Some(messages) = self.given.get_mut(key) {
             messages.rows = rows;
+            for row in &mut messages.rows {
+                row.id = message_of(&row.id);
+            }
         }
-        for (request, fate) in fates {
+        for (id, fate) in fates {
             let (to, why) = match fate {
                 Delivery::Dropped => (State::Refused, Some(DROPPED)),
                 Delivery::Cancelled => (State::Cancelled, None),
                 Delivery::Read | Delivery::Waiting => continue,
             };
-            self.settle_given(key, to, why, |open| open.request == request)?;
+            self.settle_given(key, to, why, |open| open.id == id)?;
         }
         Ok(())
     }

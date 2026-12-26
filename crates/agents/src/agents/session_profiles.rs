@@ -11,6 +11,8 @@ use std::{
 };
 
 pub(super) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
+/// The variable an agent carries the id of the chat it was started for in.
+pub(super) const CHAT: &str = "VENDETTA_CHAT";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -55,7 +57,7 @@ struct Snapshot {
     sessions: Vec<String>,
 }
 
-fn token_valid(token: &str) -> bool {
+pub(super) fn token_valid(token: &str) -> bool {
     token.len() == 36
         && token.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -66,35 +68,60 @@ fn token_valid(token: &str) -> bool {
         })
 }
 
-/// Read only the capability marker; never retain credentials or other environment values.
+/// What a launch left in a process's environment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Carried {
+    /// Its session profile's token.
+    pub profile: Option<String>,
+    /// The id of the chat it was started for.
+    pub chat: Option<String>,
+}
+
+impl Carried {
+    fn read(environment: &[u8]) -> Self {
+        let value = |name: &str| {
+            environment.split(|byte| *byte == 0).find_map(|entry| {
+                let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+                Some(String::from_utf8_lossy(value).into_owned())
+            })
+        };
+        Self {
+            profile: value(MARKER),
+            chat: value(CHAT).filter(|id| token_valid(id)),
+        }
+    }
+}
+
+/// The session profile's token process `pid` was started with.
 pub fn process_marker(pid: u32, start: &str) -> Option<String> {
+    carried(pid, start)?.profile
+}
+
+/// Read only what a launch carries; never retain credentials or other environment values.
+pub fn carried(pid: u32, start: &str) -> Option<Carried> {
     if start.is_empty() || crate::agents::discovery::process_start(pid) != start {
         return None;
     }
     // A process's environment is the one it started with: read once per
     // lifetime, not on every listing.
-    type Markers = HashMap<(u32, String), Option<String>>;
+    type Markers = HashMap<(u32, String), Carried>;
     vendetta_instance::instance_local! {
         static MARKERS: std::sync::Mutex<Option<Markers>> = std::sync::Mutex::new(None);
     }
     let key = (pid, start.to_owned());
-    if let Some(marker) = MARKERS
+    if let Some(carried) = MARKERS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
         .and_then(|markers| markers.get(&key))
     {
-        return marker.clone();
+        return Some(carried.clone());
     }
     let raw = vendetta_protocol_rt::process::environment(pid)?;
     if crate::agents::discovery::process_start(pid) != start {
         return None;
     }
-    let prefix = format!("{MARKER}=");
-    let marker = raw.split(|b| *b == 0).find_map(|part| {
-        part.strip_prefix(prefix.as_bytes())
-            .map(|value| String::from_utf8_lossy(value).into_owned())
-    });
+    let carried = Carried::read(&raw);
     let mut markers = MARKERS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -103,8 +130,36 @@ pub fn process_marker(pid: u32, start: &str) -> Option<String> {
     if markers.len() >= LIMIT {
         markers.clear();
     }
-    markers.insert(key, marker.clone());
-    marker
+    markers.insert(key, carried.clone());
+    Some(carried)
+}
+
+thread_local! {
+    static STARTED_FOR: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `launch` with the agent it starts carrying `chat`, the id of the chat it is for.
+pub fn for_chat<T>(chat: Option<String>, launch: impl FnOnce() -> Result<T>) -> Result<T> {
+    struct Reset(Option<String>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STARTED_FOR.with(|chat| *chat.borrow_mut() = self.0.take());
+        }
+    }
+    let _reset = Reset(STARTED_FOR.with(|current| current.replace(chat)));
+    launch()
+}
+
+/// The assignment a launch on this thread carries its chat in.
+pub(super) fn chat_marker() -> Option<String> {
+    STARTED_FOR.with(|chat| Some(format!("{CHAT}={}", chat.borrow().as_ref()?)))
+}
+
+/// Whether `chat` is an id a launch takes.
+pub fn check_chat(chat: &str) -> Result<()> {
+    ensure!(token_valid(chat), "A chat's id is a UUID");
+    Ok(())
 }
 
 struct Store {

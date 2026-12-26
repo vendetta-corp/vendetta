@@ -139,6 +139,8 @@ pub mod status;
 mod targets;
 #[path = "../topics.rs"]
 pub(crate) mod topics;
+#[path = "../unnamed.rs"]
+mod unnamed;
 #[path = "../usage.rs"]
 mod usage;
 #[path = "../voice.rs"]
@@ -266,6 +268,7 @@ pub struct Router {
     /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
     histories: histories::Histories,
+    unnamed: unnamed::Unnamed,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
     harnesses: vendetta_protocol::Harnesses,
@@ -567,6 +570,7 @@ impl Router {
             recovered: Vec::new(),
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
+            unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),
             harnesses_read: false,
             next_topic: 0,

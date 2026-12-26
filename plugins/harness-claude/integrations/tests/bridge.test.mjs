@@ -2077,6 +2077,14 @@ test('the helper is told which row each message is: one, several given as one, o
     await append(harness, result);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(harness.rows.slice(1), [told('result', { id: three, part: 1 })]);
+    // The helper after a reload may hear them only now: ids alone are kept.
+    assert.doesNotMatch(JSON.stringify(harness.store.get('rows')), /one|two|three/);
+    const before = harness.rows.splice(0);
+    harness.helperEnds();
+    await settle();
+    harness.heartbeat();
+    for (let i = 0; i < 100 && harness.rows.length < before.length; i++) await settle();
+    assert.deepEqual(harness.rows, before);
   } finally { await harness.close(); }
 });
 test('a message Claude refused is no row, though its words come again', async () => {
@@ -2809,6 +2817,215 @@ test('a composer drawn while the session starts reads idle once it has, with no 
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(working.states.at(-1).state, 'unknown');
   } finally { await working.close(); }
+});
+
+// Claude's message box: `fill` as Claude answers it, `refusal` while something covers it.
+const composerBox = (text = '', cursor = text.length) => {
+  const box = { text, cursor, refusal: null };
+  return { box, prompt: {
+    submit: async () => ({ drop: 'stopped' }),
+    read: async () => ({ text: box.text, cursor: box.cursor }),
+    fill: async ({ text, mode = 'replace', cursor }) => {
+      if (box.refusal) return { isFilled: false, refusal: box.refusal, text: box.text, cursor: box.cursor };
+      box.text = mode === 'append' ? box.text + text : text;
+      box.cursor = cursor ?? box.text.length;
+      return { isFilled: true, text: box.text, cursor: box.cursor };
+    },
+  } };
+};
+const typing = (n, text) => submit(n, text, { op: 'type' });
+
+test('after Escape the owner\'s message stands in Claude\'s prompt until it is entered, then the draft is back', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const { $, settles, deliveries } = harness;
+  const { box, prompt } = composerBox('half a thought', 4);
+  $.prompt = prompt;
+  $.command = { list: async () => [{ name: 'compact' }], run: async () => ({}) };
+  const type = async (n, text) => {
+    harness.poll(typing(n, text));
+    for (let i = 0; i < 100 && settles.at(-1)?.id !== String(n).repeat(32); i++) await settle();
+    return settles.at(-1).status;
+  };
+  const composer = { kind: 'composer' };
+  const enter = async (text, origin = composer) => {
+    box.text = ''; box.cursor = 0;
+    await harness.invoke('prompt.submit', { text, origin }, async e => ({ text: e.text }));
+    for (let i = 0; i < 5; i++) await settle();
+  };
+  const escape = () => harness.invoke('session.stop', { isTurnRunning: false }, async e => e);
+  try {
+    await idle(harness);
+    assert.equal(await type(1, 'go on'), 'rejected', 'nothing was stopped');
+    await escape();
+    assert.equal(await type(2, ' go on\nwith @src '), 'accepted');
+    assert.equal(settles.at(-1).delivery, 'waiting');
+    assert.deepEqual([box.text, box.cursor], ['go on\nwith @src', 0]);
+    assert.equal(await type(3, 'another'), 'rejected', 'one at a time');
+    await enter('go on\nwith @src');
+    assert.deepEqual([box.text, box.cursor], ['half a thought', 4]);
+    assert.deepEqual(deliveries.map(({ id, state }) => [id[0], state]), [['2', 'read']]);
+    assert.ok(harness.pauses.filter(pause => pause.ms === 30000).every(pause => !pause.live));
+    await stores(harness, promptRow('typed', 'go on\nwith @src', composer));
+    assert.deepEqual(harness.rows, [{ v: 1, session_id: 'session', row: 'typed', prompts: [{ id: '2'.repeat(32), part: 0 }] }]);
+    // The stop is over: what comes next goes as ever.
+    await idle(harness);
+    assert.equal(await type(4, 'more'), 'rejected');
+    // A command, and the prompt Escape put back, sent again: no draft of anyone's.
+    await escape();
+    box.text = '/compact';
+    assert.equal(await type(5, '/compact'), 'accepted');
+    assert.equal(box.text, '/compact');
+    box.text = '';
+    await harness.invoke('command.run', { command: 'compact', args: '', origin: composer }, async () => ({}));
+    await settle();
+    assert.equal(box.text, '');
+    assert.deepEqual(deliveries.at(-1).id[0], '5');
+  } finally { await harness.close(); }
+});
+
+test('a message Claude\'s prompt cannot take whole, or as a message, leaves the prompt as it was', async () => {
+  const typed = async (text, { draft = 'draft', change = () => {} } = {}) => {
+    const { bridge, $, calls } = fixture();
+    const { box, prompt } = composerBox(draft);
+    Object.assign($, { prompt, clock: { after: () => ({ cancel() {} }) } });
+    bridge.stopped = true;
+    change({ box, prompt, bridge });
+    await bridge.dispatch($, typing(1, text), bridge.socket);
+    assert.equal(box.text, draft, text);
+    assert.equal(bridge.typing, null, text);
+    return calls.findLast(c => c.url.endsWith('/settle')).body.status;
+  };
+  assert.equal(await typed('!rm -rf build'), 'stopped');
+  assert.equal(await typed('/model opus'), 'stopped');
+  assert.equal(await typed('/clear'), 'rejected');
+  assert.equal(await typed('/config'), 'rejected');
+  assert.equal(await typed('hello', { draft: 'see [Image #1]' }), 'stopped');
+  assert.equal(await typed('hello', { change: ({ box }) => { box.refusal = 'dialog'; } }), 'terminal');
+  assert.equal(await typed('hello', { change: ({ prompt, box }) => {
+    const { fill } = prompt;
+    prompt.fill = async input => { const put = await fill(input); if (input.text !== 'draft') { box.text = 'cut'; put.text = 'cut'; } return put; };
+    prompt.read = async () => ({ text: box.text === 'cut' ? 'hello' : box.text, cursor: 0 });
+  } }), 'stopped');
+  assert.equal(await typed('hello', { change: ({ bridge }) => { bridge.state = 'running'; bridge.currentTurn = 'turn'; } }), 'rejected');
+});
+
+test('a message not entered is taken back out: by the worker, or by itself; one entered never is', async () => {
+  const start = async () => {
+    const f = fixture();
+    const { box, prompt } = composerBox('draft', 2);
+    const timers = [];
+    Object.assign(f.$, { prompt, clock: { after: (ms, fn) => { timers.push(fn); return { cancel() {} }; } }, held: heldStore() });
+    f.bridge.stopped = true;
+    await f.bridge.dispatch(f.$, typing(1, 'hello'), f.bridge.socket);
+    const said = path => f.calls.findLast(c => c.url.endsWith(path))?.body;
+    const withdraw = async () => {
+      await f.bridge.dispatch(f.$, submit(2, '', { op: 'withdraw', prompt: '1'.repeat(32) }), f.bridge.socket);
+      return said('/settle').status;
+    };
+    return { ...f, box, timers, said, withdraw };
+  };
+  const back = await start();
+  assert.equal(back.box.text, 'hello');
+  assert.equal(await back.withdraw(), 'accepted');
+  assert.deepEqual([back.box.text, back.box.cursor], ['draft', 2]);
+  const late = await start();
+  late.timers[0]();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.deepEqual([late.box.text, late.said('/delivery').state], ['draft', 'dropped']);
+  // Enter took it, and Claude has not said so yet.
+  const entered = await start();
+  entered.box.text = '';
+  assert.equal(await entered.withdraw(), 'rejected');
+  const typed = entered.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } });
+  // The owner typed on meanwhile: the draft goes after it.
+  entered.box.text = 'also';
+  await entered.bridge.typedOver(entered.$, typed, 'read');
+  assert.equal(entered.box.text, 'also\ndraft');
+  // A panel over the prompt: put back once it is gone.
+  const covered = await start();
+  covered.box.text = '';
+  covered.box.refusal = 'dialog';
+  await covered.bridge.typedOver(covered.$, covered.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } }), 'read');
+  assert.equal(covered.box.text, '');
+  covered.box.refusal = null;
+  await covered.bridge.restoreDraft(covered.$);
+  assert.equal(covered.box.text, 'draft');
+  // The owner typed beside it: said before Enter, and kept as the message is taken out.
+  const beside = await start();
+  const alone = async () => {
+    await beside.bridge.dispatch(beside.$, submit(3, '', { op: 'alone', prompt: '1'.repeat(32) }), beside.bridge.socket);
+    return beside.said('/settle').status;
+  };
+  assert.equal(await alone(), 'accepted');
+  Object.assign(beside.box, { text: 'xhello', cursor: 1 });
+  assert.equal(await alone(), 'rejected');
+  assert.equal(await beside.withdraw(), 'accepted');
+  assert.deepEqual([beside.box.text, beside.box.cursor], ['x\ndraft', 1]);
+  assert.equal(await alone(), 'rejected', 'taken out');
+  // Their key went with it: Claude has the message, and it is told so.
+  const joined = await start();
+  joined.box.text = '';
+  const both = joined.bridge.takeTyped({ text: 'xhello', origin: { kind: 'composer' } });
+  await joined.bridge.typedOver(joined.$, both, 'read');
+  assert.deepEqual([joined.box.text, joined.said('/delivery').state], ['draft', 'read']);
+  assert.equal(await joined.withdraw(), 'rejected');
+  // Entered while it is taken out: Claude's word stands, and the draft is there once.
+  const raced = await start();
+  const { fill } = raced.$.prompt;
+  raced.$.prompt.fill = async input => {
+    raced.$.prompt.fill = fill;
+    const taken = raced.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } });
+    const put = await fill(input);
+    await raced.bridge.typedOver(raced.$, taken, 'read');
+    return put;
+  };
+  assert.equal(await raced.withdraw(), 'rejected');
+  assert.deepEqual([raced.box.text, raced.said('/delivery').state], ['draft', 'read']);
+  // Gone from the box with no word from Claude: never said to be dropped.
+  const gone = await start();
+  gone.box.text = 'something else';
+  gone.timers[0]();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(gone.said('/delivery'), undefined);
+  assert.equal(gone.bridge.typing, null);
+  // Only what came from the prompt is the owner's message.
+  const other = await start();
+  assert.equal(other.bridge.takeTyped({ text: 'hello', origin: { kind: 'plugin', name: 'x' } }), null);
+  assert.equal(other.bridge.takeTyped({ text: 'something else', origin: { kind: 'composer' } }), null);
+});
+
+test('a reload of the Mod keeps Escape\'s stop, in the same session and process alone', async () => {
+  let stored = { version: 0 };
+  const stop = {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  const instance = (root = '1:2', more = {}) => {
+    const { bridge, $ } = fixture();
+    Object.assign(bridge, { root }, more);
+    $.stop = stop;
+    return { bridge, $ };
+  };
+  const first = instance();
+  await first.bridge.restoreStop(first.$);
+  assert.equal(first.bridge.stopped, false);
+  first.bridge.stopped = true;
+  await first.bridge.rememberStop(first.$);
+  for (const [root, more, stopped] of [['3:4', {}, false], ['1:2', { activity: 1 }, false]]) {
+    const kept = stored;
+    const next = instance(root, more);
+    await next.bridge.restoreStop(next.$);
+    assert.equal(next.bridge.stopped, stopped, root);
+    stored = kept;
+  }
+  const next = instance();
+  await next.bridge.restoreStop(next.$);
+  assert.equal(next.bridge.stopped, true);
+  next.bridge.typed({ origin: { kind: 'composer' } });
+  await next.bridge.rememberStop(next.$);
+  const last = instance();
+  await last.bridge.restoreStop(last.$);
+  assert.equal(last.bridge.stopped, false);
 });
 
 // Whoever hears a settlement sends their next message at once, judged by the state the helper holds then.

@@ -61,6 +61,14 @@ pub(super) fn chat_conversation(shared: &Shared, topic: &str) -> Result<Option<S
     }
 }
 
+/// Whether a chat's key names no computer, though it has to.
+pub(super) fn unnamed_chat(shared: &Shared, topic: &str) -> bool {
+    let saved = cached_bindings(shared);
+    let key = saved.topics.get(topic);
+    key.and_then(|binding| binding["conversation_key"].as_str())
+        .is_some_and(|key| target(shared, key).is_err())
+}
+
 /// A saved `key` as a call's target. In the coordinator's app one that names
 /// no computer is none: the worker the call reaches would take it for its own
 /// copy of the conversation.

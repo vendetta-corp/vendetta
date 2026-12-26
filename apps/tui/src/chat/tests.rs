@@ -786,10 +786,15 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
 /// The sync fixture's snapshot with t1's history `failed`; `messages` false
 /// drops t1's messages, as a chat whose read failed before any arrived.
 fn failed_history(messages: bool) -> ChatView {
+    with_history("failed", messages)
+}
+
+/// The sync fixture's snapshot with t1's `history`, as [`failed_history`] has it.
+fn with_history(history: &str, messages: bool) -> ChatView {
     let mut snapshot = fixture("sync.json")[0].clone();
     for topic in snapshot["topics"].as_array_mut().unwrap() {
         if topic["id"] == "t1" {
-            topic["history"] = json!("failed");
+            topic["history"] = json!(history);
         }
     }
     if !messages {
@@ -826,6 +831,19 @@ fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
         .position(|l| l.contains("Looking"))
         .expect("a message");
     assert!(note < message, "{lines:#?}");
+}
+
+#[test]
+fn a_chat_without_its_agent_or_history_says_which_never_empty() {
+    for (history, words) in [
+        ("missing", "History not found"),
+        ("unconnected", "Not connected to its agent"),
+    ] {
+        let screen = drawn(&mut with_history(history, false), 120, 30).join("\n");
+        assert!(screen.contains(words), "{screen}");
+        assert!(!screen.contains("No messages"), "{screen}");
+        assert!(!screen.contains("Retry"), "{screen}");
+    }
 }
 
 #[test]

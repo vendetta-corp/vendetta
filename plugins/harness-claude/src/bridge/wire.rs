@@ -571,6 +571,17 @@ pub(super) enum Operation {
     Withdraw {
         prompt: String,
     },
+    /// The owner's own message after Escape, put in Claude's prompt for the
+    /// worker to enter there.
+    Type {
+        text: String,
+        #[serde(default)]
+        request: Option<String>,
+    },
+    /// Whether that message, by its command id, stands in the prompt alone.
+    Alone {
+        prompt: String,
+    },
     /// The Mod's posts are refused until Claude loads its organization policy:
     /// told by a process the Mod starts (`bridge-note`), which is not refused.
     PolicyWait,
@@ -583,7 +594,7 @@ pub(super) struct Pending {
     pub(super) deadline: Instant,
     pub(super) dispatched: bool,
     pub(super) queued: Option<Queued>,
-    /// A text submission, whose acceptance names its fate by this command's id.
+    /// A text submission or a typed message, whose acceptance names its fate by this command's id.
     pub(super) submit: bool,
     /// The approval this answers, gone once it is accepted.
     pub(super) approval: Option<String>,
