@@ -5721,6 +5721,23 @@ extension AppModelTests {
         XCTAssertTrue(newEffort)
     }
 
+    /// The info sheet's read out as the choice changes may be from before it: another follows, never joined to that one.
+    func testAChoiceChangedDuringTheInfoSheetsReadIsReadAgain() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        addTeardownBlock { @MainActor in MockSocket.unbound = [:] }
+        for _ in 0..<10 {
+            MockSocket.unbound = ["t-lead": 1]
+            let reader = AgentInfoReader(topic: "t-lead")
+            let first = Task(priority: .background) { await reader.read(model, asked: false) }
+            while MockSocket.unbound["t-lead"] == 1 { await Task.yield() }
+            await Task(priority: .userInitiated) { await reader.changed(model) }.value
+            await first.value
+            XCTAssertNotNil(reader.info, "the second read's")
+        }
+    }
+
     /// The chat's screen reads again by itself: as the server tells of a switch, and back online
     /// after a read the connection took with it.
     func testAReadLostToADisconnectIsRepeatedOnceOnline() async throws {
