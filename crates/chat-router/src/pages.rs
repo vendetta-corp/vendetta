@@ -201,9 +201,11 @@ struct Home {
     away: bool,
     /// Its worker's name in the fleet.
     worker: Option<String>,
-    /// The web clients whose links name its worker's pages: its own and the
-    /// coordinator's.
-    clients: Vec<String>,
+    /// Its worker's own web client, whose links name that worker's pages.
+    client: Option<String>,
+    /// The coordinator's, whose links name each worker's with that worker
+    /// ([`fleet_page`]).
+    fleet: Option<String>,
 }
 
 /// A page a link may name, by its name in the pages folder of the agent's
@@ -220,18 +222,27 @@ impl Home {
     /// The pages a link may name, likeliest first; none for a link to
     /// something else, or to this machine's own file.
     fn pages(&self, agent: &Agent, named: &Named) -> Vec<Page> {
+        let of_worker = self
+            .worker
+            .as_ref()
+            .and_then(|worker| page_of(worker, &named.page));
+        let in_client = |client: &Option<String>| named.web.is_some() && named.web == *client;
+        // Another worker's: the agent's own may have a copy, and is not asked for it.
+        if in_client(&self.fleet)
+            && !in_client(&self.client)
+            && of_worker.is_none()
+            && (agent.sandbox.is_none() || named.page.contains('~'))
+        {
+            return Vec::new();
+        }
         // A link of a web client's comes from the worker: an app's page is
         // there, whoever uses it. Another person's worker is none of the fleet's.
         let workers = agent.shared.is_none()
             && match &named.web {
-                Some(web) => self.clients.contains(web),
+                Some(_) => in_client(&self.client) || in_client(&self.fleet),
                 None => agent.sandbox.is_none() && self.away && named.kept,
             };
-        let own = self
-            .worker
-            .as_ref()
-            .and_then(|worker| page_of(worker, &named.page))
-            .unwrap_or(&named.page);
+        let own = of_worker.unwrap_or(&named.page);
         // A sandbox's agent names no other page of its host's.
         let own = (workers && (agent.sandbox.is_none() || app_page(&agent.conversation_key, own)))
             .then(|| Page::Own(own.to_owned()));
@@ -317,7 +328,8 @@ impl Router {
         let mut home = Home {
             away,
             worker: agent.worker.as_ref().map(|worker| worker.name.clone()),
-            clients: Vec::new(),
+            client: None,
+            fleet: None,
         };
         if !away && !web {
             return home;
@@ -342,11 +354,8 @@ impl Router {
             } else {
                 Some(ask("app_address")["url"].clone())
             };
-            home.clients = [Some(fleet["app_url"].clone()), own]
-                .into_iter()
-                .flatten()
-                .filter_map(|url| web_base(url.as_str()?))
-                .collect();
+            home.client = own.and_then(|url| web_base(url.as_str()?));
+            home.fleet = fleet["app_url"].as_str().and_then(web_base);
         }
         home
     }

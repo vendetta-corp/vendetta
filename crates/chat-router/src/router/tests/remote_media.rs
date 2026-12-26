@@ -309,6 +309,49 @@ fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
     }
 }
 
+/// The coordinator's link to a page of a worker the agent does not run on stays as
+/// it is: its own worker is never asked for that page, of which it may have a copy.
+#[test]
+fn a_link_to_a_third_workers_page_stays_as_it_is() {
+    let text = "[a](https://hub.ts.net/?page=mini~plan) https://hub.ts.net/?page=mini~plan";
+    for (place, sandboxed) in [("worker", false), ("local", false), ("worker", true)] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        fs::create_dir_all(&pages).unwrap();
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            let relay = if place == "worker" { "desk" } else { "mac" };
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), relay.into()));
+            if sandboxed {
+                h.agents[0]["sandbox"] = json!({"name": "groceries", "state": "running",
+                    "pid": 5, "pane": "%3", "window": "@1", "session": "$0", "host_pane": null});
+            }
+            for copy in ["mini~plan", "groceries--mini~plan"] {
+                h.worker_pages.insert(copy.into(), b"old".to_vec());
+            }
+            if place == "local" {
+                fs::write(pages.join("mini~plan.html"), "old").unwrap();
+            }
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", text)], false),
+            );
+        }
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), [text], "{place} {sandboxed}");
+        let asked = |name: &str| {
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(called, _)| called == name)
+        };
+        assert!(!asked("read_page"), "{place} {sandboxed}");
+    }
+}
+
 /// A page of another person's shared sandbox agent is read by the agent's handle,
 /// which reaches that person's worker, from the coordinator's app as well.
 #[test]
