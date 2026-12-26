@@ -1,20 +1,9 @@
 #!/bin/bash
-# after-merge-plan: what after-merge.yml checks, to $GITHUB_OUTPUT. `base`: on main the newest commit with a
-# green run (before there is one, the commit before the oldest run), else where the branch or pull request
-# left main. `merges`: what came since. `macos`, `dictation`: whether a Mac job is needed.
+# after-merge-plan: what after-merge.yml checks, to $GITHUB_OUTPUT. `base`: on main the last green
+# commit, else where the branch or pull request left main. `merges`: what came since. `macos`, `dictation`: whether a Mac job is needed.
 set -euo pipefail
 if [ "$GITHUB_REF" = refs/heads/main ]; then
-  # A fork's pull request can come from a branch named main too.
-  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/after-merge.yml/runs?branch=main&per_page=100" \
-    --jq '.workflow_runs[] | select(.event != "pull_request") | "\(.conclusion) \(.head_sha)"')
-  base=
-  while read -r conclusion sha; do
-    # Not one that main no longer holds, or newer than this run's.
-    git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
-    if [ "$conclusion" = success ]; then base=$sha; break; fi
-    oldest=$sha
-  done <<< "$runs"
-  base=${base:-$(git rev-parse "${oldest:-HEAD}^1")}
+  base=$(.github/scripts/last-green after-merge.yml)
 elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
   base=$(git rev-parse HEAD^1)
 else

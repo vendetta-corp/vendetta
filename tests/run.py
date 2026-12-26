@@ -61,8 +61,9 @@ times its usual time and at least 30 minutes), which fails; then it runs each fa
 are over their time budget not at all, as it measured them again itself): one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
 
-`--after-gate`, with `--tier nightly` and a change, leaves out what the gate ran: the gate's checks, but
-quarantined ones, and the Rust tests of packages with none marked slow. `--plan` then lists the jobs too.
+`--after-gate`, with `--tier nightly` and a change, leaves out what the gate ran (its checks, and the
+Rust tests of packages with none marked slow) and `[quarantine]`'s, only names what is over a limit, and
+runs every web e2e spec the change needs. `--plan` then lists the jobs too.
 
 The limits (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, and a Rust test of 2 s or
 more. The gate names what is over one and passes. Nightly runs it again alone and fails if its own time,
@@ -245,9 +246,10 @@ def select(paths, config):
     return sorted(chosen.values(), key=lambda chosen: order.index(chosen[0]['run']))
 
 
-def narrow(entry, base, paths, others, core, quarantined):
+def narrow(entry, base, paths, others, core, quarantined, whole=False):
     """The web e2e entry cut to the specs the change needs (web/scripts/impact.ts), or None for none:
-    on Chrome, at most IMPACT_SPECS, those the change reaches most; `core` when the map cannot tell.
+    on Chrome, at most IMPACT_SPECS, those the change reaches most; `core` when the map cannot tell. With
+    `whole`, all it needs, and every spec when the map cannot tell.
     Specs another selected entry runs (diff.spec.ts) and quarantined ones are left out."""
     web = ROOT / 'web'
     if not (web / 'node_modules/rolldown').exists():
@@ -262,6 +264,12 @@ def narrow(entry, base, paths, others, core, quarantined):
                else chosen['full'])
         if chosen is None:
             sys.stderr.write(done.stderr)
+        if whole:
+            # Named, a spec leaves the others out, and the -perf ones in (web/playwright.config.ts).
+            kept = [f'e2e/{path.name}' for path in sorted((web / 'e2e').glob('*.spec.ts'))
+                    if f'web/e2e/{path.name}' not in quarantined and not path.name.endswith('-perf.spec.ts')]
+            run_ = entry['run'].replace('bun run e2e', f'bun run e2e {" ".join(kept)}') if quarantined else entry['run']
+            return {**entry, 'run': run_, 'impact': f'every spec ({why})'}
         specs = [spec for spec in core if spec not in taken]
         return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS=2 bun run e2e {" ".join(specs)} --project=chrome'),
                 'impact': f'the core specs on Chrome ({why}); nightly runs every spec'}
@@ -269,14 +277,14 @@ def narrow(entry, base, paths, others, core, quarantined):
     if not specs:
         return None
     left = ''
-    if len(specs) > IMPACT_SPECS:
+    if len(specs) > IMPACT_SPECS and not whole:
         # A changed spec first, then those the change reaches through the most of what they ran, core ones first.
         reach = lambda spec: sum(len(why.split(', ')) for why in chosen['why'][spec])
         specs = sorted(specs, key=lambda spec: ('changed' not in chosen['why'][spec], -reach(spec), spec not in core))[:IMPACT_SPECS]
         left = f'; {len(chosen["specs"]) - IMPACT_SPECS} more run nightly'
     seconds = chosen['seconds'] * len(specs) / max(1, len(chosen['specs']))
     # Each shard starts its own mock and dev server: a few specs need one or two.
-    shards = min(4, max(1, -(-int(seconds) // 120)))
+    shards = min(2 if whole else 4, max(1, -(-int(seconds) // 120)))
     return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS={shards} bun run e2e {" ".join(specs)} --project=chrome'),
             'impact': f'{len(specs)} of the specs on Chrome (about {seconds / 60:.1f} min of test time{left}): '
                       + '; '.join(f'{spec[4:-8]} ({chosen["why"][spec][0]})' for spec in specs[:4]) + (' …' if len(specs) > 4 else '')}
@@ -738,7 +746,7 @@ def gate(before):
     if args.after_gate and (tier != 'nightly' or not (paths or args.changed)):
         parser.error('--after-gate is for --tier nightly and a change')
     # Read by tests/rust-tests and tests/agents_docs.py.
-    os.environ['VENDETTA_LIMITS'] = 'fail' if tier == 'nightly' else 'say'
+    os.environ['VENDETTA_LIMITS'] = 'fail' if tier == 'nightly' and not args.after_gate else 'say'
     in_tier = lambda entry: entry.get('tier', 'gate') in wanted
     if not paths:
         if tier == 'gate':
@@ -756,7 +764,7 @@ def gate(before):
             selected += [(entry, ['the deploy smoke']) for entry in config['test']
                          if entry.get('tier') == 'deploy' and entry['paths'] and entry.get('hosted') is not False
                          and entry['run'] not in chosen]
-        skipped = [entry['run'] for entry, _ in selected if tier != 'nightly' and entry['run'] in quarantined]
+        skipped = [entry['run'] for entry, _ in selected if (tier != 'nightly' or args.after_gate) and entry['run'] in quarantined]
         selected = [(entry, why) for entry, why in selected if entry['run'] not in skipped]
         for run_ in skipped:
             print(f'Quarantined, left to nightly: {run_} ({quarantined[run_]})')
@@ -766,7 +774,7 @@ def gate(before):
         selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
         if args.after_gate:
             selected = [(entry, why) for entry, why in selected if entry.get('tier', 'gate') != 'gate'
-                        or entry['run'] in quarantined or entry['run'] == 'tests/rust-tests']
+                        or entry['run'] == 'tests/rust-tests']
         base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
         core = [word.removeprefix('web/') for entry in config['test'] if entry.get('core')
                 for word in shlex.split(entry['run']) if word.endswith('.spec.ts')]
@@ -777,7 +785,8 @@ def gate(before):
             elif entry.get('impact'):
                 entry = narrow(entry, base, [] if args.changed else list(args.paths),
                                [other for other, _ in selected if other is not entry], core,
-                               [name for name in quarantined if name.endswith('.spec.ts')] if tier != 'nightly' else [])
+                               [name for name in quarantined if name.endswith('.spec.ts')] if tier != 'nightly' or args.after_gate else [],
+                               whole=args.after_gate)
                 if entry is None:
                     print('The web e2e: no spec runs what changed (web/e2e/impact.jsonl).')
                     continue
@@ -1069,7 +1078,7 @@ def plan(file, paths, config, selected, chosen, tier):
     left = left_out(paths, config, chosen, tier)
     file.write_text(json.dumps({'groups': [name for name in GROUPS if any(group(entry, tier) == name for entry in selected)],
                                 **({'jobs': jobs(selected, config)} if tier == 'nightly' else {}), **left}) + '\n')
-    for title, runs in (("To run on the owner's host before merging", left['here']), ('Left to Deploy', left['deploy']),
+    for title, runs in (("To run on the owner's host before merging" if tier == 'gate' else "Only on the owner's host", left['here']), ('Left to Deploy', left['deploy']),
                         ('Left to nightly', left['nightly'])):
         if runs:
             print(f'{title}:')

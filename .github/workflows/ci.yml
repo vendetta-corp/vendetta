@@ -13,6 +13,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 # A new push to a pull request ends its earlier run. On main each commit has a run of its own, to its end:
 # a group holds one waiting run, so a shared one would drop those between.
 concurrency:
@@ -42,13 +43,13 @@ jobs:
           fetch-depth: 0
       - id: plan
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # On main all since the last green run, so that a green one never hides an earlier merge's red one.
           # A pull request's and a merge group's commit is GitHub's merge onto the base, its first parent.
-          case $GITHUB_EVENT_NAME in
-            push) base=$BEFORE; git cat-file -e "$base^{commit}" 2>/dev/null || base=HEAD^1 ;;
-            # By hand on main itself: its last commit.
-            workflow_dispatch) base=origin/main; [ "$(git merge-base "$base" HEAD)" != "$(git rev-parse HEAD)" ] || base=HEAD^1 ;;
+          case $GITHUB_REF:$GITHUB_EVENT_NAME in
+            refs/heads/main:*) base=$(.github/scripts/last-green ci.yml) ;;
+            *:workflow_dispatch) base=origin/main ;;
             *) base=HEAD^1 ;;
           esac
           base=$(git merge-base "$base" HEAD)
