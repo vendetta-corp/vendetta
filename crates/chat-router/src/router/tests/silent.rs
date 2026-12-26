@@ -192,8 +192,7 @@ fn a_transcript_that_does_not_arrive_rests_alone() {
     never_asked_beside();
     let (_directory, harness, mut router) = with_a_sandbox();
     router.silent.slow = Duration::ZERO;
-    let late = || Some("worker_uncertain: It takes long".to_owned());
-    harness.lock().refuse_reads = late();
+    harness.lock().refuse_reads = Some("worker_uncertain: It takes long".into());
     // The transcripts asked for since `from`, and how many other reads there were.
     let asked = |from: usize| -> (Vec<String>, usize) {
         let harness = harness.lock();

@@ -20,9 +20,10 @@ use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
 
 /// The longest a call holds the thread that makes it. The router's is one for
 /// every chat and is watched ([`crate::run::ROUTER_WATCH`]), and a worker that
-/// hangs would hold it for good. Past what the worker gives another to answer
-/// (`vendetta_people::people::remote::FLEET`), so that one's reason is heard.
-pub(crate) const CALL: Duration = Duration::from_secs(70);
+/// hangs would hold it for good. No step of the router's blocks for longer
+/// (`AGENTS.md`), and the worker gives another as long to answer
+/// (`vendetta_people::people::remote::FLEET`).
+pub(crate) const CALL: Duration = Duration::from_secs(60);
 /// What starts or ends an agent, which takes as long as a sandbox does to start
 /// and its files to be copied.
 const LAUNCHES: &[&str] = &[
@@ -478,6 +479,8 @@ mod tests {
                 "{name}: {left:?}"
             );
         }
+        // The router's rule (`AGENTS.md`), and well within its watch.
+        assert!(CALL <= Duration::from_secs(60));
         assert!(CALL + Duration::from_secs(15) <= crate::run::ROUTER_WATCH);
     }
 }
