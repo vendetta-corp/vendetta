@@ -176,6 +176,8 @@ install_launch_agent() (
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>5</integer>
+    <!-- Its plugins have 20 s to end. -->
+    <key>ExitTimeOut</key><integer>35</integer>
     <!-- Agents and tmux servers the worker started outlive it. -->
     <key>AbandonProcessGroup</key><true/>
 </dict>
@@ -183,9 +185,10 @@ install_launch_agent() (
 PLIST
     "$binary" "$name" stop >/dev/null 2>&1 || true
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    # bootout returns before the job is gone; a bootstrap then fails with 5 (Input/output error).
+    # bootout returns before the job is gone, which may take its ExitTimeOut; a bootstrap then
+    # fails with 5 (Input/output error).
     local tries
-    for tries in $(seq 50); do
+    for tries in $(seq 400); do
         launchctl print "$domain/$label" >/dev/null 2>&1 || break
         sleep 0.1
     done

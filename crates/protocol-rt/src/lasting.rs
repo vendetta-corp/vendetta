@@ -86,6 +86,9 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
     /// One that cannot be stopped, as another user's, may start more for ever, and one
     /// that waits for a disk may not stop.
     const LONGEST: Duration = Duration::from_secs(5);
+    /// Past that, for the levels below, none of which is waited for any more.
+    const REST: Duration = Duration::from_secs(1);
+    let longest = vendetta_protocol::deadline("LASTING_STOP", LONGEST);
     let started = Instant::now();
     // The pid of one that is gone may be another's by now.
     held.retain(|_, process| {
@@ -106,7 +109,7 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
     };
     loop {
         // One told to stop first ends the fork it is in: a table read before that lacks the child.
-        while started.elapsed() <= LONGEST
+        while started.elapsed() <= longest
             && held
                 .iter()
                 .any(|(pid, process)| process.stop().is_ok() && !halted(*pid))
@@ -124,7 +127,7 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
         for (pid, parent) in new {
             any |= hold(&mut held, pid, parent);
         }
-        if !any || started.elapsed() > LONGEST {
+        if !any || started.elapsed() > longest + REST {
             return held;
         }
     }
@@ -270,6 +273,54 @@ mod tests {
                 libc::pause();
             }
         }
+    }
+
+    /// The child of the next test: one of its children waits for good, as after a vfork, for an
+    /// exec that never comes; the other has a child and a grandchild.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unstoppable() {
+        if std::env::var_os(FORKS).is_none() {
+            return;
+        }
+        // SAFETY: as in `vforks`; the pipe is this test's own.
+        unsafe {
+            let (mut pipe, mut byte) = ([0; 2], 0u8);
+            assert_eq!(libc::pipe(pipe.as_mut_ptr()), 0);
+            if libc::fork() == 0 {
+                if libc::syscall(
+                    libc::SYS_clone,
+                    libc::CLONE_VFORK | libc::SIGCHLD,
+                    0,
+                    0,
+                    0,
+                    0,
+                ) == 0
+                {
+                    libc::write(pipe[1], c"x".as_ptr().cast(), 1);
+                }
+            } else {
+                libc::read(pipe[0], (&raw mut byte).cast(), 1);
+                if libc::fork() == 0 && libc::fork() == 0 && libc::fork() == 0 {
+                    libc::write(1, c"up\n".as_ptr().cast(), 3);
+                }
+            }
+            // None outlives a failed test for long.
+            libc::alarm(60);
+            loop {
+                libc::pause();
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn all_beside_one_that_cannot_stop_end_too() {
+        // SAFETY: each test runs in a process of its own, set before its threads.
+        unsafe { std::env::set_var("VENDETTA_TEST_LASTING_STOP_MS", "200") };
+        let (child, _stdin, stdout) = this("unstoppable");
+        drop(child);
+        assert_eq!(rest(stdout), "");
     }
 
     /// The one that waits cannot stop before the other's exec, which must stay free to come.
