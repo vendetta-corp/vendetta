@@ -2,7 +2,7 @@
 """drop-old-caches [--delete]: which of the repository's caches nobody needs, to stay under GitHub's 10 GB,
 past which it drops the least used, needed or not. Lists them; with --delete drops them too.
 
-- On main: every copy of a cache but its newest.
+- On main: every copy of a cache but its newest and the one read last.
 - Elsewhere: what a closed pull request, a branch or a tag saved, which main cannot restore.
 
 A copy stays while a job may still restore it. A job asks for its own Cargo.lock's copy, else the newest.
@@ -50,17 +50,19 @@ def has_mains_lock(run):
 
 def choose(caches, runs, pull, now):
     """(cache, why it goes, why it stays for now) for each cache not needed for good."""
-    newest = {}
+    newest, read = {}, {}
     family = lambda cache: (match := FAMILY.fullmatch(cache['key'])) and (match[1] or match[2], cache['version'])
     for cache in caches:
         if cache['ref'] == MAIN and (name := family(cache)):
             if name not in newest or when(newest[name]['created_at']) < when(cache['created_at']):
                 newest[name] = cache
+            if name not in read or when(read[name]['last_accessed_at']) < when(cache['last_accessed_at']):
+                read[name] = cache
     for cache in caches:
         ref = cache['ref']
         if ref == MAIN:
             latest = newest.get(family(cache))
-            if latest is None or latest is cache:
+            if latest is None or cache is latest or cache is read[family(cache)]:
                 continue
             why = 'older than ' + latest['key'][-8:]
             busy = [run for run in runs if not has_mains_lock(run) or when(run['created_at']) <= when(latest['created_at'])]
@@ -82,6 +84,16 @@ def choose(caches, runs, pull, now):
         yield cache, why, stays
 
 
+def drop(cache):
+    """Whether CACHE could be dropped; GitHub may have dropped it meanwhile."""
+    try:
+        api(f'actions/caches/{int(cache["id"])}', '-X', 'DELETE')
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        print(f'  not dropped: {cache["key"]!r}')
+        return False
+    return True
+
+
 def main():
     # The caches first: a run that begins after this list has main's newest lock.
     caches = pages('actions/caches?per_page=100', 'actions_caches')
@@ -96,10 +108,12 @@ def main():
               + why + (f'; {stays}' if stays else ''))
     going = [cache for cache, _, stays in chosen if not stays]
     if '--delete' in sys.argv[1:]:
-        for cache in going:
-            api(f'actions/caches/{int(cache["id"])}', '-X', 'DELETE')
-    print(('Dropped: ' if '--delete' in sys.argv[1:] else 'Would drop: ') + total(going))
+        dropped = [cache for cache in going if drop(cache)]
+        print('Dropped: ' + total(dropped))
+        return 1 if len(dropped) < len(going) else 0
+    print('Would drop: ' + total(going))
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
