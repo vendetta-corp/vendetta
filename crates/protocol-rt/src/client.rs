@@ -675,9 +675,9 @@ mod tests {
 
     #[test]
     fn a_call_asked_again_ends_at_its_own_timeout() {
-        // A second of steps, which a timeout begun again would add.
-        const ASKED: u32 = 10;
-        let timeout = Duration::from_secs(3);
+        // The steps between them are what a timeout begun again would add.
+        const ASKED: u32 = 7;
+        let timeout = Duration::from_millis(1800);
         let (_directory, path, server) = serve(|reader, writer| {
             let error = Some("worker_starting: x".to_owned());
             for _ in 0..ASKED {
@@ -694,7 +694,7 @@ mod tests {
             .call_timeout("secret_policy", json!({}), timeout)
             .unwrap_err();
         assert!(uncertain(&error), "{error:#}");
-        assert!(began.elapsed() < timeout + Duration::from_secs(1));
+        assert!(began.elapsed() < timeout + Duration::from_millis(100) * ASKED);
         drop(client);
         server.join().unwrap();
     }

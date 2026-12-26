@@ -354,7 +354,7 @@ pub(crate) mod tests {
 
     /// So many answers, each asked for a wait after the last, take longer than a launch is
     /// waited for without any.
-    const ANSWERS: usize = 10;
+    const ANSWERS: usize = 2 * crate::backend::SILENT as usize;
 
     /// A worker whose launches never end by themselves, but for one whose place, asked by
     /// `question`, answered it [`ANSWERS`] times.
