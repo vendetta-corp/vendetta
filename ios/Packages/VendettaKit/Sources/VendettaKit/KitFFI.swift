@@ -17081,7 +17081,7 @@ public struct KitTopic {
      */
     public var staleBuild: String?
     /**
-     * "failed" while its history could not be read, "retrying" after Retry.
+     * "failed" while its history could not be read, "retrying" until it is read.
      */
     public var history: String?
     /**
@@ -17141,7 +17141,7 @@ public struct KitTopic {
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
         /**
-         * "failed" while its history could not be read, "retrying" after Retry.
+         * "failed" while its history could not be read, "retrying" until it is read.
          */history: String?, 
         /**
          * Why its exited conversation can't continue.
