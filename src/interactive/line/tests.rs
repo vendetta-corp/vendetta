@@ -326,6 +326,22 @@ fn nothing_that_comes_with_a_byte_that_is_no_text_answers() {
     }
 }
 
+/// A busy machine reads a key and the Ctrl+C typed after it at once.
+#[test]
+fn ctrl_c_read_with_what_came_before_it_goes_on() {
+    for typed in ["\r\x03", "\x03\x03"] {
+        let mut terminal = Terminal::new("one", 80, 24, &[]);
+        terminal.until_asked(1);
+        terminal.send(b"\xff");
+        terminal.until_shown("Ctrl+C goes on");
+        terminal.send(typed);
+        terminal.until_asked(2);
+        terminal.send("\r");
+        terminal.until_asked(3);
+        assert_eq!(terminal.answers(), ["None", r#"Some("one")"#]);
+    }
+}
+
 #[test]
 fn ctrl_z_does_nothing() {
     let mut terminal = Terminal::new("one", 80, 24, &[]);
