@@ -3,7 +3,7 @@
 //! composer's `@`; `add` writes a note through this person's own worker, which
 //! passes it to the sharer's. A note never reaches the agent.
 
-use super::{CALL_TIMEOUT, Shared, chat_binding, client, spawn_request};
+use super::{CALL_TIMEOUT, Lane, Shared, chat_binding, client, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -40,7 +40,7 @@ pub(super) fn request(
     spawn_request(
         shared,
         connection,
-        (call.0 != "chat_people").then(|| device.to_owned()),
+        (call.0 != "chat_people").then(|| Lane::of(device)),
         "notes",
         request,
         action,

@@ -100,6 +100,60 @@ fn one_devices_changes_run_in_the_order_they_were_made() {
     assert_eq!(begun(), ["first", "theirs", "second"]);
 }
 
+/// A run goes with what the owner last wrote in its schedule, and what they change next waits
+/// for no run.
+#[test]
+fn a_run_waits_for_its_devices_changes_and_holds_up_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let released = Arc::new(Mutex::new(HashSet::<String>::new()));
+    let gate = released.clone();
+    let worker = Worker::serve(path.clone(), move |method, _| {
+        while matches!(method, "update_schedule" | "run_schedule")
+            && !gate.lock().unwrap().contains(method)
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Reply::Ok(json!({}))
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let ask = |socket: &mut Client, kind: &str, action: &str, args: Value| {
+        write(
+            socket,
+            json!({"type": kind, "action": action, "request": action, "args": args}),
+        );
+    };
+    ask(
+        &mut socket,
+        "schedule",
+        "update",
+        json!({"id": "one", "prompt": "Buy bread"}),
+    );
+    wait_for("the edit", || {
+        (worker.called("update_schedule").len() == 1).then_some(())
+    });
+    ask(&mut socket, "schedule", "run", json!({"id": "one"}));
+    // Answered after the run could have begun, had it not waited.
+    ask(&mut socket, "agents", "project_colors", json!({}));
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    assert_eq!(worker.called("run_schedule").len(), 0);
+    released.lock().unwrap().insert("update_schedule".into());
+    wait_for("the run", || {
+        (worker.called("run_schedule").len() == 1).then_some(())
+    });
+    ask(
+        &mut socket,
+        "agents",
+        "project_set",
+        json!({"id": "one", "name": "Next"}),
+    );
+    wait_for("the next change", || {
+        (worker.called("project_set").len() == 1).then_some(())
+    });
+    released.lock().unwrap().insert("run_schedule".into());
+}
+
 #[test]
 fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
     let (_directory, path, worker, released) = hanging();

@@ -4,7 +4,28 @@ use super::short_field;
 
 /// Whose changes run one after another, in the order they were made: a
 /// device's, or a part of them that nothing else of its depends on.
-pub(in super::super) type Lane = String;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in super::super) struct Lane {
+    of: String,
+    /// Those after it wait for it. One that takes long only waits for those before.
+    holds: bool,
+}
+
+impl Lane {
+    pub(in super::super) fn of(whose: impl Into<String>) -> Self {
+        Self {
+            of: whose.into(),
+            holds: true,
+        }
+    }
+
+    pub(in super::super) fn behind(whose: impl Into<String>) -> Self {
+        Self {
+            of: whose.into(),
+            holds: false,
+        }
+    }
+}
 
 /// Runs one request's `work` off the connection thread and answers that
 /// connection alone with `{kind}_result`. An error marked
@@ -115,13 +136,27 @@ struct Waiting {
 pub(in super::super) struct Calls {
     running: usize,
     waiting: VecDeque<Waiting>,
-    /// The lanes with a call running.
-    busy: HashSet<Lane>,
+    /// The lanes with a call running that holds them.
+    busy: HashSet<String>,
 }
 
 impl Calls {
-    fn free(&self, lane: Option<&Lane>) -> bool {
-        lane.is_none_or(|lane| !self.busy.contains(lane))
+    /// Whether `call` waits for none before it, among those running.
+    fn free(&self, call: &Waiting) -> bool {
+        let lane = call.lane.as_ref();
+        lane.is_none_or(|lane| !self.busy.contains(&lane.of))
+    }
+
+    fn begin(&mut self, call: &Waiting) {
+        if let Some(Lane { of, holds: true }) = &call.lane {
+            self.busy.insert(of.clone());
+        }
+    }
+
+    fn end(&mut self, lane: Option<&Lane>) {
+        if let Some(Lane { of, holds: true }) = lane {
+            self.busy.remove(of);
+        }
     }
 
     /// Drops the reads of a closed `connection` that still wait: they have nobody to answer.
@@ -132,12 +167,9 @@ impl Calls {
 
     /// The next call that waits for none before it.
     fn next(&mut self) -> Option<Waiting> {
-        let place = self
-            .waiting
-            .iter()
-            .position(|waiting| self.free(waiting.lane.as_ref()))?;
+        let place = self.waiting.iter().position(|call| self.free(call))?;
         let next = self.waiting.remove(place)?;
-        self.busy.extend(next.lane.clone());
+        self.begin(&next);
         Some(next)
     }
 }
@@ -182,7 +214,7 @@ pub(in super::super) fn spawn_in(
         call: Box::new(work),
     };
     let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-    if calls.running >= MAX_CALLS || !calls.free(waiting.lane.as_ref()) {
+    if calls.running >= MAX_CALLS || !calls.free(&waiting) {
         let mine = calls
             .waiting
             .iter()
@@ -195,7 +227,7 @@ pub(in super::super) fn spawn_in(
         return Ok(());
     }
     calls.running += 1;
-    calls.busy.extend(waiting.lane.clone());
+    calls.begin(&waiting);
     drop(calls);
     let lane = waiting.lane.clone();
     let worker = shared.clone();
@@ -205,9 +237,7 @@ pub(in super::super) fn spawn_in(
     if spawned.is_err() {
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
         calls.running -= 1;
-        if let Some(lane) = lane {
-            calls.busy.remove(&lane);
-        }
+        calls.end(lane.as_ref());
         bail!("Could not start the request");
     }
     Ok(())
@@ -233,9 +263,7 @@ fn run_calls(shared: &Shared, first: Waiting) {
             shared.hub.changed.notify_all();
         }
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(lane) = lane {
-            calls.busy.remove(&lane);
-        }
+        calls.end(lane.as_ref());
         next = calls.next();
         if next.is_none() {
             calls.running -= 1;
