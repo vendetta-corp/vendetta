@@ -1389,12 +1389,14 @@ uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
 A request refused before it runs replies `error` with `code: "request"` and its `id`, and
 `reason` when the refusal has one (as `send_failed` does), `message` then its sentence alone.
-Requests run a few at a time across every device, the rest waiting their turn in order;
+Requests run a few at a time across every device, the rest waiting their turn in order, and
+changes never take every place, so reads go on;
 only when too many already wait (128 in all, 32 from one connection) is one refused with
 `code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a
 change for the person to retry. One device's changes run one after another, in the order they
-came. What starts, stops, or interrupts an agent waits for none of them, and a restart, a
-deletion, or a new model only for those before it to the same agent.
+came; a schedule's manual run goes after them and holds up none. What starts, stops, or
+interrupts an agent waits for none of them, and a restart, a deletion, or a new model only for
+those before it to the same agent.
 
 A request the worker refuses for a sandbox (see [Sandboxes](/running/sandboxes/))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
