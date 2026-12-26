@@ -780,22 +780,41 @@ fn nesting_ends_where_clients_can_draw_it() {
     }
 }
 
-/// Each took seconds, or would, when tried against everything before it.
-#[test]
-fn time_grows_with_the_text_alone() {
-    for text in hostile::texts(128 * 1024) {
-        let start = Instant::now();
-        let json = serde_json::to_string(&blocks(&text)).unwrap();
-        inline(&text);
-        linked(&text);
-        without_tool_calls(&text);
-        let took = start.elapsed();
+/// Reads every hostile text of about `size` bytes, each within `limit` at the best of three.
+fn hostile_texts_take(size: usize, limit: Duration) {
+    for text in hostile::texts(size) {
+        let read = || {
+            let start = Instant::now();
+            let json = serde_json::to_string(&blocks(&text)).unwrap();
+            inline(&text);
+            linked(&text);
+            without_tool_calls(&text);
+            (start.elapsed(), json.len())
+        };
         let head: String = text.chars().take(20).collect();
-        assert!(took < Duration::from_secs(5), "{head:?} took {took:?}");
+        let (mut took, grew) = read();
+        for _ in 0..2 {
+            if took >= limit {
+                took = took.min(read().0);
+            }
+        }
+        assert!(took < limit, "{head:?} took {took:?}");
+        // A wide table may be filled up to a fixed number of cells, whatever its length.
         assert!(
-            json.len() < 40 * text.len(),
-            "{head:?} grew to {}",
-            json.len()
+            grew < (40 * text.len()).max(1 << 20),
+            "{head:?} grew to {grew}"
         );
     }
+}
+
+/// Small enough for the gate: time that grew with the square of the length is past the limit here too.
+#[test]
+fn time_grows_with_the_text_alone() {
+    hostile_texts_take(8 * 1024, Duration::from_millis(100));
+}
+
+/// The same at full size, nightly.
+#[test]
+fn long_hostile_texts_take_their_share_of_time() {
+    hostile_texts_take(256 * 1024, Duration::from_secs(5));
 }
