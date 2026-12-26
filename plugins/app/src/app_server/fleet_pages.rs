@@ -198,8 +198,9 @@ fn watch(shared: &Arc<Shared>, home: &Home, asked: (u64, &str, u64)) -> Result<V
     bail!("The page's state cannot be read")
 }
 
-/// By connection and page, the requests that wait and what each saves.
-type Waiting = HashMap<(u64, String), Vec<(String, Value)>>;
+/// By connection and page, the requests that wait, what each saves and when it
+/// was asked.
+type Waiting = HashMap<(u64, String), Vec<(String, Value, Instant)>>;
 
 /// Saves by one connection of one page kept elsewhere, in its order: one is on
 /// its way at a time, and those that came meanwhile wait.
@@ -221,7 +222,7 @@ struct Sending {
 
 impl Sending {
     /// The saves that wait now; none ends this.
-    fn next(&mut self) -> Vec<(String, Value)> {
+    fn next(&mut self) -> Vec<(String, Value, Instant)> {
         let mut saves = self.shared.page_saves.lock();
         let waiting = saves.get_mut(&self.key).map(std::mem::take);
         let waiting = waiting.unwrap_or_default();
@@ -265,7 +266,7 @@ pub(super) fn save(
         return Ok(false);
     };
     let key = (connection, page);
-    let save = (request.to_owned(), data.clone());
+    let save = (request.to_owned(), data.clone(), Instant::now());
     {
         let mut saves = shared.page_saves.lock();
         if let Some(waiting) = saves.get_mut(&key) {
@@ -287,13 +288,14 @@ pub(super) fn save(
         loop {
             let mut waiting = sending.next();
             // Each replaces the whole state: the newest is what all leave.
-            let Some((_, data)) = waiting.last_mut() else {
+            let Some((_, data, asked)) = waiting.last_mut() else {
                 return Value::Null;
             };
             let data = std::mem::take(data);
-            let saved = save_there(shared, connection, &sending.key.1, &home, data);
+            let page = &sending.key.1;
+            let saved = in_time(*asked, || save_there(shared, connection, page, &home, data));
             let mut reply = handle::page_reply(String::new(), saved.map(|()| None));
-            for (request, _) in waiting {
+            for (request, ..) in waiting {
                 reply["request"] = json!(request);
                 shared.hub.lock().reply(connection, reply.clone());
             }

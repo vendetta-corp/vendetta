@@ -581,6 +581,39 @@ fn saves_of_a_page_kept_elsewhere_keep_their_order() {
     });
 }
 
+/// A save that waited behind another ends when a device's own wait for it does.
+#[test]
+fn a_save_behind_one_that_is_never_answered_is_told_as_soon() {
+    unsafe { std::env::set_var("VENDETTA_TEST_PAGE_HOME_MS", "1500") };
+    limited(|| {
+        let (_never, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let (fixture, _, _) = elsewhere(move |method, _| {
+            if method == "save_page_state" {
+                let _ = held.lock().unwrap().recv();
+            }
+            Some(Ok(json!({})))
+        });
+        let (mut a, _, _) = pair(&fixture);
+        for n in [1, 2] {
+            write(
+                &mut a,
+                json!({"type": "page", "request": format!("s{n}"), "action": "save",
+                    "args": {"blob": blob("mini~log"), "data": {"n": n}}}),
+            );
+        }
+        let mut told = Vec::new();
+        for n in [1, 2] {
+            let reply = next_of(&mut a, "page_result");
+            assert_eq!(reply["request"], format!("s{n}"), "{reply}");
+            let message = reply["message"].as_str().unwrap_or_default();
+            assert!(message.contains("may not be saved"), "{reply}");
+            told.push(Instant::now());
+        }
+        assert!(told[1] - told[0] < Duration::from_secs(1));
+    });
+}
+
 /// Follows both pages, and both change; `mini` never answers a read made while
 /// the flag holds.
 fn one_place_silent() -> (Fixture, Client, Arc<AtomicBool>) {
