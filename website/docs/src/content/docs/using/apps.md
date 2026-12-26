@@ -26,6 +26,22 @@ Elsewhere: [voice notes, Listen, voice mode, and calls](https://docs.vendetta.sh
 [keys and search](https://docs.vendetta.sh/using/search-keyboard/), and
 [muting, unread, alerts, and Live Activities](/using/notifications/).
 
+## Which computer the iPhone app is on
+
+Paired with a [coordinator](/running/coordinator/), the iPhone app shows under the list's title what it is
+connected to: the coordinator, or one of its computers. Tap it, or **Settings → Computer**, to choose
+another, the coordinator first. One without an address (`public_url` in its `[plugins.app]`) can't be
+chosen.
+
+Once you chose, the app stays there, across relaunches too. When that one can't be reached, a banner
+says so and offers the others, and the app keeps trying the chosen one. Before a choice it falls back to
+a worker [by itself](/running/coordinator/#when-the-coordinator-is-down).
+
+Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
+Notifications and Live Activities come from the coordinator wherever the app is connected. Tapping a
+notification opens its chat where you are, if that computer lists it too; else the app switches to the
+computer that sent it, and says so.
+
 ## Chats
 
 Each chat's row says:

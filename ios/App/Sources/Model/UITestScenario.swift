@@ -105,6 +105,8 @@ enum MockFleet {
     /// The owner's icons, by worker id.
     nonisolated(unsafe) static var icons: [String: String] = [:]
     nonisolated(unsafe) static var down = false
+    /// desk takes this device's token no more.
+    nonisolated(unsafe) static var refuses = false
     /// The coordinator's sockets, to close when it goes down. Sockets connect off the main
     /// thread while tests take the coordinator down on it: the list is only touched under `lock`
     /// (a concurrent change crashed the test host, #245).

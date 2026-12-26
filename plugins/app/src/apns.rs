@@ -104,6 +104,8 @@ pub(crate) struct Notice {
     /// The chat's conversation as every endpoint of the fleet names it: a device
     /// on another endpoint, whose `topic` ids differ, opens the chat by it.
     pub fleet_key: Option<String>,
+    /// This worker's id, whose `topic` ids those are; none on a coordinator.
+    pub worker: Option<String>,
     pub question: bool,
     /// A reply its agent flagged for the owner (`vendetta agent notify`).
     pub flagged: bool,
@@ -139,12 +141,13 @@ pub(crate) struct Cleared {
 
 impl Notice {
     /// A clear for every device: those notices go, and the badge shows `badge`.
-    pub(crate) fn clearing(clear: Vec<Cleared>, badge: usize) -> Self {
+    pub(crate) fn clearing(clear: Vec<Cleared>, badge: usize, worker: Option<String>) -> Self {
         Self {
             title: String::new(),
             body: String::new(),
             topic: None,
             fleet_key: None,
+            worker,
             question: false,
             flagged: false,
             badge,
@@ -444,11 +447,14 @@ pub(crate) fn wording(preview: bool, notice: &Notice) -> (String, String) {
 pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
     if notice.is_clear() {
         // Updates the badge as it lands; the app, woken, removes those notices.
-        return json!({
+        let mut payload = json!({
             "aps": {"badge": notice.badge, "content-available": 1},
             "clear": notice.clear,
-        })
-        .to_string();
+        });
+        if let Some(worker) = &notice.worker {
+            payload["worker"] = json!(worker);
+        }
+        return payload.to_string();
     }
     let (title, body) = wording(settings.preview, notice);
     let mut alert = json!({"title": title, "body": body});
@@ -476,6 +482,9 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
     let mut payload = json!({"aps": aps, "topic": notice.topic, "message": notice.message});
     if let Some(key) = &notice.fleet_key {
         payload["fleet_key"] = json!(key);
+    }
+    if let Some(worker) = &notice.worker {
+        payload["worker"] = json!(worker);
     }
     payload.to_string()
 }
@@ -708,6 +717,7 @@ mod tests {
                 body: "Done".into(),
                 topic: None,
                 fleet_key: None,
+                worker: None,
                 question: false,
                 flagged: false,
                 badge: 1,
@@ -906,6 +916,7 @@ mod tests {
             body: "x".repeat(400),
             topic: Some("t1".into()),
             fleet_key: None,
+            worker: None,
             question: true,
             flagged: false,
             badge: 3,
@@ -926,13 +937,16 @@ mod tests {
             value.get("fleet_key").is_none(),
             "a chat with no fleet key names none"
         );
+        assert!(value.get("worker").is_none(), "a coordinator names none");
         // A device on another endpoint of the fleet, whose ids differ, opens the chat by its key.
         let keyed = Notice {
             fleet_key: Some("0123456789abcdef0123456789abcdef".into()),
+            worker: Some("00112233aabbccdd".into()),
             ..notice.clone()
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &keyed)).unwrap();
         assert_eq!(value["fleet_key"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(value["worker"], "00112233aabbccdd");
         assert_eq!(value["topic"], "t1");
         assert!(
             value["aps"]["alert"]["body"]
@@ -965,6 +979,7 @@ mod tests {
             body: "Done".into(),
             topic: Some("t1".into()),
             fleet_key: None,
+            worker: None,
             question,
             flagged: false,
             badge: 1,
@@ -1014,6 +1029,7 @@ mod tests {
                 body: "Start set 3".into(),
                 topic: Some("t1".into()),
                 fleet_key: None,
+                worker: None,
                 question: false,
                 flagged: false,
                 badge: 1,
@@ -1038,6 +1054,7 @@ mod tests {
             body: "Start set 3".into(),
             topic: None,
             fleet_key: None,
+            worker: None,
             question: false,
             flagged: false,
             badge: 1,
@@ -1072,12 +1089,16 @@ mod tests {
                 message: None,
             }],
             3,
+            None,
         );
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &clear)).unwrap();
         assert_eq!(
             value,
             json!({"aps": {"badge": 3, "content-available": 1}, "clear": [{"topic": "t1", "upto": "42"}]})
         );
+        let clear = Notice::clearing(clear.clear, 3, Some("00112233aabbccdd".into()));
+        let value: serde_json::Value = serde_json::from_str(&payload(&settings, &clear)).unwrap();
+        assert_eq!(value["worker"], "00112233aabbccdd");
     }
 
     #[test]

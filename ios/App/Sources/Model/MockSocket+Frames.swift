@@ -39,7 +39,7 @@ extension MockSocket {
                 }
                 return
             }
-            if frame["token"].string == MockServer.token {
+            if frame["token"].string == MockServer.token, !(worker && MockFleet.refuses) {
                 push(snapshot())
                 push(uiFrame())
                 pushLost()

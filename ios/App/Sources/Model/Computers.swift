@@ -62,7 +62,8 @@ final class Computers {
     @ObservationIgnored private var models: [String: AppModel] = [:]
     @ObservationIgnored private let make: (Computer, Computer?) -> AppModel
     @ObservationIgnored private let stores: (Computer) -> ComputerStores
-    @ObservationIgnored private let keychain: CredentialStore
+    /// The paired server's address, for while another computer is shown.
+    @ObservationIgnored private var server: URL?
     @ObservationIgnored private let defaults: UserDefaults
 
     init(
@@ -73,7 +74,8 @@ final class Computers {
         func read<T: Decodable>(_ key: String) -> T? {
             defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
         }
-        (self.keychain, self.defaults, self.stores) = (keychain, defaults, stores)
+        (self.defaults, self.stores) = (defaults, stores)
+        server = keychain.load()?.server
         make = { computer, chosen in
             let stores = stores(computer)
             return AppModel(
@@ -81,7 +83,7 @@ final class Computers {
                 defaults: stores.defaults, drafts: stores.drafts, chosen: chosen)
         }
         workers = read(Self.workersKey) ?? []
-        let chosen: Computer? = keychain.load() == nil ? nil : read(Self.chosenKey)
+        let chosen: Computer? = server == nil ? nil : read(Self.chosenKey)
         let shown = chosen ?? Computer(id: Computer.paired, name: "")
         model = make(shown, chosen)
         models[shown.id] = model
@@ -90,7 +92,7 @@ final class Computers {
 
     /// The server this device is paired with: the coordinator, once it named its workers.
     private var home: Computer {
-        let url = keychain.load()?.server
+        let url = model.away ? server : model.server
         return Computer(id: Computer.paired, name: workers.isEmpty ? url?.host() ?? "Vendetta" : "Coordinator", url: url)
     }
 
@@ -134,6 +136,7 @@ final class Computers {
         if !computer.isPaired {
             defaults.set(Array(Set(defaults.stringArray(forKey: Self.usedKey) ?? []).union([computer.id])), forKey: Self.usedKey)
         }
+        if !model.away { server = model.server }
         let next = held(computer)
         if next !== model {
             let left = model

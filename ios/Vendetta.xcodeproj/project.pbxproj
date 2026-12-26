@@ -137,6 +137,7 @@
 		89F145B0AA2AE1E63FFFC9DC /* VoiceListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 788C5018EB3056E573AA7544 /* VoiceListener.swift */; };
 		8A2BC4E268F79AB133EE4924 /* alert-alarm.wav in Resources */ = {isa = PBXBuildFile; fileRef = A55F2B2A5E7C8010691DB412 /* alert-alarm.wav */; };
 		8ACFDFAB5BC55EDA27B95C43 /* MarkdownRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 284C2E887F219EF0AD890072 /* MarkdownRowTests.swift */; };
+		8B24239CC5D79B540E7AF79B /* ComputersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD97E990FF7C551AB5782FAA /* ComputersTests.swift */; };
 		8B2D2485B03957657EF8716A /* SchedulesModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803A1BFD76D7A5F7215A9EC8 /* SchedulesModel.swift */; };
 		8D93C06520286DFFD835B80B /* CommandControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05FA21651D7BA153CA61C016 /* CommandControl.swift */; };
 		8DDB42AF78C4EE476583239F /* ScreenRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BAC6DAD69B1516C9A8CC5B8 /* ScreenRowTests.swift */; };
@@ -463,6 +464,7 @@
 		A9563A162AE2B503E7A7ED33 /* ManyChatsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManyChatsTests.swift; sourceTree = "<group>"; };
 		AA469B630FF3A1D8D78F38E4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		ACF310F8DD4E34A4B5DF452C /* tiny.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = tiny.mp3; sourceTree = "<group>"; };
+		AD97E990FF7C551AB5782FAA /* ComputersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputersTests.swift; sourceTree = "<group>"; };
 		ADA046F41B8E96D497E2A949 /* tiny.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = tiny.wav; sourceTree = "<group>"; };
 		B02DC4A1AB7489A56F6FA155 /* VendettaShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VendettaShare.entitlements; sourceTree = "<group>"; };
 		B0C22CE672A920386FA59675 /* FullComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullComposer.swift; sourceTree = "<group>"; };
@@ -667,6 +669,7 @@
 				C4A6B158F91BE578086A7AA3 /* ChatScrollTests.swift */,
 				196024EA13995FFD42E0E62F /* CommandModeTests.swift */,
 				08E576F424416675F1493124 /* ComposerFieldTests.swift */,
+				AD97E990FF7C551AB5782FAA /* ComputersTests.swift */,
 				7F07549B85023F52436F0205 /* CoversTests.swift */,
 				82B2D843F4642E012416ECC5 /* CueMarkTextTests.swift */,
 				11B317B14DA34E72F2FDFCA4 /* CueSendTests.swift */,
@@ -1462,6 +1465,7 @@
 				3972A5871AD212807FFBE4F6 /* ChatScrollTests.swift in Sources */,
 				DC6B063DE05130D9C38066BA /* CommandModeTests.swift in Sources */,
 				82F2F2054C2635B4ED7E437D /* ComposerFieldTests.swift in Sources */,
+				8B24239CC5D79B540E7AF79B /* ComputersTests.swift in Sources */,
 				B2B740206E3EDCA5839B522D /* CoversTests.swift in Sources */,
 				EE1664A1084B0E5E9DAD862A /* CueMarkTextTests.swift in Sources */,
 				4F300F15C3C94096455F9D0F /* CueSendTests.swift in Sources */,

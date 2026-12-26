@@ -152,7 +152,8 @@ device of its own this way; only `vendetta coordinator revoke` removes one every
 
 An app connects to the host it was paired with. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+returns once it answers; in the iPhone app you can
+[choose the computer](/using/apps/#which-computer-the-iphone-app-is-on) instead. Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
@@ -548,7 +549,8 @@ Agents keep running on their workers. An app paired through the coordinator conn
 one of its workers directly once the coordinator has been silent for 10 seconds, with
 the same pairing: the worker that served it last, else the first that answers. The app
 shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
-moves back once it answers.
+moves back once it answers. The iPhone app stays where it is once you
+[chose a computer](/using/apps/#which-computer-the-iphone-app-is-on) in it.
 
 Everything else keeps working on each worker:
 
