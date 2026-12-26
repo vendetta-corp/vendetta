@@ -334,6 +334,12 @@ pub fn serve() -> Result<()> {
                     .run(|keys| super::plugins::delete_chats(&coordinator, keys));
             })?;
     }
+    {
+        let registry = coordinator.registry.clone();
+        vendetta_instance::Builder::new()
+            .name("coordinator addresses".into())
+            .spawn(move || check_addresses(&registry))?;
+    }
     super::plugins::copy_devices(coordinator.clone())?;
     // Its plugins that need no worker (password managers, proxies) start now;
     // those relayed to one start once the first links.
@@ -426,6 +432,47 @@ pub fn serve() -> Result<()> {
         while stopping().is_none() && Instant::now() < until {
             thread::sleep(STOP_CHECK);
         }
+    }
+}
+
+/// How often a linked worker's app address is checked.
+const ADDRESS_CHECK: Duration = Duration::from_secs(60);
+/// How long an app address has to answer.
+const ADDRESS_WAIT: Duration = Duration::from_secs(5);
+
+/// Checks each linked worker's app address, a new one at once, so apps are
+/// offered only those that answer.
+fn check_addresses(registry: &Registry) {
+    let heartbeat =
+        vendetta_protocol_rt::Heartbeat::new("Coordinator addresses", Duration::from_secs(120));
+    let mut checked = HashMap::new();
+    while stopping().is_none() {
+        check_due(registry, &mut checked, ADDRESS_CHECK, &|| heartbeat.beat());
+        heartbeat.beat();
+        thread::sleep(TICK);
+    }
+}
+
+/// One pass: the addresses new since `checked`, or checked `every` ago.
+pub(super) fn check_due(
+    registry: &Registry,
+    checked: &mut HashMap<String, (String, Instant)>,
+    every: Duration,
+    beat: &dyn Fn(),
+) {
+    let addresses = registry.app_addresses();
+    checked.retain(|id, _| addresses.iter().any(|(linked, _)| linked == id));
+    for (id, url) in addresses {
+        let due =
+            (checked.get(&id)).is_none_or(|(known, at)| *known != url || at.elapsed() >= every);
+        if !due {
+            continue;
+        }
+        beat();
+        if let Some(answered) = super::client::app_answers(&url, ADDRESS_WAIT) {
+            registry.address_checked(&id, &url, answered);
+        }
+        checked.insert(id, (url, Instant::now()));
     }
 }
 

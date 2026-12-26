@@ -52,8 +52,15 @@ fn dial_with(
 ) -> Result<Socket> {
     let deadline = Instant::now() + timeout;
     let endpoint = endpoint(url)?;
-    let uri: tungstenite::http::Uri = endpoint.parse()?;
-    let host = uri.host().context("No host")?;
+    let (host, port) = authority(&endpoint)?;
+    let addresses = resolve(&host, port, timeout, lookup)?;
+    open(&endpoint, &addresses, timeout, deadline)
+}
+
+/// The host and port of a WebSocket URL.
+fn authority(url: &str) -> Result<(String, u16)> {
+    let uri: tungstenite::http::Uri = url.parse()?;
+    let host = uri.host().context("No host")?.to_owned();
     let port = uri
         .port_u16()
         .unwrap_or(if uri.scheme_str() == Some("wss") {
@@ -61,8 +68,18 @@ fn dial_with(
         } else {
             80
         });
-    let addresses = resolve(host, port, timeout, lookup)?;
-    let stream = connect(host, port, &addresses, deadline)?;
+    Ok((host, port))
+}
+
+/// Opens the WebSocket `endpoint` at the first of `addresses` that answers.
+fn open(
+    endpoint: &str,
+    addresses: &[SocketAddr],
+    timeout: Duration,
+    deadline: Instant,
+) -> Result<Socket> {
+    let (host, port) = authority(endpoint)?;
+    let stream = connect(&host, port, addresses, deadline)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     stream.set_nodelay(true)?;
@@ -87,6 +104,28 @@ fn dial_with(
     let (socket, _) =
         shaken.map_err(|error| anyhow::anyhow!("The coordinator's WebSocket: {error}"))?;
     Ok(socket)
+}
+
+/// Whether a worker's app endpoint `url` opens from this host within
+/// `timeout`: its WebSocket, since a proxy with no app behind it answers HTTP
+/// too. None when its name does not resolve here, which says nothing of the
+/// devices' networks. Nothing is sent, so the app counts no failed attempt.
+pub(super) fn app_answers(url: &str, timeout: Duration) -> Option<bool> {
+    let deadline = Instant::now() + timeout;
+    let Ok((host, port)) = authority(url) else {
+        return Some(false);
+    };
+    let addresses = resolve(&host, port, timeout, |host, port| {
+        Ok((host, port).to_socket_addrs()?.collect())
+    })
+    .ok()?;
+    let mut socket = match open(url, &addresses, timeout, deadline) {
+        Ok(socket) => socket,
+        Err(_) => return Some(false),
+    };
+    let _ = socket.close(None);
+    let _ = socket.flush();
+    Some(true)
 }
 
 /// Connects to the first of `addresses` that answers by `deadline`. Each gets
@@ -385,6 +424,38 @@ mod tests {
             assert_eq!(tcp(&dialed.unwrap()).unwrap().peer_addr().unwrap(), address);
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn an_app_answers_only_with_its_websocket() {
+        let wait = Duration::from_secs(2);
+        let (address, server) = opens();
+        assert_eq!(app_answers(&format!("ws://{address}/v1"), wait), Some(true));
+        server.join().unwrap();
+        // Nothing published there.
+        let refused = format!("ws://{}/v1", refuses());
+        assert_eq!(app_answers(&refused, wait), Some(false));
+        // Published, with no app behind it: the proxy answers for it.
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = proxy.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = proxy.accept().unwrap();
+            for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        assert_eq!(
+            app_answers(&format!("ws://{address}/v1"), wait),
+            Some(false)
+        );
+        server.join().unwrap();
+        // A name unknown here may be known where the devices are.
+        assert_eq!(app_answers("wss://name.invalid/v1", wait), None);
     }
 
     #[test]
