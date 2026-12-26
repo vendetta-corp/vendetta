@@ -194,6 +194,13 @@ pub(super) fn answer_agent_approval(
 ) -> Result<Value> {
     control.require_owner(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
+    if let Some(words) = &args.words {
+        ensure!(!args.allow, "Words go only with a plan's rejection");
+        ensure!(
+            words.chars().count() <= vendetta_protocol::relayed::MAX_PLAN_WORDS,
+            "The words are too long"
+        );
+    }
     let refused = |reason: &str| {
         Ok(serde_json::to_value(ApprovalAnswered {
             id: args.id.clone(),
@@ -219,6 +226,7 @@ pub(super) fn answer_agent_approval(
         &start,
         &args.approval_id,
         args.allow,
+        args.words.as_deref(),
     ) {
         Ok(()) => Ok(serde_json::to_value(ApprovalAnswered {
             id: args.id.clone(),

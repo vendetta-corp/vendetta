@@ -984,7 +984,11 @@ impl Host {
                 }
                 Ok(Some(command))
             }
-            Operation::Approve { approval_id, allow } => {
+            Operation::Approve {
+                approval_id,
+                allow,
+                words,
+            } => {
                 // The Mod repeats these guards against its own open dialog.
                 ensure!(
                     self.fresh() && self.pending.is_none(),
@@ -996,9 +1000,15 @@ impl Host {
                     .and_then(|s| s.approvals.iter().find(|open| open.id == approval_id))
                     .context("That permission dialog is not open")?;
                 ensure!(!approval.terminal, "The terminal's approval");
-                Ok(Some(
-                    json!({"op":"approve","approval_id":approval_id,"allow":allow}),
-                ))
+                ensure!(
+                    words.is_none() || approval.plan.is_some() && !allow,
+                    "Words for no rejected plan"
+                );
+                let mut command = json!({"op":"approve","approval_id":approval_id,"allow":allow});
+                if let Some(words) = words {
+                    command["words"] = json!(words);
+                }
+                Ok(Some(command))
             }
             Operation::Withdraw { prompt } => {
                 // The Mod takes it out only while it still holds it.

@@ -197,6 +197,8 @@ enum Operation<'a> {
     Approve {
         approval_id: &'a str,
         allow: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<&'a str>,
     },
     Choice {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -601,9 +603,16 @@ pub fn read_approvals(
 
 /// The owner's answer to one of those dialogs, once: the Mod ends the call it asks
 /// about, refused, or, approved, unrun for the agent to make again; omp's
-/// extension closes its dialog as that answer. Accepted only once the bridge
-/// has.
-pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Result<()> {
+/// extension closes its dialog as that answer. A plan is approved for the agent
+/// to go on with, or rejected with the owner's `words`, which nothing else
+/// takes. Accepted only once the bridge has.
+pub fn approve(
+    agent: &Agent,
+    start: &str,
+    approval_id: &str,
+    allow: bool,
+    words: Option<&str>,
+) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native approval target is unavailable"))?;
@@ -617,8 +626,15 @@ pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Re
             "Only the agent's terminal can answer that permission dialog",
         ));
     }
+    if words.is_some() && current.plan.is_none() {
+        return Err(rejection("Only a plan is rejected with words"));
+    }
     let response = client
-        .exchange(Operation::Approve { approval_id, allow })?
+        .exchange(Operation::Approve {
+            approval_id,
+            allow,
+            words,
+        })?
         .context("Native approval outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),

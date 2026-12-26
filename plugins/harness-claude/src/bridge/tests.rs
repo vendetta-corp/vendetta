@@ -655,19 +655,21 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
-    let approve = |host: &Host, approval_id: &str| {
+    let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
                 v: 1,
                 identity: host.identity.clone(),
                 op: Operation::Approve {
                     approval_id: approval_id.into(),
-                    allow: true,
+                    allow,
+                    words: words.map(Into::into),
                 },
             },
             &mut host.response(),
         )
     };
+    let approve = |host: &Host, approval_id: &str| answer(host, approval_id, true, None);
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
     for id in [&id, &subagents] {
         assert_eq!(
@@ -675,10 +677,20 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
             Some(json!({"op":"approve","approval_id":id,"allow":true}))
         );
     }
+    assert!(answer(&host, &id, false, Some("Why")).is_err(), "no plan");
+    // A plan is told whole, and rejected with the owner's words.
+    let plan =
+        json!([{"id":id,"tool":"ExitPlanMode","input":{},"plan":"# Ship it\n","reason":null}]);
+    host.control("/state", &state(3, plan)).unwrap();
+    assert_eq!(
+        answer(&host, &id, false, Some("Smaller")).unwrap(),
+        Some(json!({"op":"approve","approval_id":id,"allow":false,"words":"Smaller"}))
+    );
+    assert!(answer(&host, &id, true, Some("Smaller")).is_err());
     // One only the terminal answers is told, never answered from here.
     let told = json!([{"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
         "agent":"Review","terminal":true}]);
-    host.control("/state", &state(3, told)).unwrap();
+    host.control("/state", &state(4, told)).unwrap();
     assert!(approve(&host, &id).is_err(), "the terminal's");
     host.healthy = None;
     assert!(approve(&host, &id).is_err(), "stale state");
@@ -696,7 +708,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .enumerate()
     {
         let beside = json!({"id":subagents,"tool":"Bash","input":{},"reason":null});
-        host.control("/state", &state(seq + 4, json!([invalid, beside])))
+        host.control("/state", &state(seq + 5, json!([invalid, beside])))
             .unwrap();
         let snapshot = host.snapshot.as_ref().unwrap();
         assert!(snapshot.state == State::Approval);
