@@ -345,6 +345,49 @@ fn a_chat_that_names_no_worker_is_asked_after_and_left_as_it_is_when_unsure() {
     assert_eq!(chats[&thread(4)].worker, Some(worker(ARCH)));
 }
 
+/// The chat is `ARCH`'s, which is off as the app starts, and `MINI` has a copy
+/// of the conversation: it is no one's until `ARCH` answers too.
+#[test]
+fn a_copy_elsewhere_never_takes_a_chat_while_a_worker_is_off() {
+    let mut saved = Saved::new();
+    saved.chat(&Chat {
+        n: 0,
+        at: ARCH,
+        plain: true,
+        recorded: None,
+        label: Some(MINI),
+    });
+    saved.write();
+    let files = saved.files();
+    let on = |worker: &str| json!({"conversation_key": worker_key(worker, &keys_of(0)).unwrap()});
+    let copy = json!({"entries": [on(MINI)], "incomplete": true});
+    let start = |history: Result<Value, &'static str>, agents: Result<Value, &'static str>| {
+        repair_with(&saved.folder, enrolled(), &mut |keys: &[String]| {
+            let mut ask = |method: &str, _: Value| match method {
+                "list_agents" => agents.clone().map_err(anyhow::Error::msg),
+                _ => history.clone().map_err(anyhow::Error::msg),
+            };
+            holders(&mut ask, keys)
+        })
+        .unwrap();
+    };
+    let nobody = json!({"agents": []});
+    start(Ok(copy.clone()), Ok(nobody.clone()));
+    start(
+        Err("worker_unreachable: one"),
+        Ok(json!({"agents": [on(MINI)]})),
+    );
+    start(Ok(json!({"entries": [on(MINI)]})), Err("Timed out"));
+    assert_eq!(saved.files(), files, "nothing is written");
+    // Back, ARCH says it runs there; the copy went with its machine's cleanup.
+    start(Ok(json!({"entries": [on(ARCH)]})), Ok(nobody));
+    assert_eq!(
+        saved.bound()[&thread(0)],
+        worker_key(ARCH, &keys_of(0)).unwrap()
+    );
+    assert_eq!(saved.chats()[&thread(0)].worker, Some(worker(ARCH)));
+}
+
 fn keys_of(n: u64) -> String {
     keys(n).0
 }

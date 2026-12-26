@@ -137,6 +137,8 @@ pub struct Harness {
     pub hung: Vec<(String, String)>,
     /// Its chats show what their transcripts have, as the apps' do.
     pub wants_history: bool,
+    /// The chats an app opened whose history is still to be read.
+    pub opened_histories: Vec<Destination>,
     /// How long each page asked of a worker may still take; it hands over none.
     pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The worker's fired alerts, newest first.
