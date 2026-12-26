@@ -10,19 +10,58 @@ use serde_json::{Value, json};
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Mutex;
 use std::{
-    sync::Arc,
+    sync::{Arc, mpsc},
     thread::ThreadId,
     time::{Duration, Instant},
 };
 use vendetta_media::Image;
 use vendetta_protocol::rpc::agents::Gone;
-use vendetta_protocol_rt::{Client, Heartbeat, deadline};
+use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
 
 /// The longest a call holds the thread that makes it. The router's is one for
 /// every chat and is watched ([`crate::run::ROUTER_WATCH`]), and a worker that
 /// hangs would hold it for good. Past what the worker gives another to answer
 /// (`vendetta_people::people::remote::FLEET`), so that one's reason is heard.
 pub(crate) const CALL: Duration = Duration::from_secs(70);
+/// What starts or ends an agent, which takes as long as a sandbox does to start
+/// and its files to be copied.
+const LAUNCHES: &[&str] = &[
+    "close_agent",
+    "close_idle_agent",
+    "create_agent",
+    "delete_agent",
+    "resume_agent",
+    "start_master",
+];
+/// How long those take at most: past what the worker gives another for one
+/// (`FLEET`), so none is told as failed though it ran.
+const LAUNCH: Duration = Duration::from_secs(190);
+
+/// How often the place of such an agent is asked meanwhile whether it is there,
+/// and how long it has to answer. `VENDETTA_TEST_ROUTER_ALIVE_MS` in a test.
+fn alive_time() -> Duration {
+    crate::timer("ROUTER_ALIVE", Duration::from_secs(10))
+}
+/// The launch is given up once so many questions in a row went unanswered, past
+/// the time a sandbox takes to start and answer its first.
+const SILENT: u32 = 4;
+
+/// Where `key`, a process's or a conversation's, is, unless on this worker.
+pub(crate) fn place(key: &str) -> Option<String> {
+    let (at, inner) = if let Some((worker, inner)) = vendetta_protocol::worker_identity(key) {
+        (Some(format!("worker {worker}")), inner)
+    } else if let Some((person, inner)) = vendetta_protocol::peer_identity(key) {
+        (Some(format!("person {person}")), inner)
+    } else {
+        (None, key)
+    };
+    let sandbox =
+        vendetta_protocol::sandbox_identity(inner).map(|(name, _)| format!("sandbox {name}"));
+    match (at, sandbox) {
+        (Some(at), Some(sandbox)) => Some(format!("{at}, {sandbox}")),
+        (at, sandbox) => at.or(sandbox),
+    }
+}
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
@@ -95,10 +134,13 @@ impl Backend {
         );
         self.beat();
         crate::trace::timed(name, || {
+            let launch = LAUNCHES.contains(&name);
+            let most = if launch { LAUNCH } else { timeout.min(CALL) };
             let within = |work: &dyn Fn(Value) -> Result<Value>| {
-                deadline::by(Instant::now() + timeout.min(CALL), || work(args))
+                deadline::by(Instant::now() + most, || work(args))
             };
             match &self.worker {
+                Worker::Client(line) if launch => within(&|args| self.launch(line, name, args)),
                 Worker::Client(line) => {
                     let client = line.free()?;
                     self.beat();
@@ -108,6 +150,64 @@ impl Backend {
                 Worker::Script(script) => within(&|args| play(script, name, args)),
             }
         })
+    }
+
+    /// Makes the call `name` on a connection of its own, for as long as its
+    /// worker lets it take; given up once the place it is about answers nothing.
+    fn launch(&self, line: &Line, name: &str, args: Value) -> Result<Value> {
+        let Some(own) = line.beside()? else {
+            return line.call(line.first(), name, args);
+        };
+        let own = Arc::new(own);
+        let about = line.about(&args).filter(|key| place(key).is_some());
+        let (tell, told) = mpsc::channel();
+        let (method, most) = (name.to_owned(), deadline::within(LAUNCH));
+        let (caller, called) = (line.clone(), own.clone());
+        vendetta_instance::Builder::new()
+            .name("agent-launch".into())
+            .spawn(move || {
+                let answer =
+                    deadline::by(Instant::now() + most, || caller.on(&called, &method, args));
+                let _ = tell.send(answer);
+            })?;
+        let mut silent = 0;
+        loop {
+            self.beat();
+            match told.recv_timeout(alive_time()) {
+                Ok(answer) => return answer,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(Uncertain(format!("{name} ended without an answer")).into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            self.beat();
+            silent = match &about {
+                Some(key) if self.answers(key, alive_time()) == Some(false) => silent + 1,
+                _ => 0,
+            };
+            if silent >= SILENT {
+                own.close();
+                return Err(
+                    Uncertain(format!("Its worker stopped answering during {name}")).into(),
+                );
+            }
+        }
+    }
+
+    /// Whether the place `key` is at answers a small question, asked on a
+    /// connection of its own; none where it could not be asked.
+    pub(crate) fn answers(&self, key: &str, within: Duration) -> Option<bool> {
+        let args = json!({"process_key": key});
+        let asked = deadline::by(Instant::now() + within, || match &self.worker {
+            Worker::Client(line) => line
+                .beside()
+                .ok()
+                .flatten()
+                .map(|own| own.call("process_gone", args)),
+            #[cfg(any(test, feature = "testing"))]
+            Worker::Script(script) => Some(play(script, "process_gone", args)),
+        })?;
+        Some(asked.map_or_else(|error| !unanswered(&error), |_| true))
     }
 
     pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
@@ -291,6 +391,7 @@ mod tests {
         let _ = backend.process_gone("process");
         waited();
         let _ = backend.call_within("agent_info", json!({}), Duration::from_secs(5));
+        let _ = backend.call_within("close_agent", json!({}), Duration::from_secs(5));
         // With no time left, nothing is asked.
         let late = deadline::by(Instant::now(), || backend.call("overview", json!({})));
         assert!(late.is_err());
@@ -304,9 +405,10 @@ mod tests {
         let heard = heard.lock().unwrap();
         let limits = [
             ("read_agent_messages", CALL, true),
-            ("create_agent", CALL, true),
+            ("create_agent", LAUNCH, true),
             ("process_gone", CALL, true),
             ("agent_info", Duration::from_secs(5), true),
+            ("close_agent", LAUNCH, true),
             ("prompts", CALL, false),
         ];
         assert_eq!(heard.len(), limits.len());

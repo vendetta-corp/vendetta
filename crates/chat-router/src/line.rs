@@ -120,6 +120,17 @@ impl Line {
         opened.map_err(|error| anyhow::anyhow!("The worker takes no new connection: {error:#}"))
     }
 
+    /// The process or conversation a call with `args` is about, by its key.
+    pub(crate) fn about(&self, args: &Value) -> Option<String> {
+        let now = self.now.lock().unwrap();
+        let named = args["id"]
+            .as_str()
+            .and_then(|id| now.given.get(id).or_else(|| now.before.get(id)));
+        named
+            .map(|named| named.process.clone())
+            .or_else(|| args["agent"].as_str().map(str::to_owned))
+    }
+
     /// Calls `name` on `client`, a handle in `args` being the router's own.
     pub(crate) fn call(&self, client: &Arc<Client>, name: &str, args: Value) -> Result<Value> {
         let listing = matches!(name, "list_agents" | "list_history").then(|| args.clone());
@@ -327,5 +338,78 @@ pub(crate) mod tests {
             two
         );
         let _ = free.send(());
+    }
+
+    /// A launch that runs on while its place answers, and one whose place hangs.
+    #[test]
+    fn a_launch_is_waited_for_as_long_as_its_place_answers() {
+        unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ALIVE_MS", "20") };
+        for hangs in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let socket = directory.path().join("control.sock");
+            let (free, held) = mpsc::channel();
+            let held = std::sync::Mutex::new(held);
+            let seen = Arc::new(Mutex::new(Seen::new()));
+            let told = seen.clone();
+            let entry = |number: usize| {
+                let saved = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "saved");
+                let key = vendetta_protocol::worker_key("00112233aabbccdd", &saved).unwrap();
+                json!({"id": format!("entry-{number}"), "conversation_key": key, "process_key": key})
+            };
+            serve(
+                &socket,
+                Arc::new(move |number, method, args| {
+                    let mut seen = told.lock().unwrap();
+                    seen.push((number, method.to_owned(), args.clone()));
+                    let questions = seen.iter().filter(|call| call.1 == "process_gone").count();
+                    drop(seen);
+                    match method {
+                        "list_history" => Ok(json!({"entries": [entry(number)]})),
+                        "resume_agent" if args["id"] == format!("entry-{number}") => {
+                            wait(&held);
+                            Ok(json!({"id": args["id"], "target": "a:b.c"}))
+                        }
+                        "process_gone" if hangs => {
+                            std::thread::sleep(Duration::from_millis(500));
+                            Ok(json!({}))
+                        }
+                        "process_gone" => {
+                            if questions == 6 {
+                                free.send(()).unwrap();
+                            }
+                            Ok(json!({}))
+                        }
+                        "read_agent" => Ok(json!({})),
+                        _ => Err("Unknown handle".into()),
+                    }
+                }),
+            );
+            let mut backend = connected(&socket);
+            let heartbeat = Arc::new(vendetta_protocol_rt::Heartbeat::new(
+                "router",
+                Duration::from_secs(3600),
+            ));
+            backend.watch(heartbeat.clone());
+            let key = entry(0)["conversation_key"].clone();
+            let history = backend
+                .call("list_history", json!({"conversation_key": key}))
+                .unwrap();
+            let id = history["entries"][0]["id"].clone();
+            let resumed = backend.call("resume_agent", json!({"id": id}));
+            assert!(heartbeat.quiet() < Duration::from_secs(5));
+            match resumed {
+                Ok(receipt) => assert_eq!(receipt, json!({"id": id, "target": "a:b.c"})),
+                Err(error) => {
+                    assert!(hangs);
+                    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+                }
+            }
+            // The router's own connection was never held up by it.
+            backend.call("read_agent", json!({})).unwrap();
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.last().unwrap().0, 0);
+            let launches = seen.iter().filter(|call| call.1 == "resume_agent");
+            assert_eq!(launches.count(), 1);
+        }
     }
 }
