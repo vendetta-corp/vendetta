@@ -1,20 +1,7 @@
-# The iPhone app, unsigned, of each push to main that changes it: an artifact of the run, `ios-COMMIT`, which a
-# Mac of the owner's signs and uploads. Apart from build.yml: GitHub is short of the Macs it needs, and
-# nothing else waits for it. Of several pushes that wait, the newest is built.
+# The iPhone app, unsigned, only when asked (`gh workflow run ios-app.yml`), as by a deploy: an artifact of the
+# run, `ios-COMMIT`, which a Mac of the owner's signs and uploads. GitHub is short of the Macs it needs.
 name: ios-app
 on:
-  push:
-    branches: [main]
-    paths:
-      - ios/**
-      - crates/kit/**
-      - crates/list-order/**
-      - crates/app-wire/**
-      - crates/plugin-ui/**
-      - Cargo.lock
-      - .github/workflows/ios-app.yml
-  pull_request:
-    paths: [.github/workflows/ios-app.yml]
   workflow_dispatch:
 permissions:
   contents: read
