@@ -129,6 +129,22 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
     return [];
   });
   expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "vendetta-t1", data: { topic: "t1", fleetKey: null, message: "101" } }]);
+  // A reply is silent; one its agent flagged rings, as a push that does not say.
+  const silent = (rings?: boolean) =>
+    worker.evaluate(async (rings) => {
+      const sw = self as unknown as WorkerScope;
+      const message = String(rings);
+      sw.dispatchEvent(new sw.PushEvent("push", { data: JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message, rings }) }));
+      for (let i = 0; i < 50; i++) {
+        const found = (await sw.registration.getNotifications()).find((n) => n.data.message === message);
+        if (found) return found.silent;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return undefined;
+    }, rings);
+  expect(await silent(false)).toBe(true);
+  expect(await silent(true)).toBe(false);
+  expect(await silent()).toBe(false);
 
   await worker.evaluate(async () => {
     const sw = self as unknown as WorkerScope;

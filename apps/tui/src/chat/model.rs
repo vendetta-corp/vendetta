@@ -161,6 +161,8 @@ pub(crate) struct Model {
     pub toast: Option<(String, bool)>,
     /// An agent whose chat to open once the app lists it: a new one.
     pub wanted: Option<(super::KeyNames, std::time::Instant)>,
+    /// The open chat was opened and not seen since.
+    pub opened: bool,
     /// Chats deleted while connected, for the chooser's rows to drop.
     pub deleted: Vec<super::ChatName>,
     /// This worker's id in its coordinator's fleet, which wraps its
@@ -226,6 +228,7 @@ impl Model {
             outbox: Vec::new(),
             toast: None,
             wanted: None,
+            opened: false,
             deleted: Vec::new(),
             own_worker: None,
             resume,
@@ -1260,14 +1263,15 @@ impl Model {
 
     // MARK: Reading
 
-    /// Opens a chat: marks it read and asks for its commands.
+    /// Opens a chat, read once the owner sees it (`ChatView::look`), and asks
+    /// for its commands.
     pub(crate) fn open_chat(&mut self, topic: &str) {
         if let Some(previous) = self.open.clone().filter(|prev| prev != topic) {
             self.clear_tool_details(&previous);
         }
         self.open = Some(topic.to_owned());
+        self.opened = true;
         self.ui(topic);
-        self.mark_read(topic);
         self.ask_commands(topic);
         // Who shares it may have changed since: asked again once named.
         self.people.remove(topic);
