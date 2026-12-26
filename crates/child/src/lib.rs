@@ -5,12 +5,18 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     io::{ErrorKind, Read, Write},
     ops::{ControlFlow, Deref, DerefMut},
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::{
+        fd::{AsFd, AsRawFd, OwnedFd, RawFd},
+        unix::process::CommandExt,
+    },
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
-    sync::Mutex,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -22,6 +28,8 @@ use std::{
 /// started on purpose. So does what left the group for one of its own.
 pub struct OwnedChild {
     child: Child,
+    /// What the watcher knows its group by.
+    number: u64,
     ended: Option<ExitStatus>,
     /// Told to end: its group goes however it exits.
     ending: bool,
@@ -45,10 +53,26 @@ impl DerefMut for OwnedChild {
 
 impl OwnedChild {
     pub fn spawn(command: &mut Command) -> std::io::Result<Self> {
-        let child = command.process_group(0).spawn()?;
-        watch('+', child.id());
+        let (number, watcher) = Watched::lock().expect();
+        // Zero once this spawn is over: `command` keeps the closure, and may be spawned again.
+        let named = Arc::new(AtomicU64::new(number));
+        if let Some(watcher) = &watcher {
+            let (named, watcher) = (named.clone(), watcher.as_raw_fd());
+            // SAFETY: `name_itself` makes async-signal-safe calls only, and allocates nothing.
+            unsafe {
+                command.pre_exec(move || {
+                    name_itself(watcher, named.load(Ordering::Relaxed));
+                    Ok(())
+                });
+            }
+        }
+        let child = command.process_group(0).spawn();
+        named.store(0, Ordering::Relaxed);
+        let child = child.inspect_err(|_| Watched::lock().ended(number))?;
+        Watched::lock().started(number, child.id());
         Ok(Self {
             child,
+            number,
             ended: None,
             ending: false,
         })
@@ -93,7 +117,7 @@ impl OwnedChild {
             if self.ending || !success {
                 self.signal(Signal::KILL);
             }
-            watch('-', self.child.id());
+            Watched::lock().ended(self.number);
             self.ended = Some(self.child.wait()?);
         }
         Ok(self.ended)
@@ -164,24 +188,33 @@ pub fn until(
     }
 }
 
-/// Reads `+ GROUP` and `- GROUP` lines until its input closes, then kills the
-/// groups still named. In the background of a shell that ends at once: nobody's
-/// child then, it leaves no zombie, not even in a process that replaced itself.
+/// Reads `+ NUMBER GROUP`, which may come twice, and `- NUMBER` lines until its input
+/// closes, then kills the groups still named. In the background of a shell that ends at
+/// once: nobody's child then, it leaves no zombie, not even in a process that replaced
+/// itself.
 const WATCH: &str = r#"exec 3<&0
 { groups=' '
-while read -r sign group; do
+while read -r sign number group; do
+  rest=${groups#*" $number:"}
   case $sign in
-    +) groups="$groups$group " ;;
-    -) case $groups in
-      *" $group "*) groups="${groups%%" $group "*} ${groups#*" $group "}" ;;
-    esac ;;
+    +) [ "$rest" != "$groups" ] || groups="$groups$number:$group " ;;
+    -) [ "$rest" = "$groups" ] || groups="${groups%%" $number:"*} ${rest#* }" ;;
   esac
 done
-for group in $groups; do kill -9 "-$group"; done; } <&3 3<&- &"#;
+for group in $groups; do kill -9 "-${group#*:}"; done; } <&3 3<&- &"#;
 
-/// The groups running, and the input of the watcher that is told of them.
+/// The groups running, and the input of the watcher that is told of them: a shell,
+/// started before the first group and in none of them. It ends those that run once this
+/// process is gone: only then does its input close, a SIGKILL included, which no code
+/// here would live to see. (A parent death signal reaches the program alone, not what it
+/// started, and Linux sends it when the thread that started the program ends.)
+///
+/// A child tells of its group itself, before its program runs, and holds the watcher's
+/// input until then: this process may be killed at any moment. Its pid is not known here
+/// when its program cannot be run, so a group is known by a number given beforehand.
 struct Watched {
-    groups: BTreeSet<u32>,
+    groups: BTreeMap<u64, u32>,
+    last: u64,
     watcher: Option<ChildStdin>,
     /// The watcher's own group.
     #[cfg(test)]
@@ -189,61 +222,99 @@ struct Watched {
 }
 
 static WATCHED: Mutex<Watched> = Mutex::new(Watched {
-    groups: BTreeSet::new(),
+    groups: BTreeMap::new(),
+    last: 0,
     watcher: None,
     #[cfg(test)]
     own: 0,
 });
 
-/// Tells this process's watcher that `group` runs (`+`) or ended (`-`). The
-/// watcher, a shell started with the first group and in none of them, ends
-/// those that run once this process is gone: only then does its input close,
-/// a SIGKILL included, which no code here would live to see. (A parent death
-/// signal reaches the program alone, not what it started, and Linux sends it
-/// when the thread that started the program ends.) Were the watcher gone, a new
-/// one is told of every group.
-fn watch(sign: char, group: u32) {
-    let mut watched = WATCHED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if sign == '+' {
-        watched.groups.insert(group);
-    } else {
-        watched.groups.remove(&group);
+impl Watched {
+    fn lock() -> MutexGuard<'static, Self> {
+        WATCHED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-    let tell = |watcher: &mut ChildStdin, lines: String| watcher.write_all(lines.as_bytes());
-    let told = watched
-        .watcher
-        .as_mut()
-        .is_some_and(|watcher| tell(watcher, format!("{sign} {group}\n")).is_ok());
-    if told || watched.groups.is_empty() {
+
+    /// The number of a group about to start, and the input of a watcher that is there.
+    fn expect(&mut self) -> (u64, Option<OwnedFd>) {
+        self.last += 1;
+        // An empty line names nothing.
+        if !self.tell("\n") {
+            self.watch();
+        }
+        let watcher = self.watcher.as_ref();
+        let watcher = watcher.and_then(|watcher| watcher.as_fd().try_clone_to_owned().ok());
+        (self.last, watcher)
+    }
+
+    /// Told again, were the watcher gone when the child did.
+    fn started(&mut self, number: u64, group: u32) {
+        self.groups.insert(number, group);
+        if !self.tell(&format!("+ {number} {group}\n")) {
+            self.watch();
+        }
+    }
+
+    fn ended(&mut self, number: u64) {
+        self.groups.remove(&number);
+        if !self.tell(&format!("- {number}\n")) && !self.groups.is_empty() {
+            self.watch();
+        }
+    }
+
+    fn tell(&mut self, lines: &str) -> bool {
+        let watcher = self.watcher.as_mut();
+        watcher.is_some_and(|watcher| watcher.write_all(lines.as_bytes()).is_ok())
+    }
+
+    /// Starts a watcher, told of every group.
+    fn watch(&mut self) {
+        self.watcher = None;
+        let Ok(mut shell) = vendetta_instance::command("/bin/sh")
+            .args(["-c", WATCH, "vendetta-watch"])
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+        else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            self.own = shell.id();
+        }
+        self.watcher = shell.stdin.take();
+        let _ = shell.wait();
+        let groups = self.groups.iter();
+        let lines: String = groups
+            .map(|(number, group)| format!("+ {number} {group}\n"))
+            .collect();
+        if !self.tell(&lines) {
+            self.watcher = None;
+        }
+    }
+}
+
+/// In a child whose program does not run yet: tells `watcher` of the group it leads.
+fn name_itself(watcher: RawFd, number: u64) {
+    if number == 0 {
         return;
     }
-    watched.watcher = None;
-    let Ok(mut shell) = vendetta_instance::command("/bin/sh")
-        .args(["-c", WATCH, "vendetta-watch"])
-        .env_clear()
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-    else {
-        return;
-    };
-    #[cfg(test)]
-    {
-        watched.own = shell.id();
+    let mut line = [0; 48];
+    let mut left = &mut line[..];
+    let _ = writeln!(left, "+ {number} {}", std::process::id());
+    let length = 48 - left.len();
+    // SAFETY: async-signal-safe calls, on `length` bytes of `line`. SIGPIPE has its default
+    // here, for the program: a watcher that is gone would end the child.
+    unsafe {
+        let before = libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        libc::write(watcher, line.as_ptr().cast(), length);
+        libc::signal(libc::SIGPIPE, before);
     }
-    let watcher = shell.stdin.take();
-    let _ = shell.wait();
-    let lines = watched.groups.iter().map(|group| format!("+ {group}\n"));
-    let lines = lines.collect();
-    watched.watcher = watcher.and_then(|mut watcher| {
-        tell(&mut watcher, lines).ok()?;
-        Some(watcher)
-    });
 }
 
 /// Makes `pipe` nonblocking, else fails with `error`.
@@ -459,6 +530,9 @@ mod tests {
             command.args(["-c", script]);
             OwnedChild::spawn(&mut command).unwrap()
         };
+        if watcher == "at once" {
+            let _ = own("kill -9 $PPID; exec cat").wait();
+        }
         // One that ended first, which the watcher forgets.
         assert!(own("exit 0").wait().unwrap().success());
         // By a thread that ends while it runs.
@@ -483,20 +557,41 @@ mod tests {
         let _ = child.wait();
     }
 
+    fn owner_to_kill(how: &str, input: std::io::PipeReader) -> Child {
+        vendetta_instance::command(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture"])
+            .arg("tests::an_owner_to_kill")
+            .env("VENDETTA_TEST_CHILD_OWNER", how)
+            .stdin(input)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Killed by the first thing that its first program does.
+    #[test]
+    fn what_it_has_just_started_ends_with_this_process() {
+        let (input, _held) = std::io::pipe().unwrap();
+        let mut owner = owner_to_kill("at once", input);
+        let mut stderr = owner.stderr.take().unwrap();
+        assert_eq!(owner.wait().unwrap().code(), None);
+        assert!(readable_end(&mut stderr), "left by its owner");
+    }
+
+    /// Whether everything that writes to `pipe` is gone soon, with nothing said.
+    fn readable_end(pipe: &mut std::process::ChildStderr) -> bool {
+        nonblocking(pipe, "no pipe").unwrap();
+        readable(pipe, SOON);
+        matches!(pipe.read(&mut [0; 1]), Ok(0))
+    }
+
     #[test]
     fn what_it_started_ends_with_this_process() {
         for watcher in ["alive", "killed"] {
             // Held here: closed, it would end what the owner started without its watcher.
             let (input, _held) = std::io::pipe().unwrap();
-            let mut owner = vendetta_instance::command(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", "--nocapture"])
-                .arg("tests::an_owner_to_kill")
-                .env("VENDETTA_TEST_CHILD_OWNER", watcher)
-                .stdin(input)
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
+            let mut owner = owner_to_kill(watcher, input);
             let mut stderr = owner.stderr.take().unwrap();
             let mut line = [0; 3];
             stderr.read_exact(&mut line).unwrap();
@@ -513,6 +608,85 @@ mod tests {
             let left = stderr.read(&mut line).ok();
             assert_eq!(left, Some(0), "left by its owner, its watcher {watcher}");
         }
+    }
+
+    /// In a process of its own, whose watcher is a pipe that it reads.
+    #[test]
+    #[ignore = "run by a_group_is_named_until_it_ends_or_never_ran"]
+    fn what_a_watcher_is_told() {
+        let (mut told, input) = std::io::pipe().unwrap();
+        Watched::lock().watcher = Some(OwnedFd::from(input).into());
+        let mut command = vendetta_instance::command("/bin/sh");
+        command.args(["-c", "exit 0"]);
+        let mut expected = Vec::new();
+        for number in [1, 2] {
+            let mut child = OwnedChild::spawn(&mut command).unwrap();
+            let named = format!("+ {number} {}", child.id());
+            assert!(child.wait().unwrap().success());
+            expected.extend([named.clone(), named, format!("- {number}")]);
+        }
+        let mut missing = vendetta_instance::command("/nowhere/program");
+        assert!(OwnedChild::spawn(&mut missing).is_err());
+        Watched::lock().watcher = None;
+        let mut lines = String::new();
+        told.read_to_string(&mut lines).unwrap();
+        let mut lines: Vec<&str> = lines.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.pop(), Some("- 3"), "{lines:?}");
+        let unrun = lines.pop().unwrap();
+        assert!(unrun.starts_with("+ 3 "), "{unrun}");
+        assert_eq!(lines, expected);
+    }
+
+    /// By the child, then by this process; one whose program could not be run too.
+    #[test]
+    fn a_group_is_named_until_it_ends_or_never_ran() {
+        let told = vendetta_instance::command(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::what_a_watcher_is_told"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&told.stdout);
+        assert!(told.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
+    #[test]
+    fn a_watcher_ends_the_groups_still_named() {
+        let sleeper = || {
+            let mut command = vendetta_instance::command("cat");
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+            command.process_group(0).spawn().unwrap()
+        };
+        let (mut first, mut last, mut ended) = (sleeper(), sleeper(), sleeper());
+        let mut watcher = vendetta_instance::command("/bin/sh")
+            .args(["-c", WATCH])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Named twice, one goes with one line.
+        let lines = format!(
+            "\n+ 1 {0}\n+ 12 {1}\n+ 1 {0}\n+ 2 {2}\n+ 2 {2}\n- 2\n- 3\n",
+            first.id(),
+            last.id(),
+            ended.id()
+        );
+        let mut input = watcher.stdin.take().unwrap();
+        input.write_all(lines.as_bytes()).unwrap();
+        drop(input);
+        // They hold their own input open, so only a signal ends them.
+        for child in [&mut first, &mut last] {
+            let exit = until(Instant::now() + SOON, || {
+                exited(child)?.map(|_| child.wait()).transpose()
+            });
+            let exit = exit.unwrap().expect("still runs");
+            assert_eq!(
+                std::os::unix::process::ExitStatusExt::signal(&exit),
+                Some(9)
+            );
+        }
+        assert!(watcher.wait().unwrap().success());
+        assert_eq!(exited(&ended).unwrap(), None);
+        ended.stdin.take();
+        assert!(ended.wait().unwrap().success());
     }
 
     /// As a process that replaces itself never waits for the one it had.
