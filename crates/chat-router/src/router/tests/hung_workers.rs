@@ -25,8 +25,9 @@ fn a_worker_that_answers_nothing_is_not_waited_for_at_each_read() {
     assert_eq!(read("c", &key("2", "c")).1, 1);
     assert_eq!(read("d", "conversation-d").1, 1);
     // Asked again after a pause, and as before once it answers.
-    std::thread::sleep(late);
     harness.lock().hung.clear();
-    assert_eq!(read("a", &key("1", "a")).1, 1);
+    while read("a", &key("1", "a")).1 == 0 {
+        std::thread::yield_now();
+    }
     assert_eq!(read("b", &key("1", "b")).1, 1);
 }

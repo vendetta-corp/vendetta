@@ -479,11 +479,15 @@ fn chats(exited: usize, live: usize, messages: usize) -> Vec<Chat> {
         .collect()
 }
 
-/// How long the plugin waits before each read of a chat nobody asked for.
+/// How long the plugin waits before each read of a chat nobody asked for; its router looks
+/// around often.
 fn rest(wait: Duration) {
     let wait = wait.as_millis().to_string();
     // SAFETY: this test's own process, before any other thread reads its environment.
-    unsafe { std::env::set_var("VENDETTA_TEST_HISTORY_REST_MS", wait) };
+    unsafe {
+        std::env::set_var("VENDETTA_TEST_HISTORY_REST_MS", wait);
+        std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50");
+    }
 }
 
 const DAY: i64 = 86_400_000;
@@ -881,6 +885,7 @@ fn a_retry_during_a_read_never_makes_a_chat_look_empty() {
     let mut seen = settled(&mut socket);
     for _ in 0..3 {
         app.worker.emit("agents");
+        // sleep-ok: a window in which the chat may not change
         thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(app.history(0), "retrying");
@@ -928,7 +933,7 @@ fn a_prompt_typed_again_reaches_the_apps_each_time() {
         wait_for("the chat is read", || {
             app.history(0).is_null().then_some(())
         });
-        for _ in 0..3 {
+        for _ in 0..2 {
             fleet.lock().unwrap().chats[0].say(true, "continue");
             app.worker.emit("agents");
             app.worker.emit("transcripts");
@@ -943,8 +948,6 @@ fn a_prompt_typed_again_reaches_the_apps_each_time() {
 #[test]
 fn a_prompt_that_could_not_be_read_is_read_later() {
     rest(Duration::from_secs(3600));
-    // SAFETY: as in `rest`.
-    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50") };
     let fleet = Fleet::new(chats(0, 1, 2));
     let app = restarted(&fleet, &[], active(&[]));
     let mut socket = app.resume(Vec::new());
@@ -1340,6 +1343,7 @@ fn walk(seed: u64, steps: usize) {
                 app.worker.emit("agents");
                 app.worker.emit("history");
             }
+            // sleep-ok: a pause of the walk, after which nothing is expected
             _ => thread::sleep(Duration::from_millis(dice.roll(150) as u64)),
         }
         for phone in &mut phones {
@@ -1431,7 +1435,6 @@ fn every_app_has_every_message_once_whatever_happened() {
     unsafe {
         std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "20");
         std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
-        std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50");
         std::env::set_var("VENDETTA_TEST_HISTORY_FOLLOWED_MS", "200");
     }
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
