@@ -464,13 +464,15 @@ fn spans(runs: &[TextRun], base: Style) -> Vec<Span<'static>> {
             label.push_str(&run.text);
             out.push(Span::styled(text, style));
         }
-        if let Some(link) = web
-            && !run.image
-            && !run.code
+        // Vendetta's own links open in the apps, and their addresses say nothing to a reader.
+        if let Some(link) = link
+            && !own(link)
+            && runs[at..end].iter().any(|run| !run.image)
             && label != link
             && strip_scheme(link) != label
         {
-            out.push(Span::styled(format!(" ({link})"), link_style(dim(), link)));
+            let style = web.map_or(dim(), |link| link_style(dim(), link));
+            out.push(Span::styled(format!(" ({link})"), style));
         }
         at = end;
     }
@@ -503,10 +505,17 @@ fn is_web(target: &str) -> bool {
     is("http://") || is("https://")
 }
 
+fn own(target: &str) -> bool {
+    target
+        .get(..9)
+        .is_some_and(|start| start.eq_ignore_ascii_case("vendetta:"))
+}
+
 fn strip_scheme(target: &str) -> &str {
     target
         .strip_prefix("https://")
         .or_else(|| target.strip_prefix("http://"))
+        .or_else(|| target.strip_prefix("mailto:"))
         .unwrap_or(target)
         .trim_end_matches('/')
 }
@@ -907,6 +916,31 @@ pub(crate) mod tests {
             web_links("[a](javascript:x) `https://a.io`"),
             ["https://a.io"]
         );
+    }
+
+    #[test]
+    fn a_link_says_where_it_goes_unless_its_text_does() {
+        for (source, shown) in [
+            (
+                "[`https://bank.io`](https://evil.io)",
+                "https://bank.io (https://evil.io)",
+            ),
+            (
+                "[`cfg` docs](https://evil.io)",
+                "cfg docs (https://evil.io)",
+            ),
+            (
+                "[![a](https://b.io/c) d](https://evil.io)",
+                "🖼 a d (https://evil.io)",
+            ),
+            ("[write](mailto:a@evil.io)", "write (mailto:a@evil.io)"),
+            ("[log](file:///tmp/a)", "log (file:///tmp/a)"),
+            ("`https://a.io`", "https://a.io"),
+            ("[a.io](https://a.io)", "a.io"),
+            ("a@b.io", "a@b.io"),
+        ] {
+            assert_eq!(text(&markdown_lines(source, 80)), [shown], "{source}");
+        }
     }
 
     #[test]
