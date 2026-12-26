@@ -188,10 +188,14 @@ extension AppModelTests {
         defer { done(model) }
         var free = false
         voice.soundIsFree = { free }
+        // Each reading has reached the phone's voice before the next thing happens to it: until then it waits to
+        // hear that there is no voice service.
+        let phone = SilentVoice()
+        model.speaker.synthesizer = phone
         _ = try await speak(model, voice, input)
         agent(socket, running: true)
         reply(socket, "The build is green.")
-        let reading = await wait { voice.phase == .speaking && model.speaker.speaking }
+        let reading = await wait { voice.phase == .speaking && model.speaker.speaking && phone.asked.count == 1 }
         XCTAssertTrue(reading)
         let first = voice.read
         func says(_ reason: UInt?, _ type: UInt = 1) {
@@ -203,14 +207,12 @@ extension AppModelTests {
         XCTAssertEqual(
             VoiceMode.Interruption([AVAudioSessionInterruptionTypeKey: UInt(1), AVAudioSessionInterruptionReasonKey: gone]), .routeGone)
         says(gone)
-        let again = await wait { voice.read.count == first.count + 1 && model.speaker.speaking }
+        let again = await wait { voice.read.count == first.count + 1 && model.speaker.speaking && phone.asked.count == 2 }
         XCTAssertTrue(again, "read again on the speaker")
         // A player that fails with no call about: the phone's voice reads on, and the line is not muted.
-        let phone = SilentVoice()
-        model.speaker.synthesizer = phone
         free = true
         model.speaker.refused()
-        let on = await wait { phone.asked.count == 1 }
+        let on = await wait { phone.asked.count == 3 }
         XCTAssertTrue(on)
         // The end of something it read before is not this reading's.
         model.speaker.speechSynthesizer(phone, didFinish: AVSpeechUtterance(string: "Before."))
