@@ -78,32 +78,31 @@ fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
     Ok(true)
 }
 
+/// Keeps the coordinator's answer of its own app in `directory`: whether it
+/// changed. No answer, as from one that is stopping, changes nothing: its app's
+/// page needs this worker then.
+fn answered_app(directory: &Path, answer: Result<serde_json::Value>) -> Result<bool> {
+    remember_app(directory, answer?["app_url"].as_str())
+}
+
 /// Asks the coordinator for its own app's address, on a thread and channel
-/// of its own, once per link. A coordinator that does not know the call
-/// answers an error, and then there is none.
+/// of its own, once per link.
 fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
     let (link, hooks) = (link.clone(), hooks.clone());
     let _ = vendetta_instance::Builder::new()
         .name("coordinator app".into())
         .spawn(move || {
-            let told = link
-                .lease()
-                .and_then(|mut lease| {
-                    lease.call(
-                        "coordinator_app",
-                        serde_json::json!({}),
-                        Duration::from_secs(20),
-                    )
-                })
-                .map(|answer| answer["app_url"].as_str().map(str::to_owned))
-                .unwrap_or_else(|error| {
-                    eprintln!("Coordinator link: its app's address: {error:#}");
-                    None
-                });
-            match remember_app(&directory(), told.as_deref()) {
+            let told = link.lease().and_then(|mut lease| {
+                lease.call(
+                    "coordinator_app",
+                    serde_json::json!({}),
+                    Duration::from_secs(20),
+                )
+            });
+            match answered_app(&directory(), told) {
                 Ok(true) => (hooks.deliver)(&Event::Coordinator),
                 Ok(false) => {}
-                Err(error) => eprintln!("Coordinator link: keeping its app's address: {error:#}"),
+                Err(error) => eprintln!("Coordinator link: its app's address: {error:#}"),
             }
         });
 }
@@ -1462,7 +1461,12 @@ mod tests {
             told_app(directory).as_deref(),
             Some("wss://fleet-app.example/v1")
         );
-        assert!(remember_app(directory, None).unwrap());
+        assert!(answered_app(directory, Err(anyhow::anyhow!("the link ended"))).is_err());
+        assert_eq!(
+            told_app(directory).as_deref(),
+            Some("wss://fleet-app.example/v1")
+        );
+        assert!(answered_app(directory, Ok(serde_json::json!({ "app_url": null }))).unwrap());
         assert_eq!(told_app(directory), None);
     }
 
