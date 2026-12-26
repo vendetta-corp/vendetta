@@ -5227,6 +5227,7 @@ name = "vendetta-kit"
 version = "0.3.0"
 dependencies = [
  "flate2",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "unicode-segmentation",

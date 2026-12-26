@@ -48,7 +48,43 @@
   padding-left: 13px;
   border-left: 3px solid var(--line);
   color: var(--ink-2);
+}
+.md blockquote,
+.md-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4em;
   white-space: pre-wrap;
+}
+/* A callout, `> [!WARNING]`: its name and bar in its colour, its text in full ink. */
+.md .md-callout {
+  border-color: var(--callout);
+  color: inherit;
+}
+.md-callout__name {
+  color: var(--callout-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.md-callout--note {
+  --callout: var(--tone-ready);
+  --callout-ink: var(--tone-ready-ink);
+}
+.md-callout--tip {
+  --callout: var(--tone-live);
+  --callout-ink: var(--tone-live-ink);
+}
+.md-callout--important {
+  --callout: var(--ink-3);
+  --callout-ink: var(--ink);
+}
+.md-callout--warning {
+  --callout: var(--tone-ask);
+  --callout-ink: var(--tone-ask-ink);
+}
+.md-callout--caution {
+  --callout: var(--tone-alarm);
+  --callout-ink: var(--tone-alarm-ink);
 }
 .md blockquote.is-dim {
   font-size: var(--text-sm);
@@ -78,8 +114,8 @@
   font-variant-numeric: tabular-nums;
 }
 .md-item {
+  flex: 1;
   min-width: 0;
-  white-space: pre-wrap;
 }
 .md-check {
   flex: none;

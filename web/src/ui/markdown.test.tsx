@@ -1,7 +1,7 @@
-// What web draws of the kit's code colors and excerpts (fixtures/kit/highlight.json, excerpt.json).
+// What web draws of the kit's Markdown, code colors and excerpts (fixtures/kit/markdown.json, highlight.json, excerpt.json).
 import { render } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { Markdown } from "./Markdown";
+import { linkified, Markdown } from "./Markdown";
 
 test("code shows the kit's runs, colored by kind, joined back to the code", () => {
   const { container } = render(<Markdown text={"```rust\nlet x = 42; // n\n```"} />);
@@ -24,4 +24,47 @@ test("a long message collapses to the kit's blocks, from the end for progress", 
   expect(paragraphs(tail.container)).toEqual(["b", "c"]);
   const short = render(<Markdown text={["a".repeat(300), "b".repeat(200)].join("\n\n")} cut="start" collapsed onToggle={() => {}} />);
   expect(paragraphs(short.container)).toEqual(["a", "b"]);
+});
+
+const draw = (text: string) => render(<Markdown text={text} />).container.querySelector(".md")!;
+
+test("a link in several styles is one link, inside the emphasis around it", () => {
+  const md = draw("**see [the *docs* `x`](https://a.io/b)** and ~~no~~");
+  const links = [...md.querySelectorAll("a")];
+  expect(links.map((a) => [a.getAttribute("href"), a.textContent])).toEqual([["https://a.io/b", "the docs x"]]);
+  expect(links[0].querySelector("em")?.textContent).toBe("docs");
+  expect(links[0].querySelector("code")?.textContent).toBe("x");
+  expect(md.querySelector("strong")?.textContent).toBe("see ");
+  expect(md.querySelector("s")?.textContent).toBe("no");
+});
+
+test("a numbered step holds its code, its next paragraph, and its list", () => {
+  const md = draw("1. Build:\n\n   ```sh\n   make\n   ```\n\n   Then wait.\n   - [x] a\n2. Run.");
+  const items = [...md.querySelectorAll(":scope > .md-list > li")];
+  expect(items.map((li) => li.querySelector(".md-marker")?.textContent)).toEqual(["1.", "2."]);
+  expect([...items[0].querySelector(".md-item")!.children].map((e) => e.tagName)).toEqual(["P", "FIGURE", "P", "UL"]);
+  expect(items[0].querySelector("figure code")?.textContent).toBe("make");
+});
+
+test("a callout is a quote under its name", () => {
+  const quote = draw("> [!WARNING]\n> Mind *this*.").querySelector("blockquote")!;
+  expect(quote.className).toContain("md-callout--warning");
+  expect([...quote.children].map((e) => e.textContent)).toEqual(["Warning", "Mind this."]);
+});
+
+test("no text of a message becomes an element, or a link the kit refused", () => {
+  const hostile = "<img src=x onerror=alert(1)> [a](javascript:alert(1)) [b](java&#10;script:alert(1)) ![c](data:text/html,x) <javascript:x>";
+  for (const text of [hostile, `# ${hostile}`, `- ${hostile}`, `> ${hostile}`, `| ${hostile} |\n|---|\n| ${hostile} |`, `<div>\n${hostile}`]) {
+    const md = draw(text);
+    expect(md.querySelector("a, img, script, iframe")).toBeNull();
+    expect(md.textContent).toContain("<img src=x onerror=alert(1)> a b c <javascript:x>");
+  }
+  // One of this app's own scheme that it has no screen for is text too.
+  expect(draw("[x](vendetta://nowhere/at/all)").querySelector("a")).toBeNull();
+});
+
+test("plain text links its bare addresses", () => {
+  const { container } = render(<p>{linkified("**see** https://a.io/x_(y)_z, or me@a.io.")}</p>);
+  expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://a.io/x_(y)_z", "mailto:me@a.io"]);
+  expect(container.textContent).toBe("**see** https://a.io/x_(y)_z, or me@a.io.");
 });

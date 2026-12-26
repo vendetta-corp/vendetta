@@ -1,0 +1,416 @@
+//! What `fixtures/kit/markdown.json` cannot say: no scheme gets past the list, HTML stays text in
+//! every block, a reply being typed never flickers, and no text takes more than its share of time.
+use super::*;
+use std::time::{Duration, Instant};
+
+fn paragraph(text: &str) -> Vec<TextRun> {
+    match blocks(text).as_slice() {
+        [Block::Paragraph { runs }] => runs.clone(),
+        other => panic!("{text:?} is {other:?}"),
+    }
+}
+
+/// Every run in the blocks, whatever holds it.
+fn runs(blocks: &[Block], out: &mut Vec<TextRun>) {
+    for block in blocks {
+        match block {
+            Block::Heading { runs, .. } | Block::Paragraph { runs } => out.extend(runs.clone()),
+            Block::Quote { blocks, .. } => runs_of(blocks, out),
+            Block::List { items } => items.iter().for_each(|item| runs_of(&item.blocks, out)),
+            Block::Table { header, rows } => {
+                out.extend(
+                    header
+                        .iter()
+                        .chain(rows.iter().flatten())
+                        .flatten()
+                        .cloned(),
+                );
+            }
+            Block::Code { text, .. } => out.push(TextRun::plain(text)),
+            Block::Tool { name, .. } => out.push(TextRun::plain(name)),
+            Block::Rule => {}
+        }
+    }
+}
+use runs as runs_of;
+
+fn said(text: &str) -> String {
+    let mut out = Vec::new();
+    runs(&blocks(text), &mut out);
+    out.iter().map(|run| run.text.as_str()).collect()
+}
+
+fn links(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    runs(&blocks(text), &mut out);
+    out.into_iter().filter_map(|run| run.link).collect()
+}
+
+// MARK: Security
+
+#[test]
+fn only_listed_schemes_are_links() {
+    for link in [
+        "https://a.io",
+        "HTTP://a.io",
+        "mailto:a@b.io",
+        "file:///tmp/a",
+        "vendetta://settings",
+    ] {
+        assert_eq!(link_target(link), Some(link));
+        assert_eq!(links(&format!("[x]({link})")), [link]);
+        assert_eq!(links(&format!("![x]({link})")), [link]);
+    }
+    for link in [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "data:text/html,<b>",
+        "vbscript:x",
+        "blob:https://a.io/x",
+        "view-source:https://a.io",
+        "vendetta:x",
+        "vendetta",
+        "https",
+        "https:",
+        ":https://a.io",
+        "/etc/passwd",
+        "//a.io",
+        "../a",
+        "#a",
+        "",
+        "x-https://a.io",
+        "java\0script:alert(1)",
+        "\u{1}javascript:alert(1)",
+        "java\nscript:alert(1)",
+        "java\tscript:alert(1)",
+        "https\n://a.io",
+        "https://a.io\r\nx",
+        "https://a.io/\u{7f}",
+        "\u{a0}javascript:alert(1)",
+        "ｊavascript:alert(1)",
+    ] {
+        assert_eq!(link_target(link), None, "{link:?}");
+        for text in [
+            format!("[x]({link})"),
+            format!("[x](<{link}>)"),
+            format!("![x]({link})"),
+            format!("[x][r]\n\n[r]: {link}"),
+            format!("[x][r]\n\n[r]: <{link}>"),
+        ] {
+            for found in links(&text) {
+                let safe = ["https://", "http://", "mailto:", "file:"];
+                assert!(
+                    safe.iter().any(|s| found.starts_with(s)),
+                    "{text:?}: {found:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scheme_spelled_out_of_sight_is_refused() {
+    for text in [
+        "[x](javascript&#58;alert(1))",
+        "[x](javascript&colon;alert(1))",
+        "[x](&#106;avascript:alert(1))",
+        "[x](&#x6A;&#x61;vascript:alert(1))",
+        "[x](java&#10;script:alert(1))",
+        "[x](java&Tab;script:alert(1))",
+        "[x](&#1;javascript:alert(1))",
+        "[x](javascript\\:alert(1))",
+        "[x](<  javascript:alert(1)>)",
+        "<javascript:alert(1)>",
+        "<data:text/html,x>",
+        "[![x](javascript:a)](javascript:b)",
+        "[x]: javascript:alert(1)\n\n[x]",
+        "| [x](javascript:a) |\n|---|\n| <javascript:b> |",
+        "`javascript:alert(1)`",
+        "javascript:alert(1)",
+        "javascript://a.io/%0aalert(1)",
+    ] {
+        assert_eq!(links(text), Vec::<String>::new(), "{text:?}");
+        assert_eq!(inline(text).iter().find(|run| run.link.is_some()), None);
+        assert_eq!(linked(text).iter().find(|run| run.link.is_some()), None);
+    }
+}
+
+#[test]
+fn html_is_text_in_every_block() {
+    for html in [
+        "<script>alert(1)</script>",
+        "<img src=x onerror=\"alert(1)\">",
+        "<a href='javascript:x'>",
+        "<!-- a -->",
+        "<?php x ?>",
+        "<![CDATA[x]]>",
+        "<!DOCTYPE html>",
+        "</div>",
+        "<svg/onload=x>",
+        "<pre>",
+        "<style>",
+        "<key:value>",
+        "<javascript:alert(1)>",
+    ] {
+        for text in [
+            html.to_owned(),
+            format!("a {html} b"),
+            format!("# {html}"),
+            format!("{html}\n==="),
+            format!("- {html}"),
+            format!("1. a\n\n   {html}"),
+            format!("- [ ] {html}"),
+            format!("> {html}"),
+            format!("> [!NOTE]\n> {html}"),
+            format!("| {html} |\n|---|\n| {html} |"),
+            format!("**{html}**"),
+            format!("`{html}`"),
+            format!("```html\n{html}\n```"),
+            format!("    {html}"),
+            format!("[{html}](https://a.io)"),
+        ] {
+            assert!(said(&text).contains(html), "{text:?}: {:?}", blocks(&text));
+        }
+        // It holds nothing after it, and what it stands beside is Markdown.
+        let after = blocks(&format!("{html}\n**b**\n\n# h"));
+        assert!(matches!(&after[1..], [Block::Heading { .. }]), "{after:?}");
+        let Block::Paragraph { runs } = &after[0] else {
+            panic!("{after:?}")
+        };
+        assert!(runs.iter().any(|run| run.bold && run.text == "b"), "{html}");
+    }
+}
+
+// MARK: Text
+
+#[test]
+fn an_address_keeps_its_marks_and_leaves_the_sentence_its_own() {
+    for (text, link) in [
+        ("see https://a.io/x_y_z.", "https://a.io/x_y_z"),
+        ("(https://a.io/x_(y))", "https://a.io/x_(y)"),
+        ("https://a.io/_a_/*b*/c", "https://a.io/_a_/*b*/c"),
+        ("https://a.io/_a and b_", "https://a.io/_a"),
+        ("**https://a.io/a**", "https://a.io/a"),
+        ("https://a.io/?q=1&copy=2", "https://a.io/?q=1&copy=2"),
+        ("https://a.io/a\\_b", "https://a.io/a_b"),
+        ("\"https://a.io\"", "https://a.io"),
+        ("| https://a.io/x |\n|---|", "https://a.io/x"),
+        ("vendetta://page/gym/log, then", "vendetta://page/gym/log"),
+        ("www.a.io/b", "http://www.a.io/b"),
+        ("write a.b+c@d-e.io.", "mailto:a.b+c@d-e.io"),
+        ("`https://a.io/x`", "https://a.io/x"),
+    ] {
+        assert_eq!(links(text), [link], "{text:?}");
+    }
+    for text in [
+        "xhttps://a.io",
+        "https://",
+        "https://...",
+        "vendetta://1",
+        "www.",
+        "www.a",
+        "a@b",
+        "@a.io",
+        "a@b.c1",
+        "`see https://a.io`",
+        "```\nhttps://a.io\n```",
+    ] {
+        assert_eq!(links(text), Vec::<String>::new(), "{text:?}");
+    }
+    // The mark that closes nothing once its address is taken shows as typed.
+    assert_eq!(said("https://a.io/_a and b_"), "https://a.io/_a and b_");
+}
+
+#[test]
+fn plain_text_has_links_and_no_markdown() {
+    let found = linked("**a** https://a.io/b_c_ (x@y.io)");
+    let shown: Vec<_> = found
+        .iter()
+        .map(|run| (run.text.as_str(), run.link.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("**a** ", None),
+            ("https://a.io/b_c", Some("https://a.io/b_c")),
+            ("_ (", None),
+            ("x@y.io", Some("mailto:x@y.io")),
+            (")", None),
+        ]
+    );
+}
+
+#[test]
+fn inline_text_starts_no_block() {
+    for text in [
+        "# a",
+        "- a",
+        "1. a",
+        "> a",
+        "    a",
+        "---",
+        "```",
+        "| a |\n|---|",
+        "a\n===",
+        "<b>",
+    ] {
+        assert_eq!(inline(text), [TextRun::plain(text)], "{text:?}");
+    }
+    let found = inline("**a** `b`\n*c*");
+    let shown: Vec<_> = found
+        .iter()
+        .map(|run| (run.text.as_str(), run.bold, run.code, run.italic))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("a", true, false, false),
+            (" ", false, false, false),
+            ("b", false, true, false),
+            ("\n", false, false, false),
+            ("c", false, false, true),
+        ]
+    );
+}
+
+#[test]
+fn a_dollar_is_a_dollar() {
+    for text in [
+        "costs $5, or $6 with $x_1$",
+        "echo $HOME $$ $(ls) ${A}",
+        "$$\nx\n$$",
+    ] {
+        assert_eq!(paragraph(text), [TextRun::plain(text)]);
+    }
+}
+
+#[test]
+fn a_tool_line_in_code_stays_code_wherever_the_code_is() {
+    for text in [
+        "```\n⏺ Bash(ls)\n```",
+        "````\n```\n⏺ Bash(ls)\n```\n````",
+        "- ```\n  ⏺ Bash(ls)\n  ```",
+        "> ```\n> ⏺ Bash(ls)\n> ```",
+        "~~~\n⏺ Bash(ls)",
+    ] {
+        assert!(!format!("{:?}", blocks(text)).contains("Tool"), "{text:?}");
+        assert_eq!(without_tool_calls(text), text);
+        assert_eq!(split_tool_lines(text), [Err(text.to_owned())]);
+    }
+    let after = "> ```\n> a\n\n⏺ Bash(ls)";
+    assert!(matches!(blocks(after).as_slice(), [_, Block::Tool { .. }]));
+}
+
+// MARK: Half typed
+
+#[test]
+fn a_reply_being_typed_shows_nothing_it_takes_back() {
+    let raw = |text: &str| assert_eq!(paragraph(text), [TextRun::plain(text)], "{text:?}");
+    raw("a **bold");
+    raw("a **bold*");
+    raw("a __bold_");
+    raw("a ~~gone~");
+    raw("a `code");
+    raw("a [link](");
+    raw("Steps:\n-");
+    raw("Steps:\n--");
+    raw("Steps:\n=");
+    // Whole, they are what they say.
+    assert!(paragraph("a **bold**")[1].bold);
+    assert!(paragraph("a *it*")[1].italic);
+    assert!(paragraph("**a *b***").iter().all(|run| run.bold));
+
+    let table = |text: &str| matches!(blocks(text).as_slice(), [Block::Table { header, .. }] if header.len() == 2);
+    let whole = "| a | b |\n|---|:-:|\n| 1 | 2";
+    for at in whole.find("|-").unwrap() + 2..=whole.len() {
+        assert!(table(&whole[..at]), "{:?}", &whole[..at]);
+    }
+    let bare = "a | b\n--- | ---\n1 | 2";
+    for at in bare.find("---").unwrap() + 3..=bare.len() {
+        assert!(table(&bare[..at]), "{:?}", &bare[..at]);
+    }
+    // Only the last line may be unfinished.
+    assert!(!table("a | b\n---\nc"));
+
+    let code = "```rs\nlet a = 1;\n\nlet b";
+    for at in 3..=code.len() {
+        assert!(matches!(
+            blocks(&code[..at]).as_slice(),
+            [Block::Code { .. }]
+        ));
+    }
+}
+
+// MARK: Hostile text
+
+fn depth(blocks: &[Block]) -> usize {
+    let inner = blocks.iter().map(|block| match block {
+        Block::Quote { blocks, .. } => 1 + depth(blocks),
+        Block::List { items } => 1 + items.iter().map(|i| depth(&i.blocks)).max().unwrap_or(0),
+        _ => 0,
+    });
+    inner.max().unwrap_or(0)
+}
+
+#[test]
+fn nesting_ends_where_clients_can_draw_it() {
+    for text in [
+        "> ".repeat(50_000) + "a",
+        "- ".repeat(50_000) + "a",
+        "1. > ".repeat(20_000) + "a",
+        (0..300).map(|k| " ".repeat(2 * k) + "- a\n").collect(),
+    ] {
+        let blocks = blocks(&text);
+        assert!(depth(&blocks) <= 2 * read::DEEPEST, "{}", depth(&blocks));
+        assert!(said(&text).contains('a'));
+    }
+}
+
+/// Each took seconds, or would, when tried against everything before it.
+#[test]
+fn time_grows_with_the_text_alone() {
+    const SIZE: usize = 256 * 1024;
+    let many = |unit: &str| unit.repeat(SIZE / unit.len());
+    let half = SIZE / 2;
+    let texts = [
+        many("*a_ "),
+        many("*_"),
+        many("- ").replace(
+            "- - - - - - - - - - - - - - -",
+            "- - - - - - - - - - - - - - a",
+        ),
+        "- ".repeat(half / 2) + "a\n" + &"\n".repeat(half),
+        " - ".repeat(half / 3) + "#" + &"\n".repeat(half),
+        "http://a".to_owned() + &";".repeat(SIZE),
+        many("www.a "),
+        many("a@"),
+        many("<!-- "),
+        many("["),
+        many("|a|b\n|-\n"),
+        "- ".repeat(half / 2) + "```\n" + &"a\n".repeat(half / 2),
+        format!(
+            "[{}](https://{})",
+            "**a** ".repeat(half / 6),
+            "x".repeat(half)
+        ),
+        format!(
+            "[r]: https://{}\n\n{}",
+            "x".repeat(4_000),
+            "[r] ".repeat(SIZE / 4)
+        ),
+    ];
+    for text in texts {
+        let start = Instant::now();
+        let json = serde_json::to_string(&blocks(&text)).unwrap();
+        inline(&text);
+        linked(&text);
+        without_tool_calls(&text);
+        let (head, took) = (&text[..20], start.elapsed());
+        assert!(took < Duration::from_secs(5), "{head:?} took {took:?}");
+        assert!(
+            json.len() < 40 * text.len(),
+            "{head:?} grew to {}",
+            json.len()
+        );
+    }
+}

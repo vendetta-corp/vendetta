@@ -1,0 +1,541 @@
+//! The parser's events as the blocks clients draw.
+use super::half_typed::{self, GUARD};
+use super::inline::{self, TextRun};
+use super::{Block, BlockItem, Callout};
+use pulldown_cmark::{
+    BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
+};
+use std::ops::Range;
+use std::rc::Rc;
+
+/// How many quotes and list items deep blocks go; what is deeper stands in the deepest. A client
+/// draws, and frees, each level inside the one around it.
+pub(super) const DEEPEST: usize = 10;
+
+fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+}
+
+/// The blocks of a text that `lines.rs` made ready, added to `out`.
+pub(super) fn blocks(text: &str, out: &mut Vec<Block>) {
+    let mut reader = Reader::new(text);
+    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        reader.event(event, range);
+    }
+    out.append(&mut reader.finish());
+}
+
+/// One line that is inline Markdown whatever it starts with.
+pub(super) fn line(line: &str) -> Vec<TextRun> {
+    // A mark that starts no block, and that emphasis may follow.
+    const LEAD: char = '§';
+    let text = super::lines::single(LEAD, line);
+    let mut found = Vec::new();
+    blocks(&text, &mut found);
+    let mut runs = match found.into_iter().next() {
+        Some(Block::Paragraph { runs }) => runs,
+        _ => return vec![TextRun::plain(line)],
+    };
+    if let Some(first) = runs.first_mut() {
+        first.text.drain(..LEAD.len_utf8().min(first.text.len()));
+        if first.text.is_empty() {
+            runs.remove(0);
+        }
+    }
+    runs
+}
+
+/// Blocks being gathered: the text's, a quote's, a list's items, or an item's.
+enum Level {
+    Quote(Option<Callout>, Vec<Block>),
+    List {
+        next: Option<u64>,
+        apart: bool,
+        items: Vec<BlockItem>,
+    },
+    Item(BlockItem),
+}
+
+/// Emphasis or a link that is open.
+#[derive(Clone)]
+struct Open {
+    style: TextRun,
+    /// The link its text leads to; its place in the text tells one from the next.
+    link: Option<(usize, Rc<str>)>,
+    /// How far a bare address in it may reach.
+    until: usize,
+    /// Where its own text starts.
+    from: usize,
+    /// In a link, where no bare address is another.
+    linked: bool,
+    /// Its marks show as typed, this long.
+    raw: Option<usize>,
+}
+
+struct Reader<'a> {
+    text: &'a str,
+    /// Where the text ends but for blank space.
+    typed: usize,
+    blocks: Vec<Block>,
+    levels: Vec<Level>,
+    /// Quotes, lists and items open past [`DEEPEST`].
+    deeper: usize,
+    runs: Vec<TextRun>,
+    /// The link of the last run, so a link's parts join without its address compared.
+    last_link: Option<usize>,
+    open: Vec<Open>,
+    /// Bytes of link addresses still to give out: a long one on every word of a text would
+    /// make far more than was written.
+    budget: usize,
+    /// The text up to here is a bare address already taken.
+    taken: usize,
+    code: Option<(Option<String>, String)>,
+    /// A table being read, and where its open cell ends.
+    table: Option<Vec<Vec<Vec<TextRun>>>>,
+    cell: Option<usize>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            typed: text.trim_end().len(),
+            blocks: Vec::new(),
+            levels: Vec::new(),
+            deeper: 0,
+            runs: Vec::new(),
+            last_link: None,
+            open: Vec::new(),
+            budget: 4 * text.len() + 100_000,
+            taken: 0,
+            code: None,
+            table: None,
+            cell: None,
+        }
+    }
+
+    fn finish(mut self) -> Vec<Block> {
+        self.paragraph();
+        self.blocks
+    }
+
+    // MARK: Blocks
+
+    fn add(&mut self, block: Block) {
+        let into = match self.levels.last_mut() {
+            None => &mut self.blocks,
+            Some(Level::Quote(_, blocks)) => blocks,
+            Some(Level::Item(item)) => &mut item.blocks,
+            // Only what is too deep: the list's own items end first.
+            Some(Level::List { items, .. }) => match items.last_mut() {
+                Some(item) => &mut item.blocks,
+                None => return,
+            },
+        };
+        into.push(block);
+    }
+
+    fn take_runs(&mut self) -> Vec<TextRun> {
+        self.open.clear();
+        self.last_link = None;
+        inline::emails(std::mem::take(&mut self.runs))
+    }
+
+    /// The text gathered so far as a paragraph: an item's own text comes with no tags of its own.
+    fn paragraph(&mut self) {
+        let runs = self.take_runs();
+        if !runs.is_empty() {
+            self.add(Block::Paragraph { runs });
+        }
+    }
+
+    fn enter(&mut self, level: Level) {
+        self.paragraph();
+        if self.deeper > 0 || self.levels.len() >= 2 * DEEPEST {
+            self.deeper += 1;
+        } else {
+            self.levels.push(level);
+        }
+    }
+
+    fn leave(&mut self) {
+        self.paragraph();
+        if self.deeper > 0 {
+            self.deeper -= 1;
+            return;
+        }
+        match self.levels.pop() {
+            Some(Level::Quote(callout, blocks)) => self.add(Block::Quote { callout, blocks }),
+            Some(Level::Item(item)) => {
+                if let Some(Level::List { items, .. }) = self.levels.last_mut() {
+                    items.push(item);
+                }
+            }
+            Some(Level::List { apart, items, .. }) => {
+                if apart {
+                    for item in items {
+                        self.add(Block::List { items: vec![item] });
+                    }
+                } else {
+                    self.add(Block::List { items });
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn item(&mut self) -> Level {
+        let marker = match self.levels.last_mut() {
+            Some(Level::List {
+                next: Some(next), ..
+            }) if self.deeper == 0 => {
+                *next += 1;
+                format!("{}.", *next - 1)
+            }
+            _ => "•".to_owned(),
+        };
+        Level::Item(BlockItem {
+            marker,
+            checked: None,
+            blocks: Vec::new(),
+        })
+    }
+
+    fn event(&mut self, event: Event<'a>, range: Range<usize>) {
+        match event {
+            Event::Start(tag) => self.start(tag, range),
+            Event::End(tag) => self.end(tag, range),
+            Event::Text(text) if self.code.is_some() => {
+                if let Some((_, code)) = &mut self.code {
+                    code.push_str(&text);
+                }
+            }
+            Event::Text(text) => self.write(&text, range),
+            Event::Code(code) => self.write_code(&code),
+            Event::Html(text) | Event::InlineHtml(text) => self.push(&text, false),
+            Event::SoftBreak | Event::HardBreak => self.push("\n", false),
+            Event::Rule => {
+                self.paragraph();
+                self.add(Block::Rule);
+            }
+            Event::TaskListMarker(checked) => {
+                if self.deeper == 0
+                    && let Some(Level::Item(item)) = self.levels.last_mut()
+                {
+                    item.checked = Some(checked);
+                    item.marker.clear();
+                }
+            }
+            Event::InlineMath(text) | Event::DisplayMath(text) | Event::FootnoteReference(text) => {
+                self.push(&text, false);
+            }
+        }
+    }
+
+    fn start(&mut self, tag: Tag<'a>, range: Range<usize>) {
+        match tag {
+            Tag::Paragraph => {
+                self.paragraph();
+                // Only a list whose items stand apart has paragraphs in them.
+                if self.deeper == 0
+                    && let [.., Level::List { apart, .. }, Level::Item(_)] =
+                        self.levels.as_mut_slice()
+                {
+                    *apart = true;
+                }
+            }
+            Tag::Heading { .. } | Tag::HtmlBlock => self.paragraph(),
+            Tag::BlockQuote(kind) => self.enter(Level::Quote(kind.map(callout), Vec::new())),
+            Tag::List(next) => self.enter(Level::List {
+                next,
+                apart: false,
+                items: Vec::new(),
+            }),
+            Tag::Item => {
+                let item = self.item();
+                self.enter(item);
+            }
+            Tag::CodeBlock(kind) => {
+                self.paragraph();
+                let language = match kind {
+                    CodeBlockKind::Fenced(name) => {
+                        Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+                    }
+                    CodeBlockKind::Indented => None,
+                };
+                self.code = Some((language, String::new()));
+            }
+            Tag::Table(_) => {
+                self.paragraph();
+                self.table = Some(Vec::new());
+            }
+            Tag::TableHead | Tag::TableRow => {
+                if let Some(rows) = &mut self.table {
+                    rows.push(Vec::new());
+                }
+            }
+            Tag::TableCell => self.cell = Some(range.end),
+            Tag::Emphasis => self.style(range, 1, |run| run.italic = true),
+            Tag::Strong => self.style(range, 2, |run| run.bold = true),
+            Tag::Strikethrough => {
+                let marks = if self.text[range.start..].starts_with("~~") {
+                    2
+                } else {
+                    1
+                };
+                self.style(range, marks, |run| run.strike = true);
+            }
+            Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                let bare = link_type == LinkType::Autolink;
+                let refused = bare && inline::link_target(&dest_url).is_none();
+                if refused {
+                    // `<key:value>` is no address: it stays as written.
+                    self.push("<", false);
+                }
+                self.link(&dest_url, range, false);
+                if let Some(open) = self.open.last_mut()
+                    && refused
+                {
+                    open.raw = Some(1);
+                }
+            }
+            Tag::Image { dest_url, .. } => self.link(&dest_url, range, true),
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd, range: Range<usize>) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::HtmlBlock => self.paragraph(),
+            TagEnd::Heading(level) => {
+                let runs = self.take_runs();
+                self.add(Block::Heading {
+                    level: level as u32,
+                    runs,
+                });
+            }
+            TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item => self.leave(),
+            TagEnd::CodeBlock => {
+                if let Some((language, mut text)) = self.code.take() {
+                    if text.ends_with('\n') {
+                        text.pop();
+                    }
+                    self.add(Block::Code { language, text });
+                }
+            }
+            TagEnd::TableCell => {
+                let runs = self.take_runs();
+                self.cell = None;
+                if let Some(row) = self.table.as_mut().and_then(|rows| rows.last_mut()) {
+                    row.push(runs);
+                }
+            }
+            TagEnd::Table => {
+                let mut rows = self.table.take().unwrap_or_default().into_iter();
+                let header = rows.next().unwrap_or_default();
+                let rows = rows.collect();
+                self.add(Block::Table { header, rows });
+            }
+            TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Link
+            | TagEnd::Image => {
+                if let Some(Open {
+                    raw: Some(marks), ..
+                }) = self.open.pop()
+                    && range.end - marks >= self.taken
+                {
+                    let text = self.text;
+                    self.push(&text[range.end - marks..range.end], false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // MARK: Text
+
+    /// What text here is in.
+    fn around(&self) -> Open {
+        self.open.last().cloned().unwrap_or(Open {
+            style: TextRun::default(),
+            link: None,
+            until: self.cell.unwrap_or(self.text.len()),
+            from: 0,
+            linked: false,
+            raw: None,
+        })
+    }
+
+    fn style(&mut self, range: Range<usize>, marks: usize, set: impl Fn(&mut TextRun)) {
+        let mut open = self.around();
+        // One tilde is not two, a mark in an address is the address's, and bold still
+        // missing a mark stays as typed.
+        let single = marks == 1 && self.text[range.start..].starts_with('~');
+        let raw = single
+            || range.start < self.taken
+            || marks == 1
+                && half_typed::half_closed(
+                    self.text,
+                    range.start,
+                    range.end,
+                    open.from,
+                    self.typed,
+                );
+        if raw {
+            open.raw = Some(marks);
+            if range.start >= self.taken {
+                let text = self.text;
+                self.push(&text[range.start..range.start + marks], false);
+            }
+        } else {
+            open.raw = None;
+            open.from = range.start + marks;
+            open.until = range.end - marks;
+            set(&mut open.style);
+        }
+        self.open.push(open);
+    }
+
+    fn link(&mut self, target: &str, range: Range<usize>, image: bool) {
+        let mut open = self.around();
+        open.raw = None;
+        open.from = range.start + 1;
+        open.linked = true;
+        if image {
+            open.style.image = true;
+        }
+        // An image that is a link's text leads where the link does.
+        if open.link.is_none() {
+            let target = target.replace(GUARD, "");
+            open.link = inline::link_target(&target).map(|link| (range.start + 1, link.into()));
+        }
+        self.open.push(open);
+        if image && self.text[range.start..].starts_with("![]") {
+            self.push(if target.is_empty() { "image" } else { target }, false);
+        }
+    }
+
+    fn push(&mut self, text: &str, code: bool) {
+        let kept;
+        let text = if text.contains(GUARD) {
+            kept = text.replace(GUARD, "");
+            &kept
+        } else {
+            text
+        };
+        if text.is_empty() {
+            return;
+        }
+        let none = (TextRun::default(), None);
+        let (style, link) = match self.open.last() {
+            Some(open) => (&open.style, open.link.as_ref()),
+            None => (&none.0, none.1.as_ref()),
+        };
+        let run = TextRun {
+            code,
+            text: String::new(),
+            link: None,
+            ..*style
+        };
+        let id = link.map(|(id, _)| *id);
+        if let Some(last) = self.runs.last_mut()
+            && self.last_link == id
+            && last.same_style(&run)
+            && (id.is_some() || last.link.is_none())
+        {
+            last.text.push_str(text);
+            return;
+        }
+        let link = link.and_then(|(_, link)| {
+            self.budget = self.budget.checked_sub(link.len())?;
+            Some(link.to_string())
+        });
+        self.last_link = id;
+        self.runs.push(TextRun {
+            text: text.to_owned(),
+            link,
+            ..run
+        });
+    }
+
+    fn write_code(&mut self, code: &str) {
+        self.push(code, true);
+        // Code that is one address, as agents often quote them, still opens it.
+        if self.last_link.is_none()
+            && let Some(last) = self.runs.last_mut()
+            && last.text == code
+            && inline::only_address(code)
+        {
+            last.link = Some(code.to_owned());
+        }
+    }
+
+    /// Text at a place in the source, with the addresses written bare in it as links.
+    fn write(&mut self, text: &str, range: Range<usize>) {
+        // Text the parser changed (an entity) stands for no other part of the source.
+        let same = self.text.get(range.clone()) == Some(text);
+        if range.start < self.taken {
+            if same && range.end > self.taken {
+                let source = self.text;
+                self.write(&source[self.taken..range.end], self.taken..range.end);
+            }
+            return;
+        }
+        let (linked, until) = match self.open.last() {
+            Some(open) => (open.linked, open.until),
+            None => (false, self.cell.unwrap_or(self.text.len())),
+        };
+        if !same || linked {
+            self.push(text, false);
+            return;
+        }
+        let source = self.text;
+        let mut at = range.start;
+        let mut from = at;
+        while let Some(start) = inline::address_start(source, from, range.end) {
+            let Some(found) = inline::address(source, start, until.max(range.end), true) else {
+                from = start + 1;
+                continue;
+            };
+            self.push(&source[at..start], false);
+            let style = self.open.last().map(|open| &open.style);
+            let run = TextRun {
+                text: found.text,
+                link: Some(found.link),
+                ..style.map_or_else(TextRun::default, |style| TextRun {
+                    text: String::new(),
+                    link: None,
+                    ..*style
+                })
+            };
+            self.runs.push(run);
+            self.last_link = None;
+            self.taken = found.end;
+            if found.end >= range.end {
+                return;
+            }
+            at = found.end;
+            from = at;
+        }
+        self.push(&source[at..range.end], false);
+    }
+}
+
+fn callout(kind: BlockQuoteKind) -> Callout {
+    match kind {
+        BlockQuoteKind::Note => Callout::Note,
+        BlockQuoteKind::Tip => Callout::Tip,
+        BlockQuoteKind::Important => Callout::Important,
+        BlockQuoteKind::Warning => Callout::Warning,
+        BlockQuoteKind::Caution => Callout::Caution,
+    }
+}

@@ -99,28 +99,39 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
-    func testSplitsMarkdown() throws {
-        for item in try fixture("markdown").array ?? [] {
-            let text = item["text"].string ?? ""
-            let expected: [MarkdownBlock] = (item["blocks"].array ?? []).map { block in
+    func testReadsMarkdown() throws {
+        func runs(_ json: JSON) -> [TextRun] {
+            (json.array ?? []).map {
+                TextRun(
+                    text: $0["text"].string ?? "", bold: $0["bold"].bool ?? false, italic: $0["italic"].bool ?? false,
+                    strike: $0["strike"].bool ?? false, code: $0["code"].bool ?? false, image: $0["image"].bool ?? false,
+                    link: $0["link"].string)
+            }
+        }
+        func cells(_ json: JSON) -> [[TextRun]] { (json.array ?? []).map(runs) }
+        let callouts: [String: Callout] = [
+            "note": .note, "tip": .tip, "important": .important, "warning": .warning, "caution": .caution,
+        ]
+        func blocks(_ json: JSON) -> [Block] {
+            (json.array ?? []).map { block in
                 switch block["type"].string {
-                case "heading": .heading(level: block["level"].int ?? 0, text: block["text"].string ?? "")
-                case "paragraph": .paragraph(block["text"].string ?? "")
+                case "heading": .heading(level: UInt32(block["level"].int ?? 0), runs: runs(block["runs"]))
+                case "paragraph": .paragraph(runs: runs(block["runs"]))
                 case "code": .code(language: block["language"].string, text: block["text"].string ?? "")
-                case "quote": .quote(block["text"].string ?? "")
+                case "quote": .quote(callout: block["callout"].string.flatMap { callouts[$0] }, blocks: blocks(block["blocks"]))
                 case "list":
-                    .list((block["items"].array ?? []).map {
-                        .init(marker: $0["marker"].string ?? "", depth: $0["depth"].int ?? 0, text: $0["text"].string ?? "",
-                            checked: $0["checked"].bool)
+                    .list(items: (block["items"].array ?? []).map {
+                        BlockItem(marker: $0["marker"].string ?? "", checked: $0["checked"].bool, blocks: blocks($0["blocks"]))
                     })
-                case "table":
-                    .table(header: (block["header"].array ?? []).compactMap(\.string),
-                        rows: (block["rows"].array ?? []).map { ($0.array ?? []).compactMap(\.string) })
+                case "table": .table(header: cells(block["header"]), rows: (block["rows"].array ?? []).map(cells))
                 case "tool": .tool(name: block["name"].string ?? "", detail: block["detail"].string)
                 default: .rule
                 }
             }
-            XCTAssertEqual(Markdown.blocks(text), expected, "for \(text.debugDescription)")
+        }
+        for item in try fixture("markdown").array ?? [] {
+            let text = item["text"].string ?? ""
+            XCTAssertEqual(Markdown.blocks(text), blocks(item["blocks"]), "for \(text.debugDescription)")
         }
     }
 

@@ -13,8 +13,6 @@ struct MarkdownView: View {
     var collapsed = false
     /// Without a toggle the whole text shows and cannot collapse.
     var toggle: (() -> Void)? = nil
-    /// A device that hides tool calls shows no tool-call lines.
-    @Environment(\.hidesToolCalls) private var hidesToolCalls
 
     var body: some View {
         let rendered = RenderedMarkdown.of(text)
@@ -24,13 +22,7 @@ struct MarkdownView: View {
         let shown = collapsed ? range.map { rendered.blocks[$0] } ?? rendered.blocks[...] : rendered.blocks[...]
         VStack(alignment: .leading, spacing: ChatBubble.gap) {
             if collapsible && collapsed && tail { MoreButton(title: "Earlier updates", expand: true, action: toggle) }
-            ForEach(Self.runs(shown, hidingTools: hidesToolCalls), id: \.first!.id) { run in
-                if run.count == 1, !run[0].isTool {
-                    view(run[0])
-                } else {
-                    ToolCallRun(calls: run)
-                }
-            }
+            MarkdownBlocks(blocks: shown)
             if collapsible && !(collapsed && tail) {
                 MoreButton(title: collapsed ? "Show more" : "Show less", expand: collapsed, action: toggle)
             }
@@ -52,27 +44,56 @@ struct MarkdownView: View {
         }
         return runs
     }
+}
 
-    @ViewBuilder
-    func view(_ block: RenderedMarkdown.Block) -> some View {
+/// Blocks one under another: a message's, a quote's, or a list item's.
+struct MarkdownBlocks: View {
+    let blocks: ArraySlice<RenderedMarkdown.Block>
+    /// In a quote, or a done item.
+    var secondary = false
+    /// A device that hides tool calls shows no tool-call lines.
+    @Environment(\.hidesToolCalls) private var hidesToolCalls
+
+    var body: some View {
+        ForEach(MarkdownView.runs(blocks, hidingTools: hidesToolCalls), id: \.first!.id) { run in
+            if run.count == 1, !run[0].isTool {
+                MarkdownBlock(block: run[0], secondary: secondary)
+            } else {
+                ToolCallRun(calls: run)
+            }
+        }
+    }
+}
+
+private struct MarkdownBlock: View {
+    let block: RenderedMarkdown.Block
+    var secondary: Bool
+
+    var body: some View {
         switch block.kind {
         case .heading(let level, let text):
             RichText(
                 text,
-                font: level <= 2 ? TextFont(style: .headline) : TextFont(bold: true)
+                font: level <= 2 ? TextFont(style: .headline) : TextFont(bold: true), secondary: secondary
             )
             .padding(.top, 2)
         case .paragraph(let text):
-            RichText(text)
+            RichText(text, secondary: secondary)
         case .code(let language, let code, let highlighted):
             CodeBlock(language: language, code: code, highlighted: highlighted)
-        case .quote(let text):
+        case .quote(let callout, let blocks):
             HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 1).fill(Quiet.rule2).frame(width: 2)
-                RichText(text, secondary: true)
+                RoundedRectangle(cornerRadius: 1).fill(Color(uiColor: callout?.bar ?? Quiet.rule2UI)).frame(width: 2)
+                VStack(alignment: .leading, spacing: ChatBubble.innerGap) {
+                    if let callout {
+                        Text(callout.name).secondFont(.semibold).foregroundStyle(Color(uiColor: callout.ink))
+                    }
+                    MarkdownBlocks(blocks: blocks[...], secondary: secondary || callout == nil)
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ChatBubble.itemGap) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if let checked = item.checked {
@@ -81,9 +102,10 @@ struct MarkdownView: View {
                         } else {
                             Text(item.marker).font(.callout).monospacedDigit().foregroundStyle(Quiet.ink2)
                         }
-                        RichText(item.text, secondary: item.checked == true)
+                        VStack(alignment: .leading, spacing: ChatBubble.innerGap) {
+                            MarkdownBlocks(blocks: item.blocks[...], secondary: secondary || item.checked == true)
+                        }
                     }
-                    .padding(.leading, CGFloat(item.depth) * 16)
                 }
             }
         case .table(let header, let rows):
@@ -92,6 +114,40 @@ struct MarkdownView: View {
             Hairline(color: Quiet.rule2)
         case .tool:
             ToolCallRun(calls: [block])
+        }
+    }
+}
+
+extension Callout {
+    var name: String {
+        switch self {
+        case .note: "Note"
+        case .tip: "Tip"
+        case .important: "Important"
+        case .warning: "Warning"
+        case .caution: "Caution"
+        }
+    }
+
+    /// The bar beside it.
+    var bar: UIColor {
+        switch self {
+        case .note: Quiet.readyUI
+        case .tip: Quiet.liveUI
+        case .important: Quiet.mutedUI
+        case .warning: Quiet.askUI
+        case .caution: Quiet.alarmUI
+        }
+    }
+
+    /// Its name.
+    var ink: UIColor {
+        switch self {
+        case .note: Quiet.readyInkUI
+        case .tip: Quiet.liveInkUI
+        case .important: Quiet.inkUI
+        case .warning: Quiet.askInkUI
+        case .caution: Quiet.alarmInkUI
         }
     }
 }
@@ -150,7 +206,7 @@ final class RenderedMarkdown: @unchecked Sendable {
         case heading(Int, AttributedString)
         case paragraph(AttributedString)
         case code(language: String?, code: String, highlighted: AttributedString)
-        case quote(AttributedString)
+        case quote(Callout?, [Block])
         case list([Item])
         case table(header: [AttributedString], rows: [[AttributedString]])
         case rule
@@ -159,9 +215,8 @@ final class RenderedMarkdown: @unchecked Sendable {
 
     struct Item {
         var marker: String
-        var depth: Int
         var checked: Bool?
-        var text: AttributedString
+        var blocks: [Block]
     }
 
     let blocks: [Block]
@@ -188,27 +243,24 @@ final class RenderedMarkdown: @unchecked Sendable {
         let rendered = Markdown.rendered(text)
         start = rendered.start
         end = rendered.end
-        blocks = rendered.blocks.enumerated().map { index, block in
-            switch block {
-            case .heading(let level, let text):
-                return Block(id: index, kind: .heading(level, Self.inline(text)))
-            case .paragraph(let text):
-                return Block(id: index, kind: .paragraph(Self.inline(text)))
-            case .code(let language, let code):
-                return Block(id: index, kind: .code(language: language, code: code, highlighted: Highlighter.highlight(code, language: language)))
-            case .quote(let text):
-                return Block(id: index, kind: .quote(Self.inline(text)))
-            case .list(let items):
-                return Block(
-                    id: index,
-                    kind: .list(items.map { Item(marker: $0.marker, depth: $0.depth, checked: $0.checked, text: Self.inline($0.text)) }))
-            case .table(let header, let rows):
-                return Block(id: index, kind: .table(header: header.map(Self.inline), rows: rows.map { $0.map(Self.inline) }))
-            case .rule:
-                return Block(id: index, kind: .rule)
-            case .tool(let name, let detail):
-                return Block(id: index, kind: .tool(name: name, detail: detail))
-            }
+        blocks = Self.styled(rendered.blocks)
+    }
+
+    private static func styled(_ blocks: [VendettaKit.Block]) -> [Block] {
+        blocks.enumerated().map { index, block in
+            let kind: Kind =
+                switch block {
+                case .heading(let level, let runs): .heading(Int(level), styled(runs))
+                case .paragraph(let runs): .paragraph(styled(runs))
+                case .code(let language, let code):
+                    .code(language: language, code: code, highlighted: Highlighter.highlight(code, language: language))
+                case .quote(let callout, let blocks): .quote(callout, styled(blocks))
+                case .list(let items): .list(items.map { Item(marker: $0.marker, checked: $0.checked, blocks: styled($0.blocks)) })
+                case .table(let header, let rows): .table(header: header.map { styled($0) }, rows: rows.map { $0.map { styled($0) } })
+                case .rule: .rule
+                case .tool(let name, let detail): .tool(name: name, detail: detail)
+                }
+            return Block(id: index, kind: kind)
         }
     }
 
@@ -221,18 +273,28 @@ final class RenderedMarkdown: @unchecked Sendable {
         }
     }
 
-    static func inline(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard var value = try? AttributedString(markdown: text, options: options) else {
-            return AttributedString(text)
+    /// Text that is inline Markdown whatever its lines start with.
+    static func inline(_ text: String) -> AttributedString { styled(Markdown.inline(text)) }
+
+    /// The kit's runs with this app's code style; their links are the kit's to allow.
+    private static func styled(_ runs: [TextRun]) -> AttributedString {
+        var value = AttributedString()
+        for run in runs {
+            var attributes = AttributeContainer()
+            var intent: InlinePresentationIntent = []
+            if run.bold { intent.insert(.stronglyEmphasized) }
+            if run.italic { intent.insert(.emphasized) }
+            if run.strike { intent.insert(.strikethrough) }
+            if run.code {
+                intent.insert(.code)
+                attributes.font = .system(.subheadline, design: .monospaced)
+                attributes.foregroundColor = Quiet.codeInk
+                attributes.backgroundColor = Quiet.paper3
+            }
+            if !intent.isEmpty { attributes.inlinePresentationIntent = intent }
+            if let link = run.link { attributes.link = URL(string: link) }
+            value.append(AttributedString(run.text, attributes: attributes))
         }
-        for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            value[run.range].font = .system(.subheadline, design: .monospaced)
-            value[run.range].foregroundColor = Quiet.codeInk
-            value[run.range].backgroundColor = Quiet.paper3
-        }
-        Linkify.apply(&value)
         return value
     }
 }

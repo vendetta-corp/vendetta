@@ -1,24 +1,21 @@
 //! How much of a long message's Markdown shows while it is collapsed: whole
 //! blocks from the start, or for live progress the end, totalling about the
 //! limit in characters.
-use crate::markdown::Block;
+use crate::markdown::{Block, TextRun};
 use serde::Serialize;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// What a block counts toward the limit, in characters.
 pub fn length(block: &Block) -> usize {
     let count = |text: &str| text.chars().count();
+    let runs = |runs: &Vec<TextRun>| runs.iter().map(|run| count(&run.text)).sum::<usize>();
+    let all = |blocks: &[Block]| blocks.iter().map(length).sum::<usize>();
     match block {
-        Block::Heading { text, .. }
-        | Block::Paragraph { text }
-        | Block::Code { text, .. }
-        | Block::Quote { text } => count(text),
-        Block::List { items } => items.iter().map(|i| count(&i.text)).sum(),
-        Block::Table { header, rows } => header
-            .iter()
-            .chain(rows.iter().flatten())
-            .map(|c| count(c))
-            .sum(),
+        Block::Heading { runs: text, .. } | Block::Paragraph { runs: text } => runs(text),
+        Block::Code { text, .. } => count(text),
+        Block::Quote { blocks, .. } => all(blocks),
+        Block::List { items } => items.iter().map(|item| all(&item.blocks)).sum(),
+        Block::Table { header, rows } => header.iter().chain(rows.iter().flatten()).map(runs).sum(),
         Block::Rule => 1,
         Block::Tool { name, detail } => count(name) + detail.as_deref().map_or(0, count),
     }

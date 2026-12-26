@@ -1,508 +1,182 @@
 [
-  {
-    "blocks" : [
-      {
-        "level" : 1,
-        "text" : "Title",
-        "type" : "heading"
-      },
-      {
-        "text" : "Some **bold** text\ncontinues here.",
-        "type" : "paragraph"
-      },
-      {
-        "language" : "swift",
-        "text" : "let x = 1",
-        "type" : "code"
-      },
-      {
-        "text" : "reasoning line\nmore",
-        "type" : "quote"
-      },
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "one\nwrapped"
-          },
-          {
-            "checked" : true,
-            "depth" : 0,
-            "marker" : "",
-            "text" : "done"
-          },
-          {
-            "depth" : 0,
-            "marker" : "1.",
-            "text" : "first"
-          }
-        ],
-        "type" : "list"
-      },
-      {
-        "header" : [
-          "a",
-          "b"
-        ],
-        "rows" : [
-          [
-            "1",
-            "2"
-          ]
-        ],
-        "type" : "table"
-      },
-      {
-        "type" : "rule"
-      }
-    ],
-    "text" : "# Title\nSome **bold** text\ncontinues here.\n\n```swift\nlet x = 1\n```\n> reasoning line\n> more\n- one\n  wrapped\n- [x] done\n1. first\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n---"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "Checking",
-        "type" : "paragraph"
-      },
-      {
-        "detail" : "cargo test (all)",
-        "name" : "Bash",
-        "type" : "tool"
-      },
-      {
-        "name" : "TodoWrite",
-        "type" : "tool"
-      },
-      {
-        "text" : "⏺ not a tool line",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "Checking\n\n⏺ Bash(cargo test (all))\n\n⏺ TodoWrite\n⏺ not a tool line"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "code",
-        "type" : "code"
-      }
-    ],
-    "text" : "```\ncode"
-  },
-  {
-    "blocks" : [
-
-    ],
-    "text" : ""
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "Para\n---\nafter",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "Para\n---\nafter"
-  },
-  {
-    "blocks" : [
-      {
-        "type" : "rule"
-      },
-      {
-        "text" : "rule first",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "---\nrule first"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "####### seven",
-        "type" : "paragraph"
-      },
-      {
-        "level" : 6,
-        "text" : "six",
-        "type" : "heading"
-      }
-    ],
-    "text" : "####### seven\n###### six"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "#nospace",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "#nospace"
-  },
-  {
-    "blocks" : [
-      {
-        "level" : 2,
-        "text" : "Spaced",
-        "type" : "heading"
-      }
-    ],
-    "text" : "## Spaced   "
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "a"
-          },
-          {
-            "depth" : 1,
-            "marker" : "•",
-            "text" : "nested"
-          },
-          {
-            "depth" : 2,
-            "marker" : "•",
-            "text" : "deeper"
-          },
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "star"
-          },
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "plus"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "- a\n  - nested\n    - deeper\n* star\n+ plus"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "1.",
-            "text" : "paren"
-          }
-        ],
-        "type" : "list"
-      },
-      {
-        "text" : "12345. five digits",
-        "type" : "paragraph"
-      },
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "1234.",
-            "text" : "four"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "1) paren\n12345. five digits\n1234. four"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "checked" : false,
-            "depth" : 0,
-            "marker" : "",
-            "text" : "todo"
-          },
-          {
-            "checked" : true,
-            "depth" : 0,
-            "marker" : "",
-            "text" : "Done"
-          },
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "[x]no space"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "- [ ] todo\n- [X] Done\n- [x]no space"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "q1",
-        "type" : "quote"
-      },
-      {
-        "text" : "para after quote",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "> q1\npara after quote"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "para",
-        "type" : "paragraph"
-      },
-      {
-        "text" : "quote after para",
-        "type" : "quote"
-      }
-    ],
-    "text" : "para\n> quote after para"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "item"
-          }
-        ],
-        "type" : "list"
-      },
-      {
-        "text" : "quote after item",
-        "type" : "quote"
-      }
-    ],
-    "text" : "- item\n> quote after item"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "q",
-        "type" : "quote"
-      },
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "item after quote"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "> q\n- item after quote"
-  },
-  {
-    "blocks" : [
-      {
-        "header" : [
-          "a"
-        ],
-        "rows" : [
-          [
-            "1"
-          ],
-          [
-            "2"
-          ]
-        ],
-        "type" : "table"
-      },
-      {
-        "text" : "after",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "| a |\n| - |\n| 1 |\n| 2 |\nafter"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "| not a table\njust text",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "| not a table\njust text"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "⏺ ",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "⏺ "
-  },
-  {
-    "blocks" : [
-      {
-        "name" : "Name(",
-        "type" : "tool"
-      }
-    ],
-    "text" : "⏺ Name("
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "⏺ Two words(x)",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "⏺ Two words(x)"
-  },
-  {
-    "blocks" : [
-      {
-        "detail" : "a.rs",
-        "name" : "Read",
-        "type" : "tool"
-      }
-    ],
-    "text" : "⏺ Read(a.rs)"
-  },
-  {
-    "blocks" : [
-      {
-        "language" : "py",
-        "text" : "code",
-        "type" : "code"
-      }
-    ],
-    "text" : "~~~py\ncode\n~~~"
-  },
-  {
-    "blocks" : [
-      {
-        "language" : "rust",
-        "text" : "x",
-        "type" : "code"
-      }
-    ],
-    "text" : "```  rust  \nx\n```"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "line\nwindows",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "line\r\nwindows\r\n"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "tab item"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "\t- tab item"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 1,
-            "marker" : "3.",
-            "text" : "indented"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "   3. indented"
-  },
-  {
-    "blocks" : [
-      {
-        "text" : "text\n  continued indent",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "text\n  continued indent"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "•",
-            "text" : "item\ncontinuation"
-          }
-        ],
-        "type" : "list"
-      },
-      {
-        "text" : "not continuation",
-        "type" : "paragraph"
-      }
-    ],
-    "text" : "- item\n  continuation\nnot continuation"
-  },
-  {
-    "blocks" : [
-      {
-        "type" : "rule"
-      },
-      {
-        "type" : "rule"
-      },
-      {
-        "type" : "rule"
-      }
-    ],
-    "text" : "***\n___\n- - -"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "²3.",
-            "text" : "superscript"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "²3. superscript"
-  },
-  {
-    "blocks" : [
-      {
-        "items" : [
-          {
-            "depth" : 0,
-            "marker" : "١.",
-            "text" : "arabic digit"
-          }
-        ],
-        "type" : "list"
-      }
-    ],
-    "text" : "١. arabic digit"
-  }
+  {"text": "# Title\nSome **bold** text\ncontinues here.\n\n```swift\nlet x = 1\n```\n> reasoning line\n> more\n- one\n  wrapped\n- [x] done\n1. first\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n---",
+   "blocks": [{"type": "heading", "level": 1, "runs": [{"text": "Title"}]}, {"type": "paragraph", "runs": [{"text": "Some "}, {"text": "bold", "bold": true}, {"text": " text\ncontinues here."}]}, {"type": "code", "language": "swift", "text": "let x = 1"}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "reasoning line\nmore"}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "one\nwrapped"}]}]}, {"marker": "", "checked": true, "blocks": [{"type": "paragraph", "runs": [{"text": "done"}]}]}]}, {"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "first"}]}]}]}, {"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2"}]]]}, {"type": "rule"}]},
+  {"text": "Checking\n\n⏺ Bash(cargo test (all))\n\n⏺ TodoWrite\n⏺ not a tool line",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Checking"}]}, {"type": "tool", "name": "Bash", "detail": "cargo test (all)"}, {"type": "tool", "name": "TodoWrite"}, {"type": "paragraph", "runs": [{"text": "⏺ not a tool line"}]}]},
+  {"text": "```\ncode",
+   "blocks": [{"type": "code", "text": "code"}]},
+  {"text": "",
+   "blocks": []},
+  {"text": "Para\n---\nafter",
+   "blocks": [{"type": "heading", "level": 2, "runs": [{"text": "Para"}]}, {"type": "paragraph", "runs": [{"text": "after"}]}]},
+  {"text": "---\nrule first",
+   "blocks": [{"type": "rule"}, {"type": "paragraph", "runs": [{"text": "rule first"}]}]},
+  {"text": "####### seven\n###### six",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "####### seven"}]}, {"type": "heading", "level": 6, "runs": [{"text": "six"}]}]},
+  {"text": "#nospace",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "#nospace"}]}]},
+  {"text": "## Spaced   ",
+   "blocks": [{"type": "heading", "level": 2, "runs": [{"text": "Spaced"}]}]},
+  {"text": "- a\n  - nested\n    - deeper\n* star\n+ plus",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "nested"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "deeper"}]}]}]}]}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "star"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "plus"}]}]}]}]},
+  {"text": "1) paren\n12345. five digits\n1234. four",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "paren"}]}]}]}, {"type": "list", "items": [{"marker": "12345.", "blocks": [{"type": "paragraph", "runs": [{"text": "five digits"}]}]}, {"marker": "12346.", "blocks": [{"type": "paragraph", "runs": [{"text": "four"}]}]}]}]},
+  {"text": "- [ ] todo\n- [X] Done\n- [x]no space",
+   "blocks": [{"type": "list", "items": [{"marker": "", "checked": false, "blocks": [{"type": "paragraph", "runs": [{"text": "todo"}]}]}, {"marker": "", "checked": true, "blocks": [{"type": "paragraph", "runs": [{"text": "Done"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "[x]no space"}]}]}]}]},
+  {"text": "> q1\npara after quote",
+   "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "q1"}]}]}, {"type": "paragraph", "runs": [{"text": "para after quote"}]}]},
+  {"text": "para\n> quote after para",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "para"}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "quote after para"}]}]}]},
+  {"text": "- item\n> quote after item",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "item"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "quote after item"}]}]}]},
+  {"text": "> q\n- item after quote",
+   "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "q"}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "item after quote"}]}]}]}]},
+  {"text": "| a |\n| - |\n| 1 |\n| 2 |\nafter",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}]], "rows": [[[{"text": "1"}]], [[{"text": "2"}]]]}, {"type": "paragraph", "runs": [{"text": "after"}]}]},
+  {"text": "| not a table\njust text",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "| not a table\njust text"}]}]},
+  {"text": "⏺ ",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "⏺"}]}]},
+  {"text": "⏺ Name(",
+   "blocks": [{"type": "tool", "name": "Name("}]},
+  {"text": "⏺ Two words(x)",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "⏺ Two words(x)"}]}]},
+  {"text": "⏺ Read(a.rs)",
+   "blocks": [{"type": "tool", "name": "Read", "detail": "a.rs"}]},
+  {"text": "~~~py\ncode\n~~~",
+   "blocks": [{"type": "code", "language": "py", "text": "code"}]},
+  {"text": "```  rust  \nx\n```",
+   "blocks": [{"type": "code", "language": "rust", "text": "x"}]},
+  {"text": "line\r\nwindows\r\n",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "line\nwindows"}]}]},
+  {"text": "\t- tab item",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "tab item"}]}]}]}]},
+  {"text": "   3. indented",
+   "blocks": [{"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "indented"}]}]}]}]},
+  {"text": "text\n  continued indent",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "text\ncontinued indent"}]}]},
+  {"text": "- item\n  continuation\nnot continuation",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "item\ncontinuation"}]}]}]}, {"type": "paragraph", "runs": [{"text": "not continuation"}]}]},
+  {"text": "***\n___\n- - -",
+   "blocks": [{"type": "rule"}, {"type": "rule"}, {"type": "rule"}]},
+  {"text": "²3. superscript",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "²3. superscript"}]}]},
+  {"text": "١. arabic digit",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "١. arabic digit"}]}]},
+  {"text": "1. Build it:\n\n   ```sh\n   cargo build\n     --release\n   ```\n\n2. Run it.",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "Build it:"}]}, {"type": "code", "language": "sh", "text": "cargo build\n  --release"}]}]}, {"type": "list", "items": [{"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "Run it."}]}]}]}]},
+  {"text": "1. Build it:\n   ```sh\n   cargo build\n   ```\n2. Run it.",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "Build it:"}]}, {"type": "code", "language": "sh", "text": "cargo build"}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "Run it."}]}]}]}]},
+  {"text": "1. Sloppy:\n   ```sh\ncargo build\n   ```\n2. Next.",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "Sloppy:"}]}, {"type": "code", "language": "sh", "text": "cargo build"}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "Next."}]}]}]}]},
+  {"text": "- first\n\n  second paragraph\n- next",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "first"}]}, {"type": "paragraph", "runs": [{"text": "second paragraph"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "next"}]}]}]}]},
+  {"text": "| a | b |\n|---|---|\n| `x \\| y` | z |",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "x | y", "code": true}], [{"text": "z"}]]]}]},
+  {"text": "a | b\n--- | ---\n1 | 2\n\nafter",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2"}]]]}, {"type": "paragraph", "runs": [{"text": "after"}]}]},
+  {"text": "````md\n```rs\nlet x;\n```\n````",
+   "blocks": [{"type": "code", "language": "md", "text": "```rs\nlet x;\n```"}]},
+  {"text": "Title\n=====\n\nPart\n---\n\ntext",
+   "blocks": [{"type": "heading", "level": 1, "runs": [{"text": "Title"}]}, {"type": "heading", "level": 2, "runs": [{"text": "Part"}]}, {"type": "paragraph", "runs": [{"text": "text"}]}]},
+  {"text": "> [!WARNING]\n> Mind the *gap*.\n>\n> - one\n> - two",
+   "blocks": [{"type": "quote", "callout": "warning", "blocks": [{"type": "paragraph", "runs": [{"text": "Mind the "}, {"text": "gap", "italic": true}, {"text": "."}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "one"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "two"}]}]}]}]}]},
+  {"text": "> [!OTHER]\n> x",
+   "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "[!OTHER]\nx"}]}]}]},
+  {"text": "```\n⏺ Bash(ls)\n```\n⏺ Bash(ls *.rs)\n⏺ Read(a_b_.rs)\nuse a*b and c*",
+   "blocks": [{"type": "code", "text": "⏺ Bash(ls)"}, {"type": "tool", "name": "Bash", "detail": "ls *.rs"}, {"type": "tool", "name": "Read", "detail": "a_b_.rs"}, {"type": "paragraph", "runs": [{"text": "use a"}, {"text": "b and c", "italic": true}]}]},
+  {"text": "See vendetta://conversation/0123456789abcdef0123456789abcdef, https://a.io/x_(y)_z_, https://a.io/_foo_bar, me.x@example.com. www.example.com/a",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "vendetta://conversation/0123456789abcdef0123456789abcdef", "link": "vendetta://conversation/0123456789abcdef0123456789abcdef"}, {"text": ", "}, {"text": "https://a.io/x_(y)_z", "link": "https://a.io/x_(y)_z"}, {"text": "_, "}, {"text": "https://a.io/_foo_bar", "link": "https://a.io/_foo_bar"}, {"text": ", "}, {"text": "me.x@example.com", "link": "mailto:me.x@example.com"}, {"text": ". "}, {"text": "www.example.com/a", "link": "http://www.example.com/a"}]}]},
+  {"text": "*see https://x.io/a_b* and **https://x.io**",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "see ", "italic": true}, {"text": "https://x.io/a_b", "italic": true, "link": "https://x.io/a_b"}, {"text": " and "}, {"text": "https://x.io", "bold": true, "link": "https://x.io"}]}]},
+  {"text": "`https://x.io/a` and `x https://x.io`",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "https://x.io/a", "code": true, "link": "https://x.io/a"}, {"text": " and "}, {"text": "x https://x.io", "code": true}]}]},
+  {"text": "[a](javascript:alert(1)) [b](java\tscript:alert(1)) [c](javascript&#58;alert(1)) [d](/etc/passwd) [e]( HTTPS://ok.io ) ![p](data:text/html,x) ![](https://i.io/x.png) [![alt](https://i.io/b.png)](https://l.io)",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "a [b](java\tscript:alert(1)) c d "}, {"text": "e", "link": "HTTPS://ok.io"}, {"text": " "}, {"text": "p", "image": true}, {"text": " "}, {"text": "https://i.io/x.png", "image": true, "link": "https://i.io/x.png"}, {"text": " "}, {"text": "alt", "image": true, "link": "https://l.io"}]}]},
+  {"text": "<script>\n**x**\n\n# h\n</script>\n\n<div onclick=\"x\">a</div> <b>**b**</b>\n- <img src=x>\n> <!-- q\n\n| <i>a</i> |\n|-|\n| <br> |\n\n# <h1>\n\n<!--\n\nafter",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "<script>\n"}, {"text": "x", "bold": true}]}, {"type": "heading", "level": 1, "runs": [{"text": "h"}]}, {"type": "paragraph", "runs": [{"text": "</script>"}]}, {"type": "paragraph", "runs": [{"text": "<div onclick=\"x\">a</div> <b>"}, {"text": "b", "bold": true}, {"text": "</b>"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "<img src=x>"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "<!-- q"}]}]}, {"type": "table", "header": [[{"text": "<i>a</i>"}]], "rows": [[[{"text": "<br>"}]]]}, {"type": "heading", "level": 1, "runs": [{"text": "<h1>"}]}, {"type": "paragraph", "runs": [{"text": "<!--"}]}, {"type": "paragraph", "runs": [{"text": "after"}]}]},
+  {"text": "**bold** and **half",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "bold", "bold": true}, {"text": " and **half"}]}]},
+  {"text": "**bold*",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "**bold*"}]}]},
+  {"text": "***a*",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "***a*"}]}]},
+  {"text": "x ~~a~",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "x ~~a~"}]}]},
+  {"text": "a ~b~ c",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "a ~b~ c"}]}]},
+  {"text": "~~gone~~",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "gone", "strike": true}]}]},
+  {"text": "***both***",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "both", "bold": true, "italic": true}]}]},
+  {"text": "| a | b |\n|--",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": []}]},
+  {"text": "| a | b |\n|",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "| a | b |\n|"}]}]},
+  {"text": "a | b\n---",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": []}]},
+  {"text": "a | b\n--- | -",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": []}]},
+  {"text": "> | a | b |\n> |-",
+   "blocks": [{"type": "quote", "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": []}]}]},
+  {"text": "Text\n-",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Text\n-"}]}]},
+  {"text": "Text\n--",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Text\n--"}]}]},
+  {"text": "- a\n-",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "•", "blocks": []}]}]},
+  {"text": "- a\n  -",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a\n-"}]}]}]}]},
+  {"text": "Text\n=",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Text\n="}]}]},
+  {"text": "Text\n---",
+   "blocks": [{"type": "heading", "level": 2, "runs": [{"text": "Text"}]}]},
+  {"text": "```rs\nlet x",
+   "blocks": [{"type": "code", "language": "rs", "text": "let x"}]},
+  {"text": "1. a\n  - b\n    more\n  - c\n2. d",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b\nmore"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "d"}]}]}]}]},
+  {"text": "Text:\n\n    - a\n    - b\n\nend",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Text:"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}]}, {"type": "paragraph", "runs": [{"text": "end"}]}]},
+  {"text": "    code here\n\ntext",
+   "blocks": [{"type": "code", "text": "code here"}, {"type": "paragraph", "runs": [{"text": "text"}]}]},
+  {"text": "costs $5 and $6, `$x_1$` echo $PATH",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "costs $5 and $6, "}, {"text": "$x_1$", "code": true}, {"text": " echo $PATH"}]}]},
+  {"text": "a  \nb\\\nc",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "a\nb\nc"}]}]},
+  {"text": "AT&T &amp; &lt;b&gt;",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "AT&T & <b>"}]}]},
+  {"text": "\\*no\\* [x] (y)",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "*no* [x] (y)"}]}]},
+  {"text": "[^1] and [ref][r]\n\n[r]: https://r.io",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "[^1] and "}, {"text": "ref", "link": "https://r.io"}]}]},
+  {"text": "> a\n> > b\n> > - c",
+   "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}]}]}]},
+  {"text": "- [ ] a\n- [x] b\n  - [ ] c",
+   "blocks": [{"type": "list", "items": [{"marker": "", "checked": false, "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "", "checked": true, "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}, {"type": "list", "items": [{"marker": "", "checked": false, "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}]}]}]},
+  {"text": "1. a\n1. b\n1. c",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}]},
+  {"text": "- a\n- b\nDone.",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}]}, {"type": "paragraph", "runs": [{"text": "Done."}]}]},
+  {"text": "text\n| a | b |\n|---|---|\n| 1 | 2 |\n- item",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "text"}]}, {"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2"}]]]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "item"}]}]}]}]},
+  {"text": "[label **b** `c`](https://l.io) next",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "label ", "link": "https://l.io"}, {"text": "b", "bold": true, "link": "https://l.io"}, {"text": " ", "link": "https://l.io"}, {"text": "c", "code": true, "link": "https://l.io"}, {"text": " next"}]}]},
+  {"text": "2*3*4 a_b_c",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "2"}, {"text": "3", "italic": true}, {"text": "4 a_b_c"}]}]},
+  {"text": "- a\n\n- b\n\n- c",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}]},
+  {"text": "> [!STEPS]\n\n## a\n\nb",
+   "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "[!STEPS]"}]}]}, {"type": "heading", "level": 2, "runs": [{"text": "a"}]}, {"type": "paragraph", "runs": [{"text": "b"}]}]},
+  {"text": "| a | b | c |\n|---|---|\n| 1 | 2 | 3 |",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}], [{"text": "c"}]], "rows": [[[{"text": "1"}], [{"text": "2"}], [{"text": "3"}]]]}]},
+  {"text": "https://x.io?a=1&b=2&amp;c=3; see",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "https://x.io?a=1&b=2&c=3", "link": "https://x.io?a=1&b=2&c=3"}, {"text": "; see"}]}]},
+  {"text": "<https://a.io> <me@x.io>",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "https://a.io", "link": "https://a.io"}, {"text": " "}, {"text": "me@x.io", "link": "mailto:me@x.io"}]}]},
+  {"text": "| a | b |\n|---|---|\n| 1 | 2 | 3 |",
+   "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2 | 3"}]]]}]},
+  {"text": "1. One\n\n   ```sh\n   ls\n   ```\n\n   > quoted\n\n   | a |\n   |---|\n   | 1 |",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "One"}]}, {"type": "code", "language": "sh", "text": "ls"}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "quoted"}]}]}, {"type": "table", "header": [[{"text": "a"}]], "rows": [[[{"text": "1"}]]]}]}]}]},
+  {"text": "See [the *docs* `x`](vendetta://photo/1) @Photo",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the ", "link": "vendetta://photo/1"}, {"text": "docs", "italic": true, "link": "vendetta://photo/1"}, {"text": " ", "link": "vendetta://photo/1"}, {"text": "x", "code": true, "link": "vendetta://photo/1"}, {"text": " @Photo"}]}]}
 ]
