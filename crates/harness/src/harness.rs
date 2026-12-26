@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 16;
+pub const CONTRACT: u32 = 17;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -61,6 +61,11 @@ pub trait Harness: Send + Sync {
     /// The next part of the transcript as the message log keeps it; `None` without a transcript.
     fn log_part(&self, _read: &LogRead) -> Result<Option<LogPart>> {
         unsupported("log_part")
+    }
+    /// The files a conversation needs to go on elsewhere, as they are now; `None` without a
+    /// transcript.
+    fn session_files(&self, _session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+        unsupported("session_files")
     }
     /// The newest few messages; `None` without a transcript.
     fn peek(&self, _session: &SessionRef) -> Result<Option<Peek>> {

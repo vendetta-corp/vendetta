@@ -8,7 +8,7 @@
 use crate::{
     Log, Room,
     delete::{PART, hide, never_had},
-    is_gone,
+    is_gone, sessions,
     types::*,
     write::write_chat,
 };
@@ -82,8 +82,8 @@ impl Copied {
 
     fn open_no(folder: &Path, no: u32, room: Room) -> Result<Self> {
         let now = Log::open(&folder.join(no.to_string()), room)?;
-        now.db.execute_batch(COPIED)?;
-        now.db.execute_batch(SMALL)?;
+        prepare(&now)?;
+        sessions::sweep(&now)?;
         let mut missing = BTreeMap::new();
         {
             let mut files = now.db.prepare("SELECT hash, size FROM file")?;
@@ -123,6 +123,10 @@ impl Copied {
     /// The copy itself, to read.
     pub fn log(&self) -> &Log {
         &self.now
+    }
+
+    pub(crate) fn log_mut(&mut self) -> &mut Log {
+        &mut self.now
     }
 
     /// The place in its home's changes up to which all is here.
@@ -188,7 +192,7 @@ impl Copied {
         writing.commit()?;
         self.missing.append(&mut named);
         if wipe {
-            self.now.with_room(Log::finish_deletes)?;
+            self.now.with_room(finish)?;
         }
         Ok(())
     }
@@ -340,7 +344,7 @@ impl Copied {
             };
             match Log::open(&self.folder.join(no.to_string()), room) {
                 Ok(mut log) => {
-                    log.db.execute_batch(SMALL)?;
+                    prepare(&log)?;
                     drop_all(&mut log, gone, true)?;
                 }
                 // Nothing can be found in it any more.
@@ -374,8 +378,21 @@ fn drop_all(log: &mut Log, gone: &[Gone], by_conversation: bool) -> Result<()> {
             drop_chat(&writing, gone, by_conversation)?;
         }
         writing.commit()?;
-        log.finish_deletes()
+        finish(log)
     })
+}
+
+/// Removes what deleted chats leave behind.
+fn finish(log: &mut Log) -> Result<()> {
+    sessions::sweep(log)?;
+    log.finish_deletes()
+}
+
+fn prepare(log: &Log) -> Result<()> {
+    for tables in [COPIED, sessions::TABLES, SMALL] {
+        log.db.execute_batch(tables)?;
+    }
+    Ok(())
 }
 
 /// Drops the chat `gone` names, and with `by_conversation`, or when its home had no chat of the

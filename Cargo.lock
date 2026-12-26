@@ -5414,6 +5414,7 @@ dependencies = [
 name = "vendetta-message-log"
 version = "0.3.0"
 dependencies = [
+ "flate2",
  "rusqlite",
  "rustix",
  "serde",

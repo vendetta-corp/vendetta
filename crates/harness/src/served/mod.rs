@@ -287,6 +287,15 @@ impl Harness for Served {
         transcripts::log_part(self.transcripts()?, read)
     }
 
+    fn session_files(&self, session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+        ensure!(
+            self.kit.keeps_log(),
+            "unsupported: {} has no message log yet",
+            self.kit.id
+        );
+        transcripts::session_files(self.transcripts()?, session)
+    }
+
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         transcripts::peek(
             self.transcripts()?,

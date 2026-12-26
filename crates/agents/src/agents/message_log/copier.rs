@@ -3,9 +3,12 @@
 //! sleeps until the log changes or the link comes up. A person's log goes to nobody.
 //!
 //! Deletions are told ahead of the rest, so they wait neither for a long first copy nor for room on
-//! a full disk.
+//! a full disk. The harness's own files come last ([`super::files`]).
 
-use super::forget;
+use super::{
+    files::{Files, Way},
+    forget,
+};
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -26,13 +29,17 @@ const LONGEST: Duration = Duration::from_secs(10 * 60);
 const CHANGES: usize = 500;
 const BYTES: usize = 512 * 1024;
 const CALL: Duration = Duration::from_secs(60);
-/// The coordinator is a small computer: it rests as long as it worked.
+/// The coordinator is a small computer: it rests as long as it worked, and three times as long
+/// after a piece of a file, which leaves the link to others too.
+const LOG_REST: u32 = 1;
+const FILES_REST: u32 = 3;
 const LONGEST_REST: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Wake {
     changed: bool,
     linked: bool,
+    files: bool,
 }
 
 vendetta_instance::instance_local! {
@@ -57,6 +64,10 @@ pub(super) fn changed() {
     wake(|wake| wake.changed = true);
 }
 
+pub(super) fn files_changed() {
+    wake(|wake| wake.files = true);
+}
+
 /// `log` is the one to copy from.
 pub(super) fn opened(log: &Arc<Mutex<Log>>) {
     *OPEN.lock().unwrap_or_else(|poison| poison.into_inner()) = Arc::downgrade(log);
@@ -74,27 +85,42 @@ pub(super) fn start() -> std::io::Result<()> {
 }
 
 /// Why a pass ended before all was copied.
-enum Stop {
+pub(super) enum Stop {
     /// Tried again after a while, and at the next link.
     Failed(anyhow::Error),
     /// At the next link only: this coordinator takes no log from this computer.
     Refused,
     Full,
+    /// The copy lost the files of some chats.
+    Anew,
 }
 
 fn run() {
+    // Below the worker's other threads, as its keeper is.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+    let mut files = Files::default();
     let gather = vendetta_protocol::timer("MESSAGE_LOG_COPY", GATHER);
     let mut pause: Option<Duration> = None;
     let mut told = String::new();
     while !vendetta_instance::ended() {
-        rest(pause);
+        let woken = rest(pause);
         std::thread::sleep(gather);
+        if woken.linked {
+            files.ask_again();
+        }
         // The next link wakes it.
         let Some(link) = link() else {
             pause = None;
             continue;
         };
-        let (next, said) = match copy(&link) {
+        // Files alone need no word of the log: the coordinator is not asked for nothing.
+        let log = pause.is_some() || woken.linked || woken.changed;
+        let (next, said) = match pass(&link, &mut files, log) {
+            // Another copy than before: `pass` went on with it.
+            Err(Stop::Anew) => (None, String::new()),
             Ok(()) => (None, String::new()),
             Err(Stop::Refused) => (Some(Duration::MAX), String::new()),
             Err(Stop::Full) => (
@@ -116,12 +142,12 @@ fn run() {
 }
 
 /// Sleeps until the link comes up, or the log changes, but no sooner than `pause` for that.
-fn rest(pause: Option<Duration>) {
+fn rest(pause: Option<Duration>) -> Wake {
     let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
     match pause {
         None => {
             wake = (WAKE.1)
-                .wait_while(wake, |wake| !(wake.changed || wake.linked))
+                .wait_while(wake, |wake| !(wake.changed || wake.linked || wake.files))
                 .unwrap_or_else(|poison| poison.into_inner());
         }
         Some(pause) => {
@@ -131,17 +157,63 @@ fn rest(pause: Option<Duration>) {
             wake = waited.unwrap_or_else(|poison| poison.into_inner()).0;
         }
     }
-    *wake = Wake::default();
+    std::mem::take(&mut *wake)
 }
 
-/// Copies until nothing is left to copy.
-fn copy(link: &Arc<Link>) -> std::result::Result<(), Stop> {
+/// Copies the log, if that changed, and then the harness's files.
+fn pass(link: &Arc<Link>, files: &mut Files, log: bool) -> std::result::Result<(), Stop> {
+    if log && copy(link)? {
+        files.ask_again();
+    }
+    loop {
+        match files.copy(&mut Line(link)) {
+            Err(Stop::Anew) => files.ask_again(),
+            done => return done,
+        }
+    }
+}
+
+impl From<anyhow::Error> for Stop {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// The link, for files: behind everything else.
+struct Line<'a>(&'a Arc<Link>);
+
+impl Way for Line<'_> {
+    type Stop = Stop;
+
+    fn ask(&mut self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
+        ask_rested(self.0, method, params, FILES_REST)
+    }
+
+    fn first(&mut self) -> std::result::Result<(), Stop> {
+        let changed = {
+            let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
+            std::mem::take(&mut wake.changed)
+        };
+        if changed && copy(self.0)? {
+            return Err(Stop::Anew);
+        }
+        Ok(())
+    }
+
+    fn full(&self) -> Stop {
+        Stop::Full
+    }
+}
+
+/// Copies the log until nothing is left to copy; whether the copy has lost files it had.
+fn copy(link: &Arc<Link>) -> std::result::Result<bool, Stop> {
     let mut pass = Pass {
         link,
         told_gone: 0,
         whole: HashSet::new(),
     };
     let mut stands = pass.call("log_at", json!({}))?;
+    let mut lost = stands.at.is_none() || !stands.again.is_empty();
     loop {
         if !stands.gone.is_empty() || !stands.again.is_empty() {
             stands = pass.settle(&stands)?;
@@ -159,6 +231,7 @@ fn copy(link: &Arc<Link>) -> std::result::Result<(), Stop> {
         stands = match step {
             Err(Error::Elsewhere(_)) => {
                 pass.told_gone = 0;
+                lost = true;
                 pass.call("log_anew", json!({}))?
             }
             Err(error) => return Err(failed(error)),
@@ -172,7 +245,7 @@ fn copy(link: &Arc<Link>) -> std::result::Result<(), Stop> {
                 }
                 pass.call("log_at", json!({}))?
             }
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(lost),
         };
     }
 }
@@ -193,6 +266,28 @@ pub(super) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
     log.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+/// Asks the coordinator, and rests `times` as long as that took.
+fn ask_rested(
+    link: &Arc<Link>,
+    method: &str,
+    params: Value,
+    times: u32,
+) -> std::result::Result<Value, Stop> {
+    let began = Instant::now();
+    let answer = ask(link, method, params, CALL).map_err(|error| {
+        let said = error.to_string();
+        let refused = said.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
+            || said.starts_with("Unknown method");
+        if refused {
+            Stop::Refused
+        } else {
+            Stop::Failed(error)
+        }
+    })?;
+    std::thread::sleep((began.elapsed() * times).min(LONGEST_REST));
+    Ok(answer)
+}
+
 struct Pass<'a> {
     link: &'a Arc<Link>,
     /// The newest deletion told ahead.
@@ -203,19 +298,7 @@ struct Pass<'a> {
 
 impl Pass<'_> {
     fn ask(&self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
-        let began = Instant::now();
-        let answer = ask(self.link, method, params, CALL).map_err(|error| {
-            let said = error.to_string();
-            let refused = said.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
-                || said.starts_with("Unknown method");
-            if refused {
-                Stop::Refused
-            } else {
-                Stop::Failed(error)
-            }
-        })?;
-        std::thread::sleep(began.elapsed().min(LONGEST_REST));
-        Ok(answer)
+        ask_rested(self.link, method, params, LOG_REST)
     }
 
     fn call(&self, method: &str, params: Value) -> std::result::Result<Stands, Stop> {

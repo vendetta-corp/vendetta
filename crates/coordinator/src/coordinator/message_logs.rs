@@ -1,4 +1,4 @@
-//! The copies of the workers' message logs, one database a worker, and the deletions that wait for
+//! The copies of the workers' message logs with their session files, a folder a worker, and the deletions that wait for
 //! a worker that is off (docs/dev/coordinator.md).
 //!
 //! A worker writes its own copy, on its link, and nobody else's; no call reads one. Each batch
@@ -17,7 +17,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, Room, Watch};
+use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Room, Watch};
 use vendetta_protocol::{conversation_identity, rpc::teams::AgentDeleted, worker_identity};
 
 /// Below this much free no rows and files are taken, so the coordinator's own state still fits.
@@ -108,7 +108,10 @@ impl MessageLogs {
         };
         let done = work(copied);
         if let Err(error) = &done
-            && !matches!(error, Error::NotNext | Error::DiskFull)
+            && !matches!(
+                error,
+                Error::NotNext | Error::DiskFull | Error::NoChat | Error::Gone
+            )
         {
             *open = None;
         }
@@ -180,6 +183,51 @@ impl MessageLogs {
                 }
                 return Ok(json!({}));
             }
+            "log_session_at" => {
+                let params: Session = read(params, method)?;
+                let files = match self.with(id, |copied| copied.session_files(&params.chat)) {
+                    Err(Error::NoChat | Error::Gone) => None,
+                    files => Some(files?),
+                };
+                return Ok(json!({ "files": files }));
+            }
+            "log_session_pieces" => {
+                let params: SessionPieces = read(params, method)?;
+                let pieces = self.with(id, |copied| {
+                    copied.session_pieces(&params.chat, &params.name)
+                })?;
+                return Ok(json!({ "pieces": pieces }));
+            }
+            "log_session_put" => {
+                let params: SessionPut = read(params, method)?;
+                let packed = params
+                    .data
+                    .map(|data| STANDARD.decode(data))
+                    .transpose()
+                    .map_err(|_| unread(method))?;
+                let piece = packed.as_ref().map(|packed| NewPiece {
+                    hash: &params.hash,
+                    packed,
+                });
+                let put = self.with(id, |copied| {
+                    copied.put_session(
+                        &params.chat,
+                        &params.name,
+                        params.from,
+                        piece.as_ref(),
+                        params.modified,
+                    )
+                });
+                let full = matches!(put, Err(Error::DiskFull));
+                let taken = match put {
+                    Err(Error::DiskFull | Error::NotNext | Error::NoChat | Error::Gone) => false,
+                    put => {
+                        put?;
+                        true
+                    }
+                };
+                return Ok(json!({"taken": taken, "full": full}));
+            }
             "log_anew" => {
                 eprintln!(
                     "Coordinator: worker {id}'s message log is another than before; a new copy begins"
@@ -235,6 +283,30 @@ struct File {
     offset: u64,
     /// None when its worker has it no more.
     data: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Session {
+    chat: String,
+}
+
+#[derive(Deserialize)]
+struct SessionPieces {
+    chat: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct SessionPut {
+    chat: String,
+    name: String,
+    from: u64,
+    /// Of the piece unpacked, and the piece; none when the file only ends sooner.
+    #[serde(default)]
+    hash: String,
+    data: Option<String>,
+    /// With the last piece.
+    modified: Option<i64>,
 }
 
 fn read<T: DeserializeOwned>(params: Value, method: &str) -> Result<T> {

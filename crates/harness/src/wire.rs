@@ -173,6 +173,18 @@ pub struct LogRead {
     pub mark: u64,
 }
 
+/// A file of a conversation's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFile {
+    /// Its path within the harness's folder.
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it was written last, in nanoseconds.
+    pub modified: i64,
+}
+
 /// What one part of a transcript says.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

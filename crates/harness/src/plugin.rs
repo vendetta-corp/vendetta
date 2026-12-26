@@ -772,6 +772,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The files and folders a conversation needs to go on elsewhere, besides its `transcript`, and
+    /// the folder their names are told from.
+    fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let folder = transcript.parent().unwrap_or(transcript);
+        (folder.to_owned(), Vec::new())
+    }
+
     /// The pictures of a prompt's record.
     fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
         Vec::new()

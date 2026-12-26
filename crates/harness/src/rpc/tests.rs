@@ -108,6 +108,14 @@ impl Harness for Echo {
         }
         Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
     }
+    fn session_files(&self, session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+        Ok(Some(vec![SessionFile {
+            name: session.session_id.clone(),
+            path: "/session".into(),
+            size: 1,
+            modified: -2,
+        }]))
+    }
     fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
         let record = |said| LogRecord {
             source: read.session.session_id.clone(),
@@ -545,6 +553,10 @@ fn every_call_answers_over_the_socket_as_in_process() {
         };
         // It says nothing of what differs: these have words in them.
         assert!(harness.log_part(&log).unwrap() == local.log_part(&log).unwrap());
+        assert_eq!(
+            harness.session_files(&session("s1")).unwrap(),
+            local.session_files(&session("s1")).unwrap()
+        );
         assert_eq!(
             harness.peek(&session("s1")).unwrap(),
             local.peek(&session("s1")).unwrap()

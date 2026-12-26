@@ -9,6 +9,7 @@
 
 mod check;
 mod copier;
+mod files;
 mod part;
 #[cfg(test)]
 mod tests;
@@ -389,7 +390,23 @@ impl Keeper {
             self.delete_missed()?;
         }
         self.look(|_| true);
+        // Beside a transcript other files grow, as its subagents' do.
+        let changed = self
+            .targets
+            .iter()
+            .filter(|(_, target)| whole || target.live);
+        files::look(changed.filter_map(|(key, target)| self.files_of(key, target)));
         Ok(())
+    }
+
+    fn files_of(&self, key: &Key, target: &Target) -> Option<(Key, files::Look)> {
+        let look = files::Look {
+            chat: self.chats.get(key)?.id.clone(),
+            transcript: target.path.clone(),
+            live: target.live,
+            updated_ms: target.updated_ms,
+        };
+        Some((key.clone(), look))
     }
 
     /// Queues those of the conversations `which` takes whose transcript changed, running ones
@@ -489,6 +506,9 @@ impl Keeper {
             let last = self.checked.get(key);
             let due = last.map_or_else(Instant::now, |last| *last + CHECK);
             self.checks.entry(key.clone()).or_insert(due);
+        }
+        if !more && let Some(target) = self.targets.get(key) {
+            files::look(self.files_of(key, target));
         }
         Ok(more)
     }
@@ -610,6 +630,7 @@ impl Keeper {
         self.checked.remove(key);
         self.read.remove(key);
         self.differing.remove(key);
+        files::forget(key);
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         self.chats.remove(key);

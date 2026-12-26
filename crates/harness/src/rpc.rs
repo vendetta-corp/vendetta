@@ -49,6 +49,7 @@ pub enum Request {
     ToolDetail(ToolRead),
     History(HistoryRead),
     LogPart(LogRead),
+    SessionFiles(SessionRef),
     Peek(SessionRef),
     FinalText { reference: FinalReference },
     UserInputSince(InputWatch),
@@ -103,6 +104,7 @@ impl Request {
             Self::ToolDetail(_) => "tool_detail",
             Self::History(_) => "history",
             Self::LogPart(_) => "log_part",
+            Self::SessionFiles(_) => "session_files",
             Self::Peek(_) => "peek",
             Self::FinalText { .. } => "final_text",
             Self::UserInputSince(_) => "user_input_since",
@@ -157,6 +159,7 @@ impl Request {
             Self::History(_) => limits(64 * KIB, MIB, 5),
             // A part ends with the line it is in, which may hold ten pictures.
             Self::LogPart(_) => limits(8 * KIB, vendetta_protocol::MAX_FRAME, 10),
+            Self::SessionFiles(_) => limits(8 * KIB, 16 * MIB, 10),
             Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
             Self::UserInputSince(_) => limits(8 * KIB, 64, 2),
             Self::Usage(_) => limits(8 * KIB, 256 * KIB, 5),
@@ -394,6 +397,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::ToolDetail(read) => json(harness.tool_detail(&read)?),
         Request::History(read) => json(harness.history(&read)?),
         Request::LogPart(read) => json(harness.log_part(&read)?),
+        Request::SessionFiles(session) => json(harness.session_files(&session)?),
         Request::Peek(session) => json(harness.peek(&session)?),
         Request::FinalText { reference } => json(harness.final_text(&reference)?),
         Request::UserInputSince(watch) => json(harness.user_input_since(&watch)?),
@@ -629,6 +633,9 @@ macro_rules! by_requests {
         }
         fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
             self.call(&Request::LogPart(read.clone()))
+        }
+        fn session_files(&self, session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+            self.call(&Request::SessionFiles(session.clone()))
         }
         fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
             self.call(&Request::Peek(session.clone()))

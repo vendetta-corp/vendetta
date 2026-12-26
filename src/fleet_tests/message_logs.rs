@@ -87,29 +87,78 @@ impl Copies<'_> {
         );
     }
 
+    /// Waits until the copy of `worker` has each transcript of its fixture agents, byte for byte,
+    /// that `texts` are in.
+    fn transcripts(&self, worker: &Worker, id: &str, texts: &[&str]) {
+        let sessions = worker.0.run(|| {
+            PathBuf::from(vendetta_instance::var_os("FIXTURE_AGENT_DIR").unwrap()).join("sessions")
+        });
+        let own: Vec<Vec<u8>> = files(&sessions)
+            .into_iter()
+            .filter(|bytes| texts.iter().any(|text| has(bytes, text)))
+            .collect();
+        assert!(!own.is_empty(), "{texts:?} were said");
+        wait(
+            || format!("the copy has the transcripts of {texts:?}"),
+            || {
+                let there = self.sessions(id)?;
+                own.iter().all(|own| there.contains(own)).then_some(())
+            },
+        );
+    }
+
+    /// Every session file in the copy of worker `id`.
+    fn sessions(&self, id: &str) -> Option<Vec<Vec<u8>>> {
+        let copy = taken(&self.folder().join(id));
+        let copy = Copied::open(copy.path(), ROOM).ok()?;
+        let mut all = Vec::new();
+        for chat in copy.log().chats().ok()? {
+            for file in copy.session_files(&chat.id).ok()? {
+                let mut bytes = Vec::new();
+                copy.read_session(&chat.id, &file.name, &mut bytes).ok()?;
+                all.push(bytes);
+            }
+        }
+        Some(all)
+    }
+
+    /// Whether any session file there says `text`: packed, a search of the files finds none.
+    fn session_says(&self, id: &str, text: &str) -> bool {
+        self.sessions(id)
+            .is_none_or(|all| all.iter().any(|bytes| has(bytes, text)))
+    }
+
     /// Whether any file of the copies holds `text`.
     fn holds(&self, text: &str) -> bool {
         holds(&self.folder(), text)
     }
 }
 
-fn holds(folder: &Path, text: &str) -> bool {
+fn has(bytes: &[u8], text: &str) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|part| part == text.as_bytes())
+}
+
+/// Every file in `folder`, and in those within.
+fn files(folder: &Path) -> Vec<Vec<u8>> {
     let mut folders = vec![folder.to_owned()];
+    let mut files = Vec::new();
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 folders.push(path);
-            } else if std::fs::read(&path).is_ok_and(|bytes| {
-                bytes
-                    .windows(text.len())
-                    .any(|part| part == text.as_bytes())
-            }) {
-                return true;
+            } else {
+                files.extend(std::fs::read(&path));
             }
         }
     }
-    false
+    files
+}
+
+fn holds(folder: &Path, text: &str) -> bool {
+    files(folder).iter().any(|bytes| has(bytes, text))
 }
 
 fn gone(what: &str, holds: impl Fn() -> bool) {
@@ -136,6 +185,7 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     // What is said and deleted while the coordinator is away follows, over a restart too.
     let (_two, second) = agent(&a, "two", "to-be-deleted");
     copies.same(&a, &id, &["to-be-deleted"]);
+    copies.transcripts(&a, &id, &["while-linked", "to-be-deleted"]);
     coordinator.cut();
     a.0.reply(&one, "while-cut");
     let deleted = a.owner("delete_agent", json!({ "agent": second }));
@@ -149,7 +199,10 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
         &id,
         &["before-any-coordinator", "while-linked", "while-cut"],
     );
-    gone("the deleted chat, there", || copies.holds("to-be-deleted"));
+    gone("the deleted chat, there", || {
+        copies.holds("to-be-deleted") || copies.session_says(&id, "to-be-deleted")
+    });
+    copies.transcripts(&a, &id, &["while-cut"]);
 
     // Another worker gets its own copy, an empty one; a batch not understood is not quoted.
     let other = StandIn::join(&coordinator, "other");
@@ -177,6 +230,7 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     let (_kept, kept) = agent(&b, "kept", "kept-after-all");
     b.owner("keep_agents", json!({"agents": [kept], "kept": true}));
     copies.same(&b, &id, &["goes-while-off", "kept-after-all"]);
+    copies.transcripts(&b, &id, &["goes-while-off", "kept-after-all"]);
 
     coordinator.cut();
     wait(
@@ -201,6 +255,7 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         assert!(deleted["continues"].as_str().unwrap().contains("is off"));
     }
     assert!(!copies.holds("goes-while-off") && !copies.holds("kept-after-all"));
+    assert_eq!(copies.sessions(&id).unwrap().len(), 0);
     let log = b.state().join("log");
     assert!(holds(&log, "goes-while-off"));
 
@@ -215,7 +270,8 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
             alerts.contains("is still there").then_some(())
         },
     );
-    assert!(!copies.holds("goes-while-off"));
+    copies.transcripts(&b, &id, &["kept-after-all"]);
+    assert!(!copies.holds("goes-while-off") && !copies.session_says(&id, "goes-while-off"));
     let waiting = std::fs::read_to_string(copies.folder().join("deletions.json")).unwrap();
     assert_eq!(waiting, "[]");
 }

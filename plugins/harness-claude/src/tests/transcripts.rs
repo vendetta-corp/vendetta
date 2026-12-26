@@ -1745,6 +1745,50 @@ both! {
 }
 
 both! {
+    fn a_conversation_s_files_are_its_own_and_no_link() {
+        use vendetta_harness::wire::SessionRef;
+        let dir = tempdir();
+        let config = dir.path().join("config");
+        let project = config.join("projects/-project");
+        fs::create_dir_all(&project).unwrap();
+        let (path, _) = claude_file(dir.path());
+        let transcript = project.join(format!("{CLAUDE_SESSION}.jsonl"));
+        fs::rename(&path, &transcript).unwrap();
+        let own = |name: &str| name.replace("ID", CLAUDE_SESSION);
+        let mut names = vec![own("projects/-project/ID.jsonl")];
+        for name in [
+            "projects/-project/ID/subagents/agent-1.jsonl",
+            "projects/-project/ID/subagents/agent-1.meta.json",
+            "projects/-project/ID/tool-results/one.txt",
+            "file-history/ID/0a@v1",
+            "tasks/ID/1.json",
+            "uploads/ID/photo.png",
+        ] {
+            names.push(own(name));
+        }
+        for name in names.iter().skip(1).cloned().chain([
+            own("projects/-project/memory/MEMORY.md"),
+            own("session-env/ID/hook.sh"),
+            own("file-history/other/0a@v1"),
+        ]) {
+            let path = config.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        let elsewhere = dir.path().join("secret");
+        fs::write(&elsewhere, "x").unwrap();
+        let link = project.join(CLAUDE_SESSION).join("tool-results/link.txt");
+        std::os::unix::fs::symlink(&elsewhere, link).unwrap();
+
+        let session = SessionRef { session_id: CLAUDE_SESSION.into(), hint: Some(transcript) };
+        let found = harness().session_files(&session).unwrap().unwrap();
+        assert_eq!(found[0].name, names[0]);
+        let mut found: Vec<String> = found.into_iter().map(|file| file.name).collect();
+        found.sort();
+        names.sort();
+        assert_eq!(found, names);
+    }
+
     fn the_log_reads_a_transcript_in_whole_lines_and_from_the_start_once_it_was_replaced() {
         use vendetta_harness::wire::{Asks, LogRead, LogSaid, Noted, SessionRef};
         let dir = tempdir();
