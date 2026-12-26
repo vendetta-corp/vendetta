@@ -16,6 +16,9 @@ const EPHEMERAL: Color = YELLOW;
 impl App {
     pub(super) fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        if let Some(chats) = self.chats.as_mut() {
+            chats.off_screen();
+        }
         frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
         if let Some(screen) = self.full_screen() {
             screen.draw(frame, &self.context());

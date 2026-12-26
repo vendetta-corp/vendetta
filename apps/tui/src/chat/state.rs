@@ -378,8 +378,9 @@ impl ChatView {
             .is_none_or(|ui| ui.view.scroll == 0)
     }
 
+    /// The open chat, read while the owner sees it.
     pub(super) fn mark_read(&mut self) {
-        if let Some(topic) = self.model.open.clone() {
+        if let Some(topic) = self.model.open.clone().filter(|_| self.looking()) {
             self.model.mark_read(&topic);
             self.flush();
         }
