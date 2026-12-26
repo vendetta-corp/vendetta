@@ -10,6 +10,7 @@
 //! This worker checks its caller's rights before forwarding, as for its
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
+use super::cards::{clean, plain};
 use crate::control::methods::Control;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -29,7 +30,7 @@ use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
-use vendetta_protocol::secrets::Changed;
+use vendetta_protocol::secrets::{Changed, SilentWorker};
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
 use vendetta_protocol_rt::deadline;
 
@@ -109,6 +110,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             );
             return Ok(Some(listing));
         }
+        if name == "schedule_history" && vendetta_projects::projects::registry::coordinated() {
+            return past_runs(control, None, args).map(Some);
+        }
         // Another worker's conversation is unknown here, never gone, while
         // this host is of the fleet.
         let elsewhere = match reach(name) {
@@ -157,6 +161,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(Some(listing))
         }
         "list_projects" => projects(control, &link, args).map(Some),
+        "schedule_history" => past_runs(control, Some(&link), args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
@@ -169,6 +174,15 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 write_words(control, &mut args, "prompt")?;
             }
             by_keys(control, &link, name, &args, &["agent"])
+        }
+        "agent_instructions" if names_elsewhere(control, args) => {
+            may_ask(control, name, Asker::Owner)?;
+            let mut result = by_keys(control, &link, name, args, &["key"])?;
+            if let Some(result) = result.as_mut().and_then(Value::as_object_mut) {
+                // Its worker names the agent by its own key.
+                result.insert("key".into(), args["key"].clone());
+            }
+            Ok(result)
         }
         _ => match reach(name) {
             Some(Reach::Agent(names, asker)) if names_elsewhere(control, args) => {
@@ -1416,6 +1430,59 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     );
     sort_overview(&mut board);
     Ok(board)
+}
+
+/// The schedules an agent may read other workers' runs of, and when each was
+/// made, in Unix milliseconds: those listed here that do not prompt the Master.
+/// Nothing tells whose an unlisted one's runs were, nor one's from before it was made.
+fn open_schedules() -> Result<HashMap<String, i64>> {
+    let records = vendetta_scheduler::records()?.into_iter();
+    Ok(records
+        .filter(|record| !record.schedule.master)
+        .map(|record| (record.schedule.id, record.created_minute * 60_000))
+        .collect())
+}
+
+/// Schedules' past runs, each kept by the worker that ran it, oldest first, and
+/// the workers whose runs are missing.
+fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> Result<Value> {
+    let mut listing = control.call_inner("schedule_history", args.clone())?;
+    let open = match control.is_owner()? {
+        true => None,
+        false => Some(open_schedules()?),
+    };
+    let asked = match link {
+        Some(link) => asked(link, "schedule_history", args),
+        None => Asked {
+            answered: Vec::new(),
+            unanswered: unlinked(),
+        },
+    };
+    for (_, _, mut result) in asked.answered {
+        clean(&mut result);
+        let mut runs = result["history"].as_array().cloned().unwrap_or_default();
+        if let Some(open) = &open {
+            runs.retain(|run| {
+                let made = open.get(text(run, "id"));
+                made.is_some_and(|made| run["started_ms"].as_i64() >= Some(*made))
+            });
+        }
+        extend(&mut listing, "history", runs);
+    }
+    let silent = asked.unanswered.into_iter().map(|worker| SilentWorker {
+        id: worker.id,
+        name: plain(&worker.name),
+        why: plain(&worker.why),
+        asked: worker.linked,
+    });
+    let silent: Vec<SilentWorker> = silent.collect();
+    if !silent.is_empty() {
+        listing["unanswered"] = serde_json::to_value(silent)?;
+    }
+    if let Some(runs) = listing["history"].as_array_mut() {
+        runs.sort_by_key(|run| run["started_ms"].as_i64());
+    }
+    Ok(listing)
 }
 
 /// Projects: each other worker's places join the record they share,

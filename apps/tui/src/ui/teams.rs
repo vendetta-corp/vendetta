@@ -483,6 +483,8 @@ pub(in crate::ui) struct TeamAgent {
     pub(super) manager: bool,
     /// Its managers, oldest first.
     pub(super) managers: Vec<String>,
+    /// It is a conversation of the history whose agent has exited.
+    pub(super) exited: bool,
 }
 
 /// A team change's outcome: what happened and a warning, or why not.
@@ -651,6 +653,7 @@ impl App {
             master: self.teams.masters.contains(&key),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
+            exited: false,
             key,
         })
     }
@@ -698,6 +701,7 @@ impl App {
                         master: false,
                         manager: false,
                         managers: Vec::new(),
+                        exited: false,
                     });
                 named.key.clone_from(&sandbox.conversation_key);
                 Some(named)
@@ -721,6 +725,7 @@ impl App {
             master: self.teams.masters.contains(&key),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
+            exited: entry.exited,
             key,
         }
     }

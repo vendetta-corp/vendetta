@@ -252,6 +252,7 @@ pub(super) fn handle_mode(
         Mode::Kill {
             deletion,
             sandbox_plan,
+            elsewhere,
         } => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
@@ -261,9 +262,11 @@ pub(super) fn handle_mode(
                     // The worker rebuilds the plan from its own state and
                     // carries it out only if it is what was confirmed.
                     let deletion = deletion.clone();
+                    let mut elsewhere = std::mem::take(elsewhere);
                     match deletion_request(&deletion, sandbox_plan.as_ref()) {
                         Ok(_) if app.deleting.is_some() => {
                             app.error = "Another deletion is still under way.".into();
+                            elsewhere.clear();
                         }
                         Ok((method, arguments)) => {
                             let socket = terminals.socket().to_path_buf();
@@ -275,10 +278,16 @@ pub(super) fn handle_mode(
                             app.deleting = Some((deletion, reply));
                             app.notice = "Deleting…".into();
                         }
-                        Err(error) => app.error = format!("{error:#}"),
+                        Err(error) => {
+                            app.error = format!("{error:#}");
+                            elsewhere.clear();
+                        }
                     }
                     app.tags.clear();
                     app.mode = Mode::Normal;
+                    if !elsewhere.is_empty() {
+                        app.delete_elsewhere_mode(elsewhere);
+                    }
                 }
                 _ => {}
             }

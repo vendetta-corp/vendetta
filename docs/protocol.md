@@ -2519,7 +2519,7 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 `resume_agent`, `read_agent*`, `answer_agent_*`, `wait_for_agent`, `idle_agent_status`,
 `agent_info`, `agent_commands`, `rename_agent`, `set_agent_choice`, `agent_place`,
 `prepare_agent_messages`, `stage_agent_file`, `screen`, `deliver_first`, `process_gone`,
-`process_replaced`, `conversation_unsaved`, and `keep_agents` and `ephemeral_agents`, which
+`process_replaced`, `conversation_unsaved`, `agent_instructions`, and `keep_agents` and `ephemeral_agents`, which
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts` and `cancel_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
@@ -2810,7 +2810,9 @@ the cache and is kept (`unsynced`) until the link is back. A scheduler or
 `vendetta schedule` beside the worker reaches the link through the worker's
 `schedule_sync {method, params}`; only the owner and the scheduler touch the Master's
 schedules. `run_schedule` on another worker's schedule runs it there; a trigger's
-outcome there is `elsewhere`. Each worker keeps the history of its own runs. On join,
+outcome there is `elsewhere`. Each worker keeps the history of its own runs, and
+`schedule_history` lists every linked worker's, an agent seeing another's only of a schedule
+listed here that does not prompt the Master, since that schedule was made. On join,
 the schedules a worker kept alone become the coordinator's; on leave, it keeps those it
 was the target of.
 

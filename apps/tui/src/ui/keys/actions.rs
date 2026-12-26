@@ -626,7 +626,7 @@ impl App {
         }
     }
 
-    /// Confirms deleting another worker's agents: that worker stops each, if
+    /// Confirms deleting other workers' agents: each one's worker stops it, if
     /// idle, and deletes its conversation; its chats here go with it.
     pub(in crate::ui) fn delete_elsewhere_mode(&mut self, agents: Vec<TeamAgent>) {
         if self.team_change.is_some() {
@@ -648,14 +648,22 @@ impl App {
             let agents = self.elsewhere_agents(row);
             return self.delete_elsewhere_mode(agents);
         }
-        if tagged
-            && self
+        // Tagged agents of other workers go to those; the rest are this one's.
+        let mut elsewhere: Vec<TeamAgent> = Vec::new();
+        if tagged {
+            let (others, here): (Vec<_>, Vec<_>) = self
                 .rows
                 .iter()
-                .any(|row| self.tags.contains(&row.key) && self.row_elsewhere(row))
-        {
-            self.error = "Another worker's agents are deleted one at a time; untag them.".into();
-            return;
+                .filter(|row| self.tags.contains(&row.key))
+                .partition(|row| self.row_elsewhere(row));
+            for agent in others.iter().flat_map(|row| self.elsewhere_agents(row)) {
+                if !elsewhere.iter().any(|other| other.key == agent.key) {
+                    elsewhere.push(agent);
+                }
+            }
+            if !others.is_empty() && here.is_empty() {
+                return self.delete_elsewhere_mode(elsewhere);
+            }
         }
         if !tagged
             && let Some((file, agent)) = self
@@ -676,7 +684,7 @@ impl App {
             .enumerate()
             .filter(|(i, r)| {
                 if tagged {
-                    self.tags.contains(&r.key)
+                    self.tags.contains(&r.key) && !self.row_elsewhere(r)
                 } else {
                     *i == self.selected
                 }
@@ -762,6 +770,7 @@ impl App {
                     self.mode = Mode::Kill {
                         deletion,
                         sandbox_plan: None,
+                        elsewhere,
                     };
                 }
                 Err(error) => self.error = error.to_string(),

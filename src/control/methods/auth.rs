@@ -447,7 +447,7 @@ impl Control {
     }
 
     /// Whether the owner calls; an error while that is not known.
-    pub(super) fn is_owner(&self) -> Result<bool> {
+    pub(crate) fn is_owner(&self) -> Result<bool> {
         match self.owner_check() {
             Err(why @ Refusal::Starting) => Err(anyhow::anyhow!("{why}")),
             checked => Ok(checked.is_ok()),
