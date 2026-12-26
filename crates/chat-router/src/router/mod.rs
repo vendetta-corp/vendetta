@@ -293,6 +293,8 @@ pub struct Router {
     /// when it starts and once when it settles. Only that chat waits; messaging
     /// stays available.
     unconfirmed: HashSet<(String, &'static str)>,
+    /// Whether what an earlier process left in delivery was looked at.
+    earlier_settled: bool,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
     /// here as its question, by conversation key.
@@ -556,6 +558,7 @@ impl Router {
             silent: silent::Silent::default(),
             troubled: HashMap::new(),
             unconfirmed: HashSet::new(),
+            earlier_settled: false,
             unread: HashSet::new(),
             questions: HashMap::new(),
             dialogs: HashMap::new(),

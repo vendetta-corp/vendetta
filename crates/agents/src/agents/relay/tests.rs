@@ -49,16 +49,102 @@ fn a_quiet_schedules_turn_says_so_and_only_a_schedules_own_prompt_keeps_it() {
     assert_eq!(scheduled("sched", 2_100), (true, false));
     prompted("sched", Some("nightly"));
     assert_eq!(scheduled("sched", 2_200), (false, false));
-    // A team update's turn replaces a schedule's mark, and an undo of a
-    // schedule's mark leaves a team update's.
+    // Both at once start one turn, quiet through the schedule's own prompt,
+    // and the undo of either's mark leaves the other's.
     begin_scheduled_quiet("sched", 3_000, "nightly");
     begin_quiet("sched", 3_100);
+    prompted("sched", Some("nightly"));
+    assert_eq!(scheduled("sched", 3_110), (true, true));
+    end_update_quiet("sched");
+    assert_eq!(scheduled("sched", 3_120), (true, true));
+    begin_quiet("sched", 3_130);
     end_scheduled_quiet("sched");
     assert_eq!(scheduled("sched", 3_200), (true, false));
     end_quiet("sched");
     begin_scheduled_quiet("sched", 4_000, "nightly");
     end_scheduled_quiet("sched");
     assert_eq!(scheduled("sched", 4_100), (false, false), "undone");
+}
+
+#[test]
+fn a_quiet_turn_that_just_ended_reads_as_it_was_until_the_next_one_runs() {
+    let listed = |state: &str, updated_ms: i64, now_ms: i64| {
+        let mut agents = vec![serde_json::json!({
+            "conversation_key": "over", "state": state, "updated_ms": updated_ms
+        })];
+        observe_quiet(&mut agents, now_ms);
+        (
+            agents[0]["quiet"] == true,
+            agents[0]["quiet_schedule"] == true,
+        )
+    };
+    begin_scheduled_quiet("over", 1_000, "nightly");
+    assert_eq!(listed("running", 1_100, 1_100), (true, true));
+    assert_eq!(listed("idle", 1_200, 1_200), (true, true));
+    // An update that does not go out leaves the ended turn's mark.
+    begin_quiet("over", 1_300);
+    assert_eq!(listed("idle", 1_200, 1_310), (true, true));
+    end_update_quiet("over");
+    assert_eq!(listed("idle", 1_200, 1_320), (true, true));
+    // One that does is its own turn from when it runs.
+    begin_quiet("over", 1_400);
+    assert_eq!(listed("idle", 1_200, 1_410), (true, true));
+    assert_eq!(listed("running", 1_500, 1_500), (true, false));
+    assert_eq!(listed("idle", 1_600, 1_600), (true, false));
+    end_quiet("over");
+}
+
+#[test]
+fn a_refused_update_leaves_the_open_quiet_turn_as_it_was() {
+    let listed = |state: &str, updated_ms: i64, started_ms: Option<i64>, now_ms: i64| {
+        let mut agents = vec![serde_json::json!({
+            "conversation_key": "held", "state": state, "updated_ms": updated_ms,
+            "turn_started_ms": started_ms
+        })];
+        observe_quiet(&mut agents, now_ms);
+        (
+            agents[0]["quiet"] == true,
+            agents[0]["quiet_schedule"] == true,
+        )
+    };
+    // An update's own turn waits on an approval as the next one is refused.
+    begin_quiet("held", 1_000);
+    assert_eq!(listed("running", 1_100, Some(1_100), 1_100), (true, false));
+    assert_eq!(listed("approval", 1_200, None, 1_200), (true, false));
+    begin_quiet("held", 1_300);
+    end_update_quiet("held");
+    assert_eq!(listed("running", 1_400, Some(1_100), 1_400), (true, false));
+    assert_eq!(listed("idle", 1_500, None, 1_500), (true, false));
+    assert_eq!(listed("running", 1_600, Some(1_600), 1_600), (false, false));
+    // So does one first listed at the approval, however long it waits there.
+    let late = 10_000 + QUIET_START_MS;
+    begin_quiet("held", 10_000);
+    assert_eq!(listed("approval", 10_200, None, 10_300), (true, false));
+    begin_quiet("held", late + 100);
+    end_update_quiet("held");
+    let run = listed("running", late + 200, Some(10_100), late + 200);
+    assert_eq!(run, (true, false));
+    end_quiet("held");
+    // Two before the turn runs, the second refused.
+    begin_quiet("held", 2_000);
+    begin_quiet("held", 2_010);
+    end_update_quiet("held");
+    assert_eq!(listed("running", 2_100, Some(2_100), 2_100), (true, false));
+    end_quiet("held");
+    // A schedule's turn listed idle between two tool calls runs on beside the
+    // mark of an update, refused only then.
+    begin_scheduled_quiet("held", 3_000, "nightly");
+    assert_eq!(listed("running", 3_100, Some(3_100), 3_100), (true, true));
+    assert_eq!(listed("idle", 3_200, None, 3_200), (true, true));
+    begin_quiet("held", 3_300);
+    assert_eq!(listed("running", 3_150, None, 3_310), (true, true), "older");
+    assert_eq!(listed("running", 3_400, Some(3_100), 3_400), (true, true));
+    end_update_quiet("held");
+    assert_eq!(listed("idle", 3_500, None, 3_500), (true, true));
+    // The next update's turn is no schedule's.
+    begin_quiet("held", 3_600);
+    assert_eq!(listed("running", 3_700, Some(3_700), 3_700), (true, false));
+    end_quiet("held");
 }
 
 fn event(kind: Kind, title: &str, text: &str) -> Event<()> {
@@ -206,6 +292,16 @@ fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner
     assert_eq!(lead.len(), 1);
     assert_eq!(lead[0].1.len(), 1);
     assert_eq!(lead[0].1[0].text, "Second.");
+    // A changed period counts for what waits already.
+    arm(
+        "remind-lead",
+        &[member("remind-a", Kind::Error, "Failed.")],
+        4_000,
+    );
+    REMIND_AFTER_MS.store(10_000, Ordering::Relaxed);
+    assert_eq!(mine(take_due(13_999)), vec![]);
+    assert_eq!(mine(take_due(14_000)).len(), 1);
+    REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
     // Off: nothing is set, and what waited is dropped.
     arm(
         "remind-lead",
@@ -644,6 +740,32 @@ fn a_reply_counts_as_read_only_when_read_after_its_turn_ended() {
     assert!(!already_read("m1", "b", &anchor, 1_500), "another member");
     read_at("m1", "a", (0..40).map(|n| n.to_string()), 3_000);
     assert!(!already_read("m1", "a", &anchor, 1_500), "bounded");
+}
+
+/// A notice of two projects: one's reminders being off leaves the other's.
+#[test]
+fn each_member_is_reminded_of_as_its_own_project_says() {
+    crate::agents::above::stand_in();
+    let told = |member: &str, project: &str| Event {
+        member: member.into(),
+        project: project.into(),
+        ..event(Kind::Finished, "Docs pass", "Done.")
+    };
+    arm(
+        "projects-lead",
+        &[
+            told("projects-off", crate::agents::above::UNREMINDED),
+            told("projects-on", "web"),
+        ],
+        1_000,
+    );
+    let due: Vec<_> = take_due(i64::MAX)
+        .into_iter()
+        .filter(|(manager, _)| manager == "projects-lead")
+        .flat_map(|(_, events)| events)
+        .map(|event| event.member)
+        .collect();
+    assert_eq!(due, ["projects-on"]);
 }
 
 #[test]

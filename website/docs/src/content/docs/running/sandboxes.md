@@ -202,7 +202,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped sandboxes onto it, counting one whose runtime calls it running as stopped when this host proves its process gone (never for a runtime on another host or in a VM); running ones are named, never stopped. On a person's worker, it waits up to 15 minutes for that worker to move its running sandboxes itself as their agents finish. One whose agents are busy longer is named, and moves later the same way; it fails, and `people update` with it, when a stopped one could not be recreated, or when that worker's own update failed or it does not answer. |
 | `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container, or whichever of these is missing after one that failed. |
 | `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
-| `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not restored. A person's Master that ran starts again, turn or not. |
+| `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not resumed. A person's Master that ran starts again, turn or not. |
 | `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
 | `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches, or why they could not be read (`unfetched` is `null` then). |
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
@@ -243,7 +243,8 @@ starts the same job now; `--wait` waits for it to end. The job:
 - gets this install's image, as `image build` does (keeping a pinned Claude);
 - recreates each stopped sandbox at once, and each running one when none of its agents
   is working, asking for approval, or waiting on its question, one at a time, then
-  resumes every conversation that was running in it, declared agents' too. Volumes and the clone are kept. One
+  resumes every conversation that was running in it, declared agents' too; one it could not
+  resume is named in the worker's log. Volumes and the clone are kept. One
   still busy after 100 minutes waits for the next run;
 - then removes the sandbox images nothing uses: here, all but the current one (and
   people's); on each SSH host, all but the one copied last.

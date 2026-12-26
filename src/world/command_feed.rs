@@ -14,8 +14,6 @@ const FEED: &str = "Vendetta command feed";
 const ENDS: &str = "holding only its chat link.";
 const URGENT: std::time::Duration = std::time::Duration::from_millis(150);
 const BATCH: std::time::Duration = std::time::Duration::from_secs(2);
-/// The relay's alert repeat window (`ALERT_REPEAT`).
-const REPEAT: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[test]
 fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
@@ -180,9 +178,8 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     team.turn("top", "TOP_REPLY: the migration is done.");
     let finished = std::time::Instant::now();
     member_turn("MEMBER_ON_REPLY");
-    // Past the repeat window of the member's last alert, its approval is one of its own.
-    // sleep-ok: waits out ALERT_REPEAT within the batch window the test waits out anyway.
-    std::thread::sleep(REPEAT + std::time::Duration::from_millis(100));
+    // Its approval is an alert of its own.
+    team.past_repeat("member");
     team.set(
         "member",
         json!({"state": "approval", "detail": "Bash ./deploy.sh --env staging"}),

@@ -1,19 +1,10 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 134 slow tests to nightly, which runs every test.
+# leaves these 121 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
   (binary_id(=vendetta-agents) & test(=agents::discovery::tests::agents_in_another_pid_namespace_are_not_listed)) |
-  (binary_id(=vendetta-agents) & test(=agents::history::tests::each_process_finds_its_own_journal_while_another_listing_is_reused)) |
   (binary_id(=vendetta-agents) & test(=agents::history::tests::journals_bound_retention_and_ignore_damaged_files)) |
-  (binary_id(=vendetta-agents) & test(=agents::launch::tests::resume_fence_serializes_launches_and_retains_unknown_outcomes)) |
-  (binary_id(=vendetta-agents) & test(=agents::lifecycle::tests::a_kept_listing_is_read_again_once_a_request_is_saved_or_added)) |
-  (binary_id(=vendetta-agents) & test(=agents::lifecycle::tests::accepted_deletion_survives_chooser_exit_and_uncertain_delivery_is_not_replayable)) |
-  (binary_id(=vendetta-agents) & test(=agents::master_start::tests::concurrent_startup_receipt_blocks_until_exact_ready_confirmation)) |
-  (binary_id(=vendetta-agents) & test(=agents::master_start::tests::current_boot_live_receipt_blocks_with_or_without_intent)) |
-  (binary_id(=vendetta-agents) & test(=agents::master_start::tests::invalid_boot_identity_does_not_retire_receipt)) |
-  (binary_id(=vendetta-agents) & test(=agents::master_start::tests::malformed_or_nonprivate_receipt_fails_closed)) |
-  (binary_id(=vendetta-agents) & test(=agents::master_start::tests::previous_boot_receipt_retries_even_with_reused_live_pid)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::histories::chats_nobody_opens_are_read_last_and_send_their_newest_message)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::histories::every_app_has_every_message_once_whatever_happened)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::jobs::jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them)) |
@@ -22,21 +13,17 @@ default-filter = """not (
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::repeated_failures_throttle_new_attempts)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::starting::a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::transport::a_device_pairs_resumes_and_catches_up_through_the_router)) |
   (binary_id(=vendetta-app) & test(=media_store::tests::removes_the_oldest_and_reports_them_gone)) |
   (binary_id(=vendetta-app) & test(=narration::tests::pieces_are_read_while_the_rewrite_is_still_writing)) |
   (binary_id(=vendetta-app) & test(=narration::tests::until_the_rewrite_ends_it_is_expected_to_run_as_long_as_the_prose)) |
   (binary_id(=vendetta-chat-router) & test(=router::tests::wizard::session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_closed)) |
-  (binary_id(=vendetta-claude-proxy) & test(=token::tests::a_refresh_that_left_the_token_runs_again)) |
   (binary_id(=vendetta-coordinator) & test(=coordinator::client::tests::the_lookup_the_connects_and_the_handshake_share_one_deadline)) |
   (binary_id(=vendetta-discord) & test(=discord::tests::channels::nonprivate_or_malformed_permissions_fail_closed_on_every_channel_boundary)) |
   (binary_id(=vendetta-harness) & test(=rpc::tests::a_call_past_its_deadline_is_unavailable)) |
   (binary_id(=vendetta-harness-claude) & test(=tests::trust_marks_only_the_root_and_keeps_everything_else)) |
   (binary_id(=vendetta-kit) & test(=markdown::tests::long_hostile_texts_take_their_share_of_time)) |
   (binary_id(=vendetta-people) & test(=people::sharing::store::tests::changes_go_through_the_file_and_wait_for_the_lock)) |
-  (binary_id(=vendetta-socket-proxy) & test(=listen::tests::connections_close_once_served)) |
   (binary_id(=vendetta-telegram) & test(=telegram::tests::core_events_cut_a_long_poll_short_and_its_reply_is_used_once)) |
-  (binary_id(=vendetta-tools) & test(=gateway::tests::a_target_lists_its_picks_calls_them_and_hears_of_changes)) |
   (binary_id(=vendetta-tools) & test(=share::oauth::tests::a_save_writes_only_that_sign_in)) |
   (binary_id(=vendetta-transcription) & test(=command::tests::failures_timeouts_and_floods_are_errors)) |
   (binary_id(=vendetta-voice) & test(=command::tests::it_is_bounded_in_time_size_and_by_a_stop)) |

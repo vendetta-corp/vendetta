@@ -142,6 +142,9 @@ impl Transport for FakeTransport {
     fn set_chats(&mut self, chats: &[crate::Chat]) {
         self.0.lock().chats = Some(chats.to_vec());
     }
+    fn history_lacking(&mut self, destination: &Destination) {
+        self.0.lock().lacking.push(destination.clone());
+    }
     fn set_quiet(&mut self, quiet: bool) {
         self.0.lock().quiet = quiet;
     }

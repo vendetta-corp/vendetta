@@ -65,6 +65,32 @@ fn pending_delivery_timeout_survives_restart_without_replaying_partial_reply() {
     assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
 }
 
+/// A transport that shows from memory starts empty: a reply or notice its
+/// earlier process was cut off in holds no chat, and is not told again: the
+/// chat reads its history again.
+#[test]
+fn a_restart_settles_an_earlier_delivery_where_chats_live_in_memory() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    harness.lock().shows_from_memory = true;
+    // Its own process still waits: what it shows may have arrived.
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_some());
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    router.state.notices.push(NoticeIntent {
+        destination: destination.clone(),
+        chunk: 0,
+    });
+    router.persist().unwrap();
+    drop(router);
+    let mut resumed = reopen(&directory, &harness);
+    resumed.tick().unwrap();
+    assert!(resumed.state.topics[0].pending.is_none());
+    assert_eq!(harness.lock().lacking, [destination]);
+    assert!(resumed.state.notices.is_empty());
+    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+    assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("finished"));
+}
+
 #[test]
 fn pending_delivery_timeout_initializes_undated_receipt_once() {
     let (directory, harness, mut router) = uncertain_delivery_fixture();

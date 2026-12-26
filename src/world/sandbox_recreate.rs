@@ -3,7 +3,7 @@
 //! closes one, and the fourth has had no turn. Recreating the running
 //! sandbox brings back exactly the two that were running with a
 //! conversation, each on its own conversation, never the closed one or the
-//! fourth (`Restore::of`'s tests name it as not restored). A running
+//! fourth (`Restore::of`'s tests name it as not resumed). A running
 //! sandbox that does not answer is restored from the host's copy of its
 //! history.
 
