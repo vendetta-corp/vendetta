@@ -116,6 +116,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.app] settle_after` | string | `"7d"` |  | How long a chat sits idle before it settles on its own, as `7d`, `72h` or `1d12h`; `off` settles only what the owner settles or what finishes. |
 | `[plugins.app] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.app] web` | string | `"~/.local/share/vendetta/web"` |  | The built web client's folder, served on the same port. Without it, the default install location is served when it holds a built client. |
+| `[plugins.app] web_address` | string |  | yes | The `https://` address of the web app when it is served apart from this endpoint. Its page may use this endpoint, beside the endpoint's own page and its coordinator's; browsers' pages from anywhere else are refused. |
 | `[plugins.app.apns]` | table |  |  | Push notifications to the iPhone app through Apple; off unless set. |
 | `[plugins.app.apns] key_id` | string |  |  | The APNs key's ID, 10 characters. |
 | `[plugins.app.apns] preview` | boolean | `true` |  | Include a short message preview; otherwise only the chat and what happened. |
@@ -164,7 +165,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.claude-proxy] codex_auth` | string | `"~/.codex/auth.json"` |  | Your Codex login. |
 | `[plugins.claude-proxy] codex_upstream` | string | `"https://chatgpt.com"` |  | ChatGPT's address, for Codex; `http://` only to loopback, for tests. |
 | `[plugins.claude-proxy] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
-| `[plugins.claude-proxy] credentials` | string | `"~/.claude/.credentials.json"` |  | Your Claude's credentials file, which holds the login. |
+| `[plugins.claude-proxy] credentials` | string | `"~/.claude/.credentials.json"` |  | Your Claude's credentials file, which holds the login; by default, on a Mac, the login keychain too, where Claude signed in at the desktop keeps it. |
 | `[plugins.claude-proxy] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.claude-proxy] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.claude-proxy] upstream` | string | `"https://api.anthropic.com"` |  | The Claude API's address; `http://` only to loopback, for tests. |

@@ -44,6 +44,128 @@ fn other_paths_are_refused_before_any_message() {
     assert!(tungstenite::connect(format!("ws://{}/other", fixture.address)).is_err());
 }
 
+/// The status line and the rest of what the endpoint answers an upgrade
+/// request with `headers`, in one read of everything it sends.
+fn upgrade(fixture: &Fixture, headers: &str) -> (TcpStream, String) {
+    use std::io::{Read, Write};
+    let mut stream = TcpStream::connect(fixture.address).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    write!(
+        stream,
+        "GET {PATH} HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n"
+    )
+    .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0];
+    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+        head.push(byte[0]);
+    }
+    (stream, String::from_utf8(head).unwrap())
+}
+
+/// One website that keeps trying takes one line a minute and hides no other
+/// address, and many of them fill neither the log nor the memory.
+#[test]
+fn each_refused_address_is_said_once_a_minute() {
+    use super::super::serve::{REFUSED_SAID, first_said};
+    let mut said = std::collections::HashMap::new();
+    let now = Instant::now();
+    assert!(first_said(&mut said, "https://noisy.example", now));
+    assert!(!first_said(&mut said, "https://noisy.example", now));
+    assert!(first_said(&mut said, "https://web.example", now));
+    for other in 0..100 {
+        first_said(&mut said, &format!("https://{other}.example"), now);
+    }
+    assert_eq!(said.len(), REFUSED_SAID);
+    let later = now + FAILURE_WINDOW + Duration::from_secs(1);
+    assert!(first_said(&mut said, "https://noisy.example", later));
+    assert_eq!(said.len(), 1);
+}
+
+#[test]
+fn a_page_of_another_address_is_refused_before_anything_is_answered() {
+    use std::io::Read;
+    let fixture = fixture();
+    let port = fixture.address.port();
+    let own = format!("Host: 127.0.0.1:{port}\r\n");
+    // More than would throttle the owner's own devices, were these counted.
+    for origin in [
+        "https://example.com".to_owned(),
+        "null".into(),
+        "https://web.example.invalid.example.com".into(),
+        "http://web.example.invalid".into(),
+        "https://web.example.invalid:8443".into(),
+        format!("https://127.0.0.1:{port}"),
+        "http://127.0.0.1:1".into(),
+        "https://coordinator.example.invalid:8743".into(),
+    ]
+    .iter()
+    .cycle()
+    .take(FAILURES * 2)
+    {
+        let (mut stream, head) = upgrade(&fixture, &format!("{own}Origin: {origin}\r\n"));
+        assert!(head.starts_with("HTTP/1.1 403 "), "{origin}: {head}");
+        let mut rest = String::new();
+        stream.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "Forbidden", "{origin}");
+    }
+    let (_, head) = upgrade(
+        &fixture,
+        &format!("Host: evil.example:{port}\r\nOrigin: http://evil.example:{port}\r\n"),
+    );
+    assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+    let (mut socket, _, _) = pair(&fixture);
+    write(&mut socket, json!({"type":"ping"}));
+    assert_eq!(next_of(&mut socket, "pong")["type"], "pong");
+}
+
+#[test]
+fn allowed_pages_and_clients_that_are_no_page_connect() {
+    let fixture = fixture();
+    fixture.hub.lock().coordinator_page =
+        crate::origin::Pages::at(["wss://coordinator.example.invalid:8743/v1"]);
+    let port = fixture.address.port();
+    let local = format!("Host: 127.0.0.1:{port}\r\n");
+    let tailscale = "Host: desk.tail1.ts.net:8743\r\nX-Forwarded-Proto: https\r\n";
+    let service = "Host: vendetta-desk.tail1.ts.net\r\nX-Forwarded-Proto: https\r\n";
+    for (from, headers) in [
+        ("no page", local.clone()),
+        ("no page through Tailscale", tailscale.into()),
+        (
+            "loopback",
+            format!("{local}Origin: http://127.0.0.1:{port}\r\n"),
+        ),
+        (
+            "localhost",
+            format!("Host: localhost:{port}\r\nOrigin: http://localhost:{port}\r\n"),
+        ),
+        (
+            "the port address",
+            format!("{tailscale}Origin: https://desk.tail1.ts.net:8743\r\n"),
+        ),
+        (
+            "the Service name",
+            format!("{service}Origin: https://vendetta-desk.tail1.ts.net\r\n"),
+        ),
+        (
+            "public_url behind a silent proxy",
+            format!("{local}Origin: https://example.invalid\r\n"),
+        ),
+        (
+            "web_address",
+            format!("{tailscale}Origin: https://web.example.invalid\r\n"),
+        ),
+        (
+            "the coordinator",
+            format!("{tailscale}Origin: https://coordinator.example.invalid:8743\r\n"),
+        ),
+    ] {
+        let (_, head) = upgrade(&fixture, &headers);
+        assert!(head.starts_with("HTTP/1.1 101 "), "{from}: {head}");
+    }
+}
+
 #[test]
 fn the_web_client_is_served_beside_the_endpoint() {
     use std::io::{Read, Write};

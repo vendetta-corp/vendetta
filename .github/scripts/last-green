@@ -1,5 +1,5 @@
 #!/bin/bash
-# last-green WORKFLOW: the newest commit of main, up to this one, with a green run of WORKFLOW (ci.yml): what
+# last-green WORKFLOW: the newest commit of main, up to this one, with a green run of WORKFLOW (after-merge.yml): what
 # came since is what a run on main checks, so a red or dropped run's merges are in the next. Before there is
 # a green one, the commit before the oldest run.
 set -euo pipefail

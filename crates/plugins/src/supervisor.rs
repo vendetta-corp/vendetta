@@ -111,7 +111,7 @@ impl Exits {
     }
 }
 /// Time for a plugin to finish in-flight work after stdin closes and SIGTERM.
-const SHUTDOWN: Duration = Duration::from_secs(20);
+pub const SHUTDOWN: Duration = Duration::from_secs(20);
 
 /// Tells [`demand`] which plugins supervisor `id` enabled, which run on demand,
 /// and which are Vendetta's own programs.

@@ -53,7 +53,7 @@ pub(crate) fn page_policy(workers: &[wire::WorkerAddress]) -> String {
 
 /// A worker endpoint's socket and web origins, only for a plain `ws(s)://host[:port]/…`
 /// whose host is a DNS name or an address: nothing it holds can widen the policy.
-fn worker_origins(url: &str) -> Option<(String, String)> {
+pub(crate) fn worker_origins(url: &str) -> Option<(String, String)> {
     let (scheme, web, rest) = match url.strip_prefix("wss://") {
         Some(rest) => ("wss", "https", rest),
         None => ("ws", "http", url.strip_prefix("ws://")?),

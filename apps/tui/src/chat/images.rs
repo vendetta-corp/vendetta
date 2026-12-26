@@ -10,6 +10,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 /// The largest side a thumbnail keeps, in pixels.
@@ -72,7 +73,14 @@ pub(crate) struct Images {
     sender: mpsc::Sender<Decoded>,
     done: mpsc::Receiver<Decoded>,
     wake: Option<mpsc::SyncSender<()>>,
-    next: u32,
+}
+
+/// An ID no image of this program has: the terminal keeps every view's, those
+/// of computers left for another too. Programs beside it start elsewhere.
+fn next_id() -> u32 {
+    static SENT: AtomicU32 = AtomicU32::new(0);
+    let sent = SENT.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    ((std::process::id() << 8).wrapping_add(sent) & 0xff_ffff).max(1)
 }
 
 impl Images {
@@ -85,7 +93,6 @@ impl Images {
             sender,
             done,
             wake,
-            next: (std::process::id() << 8) & 0xff_ff00,
         }
     }
 
@@ -164,8 +171,7 @@ impl Images {
                 continue;
             };
             let (cols, rows) = cells(thumb.width, thumb.height, most, cell_pixels());
-            self.next = (self.next + 1) & 0xff_ffff;
-            let id = self.next.max(1);
+            let id = next_id();
             if transmit(graphics, id, &thumb, cols, rows).is_ok() {
                 self.placed.insert(
                     key,
@@ -429,6 +435,25 @@ mod tests {
         assert_eq!(cells(1600, 900, PHOTO, (8.0, 16.0)), (30, 8));
         assert_eq!(cells(100, 400, PHOTO, (8.0, 16.0)), (6, 12));
         assert_eq!(cells(64, 64, CHIP, (8.0, 16.0)), (4, 2));
+    }
+
+    #[test]
+    fn two_views_never_give_two_images_one_id() {
+        let placed = |key: &str| {
+            let mut images = Images::new(None);
+            images.set_graphics(Some(Graphics { passthrough: false }));
+            images.decode(key.into(), png(4, 4), CHIP);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !images.poll() {
+                assert!(std::time::Instant::now() < until, "never placed");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            images
+        };
+        // Both are held, as a computer's left for another is.
+        let (here, pi) = (placed("blob:here"), placed("blob:pi"));
+        let id = |images: &Images, key: &str| images.placement(key).unwrap().0;
+        assert_ne!(id(&here, "blob:here"), id(&pi, "blob:pi"));
     }
 
     #[test]

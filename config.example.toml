@@ -348,6 +348,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
+# The web app's address when it is served apart; browsers' pages from other addresses are refused.
+# web_address = "https://vendetta.your-tailnet.ts.net"
 # The same port serves the web client; install.sh builds it into ~/.local/share/vendetta/web.
 # web = "~/.local/share/vendetta/web"
 # A chat that sits idle this long settles on its own and leaves the list's Review and Working sections; any new event brings it back. `off` settles only by hand and when work finishes.
@@ -784,7 +786,8 @@ ephemeral_after = "30m" # 1m to 6d
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
 # Claude and git proxies, this worker's agents, sandboxes, and people's sandboxes use its
 # logins, and [plugins.git-proxy] here waits unused until it leaves; [plugins.claude-proxy]
-# runs only for targets that take this worker's own login ([claude] login, People);
+# runs, with or without a table, for targets that take this worker's own login ([claude]
+# login, People) and as the reserve while the coordinator does not answer;
 # [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"

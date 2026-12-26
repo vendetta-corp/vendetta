@@ -1,4 +1,4 @@
-# Every pull request and every push to main: the gate (docs/dev/gate.md) on GitHub's machines, that is
+# Every pull request, and main in after-merge.yml: the gate (docs/dev/gate.md) on GitHub's machines, that is
 # what `tests/run.py --changed BASE --hosted` selects, in parallel jobs. The slow checks, a Mac's and nightly's,
 # run after merges (after-merge.yml). No secret, no login, nothing written but main's caches; a fork's pull
 # request gets the same. `plan` names the checks a change selects that do not run here: any to run on the
@@ -6,16 +6,15 @@
 # (docs/dev/apps-ios-build.md).
 name: ci
 on:
-  push:
-    branches: [main]
+  workflow_call:  # after-merge.yml's
   pull_request:
   merge_group:
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
-# A new push to a pull request ends its earlier run. On main each commit has a run of its own, to its end:
-# a group holds one waiting run, so a shared one would drop those between.
+# A new push to a pull request ends its earlier run. Main's go one at a time, as after-merge.yml's do: a run for
+# each commit took the runners pull requests wait for.
 concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -48,7 +47,7 @@ jobs:
           # On main all since the last green run, so that a green one never hides an earlier merge's red one.
           # A pull request's and a merge group's commit is GitHub's merge onto the base, its first parent.
           case $GITHUB_REF:$GITHUB_EVENT_NAME in
-            refs/heads/main:*) base=$(.github/scripts/last-green ci.yml) ;;
+            refs/heads/main:*) base=$(.github/scripts/last-green after-merge.yml) ;;
             *:workflow_dispatch) base=origin/main ;;
             *) base=HEAD^1 ;;
           esac
@@ -80,7 +79,8 @@ jobs:
         group: ${{ fromJSON(needs.plan.outputs.rust) }}
     name: ${{ matrix.group }}
     steps:
-      - run: dnf -y -q install git
+      # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
+      - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

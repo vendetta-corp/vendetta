@@ -46,7 +46,7 @@ fn alive_time() -> Duration {
 /// The launch is given up once its place answered none for as long as so many
 /// questions take, past the time a sandbox takes to start and answer its first.
 /// So is one that nobody can be asked about.
-const SILENT: u32 = 4;
+pub(crate) const SILENT: u32 = 4;
 
 /// Whom a call is about, by its keys.
 #[derive(Clone, Debug, PartialEq, Eq)]

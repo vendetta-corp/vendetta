@@ -44,13 +44,19 @@ binaries() {
 }
 
 packages() {
-    local all kind name package seen=" " part="${1:-1/1}" count=0
+    local all kind name package weight at least seen=" " part="${1:-1/1}" loads=()
     all="$(plugin_groups integrations/plugins.txt | awk '{ print $1 }' | paste -sd, -)"
     while read -r kind name package; do
         [[ "$kind" == bin && "$package" != - && "$seen" != *" $package "* ]] || continue
         seen+="$package "
-        count=$((count + 1))
-        [[ $((count % ${part#*/})) -eq $((${part%/*} % ${part#*/})) ]] || continue
+        # Each to the part with the least so far, by how long it links beside the others.
+        case "$package" in vendetta) weight=22 ;; vendetta-tui) weight=5 ;; vendetta-app) weight=4 ;; vendetta-discord | vendetta-telegram) weight=3 ;; *) weight=1 ;; esac
+        least=1
+        for ((at = 1; at <= ${part#*/}; at++)); do
+            [[ "${loads[at]:-0}" -ge "${loads[least]:-0}" ]] || least=$at
+        done
+        loads[least]=$((${loads[least]:-0} + weight))
+        [[ "$least" -eq "${part%/*}" ]] || continue
         printf -- '-p %s ' "$package"
     done < <(plugin_entries integrations/plugins.txt "$all")
     printf '\n'
