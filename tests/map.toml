@@ -1628,7 +1628,7 @@ takes = 480
 paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/projects/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "src/worker/proxies/**", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "scripts/release/pack.sh", "integrations/get.sh", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages (skipped without the first three); a glibc no newer than Debian 13's, else --archives DIR; Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice) for the sandbox image; Claude Code installed here, whose binary alone it copies in; its cloud image once"
-exclusive = true  # an 8-CPU, 6 GB VM
+exclusive = true  # a 6 GB VM
 dirs = "real"  # rootless Podman for the sandbox image (never rootful Docker: its builds leave the tests slice)
 note = "One VM: get.sh with this commit's archives (scripts/release/pack.sh, of the itest build) at a terminal and uninstall; then the fleet; then the VM as an SSH sandbox remote: an agent answers, the sandbox comes back after a reboot, a power cut reads unreachable, remove --purge empties it."
 
@@ -1641,7 +1641,7 @@ timeout = 9000  # install.sh builds Vendetta from nothing in the VM, several tim
 paths = ["install.sh", "tests/fleet_vm.py"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm and the rest tests/fleet_vm.py needs, and Rust from the network; a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
-exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
+exclusive = true  # a 10 GB VM that builds Vendetta from nothing
 dirs = "real"
 note = "As tests/fleet_vm.py, its installs by a clone's install.sh, which builds each plugin group added."
 

@@ -93,7 +93,10 @@ GIT_TOKEN = forge.TOKENS[0]
 MARK = 'http'
 BOOT_S = int(os.environ.get('VENDETTA_TEST_VM_BOOT_MS', '900000')) / 1000
 BUILD_S = int(os.environ.get('VENDETTA_TEST_VM_BUILD_MS', '5400000')) / 1000
-CPUS = os.environ.get('VENDETTA_TEST_VM_CPUS', '8')
+# As many as it may use here (nproc counts the tests slice's quota): a guest with more stalls for minutes.
+CPUS = os.environ.get('VENDETTA_TEST_VM_CPUS') or str(
+    max(2, min(8, int(subprocess.run(['nproc'], capture_output=True, text=True).stdout)))
+    if shutil.which('nproc') else 2)
 MEMORY = os.environ.get('VENDETTA_TEST_VM_MEMORY', '6144')
 BUILD_MEMORY = os.environ.get('VENDETTA_TEST_VM_MEMORY', '10240')
 VM_GLIBC = (2, 41)
