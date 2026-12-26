@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The gate's guards against slow tests: a Rust test the gate runs fails it at 2 s or more, and 3 s
-of its own time (tests/fixtures/gate_budget.py), which a busy machine does not stretch (own_time.py); a light
-check fails it over its budget, alone too (run.py);
+"""The gate's guards against slow tests: a Rust test the gate runs is over the limit at 2 s or more, and 3 s
+of its own time (tests/fixtures/gate_budget.py), which a busy machine does not stretch (own_time.py), a light
+check over its budget, alone too (run.py): the gate names it, nightly fails. What run.py leaves to nightly
+after the gate;
 tests/sleeps.py refuses a fixed sleep added to test code; run.py stops a check past its time limit
 and holds one back while another of its checks holds its resource; and Deploy's trend names the checks and
 tests 20% slower than the median of recent rounds (tests/fixtures/trend.py), and leaves `deploy = "after"`
@@ -54,7 +55,7 @@ def temporary_folder_cases():
         cargo = root / 'bin/cargo'
         cargo.write_text('#!/bin/sh\necho stand-in cargo\n')
         cargo.chmod(0o755)
-        env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'VENDETTA_LIMITS'))}
         env |= {'TMPDIR': str(root / 'tmp'), 'PATH': f'{root / "bin"}:{env["PATH"]}', 'CARGO_TARGET_DIR': str(root / 'target')}
         run = lambda: subprocess.run([ROOT / 'tests/rust-tests', '-p', 'x'], env=env, capture_output=True,
                                      text=True, timeout=30)
@@ -233,10 +234,18 @@ def budget_cases():
             nextest(101, stderr='error: no matching package')
             argv = sys.argv
             sys.argv = ['gate_budget.py', '--code', '0', '-p', 'x', '--package=y', '-E', 'test(z)']
-            with contextlib.redirect_stderr(io.StringIO()) as printed:
+            before = len(asked)
+            with mock.patch.dict(os.environ, {'VENDETTA_LIMITS': 'say'}), contextlib.redirect_stdout(io.StringIO()) as printed:
+                code = gate_budget.main()
+            check('the gate names a slow test and passes, running nothing again', code == 0 and len(asked) == before
+                  and printed.getvalue() == f'{gate_budget.SAID}: bin-a slow took 4.0 s of 2 s\n', printed.getvalue())
+            with mock.patch.dict(os.environ, {'VENDETTA_LIMITS': 'fail'}), contextlib.redirect_stderr(io.StringIO()) as printed:
+                with mock.patch.object(gate_budget.trend, 'slow_list', lambda config: {a}):
+                    marked = gate_budget.main()
                 code = gate_budget.main()
             sys.argv = argv
-            check('the gate says the budget rerun did not run, and why',
+            check('nightly passes one marked slow', marked == 0)
+            check('nightly says the budget rerun did not run, and why',
                   code == 1 and 'the budget rerun did not run' in printed.getvalue()
                   and 'no matching package' in printed.getvalue(), printed.getvalue())
             check('and leaves no report, so that its rerun is the whole gate', not report.exists())
@@ -322,10 +331,10 @@ def rust_rerun_cases():
         root = Path(folder).resolve()
         (root / 'bin').mkdir()
         (root / 'tests/fixtures').mkdir(parents=True)
-        for name in ('rust-tests', 'fixtures/gate_budget.py', 'fixtures/own_time.py'):
+        for name in ('rust-tests', 'fixtures/gate_budget.py', 'fixtures/own_time.py', 'fixtures/trend.py'):
             shutil.copy(ROOT / 'tests' / name, root / 'tests' / name)
         report = lambda profile: root / 'target/nextest' / profile / 'junit.xml'
-        for profile in ('gate', 'budget'):
+        for profile in ('gate', 'budget', 'whole'):
             report(profile).parent.mkdir(parents=True)
         cargo = root / 'bin/cargo'
         cargo.write_text('#!/bin/sh\n[ "$2" = --version ] && exit\necho "cargo $NEXTEST_PROFILE $*"\n'
@@ -334,7 +343,7 @@ def rust_rerun_cases():
                          '[ -z "$WRITES" ] || printf %s "$WRITES" > "target/nextest/$NEXTEST_PROFILE/junit.xml"\n'
                          '[ -z "$STOP" ] || kill -TERM $PPID\nexit "$CODE"\n')
         cargo.chmod(0o755)
-        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'NEXTEST'))}
+        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'NEXTEST', 'VENDETTA_LIMITS'))}
         env |= {'PATH': f'{root / "bin"}:{env["PATH"]}', 'CARGO_TARGET_DIR': str(root / 'elsewhere'), 'TMPDIR': folder}
         case = '<testsuites><testsuite name="a"><testcase name="t" classname="a" time="{}">{}</testcase></testsuite></testsuites>'
         broke, slow = case.format(1, '<failure/>'), case.format(5, '')
@@ -348,9 +357,20 @@ def rust_rerun_cases():
               and '(binary_id(=a) & test(=t))' in again.stdout and '-p a' in again.stdout and '--workspace' not in again.stdout,
               (first, again))
         # Its measuring does not run here (exit 101), which only a test over the budget asks for.
-        again = tests('--gate', '--failed', '-p', 'a', code=0, writes=slow, RERUN='101')
-        check('a failed test that passes when run again is held to the budget', again.returncode == 1
+        tests('-p', 'a', code=100, writes=broke)
+        again = tests('--failed', '-p', 'a', code=0, writes=slow, RERUN='101', VENDETTA_LIMITS='fail')
+        check('a failed test that passes when run again is held to nightly\'s limit', again.returncode == 1
               and 'the budget rerun did not run' in again.stderr, again)
+        whole = tests(code=0, writes=slow, RERUN='101', VENDETTA_LIMITS='fail')
+        plain = tests(code=0, writes=slow, RERUN='101')
+        after = tests('-p', 'a', code=0, writes=slow, RERUN='101', VENDETTA_LIMITS='say')
+        check('and after the gate the slow tests that run then too', after.returncode == 0
+              and gate_budget.SAID in after.stdout, after)
+        said = tests('--gate', '-p', 'a', code=0, writes=slow, RERUN='101')
+        check('the limit is nightly\'s: the gate only names a slow test, a whole run by hand does not judge it',
+              (whole.returncode, plain.returncode, said.returncode) == (1, 0, 0)
+              and gate_budget.SAID in said.stdout and gate_budget.SAID not in plain.stdout, (whole, plain, said))
+        tests('--gate', '-p', 'a', code=100, writes=broke)
         built = tests('--gate', '-p', 'a', code=101)
         check('a build that fails leaves no report', built.returncode == 101 and not report('gate').exists(), built)
         again = tests('--gate', '--failed', '-p', 'a', code=101)
@@ -500,7 +520,7 @@ def after_cases():
     tier, after = listed(), listed('--after')
     checks = lambda text: [line.strip() for line in text.splitlines() if line.startswith('  ') and not line.startswith('    ')]
     check('the round leaves the iOS checks to after its push, and says so',
-          'ios/scripts/isim-smoke.sh --build' not in checks(tier) and 'python3 tests/tmux_smoke.py' in checks(tier)
+          'ios/scripts/isim-smoke.sh --build' not in checks(tier) and 'python3 tests/no_tmux.py' in checks(tier)
           and 'After the push (deploy = "after"): ios/scripts/isim-smoke.sh --build' in tier, tier)
     check('--after runs only them', checks(after) and all(c.startswith('ios/') for c in checks(after))
           and 'ios/scripts/isim-smoke.sh --build' in checks(after), after)
@@ -532,6 +552,138 @@ def plan_cases():
             code = run.main()
         check('a change of nothing has an empty plan', code == 0 and json.loads(file.read_text())
               == {'groups': [], 'here': [], 'deploy': [], 'nightly': []}, file.read_text())
+
+
+def after_gate_cases():
+    """What nightly.yml runs for a change the gate passed: its nightly checks, no gate check, and of the Rust
+    tests those of the packages it reaches that have slow ones; its jobs, few for a few checks."""
+    def listed(*paths, flags=('--after-gate',)):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / 'plan.json'
+            done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--tier', 'nightly', *flags, '--hosted',
+                                   '--plan', str(file), *paths], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            lines = done.stdout.partition('Checks:\n')[2].splitlines()
+            return [line.strip() for line in lines if line.startswith('  ') and line[2] != ' '], json.loads(file.read_text())
+    runs, plan = listed('crates/tmux/src/lib.rs')
+    check('after the gate: the nightly checks, and no gate check', 'python3 tests/tmux_history.py' in runs
+          and not any(run.startswith(('cargo fmt', 'cargo clippy', 'python3 tests/sleeps.py')) for run in runs), runs)
+    rust = [run for run in runs if run.startswith('tests/rust-tests')]
+    check('the Rust tests of the packages it reaches with slow ones', len(rust) == 1 and ' -p vendetta-agents' in rust[0]
+          and ' -p vendetta-tmux' not in rust[0], runs)
+    check('the jobs it needs', {'group': 'other', 'shard': '1/1'} in plan['jobs'] or {'group': 'other', 'shard': '1/2'} in plan['jobs'], plan)
+    check('Cargo.lock, whose tests the gate does not run: every Rust test', 'tests/rust-tests' in listed('Cargo.lock')[0])
+    runs, plan = listed('docs/dev/gate.md')
+    check('a change the gate checked whole leaves nothing', runs == [] and plan['jobs'] == [], (runs, plan))
+    _, plan = listed(flags=())
+    check('a whole nightly: every group, the large ones in their shards', [job['shard'] for job in plan['jobs']
+          if job['group'] == 'other'] == ['1/4', '2/4', '3/4', '4/4'] and 'kit' not in plan['groups'], plan)
+
+
+def quarantine_cases():
+    """After the gate a quarantined check is named and left to nightly, and what is over a limit only named."""
+    import run
+    with tempfile.TemporaryDirectory() as folder:
+        def ran(*flags):
+            seen = []
+            with (mock.patch.object(sys, 'argv', ['run.py', '--tier', 'nightly', *flags, 'tests/tmux_smoke.py']),
+                  mock.patch.object(run, 'plan', lambda *args: seen.append((args[4], os.environ['VENDETTA_LIMITS']))),
+                  mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()) as printed):
+                run.gate({})
+            return *seen[0], printed.getvalue()
+        file = str(Path(folder) / 'plan.json')
+        runs, limits, said = ran('--after-gate', '--plan', file)
+        check('after the gate a quarantined check is left to nightly, and named', 'python3 tests/tmux_smoke.py' not in runs
+              and 'Quarantined, left to nightly: python3 tests/tmux_smoke.py (#1061)' in said, (runs, said))
+        check('and a limit fails nothing', limits == 'say', limits)
+        runs, limits, _ = ran('--plan', file)
+        check('nightly runs it, and fails on a limit', 'python3 tests/tmux_smoke.py' in runs and limits == 'fail', (runs, limits))
+
+
+def spec_cases():
+    """The web e2e after the gate: every spec the change needs, and all when the map cannot tell."""
+    import run
+    entry = {'run': 'cd web && bun run e2e'}
+    names = [*(f'e2e/s{i}.spec.ts' for i in range(14)), 'e2e/chat-perf.spec.ts']
+    chosen = {'full': '', 'specs': names, 'why': {name: ['a'] for name in names}, 'seconds': 1400}
+
+    def narrowed(answer, quarantined=(), **more):
+        done = subprocess.CompletedProcess([], 0, json.dumps(answer), '')
+        with mock.patch.object(run.subprocess, 'run', lambda *args, **kwargs: done):
+            return run.narrow(entry, 'HEAD', [], [], ['e2e/chat.spec.ts'], list(quarantined), **more)['run']
+
+    def shared(seconds):
+        """The web e2e of each nightly job, from a whole `run.py --after-gate --shard K/N`."""
+        answer = json.dumps({**chosen, 'seconds': seconds})
+        found = []
+        real, config = subprocess.run, {**run.load(), 'test': [{**entry, 'impact': True, 'tier': 'nightly', 'paths': ['web/x']},
+                                                              {'run': 'cd web && a', 'tier': 'nightly', 'paths': ['web/x']}]}
+        stand_in = lambda argv, **kwargs: (subprocess.CompletedProcess(argv, 0, answer, '') if argv[:1] == ['bun']
+                                           else real(argv, **kwargs))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, 'load', lambda: config), \
+                mock.patch.object(run.subprocess, 'run', stand_in), mock.patch.dict(os.environ):
+            def ran(*flags):
+                argv = ['run.py', '--tier', 'nightly', '--after-gate', *flags, 'web/x']
+                with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as printed:
+                    run.gate({})
+                return [line for line in printed.getvalue().splitlines() if line.startswith('  cd web')]
+            file = Path(folder) / 'plan.json'
+            ran('--plan', str(file))
+            for job in json.loads(file.read_text())['jobs']:
+                found.append([line for line in ran('--group', job['group'], '--shard', job['shard']) if 'e2e' in line])
+        return found
+    long, short = shared(2400), shared(300)
+    check('a long web e2e after the gate goes into four jobs, a shard of it in each', [len(job) for job in long] == [1] * 4
+          and sorted(job[0][-11:] for job in long) == [f'--shard={k}/4' for k in range(1, 5)], long)
+    check('a short one into one', sum(len(job) for job in short) == 1 and '--shard' not in str(short), short)
+    count = lambda text: text.count('.spec.ts')
+    check('by hand at most ten specs, after the gate all of them', count(narrowed(chosen)) == run.IMPACT_SPECS
+          and count(narrowed(chosen, whole=True)) == 14
+          and '-perf' not in narrowed(chosen) + narrowed(chosen, whole=True), narrowed(chosen, whole=True))
+    full = {**chosen, 'full': 'a helper changed'}
+    check('when the map cannot tell, the core ones by hand and every one after the gate',
+          count(narrowed(full)) == 1 and narrowed(full, whole=True) == entry['run'], narrowed(full, whole=True))
+    left = narrowed(full, ['web/e2e/chat.spec.ts'], whole=True)
+    check('but not a quarantined one', ' e2e/chat.spec.ts' not in left and count(left) > 10 and '-perf.spec.ts' not in left, left)
+
+
+def last_green_cases():
+    """Where a run on main starts (.github/scripts/last-green), on made-up runs."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+        env |= {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t',
+                'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root / "bin"}:{env["PATH"]}'}
+        git = lambda *args: subprocess.run(['git', '-C', folder, *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+        git('init', '-q', '-b', 'main')
+        shas = []
+        for name in 'abcde':
+            git('commit', '-q', '--allow-empty', '-m', name)
+            shas.append(git('rev-parse', 'HEAD'))
+        # GitHub's answers: green runs alone for status=success, else a page, or with --paginate every one.
+        (root / 'bin').mkdir()
+        (root / 'bin/gh').write_text(f"""#!/bin/sh
+case "$*" in *status=success*) files={root}/green ;; *--paginate*) files="{root}/page1 {root}/page2" ;; *) files={root}/page1 ;; esac
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" $files
+""")
+        (root / 'bin/gh').chmod(0o755)
+
+        def base(green, page1=(), page2=()):
+            for name, runs in (('green', green), ('page1', page1), ('page2', page2)):
+                (root / name).write_text(json.dumps({'workflow_runs': [
+                    {'head_sha': sha, 'event': event} for sha, event in runs]}))
+            done = subprocess.run([ROOT / '.github/scripts/last-green', 'ci.yml'], cwd=folder, env=env, capture_output=True, text=True)
+            return done.stdout.strip() or done.stderr
+        a, b, c, d, e = shas
+        check('a red merge between is in the next run: it starts at the newest green one',
+              base([(b, 'push'), (a, 'push')], [(e, 'push'), (d, 'push'), (c, 'push')]) == b)
+        check("not at a fork's run, or at a commit main does not hold",
+              base([(d, 'pull_request'), ('1' * 40, 'push'), (b, 'push')]) == b)
+        check('with none green, before the oldest of all runs, past the first page',
+              base([], [(e, 'push'), (d, 'push')], [(c, 'push'), (b, 'push')]) == a)
+        check('with no run at all, the last commit', base([]) == d)
+        git('checkout', '-q', c)
+        check('a run of an older commit does not start at a newer one', base([(e, 'push'), (b, 'push')]) == b)
 
 
 def tools_cases():
@@ -585,6 +737,10 @@ def main():
     sleeps_cases()
     after_cases()
     plan_cases()
+    after_gate_cases()
+    quarantine_cases()
+    spec_cases()
+    last_green_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()

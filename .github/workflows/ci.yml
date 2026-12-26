@@ -1,6 +1,6 @@
 # Every pull request and every push to main: the gate (docs/dev/gate.md) on GitHub's machines, that is
-# what `tests/run.py --changed BASE --hosted` selects, in parallel jobs; and what only a Mac can check,
-# when the change touches it. No secret, no login, nothing written but main's caches; a fork's pull
+# what `tests/run.py --changed BASE --hosted` selects, in parallel jobs. The slow checks, a Mac's and nightly's,
+# run after merges (after-merge.yml). No secret, no login, nothing written but main's caches; a fork's pull
 # request gets the same. `plan` names the checks a change selects that do not run here: any to run on the
 # owner's host before merging, Deploy's, and nightly's (nightly.yml). TestFlight builds come from deploys
 # (docs/dev/apps-ios-build.md).
@@ -13,6 +13,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 # A new push to a pull request ends its earlier run. On main each commit has a run of its own, to its end:
 # a group holds one waiting run, so a shared one would drop those between.
 concurrency:
@@ -35,8 +36,6 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       rust: ${{ steps.plan.outputs.rust }}
       checks: ${{ steps.plan.outputs.checks }}
-      macos: ${{ steps.plan.outputs.macos }}
-      dictation: ${{ steps.plan.outputs.dictation }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,13 +43,13 @@ jobs:
           fetch-depth: 0
       - id: plan
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # On main all since the last green run, so that a green one never hides an earlier merge's red one.
           # A pull request's and a merge group's commit is GitHub's merge onto the base, its first parent.
-          case $GITHUB_EVENT_NAME in
-            push) base=$BEFORE; git cat-file -e "$base^{commit}" 2>/dev/null || base=HEAD^1 ;;
-            # By hand on main itself: its last commit.
-            workflow_dispatch) base=origin/main; [ "$(git merge-base "$base" HEAD)" != "$(git rev-parse HEAD)" ] || base=HEAD^1 ;;
+          case $GITHUB_REF:$GITHUB_EVENT_NAME in
+            refs/heads/main:*) base=$(.github/scripts/last-green ci.yml) ;;
+            *:workflow_dispatch) base=origin/main ;;
             *) base=HEAD^1 ;;
           esac
           base=$(git merge-base "$base" HEAD)
@@ -59,13 +58,10 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/plan.txt"
           jq -r '.here[] | "::warning title=Run on the owner'\''s host before merging::\(.)"' "$file"
           jq -r 'select(.deploy != []) | "::notice title=Left to Deploy::\(.deploy | join("; "))"' "$file"
-          touches() { git diff --name-only "$base" HEAD -- "$@" | grep -q . && echo true || echo false; }
           {
             echo "base=$base"
             echo "rust=$(jq -c '.groups - (.groups - ["lint", "rust"])' "$file")"
             echo "checks=$(jq -c '.groups - ["lint", "rust"]' "$file")"
-            echo "macos=$(touches '*.rs' '*Cargo.toml' Cargo.lock .github/workflows/ci.yml)"
-            echo "dictation=$(touches plugins/dictation-macos .github/workflows/ci.yml)"
           } | tee -a "$GITHUB_OUTPUT"
 
   # `lint`: rustfmt and clippy. `rust`: the tests.
@@ -102,7 +98,7 @@ jobs:
       - name: Checks
         run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}"
 
-  # `web`: the web client's and the extensions'. `other`: the light scripts.
+  # `web`: the web client's and the extensions'. `kit`: the iPhone packages' tests. `other`: the light scripts.
   checks:
     needs: plan
     if: needs.plan.outputs.checks != '[]'
@@ -123,14 +119,14 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
           no-cache: true  # else every branch saves one
       - uses: ./.github/actions/ubuntu
-        if: matrix.group != 'web'
+        if: matrix.group == 'other'
       - uses: ./.github/actions/web
         if: matrix.group == 'web'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: matrix.group == 'web'
+        if: matrix.group != 'other'
         id: cache
         with:
-          shared-key: gate-web
+          shared-key: gate-${{ matrix.group }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       # Saved once for a Cargo.lock, as above, whether or not this change's checks build the kit.
@@ -142,8 +138,7 @@ jobs:
       - name: Checks
         run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}"
 
-  # One name for all of the gate's jobs, whichever ran. Not for the Mac jobs: GitHub may have no machine for
-  # them, which says nothing of the change. It names those the change starts, for whoever merges it.
+  # One name for all of the gate's jobs, whichever ran: all that a merge waits for.
   gate:
     needs: [plan, rust, checks]
     if: always()
@@ -153,80 +148,9 @@ jobs:
       - env:
           PLAN: ${{ needs.plan.result }}
           RESULTS: ${{ needs.rust.result }} ${{ needs.checks.result }}
-          MAC: ${{ needs.plan.outputs.macos == 'true' && 'macos' || '' }} ${{ needs.plan.outputs.dictation == 'true' && 'dictation-macos' || '' }}
         run: |
           echo "plan: $PLAN; jobs: $RESULTS"
-          for job in $MAC; do
-            echo "::notice title=Not part of this result::$job must be green too before merging; run it again if it was cancelled"
-          done
           [ "$PLAN" = success ] || exit 1
           for result in $RESULTS; do
             case $result in success|skipped) ;; *) exit 1 ;; esac
           done
-
-  # The Mac jobs run on Intel images, and only for a change that reaches them. GitHub is short of Apple
-  # silicon ones: a job that finds none in 15 minutes ends cancelled, and while it waits it holds one of
-  # the five places our plan has for Mac jobs, so others wait behind it. The build is checked for Apple
-  # silicon, which is what we ship.
-  macos:
-    needs: plan
-    if: needs.plan.outputs.macos == 'true'
-    runs-on: macos-15-intel
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup target add aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-      # The Hyprland and Kitty HUD crates and the fake provisioner (bubblewrap, namespaces) are Linux-only.
-      - name: Build check
-        run: |
-          cargo check --locked --workspace --all-targets --target aarch64-apple-darwin \
-            --exclude vendetta-hyprland-ui \
-            --exclude vendetta-dictation-hyprland \
-            --exclude vendetta-hud-kitty \
-            --exclude vendetta-provision-fake
-      # Apart from the tests, whose steps have limits of their own: each as its step builds it.
-      - name: Build the tests
-        run: |
-          cargo test --locked --no-run -p vendetta-transcription
-          cargo test --locked --no-run -p vendetta-protocol-rt
-          cargo test --locked --no-run -p vendetta-base
-      # The runner has no ffmpeg, and Homebrew builds it from source on Intel, for longer than all the rest.
-      - name: ffmpeg
-        timeout-minutes: 5
-        run: |
-          .github/scripts/retry curl -fsSL -o "$RUNNER_TEMP/ffmpeg.gz" \
-            https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64.gz
-          echo "929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106  $RUNNER_TEMP/ffmpeg.gz" | shasum -a 256 -c
-          mkdir "$RUNNER_TEMP/bin"
-          gunzip -c "$RUNNER_TEMP/ffmpeg.gz" > "$RUNNER_TEMP/bin/ffmpeg"
-          chmod +x "$RUNNER_TEMP/bin/ffmpeg"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # The decoder must start under the limits macOS allows.
-      - name: Audio decoding
-        timeout-minutes: 10
-        run: |
-          cargo test --locked -p vendetta-transcription audio:: -- --include-ignored --skip ffmpeg_cuts_twenty_minutes
-      # What only macOS can tell: a send there blocks but for a flag its headers don't name.
-      # A regression hangs, so the step has a limit of its own.
-      - name: Sends that must not wait
-        timeout-minutes: 10
-        run: |
-          cargo test --locked -p vendetta-protocol-rt bounded::
-          cargo test --locked -p vendetta-base conduit::
-
-  dictation-macos:
-    needs: plan
-    if: needs.plan.outputs.dictation == 'true'
-    runs-on: macos-15-intel
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: swift test --package-path plugins/dictation-macos

@@ -108,7 +108,7 @@ Each check has a tier. A change runs the gate, about a minute: rustfmt on the ch
 `--run` runs the `before` commands, then each check through `tests/slot`, and goes on past failures. It reruns each failure once, alone, and exits nonzero if one fails again; one that passes is reported as a flake.
 
 - **While you work**, test only what you touch: `tests/slot cargo check -p CRATE`, `tests/slot cargo nextest run -p CRATE NAME`, and the integration test you change, `tests/slot --integration python3 tests/X.py`.
-- **Before you merge**, the pull request's `gate` and Mac jobs are green. A flake it reports is to report, no reason to rerun everything.
+- **Before you merge**, the pull request's `gate` is green. The Mac jobs and the change's nightly checks run after the merge. A flake it reports is to report, no reason to rerun everything.
 - **Never** run `--tier deploy`, `--tier nightly`, or the whole suite for one change.
 
 Some checks name what the host must have, such as a provider's CLI, Chrome, or Podman. A check with no paths in the map is run by hand.
