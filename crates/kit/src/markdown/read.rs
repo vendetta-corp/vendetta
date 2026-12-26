@@ -595,11 +595,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Whether the line before the one at `at` is blank, in its quote if it is in one.
+/// Whether the line before the one at `at` is blank, in its quote if it is in one; one of a tab
+/// is only what `lines.rs` put there.
 fn after_blank(text: &str, at: usize) -> bool {
     let above = text[..at].rfind('\n').map_or("", |end| &text[..end]);
     let line = &above[above.rfind('\n').map_or(0, |start| start + 1)..];
-    line.trim_matches(['>', ' ', '\t']).is_empty()
+    line.trim_matches(['>', ' ']).is_empty()
 }
 
 fn callout(kind: BlockQuoteKind) -> Callout {

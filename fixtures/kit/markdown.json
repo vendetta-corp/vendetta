@@ -190,5 +190,7 @@
   {"text": "- a\n- b\n- c\n\n-",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": []}]}]},
   {"text": "1. a\n\n   b\n2. c\n\n3. d",
-   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "d"}]}]}]}]}
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "d"}]}]}]}]},
+  {"text": "Then:\n3. three\n4. four",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Then:"}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "three"}]}]}, {"marker": "4.", "blocks": [{"type": "paragraph", "runs": [{"text": "four"}]}]}]}]}
 ]

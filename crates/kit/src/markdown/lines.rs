@@ -370,6 +370,12 @@ impl Lines {
         if whole.is_some() && item.is_none() {
             self.part(marks);
         }
+        // A list may start at any number right under text; the line put between is no blank line.
+        let numbered = marker(rest).is_some() && rest.starts_with(|c: char| c.is_ascii_digit());
+        if numbered && self.after_text && !next_item && self.table.is_none() {
+            self.text.push_str(marks.trim_end());
+            self.push("\t");
+        }
         let fence = Fence::opens(&line);
         // HTML is text, and Markdown in it is Markdown: no line starts a block of it.
         let html = line[at..].strip_prefix('<').is_some_and(|rest| {

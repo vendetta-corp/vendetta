@@ -417,6 +417,22 @@ fn items_part_only_where_a_blank_line_is() {
     assert_eq!(sizes("1. a\n\n   b\n2. c"), [2]);
 }
 
+#[test]
+fn a_list_under_text_may_start_at_any_number() {
+    assert_eq!(markers("Then:\n3. three\n4. four"), ["3.", "4."]);
+    assert_eq!(said("Then:\n3. three"), "Then:three");
+    for text in [
+        "> Then:\n> 3. three\n> 4. four",
+        "- Then:\n  3. three\n  4. four",
+    ] {
+        let found = format!("{:?}", blocks(text));
+        assert!(
+            found.contains("\"3.\"") && found.contains("\"4.\""),
+            "{found}"
+        );
+    }
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
