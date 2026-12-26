@@ -1,5 +1,6 @@
 //! What an agent asks: todos, structured questions and their menus, and approvals with their buttons.
 
+use super::waiting::Block;
 use super::*;
 use crate::app_wire::{Answerable, UnanswerableReason as Why, unanswerable_notice};
 use crate::questions::Unfit;
@@ -340,23 +341,19 @@ impl Router {
         self.input_block(agent).is_none()
     }
 
-    /// Why the agent takes no message now, as its worker says, or that this is
-    /// not known; `None` when it takes one.
-    pub(super) fn input_block(
-        &mut self,
-        agent: &Agent,
-    ) -> Option<Option<vendetta_protocol::InputBlockReason>> {
+    /// Why the agent takes no message now; `None` when it takes one.
+    pub(super) fn input_block(&mut self, agent: &Agent) -> Option<Block> {
         let read = self.call(
             "read_agent",
             json!({"id": agent.id, "lines": 1, "check_input": true}),
         );
         let checked = match read {
             Ok(checked) if checked["id"] == agent.id && checked["untrusted"] == true => checked,
-            _ => return Some(None),
+            _ => return Some(Block::Unread),
         };
         let reason = &checked["input_blocked_reason"];
         (checked["input_ready"] != true || !reason.is_null())
-            .then(|| serde_json::from_value(reason.clone()).ok())
+            .then(|| Block::Reason(serde_json::from_value(reason.clone()).ok()))
     }
 
     /// Whether `update` goes past the card shown: one of the agent's terminal,
@@ -546,25 +543,26 @@ impl Router {
 
     /// Holds a message the agent cannot take this moment for a reason that
     /// passes by itself (its state unknown, its bridge settling), nothing of it
-    /// typed. False for the plain refusal: it cannot wait, or its agent read
-    /// ready and refused it again and again.
+    /// typed. One tried again and refused by an agent that reads ready is tried
+    /// less and less often. False when it cannot wait.
     pub(super) fn hold_passing(
         &mut self,
         index: usize,
         update: &Incoming,
         agent: &Agent,
+        block: Block,
     ) -> Result<bool> {
-        let key = &agent.conversation_key;
-        let tried = self.retried.get(key).map_or(0, |(_, times)| *times);
-        if !self.holds_behind_approval(index, update)
-            || (self.retries(key, update) && tried >= MAX_REFUSED_FREE)
-        {
+        if !self.holds_behind_approval(index, update) {
             return Ok(false);
         }
-        let key = key.clone();
+        let key = agent.conversation_key.clone();
+        let tried = self.retries(&key, update).then(|| self.retried[&key].1);
         self.hold(update, agent)?;
-        if self.held_prompts.contains_key(&key) {
-            self.say_why(&key, agent)?;
+        if let Some(held) = self.held_prompts.get_mut(&key) {
+            held.wait.next_try = tried
+                .filter(|times| *times > 0)
+                .map(|times| Instant::now() + waiting::between_tries(self.retry_after, times));
+            self.say_why(&key, agent, Some(block))?;
         }
         Ok(true)
     }
@@ -582,51 +580,65 @@ impl Router {
                 self.hold_behind_approval(update, agent)?;
                 Ok(true)
             }
-            AgentState::Unknown => self.hold_passing(index, update, agent),
+            AgentState::Unknown => self.hold_passing(index, update, agent, Block::Reason(None)),
             _ => Ok(false),
         }
     }
 
     /// Shows on each message held for `key` what it waits for, as `agent` reads
-    /// now. A chat that marks no message is told once, of a wait that lasts.
-    pub(super) fn say_why(&mut self, key: &str, agent: &Agent) -> Result<()> {
+    /// now and its worker says (`block`). A chat that marks no message is told
+    /// once of a wait that lasts, and once of one that may need the owner.
+    pub(super) fn say_why(&mut self, key: &str, agent: &Agent, block: Option<Block>) -> Result<()> {
+        use vendetta_protocol::InputBlockReason as Reason;
         let name = self.harnesses().name(agent.provider.as_str()).to_owned();
+        let carded = self.questions.contains_key(key) || self.terminal_holds(key);
         let Some(held) = self.held_prompts.get_mut(key) else {
             return Ok(());
         };
-        let passes = !agent.question_pending
-            && matches!(
-                agent.state,
-                AgentState::Unknown | AgentState::Idle | AgentState::Input | AgentState::Running
-            );
-        if !passes {
-            held.passing = None;
+        // These have a card or a notice of their own.
+        let own = agent.question_pending || agent.state == AgentState::Approval || carded;
+        if own {
+            held.wait.since = None;
         }
-        let waited = passes.then(|| *held.passing.get_or_insert_with(|| (Instant::now(), false)));
-        let lasts = waited.is_some_and(|(since, _)| since.elapsed() >= self.passing_wait);
-        let told = waited.is_some_and(|(_, told)| told);
-        let does = match agent.state {
-            _ if agent.question_pending => "asks a question",
-            AgentState::Approval => "asks for approval",
-            AgentState::Limited => "is at its usage limit",
-            AgentState::Unknown if lasts => "does not say what it is doing",
-            AgentState::Unknown => "is between two steps",
-            AgentState::Running => "is checking a command",
-            AgentState::Idle | AgentState::Input => "is finishing a step",
+        let since = (!own).then(|| *held.wait.since.get_or_insert_with(Instant::now));
+        held.wait.stop_drops |= !own;
+        let lasts = since.is_some_and(|since| since.elapsed() >= self.passing_wait);
+        let (what, passes) = match (agent.state, block) {
+            _ if agent.question_pending => (format!("{name} asks a question"), false),
+            (AgentState::Approval, _) | (_, Some(Block::Reason(Some(Reason::Approval)))) => {
+                (format!("{name} asks for approval"), false)
+            }
+            (_, Some(Block::Reason(Some(Reason::QuestionPending)))) => {
+                (format!("{name} asks a question"), false)
+            }
+            (AgentState::Limited, _) => (format!("{name} is at its usage limit"), false),
+            (AgentState::Unknown, _) if lasts => {
+                (format!("{name} does not say what it is doing"), true)
+            }
+            (AgentState::Unknown, _) => (format!("{name} is between two steps"), true),
+            (_, Some(Block::Unread)) => (format!("Vendetta can't reach {name}"), true),
+            (_, Some(Block::Reason(reason)))
+                if !waiting::passing(reason) && reason != Some(Reason::Unavailable) =>
+            {
+                let why = reason.map_or("", Reason::message);
+                (why.trim_end_matches('.').to_owned(), false)
+            }
+            (_, block) => (
+                format!("{name} can't take it this moment"),
+                !matches!(block, Some(Block::Reason(Some(Reason::Unavailable)))),
+            ),
         };
-        let why = format!("Waiting: {name} {does}");
-        if held.why.as_ref() != Some(&why) {
-            held.why = Some(why.clone());
+        let why = format!("Waiting: {what}");
+        if held.wait.why.as_ref() != Some(&why) {
+            held.wait.why = Some(why.clone());
             for update in held.updates.clone() {
                 self.show_why(key, &update);
             }
         }
-        if !lasts || told {
-            return Ok(());
-        }
         let held = self.held_prompts.get_mut(key).unwrap();
-        if let Some((_, told)) = &mut held.passing {
-            *told = true;
+        let told = &mut held.wait.told[usize::from(!passes)];
+        if !lasts || std::mem::replace(told, true) {
+            return Ok(());
         }
         let goes = match held.len() {
             1 => "Your message goes",
@@ -648,7 +660,10 @@ impl Router {
 
     /// Shows on `update`, held for `key`, what it waits for.
     pub(super) fn show_why(&mut self, key: &str, update: &Incoming) {
-        let why = self.held_prompts.get(key).and_then(|held| held.why.clone());
+        let why = self
+            .held_prompts
+            .get(key)
+            .and_then(|held| held.wait.why.clone());
         if let (Some(why), Some(message)) = (why, update.message_id.as_deref())
             && let Some(transport) = self.effect_or_skip()
         {
@@ -677,6 +692,15 @@ impl Router {
         };
         self.retried
             .insert(key.to_owned(), (update.sequence, times));
+    }
+
+    /// What waits for `key` met something that holds it again: once that is
+    /// over, it is tried at once.
+    pub(super) fn blocked_again(&mut self, key: &str) {
+        self.found_held(key);
+        if let Some(held) = self.held_prompts.get_mut(key) {
+            held.wait.next_try = None;
+        }
     }
 
     /// What was tried again met something that does hold the terminal.

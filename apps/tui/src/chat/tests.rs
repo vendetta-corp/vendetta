@@ -31,6 +31,7 @@ pub(crate) fn view(frames: &[Value]) -> ChatView {
         None,
     );
     view.answer_guard = std::time::Duration::ZERO;
+    view.here = true;
     view.rebuild();
     view
 }
@@ -74,13 +75,10 @@ fn search_filters_by_title_and_enter_opens_the_first_match() {
     press(&mut view, KeyCode::Enter);
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.model.open.as_deref(), Some("t2"));
-    // Opening it read it.
-    assert!(
-        view.model
-            .outbox
-            .iter()
-            .any(|f| f["type"] == "read" && f["topic"] == "t2")
-    );
+    // Read as it shows, not before.
+    assert!(!reads(&view, "t2"));
+    drawn(&mut view, 120, 30);
+    assert!(reads(&view, "t2"));
 }
 
 #[test]
@@ -115,9 +113,17 @@ fn a_digit_opens_its_row_and_the_composer_sends_to_the_open_chat() {
 
 fn drawn(view: &mut ChatView, width: u16, height: u16) -> Vec<String> {
     let icons = IconSet::detect(vendetta_protocol::Icons::Text);
-    crate::test_support::rows(width, height, |frame| {
+    let rows = crate::test_support::rows(width, height, |frame| {
         view.draw(frame, frame.area(), &icons, false, None)
-    })
+    });
+    view.look(false);
+    rows
+}
+
+/// Whether the view asked to mark `topic` read.
+fn reads(view: &ChatView, topic: &str) -> bool {
+    let mut sent = view.model.outbox.iter();
+    sent.any(|f| f["type"] == "read" && f["topic"] == topic)
 }
 
 #[test]
@@ -143,6 +149,7 @@ fn a_reply_to_the_open_chat_is_read_while_the_owner_types() {
     press(&mut view, KeyCode::Char('2'));
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.focus, Focus::Composer);
+    drawn(&mut view, 120, 30);
     view.model.outbox.clear();
     let reply = frames
         .iter()
@@ -151,14 +158,38 @@ fn a_reply_to_the_open_chat_is_read_while_the_owner_types() {
     let mut changed = model::Changed::default();
     view.absorb(Incoming::Frame(reply.clone()), &mut changed);
     view.settle(changed);
-    assert!(
-        view.model
-            .outbox
-            .iter()
-            .any(|f| f["type"] == "read" && f["topic"] == "t1"),
-        "{:?}",
-        view.model.outbox
-    );
+    assert!(reads(&view, "t1"), "{:?}", view.model.outbox);
+}
+
+#[test]
+fn a_reply_to_an_open_chat_nobody_looks_at_stays_unread_until_they_do() {
+    let frames = fixture("sync.json");
+    let reply = frames
+        .iter()
+        .find(|f| f["type"] == "message" && f["message"]["topic"] == "t1")
+        .unwrap();
+    // The chat is open behind another screen, or its owner is away.
+    for away in [(|view| view.off_screen()) as fn(&mut ChatView), |view| {
+        view.set_here(false)
+    }] {
+        let mut view = view(&frames[..1]);
+        press(&mut view, KeyCode::Char('2'));
+        drawn(&mut view, 120, 30);
+        assert!(reads(&view, "t1"), "opened and seen");
+        view.model.outbox.clear();
+        away(&mut view);
+        let mut changed = model::Changed::default();
+        view.absorb(Incoming::Frame(reply.clone()), &mut changed);
+        view.settle(changed);
+        view.look(false);
+        assert!(!reads(&view, "t1"), "{:?}", view.model.outbox);
+        assert!(view.model.unread("t1") > 0);
+        // Back: read at once.
+        view.set_here(true);
+        drawn(&mut view, 120, 30);
+        assert!(reads(&view, "t1"), "{:?}", view.model.outbox);
+        assert_eq!(view.model.unread("t1"), 0);
+    }
 }
 
 #[test]
@@ -182,6 +213,7 @@ fn ctrl_x_interrupts_a_running_turn_and_asks_before_stopping_an_idle_agent() {
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     assert_eq!(view.model.outbox[0]["action"], "interrupt");
     view.open_chat("t2");
+    drawn(&mut view, 120, 30);
     view.model.outbox.clear();
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     assert!(view.model.outbox.is_empty());
@@ -210,6 +242,7 @@ fn rows_wrap_at_words() {
 fn an_unanswered_interrupt_reads_stopping_and_goes_once() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.open_chat("t1");
+    drawn(&mut view, 120, 30);
     view.model.outbox.clear();
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     let request = view.model.outbox[0]["request"].clone();
@@ -2032,9 +2065,11 @@ fn tab_opens_the_next_chat_needing_the_owner_and_says_when_none_does() {
     view.rebuild();
     view.focus = Focus::List;
     press(&mut view, KeyCode::Tab);
+    drawn(&mut view, 120, 30);
     assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
     assert!(view.filter.query.is_empty());
     press(&mut view, KeyCode::Tab);
+    drawn(&mut view, 120, 30);
     assert_eq!(view.model.open.as_deref(), Some(second.as_str()));
     view.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
     assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
@@ -2125,6 +2160,7 @@ fn rows_say_a_chats_last_words_beneath_it_and_beside_it_when_crowded() {
     assert!(row.contains("· Reviewed"), "{row}");
     // A draft left there shows on its line in their place.
     view.open_chat("t2");
+    drawn(&mut view, 120, 30);
     press(&mut view, KeyCode::Enter);
     typed(&mut view, "check the tests");
     press(&mut view, KeyCode::Esc);
@@ -2189,6 +2225,7 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
         ]}),
     ));
     view.open_chat("t2");
+    drawn(&mut view, 120, 30);
     view.key(alt_period);
     let labels: Vec<String> = view
         .chat_menu

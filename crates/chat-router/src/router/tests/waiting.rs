@@ -550,32 +550,67 @@ fn a_message_after_a_restart_that_failed_restores_the_conversation() {
     assert_eq!(resume_calls(&harness).len(), 1);
 }
 
-/// An exit nobody asked for sends nothing on by itself, and says what happened;
-/// an agent only missing from a listing keeps what waits for it.
+/// An agent that exits by itself: what waited restores the conversation, as a
+/// message sent now does. One only missing from a listing keeps it waiting.
 #[test]
-fn what_waits_for_an_agent_that_exited_is_said_not_to_have_gone() {
-    let (_directory, harness, mut router) = waiting(true, &["first"]);
+fn what_waits_for_an_agent_that_exited_restores_the_conversation() {
+    let (_directory, harness, mut router) = waiting(true, &["first", "second"]);
     let listed = std::mem::take(&mut harness.lock().agents);
     router.tick().unwrap();
-    assert_eq!(router.held_prompts["conversation-a"].len(), 1);
-    assert_eq!(said(&harness, "dropped"), 0, "it may be back");
+    assert_eq!(router.held_prompts["conversation-a"].len(), 2);
     harness.lock().agents = listed;
     router.tick().unwrap();
     exited(&harness);
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent_prompts(&harness), ["first", "second"]);
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert!(cancelled(&harness).is_empty());
+    assert_eq!(said(&harness, "dropped"), 0);
+}
+
+/// Once for each message: one whose agent exits again starts no third.
+#[test]
+fn what_waits_restores_a_conversation_whose_agent_exits_only_once() {
+    let (_directory, harness, mut router) = waiting(true, &["first"]);
+    exited(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("unknown");
     router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert_eq!(router.held_prompts["conversation-a"].len(), 1);
+    exited(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert!(sent_prompts(&harness).is_empty());
     assert_eq!(
         said(
             &harness,
-            "The agent exited before what waited here could go. The message that waited for the agent was dropped."
+            "The agent exited before what waited here could go."
         ),
         1,
         "{:?}",
         sent_text(&harness)
     );
-    assert_eq!(cancelled(&harness), ["1"]);
-    router.tick().unwrap();
-    assert!(sent_prompts(&harness).is_empty());
-    assert!(resume_calls(&harness).is_empty());
+}
+
+/// A voice note heard once its agent has exited restores the conversation too,
+/// but not one that a Stop ended.
+#[test]
+fn a_voice_note_heard_after_its_agent_exited_restores_the_conversation() {
+    let (_directory, harness, mut router, gate) = transcribing();
+    exited(&harness);
+    gate.store(true, Ordering::SeqCst);
+    settle_voice(&mut router).unwrap();
+    for _ in 0..4 {
+        router.tick().unwrap();
+        let _ = settle_voice(&mut router);
+    }
+    assert_eq!(sent_prompts(&harness), ["spoken", "behind it"]);
+    assert_eq!(resume_calls(&harness).len(), 1);
 }
 
 #[test]

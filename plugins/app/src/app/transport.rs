@@ -34,6 +34,7 @@ impl App {
             public_url: None,
             quiet: false,
             routine: false,
+            flagged: false,
             alerting: false,
             note: false,
             record: None,
@@ -221,7 +222,7 @@ impl App {
             let _ = state.save();
         }
         if !self.quiet {
-            notify_alerting(&mut state, &body, self.alerting);
+            notify_as(&mut state, &body, self.alerting, self.flagged);
         } else {
             // Judged before marking: a reply that would have pushed.
             if let Some(line) = quiet_turn_skip(&state, &body) {
@@ -833,6 +834,10 @@ impl Transport for App {
         self.routine = routine;
     }
 
+    fn set_flagged(&mut self, flagged: bool) {
+        self.flagged = flagged;
+    }
+
     fn set_alerting(&mut self, alerting: bool) {
         self.alerting = alerting;
     }
@@ -1060,6 +1065,7 @@ impl Transport for App {
         self.backfilled = Backfilled::default();
         self.quiet = false;
         self.routine = false;
+        self.flagged = false;
     }
 
     fn max_file_bytes(&self) -> Option<u64> {
