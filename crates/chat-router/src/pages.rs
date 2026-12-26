@@ -3,7 +3,7 @@
 //! another machine. Each is read where the agent runs and copied here under a
 //! name of its own, and the link pointed at the copy.
 
-use super::{Agent, Router};
+use super::{Agent, Router, progress::escape_markdown};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
@@ -30,6 +30,8 @@ struct PageLink {
     /// The whole link and its label's source, for a link whose page
     /// cannot be copied: it shows as its label.
     link: Option<(Range<usize>, Range<usize>)>,
+    /// Written as plain text, neither a Markdown link nor in `<…>`.
+    bare: bool,
     named: Named,
 }
 
@@ -103,6 +105,7 @@ fn page_links(text: &str) -> Vec<PageLink> {
                 found.push(PageLink {
                     target: range.start + at..range.start + at + dest_url.len(),
                     link: label.map(|label| (range.clone(), label)),
+                    bare: false,
                     named,
                 });
             }
@@ -126,6 +129,7 @@ fn page_links(text: &str) -> Vec<PageLink> {
                         found.push(PageLink {
                             target: range.start + at..range.start + at + token.len(),
                             link: None,
+                            bare: true,
                             named,
                         });
                     }
@@ -276,10 +280,15 @@ impl Router {
                 }
             };
             match (path, link.link) {
-                (Some(path), _) => edits.push((
-                    link.target,
-                    format!("file://{}", path.display()).replace(' ', "%20"),
-                )),
+                (Some(path), _) => {
+                    let file = format!("file://{}", path.display()).replace(' ', "%20");
+                    // A file's address alone is no link: only a web client's is.
+                    let file = match link.bare {
+                        true => format!("[{}]({file})", escape_markdown(&link.named.page)),
+                        false => file,
+                    };
+                    edits.push((link.target, file));
+                }
                 // It still opens in the web client it names.
                 (None, _) if agent.sandbox.is_none() && link.named.web.is_some() => {}
                 (None, Some((whole, label))) => edits.push((whole, text[label].to_owned())),
