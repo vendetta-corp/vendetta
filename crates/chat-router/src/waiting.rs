@@ -146,7 +146,12 @@ impl Router {
             self.save()?;
             let mut result = self.handle_input(&update, None);
             if let Some(mut later) = later {
-                later.after_exit = self.transport.capabilities().owner_chat;
+                // Refused, the stop ended nothing: they wait for the agent.
+                let ends = self.state.topics.iter().any(|topic| {
+                    topic.conversation_key == key
+                        && matches!(topic.pending, Some(Pending::Terminate { .. }))
+                });
+                later.after_exit = ends || self.stopped(&later.process_key);
                 self.held_prompts.insert(key.clone(), later);
             }
             if let Err(error) = &result {
