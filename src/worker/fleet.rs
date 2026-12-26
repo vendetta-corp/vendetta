@@ -1818,7 +1818,15 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         "fleet_create",
         json!({"worker": worker, "params": forwarded}),
         CALL_TIME,
-    )?;
+    )
+    .map_err(|error| {
+        match vendetta_protocol::rpc::launch::refuses_chat(&format!("{error:#}")) {
+            true => anyhow::anyhow!(vendetta_protocol::rpc::launch::runs_older(&format!(
+                "computer {worker}"
+            ))),
+            false => error,
+        }
+    })?;
     // Its place as this worker names it; a run being made there is a worker's name already.
     if let Some(there) = result["place"].as_str()
         && (result["job"].is_null() || result["clone"].is_object())

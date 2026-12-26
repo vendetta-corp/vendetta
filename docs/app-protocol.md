@@ -95,7 +95,10 @@ newest message comes until an app opens the chat or takes part in it. Until it i
 chat's topic carries `history: "retrying"`; a read that fails makes it `failed` and is tried
 again after 30 s, then less often, up to hourly, or once its worker can be reached.
 Clients show "Loading history", or "Couldn't load this chat's history" with Retry, below
-any messages the chat has, and never call such a chat empty. Retry sends
+any messages the chat has, and never call such a chat empty. A chat without messages whose
+conversation no worker has any more is `missing`, "History not found". One without an agent,
+because the agent Create started is gone or never joined it, is `unconnected`, "Not connected
+to its agent", and its state is `exited`. Retry sends
 `retry_history {topic}`, which has no reply: the topic reads `retrying` while the server
 reads it at once. Once read, it loses `history` and the messages arrive, without those
 the client's `known` said it holds.
@@ -244,7 +247,8 @@ Events (`type`):
   update available" (the kit's `update_label`) with Restart: see `restart`.
   `history`, live state, is `failed` while the chat's history could not be read from its
   transcript, and `retrying` while it is not read yet, as after a restart, until it is read
-  (absent) or fails: see [Synchronization](#synchronization).
+  (absent) or fails; `missing` or `unconnected` when there is none to read: see
+  [Synchronization](#synchronization).
   `ended`, live state, only on an `exited` chat, is why its conversation can't continue
   (its saved conversation or its project is gone), the sentence a `send` to it would be
   refused with: clients show it with Delete in place of the composer. The server reads
@@ -1799,8 +1803,9 @@ agent's input.
 `retry {topic}` runs a failed start again in the same chat and replies `RetriedStart`
 `{topic}`; it is refused unless `start` is `failed` with `retry`. The server picks what
 runs: a process of the start that still runs is waited on again, else the agent is
-started again with the same choices. A start that never read its process waits on the
-agent listed in its pane, and starts nothing unless exactly one is listed. A check the server
+started again with the same choices. A start that never read its process waits on the agent
+listed with the chat's id, which every agent carries from Create (`create_agent`'s `chat`), and
+starts nothing while its terminal shows no such agent. A check the server
 cannot make fails the start again. The first message goes with it. An agent Retry starts
 takes the chat over from the one before it, which exited. Failures that offer
 Retry: the launch was refused, the process exited before it took input, it took no input

@@ -375,7 +375,7 @@ fn forward(
 /// sharer's sandbox refuses, and whether it is only a check, which starts
 /// nothing at the sharer's either.
 pub(super) fn shared_create(args: &Value, mut base: Value) -> Value {
-    for field in ["provider", "name", "model", "effort"] {
+    for field in ["provider", "name", "model", "effort", "chat"] {
         if let Some(value) = args.get(field).filter(|value| value.is_string()) {
             base[field] = value.clone();
         }
