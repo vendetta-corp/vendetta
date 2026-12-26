@@ -686,6 +686,38 @@ jq -r "$2" $files
         check('a run of an older commit does not start at a newer one', base([(e, 'push'), (b, 'push')]) == b)
 
 
+def ask_again_cases():
+    """Which red runs ask for their runners again (.github/scripts/ask-again), on made-up runs."""
+    short = 'The job was not acquired by Runner of type hosted even after multiple attempts'
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / 'gh').write_text(f"""#!/bin/sh
+case "$2 $*" in *rerun*) echo "$2" >> {root}/asked; exit ;; */jobs*) file=jobs ;; */annotations*) file=$(echo "$2" | cut -d/ -f5) ;; */workflows/*) file=newest ;; *) file=run ;; esac
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" {root}/$file
+""")
+        (root / 'gh').chmod(0o755)
+
+        def asked(*jobs, newest=7):
+            (root / 'asked').unlink(missing_ok=True)
+            (root / 'jobs').write_text(json.dumps({'jobs': [{'id': 100 + at, 'name': name, 'conclusion': conclusion}
+                                                            for at, (name, conclusion, _) in enumerate(jobs)]}))
+            for at, (*_, message) in enumerate(jobs):
+                (root / str(100 + at)).write_text(json.dumps([{'message': message}] if message else []))
+            (root / 'run').write_text(json.dumps({'workflow_id': 5, 'head_branch': 'main'}))
+            (root / 'newest').write_text(json.dumps({'workflow_runs': [{'id': newest}]}))
+            done = subprocess.run([ROOT / '.github/scripts/ask-again', '7'], capture_output=True, text=True,
+                                  env={**os.environ, 'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root}:{os.environ["PATH"]}'})
+            check('ask-again ends well', done.returncode == 0, done)
+            return (root / 'asked').read_text() if (root / 'asked').exists() else ''
+        mac, other, result = ('build / mac 1/2', 'cancelled', short), ('nightly / web', 'success', ''), ('result', 'failure', '')
+        check('a run red only for want of a Mac asks again', asked(mac, other, result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
+        check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
+        check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
+        check('not one a newer run follows', asked(mac, result, newest=8) == '')
+        check('not one cancelled before a job began', asked(other) == '')
+
+
 def tools_cases():
     """A change to the tools plugin or the worker's tools module selects the tools checks: no hub of
     run.py's map leaves it with none."""
@@ -741,6 +773,7 @@ def main():
     quarantine_cases()
     spec_cases()
     last_green_cases()
+    ask_again_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()
