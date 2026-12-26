@@ -29,15 +29,16 @@ takes `?policy=ORIGIN,…`.
 
 ## Relay
 
-Each control connection of the coordinator's app and ntfy goes over a link channel to one linked
-worker (the Master's first) and is served there, in the worker's process, as plugin
+All control connections of the coordinator's app, or of its ntfy, go over link channels to one linked
+worker (the Master's first) and are served there, in the worker's process, as plugin
 `coordinator-NAME` (`src/worker/relay.rs`), which sees the fleet. Rules:
 
 - A relayed connection has the plugin's rights, never the owner's. The owner gate and pairing
   decide what a device may do, as on a worker.
 - The coordinator's app serves the fleet's Master as though its config had `[master.start]`;
-  starting it is the relay worker's `master_start` to allow. Only chats the relay worker lists as
-  its own take its name.
+  starting it is the relay worker's `master_start` to allow.
+- Every key and prompt a relayed plugin has names its worker (`computers`), the relay worker's too:
+  compare them whole.
 - Secrets: the relay hello carries the `{ secret }` references of `coordinator.toml`, names only,
   never values. The relay worker reads them as its own, for `coordinator-NAME` alone. The
   coordinator never reads a vault.
@@ -46,7 +47,7 @@ worker (the Master's first) and is served there, in the worker's process, as plu
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels see only the
   worker's own and never relay.
 - Failover: a link that drops, flaps or hangs never ends a plugin (`Kept`); its connections move
-  to the next linked worker.
+  together to the next linked worker, and stay there while one is open.
 - Badge: one read state. A linked worker's app writes read markers by `fleet_key` (a deleted
   chat's at its last message) and sends them whole on its link (`reads`); the coordinator merges
   them and its app reads its chats up to them. Format: `vendetta_protocol_rt::app_reads`.
@@ -56,7 +57,7 @@ worker (the Master's first) and is served there, in the worker's process, as plu
   coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them
   (`deleted-chats.json`) until the worker its app is on deleted their chats. One whose worker does
   not answer waits; one that runs again in a process the deletion never knew keeps its chats and
-  marks. A chat bound by its worker's own key and one by the wrapped key are the same.
+  marks.
 - A worker's newer link closes its older one at once; a reused channel number belongs to the
   newest stream alone.
 

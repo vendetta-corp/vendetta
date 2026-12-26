@@ -145,8 +145,6 @@ pub struct Harness {
     pub unsaved: std::collections::HashSet<String>,
     /// A worker too old to know `conversation_unsaved`.
     pub unsaved_unknown: bool,
-    /// The newest message the platform keeps of each chat, by its thread.
-    pub activity: HashMap<String, u64>,
     /// The worker's notes for agents' chats, oldest first.
     pub notes: Vec<Value>,
     /// Notes between people in the shared chat of `conversation-a`.

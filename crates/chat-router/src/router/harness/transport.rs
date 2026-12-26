@@ -389,13 +389,6 @@ impl Transport for FakeTransport {
         ensure!(!harness.fail_confirm, "confirmation read failed");
         Ok(harness.remote_name.as_deref() == Some(name))
     }
-    fn chat_activity(&self, destination: &Destination) -> Option<u64> {
-        let harness = self.0.lock();
-        harness
-            .activity
-            .get(destination.thread.as_deref()?)
-            .copied()
-    }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         let mut harness = self.0.lock();
         harness.deleted_topics.push(destination.clone());

@@ -295,21 +295,48 @@ fn app_chats_show_kept_and_when_auto_delete_removes_them() {
     );
 }
 
+const DESK: &str = "00112233aabbccdd";
+
+/// The agent runs on the worker `desk`, as the coordinator's app has its keys.
+fn on_desk(harness: &Arc<Mutex<Harness>>) {
+    let mut h = harness.lock();
+    for (field, kind) in [
+        ("conversation_key", "conversation"),
+        ("process_key", "process"),
+    ] {
+        let own = match kind {
+            "process" => vendetta_protocol::process_key("boot", "omp", 7, "1"),
+            _ => vendetta_protocol::serialized_key(kind, &["omp", "session-a"]),
+        };
+        h.agents[0][field] = json!(vendetta_protocol::worker_key(DESK, &own).unwrap());
+    }
+}
+
+fn name_desk(hub: &crate::app::Hub) {
+    let mut state = hub.lock();
+    state.set_worker_names(vec![DESK.into()], vec!["desk".into()]);
+}
+
 #[test]
 fn app_chats_name_the_coordinator_worker_their_agent_runs_on() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
+    on_desk(&harness);
     router.tick().unwrap();
+    // Its key says where it runs; the name comes with the fleet's workers.
     assert!(app_topic(&hub).get("worker").is_none());
-    // The relayed worker's own entries name none: the coordinator's app names it.
-    let own = crate::app_wire::TopicWorker {
-        id: "00112233aabbccdd".into(),
-        name: "desk".into(),
-    };
-    hub.lock().set_own_worker(Some(own));
+    name_desk(&hub);
     assert_eq!(
         app_topic(&hub)["worker"],
-        json!({"id": "00112233aabbccdd", "name": "desk"})
+        json!({"id": DESK, "name": "desk"})
     );
+    // Whichever worker the app is relayed to.
+    hub.lock()
+        .set_own_worker(Some(crate::app_wire::TopicWorker {
+            id: "8899aabbccddeeff".into(),
+            name: "vm".into(),
+        }));
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
     let cursor = hub.lock().seq;
     // A fleet entry names its worker, with that worker's pid and pane.
     harness.lock().agents[0]["worker"] = json!({"id": "8899aabbccddeeff", "name": "vm", "pid": 41, "pane": "%0", "window": "@1", "session": "$0"});
@@ -349,31 +376,20 @@ fn a_workers_own_app_names_its_own_chats_with_itself() {
         }),
         "every device hears of it"
     );
-    // On the coordinator's own app, the relaying worker's name wins.
-    let desk = crate::app_wire::TopicWorker {
-        id: "8899aabbccddeeff".into(),
-        name: "desk".into(),
-    };
-    hub.lock().set_own_worker(Some(desk));
-    assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
-    hub.lock().set_own_worker(None);
     hub.lock().set_self_worker(None);
     assert!(app_topic(&hub).get("worker").is_none());
 }
 
 #[test]
 fn a_chat_keeps_the_worker_it_last_named_once_the_listings_lack_it() {
-    let desk = crate::app_wire::TopicWorker {
-        id: "00112233aabbccdd".into(),
-        name: "desk".into(),
-    };
     for own in [true, false] {
         let (_directory, harness, hub, mut router) = app_fixture("idle");
+        on_desk(&harness);
         router.tick().unwrap();
-        hub.lock().set_own_worker(Some(desk.clone()));
+        name_desk(&hub);
         assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
-        // Its agent gone: its history keeps it the relaying worker's own; a chat
-        // listed nowhere keeps the worker it last named.
+        // Its agent gone: its history lists it with no worker's name, or a chat
+        // is listed nowhere: it keeps the worker its key names.
         let mut harness = harness.lock();
         let key = harness.agents[0]["conversation_key"].clone();
         harness.agents.clear();

@@ -2607,14 +2607,14 @@ worker's own plugins and HUD read its own.
 ### The coordinator's plugins
 
 `coordinator.toml`'s `[plugins.app]` and `[plugins.ntfy]` run on the coordinator, with
-their state in its `plugins/vendetta/`, once a first worker links. Each of their control
-connections is relayed to one linked owner worker (never one on a host another worker
+their state in its `plugins/vendetta/`, once a first worker links. All of a plugin's control
+connections are relayed to one linked owner worker (never one on a host another worker
 made), `master_worker` first, else the first enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
-passes the plugin's frames through. The worker serves the channel in its own process
+passes the plugin's frames through, with the worker's id on each key and prompt that worker names as its own, and off it again on the way in. The worker serves the channel in its own process
 as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
 coordinator opens for routing stay owner calls that see only that worker's own. The
-coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so does
-the plugin's connection, and it connects again through the next linked worker.
+coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so do
+the plugin's connections, and it connects again through the next linked worker, which it keeps while a connection is open.
 
 The relay hello also carries `references`: every `{ secret = REF }` in
 `coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is

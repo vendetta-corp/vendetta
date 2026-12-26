@@ -766,42 +766,6 @@ fn a_typed_stop_ends_a_resumed_agent_that_is_not_ready() {
     assert!(router.state.topics[0].pending.is_none());
 }
 
-/// A conversation that comes under its key's other form, as the coordinator's
-/// relay moves, keeps what waits for its agent.
-#[test]
-fn what_waits_follows_its_conversations_key() {
-    const A: &str = "00112233aabbccdd";
-    const B: &str = "ffeeddccbbaa9988";
-    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
-    let process = vendetta_protocol::process_key("boot", "omp", 7, "1");
-    let (_directory, harness, mut router) = platform_fixture("approval", true);
-    {
-        let mut h = harness.lock();
-        h.fleet_id = Some(A.into());
-        h.agents[0]["conversation_key"] = json!(vendetta_protocol::worker_key(B, &inner).unwrap());
-        h.agents[0]["process_key"] = json!(vendetta_protocol::worker_key(B, &process).unwrap());
-    }
-    router.tick().unwrap();
-    say(&harness, &router, 1, "waits");
-    router.tick().unwrap();
-    assert_eq!(router.held_prompts.len(), 1);
-    {
-        let mut h = harness.lock();
-        h.fleet_id = Some(B.into());
-        h.agents[0]["conversation_key"] = json!(inner);
-        h.agents[0]["process_key"] = json!(process);
-    }
-    router.tick().unwrap();
-    router.tick().unwrap();
-    assert!(router.held_prompts.contains_key(&inner));
-    harness.lock().agents[0]["state"] = json!("idle");
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    assert_eq!(sent_prompts(&harness), ["waits"]);
-    assert!(cancelled(&harness).is_empty());
-}
-
 /// Discord's /stop waits for no transcription either: it interrupts the turn,
 /// or, with none, drops the voice note and what waits behind it.
 #[test]
