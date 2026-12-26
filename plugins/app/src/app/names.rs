@@ -6,18 +6,16 @@
 //! (`.before-names`). Chats that are right already are not written.
 use super::{ACCOUNT, OWNER, Persisted, TOPICS_FILE, TopicMeta, read_persisted, wire};
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
-use vendetta_chat_router::router::names::{Bound, Joined, Names};
+use vendetta_chat_router::router::names::{Bound, Joined, Names, holders, only};
 use vendetta_protocol::rpc::coordinator::ListWorkers;
 use vendetta_protocol::{computers, on_its_worker, worker_identity};
 
 /// Added to the name of the copy kept of a file as it was.
 const COPY: &str = ".before-names";
-/// Conversations asked after in one call.
-const ASKED: usize = 200;
 const CALL: Duration = Duration::from_secs(10);
 
 /// Each conversation's workers.
@@ -40,41 +38,10 @@ pub(super) fn repair(directory: &Path, control: &Path) -> Result<()> {
         Ok(client) => holders(
             &mut |method, args| client.call_timeout(method, args, CALL),
             keys,
-        ),
+        )
+        .unwrap_or_default(),
         Err(_) => HashMap::new(),
     })
-}
-
-/// The workers that have each of `keys`, conversations by their own worker's
-/// keys. None at all unless every worker answered in full: one that did not
-/// may be the one a chat is of, though another has a copy.
-fn holders(ask: &mut dyn FnMut(&str, Value) -> Result<Value>, keys: &[String]) -> Holders {
-    let calls = std::iter::once(("list_agents", json!({}))).chain(keys.chunks(ASKED).map(|keys| {
-        let args = json!({"conversation_keys": keys, "limit": 2000});
-        ("list_history", args)
-    }));
-    let mut answers = Vec::new();
-    for (method, args) in calls {
-        match ask(method, args) {
-            Ok(answer) if answer["incomplete"] != true => answers.push(answer),
-            _ => return HashMap::new(),
-        }
-    }
-    let mut found: Holders = HashMap::new();
-    for answer in answers {
-        let entries = ["agents", "entries"].map(|list| answer[list].as_array());
-        for entry in entries.into_iter().flatten().flatten() {
-            if let Some((worker, own)) =
-                entry["conversation_key"].as_str().and_then(worker_identity)
-            {
-                found
-                    .entry(own.to_owned())
-                    .or_default()
-                    .insert(worker.to_owned());
-            }
-        }
-    }
-    found
 }
 
 fn repair_with(
@@ -94,21 +61,29 @@ fn repair_with(
     );
     let workers = workers.unwrap_or_default();
     let enrolled: HashSet<String> = workers.iter().map(|worker| worker.id.clone()).collect();
-    let unknown = names.unknown(&enrolled);
-    let mut found = HashMap::new();
-    if !unknown.is_empty() && !enrolled.is_empty() {
-        for (key, mut holders) in ask(&unknown) {
-            holders.retain(|worker| enrolled.contains(worker));
-            // Two that have it leave it open which one the chat is of.
-            if holders.len() == 1 {
-                found.extend(holders.into_iter().map(|worker| (key.clone(), worker)));
-            }
-        }
-    }
-    let joined = names.name(&enrolled, &found)?;
     let mut persisted = read_persisted(directory)?;
+    let mut unknown = names.unknown(&enrolled);
+    // An agent started just before may have no chat yet: its launch is asked for too.
+    let mut started = false;
+    for launch in persisted
+        .topics
+        .values()
+        .filter_map(|meta| meta.launch.as_ref())
+    {
+        let plain = |key: &&String| worker_identity(key).is_none();
+        let conversation = launch.conversation_key.as_ref().filter(plain);
+        started |=
+            conversation.is_some() || launch.process_key.as_ref().is_some_and(|key| plain(&key));
+        unknown.extend(conversation.cloned());
+    }
+    let found = if enrolled.is_empty() || unknown.is_empty() && !started {
+        HashMap::new()
+    } else {
+        only(ask(&unknown), &enrolled)
+    };
+    let joined = names.name(&enrolled, &found)?;
     let before = persisted.clone();
-    rename(&mut persisted, &names.bound(), joined, &workers)?;
+    rename(&mut persisted, &names.bound(), joined, &workers, &found)?;
     let topics = (persisted != before)
         .then(|| serde_json::to_vec(&persisted))
         .transpose()?;
@@ -148,11 +123,12 @@ fn keep_copy(file: &Path) -> Result<()> {
 }
 
 /// The app's side of the chats the router has `bound`.
-fn rename(
+pub(super) fn rename(
     persisted: &mut Persisted,
     bound: &[Bound],
     joined: Vec<Joined>,
     workers: &[wire::TopicWorker],
+    found: &HashMap<String, String>,
 ) -> Result<()> {
     let named = |worker: &str| {
         let theirs = |known: &&wire::TopicWorker| known.id == worker;
@@ -184,7 +160,10 @@ fn rename(
             meta.worker = worker;
         }
     }
-    let of = |key: &str| Some(worker_identity(full.get(key)?)?.0.to_owned());
+    let of = |key: &str| match full.get(key) {
+        Some(full) => Some(worker_identity(full)?.0.to_owned()),
+        None => found.get(key).cloned(),
+    };
     for meta in persisted.topics.values_mut() {
         if let Some(launch) = &mut meta.launch {
             let mut value = serde_json::to_value(&*launch)?;
@@ -285,6 +264,39 @@ fn join(persisted: &mut Persisted, gone: &str, into: &str) -> Result<()> {
     }
     persisted.topics = topics;
     Ok(())
+}
+
+impl super::State {
+    /// The router named chats that had no computer, and `joined` some with their conversation's
+    /// other chat, while the app runs: as [`repair`] does, and every device hears of it.
+    pub(super) fn chats_named(&mut self, bound: &[Bound], joined: Vec<Joined>) -> Result<()> {
+        let workers = self.workers.iter().map(|worker| wire::TopicWorker {
+            id: worker.id.clone(),
+            name: worker.name.clone(),
+        });
+        let workers: Vec<_> = workers.collect();
+        let mut persisted = self.persisted.clone();
+        rename(&mut persisted, bound, joined, &workers, &HashMap::new())?;
+        let before = std::mem::replace(&mut self.persisted, persisted);
+        if let Err(error) = self.save() {
+            self.persisted = before;
+            return Err(error);
+        }
+        for (id, was) in before.topics {
+            let now = &self.persisted.topics[&id];
+            if was.deleted || *now == was {
+                continue;
+            }
+            if now.deleted {
+                self.forget_avatar(was.avatar.as_ref());
+                self.drop_topic(&id);
+            } else {
+                let now = now.clone();
+                self.emit_topic(&now);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Every `topic` field that names chat `gone` names `into`.

@@ -1,6 +1,7 @@
 //! The repair on made-up chats, in the shapes and numbers the owner's were
 //! found in on 2026-12-26.
 use super::*;
+use serde_json::json;
 use std::path::PathBuf;
 use vendetta_protocol::{reference::place_hash, serialized_key, worker_key};
 
@@ -367,7 +368,7 @@ fn a_copy_elsewhere_never_takes_a_chat_while_a_worker_is_off() {
                 "list_agents" => agents.clone().map_err(anyhow::Error::msg),
                 _ => history.clone().map_err(anyhow::Error::msg),
             };
-            holders(&mut ask, keys)
+            holders(&mut ask, keys).unwrap_or_default()
         })
         .unwrap();
     };
@@ -386,6 +387,71 @@ fn a_copy_elsewhere_never_takes_a_chat_while_a_worker_is_off() {
         worker_key(ARCH, &keys_of(0)).unwrap()
     );
     assert_eq!(saved.chats()[&thread(0)].worker, Some(worker(ARCH)));
+}
+
+/// A start its agent was not yet tied to as the app stopped, saved with plain
+/// keys: its launch names the computer the agent runs on.
+#[test]
+fn a_launch_without_a_chat_gets_its_computer() {
+    let mut saved = Saved::new();
+    let (conversation, process) = keys(0);
+    let meta = saved.app_chat(0);
+    meta["chat"] = "0b1f".into();
+    meta["launch"] = json!({"provider": "claude",
+        "conversation_key": conversation, "process_key": process});
+    saved.write();
+    repair_with(&saved.folder, enrolled(), &mut |asked: &[String]| {
+        assert_eq!(asked, [keys_of(0)]);
+        let on = HashSet::from([ARCH.to_owned()]);
+        [(conversation.clone(), on.clone()), (process.clone(), on)].into()
+    })
+    .unwrap();
+    let launch = saved.chats()[&thread(0)].launch.clone().unwrap();
+    assert_eq!(launch.conversation_key, worker_key(ARCH, &conversation));
+    assert_eq!(launch.process_key, worker_key(ARCH, &process));
+}
+
+/// While the app runs: the held chat's pins and unread messages go into its
+/// conversation's other chat, and every device drops it.
+#[test]
+fn a_chat_joined_while_the_app_runs_leaves_what_it_had() {
+    let mut saved = Saved::new();
+    for n in [0, 1] {
+        let meta = saved.chat(&Chat {
+            n,
+            at: ARCH,
+            plain: n == 0,
+            recorded: None,
+            label: Some(ARCH),
+        });
+        if n == 0 {
+            meta["pins"] = json!(["plan"]);
+            meta["unread"] = json!([200_000]);
+        }
+    }
+    saved.write();
+    let hub = super::super::Hub::open(saved.folder.clone()).unwrap();
+    let mut state = hub.lock();
+    let (conversation, process) = keys(1);
+    let bound = Bound {
+        thread: thread(1),
+        conversation: worker_key(ARCH, &conversation).unwrap(),
+        process: worker_key(ARCH, &process).unwrap(),
+        deleted: false,
+    };
+    let joined = Joined {
+        gone: thread(0),
+        into: thread(1),
+    };
+    let seq = state.seq;
+    state.chats_named(&[bound], vec![joined]).unwrap();
+    assert!(state.topic(&thread(0)).is_none());
+    let kept = state.topic(&thread(1)).unwrap();
+    assert_eq!(
+        (kept.pins.clone(), kept.unread.clone()),
+        (vec!["plan".into()], vec![200_000])
+    );
+    assert!(state.seq > seq + 1, "both chats' events went");
 }
 
 fn keys_of(n: u64) -> String {

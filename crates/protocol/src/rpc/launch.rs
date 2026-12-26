@@ -169,6 +169,10 @@ pub struct CreateAgent {
     /// `{checked: true}`.
     #[serde(default, skip_serializing_if = "off")]
     pub check_only: bool,
+    /// The id of the chat it is started for, a UUID its caller made: the agent
+    /// carries it in its environment, and `list_agents` returns it as `chat`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     /// The agent that creates it, by conversation or process key, for a caller
     /// no agent runs: `VENDETTA_AGENT`. The agent that runs the caller wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +180,16 @@ pub struct CreateAgent {
 }
 
 request!(CreateAgent = "create_agent" => Created);
+
+/// Whether `error` is a worker's refusal of a create's `chat`, a field it is too old to know.
+pub fn refuses_chat(error: &str) -> bool {
+    error.contains("unknown field `chat`")
+}
+
+/// [`refuses_chat`], as the owner reads it: `what` is `computer NAME` or `sandbox NAME`.
+pub fn runs_older(what: &str) -> String {
+    format!("The {what} runs an older Vendetta. Update it, then try again.")
+}
 
 /// What [`CreateAgent`] did: checked it, with `check_only`, began to
 /// make its place, or started it.

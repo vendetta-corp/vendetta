@@ -1056,3 +1056,24 @@ fn a_close_told_twice_leaves_no_channel_open_in_the_sandbox() {
         .call("next", json!({}), Duration::from_secs(10))
         .unwrap();
 }
+
+/// A running sandbox too old for a chat's id says so at the create's check, before a chat opens.
+#[test]
+fn an_older_sandbox_refuses_a_chats_id_at_the_check() {
+    use crate::people::sandboxes::route::takes_chat;
+    let raw = "unknown field `chat`, expected one of `provider`, `cwd`";
+    let old = linked(&[("create_agent", Err(raw.into()))]);
+    running(&old);
+    let args = json!({"project": "m", "chat": "0b4f6a1e-3c1d-4d53-9a58-0d5f2c7e9b11"});
+    let refused = takes_chat(&old.link, &args).unwrap_err();
+    assert_eq!(
+        format!("{refused:#}"),
+        "The sandbox m runs an older Vendetta. Update it, then try again."
+    );
+    assert_eq!(old.sandbox.asked("create_agent")[0]["check_only"], true);
+    takes_chat(&old.link, &json!({"project": "m"})).unwrap();
+    // Any other refusal is its create's to say.
+    let other = linked(&[("create_agent", Err("no such login".into()))]);
+    running(&other);
+    takes_chat(&other.link, &args).unwrap();
+}

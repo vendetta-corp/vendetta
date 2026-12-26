@@ -114,8 +114,8 @@ struct ChatPreview: View {
                 .padding(.vertical, 10)
                 .background(.bar)
             Group {
-                if messages.isEmpty, feed.topic?.history != nil {
-                    EmptyState("Couldn't load this chat's history")
+                if messages.isEmpty, let history = feed.topic?.history {
+                    EmptyState(history == .retrying ? "Loading history" : history.lacks ?? ChatHistoryRow.failed)
                 } else if messages.isEmpty {
                     EmptyState("No messages yet")
                 } else {
