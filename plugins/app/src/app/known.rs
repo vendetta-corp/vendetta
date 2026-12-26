@@ -212,18 +212,21 @@ fn pair_with<'a>(
     // or where none is lacking at all.
     let held = |message: &wire::Message| overlap.held.contains(&*message.id);
     let lacks = |message: &wire::Message| message.history && !held(message);
-    // A live one too: a reply is listed by its entry.
-    let lacks_any = |message: &wire::Message| {
+    // A live one may be listed by its entry.
+    let by_entry = |message: &wire::Message| {
         let entry = message.copy_of.as_deref();
-        let entry = entry.is_some_and(|entry| listed(entry) || known.shown.contains_key(entry));
-        !held(message) && !entry && in_a_turn(message)
+        entry.is_some_and(|entry| listed(entry) || known.shown.contains_key(entry))
     };
+    let lacks_any =
+        |message: &wire::Message| !held(message) && !by_entry(message) && in_a_turn(message);
     let all = !messages.iter().any(|message| lacks(message));
     let whole = |lacks: &dyn Fn(&wire::Message) -> bool| -> HashSet<&'a str> {
         let mut whole = all;
         let settled = messages.iter().filter(|message| {
             whole = listed(&message.id) || whole && !lacks(message);
-            whole && (listed(&message.id) || message.from == Sender::Owner && held(message))
+            whole
+                && (listed(&message.id)
+                    || message.from == Sender::Owner && (held(message) || by_entry(message)))
         });
         settled.map(|message| message.id.as_str()).collect()
     };

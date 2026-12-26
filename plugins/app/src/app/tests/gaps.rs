@@ -96,28 +96,33 @@ impl Rig {
             let Some(Effect::Older { topic, before }) = effects.pop() else {
                 return pages;
             };
-            let request = wire::Older {
-                request: "r".into(),
-                topic,
-                before,
-                limit: None,
-            };
-            let hub = self.hub.clone();
-            hub.lock().open.insert(1);
-            let page = hub.lock().older(1, request);
-            let page = page.unwrap_or_else(|| {
-                // As the transcript answers it.
-                let wanted = hub.lock().wanted_pages().pop().unwrap();
-                let end = (wanted.before_ms - self.start + 999) / 1000;
-                let end = end.max(0) as u64;
-                let entries = self.entries(end.saturating_sub(60)..end);
-                self.app.show_page(&wanted, &entries, end > 60).unwrap();
-                hub.lock().direct.pop().unwrap().payload
-            });
-            let page = hub.lock().page_without_known(page, &known);
+            let page = self.older(topic, before, &known);
             effects = self.phone.apply(&page);
         }
         most
+    }
+
+    /// The page an app asks for.
+    fn older(&mut self, topic: Option<String>, before: String, known: &Known) -> Value {
+        let request = wire::Older {
+            request: "r".into(),
+            topic,
+            before,
+            limit: None,
+        };
+        let hub = self.hub.clone();
+        hub.lock().open.insert(1);
+        let page = hub.lock().older(1, request);
+        let page = page.unwrap_or_else(|| {
+            // As the transcript answers it.
+            let wanted = hub.lock().wanted_pages().pop().unwrap();
+            let end = (wanted.before_ms - self.start + 999) / 1000;
+            let end = end.max(0) as u64;
+            let entries = self.entries(end.saturating_sub(60)..end);
+            self.app.show_page(&wanted, &entries, end > 60).unwrap();
+            hub.lock().direct.pop().unwrap().payload
+        });
+        hub.lock().page_without_known(page, known)
     }
 
     fn lacks(&self, all: u64) -> Vec<u64> {
@@ -190,5 +195,33 @@ fn what_is_missing_before_the_part_a_server_read_is_asked_for() {
         rig.fill(30);
         let lacks = rig.lacks(all);
         assert_eq!(lacks, [0; 0], "own first {own_first}, {after} after");
+    }
+}
+
+/// An app that holds all of a chat, the owner's messages with the entries they stand for, asks for
+/// nothing at a new snapshot from the same server.
+#[test]
+fn an_app_up_to_date_asks_for_nothing_at_a_new_snapshot() {
+    let mut rig = Rig::new();
+    for at in 10..340 {
+        rig.say(at, false);
+    }
+    rig.read(0..340);
+    // It gets each with the entry it stands for.
+    rig.phone = Chat::new();
+    rig.fill(30);
+    while let Some(before) = rig.phone.load_older(Some(&rig.chat)) {
+        let page = rig.older(Some(rig.chat.clone()), before, &Known::default());
+        rig.phone.apply(&page);
+    }
+    assert_eq!(rig.lacks(340), [0; 0]);
+    let known = rig.phone.known_keys(8000);
+    let own = known.iter().filter(|line| {
+        let entry = line.split_once("/#").and_then(|(_, id)| id.split_once('+'));
+        entry.is_some_and(|(_, live)| !live.is_empty())
+    });
+    assert!(own.count() > 100, "the owner's go by their entries");
+    for _ in 0..3 {
+        assert_eq!(rig.fill(30), 0);
     }
 }
